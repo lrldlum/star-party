@@ -18,8 +18,12 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/stacks/{id}/outputs/{kind}     fits | tiff16 | png16 | jpeg | preview
     GET    /api/stacks/{id}/masters            per-filter master tabs: color, L, R, G, B, Ha, OIII, SII
     GET    /api/stacks/{id}/masters/{ch}/{kind}  fits | preview (JPEG) of one filter's master
-    POST   /api/stacks/{id}/blend              {"target": "R"|"L", "strength": 0..1, "mode": ...}; any member
-    GET    /api/stacks/{id}/blend/{target}/{kind}  fits | preview of the latest Ha blend
+    POST   /api/stacks/{id}/blend              {"source": "Ha"|"OIII"|"SII", "target": "R"|"G"|"B"|"L", "strength": 0..1, "mode": ...}
+    GET    /api/stacks/{id}/blend/{source}_{target}/{kind}  fits | preview of the latest blend (R / L = Ha, v1)
+    POST   /api/stacks/{id}/combine            {"weights": [r, g, b], "strength": 0..1, "mode": "average"|"lighten"}
+    GET    /api/stacks/{id}/combine/{rgb|color}/{kind}  the mono RGB composite / color master + composite
+    POST   /api/stacks/{id}/auto               {"target": "M42"?}  Auto blend: recipe + reference match
+    GET    /api/stacks/{id}/auto/{kind}        fits | preview of the Auto result
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .engine.channels import BLEND_MODES, CHANNELS, OTHER
+from .engine.channels import BLEND_MODES, CHANNELS, COMBINE_MODES, OTHER
 from .engine.session import ACTIVE, SessionError, StackSession
 from .engine.stretch import StretchParams, apply_stretch
 
@@ -288,16 +292,23 @@ CHANNEL_FILES = {"fits": ("master.fits", "application/fits"), "preview": ("previ
 
 
 class BlendBody(BaseModel):
-    target: str = "R"  # R or L
+    source: str = "Ha"  # Ha | OIII | SII
+    target: str = "R"  # R | G | B | L
     strength: float = 0.5  # 0..1
-    mode: str | None = None  # R: screen | max | add ; L: lighten | add | screen
+    mode: str | None = None  # R/G/B: screen | max | add ; L: lighten | add | screen
+
+
+class CombineBody(BaseModel):
+    weights: list[float] = [1.0, 1.0, 1.0]  # R, G, B
+    strength: float = 0.5  # 0..1, how much of the composite goes into the color master
+    mode: str | None = None  # average | lighten
 
 
 @router.get("/{stack_id}/masters")
 def list_masters(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
     return {"primary": s.primary_channel(), "masters": s.masters(), "blend_modes": BLEND_MODES,
-            "blends": s.m.get("blends") or {}}
+            "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine")}
 
 
 @router.get("/{stack_id}/masters/{channel}/{kind}")
@@ -313,23 +324,86 @@ def get_channel_output(stack_id: str, channel: str, kind: str, who: dict = Depen
 
 
 @router.post("/{stack_id}/blend")
-def blend_ha(stack_id: str, body: BlendBody, who: dict = Depends(current_member)):
+def blend_narrowband(stack_id: str, body: BlendBody, who: dict = Depends(current_member)):
     s = _open(stack_id)
     _member_of(s, who)
     with _lock(stack_id):
         try:
-            return s.blend(body.target, body.strength, body.mode)
+            return s.blend(body.target, body.strength, body.mode, source=body.source)
         except SessionError as exc:
             raise HTTPException(exc.code, str(exc))
 
 
-@router.get("/{stack_id}/blend/{target}/{kind}")
-def get_blend_output(stack_id: str, target: str, kind: str, who: dict = Depends(current_member)):
-    if target not in BLEND_MODES or kind not in CHANNEL_FILES:
+_BLEND_KEY = re.compile(r"^(Ha|OIII|SII)_(R|G|B|L)$")
+
+
+@router.get("/{stack_id}/blend/{key}/{kind}")
+def get_blend_output(stack_id: str, key: str, kind: str, who: dict = Depends(current_member)):
+    if key in ("R", "L"):  # first version: /blend/R, /blend/L meant Ha
+        key = f"Ha_{key}"
+    if not _BLEND_KEY.match(key) or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown blend")
     s = _open(stack_id)
     name, media = CHANNEL_FILES[kind]
-    path = s.root / "outputs" / "blend" / target / name
+    path = s.root / "outputs" / "blend" / key / name
     if not path.exists():
         raise HTTPException(404, "no blend yet")
-    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_Ha_to_{target}_{name}")
+    label = (s.m.get("blends") or {}).get(key, {}).get("name", key).replace(">", "-to-").replace("+", "_")
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{label}_{name}")
+
+
+@router.post("/{stack_id}/combine")
+def combine_rgb(stack_id: str, body: CombineBody, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _member_of(s, who)
+    with _lock(stack_id):
+        try:
+            return s.combine(tuple(body.weights), body.strength, body.mode)
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+
+
+@router.get("/{stack_id}/combine/{which}/{kind}")
+def get_combine_output(stack_id: str, which: str, kind: str, who: dict = Depends(current_member)):
+    """which = rgb (the mono RGB composite) or color (color master + composite)."""
+    if which not in ("rgb", "color") or kind not in CHANNEL_FILES:
+        raise HTTPException(404, "unknown output")
+    s = _open(stack_id)
+    name, media = CHANNEL_FILES[kind]
+    path = s.root / "outputs" / "combine" / which / name
+    if not path.exists():
+        raise HTTPException(404, "no RGB combine yet")
+    label = "RGB" if which == "rgb" else "OSC+RGB"
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{label}_{name}")
+
+
+class AutoBody(BaseModel):
+    target: str | None = None  # e.g. "M42"; default: plate solve / OBJECT header / stack name
+
+
+@router.post("/{stack_id}/auto")
+def auto_blend(stack_id: str, body: AutoBody | None = None, who: dict = Depends(current_member)):
+    """Pick a blend recipe and the candidate closest to reference images of the target.
+
+    References come from the AstroBin API when ASTROBIN_API_KEY and ASTROBIN_API_SECRET are set
+    (statistics only; images are never stored or shown), else from a labelled mock fixture."""
+    s = _open(stack_id)
+    _member_of(s, who)
+    with _lock(stack_id):
+        try:
+            return s.auto_blend((body or AutoBody()).target)
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+
+
+@router.get("/{stack_id}/auto/{kind}")
+def get_auto_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
+    if kind not in CHANNEL_FILES:
+        raise HTTPException(404, "unknown output")
+    s = _open(stack_id)
+    name, media = CHANNEL_FILES[kind]
+    path = s.root / "outputs" / "auto" / name
+    if not path.exists():
+        raise HTTPException(404, "no auto blend yet")
+    label = (s.m.get("auto") or {}).get("recipe", "Auto")
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{label}_{name}")

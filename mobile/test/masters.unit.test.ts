@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BLEND_MODES, CHANNELS, TAB_ACCENT, blendBody, blendSaveLabel, masterFileName, blendValue, buildTabs, clampStrength, classifySub, defaultBlend, defaultTab,
+  BLEND_MODES, CHANNELS, TAB_ACCENT, autoComparedText, blendSources, combineBody, combineDisabledText, defaultCombine,
+  missingRgb, productName, tweakFromAuto, blendBody, blendSaveLabel, masterFileName, blendValue, buildTabs, clampStrength, classifySub, defaultBlend, defaultTab,
   formatIntegration, normalizeFilter,
 } from "../src/masters";
 
@@ -23,12 +24,12 @@ test("OSC goes to color, mono by FILTER, no FILTER is L", () => {
   assert.equal(classifySub({ filter: "Methane" }), "other");
 });
 
-test("tabs are always Color, L, R, G, B, Ha, OIII, SII, Blend with empty states", () => {
+test("tabs are always Color, L, R, G, B, Ha, OIII, SII, RGB, Blend with empty states", () => {
   const tabs = buildTabs([
     { channel: "color", subs: 15, exposure_s: 2700, members: ["Justin", "Ada", "Bao", "Cy"] },
     { channel: "Ha", subs: 12, exposure_s: 3600, members: ["Ada"] },
   ]);
-  assert.deepEqual(tabs.map((t) => t.label), ["Color", "L", "R", "G", "B", "Ha", "OIII", "SII", "Blend"]);
+  assert.deepEqual(tabs.map((t) => t.label), ["Color", "L", "R", "G", "B", "Ha", "OIII", "SII", "RGB", "Blend"]);
   const color = tabs[0];
   assert.equal(color.summary, "15 subs · 45m");
   assert.equal(color.rigs, 4);
@@ -40,12 +41,15 @@ test("tabs are always Color, L, R, G, B, Ha, OIII, SII, Blend with empty states"
   assert.equal(defaultTab(tabs, "color"), "color");
 });
 
-test("blend tab is empty without Ha", () => {
+test("blend tab is empty without any narrowband", () => {
   const tabs = buildTabs([{ channel: "color", subs: 3, exposure_s: 180 }]);
   const blend = tabs.at(-1)!;
   assert.ok(blend.empty);
-  assert.match(blend.emptyText, /No Ha subs yet/);
-  assert.equal(buildTabs(null).length, CHANNELS.length + 1);
+  assert.match(blend.emptyText, /No narrowband subs yet/);
+  assert.equal(buildTabs(null).length, CHANNELS.length + 2);
+  const oiiiOnly = buildTabs([{ channel: "color", subs: 3, exposure_s: 180 }, { channel: "OIII", subs: 8, exposure_s: 2400 }]);
+  assert.equal(oiiiOnly.at(-1)!.empty, false);
+  assert.equal(oiiiOnly.at(-1)!.summary, "OIII · 40m");
   assert.equal(defaultTab(buildTabs([{ channel: "L", subs: 2, exposure_s: 240 }])), "L");
 });
 
@@ -57,14 +61,15 @@ test("integration time formatting", () => {
 });
 
 test("blend settings and request body", () => {
-  assert.deepEqual(defaultBlend("R"), { target: "R", strength: 50, mode: "screen" });
-  assert.deepEqual(defaultBlend("L"), { target: "L", strength: 50, mode: "lighten" });
+  assert.deepEqual(defaultBlend("R"), { source: "Ha", target: "R", strength: 50, mode: "screen" });
+  assert.deepEqual(defaultBlend("L"), { source: "Ha", target: "L", strength: 50, mode: "lighten" });
+  assert.deepEqual(defaultBlend("G", "OIII"), { source: "OIII", target: "G", strength: 50, mode: "screen" });
   assert.equal(clampStrength(-4), 0);
   assert.equal(clampStrength(103), 100);
   assert.equal(clampStrength(62), 60);
-  assert.deepEqual(blendBody({ target: "L", strength: 40, mode: "add" }), { target: "L", strength: 0.4, mode: "add" });
+  assert.deepEqual(blendBody({ source: "Ha", target: "L", strength: 40, mode: "add" }), { source: "Ha", target: "L", strength: 0.4, mode: "add" });
   // a mode from the other target falls back to that target's default
-  assert.deepEqual(blendBody({ target: "R", strength: 100, mode: "lighten" }), { target: "R", strength: 1, mode: "screen" });
+  assert.deepEqual(blendBody({ source: "OIII", target: "B", strength: 100, mode: "lighten" }), { source: "OIII", target: "B", strength: 1, mode: "screen" });
   assert.deepEqual(BLEND_MODES.R.map((m) => m.key), ["screen", "max", "add"]);
 });
 
@@ -78,7 +83,7 @@ test("per-pixel blend math matches the engine", () => {
 });
 
 test("filter accents are distinct (Ha crimson, OIII cyan-blue)", () => {
-  const colors = Object.entries(TAB_ACCENT).filter(([k]) => k !== "blend").map(([, v]) => v.toLowerCase());
+  const colors = Object.entries(TAB_ACCENT).filter(([k]) => k !== "blend" && k !== "rgb").map(([, v]) => v.toLowerCase());
   assert.equal(new Set(colors).size, colors.length);
   assert.equal(TAB_ACCENT.Ha, "#D21F6E");
   assert.equal(TAB_ACCENT.OIII, "#1FC8F0");
@@ -87,10 +92,48 @@ test("filter accents are distinct (Ha crimson, OIII cyan-blue)", () => {
 
 test("blend actions and file names", () => {
   assert.equal(blendSaveLabel("R"), "Save as HaRGB");
-  assert.equal(blendSaveLabel("L"), "Save as Ha-L RGB");
+  assert.equal(blendSaveLabel("L"), "Save as HaLRGB");
+  assert.equal(blendSaveLabel("G", "OIII"), "Save as RGB+OIII→G");
+  assert.equal(blendSaveLabel("R", "SII"), "Save as RGB+SII→R");
+  assert.equal(productName("OIII", "L"), "OIIILRGB");
   assert.deepEqual(BLEND_MODES.L.map((m) => m.label), ["Lighten", "Weighted", "Screen"]);
   assert.equal(masterFileName("M42 · Penobscot", "Ha"), "M42_Penobscot_Ha_master.fits");
   assert.equal(masterFileName("M42", "color"), "M42_Color_master.fits");
   assert.equal(masterFileName("M42", "blend", "R"), "M42_HaRGB.fits");
-  assert.equal(masterFileName("", "blend", "L"), "master_Ha-L_RGB.fits");
+  assert.equal(masterFileName("", "blend", "L"), "master_HaLRGB.fits");
+  assert.equal(masterFileName("M42", "blend", "G", "OIII"), "M42_RGB+OIII-to-G.fits");
+  assert.equal(masterFileName("M42", "rgb"), "M42_OSC+RGB.fits");
+  assert.equal(masterFileName("M42", "auto", "R", "Ha", "HOO"), "M42_HOO.fits");
+});
+
+test("RGB combine: disabled state names the missing channel", () => {
+  const rows = [{ channel: "R", subs: 10, exposure_s: 1800 }, { channel: "G", subs: 10, exposure_s: 1800 }];
+  const tabs = buildTabs(rows);
+  assert.deepEqual(missingRgb(tabs), ["B"]);
+  const rgb = tabs.find((t) => t.key === "rgb")!;
+  assert.ok(rgb.empty);
+  assert.equal(rgb.summary, "Missing B");
+  assert.equal(rgb.emptyText, "RGB combine needs a B master. No B subs yet.");
+  assert.equal(combineDisabledText(["G", "B"]), "RGB combine needs G and B masters. No G and B subs yet.");
+  const full = buildTabs([...rows, { channel: "B", subs: 9, exposure_s: 1620 }]).find((t) => t.key === "rgb")!;
+  assert.equal(full.empty, false);
+  assert.equal(full.summary, "29 subs · 1h 27m");
+  assert.deepEqual(combineBody({ ...defaultCombine(), weights: [1, 1.234, 9], strength: 72, mode: "x" }),
+    { weights: [1, 1.23, 4], strength: 0.7, mode: "average" });
+});
+
+test("SII shows as a blend source but disabled when empty", () => {
+  const tabs = buildTabs([{ channel: "color", subs: 3, exposure_s: 180 }, { channel: "Ha", subs: 2, exposure_s: 600 },
+    { channel: "OIII", subs: 2, exposure_s: 600 }]);
+  assert.deepEqual(blendSources(tabs), [{ key: "Ha", enabled: true }, { key: "OIII", enabled: true },
+    { key: "SII", enabled: false, reason: "No SII subs yet" }]);
+});
+
+test("Auto card text and Tweak pre-fill", () => {
+  assert.equal(autoComparedText({ compared: 5, target: "M42", provider: "astrobin" }), "Compared to 5 images of M42 on AstroBin");
+  assert.match(autoComparedText({ compared: 2, target: "M42", provider: "fixture" }), /sample reference stats/);
+  assert.equal(autoComparedText({ compared: 0, target: "M1", provider: "astrobin" }), "No reference images of M1 found");
+  assert.deepEqual(tweakFromAuto({ recipe: "HaRGB", params: { scale: 0.7 } }), { source: "Ha", target: "R", strength: 50, mode: "screen" });
+  assert.deepEqual(tweakFromAuto({ recipe: "RGB+OIII", params: { scale: 1.4 } }), { source: "OIII", target: "G", strength: 100, mode: "screen" });
+  assert.equal(tweakFromAuto({ recipe: "HOO", params: {} }), null);
 });

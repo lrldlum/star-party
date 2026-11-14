@@ -41,7 +41,8 @@ from astropy.io import fits
 from scipy.spatial import cKDTree
 
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
-from .channels import BLEND_MODES, CHANNELS, COLOR, OTHER, blend_ha as _blend_ha, classify_sub
+from .channels import (BLEND_MODES, CHANNELS, COLOR, COMBINE_MODES, NARROWBAND, OTHER, _norm_target, blend_narrowband,
+                       blend_rgb_into_color, classify_sub, combine_rgb, product_name)
 from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, save_master
 from .debayer import debayer
 from .fitsio import load_fits
@@ -611,45 +612,141 @@ class StackSession:
             })
         return rows
 
-    def blend(self, target: str = "R", strength: float = 0.5, mode: str | None = None) -> dict:
-        """Blend the Ha master into the red channel or the luminance of the master.
+    def _has_master(self, channel: str) -> bool:
+        return (self._channel_dir(channel) / "master_linear.npy").exists()
 
-        target="R": into R of the color master (or the mono R master when there is no color master).
-        target="L": into the mono L master when there is one, else into the color master's luminance.
-        Writes outputs/blend/<target>/master.fits (linear) and preview.jpg (stored stretch). The
-        per-filter masters themselves are never modified.
-        """
-        target = {"r": "R", "red": "R", "l": "L", "lum": "L", "luminance": "L"}.get(str(target).lower(), target)
-        if target not in BLEND_MODES:
-            raise SessionError("target must be R or L")
-        try:
-            ha = self.channel_master("Ha")
-        except SessionError:
-            raise SessionError("no Ha master yet: Ha subs are needed before blending", 409)
-        order = (COLOR, "R") if target == "R" else ("L", COLOR)
-        base_channel = next((c for c in order if (self._channel_dir(c) / "master_linear.npy").exists()), None)
-        if base_channel is None:
-            raise SessionError(f"no {' or '.join(order)} master to blend Ha into", 409)
-        base = self.channel_master(base_channel)
-        try:
-            image = _blend_ha(base, ha, target=target, strength=strength, mode=mode)
-        except ValueError as exc:
-            raise SessionError(str(exc))
-        mode = (mode or BLEND_MODES[target][0]).lower()
-        folder = self.root / "outputs" / "blend" / target
+    def _save_product(self, folder: Path, image: np.ndarray, meta: dict) -> dict:
         folder.mkdir(parents=True, exist_ok=True)
-        meta = self._meta(base_channel)
-        meta["history"] = meta["history"] + [
-            f"Ha blended into {target} of the {base_channel} master: mode {mode}, strength {strength:.2f}."]
-        meta["ncombine"] = len(self.accepted_ids(base_channel)) + len(self.accepted_ids("Ha"))
         paths = {"fits": str(write_master_fits(folder / "master.fits", image, meta=meta))}
         display, _ = apply_stretch(image, StretchParams.from_dict(self.m["stretch"]))
         paths["preview"] = str(write_jpeg(folder / "preview.jpg", display, max_edge=1600))
-        info = {"target": target, "mode": mode, "strength": float(strength), "base": base_channel,
-                "at": _now(), "version": self.m["version"]}
+        return paths
+
+    def blend(self, target: str = "R", strength: float = 0.5, mode: str | None = None, source: str = "Ha") -> dict:
+        """Blend a narrowband master (Ha, OIII or SII) into R, G, B or the luminance of the master.
+
+        target R/G/B: into that plane of the color master (or that mono filter master when there is no
+        color master). target L: into the mono L master when there is one, else the color master's
+        luminance. Writes outputs/blend/<source>_<target>/master.fits (linear) + preview.jpg. The
+        per-filter masters are never modified.
+        """
+        target = _norm_target(target)
+        if target not in BLEND_MODES:
+            raise SessionError("target must be R, G, B or L")
+        source = {"ha": "Ha", "oiii": "OIII", "o3": "OIII", "sii": "SII", "s2": "SII"}.get(str(source).lower(), source)
+        if source not in NARROWBAND:
+            raise SessionError("source must be Ha, OIII or SII")
+        if not self._has_master(source):
+            raise SessionError(f"no {source} master yet: {source} subs are needed before blending", 409)
+        nb = self.channel_master(source)
+        order = (COLOR, target) if target != "L" else ("L", COLOR)
+        base_channel = next((c for c in order if self._has_master(c)), None)
+        if base_channel is None:
+            raise SessionError(f"no {' or '.join(order)} master to blend {source} into", 409)
+        base = self.channel_master(base_channel)
+        try:
+            image = blend_narrowband(base, nb, target=target, strength=strength, mode=mode, source=source)
+        except ValueError as exc:
+            raise SessionError(str(exc))
+        mode = (mode or BLEND_MODES[target][0]).lower()
+        key = f"{source}_{target}"
+        meta = self._meta(base_channel)
+        meta["history"] = meta["history"] + [
+            f"{source} blended into {target} of the {base_channel} master: mode {mode}, strength {strength:.2f}."]
+        meta["ncombine"] = len(self.accepted_ids(base_channel)) + len(self.accepted_ids(source))
+        meta["filter"] = product_name(source, target)
+        paths = self._save_product(self.root / "outputs" / "blend" / key, image, meta)
+        info = {"source": source, "target": target, "mode": mode, "strength": float(strength), "base": base_channel,
+                "name": product_name(source, target), "at": _now(), "version": self.m["version"]}
         with self._locked():
-            self.m.setdefault("blends", {})[target] = info
+            self.m.setdefault("blends", {})[key] = info
             self._event("blend", **{k: v for k, v in info.items() if k != "at"})
+        return {**info, "key": key, "outputs": paths}
+
+    def combine(self, weights=(1.0, 1.0, 1.0), strength: float = 0.5, mode: str | None = None) -> dict:
+        """Combine the mono R, G, B masters into an RGB composite, then add it to the color master.
+
+        Writes outputs/combine/rgb/ (the composite) and, when there is a color master,
+        outputs/combine/color/ (color master + composite at ``strength``). Missing R, G or B
+        raises 409 naming the missing filters. The filter masters are never modified.
+        """
+        missing = [c for c in ("R", "G", "B") if not self._has_master(c)]
+        if missing:
+            raise SessionError(f"RGB combine needs R, G and B masters; missing {', '.join(missing)}", 409)
+        try:
+            rgb = combine_rgb(*(self.channel_master(c) for c in ("R", "G", "B")), weights=weights)
+        except ValueError as exc:
+            raise SessionError(str(exc))
+        mode = (mode or COMBINE_MODES[0]).lower()
+        meta = self._meta("R")
+        n_rgb = sum(len(self.accepted_ids(c)) for c in ("R", "G", "B"))
+        exp_rgb = sum((self.m["subs"][i]["header"] or {}).get("exptime", 0)
+                      for c in ("R", "G", "B") for i in self.accepted_ids(c))
+        meta.update(ncombine=n_rgb, exptime=float(exp_rgb), filter="RGB")
+        meta["history"] = meta["history"] + [
+            f"RGB composite of the mono R, G, B masters; background + scale normalized; weights {list(map(float, weights))}."]
+        out = {"rgb": self._save_product(self.root / "outputs" / "combine" / "rgb", rgb, meta)}
+        info = {"weights": [float(w) for w in weights], "mode": mode, "strength": float(strength),
+                "at": _now(), "version": self.m["version"], "base": None}
+        if self._has_master(COLOR):
+            try:
+                image = blend_rgb_into_color(self.channel_master(COLOR), rgb, strength=strength, mode=mode)
+            except ValueError as exc:
+                raise SessionError(str(exc))
+            cmeta = self._meta(COLOR)
+            cmeta["ncombine"] = len(self.accepted_ids(COLOR)) + n_rgb
+            cmeta["filter"] = "OSC+RGB"
+            cmeta["history"] = cmeta["history"] + [
+                f"Mono RGB composite added to the color master: mode {mode}, strength {strength:.2f}."]
+            out["color"] = self._save_product(self.root / "outputs" / "combine" / "color", image, cmeta)
+            info["base"] = COLOR
+        with self._locked():
+            self.m["combine"] = info
+            self._event("combine", mode=mode, strength=float(strength), weights=info["weights"])
+        return {**info, "outputs": out}
+
+    def auto_blend(self, target: str | None = None, provider=None) -> dict:
+        """Auto: pick a recipe from the masters that exist, score candidates against reference stats
+        of the target (AstroBin when a key is configured, else the mock fixture) and save the winner
+        to outputs/auto/ as its own FITS (stretched 0..1 data, flagged in HISTORY)."""
+        from collections import Counter
+
+        from . import auto
+
+        have = {c: self.channel_master(c) for c in CHANNELS if c != OTHER and self._has_master(c)}
+        if not have:
+            raise SessionError("no masters yet", 409)
+        exposure = {c: float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in self.accepted_ids(c)))
+                    for c in have}
+        heads = [(self.m["subs"][i]["header"] or {}) for c in have for i in self.accepted_ids(c)]
+        objects = Counter(h.get("object_name") for h in heads if h.get("object_name"))
+        color_filters = Counter((self.m["subs"][i]["header"] or {}).get("filter_name")
+                                for i in self.accepted_ids(COLOR)) if COLOR in have else Counter()
+        color_filter = next((f for f, _ in color_filters.most_common() if f), None)
+        solved = (self.m.get("solve") or {}).get("object")
+        tname = auto.resolve_target(target, solved, *(o for o, _ in objects.most_common()), self.m["name"])
+        if not tname:
+            raise SessionError("unknown target: pass target (e.g. M42) or plate-solve the master")
+        prov = provider or auto.default_provider(cache_dir=self.root / "cache")
+        try:
+            res, image = auto.auto_blend(have, tname, prov, exposure=exposure, color_filter=color_filter)
+        except ValueError as exc:
+            raise SessionError(str(exc), 409)
+        meta = self._meta(self.primary_channel())
+        meta["filter"] = res.recipe
+        meta["ncombine"] = sum(len(self.accepted_ids(c)) for c in have)
+        meta["history"] = meta["history"] + [
+            f"Auto blend {res.label}; match {res.score}/100 vs {res.compared} {res.provider} reference stats of {tname}.",
+            "Display-stretched (0..1), not linear."]
+        folder = self.root / "outputs" / "auto"
+        folder.mkdir(parents=True, exist_ok=True)
+        img = image.astype(np.float32)
+        paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta)),
+                 "preview": str(write_jpeg(folder / "preview.jpg", img, max_edge=1600))}
+        info = {**res.to_dict(), "at": _now(), "version": self.m["version"]}
+        with self._locked():
+            self.m["auto"] = info
+            self._event("auto", recipe=res.recipe, score=res.score, target=tname)
         return {**info, "outputs": paths}
 
     # ------------------------------------------------------------ outputs
@@ -771,5 +868,6 @@ class StackSession:
             "last_integration": self.m["last_integration"], "last_render": self.m.get("last_render"),
             "members": list(self.m["members"].values()), "contributions": self.contributions(),
             "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
-            "blends": self.m.get("blends") or {},
+            "blends": self.m.get("blends") or {}, "combine": self.m.get("combine"),
+            "auto": {k: v for k, v in (self.m.get("auto") or {}).items() if k != "candidates"} or None,
         }

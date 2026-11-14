@@ -126,7 +126,7 @@ def test_ha_into_mono_lum_master():
 def test_blend_validates_inputs_and_keeps_nan():
     rgb, ha = _planes(6)
     with pytest.raises(ValueError):
-        blend_ha(rgb, ha, "G", 0.5)
+        blend_ha(rgb, ha, "X", 0.5)
     with pytest.raises(ValueError):
         blend_ha(rgb, ha, "R", 1.5)
     with pytest.raises(ValueError):
@@ -216,8 +216,8 @@ def test_session_blend_ha_into_red_and_lum(mixed):
     np.testing.assert_array_equal(out[..., 1][ok], color[..., 1][ok])
     lum = s.blend("L", 0.5)  # default mode for lum
     assert lum["base"] == "L" and lum["mode"] == "lighten"
-    assert (s.root / "outputs" / "blend" / "L" / "preview.jpg").exists()
-    assert set(s.status()["blends"]) == {"R", "L"}
+    assert (s.root / "outputs" / "blend" / "Ha_L" / "preview.jpg").exists()
+    assert set(s.status()["blends"]) == {"Ha_R", "Ha_L"}
     with pytest.raises(SessionError):
         s.blend("R", 2.0)
 

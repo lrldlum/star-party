@@ -1,0 +1,183 @@
+"""Auto blend: recipes, palettes, continuum subtraction, look statistics and reference matching."""
+import json
+
+import numpy as np
+import pytest
+
+from app.engine import auto
+from app.engine.session import SessionError, StackSession
+from engine_helpers import justin_rig
+from test_channels import _mono_rig, _write
+
+
+def _masters(seed=0, n=64):
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[0:n, 0:n] / n
+    blob = lambda cx, cy, s: np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * s * s))  # noqa: E731
+    stars = np.zeros((n, n))
+    stars[rng.integers(0, n, 12), rng.integers(0, n, 12)] = 0.8
+    cont = 0.02 + 0.2 * blob(.5, .5, .25) + stars + rng.normal(0, 0.003, (n, n))
+    ha = 0.02 + blob(.5, .5, .2) + 0.05 * stars + rng.normal(0, 0.003, (n, n))
+    o3 = 0.02 + 0.5 * blob(.55, .45, .1) + 0.05 * stars + rng.normal(0, 0.003, (n, n))
+    s2 = 0.02 + 0.3 * blob(.35, .6, .12) + 0.05 * stars + rng.normal(0, 0.003, (n, n))
+    color = np.stack([cont + 0.3 * ha, cont + 0.1 * o3, cont + 0.15 * o3], -1)
+    f = lambda a: a.astype(np.float32)  # noqa: E731
+    return {"color": f(color), "Ha": f(ha), "OIII": f(o3), "SII": f(s2), "R": f(color[..., 0]),
+            "G": f(color[..., 1]), "B": f(color[..., 2]), "L": f(color.mean(-1))}, stars > 0
+
+
+@pytest.mark.parametrize("have,filt,expected", [
+    ({"color"}, None, "Color"),
+    ({"color"}, "L-eXtreme", "HOO"),
+    ({"color"}, "ZWO Duo-Band", "HOO"),
+    ({"color", "Ha"}, None, "HaRGB"),
+    ({"Ha", "OIII"}, None, "HOO"),
+    ({"Ha", "OIII", "SII"}, None, "SHO"),
+    ({"L", "R", "G", "B", "Ha"}, None, "HaLRGB"),
+    ({"R", "G", "B", "OIII"}, None, "RGB+NB"),
+    ({"color", "Ha", "OIII"}, None, "RGB+NB"),
+])
+def test_recipe_rules(have, filt, expected):
+    assert auto.choose_recipe(have, filt) == expected
+
+
+def test_continuum_subtraction_removes_stars_keeps_the_line():
+    m, stars = _masters(1)
+    c = auto.continuum_subtract(m["Ha"], m["R"], nb_bw=7, bb_bw=100)
+    neb = auto.to_unit(m["Ha"]) > 0.6
+    # star-to-nebula ratio drops after removing the broadband continuum
+    before = np.median(m["Ha"][stars]) / np.median(m["Ha"][neb & ~stars])
+    after = np.median(c[stars]) / np.median(c[neb & ~stars])
+    assert after < before
+    with pytest.raises(ValueError):
+        auto.continuum_subtract(m["Ha"], m["R"], nb_bw=120, bb_bw=100)
+
+
+def test_palettes_put_lines_where_they_belong():
+    m, _ = _masters(2)
+    h = auto.hoo(m["Ha"], m["OIII"])
+    np.testing.assert_allclose(h[..., 1], h[..., 2])
+    np.testing.assert_allclose(h[..., 0], auto.to_unit(m["Ha"]))
+    s = auto.sho(m["SII"], m["Ha"], m["OIII"])
+    np.testing.assert_allclose(s[..., 1], auto.to_unit(m["Ha"]))
+    fx = auto.foraxx(m["Ha"], m["OIII"], m["SII"])
+    assert fx.shape == s.shape and 0 <= fx.min() and fx.max() <= 1
+    np.testing.assert_allclose(fx[..., 2], auto.to_unit(m["OIII"]))
+    fo = auto.foraxx(m["Ha"], m["OIII"])  # no SII: red falls back to Ha
+    np.testing.assert_allclose(fo[..., 0], auto.to_unit(m["Ha"]), atol=1e-6)
+
+
+def test_dualband_extraction():
+    c = np.zeros((4, 4, 3), np.float32)
+    c[..., 0], c[..., 1], c[..., 2] = 1.0, 0.2, 0.4
+    ha, o3 = auto.extract_dualband(c)
+    assert ha.mean() == 1.0 and np.isclose(o3.mean(), 0.3)
+
+
+def test_stats_and_scores():
+    m, _ = _masters(3)
+    red = auto.image_stats(auto.hoo(m["Ha"], m["Ha"] * 0 + 0.02))
+    teal = auto.image_stats(auto.hoo(m["Ha"] * 0 + 0.02, m["OIII"]))
+    assert len(red["hue_hist"]) == 18 and abs(sum(red["hue_hist"]) - 1) < 1e-6
+    assert np.argmax(red["hue_hist"]) in (0, 17)  # red hue
+    assert 8 <= np.argmax(teal["hue_hist"]) <= 11  # cyan
+    assert auto.distance(red, red)["total"] < 1e-9 and auto.match_score(0) == 100
+    assert auto.distance(red, teal)["total"] > 0.5 and auto.match_score(auto.distance(red, teal)["total"]) < 50
+    json.dumps(red)  # derived numbers only
+
+
+def test_target_names():
+    assert auto.normalize_target("Messier 042") == "M42"
+    assert auto.normalize_target("NGC 7000") == "NGC7000"
+    assert auto.normalize_target("Orion Nebula") == "M42"
+    assert auto.resolve_target(None, "", "M42 mixed filters") == "M42"
+    assert auto.resolve_target("north america nebula tonight") == "NGC7000"
+    assert auto.resolve_target("my backyard") is None
+
+
+def test_auto_picks_the_candidate_closest_to_the_references():
+    m, _ = _masters(4)
+    have = {k: m[k] for k in ("Ha", "OIII")}
+    hoo_ref = auto.image_stats(auto.hoo(m["Ha"], m["OIII"], 0.4))
+    prov = auto.FixtureProvider(data={"M42": [{"title": "ref", "url": "https://example.test/1", "palette": "HOO",
+                                               "stats": hoo_ref}] * 3})
+    res, img = auto.auto_blend(have, "Messier 42", prov)
+    assert res.recipe == "HOO" and res.params == {"ha_in_green": 0.4} and res.score >= 95
+    assert res.compared == 3 and res.target == "M42" and "3 reference images of M42" in res.reason
+    assert img.shape == m["color"].shape and res.references[0]["url"] == "https://example.test/1"
+    none, _ = auto.auto_blend(have, "M1", prov)
+    assert none.compared == 0 and none.score == 0 and "no reference images" in none.reason
+
+
+def test_auto_harbg_strengths_scale_with_snr():
+    m, _ = _masters(5)
+    fam, cands, reason = auto.build_candidates({"color": m["color"], "Ha": m["Ha"]}, {"color": 2700, "Ha": 3600})
+    assert fam == "HaRGB" and len(cands) == 3 and "Ha SNR" in reason
+    scales = [c.params["scale"] for c in cands]
+    assert scales == sorted(scales) and scales[0] > 0
+    reds = [c.image[..., 0].mean() for c in cands]
+    assert reds == sorted(reds)  # more Ha -> redder
+
+
+def test_mock_fixture_is_labelled_and_loads():
+    p = auto.FixtureProvider()
+    refs = p.references("M42", "HaRGB")
+    assert refs and all(r.palette == "HaRGB" and r.url.startswith("mock://") for r in refs)
+    assert "MOCK" in p.data["_note"]
+
+
+def test_astrobin_provider_keeps_only_numbers(tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    mm = _masters(6)[0]
+    Image.fromarray((auto.hoo(mm["Ha"], mm["OIII"]) * 255).astype(np.uint8)).save(buf, "JPEG")
+    calls = []
+
+    class R:
+        def __init__(self, data=None, content=b""):
+            self._d, self.content = data, content
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._d
+
+    class Http:
+        def get(self, url, params=None):
+            calls.append((url, params))
+            if "api/v1/image" in url:
+                assert params["subjects"] == "M42" and params["api_key"] == "k" and params["api_secret"] == "s"
+                return R({"objects": [{"title": "M42 in HOO", "hash": "abc", "likes": 9,
+                                       "url_regular": "https://cdn.test/abc.jpg"}]})
+            return R(content=buf.getvalue())
+
+    prov = auto.AstroBinProvider("k", "s", cache_dir=tmp_path, http=Http())
+    refs = prov.references("Messier 42", "HOO")
+    assert len(refs) == 1 and refs[0].palette == "HOO" and refs[0].url == "https://www.astrobin.com/abc/"
+    cached = json.loads((tmp_path / "astrobin_M42.json").read_text())
+    assert set(cached[0]) == {"title", "url", "palette", "stats"}  # no pixels, no image URL
+    assert not list(tmp_path.glob("*.jpg"))
+    n = len(calls)
+    prov.references("M42")  # served from the derived-number cache
+    assert len(calls) == n
+
+
+def test_session_auto_blend_saves_its_own_fits(tmp_path):
+    s = StackSession.create(tmp_path / "stack", name="M42 auto")
+    s.join("j", "J", host=True)
+    with pytest.raises(SessionError):
+        s.auto_blend()
+    for p in _write(tmp_path / "in", justin_rig(), 2):
+        s.add_sub("j", p, rig="osc")
+    for p in _write(tmp_path / "in", _mono_rig("m_ha", (1.0, .05, .02), 31), 2, "Ha", exptime=180.0):
+        s.add_sub("j", p, rig="mono")
+    r = s.auto_blend(provider=auto.FixtureProvider())
+    assert r["recipe"] == "HaRGB" and r["target"] == "M42" and r["compared"] > 0 and r["provider"] == "fixture"
+    from astropy.io import fits
+    with fits.open(r["outputs"]["fits"]) as h:
+        assert h[0].header["FILTER"] == "HaRGB"
+    assert s.status()["auto"]["recipe"] == "HaRGB"

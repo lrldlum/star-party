@@ -158,3 +158,19 @@ def test_per_filter_masters_and_ha_blend_api(client, tmp_path):
     bad = client.post(f"/api/stacks/{sid}/blend", json={"target": "R", "mode": "lighten"}, headers=H("amy"))
     assert bad.status_code == 400
     assert client.post(f"/api/stacks/{sid}/blend", json={"target": "R"}, headers=H("mallory")).status_code == 403
+    # round 3: any narrowband source, its own key and file
+    assert client.post(f"/api/stacks/{sid}/blend", json={"source": "OIII", "target": "G"},
+                       headers=H("amy")).status_code == 409  # no OIII master
+    g = client.post(f"/api/stacks/{sid}/blend", json={"source": "Ha", "target": "G", "mode": "max"}, headers=H("amy"))
+    assert g.status_code == 200 and g.json()["key"] == "Ha_G"
+    f = client.get(f"/api/stacks/{sid}/blend/Ha_G/fits", headers=H("amy"))
+    assert f.status_code == 200 and "RGB_Ha-to-G" in f.headers["content-disposition"]
+    assert client.get(f"/api/stacks/{sid}/blend/Hb_G/fits", headers=H("amy")).status_code == 404
+    c = client.post(f"/api/stacks/{sid}/combine", json={}, headers=H("amy"))
+    assert c.status_code == 409 and "missing R, G, B" in c.json()["detail"]
+    assert client.get(f"/api/stacks/{sid}/combine/rgb/preview", headers=H("amy")).status_code == 404
+    a = client.post(f"/api/stacks/{sid}/auto", json={"target": "M42"}, headers=H("amy"))
+    assert a.status_code == 200, a.text
+    assert a.json()["recipe"] == "HaRGB" and a.json()["compared"] > 0
+    assert "not endorsed or certified by AstroBin" in a.json()["notice"]
+    assert client.get(f"/api/stacks/{sid}/auto/preview", headers=H("amy")).headers["content-type"] == "image/jpeg"

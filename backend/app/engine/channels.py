@@ -37,6 +37,8 @@ OTHER = "other"
 # Blend modes the app offers for each target (first one is the default).
 BLEND_MODES = {
     "R": ("screen", "max", "add"),
+    "G": ("screen", "max", "add"),
+    "B": ("screen", "max", "add"),
     "L": ("lighten", "add", "screen"),
 }
 
@@ -129,40 +131,56 @@ def _mix(base: np.ndarray, ha: np.ndarray, strength: float, mode: str, white: fl
     return (1.0 - strength) * base + strength * blended
 
 
-def blend_ha(master: np.ndarray, ha: np.ndarray, target: str = "R", strength: float = 0.5,
-             mode: str | None = None) -> np.ndarray:
-    """Blend an Ha master into the red channel or the luminance of a master.
+PLANE = {"R": 0, "G": 1, "B": 2}
+_TARGET_ALIASES = {"r": "R", "red": "R", "g": "G", "green": "G", "b": "B", "blue": "B",
+                   "l": "L", "lum": "L", "luminance": "L"}
 
-    ``master`` is either an RGB master (H x W x 3) or a mono master (H x W) such
-    as the L or R channel master. ``ha`` is the Ha master on the same grid
-    (H x W, or H x W x 3 with identical planes). Both are linear and on the
-    shared reference grid.
 
-    target="R": the red plane of an RGB master (or the mono R master) becomes
-        mix(R, Ha). Green and blue are untouched.
-    target="L": for a mono L master, L becomes mix(L, Ha). For an RGB master,
-        its luminance becomes mix(L, Ha) and every pixel's R, G, B are scaled
-        by L'/L, which keeps hue and saturation (no pink cast).
+def _norm_target(target: str) -> str:
+    return _TARGET_ALIASES.get(str(target).lower(), target)
 
-    ``strength`` is 0..1 (0 returns the input unchanged, 1 is the full blend).
-    ``mode``: "screen", "max" or "add" for R; "lighten", "add" or "screen" for L.
-    NaNs (pixels outside the frame overlap) stay NaN.
-    """
-    target = {"r": "R", "red": "R", "l": "L", "lum": "L", "luminance": "L"}.get(str(target).lower(), target)
-    if target not in BLEND_MODES:
-        raise ValueError("target must be 'R' or 'L'")
-    mode = (mode or BLEND_MODES[target][0]).lower()
-    if mode not in BLEND_MODES[target]:
-        raise ValueError(f"mode for Ha to {target} must be one of {', '.join(BLEND_MODES[target])}")
+
+def _check_strength(strength: float) -> float:
     strength = float(strength)
     if not np.isfinite(strength) or strength < 0.0 or strength > 1.0:
         raise ValueError("strength must be between 0 and 1")
+    return strength
+
+
+def blend_narrowband(master: np.ndarray, nb: np.ndarray, target: str = "R", strength: float = 0.5,
+                     mode: str | None = None, source: str = "Ha") -> np.ndarray:
+    """Blend a narrowband master (Ha, OIII or SII) into R, G, B or the luminance of a master.
+
+    ``master`` is an RGB master (H x W x 3) or a mono master (H x W, e.g. the L,
+    R, G or B filter master). ``nb`` is the narrowband master on the same grid
+    (H x W, or H x W x 3 with identical planes). Both are linear.
+
+    target R/G/B: that plane of an RGB master (or the whole mono master) becomes
+        mix(plane, nb); the other planes are untouched. Typical: Ha->R, OIII->G
+        or B, SII->R.
+    target L: a mono L master becomes mix(L, nb); for an RGB master its
+        luminance becomes mix(L, nb) and R, G, B are scaled by L'/L, which keeps
+        hue and saturation.
+
+    ``strength`` 0..1 (0 = unchanged). ``mode``: screen | max | add for R/G/B,
+    lighten | add | screen for L. The narrowband sky is matched to the target's
+    sky first, so only emission is lifted. NaNs stay NaN. Inputs are not modified.
+    """
+    target = _norm_target(target)
+    if target not in BLEND_MODES:
+        raise ValueError("target must be R, G, B or L")
+    if source not in NARROWBAND:
+        raise ValueError("source must be Ha, OIII or SII")
+    mode = (mode or BLEND_MODES[target][0]).lower()
+    if mode not in BLEND_MODES[target]:
+        raise ValueError(f"mode for {source} to {target} must be one of {', '.join(BLEND_MODES[target])}")
+    strength = _check_strength(strength)
     base = np.asarray(master, np.float32)
-    h = np.asarray(ha, np.float32)
+    h = np.asarray(nb, np.float32)
     if h.ndim == 3:
         h = h[..., 0]
     if base.shape[:2] != h.shape:
-        raise ValueError(f"Ha master {h.shape} is not on the same grid as the master {base.shape[:2]}")
+        raise ValueError(f"{source} master {h.shape} is not on the same grid as the master {base.shape[:2]}")
     if strength == 0.0:
         return base.copy()
     finite = np.isfinite(base) & (np.isfinite(h)[..., None] if base.ndim == 3 else np.isfinite(h))
@@ -170,15 +188,108 @@ def blend_ha(master: np.ndarray, ha: np.ndarray, target: str = "R", strength: fl
     out = base.copy()
     if base.ndim == 2:
         out = _mix(base, h, strength, mode, white).astype(np.float32)
-    elif target == "R":
-        out[..., 0] = _mix(base[..., 0], h, strength, mode, white)
+    elif target in PLANE:
+        c = PLANE[target]
+        out[..., c] = _mix(base[..., c], h, strength, mode, white)
     else:
         lum = _lum(base)
         new_lum = _mix(lum, h, strength, mode, white)
         floor = max(abs(_sky(lum)) * 1e-3, 1e-6)
         ratio = np.where(lum > floor, new_lum / np.maximum(lum, floor), 1.0)
-        # dark pixels (ratio undefined): add the luminance lift equally to all planes
         lift = np.where(lum > floor, 0.0, new_lum - lum)
         out = base * ratio[..., None] + lift[..., None]
-    out = np.where(finite, out, np.nan).astype(np.float32)
-    return out
+    return np.where(finite, out, np.nan).astype(np.float32)
+
+
+def blend_ha(master: np.ndarray, ha: np.ndarray, target: str = "R", strength: float = 0.5,
+             mode: str | None = None) -> np.ndarray:
+    """Ha into R (or any plane) or L. Kept for callers of the first version; see blend_narrowband."""
+    return blend_narrowband(master, ha, target, strength, mode, source="Ha")
+
+
+def product_name(source: str, target: str) -> str:
+    """Astro shorthand for a blend: HaRGB (Ha->R), HaLRGB (Ha->L), RGB+OIII>G, OIIILRGB, ..."""
+    target = _norm_target(target)
+    if target == "L":
+        return f"{source}LRGB"
+    if source == "Ha" and target == "R":
+        return "HaRGB"
+    return f"RGB+{source}>{target}"
+
+
+# ---------------------------------------------------------------- RGB combine
+COMBINE_MODES = ("average", "lighten")  # first is the default
+
+
+def _robust(plane: np.ndarray) -> tuple[float, float]:
+    """(background, signal scale): median sky and the 99.5th-percentile height above it."""
+    v = np.asarray(plane, np.float64)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return 0.0, 1.0
+    bg = float(np.median(v))
+    top = float(np.percentile(v, 99.5)) - bg
+    if top <= 0:
+        top = float(np.median(np.abs(v - bg))) * 1.4826 * 10
+    return bg, max(top, 1e-9)
+
+
+def combine_rgb(r: np.ndarray, g: np.ndarray, b: np.ndarray, weights=(1.0, 1.0, 1.0)) -> np.ndarray:
+    """Build an RGB composite from the mono R, G and B filter masters.
+
+    All three must be on the shared reference grid (they are, coming out of
+    the session). Each channel's background is moved to 0 and its signal scale
+    (99.5th percentile above the sky) to the mean scale of the three, so a
+    filter shot with more subs or a faster filter does not tint the result;
+    then the optional per-channel ``weights`` (white balance) are applied.
+    Returns H x W x 3 float32, linear, NaN where any channel has no data.
+    """
+    planes = [np.asarray(p, np.float32) for p in (r, g, b)]
+    planes = [p[..., 0] if p.ndim == 3 else p for p in planes]
+    if not (planes[0].shape == planes[1].shape == planes[2].shape):
+        raise ValueError("R, G and B masters are not on the same grid")
+    w = [float(x) for x in weights]
+    if len(w) != 3 or any((not np.isfinite(x)) or x < 0 or x > 4 for x in w):
+        raise ValueError("weights must be three numbers between 0 and 4")
+    stats = [_robust(p) for p in planes]
+    scale = float(np.mean([s for _, s in stats]))
+    out = np.stack([(p - bg) / s * scale * wi for p, (bg, s), wi in zip(planes, stats, w)], axis=-1)
+    bad = ~np.all(np.isfinite(out), axis=-1)
+    out[bad] = np.nan
+    return out.astype(np.float32)
+
+
+def blend_rgb_into_color(color: np.ndarray, rgb: np.ndarray, strength: float = 0.5,
+                         mode: str | None = None) -> np.ndarray:
+    """Add a mono-RGB composite to the OSC color master.
+
+    Each composite plane gets the color master's sky level for that plane,
+    and the whole composite one brightness scale (its luminance matched to the
+    color master's luminance). So the result keeps the color master's
+    brightness and sky, and takes on the composite's per-filter color balance,
+    signal and lower noise. mode "average": weighted average (1-s)*color + s*rgb.
+    mode "lighten": (1-s)*color + s*max(color, rgb). Pixels where either has
+    no data keep the color master's value (NaN stays NaN).
+    """
+    mode = (mode or COMBINE_MODES[0]).lower()
+    if mode not in COMBINE_MODES:
+        raise ValueError(f"mode must be one of {', '.join(COMBINE_MODES)}")
+    strength = _check_strength(strength)
+    base = np.asarray(color, np.float32)
+    comp = np.asarray(rgb, np.float32)
+    if base.ndim != 3 or comp.ndim != 3 or base.shape != comp.shape:
+        raise ValueError("color master and RGB composite must both be H x W x 3 on the same grid")
+    if strength == 0.0:
+        return base.copy()
+    out = base.copy()
+    _, s_lb = _robust(_lum(base))
+    _, s_lc = _robust(_lum(comp))
+    k = s_lb / s_lc
+    for c in range(3):
+        bg_b, _ = _robust(base[..., c])
+        bg_c, _ = _robust(comp[..., c])
+        matched = (comp[..., c] - bg_c) * k + bg_b
+        other = matched if mode == "average" else np.maximum(base[..., c], matched)
+        mixed = (1.0 - strength) * base[..., c] + strength * other
+        out[..., c] = np.where(np.isfinite(matched), mixed, base[..., c])
+    return out.astype(np.float32)

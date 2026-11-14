@@ -1,19 +1,23 @@
-// Master screen with per-filter tabs: Color, L, R, G, B, Ha, OIII, SII, and Blend (Ha -> R / Ha -> L).
+// Master screen with per-filter tabs: Color, L, R, G, B, Ha, OIII, SII, RGB (mono R+G+B combined into the
+// color master) and Blend (Ha / OIII / SII into R, G, B or Lum, plus Auto).
 // Data: the party's engine stack (/api/stacks?party_id=...) when there is one, else the target's
 // per-filter masters from /api/parties/{id} (view only; blending needs the engine stack).
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Dimensions, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, getServer, getToken } from "../src/api";
 import {
-  BLEND_MODES, type BlendSettings, type BlendTarget, type MasterRow, type TabKey, blendBody, blendSaveLabel, buildTabs,
-  clampStrength, defaultBlend, defaultTab, formatIntegration, masterFileName,
+  type AutoResult, BLEND_MODES, BLEND_TARGETS, COMBINE_MODES, type BlendSettings, type CombineSettings, type MasterRow,
+  NATURAL_TARGET, TAB_ACCENT, TARGET_LABEL, type TabKey, autoComparedText, blendBody, blendSaveLabel, blendSources,
+  buildTabs, clampStrength, combineBody, defaultBlend, defaultCombine, defaultTab, formatIntegration, masterFileName,
+  tweakFromAuto,
 } from "../src/masters";
 import { colors } from "../src/theme";
 
 type Source = { kind: "stack"; id: string } | { kind: "target"; id: number } | null;
+type ExportKey = TabKey | "auto";
 
 export default function MasterScreen() {
   const { party } = useLocalSearchParams<{ party: string }>();
@@ -25,8 +29,11 @@ export default function MasterScreen() {
   const [name, setName] = useState("Master");
   const [tab, setTab] = useState<TabKey | null>(null);
   const [blend, setBlend] = useState<BlendSettings>(defaultBlend("R"));
-  const [blendVersion, setBlendVersion] = useState(0);
-  const [blendBusy, setBlendBusy] = useState(false);
+  const [combine, setCombine] = useState<CombineSettings>(defaultCombine());
+  const [blendMode, setBlendMode] = useState<"manual" | "auto">("manual");
+  const [auto, setAuto] = useState<AutoResult | null>(null);
+  const [version, setVersion] = useState(0);
+  const [busy, setBusy] = useState(false);
   const [split, setSplit] = useState(50);
   const [error, setError] = useState("");
   const [busyFile, setBusyFile] = useState(false);
@@ -67,8 +74,11 @@ export default function MasterScreen() {
   const tabs = buildTabs(rows);
   const active = tab ?? defaultTab(tabs, primary);
   const current = tabs.find((t) => t.key === active)!;
+  const sources = blendSources(tabs);
   const auth = token ? { Authorization: `Bearer ${token}` } : undefined;
   const width = Dimensions.get("window").width - 32;
+  const has = (ch: string) => rows.some((r) => r.channel === ch && r.subs);
+  const stackId = source?.kind === "stack" ? source.id : null;
 
   function channelUri(ch: string) {
     if (!source) return null;
@@ -76,39 +86,55 @@ export default function MasterScreen() {
     return `${server}/api/targets/${source.id}/masters/${ch}/preview.png`;
   }
 
-  // Ask the engine for a blend render; debounced so dragging the strength does not flood it.
-  function requestBlend(next: BlendSettings) {
-    setBlend(next);
+  // Ask the engine for a render; debounced so dragging a control does not flood it.
+  function schedule(run: () => Promise<unknown>) {
     if (timer.current) clearTimeout(timer.current);
-    if (source?.kind !== "stack") return;
+    if (!stackId) return;
     timer.current = setTimeout(async () => {
-      setBlendBusy(true);
+      setBusy(true);
       try {
-        await api(`/api/stacks/${source.id}/blend`, { method: "POST", body: JSON.stringify(blendBody(next)) });
-        setBlendVersion((v) => v + 1);
+        await run();
+        setVersion((v) => v + 1);
         setError("");
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not blend.");
+        setError(err instanceof Error ? err.message : "Could not render.");
       } finally {
-        setBlendBusy(false);
+        setBusy(false);
       }
     }, 350);
   }
+  const postBlend = (b: BlendSettings) => api(`/api/stacks/${stackId}/blend`, { method: "POST", body: JSON.stringify(blendBody(b)) });
+  const postCombine = (c: CombineSettings) => api(`/api/stacks/${stackId}/combine`, { method: "POST", body: JSON.stringify(combineBody(c)) });
+  function requestBlend(next: BlendSettings) { setBlend(next); schedule(() => postBlend(next)); }
+  function requestCombine(next: CombineSettings) { setCombine(next); schedule(() => postCombine(next)); }
+  function runAuto() {
+    schedule(async () => setAuto(await api(`/api/stacks/${stackId}/auto`, { method: "POST", body: "{}" })));
+  }
+  function tweak() {
+    const t = auto && tweakFromAuto(auto);
+    setBlendMode("manual");
+    requestBlend(t ?? blend);
+  }
 
   useEffect(() => {
-    if (active === "blend" && !current.empty && blendVersion === 0) requestBlend(blend);
+    if (current.empty || version !== 0) return;
+    if (active === "blend") requestBlend(blend);
+    if (active === "rgb") requestCombine(combine);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, current.empty, source?.kind]);
 
-  function fitsUrl(key: TabKey) {
+  function fitsUrl(key: ExportKey) {
     if (!source) return null;
-    if (key === "blend") return source.kind === "stack" ? `${server}/api/stacks/${source.id}/blend/${blend.target}/fits` : null;
-    if (source.kind === "stack") return `${server}/api/stacks/${source.id}/masters/${key}/fits`;
+    const st = source.kind === "stack" ? `${server}/api/stacks/${source.id}` : null;
+    if (key === "blend") return st && `${st}/blend/${blend.source}_${blend.target}/fits`;
+    if (key === "rgb") return st && `${st}/combine/${has("color") ? "color" : "rgb"}/fits`;
+    if (key === "auto") return st && `${st}/auto/fits`;
+    if (st) return `${st}/masters/${key}/fits`;
     return `${server}/api/targets/${source.id}/masters/${key}/master.fits`;
   }
 
-  // Download the linear FITS (master or saved blend) to the cache, then save or share it from the share sheet.
-  async function exportFits(key: TabKey, share: boolean) {
+  // Download the FITS (master, blend, combine or Auto result) to the cache, then save or share it.
+  async function exportFits(key: ExportKey, share: boolean) {
     const url = fitsUrl(key);
     if (!url) {
       setError("Blending runs on the party stack; this target has none yet.");
@@ -116,11 +142,10 @@ export default function MasterScreen() {
     }
     setBusyFile(true);
     try {
-      if (key === "blend") {
-        // make sure the saved blend matches what is on screen before exporting it
-        await api(`/api/stacks/${(source as { id: string }).id}/blend`, { method: "POST", body: JSON.stringify(blendBody(blend)) });
-      }
-      const dest = new File(Paths.cache, masterFileName(name, key, blend.target));
+      // make sure the saved product matches what is on screen before exporting it
+      if (key === "blend") await postBlend(blend);
+      if (key === "rgb") await postCombine(combine);
+      const dest = new File(Paths.cache, masterFileName(name, key, blend.target, blend.source, auto?.recipe));
       if (dest.exists) dest.delete();
       const file = await File.downloadFileAsync(url, dest, { headers: auth });
       if (await Sharing.isAvailableAsync()) {
@@ -134,102 +159,222 @@ export default function MasterScreen() {
     }
   }
 
-  const beforeUri = channelUri(blend.target === "R" ? (rows.some((r) => r.channel === "color" && r.subs) ? "color" : "R")
-    : (rows.some((r) => r.channel === "L" && r.subs) ? "L" : "color"));
-  const afterUri = source?.kind === "stack" ? `${server}/api/stacks/${source.id}/blend/${blend.target}/preview?v=${blendVersion}` : null;
+  const blendBase = blend.target === "L" ? (has("L") ? "L" : "color") : (has("color") ? "color" : blend.target);
+  const st = stackId ? `${server}/api/stacks/${stackId}` : null;
+  const blendAfter = st && `${st}/blend/${blend.source}_${blend.target}/preview?v=${version}`;
+  const combineAfter = st && `${st}/combine/${has("color") ? "color" : "rgb"}/preview?v=${version}`;
+  const autoAfter = st && auto ? `${st}/auto/preview?v=${version}` : null;
+
+  function Compare({ before, after }: { before: string | null; after: string | null }) {
+    return (
+      <>
+        <View style={styles.frame}>
+          {after ? <Image source={{ uri: after, headers: auth }} style={styles.preview} resizeMode="cover" /> : null}
+          {before ? (
+            <View style={[styles.before, { width: (width * split) / 100 }]}>
+              <Image source={{ uri: before, headers: auth }} style={{ width, height: 220 }} resizeMode="cover" />
+            </View>
+          ) : null}
+          <Text style={[styles.badge, { left: 8 }]}>Before</Text>
+          <Text style={[styles.badge, { right: 8 }]}>{busy ? "Rendering…" : "After"}</Text>
+        </View>
+        <View style={styles.row}>
+          <Pressable onPress={() => setSplit(Math.max(0, split - 25))}><Text style={styles.link}>◀ Before</Text></Pressable>
+          <Pressable onPress={() => setSplit(Math.min(100, split + 25))}><Text style={styles.link}>After ▶</Text></Pressable>
+        </View>
+      </>
+    );
+  }
+
+  function Strength({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+    return (
+      <>
+        <Text style={styles.label}>Strength · {value}%</Text>
+        <View style={styles.stepper}>
+          <Pressable style={styles.stepBtn} onPress={() => onChange(clampStrength(value - 5))} accessibilityLabel="Less"><Text style={styles.stepText}>−</Text></Pressable>
+          <View style={styles.track}><View style={[styles.fill, { width: `${value}%` }]} /></View>
+          <Pressable style={styles.stepBtn} onPress={() => onChange(clampStrength(value + 5))} accessibilityLabel="More"><Text style={styles.stepText}>+</Text></Pressable>
+        </View>
+        <View style={styles.row}>
+          {[0, 25, 50, 75, 100].map((v) => (
+            <Pressable key={v} onPress={() => onChange(v)}><Text style={[styles.link, value === v && { color: colors.amber }]}>{v}%</Text></Pressable>
+          ))}
+        </View>
+      </>
+    );
+  }
+
+  function Seg<T extends string>({ items, value, onPick }: {
+    items: { key: T; label: string; enabled?: boolean; dot?: string }[]; value: T; onPick: (k: T) => void;
+  }) {
+    return (
+      <View style={styles.seg}>
+        {items.map((it) => {
+          const on = it.key === value;
+          const off = it.enabled === false;
+          return (
+            <Pressable key={it.key} disabled={off} accessibilityState={{ selected: on, disabled: off }}
+              style={[styles.segBtn, on && styles.segOn, off && { opacity: 0.4 }]} onPress={() => onPick(it.key)}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                {it.dot ? <View style={[styles.dot, { backgroundColor: it.dot }]} /> : null}
+                <Text style={[styles.segText, on && styles.segTextOn]}>{it.label}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  }
+
+  function renderChannel() {
+    if (current.empty) {
+      return (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>No subs yet for {current.key === "color" ? "Color" : `the ${current.label} filter`}</Text>
+          <Text style={styles.muted}>{current.emptyText} Subs are grouped by the FILTER in their FITS header.</Text>
+        </View>
+      );
+    }
+    return (
+      <>
+        <View style={styles.frame}>
+          {channelUri(active) ? <Image source={{ uri: channelUri(active)!, headers: auth }} style={styles.preview} resizeMode="cover" /> : null}
+        </View>
+        <View style={styles.stats}>
+          <Stat label="Subs" value={String(current.subs)} />
+          <Stat label="Integration" value={formatIntegration(current.exposureSec)} />
+          <Stat label="Rigs" value={String(current.rigs)} />
+        </View>
+        <Text style={styles.muted}>{current.key === "color" ? "The same master as Live stack: one-shot-color subs, debayered and stacked. Mono filters have their own tabs." : `Mono subs shot through ${current.label}.`} Linear FITS master on the shared grid.</Text>
+        <Actions primary={busyFile ? "Getting FITS…" : `Download ${current.label} FITS`} onPrimary={() => exportFits(active, false)}
+          onShare={() => exportFits(active, true)} disabled={busyFile} />
+      </>
+    );
+  }
+
+  function renderRgb() {
+    if (current.empty) {
+      return (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>{current.summary}</Text>
+          <Text style={styles.muted}>{current.emptyText} RGB combine builds one color image from the mono R, G and B masters, then adds it to the Color master.</Text>
+        </View>
+      );
+    }
+    const w = combine.weights;
+    return (
+      <>
+        <Compare before={has("color") ? channelUri("color") : null} after={combineAfter} />
+        <Text style={styles.muted}>Mono R, G and B: background and brightness matched per channel, then added to the Color master.</Text>
+        {(["R", "G", "B"] as const).map((ch, i) => (
+          <View key={ch} style={styles.weightRow}>
+            <View style={[styles.dot, { backgroundColor: TAB_ACCENT[ch] }]} />
+            <Text style={styles.weightLabel}>{ch} weight · {w[i].toFixed(2)}</Text>
+            <Pressable style={styles.stepBtn} accessibilityLabel={`${ch} weight down`}
+              onPress={() => requestCombine({ ...combine, weights: w.map((x, j) => (j === i ? Math.max(0, +(x - 0.05).toFixed(2)) : x)) as CombineSettings["weights"] })}>
+              <Text style={styles.stepText}>−</Text></Pressable>
+            <Pressable style={styles.stepBtn} accessibilityLabel={`${ch} weight up`}
+              onPress={() => requestCombine({ ...combine, weights: w.map((x, j) => (j === i ? Math.min(4, +(x + 0.05).toFixed(2)) : x)) as CombineSettings["weights"] })}>
+              <Text style={styles.stepText}>+</Text></Pressable>
+          </View>
+        ))}
+        {has("color") ? (
+          <>
+            <Strength value={combine.strength} onChange={(v) => requestCombine({ ...combine, strength: v })} />
+            <Text style={styles.label}>Mix mode</Text>
+            <Seg items={COMBINE_MODES.map((m) => ({ key: m.key as string, label: m.label }))} value={combine.mode}
+              onPick={(k) => requestCombine({ ...combine, mode: k })} />
+            <Text style={styles.muted}>{COMBINE_MODES.find((m) => m.key === combine.mode)?.hint}. The filter masters are not changed; the result is saved as its own FITS.</Text>
+          </>
+        ) : <Text style={styles.muted}>No Color master: the RGB composite is saved on its own.</Text>}
+        <Actions primary={busyFile ? "Saving…" : has("color") ? "Save as OSC+RGB" : "Save as RGB"} onPrimary={() => exportFits("rgb", false)}
+          onShare={() => exportFits("rgb", true)} disabled={busyFile || !stackId} />
+      </>
+    );
+  }
+
+  function renderBlend() {
+    if (current.empty) {
+      return (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>Nothing to blend yet</Text>
+          <Text style={styles.muted}>{current.emptyText}</Text>
+        </View>
+      );
+    }
+    return (
+      <>
+        <Seg items={[{ key: "manual", label: "Manual" }, { key: "auto", label: "✦ Auto" }]} value={blendMode}
+          onPick={(k) => { setBlendMode(k); if (k === "auto" && !auto) runAuto(); }} />
+        {blendMode === "auto" ? renderAuto() : (
+          <>
+            <Text style={styles.label}>Add</Text>
+            <Seg items={sources.map((s) => ({ key: s.key, label: s.key, enabled: s.enabled, dot: TAB_ACCENT[s.key] }))} value={blend.source}
+              onPick={(k) => requestBlend({ ...defaultBlend(NATURAL_TARGET[k], k), strength: blend.strength })} />
+            {sources.filter((s) => !s.enabled).map((s) => <Text key={s.key} style={styles.hint}>{s.key}: {s.reason}</Text>)}
+            <Text style={styles.label}>Into</Text>
+            <Seg items={BLEND_TARGETS.map((t) => ({ key: t, label: TARGET_LABEL[t], dot: t === "L" ? TAB_ACCENT.L : TAB_ACCENT[t] }))} value={blend.target}
+              onPick={(t) => requestBlend({ ...defaultBlend(t, blend.source), strength: blend.strength })} />
+            <Compare before={channelUri(blendBase)} after={blendAfter} />
+            <Strength value={blend.strength} onChange={(v) => requestBlend({ ...blend, strength: v })} />
+            <Text style={styles.label}>Blend mode</Text>
+            <Seg items={BLEND_MODES[blend.target].map((m) => ({ key: m.key, label: m.label }))} value={blend.mode}
+              onPick={(k) => requestBlend({ ...blend, mode: k })} />
+            <Text style={styles.muted}>{BLEND_MODES[blend.target].find((m) => m.key === blend.mode)?.hint}. The filter masters are not changed; the blend is saved as its own FITS.</Text>
+            <Actions primary={busyFile ? "Saving…" : blendSaveLabel(blend.target, blend.source)} onPrimary={() => exportFits("blend", false)}
+              onShare={() => exportFits("blend", true)} disabled={busyFile || !stackId} />
+          </>
+        )}
+        {!stackId ? <Text style={styles.muted}>Blending runs on the party stack. This target has no party stack yet.</Text> : null}
+      </>
+    );
+  }
+
+  function renderAuto() {
+    if (!auto) return <Text style={styles.muted}>{busy ? "Picking a recipe…" : "Auto picks a recipe from your masters."}</Text>;
+    const ref = auto.references[0];
+    return (
+      <>
+        <View style={styles.card}>
+          <Text style={styles.kicker}>AUTO · {auto.recipe}</Text>
+          <Text style={styles.cardTitle}>{auto.label}</Text>
+          <Text style={styles.muted}>{auto.summary}</Text>
+          <View style={styles.row}>
+            <Stat label="Match" value={`${auto.score}/100`} />
+            <Stat label="References" value={String(auto.compared)} />
+          </View>
+          <Text style={styles.hint}>{autoComparedText(auto)}</Text>
+          {ref && ref.url.startsWith("https://") ? (
+            <Pressable onPress={() => Linking.openURL(ref.url)}><Text style={styles.link}>Closest reference: {ref.title}</Text></Pressable>
+          ) : null}
+        </View>
+        <Compare before={channelUri(has("color") ? "color" : "Ha")} after={autoAfter} />
+        <Actions primary={busyFile ? "Saving…" : `Apply · save as ${auto.recipe}`} onPrimary={() => exportFits("auto", false)}
+          onShare={() => exportFits("auto", true)} disabled={busyFile || !stackId} />
+        <Pressable onPress={tweak} accessibilityRole="button"><Text style={styles.link}>Tweak in Manual ›</Text></Pressable>
+        <Text style={styles.hint}>{auto.provider === "astrobin" ? auto.notice
+          : "Mock stats until an AstroBin API key is added. Only numbers are compared; AstroBin images are never stored or shown."}</Text>
+      </>
+    );
+  }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Text style={styles.kicker}>MASTER</Text>
       <Text style={styles.title}>{name}</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabs} contentContainerStyle={{ gap: 8 }}
         accessibilityRole="tablist">
         {tabs.map((t) => (
           <Pressable key={t.key} onPress={() => setTab(t.key)} accessibilityRole="tab"
             accessibilityState={{ selected: t.key === active }}
-            accessibilityLabel={`${t.label} master, ${t.summary}`}
+            accessibilityLabel={`${t.label}, ${t.summary}`}
             style={[styles.chip, t.key === active && styles.chipOn, t.empty && t.key !== active && styles.chipEmpty]}>
-            {t.key !== "blend" ? <View style={[styles.dot, { backgroundColor: t.accent, opacity: t.empty ? 0.35 : 1 }]} /> : null}
+            {t.key === "rgb" ? (["R", "G", "B"] as const).map((c) => <View key={c} style={[styles.dot, { marginRight: -3, backgroundColor: TAB_ACCENT[c], opacity: t.empty ? 0.35 : 1 }]} />)
+              : t.key !== "blend" ? <View style={[styles.dot, { backgroundColor: t.accent, opacity: t.empty ? 0.35 : 1 }]} /> : null}
             <Text style={[styles.chipText, t.key === active && styles.chipTextOn]}>{t.label}</Text>
           </Pressable>
         ))}
       </ScrollView>
-
-      {active !== "blend" ? (
-        current.empty ? (
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>No subs yet for {current.key === "color" ? "Color" : `the ${current.label} filter`}</Text>
-            <Text style={styles.muted}>{current.emptyText} Subs are grouped by the FILTER in their FITS header.</Text>
-          </View>
-        ) : (
-          <>
-            <View style={styles.frame}>
-              {channelUri(active) ? <Image source={{ uri: channelUri(active)!, headers: auth }} style={styles.preview} resizeMode="cover" /> : null}
-            </View>
-            <View style={styles.stats}>
-              <Stat label="Subs" value={String(current.subs)} />
-              <Stat label="Integration" value={formatIntegration(current.exposureSec)} />
-              <Stat label="Rigs" value={String(current.rigs)} />
-            </View>
-            <Text style={styles.muted}>{current.key === "color" ? "The same master as Live stack: one-shot-color subs, debayered and stacked. Mono filters have their own tabs." : `Mono subs shot through ${current.label}.`} Linear FITS master on the shared grid.</Text>
-            <Actions primary={busyFile ? "Getting FITS…" : `Download ${current.label} FITS`} onPrimary={() => exportFits(active, false)}
-              onShare={() => exportFits(active, true)} disabled={busyFile} />
-          </>
-        )
-      ) : current.empty ? (
-        <View style={styles.empty}>
-          <Text style={styles.emptyTitle}>Nothing to blend yet</Text>
-          <Text style={styles.muted}>{current.emptyText}</Text>
-        </View>
-      ) : (
-        <>
-          <View style={styles.seg}>
-            {(["R", "L"] as BlendTarget[]).map((t) => (
-              <Pressable key={t} style={[styles.segBtn, blend.target === t && styles.segOn]}
-                onPress={() => requestBlend({ ...defaultBlend(t), strength: blend.strength })}>
-                <Text style={[styles.segText, blend.target === t && styles.segTextOn]}>{t === "R" ? "Ha → Red" : "Ha → Lum"}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <View style={styles.frame}>
-            {afterUri ? <Image source={{ uri: afterUri, headers: auth }} style={styles.preview} resizeMode="cover" /> : null}
-            {beforeUri ? (
-              <View style={[styles.before, { width: (width * split) / 100 }]}>
-                <Image source={{ uri: beforeUri, headers: auth }} style={{ width, height: 220 }} resizeMode="cover" />
-              </View>
-            ) : null}
-            <Text style={[styles.badge, { left: 8 }]}>Before</Text>
-            <Text style={[styles.badge, { right: 8 }]}>{blendBusy ? "Rendering…" : "After"}</Text>
-          </View>
-          <View style={styles.row}>
-            <Pressable onPress={() => setSplit(Math.max(0, split - 25))}><Text style={styles.link}>◀ Before</Text></Pressable>
-            <Pressable onPress={() => setSplit(Math.min(100, split + 25))}><Text style={styles.link}>After ▶</Text></Pressable>
-          </View>
-          <Text style={styles.label}>Strength · {blend.strength}%</Text>
-          <View style={styles.stepper}>
-            <Pressable style={styles.stepBtn} onPress={() => requestBlend({ ...blend, strength: clampStrength(blend.strength - 5) })}><Text style={styles.stepText}>−</Text></Pressable>
-            <View style={styles.track}><View style={[styles.fill, { width: `${blend.strength}%` }]} /></View>
-            <Pressable style={styles.stepBtn} onPress={() => requestBlend({ ...blend, strength: clampStrength(blend.strength + 5) })}><Text style={styles.stepText}>+</Text></Pressable>
-          </View>
-          <View style={styles.row}>
-            {[0, 25, 50, 75, 100].map((v) => (
-              <Pressable key={v} onPress={() => requestBlend({ ...blend, strength: v })}><Text style={[styles.link, blend.strength === v && { color: colors.amber }]}>{v}%</Text></Pressable>
-            ))}
-          </View>
-          <Text style={styles.label}>Blend mode</Text>
-          <View style={styles.seg}>
-            {BLEND_MODES[blend.target].map((m) => (
-              <Pressable key={m.key} style={[styles.segBtn, blend.mode === m.key && styles.segOn]} onPress={() => requestBlend({ ...blend, mode: m.key })}>
-                <Text style={[styles.segText, blend.mode === m.key && styles.segTextOn]}>{m.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <Text style={styles.muted}>{BLEND_MODES[blend.target].find((m) => m.key === blend.mode)?.hint}. The Color, R and L masters are not changed; the blend is saved as its own FITS.</Text>
-          <Actions primary={busyFile ? "Saving…" : blendSaveLabel(blend.target)} onPrimary={() => exportFits("blend", false)}
-            onShare={() => exportFits("blend", true)} disabled={busyFile || source?.kind !== "stack"} />
-          {source?.kind !== "stack" ? <Text style={styles.muted}>Blending runs on the party stack. This target has no party stack yet.</Text> : null}
-        </>
-      )}
+      {active === "blend" ? renderBlend() : active === "rgb" ? renderRgb() : renderChannel()}
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </ScrollView>
   );
@@ -300,4 +445,9 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: 16, marginTop: 8, flexWrap: "wrap" },
   link: { color: colors.teal, fontWeight: "600", paddingVertical: 8 },
   error: { color: colors.rose, marginTop: 10 },
+  hint: { color: colors.muted, fontSize: 13, marginTop: 4 },
+  weightRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
+  weightLabel: { color: colors.ink, flex: 1, fontWeight: "600" },
+  card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 12 },
+  cardTitle: { color: colors.ink, fontSize: 20, fontWeight: "700", marginTop: 4 },
 });
