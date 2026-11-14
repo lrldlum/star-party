@@ -6,7 +6,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dimensions, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../src/api";
-import { coverageText, edges, fitView, fovLabel, frameAt, frameTitle, memberColors, type SkyData, type SkyFrame, sourceText, starRadius, toScreen } from "../src/sky";
+import { coverageText, edges, fitView, fovLabel, frameAt, frameKey, frameTag, frameTitle, memberColors, solvedText, type SkyData, type SkyFrame, sourceText, starRadius, toScreen } from "../src/sky";
 import { colors } from "../src/theme";
 
 const W = Dimensions.get("window").width - 32;
@@ -34,30 +34,30 @@ export default function SkyScreen() {
 
   const view = useMemo(() => (data ? fitView(data, W, H) : null), [data]);
   const all = data ? [...data.frames, ...data.pending] : [];
-  const color = memberColors(all.map((f) => f.member));
-  const chosen = all.find((f) => f.member === sel) ?? null;
+  const color = memberColors(all.map(frameKey));
+  const chosen = all.find((f) => frameKey(f) === sel) ?? null;
 
   function tap(e: GestureResponderEvent) {
     if (!view || !data) return;
     const f = frameAt(view, [...data.frames, ...data.pending.filter((p) => p.corners)], [e.nativeEvent.locationX, e.nativeEvent.locationY]);
-    setSel(f?.member ?? null);
+    setSel(f ? frameKey(f) : null);
   }
 
   function Frame({ f }: { f: SkyFrame }) {
     if (!view || !f.corners) return null;
     const pts = f.corners.map((c) => toScreen(view, c[0], c[1]));
     const dashed = f.source !== "solved";
-    const on = sel === f.member;
+    const on = sel === frameKey(f);
     const top = pts.reduce((a, p) => (p[1] < a[1] ? p : a), pts[0]);
     return (
       <>
         {edges(pts).map((e, i) => (
           <View key={i} pointerEvents="none" style={{ position: "absolute", left: e.x, top: e.y - (on ? 1.5 : 1), width: e.len, height: 0,
-            borderTopWidth: on ? 3 : 2, borderStyle: dashed ? "dashed" : "solid", borderColor: color[f.member], opacity: f.source === "pending" ? 0.6 : 1,
+            borderTopWidth: on ? 3 : 2, borderStyle: dashed ? "dashed" : "solid", borderColor: color[frameKey(f)], opacity: f.source === "pending" ? 0.6 : 1,
             transform: [{ rotate: `${e.angle}deg` }] }} />
         ))}
-        <Text pointerEvents="none" style={[s.tag, { left: Math.min(W - 120, Math.max(0, top[0] - 40)), top: Math.max(0, top[1] - 22), color: color[f.member] }]}>
-          {f.name ?? f.member}{f.source !== "solved" ? " · pending" : ""}
+        <Text pointerEvents="none" style={[s.tag, { left: Math.min(W - 120, Math.max(0, top[0] - 40)), top: Math.max(0, top[1] - 22), color: color[frameKey(f)] }]}>
+          {frameTag(f)}
         </Text>
       </>
     );
@@ -66,7 +66,7 @@ export default function SkyScreen() {
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
       <Text style={s.title}>Sky view{data ? ` · ${data.target}` : ""}</Text>
-      <Text style={s.muted}>{data ? coverageText(data) : "Loading…"}</Text>
+      <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : "Loading…"}</Text>
       <Pressable onPress={tap} style={s.map} accessibilityLabel="Sky map with each member's field of view. Tap a frame for rig details.">
         {view && data?.stars?.map((st, i) => {
           const [x, y] = toScreen(view, st.ra, st.dec);
@@ -82,15 +82,15 @@ export default function SkyScreen() {
           <>
             <View pointerEvents="none" style={[s.crossH, { top: view.cy, left: view.cx - 8 }]} />
             <View pointerEvents="none" style={[s.crossV, { left: view.cx, top: view.cy - 8 }]} />
-            {data.pending.map((f) => <Frame key={f.member} f={f} />)}
-            {data.frames.map((f) => <Frame key={f.member} f={f} />)}
+            {data.pending.map((f) => <Frame key={frameKey(f)} f={f} />)}
+            {data.frames.map((f) => <Frame key={frameKey(f)} f={f} />)}
             <Text pointerEvents="none" style={[s.compass, { right: 8, top: 6 }]}>N ↑   E ←</Text>
           </>
         ) : null}
         {!data?.center ? <Text style={[s.muted, { margin: 16 }]}>Waiting for the first sub with pointing (RA/Dec) or a plate solve.</Text> : null}
       </Pressable>
       {chosen ? (
-        <View style={[s.card, { borderColor: color[chosen.member] }]}>
+        <View style={[s.card, { borderColor: color[frameKey(chosen)] }]}>
           <Text style={s.name}>{frameTitle(chosen)}</Text>
           <Text style={s.muted}>{sourceText(chosen)}</Text>
           {chosen.rig ? <Text style={s.body}>{[chosen.rig.camera, chosen.rig.telescope, chosen.rig.binning && chosen.rig.binning > 1 ? `bin ${chosen.rig.binning}` : null].filter(Boolean).join(" · ")}</Text> : <Text style={s.body}>No rig on file</Text>}
@@ -99,8 +99,8 @@ export default function SkyScreen() {
       ) : null}
       <Text style={s.h}>Members</Text>
       {all.map((f) => (
-        <Pressable key={f.member} style={[s.row, sel === f.member && { borderColor: color[f.member] }]} onPress={() => setSel(f.member)} accessibilityRole="button">
-          <View style={[s.swatch, { backgroundColor: color[f.member] }]} />
+        <Pressable key={frameKey(f)} style={[s.row, sel === frameKey(f) && { borderColor: color[frameKey(f)] }]} onPress={() => setSel(frameKey(f))} accessibilityRole="button">
+          <View style={[s.swatch, { backgroundColor: color[frameKey(f)] }]} />
           <View style={{ flex: 1 }}>
             <Text style={s.name}>{frameTitle(f)}</Text>
             <Text style={s.small}>{sourceText(f)}{fovLabel(f) ? ` · ${fovLabel(f)}` : ""}</Text>
@@ -111,7 +111,7 @@ export default function SkyScreen() {
         <>
           <Text style={s.h}>Overlap</Text>
           {data.analysis.pairs.map((p) => (
-            <Text key={`${p.a}-${p.b}`} style={s.body}>{all.find((f) => f.member === p.a)?.name ?? p.a} ↔ {all.find((f) => f.member === p.b)?.name ?? p.b}: {p.overlap_pct.toFixed(0)}% of the smaller frame</Text>
+            <Text key={`${p.a}-${p.b}`} style={s.body}>{(() => { const t = (k: string) => { const f = all.find((x) => frameKey(x) === k); return f ? frameTag({ ...f, source: "solved" }) : k; }; return `${t(p.a)} ↔ ${t(p.b)}`; })()}: {p.overlap_pct.toFixed(0)}% of the smaller frame</Text>
           ))}
         </>
       ) : null}

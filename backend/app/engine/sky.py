@@ -136,7 +136,7 @@ def _point_in(poly, x, y):
 
 def analyse(frames: list[dict], ra0: float, dec0: float, samples: int = 240) -> dict:
     """Tangent-plane polygons, pairwise overlaps (% of the smaller frame) and coverage by member count."""
-    polys = {f["member"]: [project(r, d, ra0, dec0) for r, d in f["corners"]] for f in frames}
+    polys = {f.get("key", f["member"]): [project(r, d, ra0, dec0) for r, d in f["corners"]] for f in frames}
     pairs = []
     keys = list(polys)
     for i, a in enumerate(keys):

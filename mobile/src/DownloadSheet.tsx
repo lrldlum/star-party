@@ -8,7 +8,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { type AsiairStorage, STORAGE_LABEL } from "./asiair/sendToAsiair";
 import {
-  asiairFilterName, DOWNLOAD_FORMATS, type DownloadFormat, type DownloadItem, downloadAllName, downloadAllUrl, downloadFileName, downloadUrl,
+  asiairFilterName, DOWNLOAD_FORMATS, type DownloadFormat, type DownloadItem, downloadAllName, downloadAllUrl, downloadFileName, downloadUrl, zipContents,
 } from "./downloads";
 import { colors } from "./theme";
 
@@ -88,7 +88,7 @@ export function DownloadSheet({ target, onClose, server, partyId, partyName, tar
       <View style={s.sheet} accessibilityViewIsModal>
         <View style={s.grab} />
         <Text style={s.title}>{title}</Text>
-        <Text style={s.muted}>{all ? `${ready.length} masters ready · one zip with a README listing what's included` : `${targetName} · ${partyName}`}</Text>
+        <Text style={s.muted}>{all ? `${zipContents(items).text} · one zip; saved products included` : `${targetName} · ${partyName}`}</Text>
         <Text style={s.label}>Format</Text>
         {DOWNLOAD_FORMATS.map((f) => (
           <Pressable key={f.key} style={[s.opt, format === f.key && s.optOn]} onPress={() => setFormat(f.key)}

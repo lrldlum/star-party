@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asiairFilterName, downloadAllName, downloadAllUrl, downloadButton, downloadFileName, downloadItemFor, downloadUrl, normalizeFormat } from "../src/downloads";
+import { asiairFilterName, downloadAllName, downloadAllUrl, downloadButton, downloadFileName, downloadItemFor, downloadUrl, normalizeFormat, zipContents } from "../src/downloads";
 import { blankRig, fovText, joinRig, JUSTIN_DEFAULT, rigErrors, rigOptics, rigSubtitle } from "../src/rigs";
 
 test("tab → download item", () => {
@@ -60,4 +60,11 @@ test("rig validation and join choice", () => {
   assert.equal(joinRig(rigs, 1), 1);
   assert.equal(joinRig(rigs, 9), 2);
   assert.equal(joinRig([]), null);
+});
+
+test("Download all counts what the zip holds, saved products included", () => {
+  const it = (id: string, kind: "master" | "composite" | "product", available = true) => ({ id, label: id, kind, available, reason: null, linear: true });
+  const items = [...["color", "L", "R", "G", "B", "Ha", "OIII"].map((x) => it(x, "master")), it("SII", "master", false),
+    it("RGB", "composite"), it("SHO", "composite", false), ...["blend-Ha_R", "combine-color", "palette-HOO", "auto"].map((x) => it(x, "product"))];
+  assert.deepEqual(zipContents(items), { files: 12, text: "7 masters + RGB composite + 4 saved products · 12 files + README" });
 });

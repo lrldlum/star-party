@@ -102,7 +102,7 @@ export default function RigEditor() {
         ))}
       </View>
       <View style={s.row}>
-        <Field label="Pixel" unit="µm" value={spec.camera.pixel_um ? String(spec.camera.pixel_um) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, pixel_um: num(v) } })} err={spec.camera.pixel_um ? errs.pixel : undefined} />
+        <Field label="Pixel size" unit="µm" value={spec.camera.pixel_um ? String(spec.camera.pixel_um) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, pixel_um: num(v) } })} err={spec.camera.pixel_um ? errs.pixel : undefined} />
         <Field label="Width" unit="px" value={spec.camera.width_px ? String(spec.camera.width_px) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, width_px: num(v), sensor_w_mm: undefined } })} />
         <Field label="Height" unit="px" value={spec.camera.height_px ? String(spec.camera.height_px) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, height_px: num(v), sensor_h_mm: undefined } })} />
       </View>

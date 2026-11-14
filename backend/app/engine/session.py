@@ -445,7 +445,8 @@ class StackSession:
         finally:
             rec["process_s"] = round(time.time() - t0, 3)
         self._store_sub(rec)
-        if self.m["subs"][sid]["status"] == "accepted" and member_id not in (self.m.get("solves") or {}):
+        if self.m["subs"][sid]["status"] == "accepted" and \
+                self._frame_key(member_id, self.m["subs"][sid].get("rig_profile")) not in (self.m.get("solves") or {}):
             self._first_frame(self.m["subs"][sid])  # Sky view: this member's first frame on the sky
         if integrate_now is None:
             integrate_now = self.m["live"].get("write_outputs", True)
@@ -459,7 +460,26 @@ class StackSession:
                 self.live_update(sid)
         return self.m["subs"][sid]
 
-    # ------------------------------------------------------------ sky view (FOV of each member)
+    # ------------------------------------------------------------ sky view (FOV of each member's rig)
+    @staticmethod
+    def _frame_key(member_id: str, rig: dict | None) -> str:
+        """One Sky frame per member *rig*: a member shooting with two rigs (e.g. OSC + mono) gets two frames."""
+        rid = (rig or {}).get("rig_id")
+        return str(member_id) if rid is None else f"{member_id}:{rid}"
+
+    def _member_rigs(self, member_id: str) -> list[dict | None]:
+        """Rigs a member joined with or shot subs on, in first-use order (unique by rig_id / name)."""
+        mem = self.m["members"].get(member_id) or {}
+        out, seen = [], set()
+        for rig in [mem.get("rig")] + [r.get("rig_profile") for r in self.m["subs"].values() if r["member"] == member_id]:
+            if not rig:
+                continue
+            k = rig.get("rig_id") if rig.get("rig_id") is not None else rig.get("name")
+            if k not in seen:
+                seen.add(k)
+                out.append(rig)
+        return out or [None]
+
     def _first_frame(self, rec: dict) -> None:
         from . import sky
 
@@ -492,14 +512,17 @@ class StackSession:
                          "scale_arcsec_px": round(float(scale), 4), "width_deg": fw, "height_deg": fh,
                          "source": "estimated", "via": "mount pointing + image scale + registration (awaiting plate solve)"}
         if frame:
+            key = self._frame_key(rec["member"], rec.get("rig_profile"))
             frame.update(sub=rec["id"], at=_now(), width_px=w, height_px=hgt)
             with self._locked():
-                self.m.setdefault("solves", {})[rec["member"]] = frame
-                self._event("frame", member=rec["member"], source=frame["source"])
+                self.m.setdefault("solves", {})[key] = frame
+                self._event("frame", member=rec["member"], key=key, source=frame["source"])
 
     def post_solve(self, member_id: str, ra: float, dec: float, pa_deg: float, scale_arcsec_px: float,
-                   width_px: int, height_px: int, via: str = "astrometry") -> dict:
-        """A plate solve from the app (ASIAIR / astrometry.net) for this member's frame; replaces an estimate."""
+                   width_px: int, height_px: int, via: str = "astrometry", rig_id: int | None = None) -> dict:
+        """A plate solve from the app (ASIAIR / astrometry.net) for this member's frame; replaces an estimate.
+
+        ``rig_id`` picks which of the member's rigs it is; without it, the member's only (or first) rig."""
         from . import sky
 
         member_id = str(member_id)
@@ -508,13 +531,18 @@ class StackSession:
         if not (0 <= ra < 360 and -90 <= dec <= 90 and 0.05 <= scale_arcsec_px <= 100 and width_px > 0 and height_px > 0):
             raise SessionError("solve out of range: ra 0..360, dec -90..90, scale 0.05..100 arcsec/px", 422)
         fw, fh = sky.fov_deg(scale_arcsec_px, width_px, height_px)
-        prev = (self.m.get("solves") or {}).get(member_id) or {}
+        rigs = self._member_rigs(member_id)
+        rig = next((r for r in rigs if r and r.get("rig_id") == rig_id), None) if rig_id is not None else rigs[0]
+        if rig_id is not None and rig is None:
+            raise SessionError("that rig has no subs or join in this stack", 422)
+        key = self._frame_key(member_id, rig)
+        prev = (self.m.get("solves") or {}).get(key) or {}
         frame = {"ra": float(ra), "dec": float(dec), "pa_deg": float(pa_deg) % 360.0, "scale_arcsec_px": float(scale_arcsec_px),
                  "width_deg": fw, "height_deg": fh, "source": "solved", "via": via, "sub": prev.get("sub"),
                  "at": _now(), "width_px": int(width_px), "height_px": int(height_px)}
         with self._locked():
-            self.m.setdefault("solves", {})[member_id] = frame
-            self._event("frame", member=member_id, source="solved")
+            self.m.setdefault("solves", {})[key] = frame
+            self._event("frame", member=member_id, key=key, source="solved")
         return frame
 
     def sky(self) -> dict:
@@ -536,19 +564,22 @@ class StackSession:
             center = pt
         frames, pending = [], []
         for mid, mem in self.m["members"].items():
-            rig = mem.get("rig") or next((r.get("rig_profile") for r in self.m["subs"].values()
-                                          if r["member"] == mid and r.get("rig_profile")), None)
-            base = {"member": mid, "name": mem["name"], "rig": rig, "status": mem["status"]}
-            f = solves.get(mid)
-            if f:
-                frames.append({**base, **f, "corners": sky.corners(f["ra"], f["dec"], f["pa_deg"], f["width_deg"], f["height_deg"])})
-                continue
-            entry = {**base, "source": "pending", "reason": "waiting for the first sub to plate-solve"}
-            if rig and rig.get("fov_deg") and center:
-                fw, fh = rig["fov_deg"]
-                entry.update(ra=center[0], dec=center[1], pa_deg=0.0, width_deg=fw, height_deg=fh,
-                             corners=sky.corners(center[0], center[1], 0.0, fw, fh), via="rig size at the target")
-            pending.append(entry)
+            rigs = self._member_rigs(mid)
+            for i, rig in enumerate(rigs):
+                key = self._frame_key(mid, rig)
+                # the public key is the member id unless they shoot with more than one rig
+                base = {"member": mid, "key": mid if len(rigs) == 1 else key, "name": mem["name"], "rig": rig,
+                        "status": mem["status"], "rig_count": len(rigs)}
+                f = solves.get(key) or (solves.get(mid) if i == 0 else None)  # legacy: solves keyed by member
+                if f:
+                    frames.append({**base, **f, "corners": sky.corners(f["ra"], f["dec"], f["pa_deg"], f["width_deg"], f["height_deg"])})
+                    continue
+                entry = {**base, "source": "pending", "reason": "waiting for the first sub to plate-solve"}
+                if rig and rig.get("fov_deg") and center:
+                    fw, fh = rig["fov_deg"]
+                    entry.update(ra=center[0], dec=center[1], pa_deg=0.0, width_deg=fw, height_deg=fh,
+                                 corners=sky.corners(center[0], center[1], 0.0, fw, fh), via="rig size at the target")
+                pending.append(entry)
         out = {"target": self.m["name"], "center": {"ra": center[0], "dec": center[1]} if center else None,
                "frames": frames, "pending": pending, "version": self.m["version"]}
         if center and frames:
@@ -557,7 +588,7 @@ class StackSession:
             widest = max([max(f.get("width_deg") or 0, f.get("height_deg") or 0) for f in frames + pending] + [1.0])
             out["stars"] = sky.stars_near(center[0], center[1], min(15.0, widest * 2.0))
             out["catalog"] = sky.CATALOG_CREDIT
-        out["hints"] = {f["member"]: {"ra": f.get("ra"), "dec": f.get("dec"), "radius_deg": 2.0,
+        out["hints"] = {f["key"]: {"ra": f.get("ra"), "dec": f.get("dec"), "radius_deg": 2.0,
                                       "scale_low": round(f["rig"]["image_scale_arcsec_px"] * 0.9, 3),
                                       "scale_high": round(f["rig"]["image_scale_arcsec_px"] * 1.1, 3)}
                         for f in frames + pending if (f.get("rig") or {}).get("image_scale_arcsec_px")}

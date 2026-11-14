@@ -74,3 +74,15 @@ export function downloadButton(item: DownloadItem | undefined, fallbackLabel: st
 export function asiairFilterName(item: string): string {
   return itemLabel(item).replace(/\+/g, "_");
 }
+
+/** What "Download all" puts in the zip, counted by kind so the sheet matches the README:
+ *  "7 masters + RGB composite + 4 saved products · 12 files + README". */
+export function zipContents(items: DownloadItem[]): { files: number; text: string } {
+  const ready = items.filter((i) => i.available);
+  const n = (k: DownloadItem["kind"]) => ready.filter((i) => i.kind === k);
+  const masters = n("master").length, comps = n("composite"), prods = n("product").length;
+  const parts = [`${masters} master${masters === 1 ? "" : "s"}`];
+  if (comps.length) parts.push(comps.length === 1 ? `${comps[0].id} composite` : `${comps.length} composites`);
+  if (prods) parts.push(`${prods} saved product${prods === 1 ? "" : "s"}`);
+  return { files: ready.length, text: `${parts.join(" + ")} · ${ready.length} file${ready.length === 1 ? "" : "s"} + README` };
+}

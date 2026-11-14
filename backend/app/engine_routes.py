@@ -600,6 +600,7 @@ class SolveBody(BaseModel):
     width_px: int
     height_px: int
     via: str = "astrometry"
+    rig_id: int | None = None  # which of my rigs, when I shoot with more than one
 
 
 @router.post("/{stack_id}/solves")
@@ -610,7 +611,7 @@ def post_solve(stack_id: str, body: SolveBody, who: dict = Depends(current_membe
     with _lock(stack_id):
         try:
             return s.post_solve(who["id"], body.ra, body.dec, body.pa_deg, body.scale_arcsec_px, body.width_px,
-                                body.height_px, body.via[:40])
+                                body.height_px, body.via[:40], rig_id=body.rig_id)
         except SessionError as exc:
             raise HTTPException(exc.code, str(exc))
 

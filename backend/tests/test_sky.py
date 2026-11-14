@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app import engine_routes
 from app.engine import sky
-from app.engine.session import StackSession
+from app.engine.session import SessionError, StackSession
 from engine_helpers import friend_rig, justin_rig, write_lights
 from test_stack_api import H, _who
 
@@ -170,3 +170,28 @@ def test_rig_names_go_in_the_master_history(tmp_path):
         rec = s.add_sub("justin", p)
     assert rec["rig_profile"]["name"] == "Backyard Newt"
     assert "Rigs: Backyard Newt" in s._meta()["history"]
+
+
+def test_a_member_with_two_rigs_gets_two_frames(tmp_path):
+    """Dana shoots OSC and mono rigs: Sky view shows one frame per rig, and each can be solved on its own."""
+    s = StackSession.create(tmp_path / "s", "M42", "justin")
+    s.join("dana", "Dana", rig=SNAP_J)
+    sk = s.sky()
+    assert [p["key"] for p in sk["pending"] if p["member"] == "dana"] == ["dana"]
+    s.join("dana", "Dana", rig=SNAP_J)  # rejoin keeps one rig
+    rec = {"id": "x1", "member": "dana", "status": "accepted", "rig_profile": SNAP_F, "header": {}}
+    s.m["subs"]["x1"] = rec
+    s._save()
+    sk = s.sky()
+    dana = [p for p in sk["pending"] if p["member"] == "dana"]
+    assert [p["key"] for p in dana] == ["dana:1", "dana:2"] and [p["rig"]["name"] for p in dana] == ["Backyard Newt", "80 mm refractor"]
+    assert all(p["rig_count"] == 2 for p in dana)
+    s.post_solve("dana", *M42, 10.0, 1.29, 6248, 4176)  # no rig_id: her first rig
+    s.post_solve("dana", 83.9, -5.3, 40.0, 1.94, 3008, 3008, rig_id=2)
+    sk = s.sky()
+    got = {f["key"]: f for f in sk["frames"] if f["member"] == "dana"}
+    assert set(got) == {"dana:1", "dana:2"} and got["dana:1"]["pa_deg"] == 10.0 and got["dana:2"]["pa_deg"] == 40.0
+    assert {(p["a"], p["b"]) for p in sk["analysis"]["pairs"]} >= {("dana:1", "dana:2")}
+    assert set(sk["hints"]) >= {"dana:1", "dana:2"}
+    with pytest.raises(SessionError):
+        s.post_solve("dana", *M42, 0.0, 1.29, 100, 100, rig_id=99)

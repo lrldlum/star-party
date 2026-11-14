@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coverageText, edges, fitView, frameAt, inside, memberColors, project, sourceText, toScreen, type SkyData, type SkyFrame } from "../src/sky";
+import { coverageText, edges, frameKey, frameTag, solvedText, fitView, frameAt, inside, memberColors, project, sourceText, toScreen, type SkyData, type SkyFrame } from "../src/sky";
 
 const M42 = { ra: 83.82, dec: -5.39 };
 
@@ -52,4 +52,16 @@ test("colors are stable per member; labels", () => {
   const d: SkyData = { target: "M42", center: M42, frames: [rect("a", 83.8, -5.4, 1, 1), rect("b", 83.9, -5.4, 1, 1)], pending: [], version: 2,
     analysis: { pairs: [], coverage: { union_sq_deg: 1.1, all_members_sq_deg: 0.25, by_count: {} } } };
   assert.equal(coverageText(d), "Covered 1.10 deg² · all 2 overlap on 900 arcmin²");
+});
+
+test("a member with two rigs gets two frames: keys, tags and the solved count use rigs", () => {
+  const osc: SkyFrame = { member: "dana", key: "dana:4", rig_count: 2, name: "Dana", source: "solved", rig: { name: "RedCat 71" } };
+  const mono: SkyFrame = { member: "dana", key: "dana:5", rig_count: 2, name: "Dana", source: "pending", rig: { name: "Esprit 100 mono" } };
+  const amy: SkyFrame = { member: "amy", name: "Amy", source: "solved", rig: { name: "80 mm refractor" } };
+  assert.deepEqual([osc, mono, amy].map(frameKey), ["dana:4", "dana:5", "amy"]);
+  assert.equal(frameTag(osc), "Dana · RedCat 71");
+  assert.equal(frameTag(mono), "Dana · Esprit 100 mono · pending");
+  assert.equal(frameTag(amy), "Amy");
+  assert.equal(solvedText({ target: "M42", center: M42, frames: [osc, amy], pending: [mono], version: 1 }), "2 of 3 frames solved · 2 members, 3 rigs");
+  assert.equal(solvedText({ target: "M42", center: M42, frames: [amy], pending: [], version: 1 }), "1 of 1 frame solved");
 });

@@ -3,7 +3,7 @@
 export type Corner = [number, number]; // [ra, dec] degrees
 export type SkyRig = { name?: string; camera?: string; telescope?: string; image_scale_arcsec_px?: number; fov_deg?: [number, number]; binning?: number; effective_focal_mm?: number };
 export type SkyFrame = {
-  member: string; name?: string; source: "solved" | "estimated" | "pending"; via?: string; ra?: number; dec?: number; pa_deg?: number;
+  member: string; key?: string; rig_count?: number; name?: string; source: "solved" | "estimated" | "pending"; via?: string; ra?: number; dec?: number; pa_deg?: number;
   width_deg?: number; height_deg?: number; scale_arcsec_px?: number; corners?: Corner[]; rig?: SkyRig | null; at?: number;
 };
 export type SkyStar = { ra: number; dec: number; vmag: number; name?: string };
@@ -100,6 +100,21 @@ export function fovLabel(f: SkyFrame): string {
   if (!f.width_deg || !f.height_deg) return "";
   const am = (d: number) => (d >= 2 ? `${d.toFixed(2)}°` : `${(d * 60).toFixed(0)}′`);
   return `${am(f.width_deg)} × ${am(f.height_deg)}`;
+}
+
+/** One frame per member rig: the key is the member id, or member:rig_id when they shoot with more than one rig. */
+export const frameKey = (f: SkyFrame): string => f.key ?? f.member;
+
+/** Short map tag: the member's name, plus the rig when they have more than one frame. */
+export function frameTag(f: SkyFrame): string {
+  return `${f.name ?? f.member}${(f.rig_count ?? 1) > 1 && f.rig?.name ? ` · ${f.rig.name}` : ""}${f.source !== "solved" ? " · pending" : ""}`;
+}
+
+/** "6 of 7 frames solved": counts rigs (frames), not people. */
+export function solvedText(d: SkyData): string {
+  const n = d.frames.length + d.pending.length, k = d.frames.filter((f) => f.source === "solved").length;
+  const people = new Set([...d.frames, ...d.pending].map((f) => f.member)).size;
+  return `${k} of ${n} frame${n === 1 ? "" : "s"} solved${people !== n ? ` · ${people} members, ${n} rigs` : ""}`;
 }
 
 export function frameTitle(f: SkyFrame): string {
