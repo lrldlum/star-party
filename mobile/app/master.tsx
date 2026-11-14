@@ -3,11 +3,13 @@
 // per-filter masters from /api/parties/{id} (view only; blending needs the engine stack).
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, getServer, getToken } from "../src/api";
 import {
-  BLEND_MODES, type BlendSettings, type BlendTarget, type MasterRow, type TabKey, blendBody, buildTabs,
-  clampStrength, defaultBlend, defaultTab, formatIntegration,
+  BLEND_MODES, type BlendSettings, type BlendTarget, type MasterRow, type TabKey, blendBody, blendSaveLabel, buildTabs,
+  clampStrength, defaultBlend, defaultTab, formatIntegration, masterFileName,
 } from "../src/masters";
 import { colors } from "../src/theme";
 
@@ -27,6 +29,7 @@ export default function MasterScreen() {
   const [blendBusy, setBlendBusy] = useState(false);
   const [split, setSplit] = useState(50);
   const [error, setError] = useState("");
+  const [busyFile, setBusyFile] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -97,6 +100,40 @@ export default function MasterScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, current.empty, source?.kind]);
 
+  function fitsUrl(key: TabKey) {
+    if (!source) return null;
+    if (key === "blend") return source.kind === "stack" ? `${server}/api/stacks/${source.id}/blend/${blend.target}/fits` : null;
+    if (source.kind === "stack") return `${server}/api/stacks/${source.id}/masters/${key}/fits`;
+    return `${server}/api/targets/${source.id}/masters/${key}/master.fits`;
+  }
+
+  // Download the linear FITS (master or saved blend) to the cache, then save or share it from the share sheet.
+  async function exportFits(key: TabKey, share: boolean) {
+    const url = fitsUrl(key);
+    if (!url) {
+      setError("Blending runs on the party stack; this target has none yet.");
+      return;
+    }
+    setBusyFile(true);
+    try {
+      if (key === "blend") {
+        // make sure the saved blend matches what is on screen before exporting it
+        await api(`/api/stacks/${(source as { id: string }).id}/blend`, { method: "POST", body: JSON.stringify(blendBody(blend)) });
+      }
+      const dest = new File(Paths.cache, masterFileName(name, key, blend.target));
+      if (dest.exists) dest.delete();
+      const file = await File.downloadFileAsync(url, dest, { headers: auth });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, { mimeType: "application/fits", dialogTitle: share ? "Share master" : "Save master", UTI: "public.data" });
+      }
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not get the FITS.");
+    } finally {
+      setBusyFile(false);
+    }
+  }
+
   const beforeUri = channelUri(blend.target === "R" ? (rows.some((r) => r.channel === "color" && r.subs) ? "color" : "R")
     : (rows.some((r) => r.channel === "L" && r.subs) ? "L" : "color"));
   const afterUri = source?.kind === "stack" ? `${server}/api/stacks/${source.id}/blend/${blend.target}/preview?v=${blendVersion}` : null;
@@ -134,7 +171,9 @@ export default function MasterScreen() {
               <Stat label="Integration" value={formatIntegration(current.exposureSec)} />
               <Stat label="Rigs" value={String(current.rigs)} />
             </View>
-            <Text style={styles.muted}>{current.key === "color" ? "One-shot-color subs, debayered and stacked." : `Mono subs shot through ${current.label}.`} Linear FITS master on the shared grid.</Text>
+            <Text style={styles.muted}>{current.key === "color" ? "The same master as Live stack: one-shot-color subs, debayered and stacked. Mono filters have their own tabs." : `Mono subs shot through ${current.label}.`} Linear FITS master on the shared grid.</Text>
+            <Actions primary={busyFile ? "Getting FITS…" : `Download ${current.label} FITS`} onPrimary={() => exportFits(active, false)}
+              onShare={() => exportFits(active, true)} disabled={busyFile} />
           </>
         )
       ) : current.empty ? (
@@ -186,11 +225,26 @@ export default function MasterScreen() {
             ))}
           </View>
           <Text style={styles.muted}>{BLEND_MODES[blend.target].find((m) => m.key === blend.mode)?.hint}. The Color, R and L masters are not changed; the blend is saved as its own FITS.</Text>
+          <Actions primary={busyFile ? "Saving…" : blendSaveLabel(blend.target)} onPrimary={() => exportFits("blend", false)}
+            onShare={() => exportFits("blend", true)} disabled={busyFile || source?.kind !== "stack"} />
           {source?.kind !== "stack" ? <Text style={styles.muted}>Blending runs on the party stack. This target has no party stack yet.</Text> : null}
         </>
       )}
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </ScrollView>
+  );
+}
+
+function Actions({ primary, onPrimary, onShare, disabled }: { primary: string; onPrimary: () => void; onShare: () => void; disabled?: boolean }) {
+  return (
+    <View style={styles.actions}>
+      <Pressable style={[styles.primaryBtn, disabled && { opacity: 0.5 }]} onPress={onPrimary} disabled={disabled} accessibilityRole="button">
+        <Text style={styles.primaryText}>{primary}</Text>
+      </Pressable>
+      <Pressable style={[styles.shareBtn, disabled && { opacity: 0.5 }]} onPress={onShare} disabled={disabled} accessibilityRole="button">
+        <Text style={styles.shareText}>Share</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -229,7 +283,12 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted, marginTop: 8, lineHeight: 20 },
   label: { color: colors.muted, fontWeight: "600", marginTop: 14 },
   seg: { flexDirection: "row", backgroundColor: "#0b141e", borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 4, marginVertical: 8 },
-  segBtn: { flex: 1, minHeight: 48, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  segBtn: { flex: 1, flexBasis: 0, minHeight: 48, paddingHorizontal: 6, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  actions: { flexDirection: "row", gap: 10, marginTop: 14 },
+  primaryBtn: { flex: 1, minHeight: 56, borderRadius: 28, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  primaryText: { color: colors.amberInk, fontWeight: "700", fontSize: 16 },
+  shareBtn: { minHeight: 56, borderRadius: 28, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
+  shareText: { color: colors.teal, fontWeight: "600", fontSize: 16 },
   segOn: { backgroundColor: colors.amber },
   segText: { color: colors.muted, fontWeight: "600" },
   segTextOn: { color: colors.amberInk },

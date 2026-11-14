@@ -76,7 +76,7 @@ export default function PartyRoom() {
           </View>
         ) : null}
       </View>
-      <Text style={styles.muted}>{hours} h · {stack ? stack.accepted_count : 0} subs{stack?.before_url ? " · drag the split between the last two masters" : ""}</Text>
+      <Text style={styles.muted}>{hours} h · {stack ? stack.accepted_count : 0} subs · all filters{stack?.before_url ? " · drag the split between the last two masters" : ""}</Text>
       {stack?.before_url ? (
         <View style={styles.row}>
           <Pressable onPress={() => setSplit(Math.max(0, split - 10))}><Text style={styles.link}>Before</Text></Pressable>

@@ -12,8 +12,8 @@ export const TAB_LABELS: Record<TabKey, string> = {
 
 /** Accent dot per tab (only drawn next to the label; images stay true to the data). */
 export const TAB_ACCENT: Record<TabKey, string> = {
-  color: "#E8A05A", L: "#E8EEF4", R: "#F2555A", G: "#5CC9B5", B: "#7FB8FF",
-  Ha: "#FF6B6B", OIII: "#4FD1E0", SII: "#F0B85A", blend: "#E8A05A",
+  color: "#E8A05A", L: "#E8EEF4", R: "#F2555A", G: "#62C46B", B: "#6C7CFF",
+  Ha: "#D21F6E", OIII: "#1FC8F0", SII: "#F0B85A", blend: "#E8A05A",
 };
 
 const ALIASES: Record<Channel, string[]> = {
@@ -132,10 +132,22 @@ export const BLEND_MODES: Record<BlendTarget, { key: string; label: string; hint
   ],
   L: [
     { key: "lighten", label: "Lighten", hint: "Brighter of L and Ha" },
-    { key: "add", label: "Weighted add", hint: "L + strength × Ha signal" },
+    { key: "add", label: "Weighted", hint: "Weighted add: L + strength × Ha signal" },
     { key: "screen", label: "Screen", hint: "Soft lift, never clips" },
   ],
 };
+
+/** Primary action label on the Blend tab. */
+export function blendSaveLabel(target: BlendTarget): string {
+  return target === "R" ? "Save as HaRGB" : "Save as Ha-L RGB";
+}
+
+/** File name for a downloaded master or blend, e.g. "M42_Ha_master.fits", "M42_HaRGB.fits". */
+export function masterFileName(name: string, key: TabKey, target: BlendTarget = "R"): string {
+  const safe = (name || "master").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "master";
+  if (key === "blend") return `${safe}_${target === "R" ? "HaRGB" : "Ha-L_RGB"}.fits`;
+  return `${safe}_${key === "color" ? "Color" : key}_master.fits`;
+}
 
 export type BlendSettings = { target: BlendTarget; strength: number; mode: string };
 
