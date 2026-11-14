@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Fields · StackTogether{% endblock %}
+{% block body %}
+<section class="section">
+  <p class="kicker">Public masters</p>
+  <h1 style="font-size:46px">Fields in progress</h1>
+  <p class="muted">Anyone who agreed at signup can add subs. The preview updates as the master is rebuilt.</p>
+  <div class="cards" id="cards">Looking for fields…</div>
+</section>
+<script>
+function card(field) {
+  const hours = (field.total_exposure / 3600).toFixed(2);
+  const img = field.preview_url
+    ? `<img src="${field.preview_url}" alt="Preview of ${field.name}">`
+    : `<img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`;
+  return `<a class="card field-card" href="/fields/${field.id}">${img}<div>
+    <h3>${field.name}</h3>
+    <p class="muted">${field.accepted_count} subs · ${hours} h · ${field.contributor_count} ${field.contributor_count === 1 ? "imager" : "imagers"}</p>
+    <span class="pill ${field.status === "live" ? "ok" : "wait"}">${field.status}</span>
+  </div></a>`;
+}
+async function load() {
+  const payload = await fetch("/api/targets").then((r) => r.json());
+  const host = document.getElementById("cards");
+  host.innerHTML = payload.targets.length ? payload.targets.map(card).join("") : "<p class='muted'>No fields yet. The first calibrated light opens one.</p>";
+}
+load();
+setInterval(load, 5000);
+</script>
+{% endblock %}

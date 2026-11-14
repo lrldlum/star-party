@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Party history · StackTogether{% endblock %}
+{% block body %}
+<section class="section">
+  <p class="kicker">Archive</p>
+  <h1 style="font-size:46px">Past star parties</h1>
+  <p class="muted">A closed party keeps its final master, the chat, and who put the minutes in.</p>
+  <div id="list">Loading…</div>
+</section>
+<script>
+async function load() {
+  const payload = await fetch("/api/parties").then((r) => r.json());
+  const rows = payload.parties.filter((party) => party.status === "closed" || party.status === "live");
+  document.getElementById("list").innerHTML = rows.length ? rows.map((party) => {
+    const stack = party.stack;
+    const hours = stack ? (stack.total_exposure / 3600).toFixed(2) + " h · " + stack.accepted_count + " subs" : "No master";
+    return `<a class="card" href="/party/${party.id}" style="display:block;margin-bottom:12px;color:inherit">
+      <h3>${stack ? stack.name : party.night_label}</h3>
+      <p class="muted">${party.night_label} · ${party.status} · host ${party.host ? party.host.display_name : "—"} · ${hours}</p>
+    </a>`;
+  }).join("") : "<p class='muted'>No parties yet. Open Star Party and start the vote.</p>";
+}
+load();
+</script>
+{% endblock %}

@@ -1,0 +1,88 @@
+import { Link, useRouter } from "expo-router";
+import { useCallback, useState } from "react";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import { api, getToken, setToken } from "../../src/api";
+import { colors } from "../../src/theme";
+
+export default function Tonight() {
+  const router = useRouter();
+  const [me, setMe] = useState<any>(null);
+  const [subs, setSubs] = useState<any[]>([]);
+  const [notes, setNotes] = useState<any[]>([]);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    const token = await getToken();
+    if (!token) {
+      router.replace("/");
+      return;
+    }
+    try {
+      const [profile, mine, notifications] = await Promise.all([
+        api("/api/me"),
+        api("/api/me/subs?limit=12"),
+        api("/api/me/notifications"),
+      ]);
+      setMe(profile);
+      setSubs(mine.subs);
+      setNotes(notifications.notifications.slice(0, 3));
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load your night.");
+    }
+  }, [router]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+  return (
+    <ScrollView style={styles.screen} refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={colors.amber} />}>
+      <Link href="/party" asChild>
+        <Pressable style={styles.party}><Text style={styles.partyText}>Star Party</Text></Pressable>
+      </Link>
+      <Text style={styles.kicker}>YOUR BENCH</Text>
+      <Text style={styles.title}>{me ? me.user.display_name : "Tonight"}</Text>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {me ? (
+        <View style={styles.row}>
+          <Stat label="Subs" value={String(me.stats.sub_count)} />
+          <Stat label="Hours" value={(me.stats.exposure_s / 3600).toFixed(2)} />
+          <Stat label="Fields" value={String(me.stats.target_count)} />
+        </View>
+      ) : null}
+      <Text style={styles.h2}>Master updates</Text>
+      {notes.length === 0 ? <Text style={styles.muted}>When a shared master is rebuilt, it shows up here and as a notification.</Text> : notes.map((note) => (
+        <Link key={note.id} href={note.target_id ? `/field/${note.target_id}` : "/(tabs)/fields"} asChild>
+          <Pressable style={styles.card}><Text style={styles.cardTitle}>{note.title}</Text><Text style={styles.muted}>{note.body}</Text></Pressable>
+        </Link>
+      ))}
+      <Text style={styles.h2}>Recent subs</Text>
+      {subs.length === 0 ? <Text style={styles.muted}>Nothing uploaded yet. Open Capture and connect the ASIAIR, or import a calibrated FITS.</Text> : subs.map((sub) => (
+        <View key={sub.id} style={styles.card}>
+          <Text style={styles.cardTitle}>{sub.filename}</Text>
+          <Text style={styles.muted}>{sub.status}{sub.fwhm_arcsec ? ` · ${sub.fwhm_arcsec.toFixed(2)}″ FWHM` : ""}{sub.star_count != null ? ` · ${sub.star_count} stars` : ""}{sub.eccentricity ? ` · ecc ${sub.eccentricity.toFixed(2)}` : ""}</Text>
+          {sub.reject_reason ? <Text style={styles.error}>{sub.reject_reason}</Text> : null}
+        </View>
+      ))}
+      <Pressable onPress={async () => { await setToken(null); router.replace("/"); }}><Text style={styles.link}>Log out</Text></Pressable>
+    </ScrollView>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.muted}>{label}</Text></View>;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
+  title: { color: colors.ink, fontSize: 32, fontWeight: "600", marginBottom: 8 },
+  h2: { color: colors.ink, fontSize: 18, marginTop: 18, marginBottom: 8 },
+  muted: { color: colors.muted },
+  error: { color: colors.rose, marginVertical: 6 },
+  row: { flexDirection: "row", gap: 10 },
+  stat: { flex: 1, backgroundColor: colors.card, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.line },
+  statValue: { color: colors.ink, fontSize: 22, fontWeight: "700" },
+  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
+  cardTitle: { color: colors.ink, fontWeight: "600" },
+  link: { color: colors.teal, marginVertical: 20 },
+  party: { backgroundColor: colors.amber, borderRadius: 999, paddingVertical: 16, alignItems: "center", marginBottom: 16 },
+  partyText: { color: colors.amberInk, fontWeight: "800", fontSize: 18 },
+});

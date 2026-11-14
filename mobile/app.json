@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "StackTogether",
+    "slug": "stacktogether",
+    "scheme": "stacktogether",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.stacktogether.app",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Star Party reads subs from your ASIAIR over its Wi-Fi (SMB, read-only). It never changes or deletes anything on the ASIAIR.",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSBonjourServices": [
+          "_smb._tcp"
+        ],
+        "NSLocationWhenInUseUsageDescription": "iOS only shows the Wi-Fi name (to spot your ASIAIR_ hotspot) to apps with location access. Star Party does not track where you are."
+      }
+    },
+    "android": {
+      "package": "com.stacktogether.app",
+      "usesCleartextTraffic": true,
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_WIFI_STATE",
+        "POST_NOTIFICATIONS",
+        "CHANGE_WIFI_STATE",
+        "CHANGE_NETWORK_STATE",
+        "CHANGE_WIFI_MULTICAST_STATE"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#071018",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-secure-store",
+      "expo-sharing",
+      "expo-image",
+      "expo-dev-client",
+      [
+        "react-native-wifi-reborn",
+        {
+          "fineLocationPermission": true
+        }
+      ]
+    ]
+  }
+}

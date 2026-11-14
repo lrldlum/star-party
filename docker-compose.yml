@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: stack
+      POSTGRES_PASSWORD: stack
+      POSTGRES_DB: stacktogether
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stack -d stacktogether"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: stack
+      MINIO_ROOT_PASSWORD: stackstack12
+    volumes:
+      - minio:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  asiair:
+    build: ./deploy/asiair-sim
+    ports:
+      - "1445:445"
+    volumes:
+      - ./data/asiair:/share
+
+  api:
+    build: .
+    restart: on-failure
+    depends_on:
+      db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment: &appenv
+      DATABASE_URL: postgresql+psycopg://stack:stack@host.docker.internal:5433/stacktogether
+      S3_ENDPOINT: http://host.docker.internal:9000
+      S3_ACCESS_KEY: stack
+      S3_SECRET_KEY: stackstack12
+      S3_BUCKET: stacktogether
+      DATA_DIR: /data
+      JWT_SECRET: dev-only-change-me
+      RETENTION_DAYS: "14"
+      STACK_DEBOUNCE_SEC: "4"
+      STACK_MAX_EDGE: "1400"
+      PUBLIC_BASE_URL: http://127.0.0.1:8741
+      SIMBAD_ENABLED: "0"
+    ports:
+      - "8741:8741"
+    volumes:
+      - spool:/data
+      - ./docs:/srv/docs:ro
+
+  worker:
+    build: .
+    restart: on-failure
+    command: ["python", "-m", "app.worker"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *appenv
+    volumes:
+      - spool:/data
+
+volumes:
+  pg:
+  minio:
+  spool:

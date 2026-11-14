@@ -1,0 +1,127 @@
+import { Link, useRouter } from "expo-router";
+import { useCallback, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import { api } from "../../src/api";
+import { colors } from "../../src/theme";
+
+export default function PartyVote() {
+  const router = useRouter();
+  const [party, setParty] = useState<any>(null);
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [lat, setLat] = useState("");
+  const [lon, setLon] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const payload = await api("/api/parties/current");
+      if (payload.party && payload.party.status !== "voting") {
+        router.replace(`/party/${payload.party.id}`);
+        return;
+      }
+      setParty(payload.party);
+      if (payload.party?.viewer_location) {
+        setLat(String(payload.party.viewer_location.latitude));
+        setLon(String(payload.party.viewer_location.longitude));
+      }
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign in to join the vote.");
+    }
+  }, [router]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  async function vote(id: number) {
+    setError("");
+    try {
+      const next = await api(`/api/parties/${party.id}/votes`, { method: "POST", body: JSON.stringify({ nomination_id: id }) });
+      setParty(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not vote.");
+    }
+  }
+  async function nominate() {
+    setError("");
+    try {
+      const next = await api(`/api/parties/${party.id}/nominations`, { method: "POST", body: JSON.stringify({ name }) });
+      setParty(next);
+      setName("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not nominate.");
+    }
+  }
+  async function savePlace() {
+    try {
+      await api("/api/me/location", { method: "PUT", body: JSON.stringify({ latitude: Number(lat), longitude: Number(lon) }) });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Location needs a signed-in account.");
+    }
+  }
+  async function closeVote() {
+    const next = await api(`/api/parties/${party.id}/close-voting`, { method: "POST" });
+    router.replace(`/party/${next.id}`);
+  }
+
+  if (!party) {
+    return (
+      <View style={styles.screen}>
+        <Text style={styles.title}>Star Party</Text>
+        <Text style={styles.muted}>{error || "Sign in and this opens tonight's ballot. You host it."}</Text>
+        <Link href="/login"><Text style={styles.link}>Log in</Text></Link>
+      </View>
+    );
+  }
+  const closes = new Date(party.vote_closes_at).toLocaleString();
+  return (
+    <ScrollView style={styles.screen}>
+      <Text style={styles.kicker}>{party.night_label.toUpperCase()}</Text>
+      <Text style={styles.title}>Star Party</Text>
+      <Text style={styles.muted}>One vote. Closes {closes}. The leader is highlighted.</Text>
+      <Text style={styles.label}>Your latitude / longitude</Text>
+      <View style={styles.row}>
+        <TextInput style={[styles.input, { flex: 1 }]} value={lat} onChangeText={setLat} placeholder="34.0" placeholderTextColor={colors.muted} />
+        <TextInput style={[styles.input, { flex: 1 }]} value={lon} onChangeText={setLon} placeholder="-118.2" placeholderTextColor={colors.muted} />
+      </View>
+      <Pressable style={styles.ghost} onPress={savePlace}><Text style={styles.ghostText}>Save location</Text></Pressable>
+      {party.nominations.map((item: any) => {
+        const leading = item.id === party.leading_id && item.votes > 0;
+        const sky = item.visibility ? `${item.visibility.altitude}° now · ${item.visibility.hours_above_30} h above 30°` : "Add a location to see altitude";
+        return (
+          <View key={item.id} style={[styles.card, leading && styles.lead]}>
+            <Text style={styles.cardTitle}>{item.name}{leading ? " · leading" : ""}</Text>
+            <Text style={styles.muted}>{sky}</Text>
+            <Text style={styles.muted}>{item.votes} {item.votes === 1 ? "vote" : "votes"}</Text>
+            <Pressable style={styles.button} onPress={() => vote(item.id)}><Text style={styles.buttonText}>{item.mine ? "Your vote" : "Vote"}</Text></Pressable>
+          </View>
+        );
+      })}
+      <Text style={styles.label}>Nominate</Text>
+      <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="M13 or M42" placeholderTextColor={colors.muted} />
+      <Pressable style={styles.ghost} onPress={nominate}><Text style={styles.ghostText}>Add target</Text></Pressable>
+      {party.is_host ? <Pressable style={styles.button} onPress={closeVote}><Text style={styles.buttonText}>Close voting</Text></Pressable> : null}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      <Link href="/parties" />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
+  title: { color: colors.ink, fontSize: 32, fontWeight: "700" },
+  muted: { color: colors.muted },
+  label: { color: colors.muted, marginTop: 12, marginBottom: 6 },
+  row: { flexDirection: "row", gap: 8 },
+  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
+  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginTop: 10, borderWidth: 1, borderColor: colors.line },
+  lead: { borderColor: colors.amber },
+  cardTitle: { color: colors.ink, fontWeight: "700", fontSize: 16 },
+  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 8 },
+  buttonText: { color: colors.amberInk, fontWeight: "700" },
+  ghost: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 8 },
+  ghostText: { color: colors.ink },
+  error: { color: colors.rose, marginTop: 8 },
+  link: { color: colors.teal, marginTop: 12 },
+});

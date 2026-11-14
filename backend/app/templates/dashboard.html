@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Tonight · StackTogether{% endblock %}
+{% block body %}
+<section class="section">
+  <p class="kicker">Your bench</p>
+  <h1 style="font-size:46px">Good evening, {{ user.display_name }}.</h1>
+  <div class="grid2">
+    <div>
+      <div class="stats" id="stats"></div>
+      <div class="drop" id="drop" style="margin-top:18px">
+        <strong>Drop calibrated FITS here</strong>
+        <p>Or <label style="display:inline;color:var(--teal);cursor:pointer">browse<input id="file" type="file" accept=".fits,.fit,.fts" multiple hidden></label>. Lights only, darks and flats already applied.</p>
+        <p id="upload-status" class="muted"></p>
+      </div>
+      <h2>Recent subs</h2>
+      <div id="subs">Loading your subs…</div>
+    </div>
+    <aside class="card">
+      <h3>Live from the pier</h3>
+      <p>The phone app is the main way in. Pair a laptop or a Pi if you want the folder watcher instead.</p>
+      <p><a class="btn" href="/account">Show a pairing code</a></p>
+      <p><a href="/guide">Read the getting-started guide</a></p>
+      <p class="note">Mono and filtered frames are accepted and stacked as luminance. Per-filter masters are still to come.</p>
+    </aside>
+  </div>
+</section>
+<script>
+async function refresh() {
+  const me = await fetch("/api/me").then((r) => r.json());
+  const hours = (me.stats.exposure_s / 3600).toFixed(2);
+  document.getElementById("stats").innerHTML = `
+    <div><strong>${me.stats.sub_count}</strong> accepted subs</div>
+    <div><strong>${hours} h</strong> your integration</div>
+    <div><strong>${me.stats.target_count}</strong> fields</div>`;
+  const subs = await fetch("/api/me/subs").then((r) => r.json());
+  const host = document.getElementById("subs");
+  if (!subs.subs.length) {
+    host.innerHTML = "<p class='muted'>No subs yet. Drop a calibrated light, or let the phone app watch the ASIAIR.</p>";
+    return;
+  }
+  host.innerHTML = `<table><thead><tr><th>File</th><th>Status</th><th>FWHM</th><th>Stars</th></tr></thead><tbody>
+    ${subs.subs.slice(0, 12).map((sub) => `<tr>
+      <td>${sub.target_id ? `<a href="/fields/${sub.target_id}">${sub.filename}</a>` : sub.filename}</td>
+      <td><span class="pill ${sub.status === "accepted" ? "ok" : sub.status === "rejected" || sub.status === "failed" ? "bad" : "wait"}">${sub.status}</span></td>
+      <td>${sub.fwhm_arcsec ? sub.fwhm_arcsec.toFixed(2) + "″" : "—"}</td>
+      <td>${sub.star_count ?? "—"}</td>
+    </tr>`).join("")}
+  </tbody></table>`;
+}
+async function send(file) {
+  const status = document.getElementById("upload-status");
+  status.textContent = `Uploading ${file.name}…`;
+  const body = new FormData();
+  body.append("file", file);
+  const response = await fetch("/api/uploads/file", {method: "POST", body});
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    status.textContent = payload.detail || "Upload failed.";
+    return;
+  }
+  status.textContent = payload.deduped ? `${file.name} was already here.` : `${file.name} is queued for a plate solve.`;
+  refresh();
+}
+const drop = document.getElementById("drop");
+drop.addEventListener("dragover", (event) => { event.preventDefault(); drop.classList.add("hot"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("hot"));
+drop.addEventListener("drop", (event) => {
+  event.preventDefault();
+  drop.classList.remove("hot");
+  [...event.dataTransfer.files].forEach(send);
+});
+document.getElementById("file").addEventListener("change", (event) => {
+  [...event.target.files].forEach(send);
+});
+refresh();
+setInterval(refresh, 4000);
+</script>
+{% endblock %}

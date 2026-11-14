@@ -1,0 +1,105 @@
+import * as DocumentPicker from "expo-document-picker";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useState } from "react";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { api, getServer, setServer, uploadFits } from "../../src/api";
+import { colors } from "../../src/theme";
+
+type Item = { name: string; state: string; detail: string };
+
+export default function Capture() {
+  const router = useRouter();
+  const [server, setServerValue] = useState("");
+  const [host, setHost] = useState("");
+  const [items, setItems] = useState<Item[]>([]);
+  const [queue, setQueue] = useState<{ name: string; bytes: Uint8Array }[]>([]);
+  const [message, setMessage] = useState("");
+
+  useFocusEffect(useCallback(() => { getServer().then(setServerValue); }, []));
+
+  async function rememberServer() {
+    await setServer(server.trim());
+    setMessage("Server saved.");
+  }
+
+  async function pushFile(name: string, bytes: Uint8Array) {
+    setItems((current) => [{ name, state: "uploading", detail: "Sending to StackTogether" }, ...current]);
+    try {
+      await api("/api/health");
+      const result = await uploadFits(name, bytes);
+      setItems((current) => current.map((item) => item.name === name && item.state === "uploading"
+        ? { name, state: result.deduped ? "duplicate" : "uploaded", detail: result.deduped ? "Already in the stack" : `Queued as sub ${result.sub_id}` }
+        : item));
+    } catch (err) {
+      setQueue((current) => [...current, { name, bytes }]);
+      const detail = err instanceof Error ? err.message : "Saved on this phone";
+      setItems((current) => current.map((item) => item.name === name && item.state === "uploading"
+        ? { name, state: "buffered", detail: `No path to the server. ${detail}` }
+        : item));
+      setMessage("Buffered on this phone. Rejoin a network that can reach StackTogether, then retry.");
+    }
+  }
+
+  async function retry() {
+    const pending = queue;
+    setQueue([]);
+    for (const item of pending) await pushFile(item.name, item.bytes);
+  }
+
+  async function importFits() {
+    const picked = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    if (picked.canceled) return;
+    for (const asset of picked.assets) {
+      const response = await fetch(asset.uri);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      await pushFile(asset.name || "light.fits", bytes);
+    }
+  }
+
+  async function connectShare() {
+    if (Platform.OS === "web") {
+      setMessage("This browser cannot open SMB on the ASIAIR. Import FITS below, or use the iOS/Android dev build. Nothing writes to the ASIAIR.");
+      return;
+    }
+    // Dev build: join the ASIAIR Wi-Fi, find it, list and copy subs over SMB (read-only).
+    router.push({ pathname: "/asiair", params: host.trim() ? { host: host.trim() } : {} });
+  }
+
+  return (
+    <ScrollView style={styles.screen}>
+      <Text style={styles.title}>Capture</Text>
+      <Text style={styles.muted}>Calibrated lights only. The ASIAIR is read-only: this phone copies, it never deletes.</Text>
+      <Text style={styles.label}>StackTogether server</Text>
+      <TextInput style={styles.input} autoCapitalize="none" value={server} onChangeText={setServerValue} />
+      <Pressable style={styles.ghost} onPress={rememberServer}><Text style={styles.ghostText}>Save server</Text></Pressable>
+      <Text style={styles.label}>ASIAIR address</Text>
+      <TextInput style={styles.input} autoCapitalize="none" placeholder="192.168.1.40" placeholderTextColor={colors.muted} value={host} onChangeText={setHost} />
+      <Text style={styles.muted}>Optional. Leave blank on the ASIAIR hotspot; the app finds it and its storage (EMMC, USB) by itself.</Text>
+      <Pressable style={styles.button} onPress={connectShare}><Text style={styles.buttonText}>Connect to ASIAIR</Text></Pressable>
+      <Pressable style={styles.ghost} onPress={importFits}><Text style={styles.ghostText}>Import FITS</Text></Pressable>
+      {queue.length > 0 ? <Pressable style={styles.ghost} onPress={retry}><Text style={styles.ghostText}>Retry {queue.length} buffered</Text></Pressable> : null}
+      {message ? <Text style={styles.note}>{message}</Text> : null}
+      {items.map((item, index) => (
+        <View key={`${item.name}-${index}`} style={styles.card}>
+          <Text style={styles.cardTitle}>{item.name}</Text>
+          <Text style={styles.muted}>{item.state} · {item.detail}</Text>
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
+  title: { color: colors.ink, fontSize: 32, fontWeight: "600" },
+  muted: { color: colors.muted, marginBottom: 8 },
+  label: { color: colors.muted, marginTop: 10, marginBottom: 6 },
+  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12 },
+  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 14, alignItems: "center", marginTop: 14 },
+  buttonText: { color: colors.amberInk, fontWeight: "700" },
+  ghost: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 10 },
+  ghostText: { color: colors.ink },
+  note: { color: colors.teal, marginTop: 12 },
+  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginTop: 8, borderWidth: 1, borderColor: colors.line },
+  cardTitle: { color: colors.ink, fontWeight: "600" },
+});

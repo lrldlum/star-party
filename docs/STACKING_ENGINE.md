@@ -1,0 +1,97 @@
+# Core stacking engine (`backend/app/engine`)
+
+The engine is self-contained: no database, no plate solver, no network. It
+turns FITS lights from one or many rigs into one shared master and powers the
+Star Party live stack.
+
+```
+read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pixels)
+-> debayer (RGGB/BGGR/GRBG/GBRG) -> star detection + quality gate
+-> register to the reference (triangle asterisms, affine; phase correlation for star-poor subs)
+-> normalize (per-channel sky offset + star-flux scale) -> weight (inverse noise variance)
+-> reject (winsorized or sigma clipping) + weighted mean -> linear float32 FITS
+-> applied stretch (BN + color cal + STF / arcsinh / GHS) -> 16-bit TIFF + 16-bit PNG + JPEG + preview PNG
+```
+
+| Module | What it does |
+| --- | --- |
+| `fitsio.py` | ASIAIR/ZWO/NINA/MaxIm header cards: `IMAGETYP`, `EXPTIME`/`EXPOSURE`, `GAIN`, `OFFSET`, `CCD-TEMP`, `BAYERPAT` (+`XBAYROFF`/`YBAYROFF`), `FOCALLEN`, `XPIXSZ`, `XBINNING`, `RA`/`DEC` or `OBJCTRA`/`OBJCTDEC`. 16-bit BZERO files are decoded. |
+| `calibration.py` | Sigma-clipped master bias/dark/flat, dark scaling by exposure when a bias exists, flat normalization per CFA cell (corrects vignetting/dust without changing white balance), hot-pixel map from the dark, and darkless cosmetic correction. |
+| `debayer.py` | Bilinear demosaic by normalized convolution (exact edges, NaN-safe). |
+| `stars.py` | `sep` detection, FWHM, eccentricity, background/noise; rejects trailed, star-starved or unresolved frames. |
+| `align.py` | Triangle-invariant matching (rotation-, scale-, flip-invariant, so a 600 mm Newtonian and an 80 mm refractor with a diagonal register to each other), least-squares affine refinement, bicubic warp; FFT phase correlation fallback for star-poor subs from the reference rig. |
+| `integrate.py` | Normalization, winsorized / sigma clipping with a noise floor, weighted mean, chunked over rows to bound memory, per-frame rejected-pixel fraction; `RunningStack` for cheap incremental updates. |
+| `stretch.py` | Applied stretch (see below). |
+| `outputs.py` | Linear FITS with `NCOMBINE`, `EXPTIME`, per-contributor `CONTRnn` cards and HISTORY; 16-bit TIFF (tifffile), 16-bit RGB PNG (written directly; Pillow cannot), JPEG, preview PNG. |
+| `session.py` | `StackSession`: live multi-member stack, contributions, leave policy, stored stretch. |
+| `synth.py` | Synthetic OSC star fields, rigs, darks, bias and flats for tests and demos. |
+
+## Leave policy (decided Nov 14 2026)
+
+When a member leaves a party, **their subs stay in the shared stack** and they
+keep their credit. That is the default for `StackSession.leave(member)`, for
+`POST /api/stacks/{id}/leave`, and for `POST /api/parties/{id}/leave`.
+
+A member may opt out when leaving with `remove_subs=true`:
+
+- engine: their subs become `withdrawn`, the registered pixel cache for those subs is deleted, and the master is re-integrated from everyone else's data. Their name leaves the FITS header. If their first sub defined the reference grid, the grid geometry is kept (it is coordinates only, no pixels), and the manifest records `owner_withdrawn`.
+- database: their accepted subs on the party's target made between the party's start and close become `withdrawn` (the stacker only integrates `accepted`, and the leaderboard only credits `accepted`), and a restack job is queued. Subs from before the party are left alone.
+
+Rejoining lets a member upload again. It does not bring withdrawn subs back.
+
+## Live stacking
+
+Each accepted sub triggers a full rejection integration while the stack has up
+to `live.full_restack_limit` subs (default 40). Past that, a running clipped
+mean updates the master after each sub, and a full integration runs every
+`live.full_restack_every` subs (default 10) or on `POST /integrate`.
+`live.bin_factor=2` quarters the pixels for faster phone-side previews.
+
+## Applied stretch
+
+The linear FITS is never modified. The stretch reads the linear master,
+applies these steps to a copy, and writes `master_stretched.tif` (16-bit),
+`master_stretched_16bit.png`, `master_share.jpg`, and `preview.png`:
+
+1. **Background neutralization:** each channel's sky (low quartile of tile medians) moved to a common level.
+2. **Color calibration:** `stars` takes median R/G and B/G aperture flux of unsaturated stars as a white reference and scales R and B about the sky. `average` uses the whole-image mean. `none` skips it. This step fixes the green cast of OSC data.
+3. **Stretch:**
+   - `stf` is the PixInsight ScreenTransferFunction auto stretch. Shadows clip `c0 = median + shadows_clip × MADN` (default −2.8). Midtones `m = MTF(target_background, median − c0)` (default target 0.25).
+   - `arcsinh` has a factor solved so the sky lands on the target. In linked mode it is color-preserving.
+   - `ghs` is the generalized hyperbolic stretch (D, b, SP, LP, HP). D is auto-solved when it is not set.
+   - `linear` applies the black and white points only.
+4. **Linked or unlinked:** linked uses one set of statistics for all channels. Unlinked computes them per channel.
+5. Optional saturation, plus manual `black_point`, `midtones` and `white_point`.
+
+Parameters are stored per stack in the manifest (`StretchParams`). They are
+validated before they are saved, and every live update re-applies them.
+`PUT /api/stacks/{id}/stretch` (host only) changes them and re-renders from
+the linear master without restacking. `POST /stretch/preview` lets any member
+try settings and get a JPEG back without saving anything.
+
+## HTTP API (`app/engine_routes.py`, mounted in `main.py`)
+
+`POST /api/stacks`, `GET /api/stacks/{id}`, `POST /join`, `POST /leave {"remove_subs": false}`,
+`POST /subs` (multipart `file`, `rig`), `POST /calibration` (multipart `kind`=bias|dark|flat|darkflat, `files[]`, `rig`),
+`POST /integrate` (host), `GET /contributions`, `GET|PUT /stretch`, `POST /stretch/preview`,
+`GET /outputs/{fits|tiff16|png16|jpeg|preview}`. Stacks live under `STACKS_DIR` (default `$DATA_DIR/stacks`).
+
+## Tests
+
+```bash
+PYTHONPATH=backend:backend/tests pytest backend/tests/test_engine.py backend/tests/test_stretch.py \
+  backend/tests/test_stack_api.py backend/tests/test_party_membership.py
+```
+
+`backend/tests/data/public` holds public sample FITS from astropy-data: five
+real 5 s M13 CCD lights and the DSS Horsehead plate. Tests that need them skip
+when the files are missing. Sample outputs: `PYTHONPATH=backend python scripts/engine_demo.py OUT`.
+
+## Known gaps
+
+- Bilinear debayer only (no VNG/AHD). Affine registration only, with no distortion polynomial, so very wide or coma-heavy fields may soften at the corners.
+- Star color calibration uses the stars themselves as a white reference. There is no catalog photometry (PCC/SPCC), because that needs a plate solve and Gaia data.
+- No drizzle, no local normalization, no gradient removal (DBE/ABE).
+- Full-resolution 2600MC frames (26 MP) are cached as float32 RGB, about 313 MB per sub on disk. Use `bin_factor=2` for live previews, or prune the cache.
+- Mixed mono + OSC parties stack mono as luminance in all three channels. Per-filter masters are not implemented.
+- `ROWORDER` is read but not used to flip the Bayer pattern. ASIAIR files do not set it.

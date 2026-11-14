@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import jwt
+from fastapi import HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .config import get_settings
+from .models import Device, User
+
+TOKEN_DAYS = 30
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(password: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode(), hashed.encode())
+    except ValueError:
+        return False
+
+
+def user_token(user_id: int) -> str:
+    payload = {
+        "uid": user_id,
+        "typ": "user",
+        "exp": datetime.now(timezone.utc) + timedelta(days=TOKEN_DAYS),
+    }
+    return jwt.encode(payload, get_settings().jwt_secret, algorithm="HS256")
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_device_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def read_bearer(request: Request) -> str | None:
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return request.cookies.get("st_session")
+
+
+def resolve_user(db: Session, request: Request, required: bool = True) -> User | None:
+    token = read_bearer(request)
+    if not token:
+        if required:
+            raise HTTPException(status_code=401, detail="Sign in first.")
+        return None
+    try:
+        payload = jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        payload = None
+    if payload and payload.get("typ") == "user":
+        user = db.get(User, int(payload["uid"]))
+        if user:
+            return user
+    device = db.scalar(select(Device).where(Device.token_hash == hash_token(token)))
+    if device:
+        device.last_seen = datetime.now(timezone.utc)
+        user = db.get(User, device.user_id)
+        if user:
+            return user
+    if required:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    return None

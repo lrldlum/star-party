@@ -1,0 +1,413 @@
+"""Applied (non-destructive) stretch for linear stacks.
+
+The linear master is never modified: every function here works on a copy and
+returns display-referred data in [0, 1].
+
+Pipeline (each step switchable in ``StretchParams``):
+  1. normalize linear data to [0, 1]
+  2. background neutralization (per-channel sky to a common level)
+  3. color calibration (star white reference, or whole-image average)
+  4. stretch: PixInsight-style STF auto stretch (median / MAD -> MTF),
+     arcsinh, or generalized hyperbolic (GHS), linked or unlinked
+  5. optional saturation boost
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+
+import numpy as np
+
+from .stars import detect_stars
+
+
+@dataclass
+class StretchParams:
+    mode: str = "stf"  # "stf" | "arcsinh" | "ghs" | "linear"
+    linked: bool = True
+    # STF (PixInsight ScreenTransferFunction defaults)
+    shadows_clip: float = -2.8  # in normalized-MAD units from the median
+    target_background: float = 0.25
+    # arcsinh
+    arcsinh_factor: float | None = None  # None = auto so background lands on target_background
+    # GHS
+    ghs_D: float | None = None  # stretch factor ln(D+1); None = auto
+    ghs_b: float = 6.0  # local intensity
+    ghs_SP: float | None = None  # symmetry point; None = background level
+    ghs_LP: float = 0.0  # shadow protection
+    ghs_HP: float = 1.0  # highlight protection
+    # color
+    background_neutralization: bool = True
+    color_calibration: str = "stars"  # "stars" | "average" | "none"
+    saturation: float = 1.0
+    # manual overrides (normalized 0..1 after step 1); None = auto
+    black_point: float | None = None
+    midtones: float | None = None
+    white_point: float | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> "StretchParams":
+        base = cls()
+        for k, v in (d or {}).items():
+            if not hasattr(base, k):
+                raise ValueError(f"unknown stretch parameter {k!r}")
+            setattr(base, k, v)
+        base.validate()
+        return base
+
+    def validate(self) -> None:
+        if self.mode not in {"stf", "arcsinh", "ghs", "linear"}:
+            raise ValueError("mode must be stf, arcsinh, ghs or linear")
+        if self.color_calibration not in {"stars", "average", "none"}:
+            raise ValueError("color_calibration must be stars, average or none")
+        if not 0.01 <= float(self.target_background) <= 0.6:
+            raise ValueError("target_background must be between 0.01 and 0.6")
+        if not -10 <= float(self.shadows_clip) <= 0:
+            raise ValueError("shadows_clip must be between -10 and 0")
+        if not 0 <= float(self.saturation) <= 3:
+            raise ValueError("saturation must be between 0 and 3")
+        for name in ("black_point", "midtones", "white_point"):
+            v = getattr(self, name)
+            if v is not None and not 0 <= float(v) <= 1:
+                raise ValueError(f"{name} must be between 0 and 1")
+        if not 0 <= self.ghs_LP <= 1 or not 0 <= self.ghs_HP <= 1 or self.ghs_LP > self.ghs_HP:
+            raise ValueError("ghs_LP/ghs_HP must satisfy 0 <= LP <= HP <= 1")
+
+
+@dataclass
+class StretchReport:
+    params: dict
+    background_before: list[float]
+    background_after: list[float]
+    color_gains: list[float]
+    color_source: str
+    black: list[float]
+    midtones: list[float]
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ---------------------------------------------------------------- primitives
+def mtf(m, x):
+    """Midtones transfer function (PixInsight). MTF(m, m) = 0.5."""
+    x = np.asarray(x)
+    if x.dtype not in (np.float32, np.float64):
+        x = x.astype(np.float64)
+    m = np.asarray(m, dtype=x.dtype)
+    with np.errstate(all="ignore"):
+        y = ((m - 1) * x) / ((2 * m - 1) * x - m)
+    y = np.where(x <= 0, 0.0, np.where(x >= 1, 1.0, y))
+    return y
+
+
+def _sample(values: np.ndarray, limit: int = 1_500_000) -> np.ndarray:
+    v = values[np.isfinite(values)]
+    if v.size > limit:
+        v = v[:: v.size // limit + 1]
+    return v
+
+
+def _median_madn(v: np.ndarray) -> tuple[float, float]:
+    v = _sample(v)
+    if v.size == 0:
+        return 0.0, 0.0
+    med = float(np.median(v))
+    return med, 1.4826 * float(np.median(np.abs(v - med)))
+
+
+def _sky_level(plane: np.ndarray, tiles: int = 16) -> float:
+    """Robust sky: low quartile of tile medians (ignores nebula and stars)."""
+    h, w = plane.shape
+    th, tw = max(1, h // tiles), max(1, w // tiles)
+    meds = []
+    for y in range(0, h - th + 1, th):
+        for x in range(0, w - tw + 1, tw):
+            t = plane[y:y + th, x:x + tw]
+            t = t[np.isfinite(t)]
+            if t.size > 16:
+                meds.append(np.median(t))
+    if not meds:
+        return float(np.nanmedian(plane))
+    return float(np.percentile(meds, 25))
+
+
+def normalize01(image: np.ndarray) -> tuple[np.ndarray, float, float]:
+    data = np.array(image, dtype=np.float32, copy=True)
+    finite = np.isfinite(data)
+    if not finite.any():
+        return np.zeros_like(data), 0.0, 1.0
+    lo = float(np.min(data[finite]))
+    hi = float(np.percentile(_sample(data), 99.999))
+    hi = max(hi, float(np.max(data[finite])) if hi <= lo else hi)
+    span = max(hi - lo, 1e-12)
+    out = np.clip((data - lo) / span, 0, 1)
+    out[~finite] = 0.0
+    return out, lo, span
+
+
+def neutralize_background(rgb: np.ndarray) -> tuple[np.ndarray, list[float], list[float]]:
+    sky = [_sky_level(rgb[..., c]) for c in range(3)]
+    target = float(np.mean(sky))
+    out = rgb.copy()
+    for c in range(3):
+        out[..., c] = out[..., c] - sky[c] + target
+    out = np.clip(out, 0, 1)
+    after = [_sky_level(out[..., c]) for c in range(3)]
+    return out, sky, after
+
+
+def _star_photometry(rgb: np.ndarray, max_stars: int = 200) -> np.ndarray | None:
+    lum = rgb.mean(axis=2).astype(np.float32)
+    try:
+        stars = detect_stars(lum, thresh=8.0, max_stars=max_stars)
+    except Exception:
+        return None
+    if len(stars) < 5:
+        return None
+    h, w = lum.shape
+    sat = 0.95
+    fluxes = []
+    for x, y, f in zip(stars.x, stars.y, stars.fwhm):
+        r = max(3.0, 2.0 * f)
+        r_in, r_out = r * 1.8, r * 3.0
+        x0, x1 = int(max(0, x - r_out - 1)), int(min(w, x + r_out + 2))
+        y0, y1 = int(max(0, y - r_out - 1)), int(min(h, y + r_out + 2))
+        patch = rgb[y0:y1, x0:x1]
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        rr = np.hypot(xx - x, yy - y)
+        ap, ann = rr <= r, (rr >= r_in) & (rr <= r_out)
+        if ap.sum() < 5 or ann.sum() < 10:
+            continue
+        if patch[ap].max() >= sat:  # saturated star has no color information
+            continue
+        vals = []
+        for c in range(3):
+            sky = np.median(patch[..., c][ann])
+            vals.append(float(np.sum(patch[..., c][ap] - sky)))
+        if min(vals) > 0:
+            fluxes.append(vals)
+    if len(fluxes) < 5:
+        return None
+    return np.asarray(fluxes)
+
+
+def color_calibrate(rgb: np.ndarray, method: str = "stars") -> tuple[np.ndarray, list[float], str]:
+    """Scale R and B (about the sky level) so the white reference is neutral.
+
+    "stars": median per-star R/G and B/G aperture flux ratios (unsaturated
+    stars as a broadband white reference, like PCC's average-star fallback).
+    "average": whole-image background-subtracted mean.
+    """
+    if method == "none":
+        return rgb, [1.0, 1.0, 1.0], "none"
+    sky = np.array([_sky_level(rgb[..., c]) for c in range(3)])
+    gains = None
+    source = method
+    if method == "stars":
+        fl = _star_photometry(rgb)
+        if fl is not None:
+            ratios = np.median(fl / fl[:, 1:2], axis=0)
+            gains = 1.0 / np.maximum(ratios, 1e-6)
+        else:
+            source = "average (too few unsaturated stars)"
+    if gains is None:
+        signal = np.array([np.nanmean(np.clip(rgb[..., c] - sky[c], 0, None)) for c in range(3)])
+        if signal[1] <= 0 or np.any(signal <= 0):
+            return rgb, [1.0, 1.0, 1.0], "none (no signal)"
+        gains = signal[1] / signal
+    gains = np.clip(gains, 0.2, 5.0)
+    out = rgb.copy()
+    for c in range(3):
+        out[..., c] = (out[..., c] - sky[c]) * gains[c] + sky[c]
+    # Keep the brightest channel inside [0, 1] without clipping color.
+    peak = float(np.percentile(_sample(out), 99.999))
+    if peak > 1:
+        out = sky.mean() + (out - sky.mean()) / peak
+    return np.clip(out, 0, 1), [float(g) for g in gains], source
+
+
+def stf_params(plane_or_planes, shadows_clip: float, target: float) -> tuple[float, float]:
+    """Auto STF (black point c0, midtones m) from median and normalized MAD."""
+    med, madn = plane_or_planes
+    if madn <= 0:
+        c0 = 0.0
+    else:
+        c0 = float(np.clip(med + shadows_clip * madn, 0, 1))
+    m = float(mtf(target, np.clip(med - c0, 0, 1)))
+    if not np.isfinite(m) or m <= 0:
+        m = 0.5
+    return c0, float(np.clip(m, 1e-6, 1 - 1e-6))
+
+
+def ghs_transform(x, D: float, b: float, SP: float, LP: float = 0.0, HP: float = 1.0):
+    """Generalized hyperbolic stretch (Payne & Cranfield), normalized so T(0)=0, T(1)=1."""
+    x = np.asarray(x, dtype=np.float64)
+    if D <= 0:
+        return x.copy()
+    Dp = np.exp(D) - 1.0
+
+    def base(u):
+        # u >= 0 distance from SP
+        if b == -1:
+            return np.log1p(Dp * u)
+        if b < 0:
+            return (1 - np.power(np.maximum(1 - b * Dp * u, 1e-12), (b + 1) / b)) / (Dp * (b + 1))
+        if b == 0:
+            return 1 - np.exp(-Dp * u)
+        return 1 - np.power(1 + b * Dp * u, -1.0 / b)
+
+    def dbase(u):
+        if b == -1:
+            return Dp / (1 + Dp * u)
+        if b < 0:
+            return np.power(np.maximum(1 - b * Dp * u, 1e-12), 1.0 / b)
+        if b == 0:
+            return Dp * np.exp(-Dp * u)
+        return Dp * np.power(1 + b * Dp * u, -(1.0 + b) / b)
+
+    def T(v):
+        v = np.asarray(v, dtype=np.float64)
+        out = np.empty_like(v)
+        mid = (v >= LP) & (v <= HP)
+        hi_side = mid & (v >= SP)
+        lo_side = mid & (v < SP)
+        out[hi_side] = base(v[hi_side] - SP)
+        out[lo_side] = -base(SP - v[lo_side])
+        # Linear protection segments keep slope continuity at LP and HP.
+        if (v < LP).any():
+            t_lp = -base(SP - LP) if LP < SP else base(LP - SP)
+            s_lp = dbase(abs(SP - LP))
+            out[v < LP] = t_lp + s_lp * (v[v < LP] - LP)
+        if (v > HP).any():
+            t_hp = base(HP - SP) if HP >= SP else -base(SP - HP)
+            s_hp = dbase(abs(HP - SP))
+            out[v > HP] = t_hp + s_hp * (v[v > HP] - HP)
+        return out
+
+    t0, t1 = T(np.array([0.0]))[0], T(np.array([1.0]))[0]
+    return np.clip((T(x) - t0) / max(t1 - t0, 1e-12), 0, 1)
+
+
+def _solve_monotone(fn, target: float, lo: float, hi: float, iters: int = 60) -> float:
+    """Find p in [lo, hi] with fn(p) ~= target, fn increasing in p."""
+    for _ in range(iters):
+        mid = 0.5 * (lo + hi)
+        if fn(mid) < target:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def _stretch_plane(x: np.ndarray, med: float, madn: float, p: StretchParams) -> tuple[np.ndarray, float, float]:
+    c0, m = stf_params((med, madn), p.shadows_clip, p.target_background)
+    if p.black_point is not None:
+        c0 = float(p.black_point)
+    white = float(p.white_point) if p.white_point is not None else 1.0
+    span = max(white - c0, 1e-9)
+    xr = np.clip((x - c0) / span, 0, 1)
+    bg = float(np.clip((med - c0) / span, 0, 1))
+    if p.mode == "stf":
+        if p.midtones is not None:
+            m = float(p.midtones)
+        return mtf(m, xr), c0, m
+    if p.mode == "linear":
+        return xr, c0, 0.5
+    if p.mode == "arcsinh":
+        beta = p.arcsinh_factor
+        if beta is None:
+            beta = _solve_monotone(lambda q: np.arcsinh(q * bg) / np.arcsinh(q), p.target_background, 1e-3, 1e6) if bg > 0 else 50.0
+        return np.arcsinh(beta * xr) / np.arcsinh(beta), c0, float(beta)
+    if p.mode == "ghs":
+        sp = bg if p.ghs_SP is None else float(p.ghs_SP)
+        D = p.ghs_D
+        if D is None:
+            D = _solve_monotone(lambda d: float(ghs_transform(np.array([bg * 1.0 + 1e-9]), d, p.ghs_b, sp, p.ghs_LP, p.ghs_HP)[0]),
+                                p.target_background, 0.0, 20.0) if bg > 0 else 5.0
+        return ghs_transform(xr, D, p.ghs_b, sp, p.ghs_LP, p.ghs_HP), c0, float(D)
+    raise ValueError(p.mode)
+
+
+def _saturate(rgb: np.ndarray, amount: float) -> np.ndarray:
+    if abs(amount - 1.0) < 1e-6:
+        return rgb
+    lum = rgb.mean(axis=2, keepdims=True)
+    return np.clip(lum + (rgb - lum) * amount, 0, 1)
+
+
+def apply_stretch(image: np.ndarray, params: StretchParams | None = None) -> tuple[np.ndarray, StretchReport]:
+    """Return (display image float64 in [0,1], report). ``image`` is not modified."""
+    p = params or StretchParams()
+    p.validate()
+    data = np.asarray(image)
+    mono = data.ndim == 2
+    rgb = np.repeat(data[..., None], 3, axis=2) if mono else data[..., :3]
+    work, _, _ = normalize01(rgb)
+    notes: list[str] = []
+    bg_before = [_sky_level(work[..., c]) for c in range(3)]
+    bg_after = list(bg_before)
+    gains = [1.0, 1.0, 1.0]
+    source = "none"
+    if not mono and p.background_neutralization:
+        work, bg_before, bg_after = neutralize_background(work)
+    if not mono and p.color_calibration != "none":
+        work, gains, source = color_calibrate(work, p.color_calibration)
+        if p.background_neutralization:
+            work, _, bg_after = neutralize_background(work)
+    blacks, mids = [], []
+    out = np.empty_like(work)
+    if p.linked or mono:
+        stats = [_median_madn(work[..., c]) for c in range(3)]
+        med = float(np.mean([s[0] for s in stats]))
+        madn = float(np.mean([s[1] for s in stats]))
+        if p.mode == "arcsinh":
+            # Color-preserving: stretch luminance, scale RGB by the same ratio.
+            lum = work.mean(axis=2)
+            s_lum, c0, m = _stretch_plane(lum, med, madn, p)
+            span = max((p.white_point if p.white_point is not None else 1.0) - c0, 1e-9)
+            base = np.clip((lum - c0) / span, 0, 1)
+            with np.errstate(all="ignore"):
+                ratio = np.where(base > 1e-9, s_lum / base, 0.0)
+            out = np.clip(np.clip((work - c0) / span, 0, 1) * ratio[..., None], 0, 1)
+            blacks, mids = [c0] * 3, [m] * 3
+        else:
+            for c in range(3):
+                out[..., c], c0, m = _stretch_plane(work[..., c], med, madn, p)
+                blacks.append(c0)
+                mids.append(m)
+    else:
+        for c in range(3):
+            med, madn = _median_madn(work[..., c])
+            out[..., c], c0, m = _stretch_plane(work[..., c], med, madn, p)
+            blacks.append(c0)
+            mids.append(m)
+        notes.append("unlinked: each channel stretched on its own statistics")
+    if not mono:
+        out = _saturate(out, float(p.saturation))
+    if mono:
+        out = out[..., :1].repeat(3, axis=2)
+    report = StretchReport(
+        params=p.to_dict(),
+        background_before=[float(v) for v in bg_before],
+        background_after=[float(v) for v in bg_after],
+        color_gains=gains,
+        color_source=source,
+        black=[float(v) for v in blacks],
+        midtones=[float(v) for v in mids],
+        notes=notes,
+    )
+    return np.clip(out, 0, 1), report
+
+
+def channel_balance(display: np.ndarray) -> dict:
+    """Median background and its green excess, for tests and the API."""
+    sky = [_sky_level(display[..., c]) for c in range(3)]
+    return {
+        "sky_rgb": [round(float(v), 4) for v in sky],
+        "green_excess": round(float(sky[1] - 0.5 * (sky[0] + sky[2])), 4),
+    }

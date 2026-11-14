@@ -1,0 +1,97 @@
+"""Writers: linear float32 FITS master, 16-bit TIFF/PNG and JPEG of the stretch."""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from pathlib import Path
+
+import numpy as np
+import tifffile
+from astropy.io import fits
+from PIL import Image
+
+
+def _ascii(value: str, limit: int = 68) -> str:
+    return value.encode("ascii", "ignore").decode()[:limit]
+
+
+def write_master_fits(path, image: np.ndarray, *, meta: dict) -> Path:
+    path = Path(path)
+    data = np.asarray(image, dtype=np.float32)
+    payload = np.moveaxis(data, -1, 0) if data.ndim == 3 else data
+    hdr = fits.Header()
+    hdr["BUNIT"] = ("ADU", "linear, normalized to the reference frame")
+    hdr["CREATOR"] = "StackTogether engine"
+    hdr["STACKED"] = True
+    if data.ndim == 3:
+        hdr["COLORSPC"] = ("RGB", "planes are R, G, B (debayered)")
+    for key, card in (("OBJECT", "object"), ("NCOMBINE", "ncombine"), ("EXPTIME", "exptime"),
+                      ("REFSUB", "reference"), ("STACKVER", "version"), ("SESSION", "session")):
+        if meta.get(card) is not None:
+            v = meta[card]
+            hdr[key] = _ascii(v) if isinstance(v, str) else v
+    contributors = meta.get("contributors") or []
+    if contributors:
+        hdr["NCONTRIB"] = len(contributors)
+        for i, c in enumerate(contributors[:99], start=1):
+            hdr[f"CONTR{i:02d}"] = _ascii(f"{c['name']}: {c['subs']} subs, {c['exposure_s']:.0f}s, {c['weight_pct']:.1f}%")
+    for line in meta.get("history", []):
+        hdr.add_history(_ascii(line, 70))
+    fits.writeto(path, payload, hdr, overwrite=True)
+    return path
+
+
+def to_uint16(display: np.ndarray) -> np.ndarray:
+    return np.round(np.clip(display, 0, 1) * 65535.0).astype(np.uint16)
+
+
+def to_uint8(display: np.ndarray) -> np.ndarray:
+    return np.round(np.clip(display, 0, 1) * 255.0).astype(np.uint8)
+
+
+def write_png16(path, display: np.ndarray) -> Path:
+    """16-bit RGB PNG (Pillow cannot write 16-bit RGB, so encode directly)."""
+    path = Path(path)
+    arr = to_uint16(display)
+    if arr.ndim == 2:
+        arr = np.repeat(arr[..., None], 3, axis=2)
+    h, w, _ = arr.shape
+    raw = arr.astype(">u2").reshape(h, w * 3)
+    rows = b"".join(b"\x00" + raw[y].tobytes() for y in range(h))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 16, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(rows, 6))
+    png += chunk(b"IEND", b"")
+    path.write_bytes(png)
+    return path
+
+
+def write_tiff16(path, display: np.ndarray, description: str = "") -> Path:
+    path = Path(path)
+    arr = to_uint16(display)
+    tifffile.imwrite(path, arr, photometric="rgb" if arr.ndim == 3 else "minisblack",
+                     compression="zlib", description=description or None)
+    return path
+
+
+def write_jpeg(path, display: np.ndarray, quality: int = 92, max_edge: int | None = None) -> Path:
+    path = Path(path)
+    img = Image.fromarray(to_uint8(display))
+    if max_edge and max(img.size) > max_edge:
+        img.thumbnail((max_edge, max_edge), Image.LANCZOS)
+    img.save(path, "JPEG", quality=quality, optimize=True, progressive=True)
+    return path
+
+
+def write_preview_png(path, display: np.ndarray, max_edge: int = 1600) -> Path:
+    path = Path(path)
+    img = Image.fromarray(to_uint8(display))
+    if max(img.size) > max_edge:
+        img.thumbnail((max_edge, max_edge), Image.LANCZOS)
+    img.save(path, "PNG", optimize=True)
+    return path

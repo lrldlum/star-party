@@ -1,0 +1,250 @@
+"""Normalization, pixel rejection and weighted integration of registered frames."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+
+import warnings
+
+import numpy as np
+
+
+@dataclass
+class IntegrationParams:
+    rejection: str = "winsorized"  # "sigma" | "winsorized" | "none"
+    kappa_low: float = 4.0
+    kappa_high: float = 3.0
+    iterations: int = 3
+    weighting: str = "noise"  # "noise" | "equal" | "exposure"
+    normalize: bool = True  # additive + scaling normalization to the reference
+    min_frames_for_rejection: int = 3
+    chunk_mb: int = 256
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> "IntegrationParams":
+        base = cls()
+        for k, v in (d or {}).items():
+            if hasattr(base, k):
+                setattr(base, k, type(getattr(base, k))(v))
+        return base
+
+
+def robust_stats(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-channel (location, scale) = (median, 1.4826*MAD) over finite pixels."""
+    planes = image[..., None] if image.ndim == 2 else image
+    loc, scl = [], []
+    for c in range(planes.shape[-1]):
+        v = planes[..., c]
+        v = v[np.isfinite(v)]
+        if v.size > 2_000_000:
+            v = v[:: v.size // 2_000_000 + 1]
+        if v.size == 0:
+            loc.append(0.0)
+            scl.append(1.0)
+            continue
+        m = float(np.median(v))
+        s = float(np.median(np.abs(v - m))) * 1.4826
+        loc.append(m)
+        scl.append(max(s, 1e-9))
+    return np.array(loc), np.array(scl)
+
+
+@dataclass
+class Normalization:
+    """frame' = (frame - loc) * k + ref_loc, per channel."""
+
+    loc: list[float]
+    k: list[float]
+    ref_loc: list[float]
+    noise: float  # luminance noise after normalization (reference units)
+
+    def apply(self, frame: np.ndarray) -> np.ndarray:
+        loc = np.asarray(self.loc, np.float32)
+        k = np.asarray(self.k, np.float32)
+        ref = np.asarray(self.ref_loc, np.float32)
+        return ((frame - loc) * k + ref).astype(np.float32)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Normalization":
+        return cls(**d)
+
+
+def compute_normalization(frame: np.ndarray, ref_loc, ref_scale, star_ratio: float | None = None,
+                          noise_px: float | None = None) -> Normalization:
+    """Match a registered frame to the reference.
+
+    Location: per-channel background median. Scale: the ratio of star fluxes
+    when known (photometric, robust across cameras/gains) else the ratio of
+    background dispersion.
+    """
+    loc, scale = robust_stats(frame)
+    if star_ratio and np.isfinite(star_ratio) and star_ratio > 0:
+        k = np.full_like(loc, 1.0 / star_ratio)
+    else:
+        k = np.asarray(ref_scale) / np.maximum(scale, 1e-9)
+    # noise of the normalized frame (luminance)
+    noise = float(np.mean(scale * k)) if noise_px is None else float(noise_px * np.mean(k))
+    return Normalization(loc.tolist(), k.tolist(), list(map(float, ref_loc)), noise)
+
+
+@dataclass
+class IntegrationResult:
+    image: np.ndarray  # (H, W, 3) or (H, W)
+    coverage: np.ndarray  # number of frames contributing per pixel
+    weights: list[float]
+    rejected_fraction: list[float]  # per input frame, low+high rejected / covered
+    params: dict = field(default_factory=dict)
+
+
+def noise_floor(cube: np.ndarray) -> np.ndarray | float:
+    """Typical per-pixel scatter between frames (per channel).
+
+    The per-pixel spread estimated from a handful of frames is very noisy and
+    often far too small, which over-clips good data. The median of the
+    per-pixel standard deviations over a chunk is a stable estimate of the
+    background noise and is used as a lower bound on sigma.
+    """
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        sd = np.nanstd(cube, axis=0, ddof=1)
+    if sd.ndim == 3:
+        floor = np.nanmedian(sd.reshape(-1, sd.shape[-1]), axis=0)
+        return np.where(np.isfinite(floor), floor, 0.0)
+    f = float(np.nanmedian(sd))
+    return f if np.isfinite(f) else 0.0
+
+
+def _clip(cube: np.ndarray, params: IntegrationParams) -> np.ndarray:
+    """Return a boolean "keep" mask for cube (N, ...)."""
+    with warnings.catch_warnings():
+        # All-NaN columns (pixels outside every frame) are expected at mosaic edges.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return _clip_impl(cube, params)
+
+
+def _clip_impl(cube: np.ndarray, params: IntegrationParams) -> np.ndarray:
+    valid = np.isfinite(cube)
+    floor = noise_floor(cube) if cube.shape[0] >= 2 else 0.0
+    if params.rejection == "none" or cube.shape[0] < params.min_frames_for_rejection:
+        return valid
+    keep = valid.copy()
+    data = cube
+    for _ in range(params.iterations):
+        work = np.where(keep, data, np.nan)
+        with np.errstate(all="ignore"):
+            center = np.nanmedian(work, axis=0)
+            # Robust spread: with few frames the plain std is inflated by the
+            # very outlier we want to remove, so start from MAD.
+            sigma = 1.4826 * np.nanmedian(np.abs(work - center), axis=0)
+            if params.rejection == "winsorized":
+                # Winsorize: clamp to center +/- 1.5 sigma, recompute sigma.
+                for _w in range(3):
+                    lo = center - 1.5 * sigma
+                    hi = center + 1.5 * sigma
+                    wins = np.clip(work, lo, hi)
+                    center = np.nanmean(wins, axis=0)
+                    sigma = 1.134 * np.nanstd(wins, axis=0)
+        sigma = np.maximum(sigma, floor)
+        sigma = np.where(np.isfinite(sigma), sigma, np.inf)
+        new_keep = keep & (data >= center - params.kappa_low * sigma) & (data <= center + params.kappa_high * sigma)
+        count = new_keep.sum(axis=0)
+        # Never reject down to fewer than 2 samples.
+        new_keep = np.where(count[None] >= 2, new_keep, keep)
+        if (new_keep == keep).all():
+            break
+        keep = new_keep
+    return keep
+
+
+def integrate(frames, weights, params: IntegrationParams | None = None) -> IntegrationResult:
+    """Integrate registered, normalized frames.
+
+    ``frames`` is a sequence of arrays (or np.memmap / lazily loaded arrays) of
+    identical shape (H, W, C). Processed in row chunks to bound memory.
+    """
+    params = params or IntegrationParams()
+    frames = list(frames)
+    if not frames:
+        raise ValueError("no frames to integrate")
+    w = np.asarray(weights, dtype=np.float64)
+    if w.shape[0] != len(frames):
+        raise ValueError("weights do not match frames")
+    w = np.maximum(w, 0)
+    if w.sum() <= 0:
+        w = np.ones_like(w)
+    shape = frames[0].shape
+    h = shape[0]
+    per_row = len(frames) * int(np.prod(shape[1:])) * 4 * 6  # cube + temporaries
+    rows = max(8, int(params.chunk_mb * 1024 * 1024 / max(per_row, 1)))
+    out = np.full(shape, np.nan, dtype=np.float32)
+    coverage = np.zeros(shape[:2], dtype=np.int32)
+    rejected = np.zeros(len(frames), dtype=np.float64)
+    covered = np.zeros(len(frames), dtype=np.float64)
+    wv = w.reshape((-1,) + (1,) * len(shape)).astype(np.float32)
+    for y0 in range(0, h, rows):
+        y1 = min(h, y0 + rows)
+        cube = np.stack([np.asarray(f[y0:y1], dtype=np.float32) for f in frames], axis=0)
+        valid = np.isfinite(cube)
+        keep = _clip(cube, params)
+        axes = tuple(range(1, cube.ndim))
+        covered += valid.sum(axis=axes)
+        rejected += (valid & ~keep).sum(axis=axes)
+        ww = np.where(keep, wv, 0.0)
+        num = np.where(keep, cube, 0.0) * ww
+        den = ww.sum(axis=0)
+        with np.errstate(all="ignore"):
+            chunk = num.sum(axis=0) / den
+        chunk[den <= 0] = np.nan
+        out[y0:y1] = chunk
+        cov = valid.any(axis=-1) if cube.ndim == 4 else valid
+        coverage[y0:y1] = cov.sum(axis=0)
+    frac = (rejected / np.maximum(covered, 1)).tolist()
+    return IntegrationResult(out, coverage, w.tolist(), frac, params.to_dict())
+
+
+class RunningStack:
+    """Incremental weighted mean/variance with per-pixel sigma clipping of new frames.
+
+    Used for instant live previews between full re-integrations: once a few
+    frames are in, each new frame's pixels that fall outside kappa*sigma of the
+    running mean (satellites, planes, hot pixels) are not accumulated.
+    """
+
+    def __init__(self, shape, kappa: float = 3.5, warmup: int = 3):
+        self.shape = tuple(shape)
+        self.kappa = kappa
+        self.warmup = warmup
+        self.sum_w = np.zeros(shape, np.float64)
+        self.sum_wx = np.zeros(shape, np.float64)
+        self.sum_wxx = np.zeros(shape, np.float64)
+        self.count = 0
+
+    def add(self, frame: np.ndarray, weight: float) -> float:
+        valid = np.isfinite(frame)
+        x = np.where(valid, frame, 0.0)
+        accept = valid.copy()
+        if self.count >= self.warmup:
+            with np.errstate(all="ignore"):
+                mean = self.sum_wx / self.sum_w
+                var = self.sum_wxx / self.sum_w - mean**2
+                sigma = np.sqrt(np.maximum(var, 0))
+            ok_stats = np.isfinite(mean) & (sigma > 0)
+            accept &= ~ok_stats | (np.abs(x - np.nan_to_num(mean)) <= self.kappa * np.nan_to_num(sigma, nan=np.inf))
+        wmask = np.where(accept, weight, 0.0)
+        self.sum_w += wmask
+        self.sum_wx += wmask * x
+        self.sum_wxx += wmask * x * x
+        self.count += 1
+        return float(1.0 - accept.sum() / max(valid.sum(), 1))
+
+    def mean(self) -> np.ndarray:
+        with np.errstate(all="ignore"):
+            m = self.sum_wx / self.sum_w
+        m[self.sum_w <= 0] = np.nan
+        return m.astype(np.float32)

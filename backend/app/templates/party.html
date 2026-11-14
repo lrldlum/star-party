@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Star Party · StackTogether{% endblock %}
+{% block body %}
+<section class="section">
+  <p class="kicker">Tonight's vote</p>
+  <h1 style="font-size:46px">Star Party</h1>
+  <p class="muted" id="blurb">Nominate a field, cast one vote, and the winner becomes the room everyone stacks.</p>
+  <p id="meta" class="muted"></p>
+  <div id="location" class="card" style="margin-bottom:16px"></div>
+  <div class="grid2">
+    <div id="list">Loading the ballot…</div>
+    <aside class="card">
+      <h3>Nominate a target</h3>
+      <p class="muted">Use a catalog name such as M42 or M31, or type a name with RA and Dec in degrees.</p>
+      <label for="nom-name">Name</label>
+      <input id="nom-name" type="text" placeholder="M51">
+      <label for="nom-ra">RA (optional)</label>
+      <input id="nom-ra" type="text" placeholder="202.47">
+      <label for="nom-dec">Dec (optional)</label>
+      <input id="nom-dec" type="text" placeholder="47.20">
+      <button class="btn" id="nominate" type="button">Add to the ballot</button>
+      <p class="error" id="error"></p>
+      <p style="margin-top:16px"><a href="/parties">Party history</a></p>
+    </aside>
+  </div>
+</section>
+<script>
+const error = document.getElementById("error");
+async function load() {
+  const response = await fetch("/api/parties/current");
+  const payload = await response.json();
+  if (!payload.party) {
+    document.getElementById("list").innerHTML = "<p class='muted'>Sign in to open tonight's ballot. The first person in becomes the host.</p>";
+    return;
+  }
+  const party = payload.party;
+  if (party.status !== "voting") {
+    location.href = "/party/" + party.id;
+    return;
+  }
+  const closes = new Date(party.vote_closes_at);
+  document.getElementById("meta").textContent = party.night_label + " · voting closes " + closes.toLocaleString() + (party.is_host ? " · you are the host" : "");
+  const loc = document.getElementById("location");
+  if (party.viewer_location) {
+    loc.innerHTML = `<strong>Your sky</strong><p class="muted">Altitude and time above 30° use ${party.viewer_location.latitude.toFixed(2)}°, ${party.viewer_location.longitude.toFixed(2)}°.</p>`;
+  } else {
+    loc.innerHTML = `<strong>Where are you imaging?</strong><p class="muted">Allow location and each target shows whether it clears 30° tonight.</p><button class="btn ghost" id="geo" type="button">Use this device's location</button>`;
+    const geo = document.getElementById("geo");
+    if (geo) geo.onclick = () => navigator.geolocation.getCurrentPosition(async (pos) => {
+      await fetch("/api/me/location", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({latitude: pos.coords.latitude, longitude: pos.coords.longitude})});
+      load();
+    }, () => { error.textContent = "Location was blocked. You can still vote."; });
+  }
+  const maxVotes = Math.max(0, ...party.nominations.map((item) => item.votes));
+  document.getElementById("list").innerHTML = party.nominations.map((item) => {
+    const leading = item.votes === maxVotes && maxVotes > 0 && item.id === party.leading_id;
+    const sky = item.visibility
+      ? `${item.visibility.altitude}° now · ${item.visibility.hours_above_30} h above 30°`
+      : "Location not shared";
+    return `<article class="card ${leading ? "lead-card" : ""}" style="margin-bottom:12px">
+      <div class="vote-row">
+        <div>
+          <h3 style="margin:0">${item.name} ${leading ? "· leading" : ""}</h3>
+          <p class="muted">${item.ra.toFixed(2)}° ${item.dec.toFixed(2)}° · ${sky}</p>
+        </div>
+        <div style="text-align:right">
+          <strong>${item.votes}</strong>
+          <div class="muted">${item.votes === 1 ? "vote" : "votes"}</div>
+          <button class="btn ${item.mine ? "ghost" : ""}" data-vote="${item.id}" type="button" style="margin-top:8px">${item.mine ? "Your vote" : "Vote"}</button>
+        </div>
+      </div>
+    </article>`;
+  }).join("") + (party.is_host ? `<button class="btn" id="close" type="button">Close voting now</button>` : "");
+  document.querySelectorAll("[data-vote]").forEach((button) => {
+    button.onclick = async () => {
+      error.textContent = "";
+      const res = await fetch(`/api/parties/${party.id}/votes`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({nomination_id: Number(button.dataset.vote)})});
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { error.textContent = body.detail || "Sign in to vote."; return; }
+      load();
+    };
+  });
+  const close = document.getElementById("close");
+  if (close) close.onclick = async () => {
+    const res = await fetch(`/api/parties/${party.id}/close-voting`, {method: "POST"});
+    if (res.ok) location.href = "/party/" + party.id;
+    else error.textContent = (await res.json()).detail || "Could not close voting.";
+  };
+}
+document.getElementById("nominate").onclick = async () => {
+  error.textContent = "";
+  const current = await fetch("/api/parties/current").then((r) => r.json());
+  if (!current.party) { error.textContent = "Sign in first."; return; }
+  const ra = document.getElementById("nom-ra").value;
+  const dec = document.getElementById("nom-dec").value;
+  const body = {name: document.getElementById("nom-name").value};
+  if (ra && dec) { body.ra = Number(ra); body.dec = Number(dec); }
+  const res = await fetch(`/api/parties/${current.party.id}/nominations`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) { error.textContent = payload.detail || "Could not add that target."; return; }
+  document.getElementById("nom-name").value = "";
+  load();
+};
+load();
+setInterval(load, 8000);
+</script>
+{% endblock %}

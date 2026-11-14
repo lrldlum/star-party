@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Field · StackTogether{% endblock %}
+{% block body %}
+<section class="section" id="root">Loading this field…</section>
+<script>
+const id = {{ target_id|tojson }};
+let version = -1;
+function hours(seconds) { return (seconds / 3600).toFixed(2); }
+function row(sub) {
+  const pill = sub.status === "accepted" ? "ok" : (sub.status === "rejected" || sub.status === "failed" ? "bad" : "wait");
+  return `<tr>
+    <td>${sub.filename}<div class="muted">${sub.display_name}</div></td>
+    <td><span class="pill ${pill}">${sub.status}</span>${sub.reject_reason ? `<div class="muted">${sub.reject_reason}</div>` : ""}${sub.downweight_note ? `<div class="muted">${sub.downweight_note}</div>` : ""}</td>
+    <td>${sub.exptime ? sub.exptime.toFixed(0) + " s" : "—"}</td>
+    <td>${sub.star_count ?? "—"}</td>
+    <td>${sub.fwhm_arcsec ? sub.fwhm_arcsec.toFixed(2) + "″" : "—"}</td>
+    <td>${sub.eccentricity ? sub.eccentricity.toFixed(2) : "—"}</td>
+    <td>${sub.background ? sub.background.toFixed(0) : "—"}</td>
+    <td>${sub.pixscale ? sub.pixscale.toFixed(2) + "″" : "—"}</td>
+  </tr>`;
+}
+async function load() {
+  const response = await fetch(`/api/targets/${id}`);
+  if (!response.ok) {
+    document.getElementById("root").innerHTML = "<h1>That field is not here.</h1>";
+    return;
+  }
+  const payload = await response.json();
+  const field = payload.target;
+  const root = document.getElementById("root");
+  if (!root.dataset.ready || version !== field.stack_version) {
+    version = field.stack_version;
+    root.dataset.ready = "1";
+    root.innerHTML = `
+      <p class="kicker">${field.name_source} · ${field.center_ra.toFixed(3)}° ${field.center_dec.toFixed(3)}°</p>
+      <h1 style="font-size:46px">${field.name}</h1>
+      <div class="grid2">
+        <div>
+          ${field.preview_url ? `<img class="preview" id="preview" alt="Stretched master of ${field.name}" src="${field.preview_url}">` : `<div class="card"><p>No usable stack yet. Subs still solving, or every frame was rejected.</p></div>`}
+          <p style="margin-top:12px">
+            ${field.master_url ? `<a class="btn" href="${field.master_url}">Download 32-bit FITS</a>` : `<span class="btn ghost">Master not ready</span>`}
+            <span class="pill ${field.status === "live" ? "ok" : "wait"}" style="margin-left:8px">${field.status}</span>
+          </p>
+        </div>
+        <aside class="card">
+          <h3>This integration</h3>
+          <div class="stats">
+            <div><strong>${hours(field.total_exposure)} h</strong> total</div>
+            <div><strong>${field.accepted_count}</strong> kept</div>
+            <div><strong>${field.rejected_count}</strong> held out</div>
+          </div>
+          <p class="muted">Relative SNR of the stretch ${field.snr ? field.snr.toFixed(1) : "—"} · master v${field.stack_version}</p>
+          <h3>Contributors</h3>
+          ${payload.contributors.length ? `<ul>${payload.contributors.map((person) => `<li>${person.display_name} · ${person.sub_count} subs · ${hours(person.exposure_s)} h</li>`).join("")}</ul>` : "<p class='muted'>Waiting on a solved light.</p>"}
+        </aside>
+      </div>
+      <h2>Subs</h2>
+      <table>
+        <thead><tr><th>File</th><th>Call</th><th>Exp</th><th>Stars</th><th>FWHM</th><th>Ecc</th><th>Sky</th><th>Scale</th></tr></thead>
+        <tbody id="subs"></tbody>
+      </table>`;
+  }
+  const body = document.getElementById("subs");
+  if (body) body.innerHTML = payload.subs.map(row).join("");
+  const preview = document.getElementById("preview");
+  if (preview && field.preview_url) preview.src = field.preview_url;
+}
+load();
+setInterval(load, 2500);
+</script>
+{% endblock %}

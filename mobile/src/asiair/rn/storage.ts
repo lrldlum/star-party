@@ -1,0 +1,73 @@
+// expo-file-system implementations of the sync and queue storage.
+import { Directory, File, FileMode, Paths } from "expo-file-system";
+import type { FileSink, SyncEntry, SyncStore } from "../sync";
+import type { QueueStore, UploadItem } from "../uploadQueue";
+
+export function asiairRoot(): string {
+  return new Directory(Paths.document, "asiair").uri.replace(/\/$/, "");
+}
+
+export const expoSink: FileSink = {
+  async size(p) {
+    const f = new File(p);
+    return f.exists ? f.size : -1;
+  },
+  async append(p, bytes) {
+    const f = new File(p);
+    if (!f.exists) f.create({ intermediates: true } as any);
+    const h = f.open(FileMode.Append);
+    try {
+      await h.writeBytes(bytes);
+    } finally {
+      h.close();
+    }
+  },
+  async remove(p) {
+    const f = new File(p);
+    if (f.exists) f.delete();
+  },
+  async rename(from, to) {
+    await new File(from).move(new File(to));
+  },
+  async mkdirp(d) {
+    const dir = new Directory(d);
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  },
+};
+
+function jsonFile(name: string) {
+  const dir = new Directory(Paths.document, "asiair");
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  return new File(dir, name);
+}
+
+export class ExpoSyncStore implements SyncStore {
+  private map = new Map<string, SyncEntry>();
+  private file = jsonFile("sync-state.json");
+  constructor() {
+    if (this.file.exists) {
+      try {
+        for (const e of JSON.parse(this.file.textSync()) as SyncEntry[]) this.map.set(e.key, e);
+      } catch {
+        /* corrupt state: start over, files on disk are re-checked by size */
+      }
+    }
+  }
+  get(k: string) { return this.map.get(k); }
+  set(e: SyncEntry) { this.map.set(e.key, { ...e }); }
+  entries() { return [...this.map.values()]; }
+  async flush() { this.file.write(JSON.stringify(this.entries())); }
+}
+
+export class ExpoQueueStore implements QueueStore {
+  private file = jsonFile("upload-queue.json");
+  async load(): Promise<UploadItem[]> {
+    if (!this.file.exists) return [];
+    try {
+      return JSON.parse(await this.file.text());
+    } catch {
+      return [];
+    }
+  }
+  async save(items: UploadItem[]) { this.file.write(JSON.stringify(items)); }
+}

@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+from .config import get_settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _engine():
+    return create_engine(get_settings().database_url, pool_pre_ping=True, future=True)
+
+
+_engine_obj = None
+SessionLocal = None
+
+
+def init_db() -> None:
+    global _engine_obj, SessionLocal
+    from . import models  # noqa: F401
+
+    settings = get_settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.spool_dir.mkdir(parents=True, exist_ok=True)
+    settings.cache_dir.mkdir(parents=True, exist_ok=True)
+    _engine_obj = _engine()
+    SessionLocal = sessionmaker(bind=_engine_obj, expire_on_commit=False, future=True)
+    Base.metadata.create_all(_engine_obj)
+    with _engine_obj.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE targets ADD COLUMN IF NOT EXISTS previous_preview_key VARCHAR(240)"))
+
+
+def session():
+    if SessionLocal is None:
+        init_db()
+    return SessionLocal()

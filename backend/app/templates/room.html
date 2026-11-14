@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Star Party room · StackTogether{% endblock %}
+{% block body %}
+<section class="section">
+  <p class="kicker" id="kicker">Star Party</p>
+  <h1 id="title" style="font-size:46px">The room</h1>
+  <div class="grid2">
+    <div>
+      <div class="compare" id="compare">
+        <img id="after" alt="Current master">
+        <div class="before-clip" id="before-clip"><img id="before" alt="Previous master"></div>
+        <input id="slider" type="range" min="0" max="100" value="50" aria-label="Before and after">
+      </div>
+      <p class="muted" id="stack-line">Waiting for the master.</p>
+      <p id="actions"></p>
+      <h2>Chat</h2>
+      <div class="chat-log" id="log"></div>
+      <form id="composer" style="margin-top:10px">
+        <label for="chat">Message</label>
+        <input id="chat" type="text" maxlength="500" placeholder="Say what the seeing is doing">
+        <button class="btn" type="submit">Send</button>
+        <p class="error" id="error"></p>
+      </form>
+    </div>
+    <aside>
+      <div class="card">
+        <h3>Leaderboard</h3>
+        <p class="muted">Ranked by minutes in the master.</p>
+        <ol id="board"></ol>
+      </div>
+      <p style="margin-top:12px"><a href="/parties">Party history</a></p>
+    </aside>
+  </div>
+</section>
+<script>
+const partyId = {{ party_id|tojson }};
+const error = document.getElementById("error");
+const seen = new Set();
+let party = null;
+function paintStack(stack) {
+  const line = document.getElementById("stack-line");
+  if (!stack || !stack.preview_url) {
+    line.textContent = "No master yet. The first matching subs will open it.";
+    return;
+  }
+  const hours = (stack.total_exposure / 3600).toFixed(2);
+  line.textContent = `${stack.name} · ${hours} h · ${stack.accepted_count} subs · v${stack.stack_version}`;
+  document.getElementById("after").src = stack.preview_url + "&t=" + stack.stack_version;
+  const before = document.getElementById("before");
+  if (stack.before_url) before.src = stack.before_url;
+  else before.removeAttribute("src");
+  document.getElementById("title").textContent = stack.name;
+}
+function paintMessages(messages) {
+  const log = document.getElementById("log");
+  const atBottom = log.scrollTop + log.clientHeight > log.scrollHeight - 40;
+  log.innerHTML = messages.map((message) => {
+    if (message.deleted) {
+      return `<div class="bubble system"><div class="who">${message.display_name}</div><div>Removed by the host.</div></div>`;
+    }
+    const when = new Date(message.created_at).toLocaleTimeString();
+    const system = message.kind === "system";
+    const tools = system || !party || !party.is_host ? "" : `<button type="button" data-del="${message.id}">Delete</button> ${message.user_id ? `<button type="button" data-mute="${message.user_id}">Mute</button>` : ""}`;
+    const report = system || !message.user_id ? "" : `<button type="button" data-report="${message.id}">Report</button>`;
+    return `<div class="bubble ${system ? "system" : ""}"><div class="who">${message.display_name} · ${when} ${message.reports ? "· " + message.reports + " reports" : ""}</div><div>${message.body}</div><div>${tools} ${report}</div></div>`;
+  }).join("") || "<p class='muted'>The room is quiet.</p>";
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  log.querySelectorAll("[data-del]").forEach((button) => button.onclick = () => moderate("DELETE", `/api/parties/${partyId}/messages/${button.dataset.del}`));
+  log.querySelectorAll("[data-mute]").forEach((button) => button.onclick = () => moderate("POST", `/api/parties/${partyId}/mute/${button.dataset.mute}`));
+  log.querySelectorAll("[data-report]").forEach((button) => button.onclick = () => moderate("POST", `/api/parties/${partyId}/messages/${button.dataset.report}/report`));
+}
+async function moderate(method, url) {
+  const response = await fetch(url, {method});
+  if (!response.ok) error.textContent = (await response.json()).detail || "That did not stick.";
+  else refresh();
+}
+function paintBoard(rows) {
+  document.getElementById("board").innerHTML = rows.length
+    ? rows.map((row, index) => `<li><strong>${index + 1}. ${row.display_name}</strong> · ${row.minutes} min · ${row.sub_count} subs</li>`).join("")
+    : "<li class='muted'>No minutes yet.</li>";
+}
+async function refresh() {
+  const response = await fetch(`/api/parties/${partyId}`);
+  if (!response.ok) return;
+  const payload = await response.json();
+  party = payload.party;
+  document.getElementById("kicker").textContent = party.night_label + " · " + party.status;
+  paintStack(party.stack);
+  paintMessages(payload.messages);
+  paintBoard(payload.leaderboard);
+  const actions = document.getElementById("actions");
+  actions.innerHTML = party.is_host && party.status === "live" ? `<button class="btn ghost" id="end" type="button">End party</button>` : "";
+  const end = document.getElementById("end");
+  if (end) end.onclick = async () => {
+    await fetch(`/api/parties/${partyId}/end`, {method: "POST"});
+    location.href = "/parties";
+  };
+}
+function placeSlider(value) {
+  const box = document.getElementById("compare");
+  const clip = document.getElementById("before-clip");
+  const image = document.getElementById("before");
+  clip.style.width = value + "%";
+  image.style.width = box.clientWidth + "px";
+  image.style.height = box.clientHeight + "px";
+  image.style.maxWidth = "none";
+}
+document.getElementById("slider").oninput = (event) => placeSlider(event.target.value);
+placeSlider(50);
+document.getElementById("composer").onsubmit = async (event) => {
+  event.preventDefault();
+  error.textContent = "";
+  const input = document.getElementById("chat");
+  const response = await fetch(`/api/parties/${partyId}/messages`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({body: input.value}),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) { error.textContent = payload.detail || "Sign in to talk."; return; }
+  input.value = "";
+  refresh();
+};
+const socket = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/parties/" + partyId);
+socket.onmessage = (event) => {
+  const payload = JSON.parse(event.data);
+  if (payload.type === "error") error.textContent = payload.detail;
+  if (payload.message && seen.has(payload.message.id)) return;
+  if (payload.message) seen.add(payload.message.id);
+  if (payload.type === "chat" || payload.type === "delete") refresh();
+};
+refresh();
+setInterval(refresh, 4000);
+</script>
+{% endblock %}

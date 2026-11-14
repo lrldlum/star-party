@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}StackTogether{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,520;9..144,620&family=Outfit:wght@380;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/site.css">
+</head>
+<body>
+  <div class="wrap">
+    <nav class="nav">
+      <a class="brand" href="/">Stack<span>Together</span></a>
+      <a class="btn party" href="/party">Star Party</a>
+      <a class="item" href="/fields">Fields</a>
+      <a class="item" href="/guide">Guide</a>
+      <a class="item" href="/guide/asiair">ASIAIR</a>
+      <span class="spacer"></span>
+      {% if user %}
+        <a class="item" href="/dashboard">{{ user.display_name }}</a>
+        <a class="item" href="/account">Pair a device</a>
+      {% else %}
+        <a class="item" href="/login">Log in</a>
+        <a class="btn" href="/signup">Create account</a>
+      {% endif %}
+    </nav>
+    {% block body %}{% endblock %}
+    <footer class="footer">StackTogether stacks calibrated lights only. Darks, bias, and flats stay on your ASIAIR. Masters are shared with everyone who contributed.</footer>
+  </div>
+</body>
+</html>

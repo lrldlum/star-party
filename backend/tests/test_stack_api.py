@@ -1,0 +1,128 @@
+"""HTTP API for party stacks: join, upload, leave (keep by default / opt out), stretch, outputs."""
+
+from __future__ import annotations
+
+import io
+
+import numpy as np
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import engine_routes
+
+from engine_helpers import friend_rig, justin_rig, write_lights
+
+
+def _who(request: Request) -> dict:
+    uid = request.headers.get("x-test-user")
+    if not uid:
+        from fastapi import HTTPException
+
+        raise HTTPException(401, "Sign in first.")
+    return {"id": uid, "name": uid.title()}
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("STACKS_DIR", str(tmp_path / "stacks"))
+    app = FastAPI()
+    app.include_router(engine_routes.router)
+    app.dependency_overrides[engine_routes.current_member] = _who
+    return TestClient(app)
+
+
+def H(user):
+    return {"x-test-user": user}
+
+
+def _upload(client, sid, user, path):
+    with open(path, "rb") as fh:
+        return client.post(f"/api/stacks/{sid}/subs", files={"file": (path.name, fh, "application/fits")}, headers=H(user))
+
+
+@pytest.fixture()
+def lights(tmp_path):
+    return write_lights(tmp_path / "l", justin_rig(), 3), write_lights(tmp_path / "l", friend_rig(), 2)
+
+
+def test_full_flow_keep_on_leave_then_opt_out(client, lights):
+    a, b = lights
+    assert client.post("/api/stacks", json={}).status_code == 401
+    created = client.post("/api/stacks", json={"name": "M42 party", "stretch": {"target_background": 0.2}},
+                          headers=H("justin")).json()
+    sid = created["id"]
+    assert created["stretch"]["target_background"] == 0.2
+    assert _upload(client, sid, "amy", b[0]).status_code == 403  # must join first
+    assert client.post(f"/api/stacks/{sid}/join", headers=H("amy")).status_code == 200
+    for p in a:
+        assert _upload(client, sid, "justin", p).json()["sub"]["status"] == "accepted"
+    for p in b:
+        assert _upload(client, sid, "amy", p).json()["sub"]["status"] == "accepted"
+    status = client.get(f"/api/stacks/{sid}", headers=H("amy")).json()
+    assert status["counts"]["accepted"] == 5 and set(status["outputs"]) == {"fits", "tiff16", "png16", "jpeg", "preview"}
+
+    # Default leave keeps the subs.
+    left = client.post(f"/api/stacks/{sid}/leave", headers=H("amy")).json()
+    assert left["member"]["subs_on_leave"] == "kept" and left["withdrawn_subs"] == []
+    assert left["status"]["counts"]["accepted"] == 5
+    assert _upload(client, sid, "amy", b[0]).status_code == 409  # left members can't upload
+
+    # Rejoin, then leave with the opt-out.
+    client.post(f"/api/stacks/{sid}/join", headers=H("amy"))
+    out = client.post(f"/api/stacks/{sid}/leave", json={"remove_subs": True}, headers=H("amy")).json()
+    assert out["member"]["subs_on_leave"] == "withdrawn" and len(out["withdrawn_subs"]) == 2
+    assert out["status"]["counts"] == {"accepted": 3, "withdrawn": 2}
+    contrib = {c["member"]: c for c in client.get(f"/api/stacks/{sid}/contributions", headers=H("justin")).json()}
+    assert contrib["amy"]["subs_in_stack"] == 0 and contrib["justin"]["weight_pct"] == 100.0
+
+    # Members cannot act for someone else: leave only ever applies to the caller.
+    assert client.post(f"/api/stacks/{sid}/leave", headers=H("mallory")).status_code == 403
+
+
+def test_stretch_is_host_only_and_reapplied(client, lights):
+    a, _ = lights
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    client.post(f"/api/stacks/{sid}/join", headers=H("amy"))
+    for p in a[:2]:
+        _upload(client, sid, "justin", p)
+    assert client.put(f"/api/stacks/{sid}/stretch", json={"mode": "arcsinh"}, headers=H("amy")).status_code == 403
+    assert client.put(f"/api/stacks/{sid}/stretch", json={"target_background": 3}, headers=H("justin")).status_code == 422
+    r = client.put(f"/api/stacks/{sid}/stretch", json={"mode": "arcsinh", "linked": False}, headers=H("justin"))
+    assert r.status_code == 200 and r.json()["stretch"]["mode"] == "arcsinh"
+    got = client.get(f"/api/stacks/{sid}/stretch", headers=H("amy")).json()
+    assert got["stretch"]["linked"] is False and got["last_render"]["report"]["params"]["mode"] == "arcsinh"
+    # Any member can preview other settings without changing the stored ones.
+    prev = client.post(f"/api/stacks/{sid}/stretch/preview", json={"target_background": 0.1}, headers=H("amy"))
+    assert prev.status_code == 200 and prev.headers["content-type"] == "image/jpeg"
+    Image.open(io.BytesIO(prev.content)).verify()
+    assert client.get(f"/api/stacks/{sid}/stretch", headers=H("amy")).json()["stretch"]["target_background"] == 0.25
+    for kind, ctype in (("fits", "application/fits"), ("tiff16", "image/tiff"), ("png16", "image/png"),
+                        ("jpeg", "image/jpeg"), ("preview", "image/png")):
+        resp = client.get(f"/api/stacks/{sid}/outputs/{kind}", headers=H("amy"))
+        assert resp.status_code == 200 and resp.headers["content-type"].startswith(ctype) and len(resp.content) > 1000
+    assert client.get(f"/api/stacks/{sid}/outputs/../../etc", headers=H("amy")).status_code == 404
+    assert client.get("/api/stacks/..%2F..%2Fetc", headers=H("amy")).status_code == 404
+    assert client.post(f"/api/stacks/{sid}/integrate", headers=H("amy")).status_code == 403
+    assert client.post(f"/api/stacks/{sid}/integrate", headers=H("justin")).json()["mode"] == "full"
+
+
+def test_calibration_upload(client, tmp_path):
+    from engine_helpers import write_calibration
+
+    rig = justin_rig()
+    cal = write_calibration(tmp_path / "cal", rig, n=3)
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    for kind, key in (("bias", "bias"), ("dark", "darks"), ("flat", "flats")):
+        files = [("files", (p.name, open(p, "rb"), "application/fits")) for p in cal[key]]
+        r = client.post(f"/api/stacks/{sid}/calibration", data={"kind": kind}, files=files, headers=H("justin"))
+        assert r.status_code == 200, r.text
+    info = r.json()
+    assert info["bias"] and info["dark"] and info["flat"]
+    light = write_lights(tmp_path / "l", rig, 1)[0]
+    rec = _upload(client, sid, "justin", light).json()["sub"]
+    assert rec["calibrated"] == ["bias", "dark", "flat"]
+    bad = client.post(f"/api/stacks/{sid}/calibration", data={"kind": "lights"},
+                      files=[("files", ("x.fits", b"x", "application/fits"))], headers=H("justin"))
+    assert bad.status_code == 422

@@ -1,0 +1,54 @@
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { api, setToken } from "../src/api";
+import { colors } from "../src/theme";
+
+export default function Signup() {
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [error, setError] = useState("");
+  async function submit() {
+    setError("");
+    try {
+      const payload = await api("/api/auth/signup", {
+        method: "POST",
+        body: JSON.stringify({ email, password, display_name: name, share_consent: consent }),
+      });
+      await setToken(payload.token);
+      router.replace("/(tabs)/tonight");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create the account.");
+    }
+  }
+  return (
+    <View style={styles.screen}>
+      <Text style={styles.label}>Display name</Text>
+      <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Alex at the pier" placeholderTextColor={colors.muted} />
+      <Text style={styles.label}>Email</Text>
+      <TextInput style={styles.input} autoCapitalize="none" value={email} onChangeText={setEmail} />
+      <Text style={styles.label}>Password</Text>
+      <TextInput style={styles.input} secureTextEntry value={password} onChangeText={setPassword} />
+      <View style={styles.row}>
+        <Switch value={consent} onValueChange={setConsent} />
+        <Text style={styles.consent}>I agree that masters built from my subs can be shared with the other contributors and shown publicly.</Text>
+      </View>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      <Pressable style={styles.button} onPress={submit}><Text style={styles.buttonText}>Create account</Text></Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg, padding: 20 },
+  label: { color: colors.muted, marginBottom: 6 },
+  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 12 },
+  row: { flexDirection: "row", gap: 10, alignItems: "center", marginBottom: 14 },
+  consent: { color: colors.muted, flex: 1 },
+  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 14, alignItems: "center" },
+  buttonText: { color: colors.amberInk, fontWeight: "700" },
+  error: { color: colors.rose, marginBottom: 10 },
+});

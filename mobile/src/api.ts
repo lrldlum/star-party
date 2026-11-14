@@ -1,0 +1,97 @@
+import { Platform } from "react-native";
+import * as SecureStore from "expo-secure-store";
+
+const TOKEN_KEY = "st_token";
+const SERVER_KEY = "st_server";
+
+export function defaultServer() {
+  return Platform.OS === "android" ? "http://10.0.2.2:8741" : "http://127.0.0.1:8741";
+}
+
+async function read(key: string) {
+  if (Platform.OS === "web") return globalThis.localStorage?.getItem(key) ?? null;
+  return SecureStore.getItemAsync(key);
+}
+
+async function write(key: string, value: string | null) {
+  if (Platform.OS === "web") {
+    if (value == null) globalThis.localStorage?.removeItem(key);
+    else globalThis.localStorage?.setItem(key, value);
+    return;
+  }
+  if (value == null) await SecureStore.deleteItemAsync(key);
+  else await SecureStore.setItemAsync(key, value);
+}
+
+export async function getToken() {
+  return read(TOKEN_KEY);
+}
+export async function setToken(token: string | null) {
+  await write(TOKEN_KEY, token);
+}
+export async function getServer() {
+  return (await read(SERVER_KEY)) || defaultServer();
+}
+export async function setServer(url: string) {
+  await write(SERVER_KEY, url.replace(/\/$/, ""));
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function api(path: string, options: RequestInit = {}) {
+  const server = await getServer();
+  const token = await getToken();
+  const headers = new Headers(options.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(server + path, { ...options, headers });
+  const text = await response.text();
+  const payload = text ? JSON.parse(text) : {};
+  if (!response.ok) {
+    const detail = typeof payload.detail === "string" ? payload.detail : `Request failed (${response.status})`;
+    throw new ApiError(response.status, detail);
+  }
+  return payload;
+}
+
+export async function uploadFits(filename: string, bytes: Uint8Array) {
+  if (!globalThis.crypto?.subtle) {
+    const form = new FormData();
+    form.append("file", new Blob([bytes as BlobPart], { type: "application/fits" }), filename);
+    return api("/api/uploads/file", { method: "POST", body: form });
+  }
+  const digest = await sha256(bytes);
+  const started = await api("/api/uploads", {
+    method: "POST",
+    body: JSON.stringify({ filename, size: bytes.byteLength, sha256: digest }),
+  });
+  if (started.deduped) return started;
+  let offset = started.offset || 0;
+  while (offset < bytes.byteLength) {
+    const chunk = bytes.slice(offset, offset + 512 * 1024);
+    const server = await getServer();
+    const token = await getToken();
+    const response = await fetch(`${server}/api/uploads/${started.id}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Upload-Offset": String(offset) },
+      body: chunk,
+    });
+    if (!response.ok) throw new ApiError(response.status, "Upload interrupted. It will retry.");
+    const body = await response.json();
+    offset = body.offset;
+  }
+  return api(`/api/uploads/${started.id}/complete`, { method: "POST" });
+}
+
+async function sha256(bytes: Uint8Array) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

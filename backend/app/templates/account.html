@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Pair a device · StackTogether{% endblock %}
+{% block body %}
+<section class="section" style="max-width:640px">
+  <p class="kicker">Desktop bridge</p>
+  <h1 style="font-size:46px">Pair a computer</h1>
+  <p class="muted">The phone app signs in directly. A Raspberry Pi or laptop uses a one-time code, then watches the ASIAIR share or a folder. The code expires in 15 minutes.</p>
+  <button class="btn" id="make" type="button">Generate a code</button>
+  <p id="code" style="font-family:var(--serif);font-size:42px;letter-spacing:0.12em"></p>
+  <p class="muted" id="hint"></p>
+  <pre id="cmd" style="white-space:pre-wrap"></pre>
+</section>
+<script>
+document.getElementById("make").addEventListener("click", async () => {
+  const response = await fetch("/api/pair-codes", {method: "POST"});
+  const payload = await response.json();
+  if (!response.ok) {
+    document.getElementById("hint").textContent = payload.detail || "Sign in again.";
+    return;
+  }
+  document.getElementById("code").textContent = payload.code;
+  document.getElementById("hint").textContent = "Expires " + new Date(payload.expires_at).toLocaleTimeString();
+  const origin = location.origin;
+  document.getElementById("cmd").textContent =
+    `stacktogether-bridge pair --server ${origin} --code ${payload.code} --name pier-pi\n` +
+    `stacktogether-bridge watch-asiair --host 192.168.1.50\n` +
+    `stacktogether-bridge watch-folder --dir ~/Lights`;
+});
+</script>
+{% endblock %}

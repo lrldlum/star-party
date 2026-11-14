@@ -1,0 +1,584 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import secrets
+from datetime import timedelta
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from .config import get_settings
+from .db import init_db, session
+from .models import Device, Follow, Notification, PairCode, PushToken, Sub, Target, Upload, User, utcnow
+from .processing import enqueue
+from .security import hash_password, hash_token, new_device_token, resolve_user, user_token, verify_password
+from .serialize import contributors, sub_public, target_public, user_public
+from .party_hub import hub
+from .party_routes import register_pages, router as party_router
+from .storage import ensure_bucket, get_bytes, put_bytes
+
+ROOT = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=str(ROOT / "templates"))
+PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+app = FastAPI(title="StackTogether")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
+_GUIDE_MEDIA = Path(__file__).resolve().parents[2] / "docs" / "images"
+_GUIDE_MEDIA.mkdir(parents=True, exist_ok=True)
+app.mount("/guide-media", StaticFiles(directory=str(_GUIDE_MEDIA)), name="guide-media")
+app.include_router(party_router)
+from .engine_routes import router as engine_router  # noqa: E402
+
+app.include_router(engine_router)
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    init_db()
+    try:
+        ensure_bucket()
+    except Exception:
+        # The worker retries too. Pages still render if object storage is late.
+        pass
+    hub.loop = asyncio.get_running_loop()
+    asyncio.create_task(hub.pump())
+
+
+def db_session():
+    db = session()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+class SignupBody(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=8, max_length=200)
+    display_name: str = Field(min_length=2, max_length=80)
+    share_consent: bool
+
+
+class LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+class PairBody(BaseModel):
+    code: str
+    device_name: str = Field(default="Bridge", max_length=80)
+
+
+class UploadStart(BaseModel):
+    filename: str = Field(max_length=240)
+    size: int = Field(gt=0, le=80_000_000)
+    sha256: str = Field(min_length=64, max_length=64)
+
+
+class PushBody(BaseModel):
+    token: str
+    platform: str = "unknown"
+
+
+def _cookie(response: Response, token: str) -> None:
+    response.set_cookie("st_session", token, httponly=True, samesite="lax", max_age=30 * 86400, path="/")
+
+
+def _require_consent(user: User) -> None:
+    if not user.share_consent:
+        raise HTTPException(status_code=403, detail="Shared masters need your consent. Update your account and try again.")
+
+
+@app.get("/api/health")
+def health():
+    db = session()
+    try:
+        db.execute(select(func.count()).select_from(User))
+        return {"ok": True, "service": "stacktogether"}
+    finally:
+        db.close()
+
+
+@app.post("/api/auth/signup")
+def signup(body: SignupBody, response: Response):
+    if not body.share_consent:
+        raise HTTPException(status_code=400, detail="Tick the box to share the combined master. That is the point of the project.")
+    db = session()
+    try:
+        email = body.email.strip().lower()
+        if "@" not in email or email.startswith("@") or email.endswith("@"):
+            raise HTTPException(status_code=400, detail="Enter an email address.")
+        existing = db.scalar(select(User).where(User.email == email))
+        if existing:
+            raise HTTPException(status_code=409, detail="That email already has an account.")
+        user = User(
+            email=email,
+            password_hash=hash_password(body.password),
+            display_name=body.display_name.strip(),
+            share_consent=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        token = user_token(user.id)
+        _cookie(response, token)
+        return {"token": token, "user": user_public(user)}
+    finally:
+        db.close()
+
+
+@app.post("/api/auth/login")
+def login(body: LoginBody, response: Response):
+    db = session()
+    try:
+        user = db.scalar(select(User).where(User.email == body.email.lower()))
+        if not user or not verify_password(body.password, user.password_hash):
+            raise HTTPException(status_code=401, detail="Email or password does not match.")
+        token = user_token(user.id)
+        _cookie(response, token)
+        return {"token": token, "user": user_public(user)}
+    finally:
+        db.close()
+
+
+@app.post("/api/auth/logout")
+def logout(response: Response):
+    response.delete_cookie("st_session", path="/")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        subs = db.scalars(select(Sub).where(Sub.user_id == user.id)).all()
+        accepted = [sub for sub in subs if sub.status == "accepted"]
+        targets = {sub.target_id for sub in accepted if sub.target_id}
+        devices = db.scalars(select(Device).where(Device.user_id == user.id)).all()
+        return {
+            "user": user_public(user),
+            "stats": {
+                "sub_count": len(accepted),
+                "exposure_s": float(sum(sub.exptime or 0 for sub in accepted)),
+                "target_count": len(targets),
+                "queued": sum(1 for sub in subs if sub.status in {"queued", "solving"}),
+            },
+            "devices": [{"id": device.id, "name": device.name, "last_seen": device.last_seen.isoformat() if device.last_seen else None} for device in devices],
+        }
+    finally:
+        db.close()
+
+
+@app.post("/api/pair-codes")
+def create_pair_code(request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        code = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(8))
+        row = PairCode(user_id=user.id, code=code, expires_at=utcnow() + timedelta(minutes=15))
+        db.add(row)
+        db.commit()
+        return {"code": code, "expires_at": row.expires_at.isoformat()}
+    finally:
+        db.close()
+
+
+@app.post("/api/pair")
+def pair_device(body: PairBody):
+    db = session()
+    try:
+        code = body.code.strip().upper().replace("-", "").replace(" ", "")
+        row = db.scalar(select(PairCode).where(PairCode.code == code, PairCode.used_at.is_(None)))
+        if not row or row.expires_at < utcnow():
+            raise HTTPException(status_code=400, detail="That pairing code is expired or unknown.")
+        token = new_device_token()
+        db.add(Device(user_id=row.user_id, name=body.device_name.strip() or "Bridge", token_hash=hash_token(token)))
+        row.used_at = utcnow()
+        db.commit()
+        user = db.get(User, row.user_id)
+        return {"token": token, "user": user_public(user)}
+    finally:
+        db.close()
+
+
+def _register_bytes(db, user: User, filename: str, data: bytes) -> dict:
+    _require_consent(user)
+    digest = hashlib.sha256(data).hexdigest()
+    existing = db.scalar(select(Sub).where(Sub.sha256 == digest))
+    if existing:
+        return {"deduped": True, "sub_id": existing.id, "status": existing.status}
+    key = f"subs/{digest}.fits"
+    put_bytes(key, data, "application/fits")
+    sub = Sub(
+        user_id=user.id,
+        filename=Path(filename).name[-240:],
+        sha256=digest,
+        size_bytes=len(data),
+        object_key=key,
+        status="queued",
+    )
+    db.add(sub)
+    db.flush()
+    enqueue(db, "solve", sub_id=sub.id)
+    db.commit()
+    return {"deduped": False, "sub_id": sub.id, "status": "queued"}
+
+
+@app.post("/api/uploads")
+def start_upload(body: UploadStart, request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        _require_consent(user)
+        digest = body.sha256.lower()
+        existing = db.scalar(select(Sub).where(Sub.sha256 == digest))
+        if existing:
+            return {"deduped": True, "sub_id": existing.id, "status": existing.status, "offset": body.size}
+        upload = db.scalar(
+            select(Upload).where(Upload.user_id == user.id, Upload.sha256 == digest, Upload.completed.is_(False))
+        )
+        if upload is None:
+            upload = Upload(user_id=user.id, filename=Path(body.filename).name[-240:], sha256=digest, size=body.size, received=0)
+            db.add(upload)
+            db.commit()
+            db.refresh(upload)
+        return {"deduped": False, "id": upload.id, "offset": upload.received}
+    finally:
+        db.close()
+
+
+@app.put("/api/uploads/{upload_id}")
+async def append_upload(upload_id: int, request: Request):
+    offset = request.headers.get("upload-offset")
+    if offset is None:
+        raise HTTPException(status_code=400, detail="Send the Upload-Offset header.")
+    data = await request.body()
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        upload = db.get(Upload, upload_id)
+        if not upload or upload.user_id != user.id or upload.completed:
+            raise HTTPException(status_code=404, detail="Upload not found.")
+        if int(offset) != upload.received:
+            raise HTTPException(status_code=409, detail=f"Offset mismatch. Server has {upload.received}.")
+        path = get_settings().spool_dir / f"upload-{upload.id}.part"
+        with path.open("ab") as handle:
+            handle.write(data)
+        upload.received += len(data)
+        db.commit()
+        return {"offset": upload.received, "complete": upload.received >= upload.size}
+    finally:
+        db.close()
+
+
+@app.post("/api/uploads/{upload_id}/complete")
+def complete_upload(upload_id: int, request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        upload = db.get(Upload, upload_id)
+        if not upload or upload.user_id != user.id:
+            raise HTTPException(status_code=404, detail="Upload not found.")
+        path = get_settings().spool_dir / f"upload-{upload.id}.part"
+        if not path.exists() or upload.received < upload.size:
+            raise HTTPException(status_code=400, detail="The file is still incomplete.")
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != upload.sha256:
+            path.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="Checksum does not match. Send the file again.")
+        result = _register_bytes(db, user, upload.filename, data)
+        upload.completed = True
+        db.commit()
+        path.unlink(missing_ok=True)
+        return result
+    finally:
+        db.close()
+
+
+@app.post("/api/uploads/file")
+async def upload_simple(request: Request, file: UploadFile = File(...)):
+    data = await file.read()
+    if len(data) > 80_000_000:
+        raise HTTPException(status_code=413, detail="That file is over 80 MB.")
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        return _register_bytes(db, user, file.filename or "sub.fits", data)
+    finally:
+        db.close()
+
+
+@app.get("/api/targets")
+def list_targets():
+    db = session()
+    try:
+        rows = db.scalars(select(Target).order_by(Target.updated_at.desc())).all()
+        return {"targets": [target_public(db, target) for target in rows]}
+    finally:
+        db.close()
+
+
+@app.get("/api/targets/{target_id}")
+def get_target(target_id: int):
+    db = session()
+    try:
+        target = db.get(Target, target_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="No such field.")
+        subs = db.scalars(select(Sub).where(Sub.target_id == target_id).order_by(Sub.created_at.desc())).all()
+        return {"target": target_public(db, target), "contributors": contributors(db, target_id), "subs": [sub_public(db, sub) for sub in subs]}
+    finally:
+        db.close()
+
+
+@app.get("/api/targets/{target_id}/preview.png")
+def preview(target_id: int, version: int | None = None):
+    db = session()
+    try:
+        target = db.get(Target, target_id)
+        key = f"previews/{target_id}/v{version}.png" if version else (target.preview_key if target else None)
+        if not key:
+            raise HTTPException(status_code=404, detail="No preview yet.")
+        try:
+            payload = get_bytes(key)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail="No preview yet.") from exc
+        return Response(content=payload, media_type="image/png", headers={"Cache-Control": "no-cache"})
+    finally:
+        db.close()
+
+
+@app.get("/api/targets/{target_id}/master.fits")
+def master(target_id: int):
+    db = session()
+    try:
+        target = db.get(Target, target_id)
+        if not target or not target.master_key:
+            raise HTTPException(status_code=404, detail="The master is not ready.")
+        filename = f"StackTogether_{target.id}_v{target.stack_version}.fits"
+        return Response(
+            content=get_bytes(target.master_key),
+            media_type="application/fits",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    finally:
+        db.close()
+
+
+@app.post("/api/targets/{target_id}/follow")
+def follow(target_id: int, request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        target = db.get(Target, target_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="No such field.")
+        existing = db.scalar(select(Follow).where(Follow.user_id == user.id, Follow.target_id == target_id))
+        if existing is None:
+            db.add(Follow(user_id=user.id, target_id=target_id))
+            db.commit()
+        return {"following": True}
+    finally:
+        db.close()
+
+
+@app.delete("/api/targets/{target_id}/follow")
+def unfollow(target_id: int, request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        existing = db.scalar(select(Follow).where(Follow.user_id == user.id, Follow.target_id == target_id))
+        if existing:
+            db.delete(existing)
+            db.commit()
+        return {"following": False}
+    finally:
+        db.close()
+
+
+@app.get("/api/me/subs")
+def my_subs(request: Request, limit: int = 40):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        rows = db.scalars(select(Sub).where(Sub.user_id == user.id).order_by(Sub.created_at.desc()).limit(min(limit, 200))).all()
+        return {"subs": [sub_public(db, sub) for sub in rows]}
+    finally:
+        db.close()
+
+
+@app.get("/api/me/sessions")
+def my_sessions(request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        rows = db.scalars(select(Sub).where(Sub.user_id == user.id).order_by(Sub.created_at.desc())).all()
+        grouped: dict[tuple, dict] = {}
+        for sub in rows:
+            day = sub.created_at.date().isoformat() if sub.created_at else ""
+            key = (day, sub.target_id)
+            bucket = grouped.setdefault(
+                key,
+                {"date": day, "target_id": sub.target_id, "target_name": None, "sub_count": 0, "accepted": 0, "exposure_s": 0.0},
+            )
+            bucket["sub_count"] += 1
+            if sub.status == "accepted":
+                bucket["accepted"] += 1
+                bucket["exposure_s"] += sub.exptime or 0
+            if sub.target_id and not bucket["target_name"]:
+                target = db.get(Target, sub.target_id)
+                bucket["target_name"] = target.name if target else None
+        return {"sessions": list(grouped.values())}
+    finally:
+        db.close()
+
+
+@app.get("/api/me/notifications")
+def my_notifications(request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        rows = db.scalars(select(Notification).where(Notification.user_id == user.id).order_by(Notification.created_at.desc()).limit(30)).all()
+        return {
+            "notifications": [
+                {
+                    "id": row.id,
+                    "target_id": row.target_id,
+                    "title": row.title,
+                    "body": row.body,
+                    "created_at": row.created_at.isoformat(),
+                    "read": row.read_at is not None,
+                }
+                for row in rows
+            ]
+        }
+    finally:
+        db.close()
+
+
+@app.post("/api/me/notifications/{note_id}/read")
+def read_notification(note_id: int, request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        row = db.get(Notification, note_id)
+        if row and row.user_id == user.id:
+            row.read_at = utcnow()
+            db.commit()
+        return {"ok": True}
+    finally:
+        db.close()
+
+
+@app.post("/api/push-tokens")
+def register_push(body: PushBody, request: Request):
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        existing = db.scalar(select(PushToken).where(PushToken.token == body.token))
+        if existing is None:
+            db.add(PushToken(user_id=user.id, token=body.token[:255], platform=body.platform[:20]))
+        else:
+            existing.user_id = user.id
+            existing.platform = body.platform[:20]
+        db.commit()
+        return {"ok": True}
+    finally:
+        db.close()
+
+
+# --- pages ---
+
+def _page_user(request: Request):
+    db = session()
+    try:
+        return resolve_user(db, request, required=False)
+    finally:
+        db.close()
+
+
+@app.get("/", response_class=HTMLResponse)
+def landing(request: Request):
+    db = session()
+    try:
+        count = db.scalar(select(func.count()).select_from(Target)) or 0
+        exposure = db.scalar(select(func.coalesce(func.sum(Target.total_exposure), 0.0))) or 0
+        return templates.TemplateResponse(request, "landing.html", {"user": _page_user(request), "fields": count, "hours": exposure / 3600})
+    finally:
+        db.close()
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    return templates.TemplateResponse(request, "auth.html", {"user": None, "mode": "login"})
+
+
+@app.get("/signup", response_class=HTMLResponse)
+def signup_page(request: Request):
+    return templates.TemplateResponse(request, "auth.html", {"user": None, "mode": "signup"})
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard(request: Request):
+    user = _page_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    return templates.TemplateResponse(request, "dashboard.html", {"user": user})
+
+
+@app.get("/fields", response_class=HTMLResponse)
+def fields_page(request: Request):
+    return templates.TemplateResponse(request, "browse.html", {"user": _page_user(request)})
+
+
+@app.get("/fields/{target_id}", response_class=HTMLResponse)
+def field_page(target_id: int, request: Request):
+    return templates.TemplateResponse(request, "target.html", {"user": _page_user(request), "target_id": target_id})
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    user = _page_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    return templates.TemplateResponse(request, "account.html", {"user": user})
+
+
+@app.get("/guide", response_class=HTMLResponse)
+def guide_page(request: Request):
+    return _guide(request, "GETTING_STARTED.md", "Getting started")
+
+
+@app.get("/guide/asiair", response_class=HTMLResponse)
+def asiair_page(request: Request):
+    return _guide(request, "ASIAIR_STORAGE_SETUP.md", "ASIAIR storage")
+
+
+def _guide(request: Request, filename: str, title: str):
+    from .markdown import render_markdown
+
+    docs = Path(__file__).resolve().parents[2] / "docs"
+    text = (docs / filename).read_text()
+    return templates.TemplateResponse(
+        request,
+        "guide.html",
+        {"user": _page_user(request), "title": title, "body": render_markdown(text)},
+    )
+
+
+register_pages(app, templates)
