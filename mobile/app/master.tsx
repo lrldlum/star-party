@@ -415,8 +415,8 @@ export default function MasterScreen() {
               return (
                 <Pressable key={i} style={[styles.cand, on && styles.candOn]} onPress={() => pickChip(i)}
                   accessibilityRole="button" accessibilityState={{ selected: on }}>
-                  <Text style={styles.candText}>{rec ? "✦ " : ""}{chipText(c)}</Text>
-                  <Text style={[styles.candBand, { color: BAND_COLOR[b] }]}>{b}</Text>
+                  <Text style={styles.candText} numberOfLines={1}>{chipText(c)}</Text>
+                  <Text style={[styles.candBand, { color: BAND_COLOR[b] }]}>{rec ? "✦ " : ""}{b}</Text>
                 </Pressable>
               );
             })}
