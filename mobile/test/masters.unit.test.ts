@@ -96,7 +96,7 @@ test("blend actions and file names", () => {
   assert.equal(blendSaveLabel("L"), "Save as HaLRGB");
   assert.equal(blendSaveLabel("G", "OIII"), "Save as RGB + OIII");
   assert.equal(blendSaveLabel("R", "SII"), "Save as RGB + SII");
-  assert.equal(blendTargetText("G"), "Into the G channel of the Color master");
+  assert.equal(blendTargetText("G"), "Into green of the Color master");
   assert.equal(blendTargetText("L"), "Into luminance of the Color master");
   assert.equal(COMBINE_SAVE_LABEL, "Save as Color + RGB");
   assert.equal(productName("OIII", "G"), "RGB+OIII→G"); // file names keep the target

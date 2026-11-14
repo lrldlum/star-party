@@ -209,9 +209,10 @@ export function blendSaveLabel(target: BlendTarget, source: NbSource = "Ha"): st
   return `Save as ${productLabel(source, target)}`;
 }
 
-/** Mode line under the blend modes, naming the target: "Into the G channel of the Color master". */
+/** Mode line under the blend modes, naming the target: "Into green of the Color master". */
 export function blendTargetText(target: BlendTarget): string {
-  return target === "L" ? "Into luminance of the Color master" : `Into the ${target} channel of the Color master`;
+  const name = { R: "red", G: "green", B: "blue", L: "luminance" }[target];
+  return `Into ${name} of the Color master`;
 }
 
 /** Save label on the RGB combine tab. */
