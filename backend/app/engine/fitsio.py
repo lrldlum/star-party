@@ -84,6 +84,7 @@ class SubHeader:
     height: int = 0
     pixscale: float | None = None  # arcsec / px
     roworder: str | None = None
+    wcs: dict | None = None  # plate solve in the header: {"crval1", "crval2", "cd": [[..],[..]]}
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -143,7 +144,30 @@ def describe(header: fits.Header, shape: tuple[int, ...] | None = None) -> SubHe
         height=height,
         pixscale=pixscale,
         roworder=_text(header, "ROWORDER"),
+        wcs=_wcs(header),
     )
+
+
+def _wcs(header: fits.Header) -> dict | None:
+    """CRVAL + CD (or CDELT + CROTA2) when the sub was plate-solved (ASIAIR solve, NINA, astrometry.net)."""
+    if not (str(header.get("CTYPE1", "")).startswith("RA") and str(header.get("CTYPE2", "")).startswith("DEC")):
+        return None
+    try:
+        c1, c2 = float(header["CRVAL1"]), float(header["CRVAL2"])
+        if "CD1_1" in header:
+            cd = [[float(header["CD1_1"]), float(header.get("CD1_2", 0.0))],
+                  [float(header.get("CD2_1", 0.0)), float(header["CD2_2"])]]
+        elif "CDELT1" in header:
+            import math
+
+            d1, d2 = float(header["CDELT1"]), float(header["CDELT2"])
+            t = math.radians(float(header.get("CROTA2", 0.0)))
+            cd = [[d1 * math.cos(t), -d2 * math.sin(t)], [d1 * math.sin(t), d2 * math.cos(t)]]
+        else:
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"crval1": c1, "crval2": c2, "cd": cd}
 
 
 def read_header(path: str | Path) -> SubHeader:

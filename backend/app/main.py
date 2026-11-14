@@ -40,9 +40,13 @@ _GUIDE_MEDIA = Path(__file__).resolve().parents[2] / "docs" / "images"
 _GUIDE_MEDIA.mkdir(parents=True, exist_ok=True)
 app.mount("/guide-media", StaticFiles(directory=str(_GUIDE_MEDIA)), name="guide-media")
 app.include_router(party_router)
+from .engine_routes import party_router as engine_party_router  # noqa: E402
 from .engine_routes import router as engine_router  # noqa: E402
+from .rigs_routes import router as rigs_router  # noqa: E402
 
 app.include_router(engine_router)
+app.include_router(engine_party_router)
+app.include_router(rigs_router)
 
 
 @app.on_event("startup")

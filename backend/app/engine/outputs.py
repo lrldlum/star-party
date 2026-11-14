@@ -17,7 +17,7 @@ def _ascii(value: str, limit: int = 68) -> str:
 
 
 def write_master_fits(path, image: np.ndarray, *, meta: dict) -> Path:
-    path = Path(path)
+    path = Path(path) if isinstance(path, (str, Path)) else path  # a path, or a file object (downloads)
     data = np.asarray(image, dtype=np.float32)
     payload = np.moveaxis(data, -1, 0) if data.ndim == 3 else data
     hdr = fits.Header()

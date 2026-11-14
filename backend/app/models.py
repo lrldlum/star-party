@@ -269,3 +269,17 @@ class PartyMember(Base):
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     subs_on_leave: Mapped[str | None] = mapped_column(String(12), nullable=True)
     withdrawn_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Rig(Base):
+    """A member's named imaging rig (camera, telescope, mount, reducer, binning). Private to its owner;
+    other members only ever see the snapshot stored with a sub (name, camera, image scale)."""
+
+    __tablename__ = "rigs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    spec: Mapped[str] = mapped_column(Text)  # JSON: camera, telescope, mount, reducer, binning
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -162,7 +162,8 @@ class StackSession:
         self.m["events"] = self.m["events"][-500:]
 
     # ------------------------------------------------------------ members
-    def join(self, member_id: str, display_name: str | None = None, host: bool = False) -> dict:
+    def join(self, member_id: str, display_name: str | None = None, host: bool = False, rig: dict | None = None) -> dict:
+        """``rig``: snapshot of the member's chosen Profile rig (rigs.snapshot), used for their subs and Sky frame."""
         member_id = str(member_id)
         with self._locked():
             mem = self.m["members"].get(member_id)
@@ -176,6 +177,8 @@ class StackSession:
                     "left_at": None,
                     "subs_on_leave": None,
                 }
+                if rig:
+                    mem["rig"] = rig
                 self.m["members"][member_id] = mem
                 self._event("join", member=member_id)
             else:
@@ -183,6 +186,8 @@ class StackSession:
                 mem["left_at"] = None
                 if display_name:
                     mem["name"] = display_name
+                if rig:
+                    mem["rig"] = rig
                 self._event("rejoin", member=member_id)
             return dict(mem)
 
@@ -287,7 +292,7 @@ class StackSession:
         return chans[0] if chans else None
 
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
-                integrate_now: bool | None = None) -> dict:
+                integrate_now: bool | None = None, rig_profile: dict | None = None) -> dict:
         member_id = str(member_id)
         path = Path(path)
         mem = self.m["members"].get(member_id)
@@ -305,6 +310,7 @@ class StackSession:
             "received_at": _now(), "status": "failed", "reason": None, "header": None, "quality": None,
             "transform": None, "normalization": None, "weight": 0.0, "rejected_pixel_fraction": None,
             "calibrated": [], "channel": None,
+            "rig_profile": rig_profile or mem.get("rig"),  # Profile rig snapshot: name, camera, scale, FOV
         }
         t0 = time.time()
         try:
@@ -439,6 +445,8 @@ class StackSession:
         finally:
             rec["process_s"] = round(time.time() - t0, 3)
         self._store_sub(rec)
+        if self.m["subs"][sid]["status"] == "accepted" and member_id not in (self.m.get("solves") or {}):
+            self._first_frame(self.m["subs"][sid])  # Sky view: this member's first frame on the sky
         if integrate_now is None:
             integrate_now = self.m["live"].get("write_outputs", True)
         if integrate_now:
@@ -450,6 +458,106 @@ class StackSession:
             else:
                 self.live_update(sid)
         return self.m["subs"][sid]
+
+    # ------------------------------------------------------------ sky view (FOV of each member)
+    def _first_frame(self, rec: dict) -> None:
+        from . import sky
+
+        h = rec.get("header") or {}
+        w, hgt = int(h.get("width") or 0), int(h.get("height") or 0)
+        frame = None
+        if h.get("wcs") and w and hgt:
+            frame = {**sky.from_wcs(h["wcs"]["crval1"], h["wcs"]["crval2"], h["wcs"]["cd"], w, hgt), "source": "solved",
+                     "via": "header WCS"}
+        elif h.get("ra") is not None and h.get("dec") is not None and w and hgt:
+            prof = rec.get("rig_profile") or {}
+            scale = h.get("pixscale") or prof.get("image_scale_arcsec_px")
+            if scale:
+                # rotation relative to the reference sub, from star registration; the reference itself is PA 0
+                # unless it was solved
+                ref_pa = 0.0
+                ref_sub = (self.m.get("reference") or {}).get("sub")
+                for s2 in (self.m.get("solves") or {}).values():
+                    if s2.get("sub") == ref_sub and s2.get("source") == "solved":
+                        ref_pa = s2["pa_deg"]
+                tr = rec.get("transform") or {}
+                rot = 0.0
+                if tr.get("matrix"):
+                    m = np.asarray(tr["matrix"], float)[:, :2]
+                    if np.linalg.det(m) < 0:
+                        m = m @ np.diag([-1.0, 1.0])
+                    rot = float(np.degrees(np.arctan2(m[1, 0], m[0, 0])))
+                fw, fh = sky.fov_deg(float(scale), w, hgt)
+                frame = {"ra": float(h["ra"]) % 360.0, "dec": float(h["dec"]), "pa_deg": round((ref_pa + rot) % 360.0, 3),
+                         "scale_arcsec_px": round(float(scale), 4), "width_deg": fw, "height_deg": fh,
+                         "source": "estimated", "via": "mount pointing + image scale + registration (awaiting plate solve)"}
+        if frame:
+            frame.update(sub=rec["id"], at=_now(), width_px=w, height_px=hgt)
+            with self._locked():
+                self.m.setdefault("solves", {})[rec["member"]] = frame
+                self._event("frame", member=rec["member"], source=frame["source"])
+
+    def post_solve(self, member_id: str, ra: float, dec: float, pa_deg: float, scale_arcsec_px: float,
+                   width_px: int, height_px: int, via: str = "astrometry") -> dict:
+        """A plate solve from the app (ASIAIR / astrometry.net) for this member's frame; replaces an estimate."""
+        from . import sky
+
+        member_id = str(member_id)
+        if member_id not in self.m["members"]:
+            raise SessionError("join the stack first", 403)
+        if not (0 <= ra < 360 and -90 <= dec <= 90 and 0.05 <= scale_arcsec_px <= 100 and width_px > 0 and height_px > 0):
+            raise SessionError("solve out of range: ra 0..360, dec -90..90, scale 0.05..100 arcsec/px", 422)
+        fw, fh = sky.fov_deg(scale_arcsec_px, width_px, height_px)
+        prev = (self.m.get("solves") or {}).get(member_id) or {}
+        frame = {"ra": float(ra), "dec": float(dec), "pa_deg": float(pa_deg) % 360.0, "scale_arcsec_px": float(scale_arcsec_px),
+                 "width_deg": fw, "height_deg": fh, "source": "solved", "via": via, "sub": prev.get("sub"),
+                 "at": _now(), "width_px": int(width_px), "height_px": int(height_px)}
+        with self._locked():
+            self.m.setdefault("solves", {})[member_id] = frame
+            self._event("frame", member=member_id, source="solved")
+        return frame
+
+    def sky(self) -> dict:
+        """Frames of every member (solved / estimated / pending) around the target, plus overlap and coverage."""
+        from . import sky
+
+        solves = self.m.get("solves") or {}
+        center = None
+        for s2 in solves.values():
+            if s2.get("source") == "solved":
+                center = (s2["ra"], s2["dec"])
+                break
+        if center is None and solves:
+            f = next(iter(solves.values()))
+            center = (f["ra"], f["dec"])
+        if center is None:
+            heads = [r.get("header") or {} for r in self.m["subs"].values()]
+            pt = next(((h["ra"], h["dec"]) for h in heads if h.get("ra") is not None and h.get("dec") is not None), None)
+            center = pt
+        frames, pending = [], []
+        for mid, mem in self.m["members"].items():
+            rig = mem.get("rig") or next((r.get("rig_profile") for r in self.m["subs"].values()
+                                          if r["member"] == mid and r.get("rig_profile")), None)
+            base = {"member": mid, "name": mem["name"], "rig": rig, "status": mem["status"]}
+            f = solves.get(mid)
+            if f:
+                frames.append({**base, **f, "corners": sky.corners(f["ra"], f["dec"], f["pa_deg"], f["width_deg"], f["height_deg"])})
+                continue
+            entry = {**base, "source": "pending", "reason": "waiting for the first sub to plate-solve"}
+            if rig and rig.get("fov_deg") and center:
+                fw, fh = rig["fov_deg"]
+                entry.update(ra=center[0], dec=center[1], pa_deg=0.0, width_deg=fw, height_deg=fh,
+                             corners=sky.corners(center[0], center[1], 0.0, fw, fh), via="rig size at the target")
+            pending.append(entry)
+        out = {"target": self.m["name"], "center": {"ra": center[0], "dec": center[1]} if center else None,
+               "frames": frames, "pending": pending, "version": self.m["version"]}
+        if center and frames:
+            out["analysis"] = sky.analyse(frames, center[0], center[1])
+        out["hints"] = {f["member"]: {"ra": f.get("ra"), "dec": f.get("dec"), "radius_deg": 2.0,
+                                      "scale_low": round(f["rig"]["image_scale_arcsec_px"] * 0.9, 3),
+                                      "scale_high": round(f["rig"]["image_scale_arcsec_px"] * 1.1, 3)}
+                        for f in frames + pending if (f.get("rig") or {}).get("image_scale_arcsec_px")}
+        return out
 
     def _star_ratio(self, aligned: np.ndarray, ref: dict) -> float:
         """Median flux ratio (frame / reference) of stars matched on the reference grid."""
@@ -814,6 +922,9 @@ class StackSession:
             f"Rejection {params['rejection']} kl={params['kappa_low']} kh={params['kappa_high']}; weights {params['weighting']}.",
             "Linear data. No stretch applied.",
         ]
+        rigs = sorted({(self.m["subs"][i].get("rig_profile") or {}).get("name") or "" for i in ids} - {""})
+        if rigs:
+            hist.append("Rigs: " + "; ".join(rigs))
         return {
             "object": self.m["name"], "ncombine": len(ids), "exptime": float(exposure),
             "reference": (self.m["reference"] or {}).get("sub"), "version": self.m["version"],

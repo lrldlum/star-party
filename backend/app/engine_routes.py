@@ -26,6 +26,16 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/stacks/{id}/auto/{kind}        fits | preview of the Auto result
     POST   /api/stacks/{id}/palette            {"name": "HOO"|"Foraxx"|"SHO", "ha_in_green": 0..0.6}
     GET    /api/stacks/{id}/palette/{name}/{kind}  fits | preview of a manual palette
+    GET    /api/stacks/{id}/downloads          what each member can download (masters, RGB / SHO composites, products)
+    GET    /api/stacks/{id}/download/{item}?format=fits|tiff|png|jpeg   one master / composite / product
+    GET    /api/stacks/{id}/download-all?format=fits|tiff|png|jpeg      everything available, one zip
+    GET    /api/parties/{party_id}/masters/downloads                    same, by party (the party's stack)
+    GET    /api/parties/{party_id}/masters/{item}/download?format=...
+    GET    /api/parties/{party_id}/masters/download-all?format=...
+    POST   /api/stacks/{id}/solves             {"ra","dec","pa_deg","scale_arcsec_px","width_px","height_px"} my plate solve
+    GET    /api/stacks/{id}/sky                every member's FOV frame (solved / estimated / pending) + overlap
+    GET    /api/parties/{party_id}/sky
+Downloads and the Sky view: any member of the stack or of its Star Party; anyone else gets 403.
 """
 
 from __future__ import annotations
@@ -47,6 +57,7 @@ from .engine.session import ACTIVE, SessionError, StackSession
 from .engine.stretch import StretchParams, apply_stretch
 
 router = APIRouter(prefix="/api/stacks", tags=["stacks"])
+party_router = APIRouter(prefix="/api/parties", tags=["stacks"])
 _locks: dict[str, threading.Lock] = {}
 _ID = re.compile(r"^[a-f0-9]{6,32}$")
 OUTPUT_FILES = {
@@ -160,10 +171,28 @@ def get_stack(stack_id: str, who: dict = Depends(current_member)):
     return _public(_open(stack_id).status())
 
 
+class JoinBody(BaseModel):
+    rig_id: int | None = None  # which Profile rig this member uses here (default rig when omitted)
+
+
+def rig_snapshot_for(who: dict, rig_id: int | None) -> dict | None:
+    """The member's Profile rig as a snapshot (rigs.snapshot); None without rigs or a database."""
+    try:
+        from .db import session
+        from .rigs_routes import user_rig_snapshot
+
+        with session() as db:
+            return user_rig_snapshot(db, int(who["id"]), rig_id)
+    except HTTPException:
+        raise
+    except Exception:
+        return None
+
+
 @router.post("/{stack_id}/join")
-def join_stack(stack_id: str, who: dict = Depends(current_member)):
+def join_stack(stack_id: str, body: JoinBody | None = None, who: dict = Depends(current_member)):
     s = _open(stack_id)
-    return s.join(who["id"], who["name"])
+    return s.join(who["id"], who["name"], rig=rig_snapshot_for(who, (body or JoinBody()).rig_id))
 
 
 @router.post("/{stack_id}/leave")
@@ -181,7 +210,7 @@ def leave_stack(stack_id: str, body: LeaveBody | None = None, who: dict = Depend
 
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
-               who: dict = Depends(current_member)):
+               rig_id: int | None = Form(None), who: dict = Depends(current_member)):
     s = _open(stack_id)
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
@@ -192,7 +221,9 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
             shutil.copyfileobj(file.file, fh)
         with _lock(stack_id):
             try:
-                rec = s.add_sub(who["id"], path, rig=rig, filename=file.filename or "sub.fits")
+                profile = rig_snapshot_for(who, rig_id) if rig_id else None
+                rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
+                                filename=file.filename or "sub.fits", rig_profile=profile)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
     return {"sub": rec, "version": s.m["version"]}
@@ -442,3 +473,155 @@ def get_palette_output(stack_id: str, name: str, kind: str, who: dict = Depends(
     if not path.exists():
         raise HTTPException(404, "no palette yet")
     return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{name}_{fname}")
+
+
+# ---------------------------------------------------------------- downloads (every member, every master)
+def party_member(party_id: int | None, user_id: str) -> bool:
+    """Is this user in the Star Party (present or left; they still own their share of the masters)?"""
+    if party_id is None:
+        return False
+    try:
+        from sqlalchemy import select
+
+        from .db import session
+        from .models import PartyMember
+
+        with session() as db:
+            return db.scalar(select(PartyMember.id).where(PartyMember.party_id == int(party_id),
+                                                         PartyMember.user_id == int(user_id))) is not None
+    except Exception:  # no database (engine-only deployments, tests) or a non-numeric user id
+        return False
+
+
+def _can_download(s: StackSession, who: dict) -> None:
+    if who["id"] in s.m["members"] or party_member(s.m.get("party_id"), who["id"]):
+        return
+    raise HTTPException(403, "Only members of this Star Party can download its masters")
+
+
+def _fmt(format: str) -> str:
+    from .engine.downloads import FORMATS
+
+    f = (format or "fits").lower()
+    f = {"tif": "tiff", "jpg": "jpeg", "fit": "fits"}.get(f, f)
+    if f not in FORMATS:
+        raise HTTPException(400, f"format must be one of {', '.join(FORMATS)}")
+    return f
+
+
+def _download(s: StackSession, item: str, format: str) -> Response:
+    from .engine import downloads
+
+    try:
+        data, name, media = downloads.render(s, item, _fmt(format))
+    except downloads.DownloadError as exc:
+        raise HTTPException(exc.code, str(exc))
+    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _download_all(s: StackSession, format: str) -> Response:
+    from .engine import downloads
+
+    try:
+        data, name = downloads.zip_all(s, _fmt(format))
+    except downloads.DownloadError as exc:
+        raise HTTPException(exc.code, str(exc))
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _list_downloads(s: StackSession) -> dict:
+    from .engine import downloads
+
+    return {"stack": s.m["id"], "target": downloads.target_name(s), "formats": list(downloads.FORMATS),
+            "default_format": "fits", "items": downloads.items(s)}
+
+
+@router.get("/{stack_id}/downloads")
+def list_downloads(stack_id: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _can_download(s, who)
+    return _list_downloads(s)
+
+
+@router.get("/{stack_id}/download-all")
+def download_all(stack_id: str, format: str = "fits", who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _can_download(s, who)
+    return _download_all(s, format)
+
+
+@router.get("/{stack_id}/download/{item}")
+def download_item(stack_id: str, item: str, format: str = "fits", who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _can_download(s, who)
+    return _download(s, item, format)
+
+
+def _party_stack(party_id: int, who: dict) -> StackSession:
+    root = stacks_root()
+    found = []
+    if root.exists():
+        for d in sorted(root.iterdir()):
+            if d.is_dir() and _ID.match(d.name):
+                try:
+                    st = StackSession(d)
+                except SessionError:
+                    continue
+                if st.m.get("party_id") == party_id:
+                    found.append(st)
+    if not found:
+        raise HTTPException(404, "This Star Party has no stack yet")
+    s = max(found, key=lambda st: len(st.accepted_ids()))
+    _can_download(s, who)
+    return s
+
+
+@party_router.get("/{party_id}/masters/downloads")
+def party_downloads(party_id: int, who: dict = Depends(current_member)):
+    return _list_downloads(_party_stack(party_id, who))
+
+
+@party_router.get("/{party_id}/masters/download-all")
+def party_download_all(party_id: int, format: str = "fits", who: dict = Depends(current_member)):
+    return _download_all(_party_stack(party_id, who), format)
+
+
+@party_router.get("/{party_id}/masters/{item}/download")
+def party_download(party_id: int, item: str, format: str = "fits", who: dict = Depends(current_member)):
+    return _download(_party_stack(party_id, who), item, format)
+
+
+# ---------------------------------------------------------------- sky view (each member's FOV)
+class SolveBody(BaseModel):
+    ra: float
+    dec: float
+    pa_deg: float = 0.0
+    scale_arcsec_px: float
+    width_px: int
+    height_px: int
+    via: str = "astrometry"
+
+
+@router.post("/{stack_id}/solves")
+def post_solve(stack_id: str, body: SolveBody, who: dict = Depends(current_member)):
+    """A member posts the plate solve of their own frame (ASIAIR / astrometry.net); never someone else's."""
+    s = _open(stack_id)
+    _member_of(s, who)
+    with _lock(stack_id):
+        try:
+            return s.post_solve(who["id"], body.ra, body.dec, body.pa_deg, body.scale_arcsec_px, body.width_px,
+                                body.height_px, body.via[:40])
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+
+
+@router.get("/{stack_id}/sky")
+def get_sky(stack_id: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _can_download(s, who)  # party members only
+    return s.sky()
+
+
+@party_router.get("/{party_id}/sky")
+def party_sky(party_id: int, who: dict = Depends(current_member)):
+    return _party_stack(party_id, who).sky()
