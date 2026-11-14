@@ -11,7 +11,7 @@ import { api, getServer, getToken } from "../src/api";
 import {
   type AutoResult, BAND_COLOR, BLEND_MODES, BLEND_TARGETS, COMBINE_MODES, COMBINE_SAVE_LABEL, type BlendSettings,
   type CombineSettings, type MasterRow, NATURAL_TARGET, type PaletteName, type PaletteSettings, TAB_ACCENT, TARGET_LABEL,
-  type TabKey, autoChips, autoComparedText, autoMockLine, bandText, blendBody, blendSaveLabel, blendSources,
+  type TabKey, autoBeforeKind, autoChips, autoComparedText, autoMockLine, bandText, blendBody, blendSaveLabel, blendSources,
   blendTargetText, buildTabs, chipText, clampStrength, combineBody, defaultBlend, defaultCombine, defaultTab,
   formatIntegration, masterFileName, paletteBody, scoreBand, tweakFromAuto,
 } from "../src/masters";
@@ -188,6 +188,9 @@ export default function MasterScreen() {
   const blendAfter = st && `${st}/blend/${blend.source}_${blend.target}/preview?v=${version}`;
   const combineAfter = st && `${st}/combine/${has("color") ? "color" : "rgb"}/preview?v=${version}`;
   const autoAfter = st && auto ? `${st}/auto/preview?v=${version}` : null;
+  // Line blends: the engine's base render with After's display curve; palettes compare against the Ha master
+  const beforeKind = auto ? autoBeforeKind(auto.recipe, has("color")) : "color";
+  const autoBefore = st && beforeKind === "base" ? `${st}/auto/before?v=${version}` : channelUri(beforeKind === "base" ? "color" : beforeKind);
   const paletteAfter = st && palette ? `${st}/palette/${palette.palette}/preview?v=${version}` : null;
 
   function Compare({ before, after }: { before: string | null; after: string | null }) {
@@ -381,7 +384,13 @@ export default function MasterScreen() {
             </View>
             <Text style={styles.muted}>R = Ha, B = OIII, G = OIII with some Ha mixed in.</Text>
           </>
-        ) : <Text style={styles.muted}>Foraxx: green and blue follow where OIII is strong; no settings.</Text>}
+        ) : (
+          <View accessibilityState={{ disabled: true }} accessibilityLabel="Ha in green: auto, set per pixel by Foraxx">
+            <Text style={[styles.label, styles.offText]}>Ha in green · auto</Text>
+            <View style={[styles.track, { opacity: 0.35, marginTop: 10 }]} />
+            <Text style={styles.muted}>Foraxx sets the mix per pixel from Ha and OIII brightness.</Text>
+          </View>
+        )}
         <Actions primary={busyFile ? "Saving…" : `Save as ${p.palette}`} onPrimary={() => exportFits("palette", false)}
           onShare={() => exportFits("palette", true)} disabled={busyFile || !stackId} />
         {!paletteOnly ? <Pressable onPress={() => setPalette(null)}><Text style={styles.link}>‹ Back to channel blend</Text></Pressable> : null}
@@ -422,7 +431,7 @@ export default function MasterScreen() {
             })}
           </View>
         ) : null}
-        <Compare before={channelUri(has("color") ? "color" : "Ha")} after={autoAfter} />
+        <Compare before={autoBefore} after={autoAfter} />
         <View style={styles.actions}>
           <Pressable style={[styles.primaryBtn, (busyFile || !stackId) && { opacity: 0.5 }]} disabled={busyFile || !stackId}
             onPress={() => exportFits("auto", false)} accessibilityRole="button">
@@ -485,7 +494,7 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 28, fontWeight: "700", marginBottom: 8 },
   tabs: { flexGrow: 0, marginBottom: 12 },
   chip: { minHeight: 48, minWidth: 56, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.line,
-    backgroundColor: colors.card, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+    backgroundColor: "transparent" /* only the active tab is filled */, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   chipOn: { backgroundColor: colors.amber, borderColor: colors.amber },
   chipEmpty: { backgroundColor: "transparent", borderStyle: "dashed" },
   chipText: { color: colors.ink, fontWeight: "600", fontSize: 15 },
@@ -523,6 +532,7 @@ const styles = StyleSheet.create({
   link: { color: colors.teal, fontWeight: "600", paddingVertical: 8 },
   error: { color: colors.rose, marginTop: 10 },
   hint: { color: colors.muted, fontSize: 13, marginTop: 4 },
+  offText: { color: colors.muted, opacity: 0.6 },
   labelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 },
   bandPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, fontWeight: "700", fontSize: 14, overflow: "hidden" },
   mockLine: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, marginTop: 10 },

@@ -174,6 +174,7 @@ def test_per_filter_masters_and_ha_blend_api(client, tmp_path):
     assert a.json()["recipe"] == "HaRGB" and a.json()["compared"] > 0
     assert "not endorsed or certified by AstroBin" in a.json()["notice"]
     assert client.get(f"/api/stacks/{sid}/auto/preview", headers=H("amy")).headers["content-type"] == "image/jpeg"
+    assert client.get(f"/api/stacks/{sid}/auto/before", headers=H("amy")).headers["content-type"] == "image/jpeg"
     assert a.json()["band"] in ("Good", "Close", "Weak") and 0 <= a.json()["best"] < len(a.json()["candidates"])
     assert a.json()["picked"] == a.json()["best"]
     other = (a.json()["best"] + 1) % len(a.json()["candidates"])  # a chip next to the recommended one

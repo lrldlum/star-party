@@ -41,7 +41,15 @@ def main():
     for i, (scale, ped, sat) in enumerate([(0.8, 0.04, 1.25), (1.0, 0.06, 1.35), (1.25, 0.05, 1.15)]):
         img = np.array(color, np.float32, copy=True)
         img[..., 0] = auto.add_line(img[..., 0], auto.continuum_subtract(ha, img[..., 0]), scale)
-        rows.append(("HaRGB", look(auto.to_unit(img), ped, sat)))
+        sp = auto.stretch_params(color, headroom=auto.AUTO_HEADROOM)  # finished like a careful imager: base stretch, Ha core rolled off, not clipped
+        rows.append(("HaRGB", look(auto.auto_render(auto.apply_stretch(color, sp), auto.apply_stretch(img, sp, clip=False)), ped, sat)))
+    # one HaRGB made from a mono RGB set blended with OSC color (the "full data" party), finished the same way
+    from app.engine.channels import blend_rgb_into_color
+    rgb = blend_rgb_into_color(color, auto.combine_rgb(lin("R"), lin("G"), lin("B")), 0.5)
+    img = np.array(rgb, np.float32, copy=True)
+    img[..., 0] = auto.add_line(img[..., 0], auto.continuum_subtract(ha, img[..., 0]), 1.2)
+    sp = auto.stretch_params(rgb, headroom=auto.AUTO_HEADROOM)
+    rows.append(("HaRGB", look(auto.auto_render(auto.apply_stretch(rgb, sp), auto.apply_stretch(img, sp, clip=False)), 0.05, 1.25)))
     for g, ped, sat in [(0.2, 0.05, 1.2), (0.35, 0.04, 1.3)]:
         rows.append(("HOO", look(auto.hoo(ha, o3, g), ped, sat)))
     for ped, sat in [(0.05, 1.2), (0.04, 1.1)]:

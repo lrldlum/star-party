@@ -400,12 +400,15 @@ def auto_blend(stack_id: str, body: AutoBody | None = None, who: dict = Depends(
             raise HTTPException(exc.code, str(exc))
 
 
+AUTO_FILES = {**CHANNEL_FILES, "before": ("before.jpg", "image/jpeg")}  # before: the base with After's display curve
+
+
 @router.get("/{stack_id}/auto/{kind}")
 def get_auto_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
-    if kind not in CHANNEL_FILES:
+    if kind not in AUTO_FILES:
         raise HTTPException(404, "unknown output")
     s = _open(stack_id)
-    name, media = CHANNEL_FILES[kind]
+    name, media = AUTO_FILES[kind]
     path = s.root / "outputs" / "auto" / name
     if not path.exists():
         raise HTTPException(404, "no auto blend yet")

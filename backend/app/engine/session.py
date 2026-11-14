@@ -752,6 +752,10 @@ class StackSession:
         img = image.astype(np.float32)
         paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta)),
                  "preview": str(write_jpeg(folder / "preview.jpg", img, max_edge=1600))}
+        before = auto.auto_before(have, res.recipe)
+        (folder / "before.jpg").unlink(missing_ok=True)
+        if before is not None:  # same display curve as the preview: the app's Before side for Auto
+            paths["before"] = str(write_jpeg(folder / "before.jpg", before.astype(np.float32), max_edge=1600))
         info = {**res.to_dict(), "picked": picked, "at": _now(), "version": self.m["version"]}
         with self._locked():
             self.m["auto"] = info

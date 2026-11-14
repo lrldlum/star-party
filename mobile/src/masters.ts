@@ -348,3 +348,10 @@ export function tweakFromAuto(r: Pick<AutoCandidate, "recipe" | "params">): Twea
   const target: BlendTarget = r.recipe === "HaLRGB" ? "L" : NATURAL_TARGET[src];
   return { kind: "blend", blend: { source: src, target, strength, mode: BLEND_MODES[target][0].key } };
 }
+
+/** Auto's Before side: "base" (engine render of the broadband base with After's display curve) for line blends,
+ * else the raw master ("color" or "Ha") for palettes. */
+export function autoBeforeKind(recipe: string, hasColor: boolean): "base" | "color" | "Ha" {
+  if (!["HOO", "Foraxx", "SHO", "Color"].includes(recipe)) return "base";
+  return hasColor ? "color" : "Ha";
+}

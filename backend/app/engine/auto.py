@@ -61,26 +61,66 @@ def snr_of(img: np.ndarray) -> float:
     return float((np.percentile(v, 99.5) - med) / max(noise, 1e-9))
 
 
+def stretch_params(img: np.ndarray, sky: float = 0.08, soft: float = 0.06, headroom: float = 1.35) -> dict:
+    """Parameters of the quick linked display stretch (see ``to_unit``), so another image can be shown
+    with exactly the same curve (Auto renders a blend with its base's stretch: After >= Before)."""
+    a = np.asarray(img, np.float64)
+    lum = a.mean(axis=2) if a.ndim == 3 else a
+    fin = lum[np.isfinite(lum)]
+    if fin.size == 0:
+        return {}
+    med = float(np.median(fin))
+    sigma = float(np.median(np.abs(fin - med))) * 1.4826
+    black = max(float(fin.min()), med - 2.8 * sigma)
+    white = black + headroom * (float(np.percentile(fin, 99.9)) - black)
+    x_sky = np.arcsinh(max(med - black, 0) / max(white - black, 1e-9) / soft) / np.arcsinh(1 / soft)
+    return {"black": black, "white": white, "soft": soft, "sky": sky, "x_sky": float(x_sky)}
+
+
+def apply_stretch(img: np.ndarray, p: dict, clip: bool = True) -> np.ndarray:
+    a = np.asarray(img, np.float64)
+    if not p:
+        return np.zeros_like(a)
+    x = np.clip((a - p["black"]) / max(p["white"] - p["black"], 1e-9), 0, None)
+    out = np.arcsinh(x / p["soft"]) / np.arcsinh(1 / p["soft"])
+    if p["x_sky"] < p["sky"]:  # lift with a pedestal; otherwise leave alone
+        out = p["sky"] - p["x_sky"] + (1 - p["sky"] + p["x_sky"]) * out
+    out = np.nan_to_num(out)
+    return np.clip(out, 0, 1) if clip else out
+
+
 def to_unit(img: np.ndarray, sky: float = 0.08, soft: float = 0.06, headroom: float = 1.35) -> np.ndarray:
     """Quick linked display stretch to 0..1: black point 2.8 sigma under the sky (as a screen
     transfer function does), asinh (``soft``), white ``headroom`` x above the 99.9th pct so bright cores
     keep their color instead of clipping to white, then a pedestal so the sky median lands
     near ``sky`` instead of being crushed to black."""
-    a = np.asarray(img, np.float64)
-    lum = a.mean(axis=2) if a.ndim == 3 else a
-    fin = lum[np.isfinite(lum)]
-    if fin.size == 0:
-        return np.zeros_like(a)
-    med = float(np.median(fin))
-    sigma = float(np.median(np.abs(fin - med))) * 1.4826
-    black = max(float(fin.min()), med - 2.8 * sigma)
-    white = black + headroom * (float(np.percentile(fin, 99.9)) - black)
-    x = np.clip((a - black) / max(white - black, 1e-9), 0, None)
-    out = np.arcsinh(x / soft) / np.arcsinh(1 / soft)
-    x_sky = np.arcsinh(max(med - black, 0) / max(white - black, 1e-9) / soft) / np.arcsinh(1 / soft)
-    if x_sky < sky:  # lift with a pedestal; otherwise leave alone
-        out = sky - x_sky + (1 - sky + x_sky) * out
-    return np.nan_to_num(np.clip(out, 0, 1))
+    return apply_stretch(img, stretch_params(img, sky, soft, headroom))
+
+
+def soft_add(base_unit: np.ndarray, new_unit: np.ndarray) -> np.ndarray:
+    """Tone-map what a blend added on top of a stretched base so it rolls off instead of clipping:
+    out = b + (1 - b) * x / (1 + x), x = (new - b) / (1 - b). Slope 1 for faint signal, never below the
+    base, never reaching 1, so a strong Ha core keeps its gradient instead of a flat hot-pink blob."""
+    b = np.clip(np.asarray(base_unit, np.float64), 0, 1)
+    room = 1.0 - b
+    x = np.maximum(np.asarray(new_unit, np.float64) - b, 0) / np.maximum(room, 1e-9)
+    return b + room * x / (1.0 + x)
+
+
+AUTO_HEADROOM = 2.0  # Auto renders leave more room above the core than the quick preview stretch (1.35)
+
+
+def shoulder(v: np.ndarray, knee: float = 0.6, ceil: float = 0.93) -> np.ndarray:
+    """Highlight shoulder for Auto renders (Before and After get the same curve, so After >= Before still holds):
+    identity below ``knee``, tanh roll-off to ``ceil`` above it, so bright cores keep detail and color."""
+    v = np.asarray(v, np.float64)
+    span = ceil - knee
+    return np.where(v <= knee, v, knee + span * np.tanh((v - knee) / span))
+
+
+def auto_render(base_unit: np.ndarray, blended_unit: np.ndarray) -> np.ndarray:
+    """Display of a line added to a broadband base: added signal rolled off, then the highlight shoulder."""
+    return shoulder(soft_add(base_unit, blended_unit))
 
 
 def continuum_subtract(nb: np.ndarray, broadband: np.ndarray, nb_bw: float = 7.0,
@@ -481,6 +521,10 @@ class _Family:
                 self.base, self.base_key = rgb, "R"
             else:
                 self.base, self.base_key = np.asarray(masters[COLOR], np.float32), COLOR
+        if self.base is not None:
+            self.base_stretch = stretch_params(self.base, headroom=AUTO_HEADROOM)
+            self.base_lin_unit = apply_stretch(self.base, self.base_stretch)
+            self.base_unit = shoulder(self.base_lin_unit)  # what Before looks like with the same display curve
         if fam == "HaRGB":
             self.lines = ["Ha"]
         elif fam == "HaLRGB":
@@ -521,13 +565,17 @@ class _Family:
                     line = continuum_subtract(self.m[nb], img[..., plane], BANDWIDTH_NM[nb])
                     img[..., plane] = add_line(img[..., plane], line, s * (0.5 if nb == "OIII" else 1.0))
                 parts.append(f"{nb}→{'R' if nb != 'OIII' else 'G+B'}")
-            unit = to_unit(img)
+            # Same stretch as the base, then roll off the added signal: After >= Before everywhere and no blown core.
+            unit = auto_render(self.base_lin_unit, apply_stretch(img, self.base_stretch, clip=False))
             if self.fam == "HaLRGB":
                 lum = np.asarray(self.m["L"], np.float32)
                 ha_line = continuum_subtract(self.m["Ha"], lum, BANDWIDTH_NM["Ha"])
                 bg, sc = _robust(ha_line)
                 _, sl = _robust(lum)
-                unit = lrgb(unit, to_unit(lum + s * 0.5 * np.maximum(ha_line - bg, 0) / sc * sl))
+                lp = stretch_params(lum, headroom=AUTO_HEADROOM)  # luminance gets the same treatment: L's own stretch, Ha rolled off on top
+                lum_u = auto_render(apply_stretch(lum, lp),
+                                    apply_stretch(lum + s * 0.5 * np.maximum(ha_line - bg, 0) / sc * sl, lp, clip=False))
+                unit = lrgb(unit, lum_u)
             return Candidate(self.name, f"{self.name} · scale {s:g}", {"scale": round(s, 3), "lines": parts,
                              "continuum": "NBRGB q=bw/100nm"}, unit)
         if self.fam == "HOO":
@@ -540,7 +588,7 @@ class _Family:
                 return Candidate("Foraxx", "Foraxx dynamic SHO", {"palette": "Foraxx", "dynamic": True},
                                  foraxx(self.ha, self.o3, self.s2))
             return Candidate("SHO", "SHO (Hubble palette)", {"palette": "SHO"}, sho(self.s2, self.ha, self.o3))
-        return Candidate(self.fam, "Color only", {}, to_unit(self.base))
+        return Candidate(self.fam, "Color only", {}, self.base_unit)
 
     def reason(self) -> str:
         main = self.lines[0] if getattr(self, "lines", None) else None
@@ -689,6 +737,15 @@ def auto_search(masters: dict[str, np.ndarray], target: str, provider: Reference
         families=[{"recipe": g.name, "score": max(c.score or 0 for c in cs), "band": score_band(max(c.score or 0 for c in cs))}
                   for g, cs in fams])
     return res, best.image, [c.image for c in cands]
+
+
+def auto_before(masters: dict[str, np.ndarray], recipe: str) -> np.ndarray | None:
+    """Before image for an Auto line blend: its broadband base shown with the same display curve as After,
+    so the comparison only shows what the line added (After >= Before pixelwise). None for palettes."""
+    if recipe in ("HOO", "Foraxx", "SHO", "Color") or not ({"R", "G", "B"} <= set(masters) or COLOR in masters):
+        return None
+    masters = {k: v for k, v in masters.items() if v is not None}
+    return _Family("HaRGB", masters, {}, None, {}).base_unit
 
 
 # ---------------------------------------------------------------- palettes (manual editor / Tweak)

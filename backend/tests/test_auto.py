@@ -231,3 +231,63 @@ def test_palette_editor_renders():
         auto.palette_image(have, "HOO", 0.9)
     with pytest.raises(ValueError):
         auto.palette_image({"Ha": m["Ha"]}, "HOO")
+
+
+# ------------------------------------------------ where Auto's "darker" pixels come from (round 5)
+@pytest.mark.parametrize("fam,have", [("HaRGB", {"color", "Ha"}), ("HaRGB", {"R", "G", "B", "Ha"}),
+                                      ("RGB+NB", {"color", "Ha", "OIII"}), ("RGB+NB", {"R", "G", "B", "OIII", "SII"})])
+def test_auto_line_blends_never_darken_the_base(fam, have):
+    """Adding a continuum-subtracted line only adds signal (linear), and Auto shows the result with the base's
+    own stretch plus a roll-off, so every pixel of After is >= Before (the base with the same display curve).
+    Any 'darker' pixels against a differently stretched Color preview are display differences, not the blend."""
+    m, _ = _masters(3)
+    m = {k: v for k, v in m.items() if k in have}
+    snr = {k: auto.snr_of(v) for k, v in m.items()}
+    f = auto._Family(fam, m, {}, None, snr)
+    for s in (0.3, 1.0, 3.0, 6.0):
+        img = np.array(f.base, np.float32, copy=True)
+        for nb in f.lines:
+            for plane in ({"Ha": (0,), "SII": (0,), "OIII": (1, 2)}[nb]):
+                line = auto.continuum_subtract(m[nb], img[..., plane], auto.BANDWIDTH_NM[nb])
+                added = auto.add_line(img[..., plane], line, s) - img[..., plane]
+                assert added.min() >= 0  # continuum subtraction never takes signal away from the channel
+                img[..., plane] += added
+        c = f.make(s)
+        assert (c.image >= f.base_unit - 1e-6).all(), (fam, s, float((f.base_unit - c.image).max()))
+        assert c.image.max() < 0.94  # highlight shoulder: no clipped (blown) core
+
+
+def test_auto_soft_add_and_shoulder_are_monotonic():
+    b = np.linspace(0, 1, 101)
+    new = b + np.linspace(0, 5, 101)
+    out = auto.soft_add(b, new)
+    assert (out >= b - 1e-12).all() and (out <= 1).all() and (out[:-1] < 1).all() and (np.diff(auto.shoulder(np.linspace(0, 2, 201))) >= 0).all()
+    assert np.allclose(auto.shoulder(np.array([0.1, 0.5])), [0.1, 0.5])
+
+
+def test_palettes_are_pure_channel_remaps():
+    """HOO / Foraxx put the stretched Ha and OIII masters into R/G/B; their difference from the Color master
+    is remapping, nothing is darkened by a blend."""
+    m, _ = _masters(4)
+    h, o = auto.to_unit(m["Ha"]), auto.to_unit(m["OIII"])
+    img = auto.hoo(m["Ha"], m["OIII"], 0.2)
+    assert np.allclose(img[..., 0], h) and np.allclose(img[..., 2], o) and np.allclose(img[..., 1], 0.2 * h + 0.8 * o)
+    fx = auto.foraxx(m["Ha"], m["OIII"])
+    assert np.allclose(fx[..., 2], o) and np.allclose(fx[..., 0], h)  # no SII: red is Ha
+    assert (fx[..., 1] >= np.minimum(h, o) - 1e-6).all() and (fx[..., 1] <= np.maximum(h, o) + 1e-6).all()
+
+
+def test_auto_halrgb_darkening_is_the_l_swap_not_the_ha():
+    """HaLRGB swaps in the L master's luminance (LRGB). The few pixels darker than the Color base are already
+    darker at Ha scale 0, so they come from the L swap. Adding Ha never lowers luminance or red; G and B can dip
+    by a hair (< 3/255) because LRGB keeps luminance = L while red rises: a hue shift toward red, not darkening."""
+    m, _ = _masters(3)
+    m = {k: v for k, v in m.items() if k in {"R", "G", "B", "L", "Ha"}}
+    f = auto._Family("HaLRGB", m, {}, None, {k: auto.snr_of(v) for k, v in m.items()})
+    lrgb0 = f.make(0.0).image
+    swap = (f.base_unit - lrgb0) > 2 / 255
+    for s in (0.5, 1.0, 2.0, 4.0):
+        img = f.make(s).image
+        assert (img.mean(-1) >= lrgb0.mean(-1) - 1e-6).all() and (img[..., 0] >= lrgb0[..., 0] - 1e-6).all()
+        assert (img >= lrgb0 - 3 / 255).all()
+        assert ((f.base_unit - img) > 2 / 255).sum() <= swap.sum()

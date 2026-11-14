@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BLEND_MODES, CHANNELS, COMBINE_SAVE_LABEL, TAB_ACCENT, autoChips, autoComparedText, autoMockLine, bandText, blendTargetText,
+  BLEND_MODES, CHANNELS, COMBINE_SAVE_LABEL, TAB_ACCENT, autoBeforeKind, autoChips, autoComparedText, autoMockLine, bandText, blendTargetText,
   chipText, paletteBody, scoreBand, blendSources, combineBody, combineDisabledText, defaultCombine,
   missingRgb, productName, tweakFromAuto, blendBody, blendSaveLabel, masterFileName, blendValue, buildTabs, clampStrength, classifySub, defaultBlend, defaultTab,
   formatIntegration, normalizeFilter,
@@ -166,4 +166,11 @@ test("Tweak pre-fills Manual, including palettes", () => {
   assert.deepEqual(tweakFromAuto({ recipe: "Foraxx", params: { palette: "Foraxx", dynamic: true } }),
     { kind: "palette", palette: { palette: "Foraxx", haInGreen: 0 } });
   assert.deepEqual(paletteBody({ palette: "HOO", haInGreen: 73 }), { name: "HOO", ha_in_green: 0.5 });
+});
+
+test("Auto Before: base render for line blends, raw master for palettes", () => {
+  assert.equal(autoBeforeKind("HaRGB", true), "base");
+  assert.equal(autoBeforeKind("HaLRGB", false), "base");
+  assert.equal(autoBeforeKind("HOO", false), "Ha");
+  assert.equal(autoBeforeKind("Foraxx", true), "color");
 });
