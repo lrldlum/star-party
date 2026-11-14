@@ -174,3 +174,13 @@ def test_per_filter_masters_and_ha_blend_api(client, tmp_path):
     assert a.json()["recipe"] == "HaRGB" and a.json()["compared"] > 0
     assert "not endorsed or certified by AstroBin" in a.json()["notice"]
     assert client.get(f"/api/stacks/{sid}/auto/preview", headers=H("amy")).headers["content-type"] == "image/jpeg"
+    assert a.json()["band"] in ("Good", "Close", "Weak") and 0 <= a.json()["best"] < len(a.json()["candidates"])
+    assert a.json()["picked"] == a.json()["best"]
+    other = (a.json()["best"] + 1) % len(a.json()["candidates"])  # a chip next to the recommended one
+    v = client.post(f"/api/stacks/{sid}/auto", json={"target": "M42", "pick": other}, headers=H("amy"))
+    assert v.status_code == 200 and v.json()["picked"] == other
+    assert v.json()["params"] == a.json()["candidates"][other]["params"]
+    assert client.post(f"/api/stacks/{sid}/auto", json={"target": "M42", "pick": 99}, headers=H("amy")).status_code == 400
+    pal = client.post(f"/api/stacks/{sid}/palette", json={"name": "HOO", "ha_in_green": 0.2}, headers=H("amy"))
+    assert pal.status_code == 409 and "OIII" in pal.json()["detail"]  # no OIII master in this stack
+    assert client.get(f"/api/stacks/{sid}/palette/XYZ/preview", headers=H("amy")).status_code == 404

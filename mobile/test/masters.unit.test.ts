@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BLEND_MODES, CHANNELS, TAB_ACCENT, autoComparedText, blendSources, combineBody, combineDisabledText, defaultCombine,
+  BLEND_MODES, CHANNELS, COMBINE_SAVE_LABEL, TAB_ACCENT, autoChips, autoComparedText, autoMockLine, bandText, blendTargetText,
+  chipText, paletteBody, scoreBand, blendSources, combineBody, combineDisabledText, defaultCombine,
   missingRgb, productName, tweakFromAuto, blendBody, blendSaveLabel, masterFileName, blendValue, buildTabs, clampStrength, classifySub, defaultBlend, defaultTab,
   formatIntegration, normalizeFilter,
 } from "../src/masters";
@@ -93,8 +94,12 @@ test("filter accents are distinct (Ha crimson, OIII cyan-blue)", () => {
 test("blend actions and file names", () => {
   assert.equal(blendSaveLabel("R"), "Save as HaRGB");
   assert.equal(blendSaveLabel("L"), "Save as HaLRGB");
-  assert.equal(blendSaveLabel("G", "OIII"), "Save as RGB+OIII→G");
-  assert.equal(blendSaveLabel("R", "SII"), "Save as RGB+SII→R");
+  assert.equal(blendSaveLabel("G", "OIII"), "Save as RGB + OIII");
+  assert.equal(blendSaveLabel("R", "SII"), "Save as RGB + SII");
+  assert.equal(blendTargetText("G"), "Into the G channel of the Color master");
+  assert.equal(blendTargetText("L"), "Into luminance of the Color master");
+  assert.equal(COMBINE_SAVE_LABEL, "Save as Color + RGB");
+  assert.equal(productName("OIII", "G"), "RGB+OIII→G"); // file names keep the target
   assert.equal(productName("OIII", "L"), "OIIILRGB");
   assert.deepEqual(BLEND_MODES.L.map((m) => m.label), ["Lighten", "Weighted", "Screen"]);
   assert.equal(masterFileName("M42 · Penobscot", "Ha"), "M42_Penobscot_Ha_master.fits");
@@ -104,6 +109,7 @@ test("blend actions and file names", () => {
   assert.equal(masterFileName("M42", "blend", "G", "OIII"), "M42_RGB+OIII-to-G.fits");
   assert.equal(masterFileName("M42", "rgb"), "M42_OSC+RGB.fits");
   assert.equal(masterFileName("M42", "auto", "R", "Ha", "HOO"), "M42_HOO.fits");
+  assert.equal(masterFileName("M42", "palette", "R", "Ha", "Foraxx"), "M42_Foraxx.fits");
 });
 
 test("RGB combine: disabled state names the missing channel", () => {
@@ -129,11 +135,35 @@ test("SII shows as a blend source but disabled when empty", () => {
     { key: "SII", enabled: false, reason: "No SII subs yet" }]);
 });
 
-test("Auto card text and Tweak pre-fill", () => {
-  assert.equal(autoComparedText({ compared: 5, target: "M42", provider: "astrobin" }), "Compared to 5 images of M42 on AstroBin");
-  assert.match(autoComparedText({ compared: 2, target: "M42", provider: "fixture" }), /sample reference stats/);
-  assert.equal(autoComparedText({ compared: 0, target: "M1", provider: "astrobin" }), "No reference images of M1 found");
-  assert.deepEqual(tweakFromAuto({ recipe: "HaRGB", params: { scale: 0.7 } }), { source: "Ha", target: "R", strength: 50, mode: "screen" });
-  assert.deepEqual(tweakFromAuto({ recipe: "RGB+OIII", params: { scale: 1.4 } }), { source: "OIII", target: "G", strength: 100, mode: "screen" });
-  assert.equal(tweakFromAuto({ recipe: "HOO", params: {} }), null);
+test("Auto card: band first, number secondary, mock line", () => {
+  assert.equal(autoComparedText({ compared: 3, target: "M42", provider: "fixture", score: 64 }), "64/100 · vs 3 images of M42");
+  assert.equal(autoComparedText({ compared: 0, target: "M1", provider: "astrobin", score: 0 }), "No reference images of M1 found");
+  assert.equal(autoMockLine("fixture"), "Mock comparison · AstroBin images never stored");
+  assert.deepEqual([scoreBand(64), scoreBand(60), scoreBand(41), scoreBand(39), scoreBand(null)], ["Good", "Good", "Close", "Weak", "None"]);
+  assert.equal(bandText("Good"), "Good match");
+});
+
+test("Auto chips centre the recommended variant", () => {
+  const c = (scale: number, score: number) => ({ recipe: "HaRGB", label: `HaRGB · scale ${scale}`, params: { scale }, score });
+  const cands = [c(0.5, 30), c(0.7, 45), c(1.0, 58), c(1.4, 64), c(2.0, 55), c(2.8, 40)];
+  const { chips, pick } = autoChips({ candidates: cands, best: 3 });
+  assert.deepEqual(chips.map((x) => x.params.scale), [1.0, 1.4, 2.0]);
+  assert.equal(pick, 1);
+  assert.equal(autoChips({ candidates: cands }).pick, 1); // best inferred from scores
+  assert.equal(chipText(cands[3]), "Ha ×1.40");
+  assert.equal(chipText({ recipe: "HOO", label: "", params: { palette: "HOO", ha_in_green: 0.2 }, score: 70 }), "Ha 20% in G");
+});
+
+test("Tweak pre-fills Manual, including palettes", () => {
+  assert.deepEqual(tweakFromAuto({ recipe: "HaRGB", params: { scale: 0.7 } }),
+    { kind: "blend", blend: { source: "Ha", target: "R", strength: 50, mode: BLEND_MODES.R[0].key } });
+  assert.deepEqual(tweakFromAuto({ recipe: "HaLRGB", params: { scale: 2.8 } }),
+    { kind: "blend", blend: { source: "Ha", target: "L", strength: 100, mode: "lighten" } });
+  assert.deepEqual(tweakFromAuto({ recipe: "RGB+OIII", params: { scale: 1.4 } }),
+    { kind: "blend", blend: { source: "OIII", target: "G", strength: 100, mode: BLEND_MODES.G[0].key } });
+  assert.deepEqual(tweakFromAuto({ recipe: "HOO", params: { palette: "HOO", ha_in_green: 0.2 } }),
+    { kind: "palette", palette: { palette: "HOO", haInGreen: 20 } });
+  assert.deepEqual(tweakFromAuto({ recipe: "Foraxx", params: { palette: "Foraxx", dynamic: true } }),
+    { kind: "palette", palette: { palette: "Foraxx", haInGreen: 0 } });
+  assert.deepEqual(paletteBody({ palette: "HOO", haInGreen: 73 }), { name: "HOO", ha_in_green: 0.5 });
 });

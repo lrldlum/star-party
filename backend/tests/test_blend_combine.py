@@ -4,7 +4,7 @@ import pytest
 from astropy.io import fits
 
 from app.engine.channels import (BLEND_MODES, COMBINE_MODES, blend_narrowband, blend_rgb_into_color,
-                                 combine_rgb, product_name)
+                                 combine_rgb, product_label, product_name)
 from app.engine.session import SessionError, StackSession
 from engine_helpers import justin_rig
 from test_channels import _mono_rig, _write
@@ -135,3 +135,36 @@ def test_session_oiii_into_green_saves_its_own_fits(lrgb):
     with pytest.raises(SessionError) as e:
         s.blend("R", 0.5, source="SII")
     assert e.value.code == 409 and "SII" in str(e.value)
+
+
+def _stars_scene(seed=11, n=64):
+    rgb, nb, _ = _scene(seed, n)
+    rng = np.random.default_rng(seed)
+    ys, xs = rng.integers(0, n, 20), rng.integers(0, n, 20)
+    rgb = rgb.copy()
+    rgb[ys, xs] = 3.0  # star cores far above the white point
+    nb = nb.copy()
+    nb[ys[:5], xs[:5]] = 4.0
+    return rgb, nb
+
+
+@pytest.mark.parametrize("target", ["R", "G", "B", "L"])
+@pytest.mark.parametrize("strength", [0.3, 1.0])
+def test_lighten_screen_max_never_darken(target, strength):
+    rgb, nb = _stars_scene()
+    for mode in BLEND_MODES[target]:
+        out = blend_narrowband(rgb, nb, target, strength, mode, source="Ha")
+        assert (out >= rgb - 1e-5).all(), (target, mode, float((rgb - out).max()))
+        mono = blend_narrowband(rgb[..., 0], nb, target, strength, mode, source="Ha")
+        assert (mono >= rgb[..., 0] - 1e-5).all(), (target, mode)
+
+
+def test_lum_lighten_adds_detail():
+    rgb, nb, neb = _scene(12)
+    out = blend_narrowband(rgb, nb, "L", 1.0, "lighten")
+    assert out.mean(-1)[neb].mean() > rgb.mean(-1)[neb].mean() * 1.2
+
+
+def test_save_labels():
+    assert [product_label("Ha", "R"), product_label("Ha", "L"), product_label("OIII", "G"), product_label("SII", "R")] == \
+        ["HaRGB", "HaLRGB", "RGB + OIII", "RGB + SII"]

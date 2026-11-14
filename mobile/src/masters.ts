@@ -197,17 +197,33 @@ export function productName(source: NbSource, target: BlendTarget): string {
   return `RGB+${source}→${target}`;
 }
 
-/** Primary action label on the Blend tab. */
-export function blendSaveLabel(target: BlendTarget, source: NbSource = "Ha"): string {
-  return `Save as ${productName(source, target)}`;
+/** Short product label for buttons: HaRGB, HaLRGB, OIIILRGB, else "RGB + OIII" (the target channel goes on the mode line). */
+export function productLabel(source: NbSource, target: BlendTarget): string {
+  if (target === "L") return `${source}LRGB`;
+  if (source === "Ha" && target === "R") return "HaRGB";
+  return `RGB + ${source}`;
 }
 
+/** Primary action label on the Blend tab: "Save as HaRGB", "Save as RGB + OIII". */
+export function blendSaveLabel(target: BlendTarget, source: NbSource = "Ha"): string {
+  return `Save as ${productLabel(source, target)}`;
+}
+
+/** Mode line under the blend modes, naming the target: "Into the G channel of the Color master". */
+export function blendTargetText(target: BlendTarget): string {
+  return target === "L" ? "Into luminance of the Color master" : `Into the ${target} channel of the Color master`;
+}
+
+/** Save label on the RGB combine tab. */
+export const COMBINE_SAVE_LABEL = "Save as Color + RGB";
+
 /** File name for a downloaded master or product: "M42_Ha_master.fits", "M42_HaLRGB.fits", "M42_RGB+OIII-to-G.fits". */
-export function masterFileName(name: string, key: TabKey | "auto", target: BlendTarget = "R", source: NbSource = "Ha",
+export function masterFileName(name: string, key: TabKey | "auto" | "palette", target: BlendTarget = "R", source: NbSource = "Ha",
                                recipe?: string): string {
   const safe = (name || "master").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "master";
   if (key === "blend") return `${safe}_${productName(source, target).replace("→", "-to-")}.fits`;
   if (key === "rgb") return `${safe}_OSC+RGB.fits`;
+  if (key === "palette") return `${safe}_${(recipe || "HOO").replace(/[^A-Za-z0-9+._-]+/g, "_")}.fits`;
   if (key === "auto") return `${safe}_${(recipe || "Auto").replace(/[^A-Za-z0-9+._-]+/g, "_")}.fits`;
   return `${safe}_${key === "color" ? "Color" : key}_master.fits`;
 }
@@ -255,28 +271,79 @@ export function blendValue(base: number, nb: number, strength01: number, mode: s
 }
 
 // ------------------------------------------------------------------ Auto
+export type Band = "Good" | "Close" | "Weak" | "None";
+export type AutoCandidate = { recipe: string; label: string; params: Record<string, unknown>; score: number | null; band?: Band };
 export type AutoResult = {
-  recipe: string; label: string; reason: string; summary: string; score: number; target: string; compared: number;
+  recipe: string; label: string; reason: string; summary: string; score: number; band?: Band; target: string; compared: number;
   references: { title: string; url: string; palette: string | null; source: string }[];
-  candidates: { recipe: string; label: string; params: Record<string, unknown>; score: number | null }[];
+  candidates: AutoCandidate[]; best?: number;
   params: Record<string, unknown>; provider: string; notice: string;
+  families?: { recipe: string; score: number; band: Band }[];
 };
 
-/** "Compared to 3 AstroBin images of M42" (or the mock wording when no AstroBin key is set). */
-export function autoComparedText(r: Pick<AutoResult, "compared" | "target" | "provider">): string {
-  if (!r.compared) return `No reference images of ${r.target} found`;
-  const n = `${r.compared} ${r.compared === 1 ? "image" : "images"}`;
-  return r.provider === "astrobin" ? `Compared to ${n} of ${r.target} on AstroBin`
-    : `Compared to ${n} of ${r.target} (sample reference stats; add an AstroBin API key for real ones)`;
+/** Qualitative band shown instead of the number (same thresholds as the engine). */
+export function scoreBand(score: number | null | undefined): Band {
+  if (score == null || !Number.isFinite(score)) return "None";
+  return score >= 60 ? "Good" : score >= 40 ? "Close" : "Weak";
 }
 
-/** Manual Blend settings that reproduce an Auto pick, for "Tweak". Null when the recipe is a palette (HOO/SHO). */
-export function tweakFromAuto(r: Pick<AutoResult, "recipe" | "params">): BlendSettings | null {
-  const scale = Number((r.params as { scale?: number }).scale ?? 0.5);
-  const pct = clampStrength(Math.min(1, scale / 1.4) * 100);
-  if (r.recipe === "HaRGB") return { source: "Ha", target: "R", strength: pct, mode: "screen" };
-  if (r.recipe === "HaLRGB") return { source: "Ha", target: "L", strength: pct, mode: "lighten" };
-  const m = /^RGB\+(Ha|OIII|SII)/.exec(r.recipe);
-  if (m) { const src = m[1] as NbSource; return { source: src, target: NATURAL_TARGET[src], strength: pct, mode: "screen" }; }
-  return null;
+export const BAND_COLOR: Record<Band, string> = { Good: "#5CC9B5", Close: "#E8A05A", Weak: "#F08A8A", None: "#8A96A3" };
+
+export function bandText(band: Band): string {
+  return band === "None" ? "No comparison" : `${band} match`;
+}
+
+/** Three chips with the recommended one in the middle: [weaker, best, stronger]. `pick` is the index of best in the result. */
+export function autoChips(r: Pick<AutoResult, "candidates" | "best">): { chips: AutoCandidate[]; pick: number } {
+  const c = r.candidates || [];
+  if (!c.length) return { chips: [], pick: 0 };
+  let best = r.best ?? -1;
+  if (best < 0 || best >= c.length) best = c.reduce((bi, x, i) => ((x.score ?? -1) > (c[bi].score ?? -1) ? i : bi), 0);
+  if (c.length < 3) return { chips: c, pick: best };
+  const lo = Math.min(Math.max(best - 1, 0), c.length - 3);
+  return { chips: c.slice(lo, lo + 3), pick: best - lo };
+}
+
+/** Chip text: "Ha ×1.24" / "Ha 20% in G" / "Foraxx". */
+export function chipText(c: AutoCandidate): string {
+  const p = c.params as { scale?: number; ha_in_green?: number };
+  if (c.recipe === "HOO" && p.ha_in_green != null) return `Ha ${Math.round(p.ha_in_green * 100)}% in G`;
+  if (p.scale != null) return `${/(OIII|SII)/.exec(c.recipe)?.[1] ?? "Ha"} ×${Number(p.scale).toFixed(2)}`;
+  return c.recipe;
+}
+
+/** Secondary line on the recipe card: "64/100 · vs 3 images of M42". */
+export function autoComparedText(r: Pick<AutoResult, "compared" | "target" | "provider" | "score">): string {
+  if (!r.compared) return `No reference images of ${r.target} found`;
+  const n = `${r.compared} ${r.compared === 1 ? "image" : "images"}`;
+  return `${r.score}/100 · vs ${n} of ${r.target}`;
+}
+
+/** One-line disclaimer inside the recipe card. */
+export function autoMockLine(provider: string): string {
+  return provider === "astrobin" ? "Compared on AstroBin · images never stored" : "Mock comparison · AstroBin images never stored";
+}
+
+export type PaletteName = "HOO" | "Foraxx" | "SHO";
+export type PaletteSettings = { palette: PaletteName; haInGreen: number }; // haInGreen in % (0..50)
+
+/** Body for POST /{id}/palette. */
+export function paletteBody(s: PaletteSettings): { name: PaletteName; ha_in_green: number } {
+  return { name: s.palette, ha_in_green: clampStrength(Math.min(50, s.haInGreen), 10) / 100 };
+}
+
+export type Tweak = { kind: "blend"; blend: BlendSettings } | { kind: "palette"; palette: PaletteSettings };
+
+/** "Tweak" opens Manual preloaded: a channel blend for HaRGB-style picks, the palette editor for HOO / Foraxx / SHO. */
+export function tweakFromAuto(r: Pick<AutoCandidate, "recipe" | "params">): Tweak {
+  const p = r.params as { scale?: number; ha_in_green?: number; palette?: string };
+  if (r.recipe === "HOO" || r.recipe === "Foraxx" || r.recipe === "SHO" || p.palette) {
+    const palette = (r.recipe === "Foraxx" || r.recipe === "SHO" ? r.recipe : "HOO") as PaletteName;
+    return { kind: "palette", palette: { palette, haInGreen: Math.round((p.ha_in_green ?? 0) * 100) } };
+  }
+  const scale = Number(p.scale ?? 0.5);
+  const strength = clampStrength(Math.min(1, scale / 1.4) * 100);
+  const src = (/(Ha|OIII|SII)/.exec(r.recipe.replace(/^RGB\+/, ""))?.[1] ?? "Ha") as NbSource;
+  const target: BlendTarget = r.recipe === "HaLRGB" ? "L" : NATURAL_TARGET[src];
+  return { kind: "blend", blend: { source: src, target, strength, mode: BLEND_MODES[target][0].key } };
 }

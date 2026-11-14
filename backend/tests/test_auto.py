@@ -102,7 +102,8 @@ def test_auto_picks_the_candidate_closest_to_the_references():
     prov = auto.FixtureProvider(data={"M42": [{"title": "ref", "url": "https://example.test/1", "palette": "HOO",
                                                "stats": hoo_ref}] * 3})
     res, img = auto.auto_blend(have, "Messier 42", prov)
-    assert res.recipe == "HOO" and res.params == {"ha_in_green": 0.4} and res.score >= 95
+    assert res.recipe == "HOO" and res.params == {"palette": "HOO", "ha_in_green": 0.4} and res.score >= 95
+    assert res.band == "Good" and 0 < res.best < len(res.candidates) - 1
     assert res.compared == 3 and res.target == "M42" and "3 reference images of M42" in res.reason
     assert img.shape == m["color"].shape and res.references[0]["url"] == "https://example.test/1"
     none, _ = auto.auto_blend(have, "M1", prov)
@@ -112,7 +113,7 @@ def test_auto_picks_the_candidate_closest_to_the_references():
 def test_auto_harbg_strengths_scale_with_snr():
     m, _ = _masters(5)
     fam, cands, reason = auto.build_candidates({"color": m["color"], "Ha": m["Ha"]}, {"color": 2700, "Ha": 3600})
-    assert fam == "HaRGB" and len(cands) == 3 and "Ha SNR" in reason
+    assert fam == "HaRGB" and len(cands) == len(auto.SCALE_STEPS) and "Ha SNR" in reason
     scales = [c.params["scale"] for c in cands]
     assert scales == sorted(scales) and scales[0] > 0
     reds = [c.image[..., 0].mean() for c in cands]
@@ -181,3 +182,52 @@ def test_session_auto_blend_saves_its_own_fits(tmp_path):
     with fits.open(r["outputs"]["fits"]) as h:
         assert h[0].header["FILTER"] == "HaRGB"
     assert s.status()["auto"]["recipe"] == "HaRGB"
+
+
+def _ref_at(masters, fam, x):
+    f = auto._Family(fam, masters, {}, None, {k: auto.snr_of(v) for k, v in masters.items()})
+    return auto.image_stats(f.make(x).image)
+
+
+@pytest.mark.parametrize("target_scale", [0.05, 0.12, 5.0])
+def test_strength_search_extends_until_the_pick_is_inside(target_scale):
+    m, _ = _masters(7)
+    have = {"color": m["color"], "Ha": m["Ha"]}
+    ref = _ref_at(have, "HaRGB", target_scale)
+    prov = auto.FixtureProvider(data={"M42": [{"title": "r", "url": "https://example.test/r", "palette": "HaRGB", "stats": ref}]})
+    res, _ = auto.auto_blend(have, "M42", prov)
+    scales = [c["params"]["scale"] for c in res.candidates]
+    assert scales == sorted(scales)
+    if auto.SCALE_MIN < target_scale < auto.SCALE_MAX / 1.4:
+        assert 0 < res.best < len(res.candidates) - 1, (scales, res.best)
+    assert abs(np.log(res.params["scale"] / target_scale)) < np.log(1.5)
+
+
+def test_recommended_is_the_best_scoring_family():
+    m, _ = _masters(8)
+    have = {k: m[k] for k in ("color", "L", "R", "G", "B", "Ha", "OIII")}
+    assert auto.eligible_recipes(set(have)) == ["HaLRGB", "HaRGB", "RGB+NB"]
+    ref = _ref_at(have, "HaRGB", 1.0)
+    prov = auto.FixtureProvider(data={"M42": [{"title": "r", "url": "https://example.test/r", "palette": "HaRGB", "stats": ref}]})
+    res, _ = auto.auto_blend(have, "M42", prov)
+    assert res.score == max(f["score"] for f in res.families)
+    assert res.score == max(c["score"] for c in res.candidates)
+    assert res.recipe == "HaRGB" and "also tried" in res.reason
+
+
+def test_score_bands():
+    assert [auto.score_band(s) for s in (90, 60, 59, 40, 39, None)] == ["Good", "Good", "Close", "Close", "Weak", "None"]
+
+
+def test_palette_editor_renders():
+    m, _ = _masters(9)
+    have = {"Ha": m["Ha"], "OIII": m["OIII"]}
+    a, b = auto.palette_image(have, "HOO", 0.0), auto.palette_image(have, "HOO", 0.5)
+    assert b[..., 1].mean() > a[..., 1].mean()  # more Ha in green
+    assert auto.palette_image(have, "Foraxx").shape == a.shape
+    with pytest.raises(ValueError):
+        auto.palette_image(have, "SHO")
+    with pytest.raises(ValueError):
+        auto.palette_image(have, "HOO", 0.9)
+    with pytest.raises(ValueError):
+        auto.palette_image({"Ha": m["Ha"]}, "HOO")

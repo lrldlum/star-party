@@ -705,10 +705,11 @@ class StackSession:
             self._event("combine", mode=mode, strength=float(strength), weights=info["weights"])
         return {**info, "outputs": out}
 
-    def auto_blend(self, target: str | None = None, provider=None) -> dict:
+    def auto_blend(self, target: str | None = None, provider=None, pick: int | None = None) -> dict:
         """Auto: pick a recipe from the masters that exist, score candidates against reference stats
         of the target (AstroBin when a key is configured, else the mock fixture) and save the winner
-        to outputs/auto/ as its own FITS (stretched 0..1 data, flagged in HISTORY)."""
+        to outputs/auto/ as its own FITS (stretched 0..1 data, flagged in HISTORY). ``pick`` saves another
+        variant of the winning family instead (index into ``candidates``; the app's chips either side of the best)."""
         from collections import Counter
 
         from . import auto
@@ -729,9 +730,17 @@ class StackSession:
             raise SessionError("unknown target: pass target (e.g. M42) or plate-solve the master")
         prov = provider or auto.default_provider(cache_dir=self.root / "cache")
         try:
-            res, image = auto.auto_blend(have, tname, prov, exposure=exposure, color_filter=color_filter)
+            res, image, images = auto.auto_search(have, tname, prov, exposure=exposure, color_filter=color_filter)
         except ValueError as exc:
             raise SessionError(str(exc), 409)
+        picked = res.best if pick is None else int(pick)
+        if not 0 <= picked < len(images):
+            raise SessionError(f"pick must be between 0 and {len(images) - 1}", 400)
+        if picked != res.best:
+            c = res.candidates[picked]
+            image = images[picked]
+            res.recipe, res.label, res.params, res.score, res.band = (c["recipe"], c["label"], c["params"],
+                                                                      int(c["score"] or 0), c["band"])
         meta = self._meta(self.primary_channel())
         meta["filter"] = res.recipe
         meta["ncombine"] = sum(len(self.accepted_ids(c)) for c in have)
@@ -743,10 +752,37 @@ class StackSession:
         img = image.astype(np.float32)
         paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta)),
                  "preview": str(write_jpeg(folder / "preview.jpg", img, max_edge=1600))}
-        info = {**res.to_dict(), "at": _now(), "version": self.m["version"]}
+        info = {**res.to_dict(), "picked": picked, "at": _now(), "version": self.m["version"]}
         with self._locked():
             self.m["auto"] = info
             self._event("auto", recipe=res.recipe, score=res.score, target=tname)
+        return {**info, "outputs": paths}
+
+    def palette(self, name: str = "HOO", ha_in_green: float = 0.0) -> dict:
+        """Manual palette (Blend palette editor / Tweak from an Auto HOO or SHO pick): writes
+        outputs/palette/<name>/ as its own FITS (display-stretched 0..1)."""
+        from . import auto
+
+        have = {c: self.channel_master(c) for c in ("color", "Ha", "OIII", "SII") if self._has_master(c)}
+        color_filter = next((f for f in ((self.m["subs"][i]["header"] or {}).get("filter_name")
+                                         for i in self.accepted_ids(COLOR)) if f), None) if COLOR in have else None
+        if not ({"Ha", "OIII"} <= set(have) or (COLOR in have and color_filter and auto.DUALBAND.search(color_filter))):
+            raise SessionError("palettes need Ha and OIII masters (or dual-band color subs)", 409)
+        try:
+            img = auto.palette_image(have, name, ha_in_green, color_filter).astype(np.float32)
+        except ValueError as exc:
+            raise SessionError(str(exc), 409 if "needs" in str(exc) else 400)
+        meta = self._meta("Ha" if "Ha" in have else COLOR)
+        meta["filter"] = name
+        meta["history"] = meta["history"] + [f"Palette {name} (Ha in green {ha_in_green:.2f}). Display-stretched (0..1), not linear."]
+        folder = self.root / "outputs" / "palette" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta)),
+                 "preview": str(write_jpeg(folder / "preview.jpg", img, max_edge=1600))}
+        info = {"name": name, "ha_in_green": float(ha_in_green), "at": _now(), "version": self.m["version"]}
+        with self._locked():
+            self.m.setdefault("palettes", {})[name] = info
+            self._event("palette", name=name, ha_in_green=float(ha_in_green))
         return {**info, "outputs": paths}
 
     # ------------------------------------------------------------ outputs

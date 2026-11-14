@@ -24,6 +24,8 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/stacks/{id}/combine/{rgb|color}/{kind}  the mono RGB composite / color master + composite
     POST   /api/stacks/{id}/auto               {"target": "M42"?}  Auto blend: recipe + reference match
     GET    /api/stacks/{id}/auto/{kind}        fits | preview of the Auto result
+    POST   /api/stacks/{id}/palette            {"name": "HOO"|"Foraxx"|"SHO", "ha_in_green": 0..0.6}
+    GET    /api/stacks/{id}/palette/{name}/{kind}  fits | preview of a manual palette
 """
 
 from __future__ import annotations
@@ -379,6 +381,7 @@ def get_combine_output(stack_id: str, which: str, kind: str, who: dict = Depends
 
 class AutoBody(BaseModel):
     target: str | None = None  # e.g. "M42"; default: plate solve / OBJECT header / stack name
+    pick: int | None = None  # save this variant (index into candidates) instead of the best
 
 
 @router.post("/{stack_id}/auto")
@@ -391,7 +394,8 @@ def auto_blend(stack_id: str, body: AutoBody | None = None, who: dict = Depends(
     _member_of(s, who)
     with _lock(stack_id):
         try:
-            return s.auto_blend((body or AutoBody()).target)
+            b = body or AutoBody()
+            return s.auto_blend(b.target, pick=b.pick)
         except SessionError as exc:
             raise HTTPException(exc.code, str(exc))
 
@@ -407,3 +411,31 @@ def get_auto_output(stack_id: str, kind: str, who: dict = Depends(current_member
         raise HTTPException(404, "no auto blend yet")
     label = (s.m.get("auto") or {}).get("recipe", "Auto")
     return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{label}_{name}")
+
+
+class PaletteBody(BaseModel):
+    name: str = "HOO"  # HOO | Foraxx | SHO
+    ha_in_green: float = 0.0  # HOO only, 0..0.6
+
+
+@router.post("/{stack_id}/palette")
+def make_palette(stack_id: str, body: PaletteBody, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _member_of(s, who)
+    with _lock(stack_id):
+        try:
+            return s.palette(body.name, body.ha_in_green)
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+
+
+@router.get("/{stack_id}/palette/{name}/{kind}")
+def get_palette_output(stack_id: str, name: str, kind: str, who: dict = Depends(current_member)):
+    if name not in ("HOO", "Foraxx", "SHO") or kind not in CHANNEL_FILES:
+        raise HTTPException(404, "unknown palette")
+    s = _open(stack_id)
+    fname, media = CHANNEL_FILES[kind]
+    path = s.root / "outputs" / "palette" / name / fname
+    if not path.exists():
+        raise HTTPException(404, "no palette yet")
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{name}_{fname}")

@@ -125,7 +125,8 @@ def _mix(base: np.ndarray, ha: np.ndarray, strength: float, mode: str, white: fl
         w = max(white, 1e-12)
         b = np.clip(base / w, 0.0, 1.0)
         h = np.clip(ha_adj / w, 0.0, 1.0)
-        blended = (1.0 - (1.0 - b) * (1.0 - h)) * w
+        # never below the input: pixels above the white point (star cores) would otherwise be pulled down to it
+        blended = np.maximum(base, (1.0 - (1.0 - b) * (1.0 - h)) * w)
     else:
         raise ValueError(f"unknown blend mode {mode!r}")
     return (1.0 - strength) * base + strength * blended
@@ -195,6 +196,9 @@ def blend_narrowband(master: np.ndarray, nb: np.ndarray, target: str = "R", stre
         lum = _lum(base)
         new_lum = _mix(lum, h, strength, mode, white)
         floor = max(abs(_sky(lum)) * 1e-3, 1e-6)
+        # lighten / screen / max only ever raise luminance; keep R, G, B from dropping through float noise
+        gain = np.maximum(new_lum - lum, 0.0) if mode != "add" else new_lum - lum
+        new_lum = lum + gain
         ratio = np.where(lum > floor, new_lum / np.maximum(lum, floor), 1.0)
         lift = np.where(lum > floor, 0.0, new_lum - lum)
         out = base * ratio[..., None] + lift[..., None]
@@ -205,6 +209,15 @@ def blend_ha(master: np.ndarray, ha: np.ndarray, target: str = "R", strength: fl
              mode: str | None = None) -> np.ndarray:
     """Ha into R (or any plane) or L. Kept for callers of the first version; see blend_narrowband."""
     return blend_narrowband(master, ha, target, strength, mode, source="Ha")
+
+
+def product_label(source: str, target: str) -> str:
+    """Button label part: 'HaRGB', 'HaLRGB', else 'RGB + OIII' (the target channel goes on the mode line)."""
+    if target == "L":
+        return f"{source}LRGB"
+    if source == "Ha" and target == "R":
+        return "HaRGB"
+    return f"RGB + {source}"
 
 
 def product_name(source: str, target: str) -> str:

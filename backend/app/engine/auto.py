@@ -229,6 +229,25 @@ class ReferenceProvider(Protocol):
     def references(self, target: str, palette: str | None = None, limit: int = 5) -> list[Reference]: ...
 
 
+# Reference images are compared within a palette family: broadband looks (RGB / HaRGB / HaLRGB) vs bicolor
+# vs tri-color. "Foraxx" alone is ambiguous; callers pass "HOO" or "SHO".
+PALETTE_GROUP = {"RGB": "broadband", "Color": "broadband", "HaRGB": "broadband", "HaLRGB": "broadband",
+                 "RGB+NB": "broadband", "HOO": "HOO", "SHO": "SHO", "Foraxx": "SHO"}
+
+
+def palette_group(p: str | None) -> str | None:
+    if p is None:
+        return None
+    if p.startswith("RGB+"):
+        return "broadband"
+    return PALETTE_GROUP.get(p, p)
+
+
+def _same_palette(refs: list, palette: str | None) -> list:
+    g = palette_group(palette)
+    return [r for r in refs if g and palette_group(r.palette) == g]
+
+
 class FixtureProvider:
     """Reference statistics from a JSON fixture: {"M42": [{"title", "url", "palette", "stats"}...]}.
     Used in tests and whenever no AstroBin API key is configured (the numbers are mock data)."""
@@ -244,8 +263,7 @@ class FixtureProvider:
     def references(self, target: str, palette: str | None = None, limit: int = 5) -> list[Reference]:
         rows = self.data.get(normalize_target(target), [])
         refs = [Reference(r["title"], r["url"], r.get("palette"), r["stats"], r.get("source", "mock")) for r in rows]
-        same = [r for r in refs if palette and r.palette == palette]
-        return (same or refs)[:limit]
+        return (_same_palette(refs, palette) or refs)[:limit]
 
 
 PALETTE_WORDS = {"SHO": r"\bsho\b|hubble", "HOO": r"\bhoo\b|bicolou?r|dual[\s-]?band|l[\s-]?extreme",
@@ -315,7 +333,7 @@ class AstroBinProvider:
                 cf.parent.mkdir(parents=True, exist_ok=True)
                 cf.write_text(json.dumps(rows))  # derived numbers + links only
         refs = [Reference(r["title"], r["url"], r.get("palette"), r["stats"]) for r in rows]
-        same = [r for r in refs if palette and r.palette == palette]
+        same = _same_palette(refs, palette)
         return (same if len(same) >= 2 else refs)[:limit]
 
 
@@ -380,7 +398,7 @@ def resolve_target(*names: str | None) -> str | None:
 # ---------------------------------------------------------------- recipes
 @dataclass
 class Candidate:
-    recipe: str  # HaRGB, HaLRGB, HOO, SHO, Foraxx, RGB+NB, Color
+    recipe: str  # HaRGB, HaLRGB, HOO, SHO, Foraxx, RGB+Ha+OIII, Color
     label: str
     params: dict
     image: np.ndarray = field(repr=False)  # stretched 0..1 RGB
@@ -389,16 +407,25 @@ class Candidate:
     distance: dict | None = None
 
 
-def _strengths(nb_snr: float, base_snr: float, nb_exp: float, base_exp: float) -> list[float]:
-    """Three NBRGB-style scales from the relative SNR and integration of the narrowband vs the base."""
+SCALE_STEPS = (0.35, 0.5, 0.7, 1.0, 1.4, 2.0, 2.8)  # x the SNR-based starting scale
+SCALE_MIN, SCALE_MAX = 0.05, 6.0
+HA_IN_GREEN = (0.0, 0.1, 0.2, 0.3, 0.4, 0.5)
+
+
+def start_scale(nb_snr: float, base_snr: float, nb_exp: float, base_exp: float) -> float:
+    """NBRGB-style starting scale from the relative SNR and integration of the narrowband vs the base."""
     rel_snr = nb_snr / max(nb_snr + base_snr, 1e-9)
     rel_exp = nb_exp / max(nb_exp + base_exp, 1e-9)
-    s0 = float(np.clip(1.6 * (0.7 * rel_snr + 0.3 * rel_exp), 0.25, 1.4))
-    return [round(s0 * 0.6, 2), round(s0, 2), round(min(s0 * 1.5, 2.0), 2)]
+    return float(np.clip(1.6 * (0.7 * rel_snr + 0.3 * rel_exp), 0.25, 1.4))
+
+
+def _strengths(nb_snr: float, base_snr: float, nb_exp: float, base_exp: float) -> list[float]:
+    s0 = start_scale(nb_snr, base_snr, nb_exp, base_exp)
+    return [round(s0 * k, 2) for k in SCALE_STEPS]
 
 
 def choose_recipe(available: set[str], color_filter: str | None = None) -> str:
-    """Recipe family from the per-filter masters that exist (rules from the request)."""
+    """Primary recipe family from the per-filter masters that exist (rules from the request)."""
     nb = {c for c in ("Ha", "OIII", "SII") if c in available}
     rgb = {"R", "G", "B"} <= available
     if COLOR in available and color_filter and DUALBAND.search(color_filter) and not nb:
@@ -416,73 +443,132 @@ def choose_recipe(available: set[str], color_filter: str | None = None) -> str:
     return "Color" if COLOR in available else ("RGB" if rgb else "Color")
 
 
-def build_candidates(masters: dict[str, np.ndarray], exposure: dict[str, float] | None = None,
-                     color_filter: str | None = None) -> tuple[str, list[Candidate], str]:
-    """Return (recipe family, candidates, plain-language reason)."""
-    exposure = exposure or {}
-    avail = {k for k, v in masters.items() if v is not None}
-    fam = choose_recipe(avail, color_filter)
-    snr = {k: snr_of(v) for k, v in masters.items() if v is not None}
-    exp = lambda k: float(exposure.get(k, 0.0))  # noqa: E731
-    out: list[Candidate] = []
+def eligible_recipes(available: set[str], color_filter: str | None = None) -> list[str]:
+    """Primary family first, then the other families the same masters allow. The match picks among them."""
+    first = choose_recipe(available, color_filter)
+    out = [first]
+    broad = COLOR in available or {"R", "G", "B"} <= available
+    nb = [c for c in ("Ha", "OIII", "SII") if c in available]
+    if broad and "Ha" in nb:
+        out += ["HaRGB"]
+        if {"R", "G", "B", "L"} <= available:
+            out += ["HaLRGB"]
+        if len(nb) > 1:
+            out += ["RGB+NB"]
+    if {"Ha", "OIII"} <= available and not broad:  # narrowband-only palettes when there is no broadband
+        out += ["SHO"] if "SII" in available else []
+        out += ["HOO"]
+    seen: list[str] = []
+    for r in out:
+        if r not in seen:
+            seen.append(r)
+    return seen
 
-    def base_rgb():
-        if {"R", "G", "B"} <= avail:
-            rgb = combine_rgb(masters["R"], masters["G"], masters["B"])
-            if COLOR in avail:
-                from .channels import blend_rgb_into_color
-                rgb = blend_rgb_into_color(np.asarray(masters[COLOR], np.float32), rgb, 0.5)
-            return rgb, "R"
-        return np.asarray(masters[COLOR], np.float32), COLOR
 
-    if fam in ("HaRGB", "HaLRGB", "RGB+NB"):
-        base, base_key = base_rgb()
-        nbs = [c for c in ("Ha", "SII", "OIII") if c in avail]
-        base_snr = snr.get(base_key, 1.0)
-        main = nbs[0]
-        for s in _strengths(snr[main], base_snr, exp(main), exp(base_key) or exp(COLOR)):
-            img = np.array(base, np.float32, copy=True)
+class _Family:
+    """Builds the variants of one recipe family along one axis (scale for broadband+line, Ha-in-green for HOO)."""
+
+    def __init__(self, fam: str, masters: dict, exposure: dict, color_filter: str | None, snr: dict):
+        self.fam, self.m, self.exp, self.snr = fam, masters, exposure, snr
+        avail = set(masters)
+        self.base, self.base_key = None, None
+        if fam in ("HaRGB", "HaLRGB", "RGB+NB", "Color", "RGB"):
+            if {"R", "G", "B"} <= avail:
+                rgb = combine_rgb(masters["R"], masters["G"], masters["B"])
+                if COLOR in avail:
+                    from .channels import blend_rgb_into_color
+                    rgb = blend_rgb_into_color(np.asarray(masters[COLOR], np.float32), rgb, 0.5)
+                self.base, self.base_key = rgb, "R"
+            else:
+                self.base, self.base_key = np.asarray(masters[COLOR], np.float32), COLOR
+        if fam == "HaRGB":
+            self.lines = ["Ha"]
+        elif fam == "HaLRGB":
+            self.lines = ["Ha"]
+        else:
+            self.lines = [c for c in ("Ha", "SII", "OIII") if c in avail]
+        if fam in ("HOO", "SHO") or fam.startswith("Foraxx"):
+            if {"Ha", "OIII"} <= avail:
+                self.ha, self.o3, self.src = masters["Ha"], masters["OIII"], "mono Ha + OIII"
+            else:
+                self.ha, self.o3 = extract_dualband(masters[COLOR])
+                self.src = f"dual-band OSC ({color_filter}): Ha = R, OIII = (G+B)/2"
+            self.s2 = masters.get("SII")
+        self.name = "RGB+" + "+".join(self.lines) if fam == "RGB+NB" else fam
+
+    @property
+    def scaled(self) -> bool:
+        return self.fam in ("HaRGB", "HaLRGB", "RGB+NB")
+
+    def start_axis(self) -> list[float]:
+        if self.scaled:
+            main = self.lines[0]
+            return _strengths(self.snr.get(main, 1.0), self.snr.get(self.base_key, 1.0),
+                              float(self.exp.get(main, 0.0)), float(self.exp.get(self.base_key, 0.0) or self.exp.get(COLOR, 0.0)))
+        if self.fam == "HOO":
+            return [-1.0] + list(HA_IN_GREEN)  # -1 = the Foraxx dynamic variant, listed first
+        if self.fam == "SHO":
+            return [-1.0, 0.0]  # Foraxx, SHO
+        return [0.0]
+
+    def make(self, x: float) -> Candidate:
+        if self.scaled:
+            s = float(x)
+            img = np.array(self.base, np.float32, copy=True)
             parts = []
-            for nb in nbs:
+            for nb in self.lines:
                 for plane in ({"Ha": (0,), "SII": (0,), "OIII": (1, 2)}[nb]):
-                    line = continuum_subtract(masters[nb], img[..., plane], BANDWIDTH_NM[nb])
+                    line = continuum_subtract(self.m[nb], img[..., plane], BANDWIDTH_NM[nb])
                     img[..., plane] = add_line(img[..., plane], line, s * (0.5 if nb == "OIII" else 1.0))
                 parts.append(f"{nb}→{'R' if nb != 'OIII' else 'G+B'}")
             unit = to_unit(img)
-            if fam == "HaLRGB":
-                lum = np.asarray(masters["L"], np.float32)
-                ha_line = continuum_subtract(masters["Ha"], lum, BANDWIDTH_NM["Ha"])
-                l2 = to_unit(np.maximum(lum, lum + s * 0.5 * (np.maximum(ha_line - _robust(ha_line)[0], 0)
-                                                              / _robust(ha_line)[1] * _robust(lum)[1])))
-                unit = lrgb(unit, l2)
-            name = fam if fam != "RGB+NB" else "RGB+" + "+".join(nbs)
-            out.append(Candidate(name, f"{name} · scale {s:g}", {"scale": s, "lines": parts, "continuum": "NBRGB q=bw/100nm"}, unit))
-        reason = {"HaRGB": "Color plus Ha: continuum-subtracted Ha added to red",
-                  "HaLRGB": "L, R, G, B and Ha: Ha into red and into luminance",
-                  "RGB+NB": "Broadband color plus narrowband: each line into its matching channel"}[fam]
-        reason += f" (Ha SNR {snr.get(main, 0):.0f} vs color {base_snr:.0f})"
-    elif fam == "HOO":
-        if {"Ha", "OIII"} <= avail:
-            ha, o3, src = masters["Ha"], masters["OIII"], "mono Ha + OIII"
-        else:
-            ha, o3 = extract_dualband(masters[COLOR])
-            src = f"dual-band OSC ({color_filter}): Ha = R, OIII = (G+B)/2"
-        for g in (0.0, 0.25, 0.4):
-            out.append(Candidate("HOO", f"HOO · Ha {int(g * 100)}% in green", {"ha_in_green": g}, hoo(ha, o3, g)))
-        out.append(Candidate("Foraxx", "Foraxx (HOO dynamic)", {"dynamic": True}, foraxx(ha, o3)))
-        reason = f"Ha and OIII only, from {src}: bicolor HOO"
-    elif fam == "SHO":
-        out.append(Candidate("SHO", "SHO (Hubble palette)", {}, sho(masters["SII"], masters["Ha"], masters["OIII"])))
-        out.append(Candidate("Foraxx", "Foraxx dynamic SHO", {"dynamic": True}, foraxx(masters["Ha"], masters["OIII"], masters["SII"])))
-        out.append(Candidate("HOO", "HOO (SII left out)", {"ha_in_green": 0.25}, hoo(masters["Ha"], masters["OIII"], 0.25)))
-        reason = "Ha, OIII and SII: tri-color palettes"
-    else:
-        base, _ = base_rgb() if ({"R", "G", "B"} <= avail or COLOR in avail) else (None, None)
-        if base is None:
-            raise ValueError("no masters to build a blend from")
-        out.append(Candidate(fam, "Color only", {}, to_unit(base)))
-        reason = "Only broadband color: nothing to blend"
-    return fam, out, reason
+            if self.fam == "HaLRGB":
+                lum = np.asarray(self.m["L"], np.float32)
+                ha_line = continuum_subtract(self.m["Ha"], lum, BANDWIDTH_NM["Ha"])
+                bg, sc = _robust(ha_line)
+                _, sl = _robust(lum)
+                unit = lrgb(unit, to_unit(lum + s * 0.5 * np.maximum(ha_line - bg, 0) / sc * sl))
+            return Candidate(self.name, f"{self.name} · scale {s:g}", {"scale": round(s, 3), "lines": parts,
+                             "continuum": "NBRGB q=bw/100nm"}, unit)
+        if self.fam == "HOO":
+            if x < 0:
+                return Candidate("Foraxx", "Foraxx (HOO dynamic)", {"palette": "Foraxx", "dynamic": True}, foraxx(self.ha, self.o3))
+            return Candidate("HOO", f"HOO · Ha {int(round(x * 100))}% in green", {"palette": "HOO", "ha_in_green": x},
+                             hoo(self.ha, self.o3, x))
+        if self.fam == "SHO":
+            if x < 0:
+                return Candidate("Foraxx", "Foraxx dynamic SHO", {"palette": "Foraxx", "dynamic": True},
+                                 foraxx(self.ha, self.o3, self.s2))
+            return Candidate("SHO", "SHO (Hubble palette)", {"palette": "SHO"}, sho(self.s2, self.ha, self.o3))
+        return Candidate(self.fam, "Color only", {}, to_unit(self.base))
+
+    def reason(self) -> str:
+        main = self.lines[0] if getattr(self, "lines", None) else None
+        return {
+            "HaRGB": "Ha added to red, continuum removed",
+            "HaLRGB": "Ha added to red and luminance",
+            "RGB+NB": "Each line added to its matching channel",
+            "HOO": f"Bicolor from {getattr(self, 'src', 'Ha + OIII')}",
+            "SHO": "Tri-color palette from Ha, OIII and SII",
+        }.get(self.fam, "Broadband color only") + (f" (Ha SNR {self.snr.get(main, 0):.0f} vs color "
+                                                   f"{self.snr.get(self.base_key, 0):.0f})" if self.scaled else "")
+
+
+def build_candidates(masters: dict[str, np.ndarray], exposure: dict[str, float] | None = None,
+                     color_filter: str | None = None, fam: str | None = None) -> tuple[str, list[Candidate], str]:
+    """Candidates of one family on its starting axis (no reference search). Returns (family, candidates, reason)."""
+    masters = {k: v for k, v in masters.items() if v is not None}
+    snr = {k: snr_of(v) for k, v in masters.items()}
+    fam = fam or choose_recipe(set(masters), color_filter)
+    f = _Family(fam, masters, exposure or {}, color_filter, snr)
+    return fam, [f.make(x) for x in f.start_axis()], f.reason()
+
+
+def score_band(score: int | None) -> str:
+    """Qualitative band shown in the UI instead of the number."""
+    if score is None:
+        return "None"
+    return "Good" if score >= 60 else ("Close" if score >= 40 else "Weak")
 
 
 @dataclass
@@ -492,50 +578,140 @@ class AutoResult:
     reason: str
     summary: str  # one line for the recipe card
     score: int
+    band: str
     target: str
     compared: int
     references: list[dict]
-    candidates: list[dict]
+    candidates: list[dict]  # winning family, in axis order; ``best`` indexes it
+    best: int
     params: dict
     provider: str
+    families: list[dict]  # best score per family tried
     notice: str = "This product uses the AstroBin API but is not endorsed or certified by AstroBin."
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
+def _hint(c: Candidate) -> str:
+    if c.recipe == "Foraxx":
+        return "SHO" if "SHO" in c.label else "HOO"
+    return c.recipe
+
+
+def _score(c: Candidate, refs: list) -> None:
+    c.stats = c.stats or image_stats(c.image)
+    if refs:
+        ds = [distance(c.stats, r.stats) for r in refs]
+        c.distance = {k: float(np.mean([d[k] for d in ds])) for k in ds[0]}
+        c.score = match_score(c.distance["total"])
+
+
 def auto_blend(masters: dict[str, np.ndarray], target: str, provider: ReferenceProvider | None = None,
                exposure: dict[str, float] | None = None, color_filter: str | None = None,
                limit: int = 5) -> tuple[AutoResult, np.ndarray]:
-    """Build candidates, score each against reference statistics of ``target``, return the winner.
+    res, image, _ = auto_search(masters, target, provider, exposure, color_filter, limit)
+    return res, image
 
-    Returns (result, winning stretched RGB image). With no references at all the middle candidate wins
-    with score 0 and the reason says so."""
+
+def auto_search(masters: dict[str, np.ndarray], target: str, provider: ReferenceProvider | None = None,
+                exposure: dict[str, float] | None = None, color_filter: str | None = None,
+                limit: int = 5) -> tuple[AutoResult, np.ndarray, list[np.ndarray]]:
+    """Try every recipe family the masters allow, search each one's axis, and return the best-scoring variant.
+
+    Scaled families (HaRGB, HaLRGB, RGB+lines) start on a 7-step grid around the SNR-based scale; when the
+    best sits on an edge the grid is extended (up to 4 more steps) so the pick ends up inside the range.
+    Each candidate is compared with references of its own palette family. Returns (result, winning image)."""
     provider = provider or default_provider()
+    masters = {k: v for k, v in masters.items() if v is not None}
+    if not masters:
+        raise ValueError("no masters to build a blend from")
     tname = normalize_target(target)
-    fam, cands, reason = build_candidates(masters, exposure, color_filter)
-    palette_hint = {"RGB+NB": "HaRGB"}.get(fam, fam)
-    refs = provider.references(tname, palette_hint, limit=limit)
-    for c in cands:
-        c.stats = image_stats(c.image)
-        if refs:
-            ds = [distance(c.stats, r.stats) for r in refs]
-            mean = {k: float(np.mean([d[k] for d in ds])) for k in ds[0]}
-            c.distance, c.score = mean, match_score(mean["total"])
+    snr = {k: snr_of(v) for k, v in masters.items()}
+    ref_cache: dict[str, list] = {}
+
+    def refs_for(c: Candidate) -> list:
+        h = palette_group(_hint(c)) or "broadband"
+        if h not in ref_cache:
+            ref_cache[h] = provider.references(tname, _hint(c), limit=limit)
+        return ref_cache[h]
+
+    fams = []
+    for fam in eligible_recipes(set(masters), color_filter):
+        f = _Family(fam, masters, exposure or {}, color_filter, snr)
+        axis = f.start_axis()
+        cands = [f.make(x) for x in axis]
+        for c in cands:
+            _score(c, refs_for(c))
+        if f.scaled and any(c.score is not None for c in cands):
+            for _ in range(4):
+                i = max(range(len(cands)), key=lambda j: cands[j].score or 0)
+                if 0 < i < len(cands) - 1:
+                    break
+                x = axis[0] / 1.4 if i == 0 else axis[-1] * 1.4
+                if not SCALE_MIN <= x <= SCALE_MAX:
+                    break
+                c = f.make(round(x, 3))
+                _score(c, refs_for(c))
+                if i == 0:
+                    axis.insert(0, x)
+                    cands.insert(0, c)
+                else:
+                    axis.append(x)
+                    cands.append(c)
+        fams.append((f, cands))
+
+    def top(cands):
+        return max(range(len(cands)), key=lambda j: (cands[j].score or 0, -abs(j - len(cands) // 2)))
+
+    f, cands = max(fams, key=lambda fc: fc[1][top(fc[1])].score or 0)
+    bi = top(cands) if any(c.score is not None for c in cands) else len(cands) // 2
+    best = cands[bi]
+    refs = refs_for(best)
+    reason = f.reason()
     if refs:
-        best = max(cands, key=lambda c: c.score or 0)
-        why = f"{reason}; {best.label} is closest to {len(refs)} reference image{'s' if len(refs) != 1 else ''} of {tname}"
-        nearest = min(best.distance.items(), key=lambda kv: kv[1] if kv[0] != "total" else 9e9)[0]
-        why += f" (best match on {nearest})."
+        why = (f"{reason}; {best.label} is closest to {len(refs)} reference image{'s' if len(refs) != 1 else ''} "
+               f"of {tname}")
+        others = [(g.name, max(c.score or 0 for c in cs)) for g, cs in fams if g is not f]
+        if others:
+            why += " (also tried " + ", ".join(f"{n} {score_band(sc).lower()}" for n, sc in others) + ")"
+        why += "."
     else:
-        best = cands[len(cands) // 2]
         best.score = 0
         why = f"{reason}; no reference images of {tname} were available, so the middle setting was used."
     res = AutoResult(
-        recipe=best.recipe, label=best.label, reason=why, summary=reason.split(" (")[0] + ".", score=int(best.score or 0), target=tname,
-        compared=len(refs),
+        recipe=best.recipe, label=best.label, reason=why, summary=reason.split(" (")[0] + ".",
+        score=int(best.score or 0), band=score_band(best.score if refs else None), target=tname, compared=len(refs),
         references=[{"title": r.title, "url": r.url, "palette": r.palette, "source": r.source} for r in refs],
         candidates=[{"recipe": c.recipe, "label": c.label, "params": c.params, "score": c.score,
-                     "distance": c.distance} for c in cands],
-        params=best.params, provider=getattr(provider, "name", "custom"))
-    return res, best.image
+                     "band": score_band(c.score), "distance": c.distance} for c in cands],
+        best=bi, params=best.params, provider=getattr(provider, "name", "custom"),
+        families=[{"recipe": g.name, "score": max(c.score or 0 for c in cs), "band": score_band(max(c.score or 0 for c in cs))}
+                  for g, cs in fams])
+    return res, best.image, [c.image for c in cands]
+
+
+# ---------------------------------------------------------------- palettes (manual editor / Tweak)
+PALETTES = ("HOO", "Foraxx", "SHO")
+
+
+def palette_image(masters: dict[str, np.ndarray], name: str, ha_in_green: float = 0.0,
+                  color_filter: str | None = None) -> np.ndarray:
+    """Manual palette render for the Blend palette editor: HOO (with Ha in green 0..0.6), Foraxx or SHO."""
+    if name not in PALETTES:
+        raise ValueError(f"palette must be one of {', '.join(PALETTES)}")
+    if not 0.0 <= float(ha_in_green) <= 0.6:
+        raise ValueError("ha_in_green must be between 0 and 0.6")
+    if {"Ha", "OIII"} <= set(masters):
+        ha, o3 = masters["Ha"], masters["OIII"]
+    elif COLOR in masters:
+        ha, o3 = extract_dualband(masters[COLOR])
+    else:
+        raise ValueError("palettes need Ha and OIII masters (or a dual-band color master)")
+    if name == "HOO":
+        return hoo(ha, o3, float(ha_in_green))
+    if name == "SHO":
+        if "SII" not in masters:
+            raise ValueError("SHO needs an SII master")
+        return sho(masters["SII"], ha, o3)
+    return foraxx(ha, o3, masters.get("SII"))

@@ -9,15 +9,16 @@ import * as Sharing from "expo-sharing";
 import { Dimensions, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, getServer, getToken } from "../src/api";
 import {
-  type AutoResult, BLEND_MODES, BLEND_TARGETS, COMBINE_MODES, type BlendSettings, type CombineSettings, type MasterRow,
-  NATURAL_TARGET, TAB_ACCENT, TARGET_LABEL, type TabKey, autoComparedText, blendBody, blendSaveLabel, blendSources,
-  buildTabs, clampStrength, combineBody, defaultBlend, defaultCombine, defaultTab, formatIntegration, masterFileName,
-  tweakFromAuto,
+  type AutoResult, BAND_COLOR, BLEND_MODES, BLEND_TARGETS, COMBINE_MODES, COMBINE_SAVE_LABEL, type BlendSettings,
+  type CombineSettings, type MasterRow, NATURAL_TARGET, type PaletteName, type PaletteSettings, TAB_ACCENT, TARGET_LABEL,
+  type TabKey, autoChips, autoComparedText, autoMockLine, bandText, blendBody, blendSaveLabel, blendSources,
+  blendTargetText, buildTabs, chipText, clampStrength, combineBody, defaultBlend, defaultCombine, defaultTab,
+  formatIntegration, masterFileName, paletteBody, scoreBand, tweakFromAuto,
 } from "../src/masters";
 import { colors } from "../src/theme";
 
 type Source = { kind: "stack"; id: string } | { kind: "target"; id: number } | null;
-type ExportKey = TabKey | "auto";
+type ExportKey = TabKey | "auto" | "palette";
 
 export default function MasterScreen() {
   const { party } = useLocalSearchParams<{ party: string }>();
@@ -32,9 +33,11 @@ export default function MasterScreen() {
   const [combine, setCombine] = useState<CombineSettings>(defaultCombine());
   const [blendMode, setBlendMode] = useState<"manual" | "auto">("manual");
   const [auto, setAuto] = useState<AutoResult | null>(null);
+  const [pick, setPick] = useState(1); // chip index; the recommended variant sits in the middle
+  const [palette, setPalette] = useState<PaletteSettings | null>(null); // set: Manual shows the palette editor
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [split, setSplit] = useState(50);
+  const [split, setSplit] = useState(32); // After covers the core
   const [error, setError] = useState("");
   const [busyFile, setBusyFile] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -79,6 +82,8 @@ export default function MasterScreen() {
   const width = Dimensions.get("window").width - 32;
   const has = (ch: string) => rows.some((r) => r.channel === ch && r.subs);
   const stackId = source?.kind === "stack" ? source.id : null;
+  // No broadband base (only mono Ha / OIII): Manual is the palette editor.
+  const paletteOnly = !["color", "L", "R", "G", "B"].some((c) => has(c)) && has("Ha") && has("OIII");
 
   function channelUri(ch: string) {
     if (!source) return null;
@@ -107,18 +112,36 @@ export default function MasterScreen() {
   const postCombine = (c: CombineSettings) => api(`/api/stacks/${stackId}/combine`, { method: "POST", body: JSON.stringify(combineBody(c)) });
   function requestBlend(next: BlendSettings) { setBlend(next); schedule(() => postBlend(next)); }
   function requestCombine(next: CombineSettings) { setCombine(next); schedule(() => postCombine(next)); }
+  const postPalette = (p: PaletteSettings) => api(`/api/stacks/${stackId}/palette`, { method: "POST", body: JSON.stringify(paletteBody(p)) });
+  function requestPalette(next: PaletteSettings) { setPalette(next); schedule(() => postPalette(next)); }
   function runAuto() {
-    schedule(async () => setAuto(await api(`/api/stacks/${stackId}/auto`, { method: "POST", body: "{}" })));
+    schedule(async () => {
+      const r: AutoResult = await api(`/api/stacks/${stackId}/auto`, { method: "POST", body: "{}" });
+      setAuto(r);
+      setPick(autoChips(r).pick);
+    });
   }
+  // A chip next to the recommended one: ask the engine to save that variant instead.
+  function pickChip(i: number) {
+    if (!auto) return;
+    const { chips } = autoChips(auto);
+    const index = auto.candidates.indexOf(chips[i]);
+    setPick(i);
+    schedule(() => api(`/api/stacks/${stackId}/auto`, { method: "POST", body: JSON.stringify({ pick: index }) }));
+  }
+  // Tweak: Manual with the recipe preloaded (channel blend, or the palette editor for HOO / Foraxx).
   function tweak() {
-    const t = auto && tweakFromAuto(auto);
+    if (!auto) return;
+    const c = autoChips(auto).chips[pick] ?? auto.candidates[auto.best ?? 0];
+    const t = tweakFromAuto(c);
     setBlendMode("manual");
-    requestBlend(t ?? blend);
+    if (t.kind === "palette") requestPalette(t.palette);
+    else { setPalette(null); requestBlend(t.blend); }
   }
 
   useEffect(() => {
     if (current.empty || version !== 0) return;
-    if (active === "blend") requestBlend(blend);
+    if (active === "blend") { if (paletteOnly) requestPalette(palette ?? { palette: "HOO", haInGreen: 20 }); else requestBlend(blend); }
     if (active === "rgb") requestCombine(combine);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, current.empty, source?.kind]);
@@ -129,6 +152,7 @@ export default function MasterScreen() {
     if (key === "blend") return st && `${st}/blend/${blend.source}_${blend.target}/fits`;
     if (key === "rgb") return st && `${st}/combine/${has("color") ? "color" : "rgb"}/fits`;
     if (key === "auto") return st && `${st}/auto/fits`;
+    if (key === "palette") return st && `${st}/palette/${palette?.palette ?? "HOO"}/fits`;
     if (st) return `${st}/masters/${key}/fits`;
     return `${server}/api/targets/${source.id}/masters/${key}/master.fits`;
   }
@@ -145,7 +169,7 @@ export default function MasterScreen() {
       // make sure the saved product matches what is on screen before exporting it
       if (key === "blend") await postBlend(blend);
       if (key === "rgb") await postCombine(combine);
-      const dest = new File(Paths.cache, masterFileName(name, key, blend.target, blend.source, auto?.recipe));
+      const dest = new File(Paths.cache, masterFileName(name, key, blend.target, blend.source, key === "palette" ? palette?.palette : auto?.recipe));
       if (dest.exists) dest.delete();
       const file = await File.downloadFileAsync(url, dest, { headers: auth });
       if (await Sharing.isAvailableAsync()) {
@@ -164,6 +188,7 @@ export default function MasterScreen() {
   const blendAfter = st && `${st}/blend/${blend.source}_${blend.target}/preview?v=${version}`;
   const combineAfter = st && `${st}/combine/${has("color") ? "color" : "rgb"}/preview?v=${version}`;
   const autoAfter = st && auto ? `${st}/auto/preview?v=${version}` : null;
+  const paletteAfter = st && palette ? `${st}/palette/${palette.palette}/preview?v=${version}` : null;
 
   function Compare({ before, after }: { before: string | null; after: string | null }) {
     return (
@@ -287,7 +312,7 @@ export default function MasterScreen() {
             <Text style={styles.muted}>{COMBINE_MODES.find((m) => m.key === combine.mode)?.hint}. The filter masters are not changed; the result is saved as its own FITS.</Text>
           </>
         ) : <Text style={styles.muted}>No Color master: the RGB composite is saved on its own.</Text>}
-        <Actions primary={busyFile ? "Saving…" : has("color") ? "Save as OSC+RGB" : "Save as RGB"} onPrimary={() => exportFits("rgb", false)}
+        <Actions primary={busyFile ? "Saving…" : has("color") ? COMBINE_SAVE_LABEL : "Save as RGB"} onPrimary={() => exportFits("rgb", false)}
           onShare={() => exportFits("rgb", true)} disabled={busyFile || !stackId} />
       </>
     );
@@ -306,7 +331,7 @@ export default function MasterScreen() {
       <>
         <Seg items={[{ key: "manual", label: "Manual" }, { key: "auto", label: "✦ Auto" }]} value={blendMode}
           onPick={(k) => { setBlendMode(k); if (k === "auto" && !auto) runAuto(); }} />
-        {blendMode === "auto" ? renderAuto() : (
+        {blendMode === "auto" ? renderAuto() : (paletteOnly || palette) ? renderPalette() : (
           <>
             <Text style={styles.label}>Add</Text>
             <Seg items={sources.map((s) => ({ key: s.key, label: s.key, enabled: s.enabled, dot: TAB_ACCENT[s.key] }))} value={blend.source}
@@ -317,7 +342,10 @@ export default function MasterScreen() {
               onPick={(t) => requestBlend({ ...defaultBlend(t, blend.source), strength: blend.strength })} />
             <Compare before={channelUri(blendBase)} after={blendAfter} />
             <Strength value={blend.strength} onChange={(v) => requestBlend({ ...blend, strength: v })} />
-            <Text style={styles.label}>Blend mode</Text>
+            <View style={styles.labelRow}>
+              <Text style={styles.label}>Blend mode</Text>
+              <Text style={styles.hint}>{blendTargetText(blend.target)}</Text>
+            </View>
             <Seg items={BLEND_MODES[blend.target].map((m) => ({ key: m.key, label: m.label }))} value={blend.mode}
               onPick={(k) => requestBlend({ ...blend, mode: k })} />
             <Text style={styles.muted}>{BLEND_MODES[blend.target].find((m) => m.key === blend.mode)?.hint}. The filter masters are not changed; the blend is saved as its own FITS.</Text>
@@ -330,30 +358,79 @@ export default function MasterScreen() {
     );
   }
 
+  // Manual palette editor: narrowband-only parties, or Tweak from an Auto HOO / Foraxx pick.
+  function renderPalette() {
+    const p = palette ?? { palette: "HOO" as PaletteName, haInGreen: 20 };
+    return (
+      <>
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>Palette</Text>
+          <Text style={styles.hint}>From mono Ha + OIII</Text>
+        </View>
+        <Seg items={(["HOO", "Foraxx", "SHO"] as PaletteName[]).map((k) => ({ key: k, label: k, enabled: k !== "SHO" || has("SII") }))}
+          value={p.palette} onPick={(k) => requestPalette({ ...p, palette: k })} />
+        <Compare before={channelUri("Ha")} after={paletteAfter} />
+        {p.palette === "HOO" ? (
+          <>
+            <Text style={styles.label}>Ha in green · {p.haInGreen}%</Text>
+            <View style={styles.row}>
+              {[0, 10, 20, 30, 40, 50].map((v) => (
+                <Pressable key={v} onPress={() => requestPalette({ ...p, haInGreen: v })}>
+                  <Text style={[styles.link, p.haInGreen === v && { color: colors.amber }]}>{v}%</Text></Pressable>
+              ))}
+            </View>
+            <Text style={styles.muted}>R = Ha, B = OIII, G = OIII with some Ha mixed in.</Text>
+          </>
+        ) : <Text style={styles.muted}>Foraxx: green and blue follow where OIII is strong; no settings.</Text>}
+        <Actions primary={busyFile ? "Saving…" : `Save as ${p.palette}`} onPrimary={() => exportFits("palette", false)}
+          onShare={() => exportFits("palette", true)} disabled={busyFile || !stackId} />
+        {!paletteOnly ? <Pressable onPress={() => setPalette(null)}><Text style={styles.link}>‹ Back to channel blend</Text></Pressable> : null}
+      </>
+    );
+  }
+
   function renderAuto() {
     if (!auto) return <Text style={styles.muted}>{busy ? "Picking a recipe…" : "Auto picks a recipe from your masters."}</Text>;
-    const ref = auto.references[0];
+    const band = auto.band ?? scoreBand(auto.compared ? auto.score : null);
+    const { chips } = autoChips(auto);
+    const chosen = chips[pick];
     return (
       <>
         <View style={styles.card}>
-          <Text style={styles.kicker}>AUTO · {auto.recipe}</Text>
+          <Text style={styles.kicker}>✦ AUTO · {auto.recipe}</Text>
           <Text style={styles.cardTitle}>{auto.label}</Text>
-          <Text style={styles.muted}>{auto.summary}</Text>
-          <View style={styles.row}>
-            <Stat label="Match" value={`${auto.score}/100`} />
-            <Stat label="References" value={String(auto.compared)} />
+          <Text style={styles.muted} numberOfLines={1} accessibilityHint={auto.reason}>{auto.summary}</Text>
+          <View style={[styles.row, { alignItems: "center" }]}>
+            <Text style={[styles.bandPill, { color: BAND_COLOR[band], borderColor: BAND_COLOR[band] }]}>{bandText(band)}</Text>
+            <Text style={styles.hint}>{autoComparedText(auto)}</Text>
           </View>
-          <Text style={styles.hint}>{autoComparedText(auto)}</Text>
-          {ref && ref.url.startsWith("https://") ? (
-            <Pressable onPress={() => Linking.openURL(ref.url)}><Text style={styles.link}>Closest reference: {ref.title}</Text></Pressable>
-          ) : null}
+          <Text style={[styles.hint, styles.mockLine]}>{autoMockLine(auto.provider)}</Text>
         </View>
+        {chips.length ? (
+          <View style={styles.cands}>
+            {chips.map((c, i) => {
+              const b = c.band ?? scoreBand(c.score);
+              const on = i === pick;
+              const rec = c === auto.candidates[auto.best ?? -1];
+              return (
+                <Pressable key={i} style={[styles.cand, on && styles.candOn]} onPress={() => pickChip(i)}
+                  accessibilityRole="button" accessibilityState={{ selected: on }}>
+                  <Text style={styles.candText}>{rec ? "✦ " : ""}{chipText(c)}</Text>
+                  <Text style={[styles.candBand, { color: BAND_COLOR[b] }]}>{b}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
         <Compare before={channelUri(has("color") ? "color" : "Ha")} after={autoAfter} />
-        <Actions primary={busyFile ? "Saving…" : `Apply · save as ${auto.recipe}`} onPrimary={() => exportFits("auto", false)}
-          onShare={() => exportFits("auto", true)} disabled={busyFile || !stackId} />
-        <Pressable onPress={tweak} accessibilityRole="button"><Text style={styles.link}>Tweak in Manual ›</Text></Pressable>
-        <Text style={styles.hint}>{auto.provider === "astrobin" ? auto.notice
-          : "Mock stats until an AstroBin API key is added. Only numbers are compared; AstroBin images are never stored or shown."}</Text>
+        <View style={styles.actions}>
+          <Pressable style={[styles.primaryBtn, (busyFile || !stackId) && { opacity: 0.5 }]} disabled={busyFile || !stackId}
+            onPress={() => exportFits("auto", false)} accessibilityRole="button">
+            <Text style={styles.primaryText}>{busyFile ? "Saving…" : `Apply · save as ${chosen?.recipe ?? auto.recipe}`}</Text>
+          </Pressable>
+          <Pressable style={styles.shareBtn} onPress={tweak} accessibilityRole="button"><Text style={styles.shareText}>Tweak</Text></Pressable>
+        </View>
+        {auto.provider === "astrobin" ? <Text style={styles.hint}>{auto.notice}</Text> : null}
       </>
     );
   }
@@ -446,6 +523,15 @@ const styles = StyleSheet.create({
   link: { color: colors.teal, fontWeight: "600", paddingVertical: 8 },
   error: { color: colors.rose, marginTop: 10 },
   hint: { color: colors.muted, fontSize: 13, marginTop: 4 },
+  labelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 },
+  bandPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, fontWeight: "700", fontSize: 14, overflow: "hidden" },
+  mockLine: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, marginTop: 10 },
+  cands: { flexDirection: "row", gap: 8, marginVertical: 10 },
+  cand: { flex: 1, flexBasis: 0, height: 52, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card,
+    alignItems: "center", justifyContent: "center" },
+  candOn: { borderColor: colors.amber, backgroundColor: "#2a1f12" },
+  candText: { color: colors.ink, fontWeight: "600", fontSize: 15 },
+  candBand: { fontWeight: "700", fontSize: 13 },
   weightRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
   weightLabel: { color: colors.ink, flex: 1, fontWeight: "600" },
   card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 12 },
