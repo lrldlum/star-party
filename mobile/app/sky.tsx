@@ -1,0 +1,143 @@
+// Sky view: a small star map centered on the party's target with every member's field of view, color-coded,
+// rotated and sized from their plate solve (or, before a solve, from mount pointing + their rig's scale).
+// Live: polls GET /api/parties/{id}/sky every 5 s. Tap a frame for the member's rig.
+// Stars: Yale Bright Star Catalogue (V/50 via CDS/VizieR), credited on screen. Renderer is our own code.
+import { useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Dimensions, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { api } from "../src/api";
+import { coverageText, edges, fitView, fovLabel, frameAt, frameTitle, memberColors, type SkyData, type SkyFrame, sourceText, starRadius, toScreen } from "../src/sky";
+import { colors } from "../src/theme";
+
+const W = Dimensions.get("window").width - 32;
+const H = Math.round(W * 0.92);
+
+export default function SkyScreen() {
+  const { party } = useLocalSearchParams<{ party: string }>();
+  const [data, setData] = useState<SkyData | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api(`/api/parties/${encodeURIComponent(String(party))}/sky`));
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the sky view.");
+    }
+  }, [party]);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const view = useMemo(() => (data ? fitView(data, W, H) : null), [data]);
+  const all = data ? [...data.frames, ...data.pending] : [];
+  const color = memberColors(all.map((f) => f.member));
+  const chosen = all.find((f) => f.member === sel) ?? null;
+
+  function tap(e: GestureResponderEvent) {
+    if (!view || !data) return;
+    const f = frameAt(view, [...data.frames, ...data.pending.filter((p) => p.corners)], [e.nativeEvent.locationX, e.nativeEvent.locationY]);
+    setSel(f?.member ?? null);
+  }
+
+  function Frame({ f }: { f: SkyFrame }) {
+    if (!view || !f.corners) return null;
+    const pts = f.corners.map((c) => toScreen(view, c[0], c[1]));
+    const dashed = f.source !== "solved";
+    const on = sel === f.member;
+    const top = pts.reduce((a, p) => (p[1] < a[1] ? p : a), pts[0]);
+    return (
+      <>
+        {edges(pts).map((e, i) => (
+          <View key={i} pointerEvents="none" style={{ position: "absolute", left: e.x, top: e.y - (on ? 1.5 : 1), width: e.len, height: 0,
+            borderTopWidth: on ? 3 : 2, borderStyle: dashed ? "dashed" : "solid", borderColor: color[f.member], opacity: f.source === "pending" ? 0.6 : 1,
+            transform: [{ rotate: `${e.angle}deg` }] }} />
+        ))}
+        <Text pointerEvents="none" style={[s.tag, { left: Math.min(W - 120, Math.max(0, top[0] - 40)), top: Math.max(0, top[1] - 22), color: color[f.member] }]}>
+          {f.name ?? f.member}{f.source !== "solved" ? " · pending" : ""}
+        </Text>
+      </>
+    );
+  }
+
+  return (
+    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
+      <Text style={s.title}>Sky view{data ? ` · ${data.target}` : ""}</Text>
+      <Text style={s.muted}>{data ? coverageText(data) : "Loading…"}</Text>
+      <Pressable onPress={tap} style={s.map} accessibilityLabel="Sky map with each member's field of view. Tap a frame for rig details.">
+        {view && data?.stars?.map((st, i) => {
+          const [x, y] = toScreen(view, st.ra, st.dec);
+          if (x < -5 || y < -5 || x > W + 5 || y > H + 5) return null;
+          const r = starRadius(st.vmag);
+          return (
+            <View key={i} pointerEvents="none" style={{ position: "absolute", left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: "#e8eef7", opacity: 0.9 }}>
+              {st.name && st.vmag < 5.5 ? <Text style={s.starName} numberOfLines={1}>{st.name}</Text> : null}
+            </View>
+          );
+        })}
+        {view && data ? (
+          <>
+            <View pointerEvents="none" style={[s.crossH, { top: view.cy, left: view.cx - 8 }]} />
+            <View pointerEvents="none" style={[s.crossV, { left: view.cx, top: view.cy - 8 }]} />
+            {data.pending.map((f) => <Frame key={f.member} f={f} />)}
+            {data.frames.map((f) => <Frame key={f.member} f={f} />)}
+            <Text pointerEvents="none" style={[s.compass, { right: 8, top: 6 }]}>N ↑   E ←</Text>
+          </>
+        ) : null}
+        {!data?.center ? <Text style={[s.muted, { margin: 16 }]}>Waiting for the first sub with pointing (RA/Dec) or a plate solve.</Text> : null}
+      </Pressable>
+      {chosen ? (
+        <View style={[s.card, { borderColor: color[chosen.member] }]}>
+          <Text style={s.name}>{frameTitle(chosen)}</Text>
+          <Text style={s.muted}>{sourceText(chosen)}</Text>
+          {chosen.rig ? <Text style={s.body}>{[chosen.rig.camera, chosen.rig.telescope, chosen.rig.binning && chosen.rig.binning > 1 ? `bin ${chosen.rig.binning}` : null].filter(Boolean).join(" · ")}</Text> : <Text style={s.body}>No rig on file</Text>}
+          <Text style={s.body}>{[fovLabel(chosen), chosen.scale_arcsec_px ?? chosen.rig?.image_scale_arcsec_px ? `${(chosen.scale_arcsec_px ?? chosen.rig!.image_scale_arcsec_px)!.toFixed(2)}″/px` : null, chosen.pa_deg != null && chosen.source !== "pending" ? `PA ${chosen.pa_deg.toFixed(1)}°` : null].filter(Boolean).join(" · ")}</Text>
+        </View>
+      ) : null}
+      <Text style={s.h}>Members</Text>
+      {all.map((f) => (
+        <Pressable key={f.member} style={[s.row, sel === f.member && { borderColor: color[f.member] }]} onPress={() => setSel(f.member)} accessibilityRole="button">
+          <View style={[s.swatch, { backgroundColor: color[f.member] }]} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.name}>{frameTitle(f)}</Text>
+            <Text style={s.small}>{sourceText(f)}{fovLabel(f) ? ` · ${fovLabel(f)}` : ""}</Text>
+          </View>
+        </Pressable>
+      ))}
+      {data?.analysis?.pairs.length ? (
+        <>
+          <Text style={s.h}>Overlap</Text>
+          {data.analysis.pairs.map((p) => (
+            <Text key={`${p.a}-${p.b}`} style={s.body}>{all.find((f) => f.member === p.a)?.name ?? p.a} ↔ {all.find((f) => f.member === p.b)?.name ?? p.b}: {p.overlap_pct.toFixed(0)}% of the smaller frame</Text>
+          ))}
+        </>
+      ) : null}
+      {data?.catalog ? <Text style={s.credit}>{data.catalog}</Text> : null}
+      {error ? <Text style={s.err}>{error}</Text> : null}
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
+  title: { color: colors.ink, fontSize: 26, fontWeight: "700" },
+  muted: { color: colors.muted, marginTop: 4 },
+  map: { width: W, height: H, backgroundColor: "#03060b", borderRadius: 14, overflow: "hidden", marginTop: 12, borderColor: colors.line, borderWidth: 1 },
+  tag: { position: "absolute", fontSize: 12, fontWeight: "700", backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" },
+  starName: { position: "absolute", left: 8, top: -4, width: 60, color: "#8aa0b8", fontSize: 10 },
+  crossH: { position: "absolute", width: 16, height: 1, backgroundColor: "rgba(255,255,255,.35)" },
+  crossV: { position: "absolute", width: 1, height: 16, backgroundColor: "rgba(255,255,255,.35)" },
+  compass: { position: "absolute", color: colors.muted, fontSize: 11 },
+  card: { backgroundColor: colors.card, borderWidth: 2, borderRadius: 14, padding: 14, marginTop: 12 },
+  name: { color: colors.ink, fontWeight: "700", fontSize: 16 },
+  body: { color: colors.ink, marginTop: 4 },
+  small: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  h: { color: colors.ink, fontSize: 18, fontWeight: "700", marginTop: 18 },
+  row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 10, marginTop: 8 },
+  swatch: { width: 14, height: 14, borderRadius: 3 },
+  credit: { color: colors.muted, fontSize: 11, marginTop: 18 },
+  err: { color: colors.rose, marginTop: 10 },
+});

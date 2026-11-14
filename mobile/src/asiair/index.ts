@@ -10,3 +10,4 @@ export * from "./live";
 export * from "./names";
 export * from "./sync";
 export * from "./uploadQueue";
+export * from "./sendToAsiair";

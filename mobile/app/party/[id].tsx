@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, getServer, getToken } from "../../src/api";
 import { colors } from "../../src/theme";
+import { joinRig, type Rig } from "../../src/rigs";
 
 export default function PartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -12,12 +13,15 @@ export default function PartyRoom() {
   const [error, setError] = useState("");
   const [split, setSplit] = useState(50);
   const [server, setServerUrl] = useState("");
+  const [rigs, setRigs] = useState<Rig[]>([]);
+  const [rigId, setRigId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
       setServerUrl(await getServer());
       setData(await api(`/api/parties/${id}`));
       setError("");
+      if (!rigs.length) api("/api/me/rigs").then((r) => setRigs(r.rigs || [])).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open the room.");
     }
@@ -87,8 +91,33 @@ export default function PartyRoom() {
         accessibilityLabel="Open master tabs: Color, L, R, G, B, Ha, OIII, SII and Blend">
         <Text style={styles.ghostText}>Master tabs · Color, mono filters, Ha blend</Text>
       </Pressable>
+      <Pressable style={styles.ghostButton} onPress={() => router.push({ pathname: "/sky", params: { party: String(id) } })}
+        accessibilityLabel="Sky view: everyone's field of view on the target">
+        <Text style={styles.ghostText}>Sky view · everyone's frames</Text>
+      </Pressable>
       {party.status === "live" ? (
-        <Pressable style={styles.button} onPress={() => router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack" } })}>
+        <>
+          <Text style={styles.h}>Shooting with</Text>
+          {rigs.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {rigs.map((r) => {
+                const on = r.id === joinRig(rigs, rigId);
+                return (
+                  <Pressable key={r.id} onPress={() => setRigId(r.id)} accessibilityRole="radio" accessibilityState={{ checked: on }}
+                    style={[styles.rigChip, on && styles.rigChipOn]}>
+                    <Text style={[styles.body, on && { color: colors.amberInk, fontWeight: "700" }]}>{r.name}</Text>
+                    <Text style={[styles.rigSub, on && { color: colors.amberInk }]}>{r.computed.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <Pressable onPress={() => router.push("/profile/rig")}><Text style={styles.link}>Add your rig (camera + scope) so frames get the right scale ›</Text></Pressable>
+          )}
+        </>
+      ) : null}
+      {party.status === "live" ? (
+        <Pressable style={styles.button} onPress={() => router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? "") } })}>
           <Text style={styles.buttonText}>Connect ASIAIR</Text>
         </Pressable>
       ) : null}
@@ -124,6 +153,9 @@ export default function PartyRoom() {
 }
 
 const styles = StyleSheet.create({
+  rigChip: { minHeight: 56, borderRadius: 14, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 8, justifyContent: "center" },
+  rigChipOn: { backgroundColor: colors.amber, borderColor: colors.amber },
+  rigSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
   screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
   kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
   title: { color: colors.ink, fontSize: 30, fontWeight: "700", marginBottom: 8 },

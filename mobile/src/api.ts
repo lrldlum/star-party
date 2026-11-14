@@ -23,6 +23,15 @@ async function write(key: string, value: string | null) {
   else await SecureStore.setItemAsync(key, value);
 }
 
+const PAIRED_KEY = "st_asiair_paired";
+/** The ASIAIR paired to this member (host it was found at). Masters are only ever sent to this one. */
+export async function getPairedAsiair() {
+  return read(PAIRED_KEY);
+}
+export async function setPairedAsiair(host: string | null) {
+  await write(PAIRED_KEY, host);
+}
+
 export async function getToken() {
   return read(TOKEN_KEY);
 }

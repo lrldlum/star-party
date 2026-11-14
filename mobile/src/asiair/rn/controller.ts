@@ -2,9 +2,10 @@
 // upload queue, exposed to screens through useAsiair().
 
 import { useSyncExternalStore } from "react";
-import { api, getServer, getToken } from "../../api";
+import { api, getPairedAsiair, getServer, getToken, setPairedAsiair } from "../../api";
 import type { AsiairConnection } from "../connection";
-import { discoverAsiair, DiscoveryStep } from "../discovery";
+import { discoverAsiair, DiscoveryStep, isAsiairSsid } from "../discovery";
+import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
 import { groupSubs, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome } from "../sync";
@@ -30,6 +31,8 @@ export type AsiairState = {
   partyId: string | null;
   stackId: string | null;
   stackName: string | null;
+  pairedHost: string | null;
+  send: { active: boolean; progress: SendProgress | null; sent: SentFile[]; error: string | null; errorKind: string | null };
 };
 
 const initial: AsiairState = {
@@ -39,6 +42,8 @@ const initial: AsiairState = {
   live: { on: false, share: null, target: null, intervalSec: 10, ticks: 0, lastTickAt: null, lastError: null },
   queue: { queued: 0, uploading: 0, done: 0, failed: 0, recent: [] },
   partyId: null, stackId: null, stackName: null,
+  pairedHost: null,
+  send: { active: false, progress: null, sent: [], error: null, errorKind: null },
 };
 
 let state = initial;
@@ -132,7 +137,13 @@ export const asiair = {
     }
     conn = found.connection;
     sync = null;
-    set({ phase: "connected", host: found.host, via: found.via, shares: found.shares });
+    // The first ASIAIR a member connects to becomes theirs; Send to ASIAIR only ever writes to it.
+    let paired = await getPairedAsiair().catch(() => null);
+    if (!paired) {
+      paired = found.host;
+      await setPairedAsiair(paired).catch(() => {});
+    }
+    set({ phase: "connected", host: found.host, via: found.via, shares: found.shares, pairedHost: paired });
     return true;
   },
 
@@ -196,12 +207,13 @@ export const asiair = {
   },
 
   /** Find (or start) the party's stack on the server and join it. */
-  async usePartyStack(partyId: string, partyName?: string) {
+  async usePartyStack(partyId: string, partyName?: string, rigId?: number | null) {
     set({ partyId });
     const found = await api(`/api/stacks?party_id=${encodeURIComponent(partyId)}`);
     let stack = found.stacks?.[0];
     if (!stack) stack = await api("/api/stacks", { method: "POST", body: JSON.stringify({ name: partyName || "Star Party stack", party_id: Number(partyId) }) });
-    else if (!stack.joined) await api(`/api/stacks/${stack.id}/join`, { method: "POST" });
+    // Join (or re-join) with the chosen Profile rig so every sub and master records which gear shot it.
+    if (!stack.joined || rigId) await api(`/api/stacks/${stack.id}/join`, { method: "POST", body: JSON.stringify({ rig_id: rigId ?? null }) });
     set({ stackId: stack.id, stackName: stack.name });
     // Subs already copied before a stack was picked go in now.
     const q = await getQueue();
@@ -216,6 +228,43 @@ export const asiair = {
     const q = await getQueue();
     await q.retryFailed();
     return q.wake();
+  },
+
+  /** Copy downloaded masters onto this member's own ASIAIR (eMMC or USB/SD) under StarParty/<party>/<target>/. */
+  async sendMasters(items: SendItem[], storage: AsiairStorage) {
+    set({ send: { active: true, progress: null, sent: [], error: null, errorKind: null } });
+    try {
+      if (!conn) throw new SendError("disconnected", "Connect to your ASIAIR first (Capture → Connect ASIAIR), on its Wi-Fi.");
+      const pairedHost = state.pairedHost ?? (await getPairedAsiair().catch(() => null));
+      const sent = await sendToAsiair(items, {
+        connection: conn,
+        pairedHost,
+        storage,
+        signal: abort,
+        onAsiairNetwork: async () => {
+          const wifi = await this.refreshWifi();
+          if (isAsiairSsid(wifi?.ssid)) return true;
+          try {
+            await conn!.smb(); // same LAN as the ASIAIR (station mode): it still answers
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        onProgress: (p) => set({ send: { ...state.send, progress: p } }),
+      });
+      set({ send: { active: false, progress: state.send.progress, sent, error: null, errorKind: null } });
+      return sent;
+    } catch (e) {
+      const err = e instanceof SendError ? e : new SendError("failed", (e as Error).message);
+      set({ send: { ...state.send, active: false, error: err.message, errorKind: err.kind } });
+      return [];
+    }
+  },
+
+  async forgetPairedAsiair() {
+    await setPairedAsiair(null);
+    set({ pairedHost: null });
   },
 
   async disconnect() {

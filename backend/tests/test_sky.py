@@ -148,3 +148,25 @@ def test_sky_api(tmp_path, monkeypatch):
     sk = c.get("/api/parties/5/sky", headers=H("justin")).json()
     assert [f["member"] for f in sk["frames"]] == ["amy"] and sk["frames"][0]["source"] == "solved"
     assert [p["member"] for p in sk["pending"]] == ["justin"]
+
+
+def test_background_stars_and_credit(tmp_path):
+    st = sky.stars_near(*M42, 1.5)
+    names = {s.get("name") for s in st}
+    assert {"ι Ori", "θ¹ Ori", "42 Ori"} <= names and st == sorted(st, key=lambda s: s["vmag"])
+    assert all(_sep((s["ra"], s["dec"]), M42) <= 1.5 for s in st)
+    assert sky.pretty_name("44Iot Ori") == "ι Ori" and sky.pretty_name("41The1Ori") == "θ¹ Ori"
+    s = StackSession.create(tmp_path / "s", name="M42")
+    s.join("justin", "Justin", host=True)
+    s.post_solve("justin", *M42, 0.0, 1.29, 6248, 4176)
+    out = s.sky()
+    assert out["stars"] and "Bright Star Catalogue" in out["catalog"] and "VizieR" in out["catalog"]
+
+
+def test_rig_names_go_in_the_master_history(tmp_path):
+    s = StackSession.create(tmp_path / "s", name="M42")
+    s.join("justin", "Justin", host=True, rig=SNAP_J)
+    for p in write_lights(tmp_path / "j", justin_rig(), 2):
+        rec = s.add_sub("justin", p)
+    assert rec["rig_profile"]["name"] == "Backyard Newt"
+    assert "Rigs: Backyard Newt" in s._meta()["history"]

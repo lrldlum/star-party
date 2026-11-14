@@ -553,6 +553,10 @@ class StackSession:
                "frames": frames, "pending": pending, "version": self.m["version"]}
         if center and frames:
             out["analysis"] = sky.analyse(frames, center[0], center[1])
+        if center:
+            widest = max([max(f.get("width_deg") or 0, f.get("height_deg") or 0) for f in frames + pending] + [1.0])
+            out["stars"] = sky.stars_near(center[0], center[1], min(15.0, widest * 2.0))
+            out["catalog"] = sky.CATALOG_CREDIT
         out["hints"] = {f["member"]: {"ra": f.get("ra"), "dec": f.get("dec"), "radius_deg": 2.0,
                                       "scale_low": round(f["rig"]["image_scale_arcsec_px"] * 0.9, 3),
                                       "scale_high": round(f["rig"]["image_scale_arcsec_px"] * 1.1, 3)}

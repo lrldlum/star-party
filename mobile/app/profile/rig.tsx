@@ -1,0 +1,180 @@
+// Create / edit one rig: searchable presets for camera and telescope, or type your own; live optics.
+import { router, useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { api } from "../../src/api";
+import { blankRig, fovText, rigErrors, rigOptics, type RigSpec, withCamera, withTelescope } from "../../src/rigs";
+import { colors } from "../../src/theme";
+
+type Kind = "camera" | "telescope" | "mount" | "reducer";
+
+export default function RigEditor() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const [spec, setSpec] = useState<RigSpec>(blankRig());
+  const [search, setSearch] = useState<{ kind: Kind; q: string } | null>(null);
+  const [hits, setHits] = useState<any[]>([]);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (id) api(`/api/me/rigs/${id}`).then((r) => setSpec(r)).catch((e) => setError(e.message));
+  }, [id]);
+  useEffect(() => {
+    if (!search) return;
+    const t = setTimeout(() => {
+      api(`/api/rigs/presets?kind=${search.kind}&q=${encodeURIComponent(search.q)}`).then((p) => setHits(p[search.kind] || [])).catch(() => setHits([]));
+    }, 150);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const errs = rigErrors(spec);
+  const optics = rigOptics(spec);
+  const num = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(",", ".")));
+
+  function pick(p: any) {
+    if (!search) return;
+    if (search.kind === "camera") setSpec(withCamera(spec, p));
+    if (search.kind === "telescope") setSpec(withTelescope(spec, p));
+    if (search.kind === "mount") setSpec({ ...spec, mount: { model: p.model } });
+    if (search.kind === "reducer") setSpec({ ...spec, reducer: { model: p.model, factor: p.factor } });
+    setSearch(null);
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api(id ? `/api/me/rigs/${id}` : "/api/me/rigs", { method: id ? "PUT" : "POST", body: JSON.stringify(spec) });
+      router.back();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the rig.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function Field({ label, value, onChange, err, unit, keyboard = "decimal-pad" }: { label: string; value: string; onChange: (v: string) => void; err?: string; unit?: string; keyboard?: any }) {
+    return (
+      <View style={{ flex: 1 }}>
+        <Text style={s.label}>{label}{unit ? ` (${unit})` : ""}</Text>
+        <TextInput style={[s.input, err && s.inputErr]} value={value} onChangeText={onChange} keyboardType={keyboard} placeholderTextColor={colors.muted} accessibilityLabel={label} />
+        {err ? <Text style={s.err}>{err}</Text> : null}
+      </View>
+    );
+  }
+
+  function Picker({ kind, title, value }: { kind: Kind; title: string; value: string }) {
+    const open = search?.kind === kind;
+    return (
+      <>
+        <Text style={s.label}>{title}</Text>
+        <Pressable style={[s.input, s.pickRow]} onPress={() => setSearch(open ? null : { kind, q: "" })} accessibilityRole="button">
+          <Text style={{ color: value ? colors.ink : colors.muted, flex: 1 }}>{value || `Search ${title.toLowerCase()} presets…`}</Text>
+          <Text style={{ color: colors.teal }}>{open ? "Close" : "Search"}</Text>
+        </Pressable>
+        {open ? (
+          <View style={s.searchBox}>
+            <TextInput style={s.input} autoFocus placeholder={kind === "camera" ? "e.g. 2600MC" : kind === "telescope" ? "e.g. Newtonian 600" : "Search"}
+              placeholderTextColor={colors.muted} value={search!.q} onChangeText={(q) => setSearch({ kind, q })} />
+            {hits.slice(0, 6).map((h) => (
+              <Pressable key={h.model} style={s.hit} onPress={() => pick(h)} accessibilityRole="button">
+                <Text style={s.hitText}>{h.model}</Text>
+                <Text style={s.hint}>{kind === "camera" ? `${h.color.toUpperCase()} · ${h.pixel_um} µm · ${h.width_px}×${h.height_px}` : kind === "telescope" ? `${h.aperture_mm} mm · ${h.focal_mm} mm · f/${(h.focal_mm / h.aperture_mm).toFixed(1)}` : kind === "reducer" ? `${h.factor}×` : ""}</Text>
+              </Pressable>
+            ))}
+            <Text style={s.hint}>Not listed? Close and type your own values below.</Text>
+          </View>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+      <Text style={s.title}>{id ? "Edit rig" : "New rig"}</Text>
+      <Field label="Rig name" keyboard="default" value={spec.name} onChange={(v) => setSpec({ ...spec, name: v })} err={spec.name ? errs.name : undefined} />
+      <Text style={s.section}>Camera</Text>
+      <Picker kind="camera" title="Camera" value={spec.camera.model} />
+      <View style={s.seg}>
+        {(["osc", "mono"] as const).map((c) => (
+          <Pressable key={c} style={[s.segBtn, spec.camera.color === c && s.segOn]} onPress={() => setSpec({ ...spec, camera: { ...spec.camera, color: c } })} accessibilityRole="radio" accessibilityState={{ checked: spec.camera.color === c }}>
+            <Text style={[s.segText, spec.camera.color === c && s.segTextOn]}>{c === "osc" ? "One-shot color" : "Mono"}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <View style={s.row}>
+        <Field label="Pixel" unit="µm" value={spec.camera.pixel_um ? String(spec.camera.pixel_um) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, pixel_um: num(v) } })} err={spec.camera.pixel_um ? errs.pixel : undefined} />
+        <Field label="Width" unit="px" value={spec.camera.width_px ? String(spec.camera.width_px) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, width_px: num(v), sensor_w_mm: undefined } })} />
+        <Field label="Height" unit="px" value={spec.camera.height_px ? String(spec.camera.height_px) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, height_px: num(v), sensor_h_mm: undefined } })} />
+      </View>
+      <Text style={s.section}>Telescope</Text>
+      <Picker kind="telescope" title="Telescope" value={spec.telescope.model} />
+      <View style={s.row}>
+        <Field label="Aperture" unit="mm" value={spec.telescope.aperture_mm ? String(spec.telescope.aperture_mm) : ""} onChange={(v) => setSpec({ ...spec, telescope: { ...spec.telescope, aperture_mm: num(v) } })} err={spec.telescope.aperture_mm ? errs.aperture : undefined} />
+        <Field label="Focal length" unit="mm" value={spec.telescope.focal_mm ? String(spec.telescope.focal_mm) : ""} onChange={(v) => setSpec({ ...spec, telescope: { ...spec.telescope, focal_mm: num(v) } })} err={spec.telescope.focal_mm ? errs.focal : undefined} />
+      </View>
+      <Picker kind="mount" title="Mount" value={spec.mount.model} />
+      <Picker kind="reducer" title="Reducer / flattener" value={`${spec.reducer.model || "None"}${spec.reducer.factor !== 1 ? ` · ${spec.reducer.factor}×` : ""}`} />
+      <Text style={s.label}>Binning</Text>
+      <View style={s.seg}>
+        {[1, 2, 3, 4].map((b) => (
+          <Pressable key={b} style={[s.segBtn, spec.binning === b && s.segOn]} onPress={() => setSpec({ ...spec, binning: b })} accessibilityRole="radio" accessibilityState={{ checked: spec.binning === b }}>
+            <Text style={[s.segText, spec.binning === b && s.segTextOn]}>{b}×{b}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <View style={s.card}>
+        <Text style={s.kicker}>COMPUTED</Text>
+        {optics ? (
+          <View style={s.stats}>
+            <Stat v={`${optics.effective_focal_mm.toFixed(0)} mm`} l="Effective focal" />
+            <Stat v={`f/${optics.f_ratio.toFixed(1)}`} l="f-ratio" />
+            <Stat v={`${optics.image_scale_arcsec_px.toFixed(2)}″/px`} l="Image scale" />
+            <Stat v={fovText(optics)} l="Field of view" />
+          </View>
+        ) : <Text style={s.hint}>Fill in the camera and telescope to see focal length, f-ratio, arcsec per pixel and field of view.</Text>}
+      </View>
+      <Pressable style={[s.primary, (Object.keys(errs).length > 0 || saving) && { opacity: 0.5 }]} disabled={Object.keys(errs).length > 0 || saving} onPress={save} accessibilityRole="button">
+        <Text style={s.primaryText}>{saving ? "Saving…" : id ? "Save rig" : "Add rig"}</Text>
+      </Pressable>
+      {error ? <Text style={s.err}>{error}</Text> : null}
+    </ScrollView>
+  );
+}
+
+function Stat({ v, l }: { v: string; l: string }) {
+  return (
+    <View style={s.stat}>
+      <Text style={s.statV}>{v}</Text>
+      <Text style={s.statL}>{l}</Text>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
+  title: { color: colors.ink, fontSize: 28, fontWeight: "700", marginBottom: 8 },
+  section: { color: colors.ink, fontSize: 18, fontWeight: "700", marginTop: 18 },
+  label: { color: colors.muted, fontWeight: "600", marginTop: 10, marginBottom: 4 },
+  input: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: "#0b141e", color: colors.ink, paddingHorizontal: 12 },
+  inputErr: { borderColor: colors.rose },
+  pickRow: { flexDirection: "row", alignItems: "center" },
+  searchBox: { backgroundColor: colors.card, borderRadius: 12, borderColor: colors.line, borderWidth: 1, padding: 8, marginTop: 6, gap: 4 },
+  hit: { minHeight: 48, justifyContent: "center", paddingHorizontal: 8, borderRadius: 8 },
+  hitText: { color: colors.ink, fontWeight: "600" },
+  hint: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  row: { flexDirection: "row", gap: 8 },
+  seg: { flexDirection: "row", backgroundColor: "#0b141e", borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 4, marginTop: 8 },
+  segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  segOn: { backgroundColor: colors.amber },
+  segText: { color: colors.muted, fontWeight: "600" },
+  segTextOn: { color: colors.amberInk },
+  card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 14, marginTop: 18 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
+  stats: { flexDirection: "row", gap: 6, marginTop: 10 },
+  stat: { flex: 1, backgroundColor: "#0b141e", borderRadius: 10, padding: 8 },
+  statV: { color: colors.ink, fontWeight: "700", fontSize: 14 },
+  statL: { color: colors.muted, fontSize: 11, marginTop: 2 },
+  primary: { minHeight: 56, borderRadius: 28, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", marginTop: 18 },
+  primaryText: { color: colors.amberInk, fontWeight: "700", fontSize: 16 },
+  err: { color: colors.rose, marginTop: 4, fontSize: 12 },
+});

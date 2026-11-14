@@ -9,7 +9,7 @@ import { colors } from "../../src/theme";
 
 export default function ConnectAsiair() {
   const router = useRouter();
-  const { party, name, host } = useLocalSearchParams<{ party?: string; name?: string; host?: string }>();
+  const { party, name, host, rig } = useLocalSearchParams<{ party?: string; name?: string; host?: string; rig?: string }>();
   const s = useAsiair();
   const [manual, setManual] = useState(host ? String(host) : "");
   const [ssid, setSsid] = useState("");
@@ -18,8 +18,8 @@ export default function ConnectAsiair() {
 
   useEffect(() => {
     asiair.refreshWifi();
-    if (party) asiair.usePartyStack(String(party), name ? String(name) : undefined).catch((e) => setNote(`Party stack: ${e.message}`));
-  }, [party, name]);
+    if (party) asiair.usePartyStack(String(party), name ? String(name) : undefined, rig ? Number(rig) : null).catch((e) => setNote(`Party stack: ${e.message}`));
+  }, [party, name, rig]);
 
   const onAsiairWifi = isAsiairSsid(s.wifi?.ssid);
 

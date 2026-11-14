@@ -12,6 +12,11 @@ by convex polygon clipping (Sutherland-Hodgman), coverage (area seen by 1, 2, ..
 
 from __future__ import annotations
 
+import gzip
+import json
+from functools import lru_cache
+from pathlib import Path
+
 import math
 
 import numpy as np
@@ -152,3 +157,55 @@ def analyse(frames: list[dict], ra0: float, dec0: float, samples: int = 240) -> 
         coverage["all_members_sq_deg"] = round(float((count == len(polys)).sum() * cell), 5)
     return {"pairs": pairs, "coverage": coverage,
             "tangent": {m: [[round(x, 5), round(y, 5)] for x, y in p] for m, p in polys.items()}}
+
+
+# ---------------------------------------------------------------- background stars for the Sky view
+_CATALOG = Path(__file__).with_name("bsc5_v65.json.gz")
+CATALOG_CREDIT = ("Stars: Yale Bright Star Catalogue, 5th Revised Ed. (Hoffleit & Warren 1991), "
+                  "via CDS/VizieR V/50 (doi:10.26093/cds/vizier). Free for scientific use with citation.")
+
+
+@lru_cache(maxsize=1)
+def _bsc() -> list:
+    with gzip.open(_CATALOG, "rt") as f:
+        return json.load(f)["stars"]
+
+
+_GREEK = {"Alp": "α", "Bet": "β", "Gam": "γ", "Del": "δ", "Eps": "ε", "Zet": "ζ", "Eta": "η", "The": "θ", "Iot": "ι",
+          "Kap": "κ", "Lam": "λ", "Mu": "μ", "Nu": "ν", "Xi": "ξ", "Omi": "ο", "Pi": "π", "Rho": "ρ", "Sig": "σ", "Tau": "τ",
+          "Ups": "υ", "Phi": "φ", "Chi": "χ", "Psi": "ψ", "Ome": "ω"}
+
+
+def pretty_name(raw: str) -> str:
+    """BSC "44Iot Ori" -> "ι Ori", "41The1Ori" -> "θ¹ Ori", "42 Ori" -> "42 Ori"."""
+    import re
+
+    m = re.match(r"^(\d*)\s*([A-Z][a-z]{1,2})?(\d?)\s*([A-Z][a-z]{2})$", raw.strip())
+    if not m:
+        return raw.strip()
+    num, bayer, sup, con = m.groups()
+    if bayer and bayer in _GREEK:
+        return f"{_GREEK[bayer]}{'¹²³⁴⁵⁶⁷⁸⁹'[int(sup) - 1] if sup else ''} {con}"
+    return f"{num} {con}" if num else raw.strip()
+
+
+def stars_near(ra0: float, dec0: float, radius_deg: float, limit: int = 400) -> list[dict]:
+    """Catalog stars within radius of the center, brightest first: {ra, dec, vmag, name?}."""
+    c0 = math.cos(math.radians(dec0))
+    out = []
+    for row in _bsc():
+        ra, dec, v = row[0], row[1], row[2]
+        if abs(dec - dec0) > radius_deg:
+            continue
+        dra = (ra - ra0 + 180) % 360 - 180
+        if abs(dra * c0) > radius_deg * 1.5 + 1e-9 and abs(dec0) < 80:
+            continue
+        sd = math.degrees(math.acos(max(-1.0, min(1.0, math.sin(math.radians(dec)) * math.sin(math.radians(dec0))
+                                                + math.cos(math.radians(dec)) * c0 * math.cos(math.radians(dra))))))
+        if sd <= radius_deg:
+            s = {"ra": ra, "dec": dec, "vmag": v}
+            if len(row) > 3 and pretty_name(row[3]):
+                s["name"] = pretty_name(row[3])
+            out.append(s)
+    out.sort(key=lambda s: s["vmag"])
+    return out[:limit]

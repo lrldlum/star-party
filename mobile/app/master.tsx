@@ -2,7 +2,7 @@
 // color master) and Blend (Ha / OIII / SII into R, G, B or Lum, plus Auto).
 // Data: the party's engine stack (/api/stacks?party_id=...) when there is one, else the target's
 // per-filter masters from /api/parties/{id} (view only; blending needs the engine stack).
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
@@ -16,6 +16,8 @@ import {
   formatIntegration, masterFileName, paletteBody, scoreBand, tweakFromAuto,
 } from "../src/masters";
 import { colors } from "../src/theme";
+import { DownloadSheet, type SheetTarget } from "../src/DownloadSheet";
+import { type DownloadItem, downloadButton, downloadItemFor } from "../src/downloads";
 
 type Source = { kind: "stack"; id: string } | { kind: "target"; id: number } | null;
 type ExportKey = TabKey | "auto" | "palette";
@@ -40,6 +42,9 @@ export default function MasterScreen() {
   const [split, setSplit] = useState(32); // After covers the core
   const [error, setError] = useState("");
   const [busyFile, setBusyFile] = useState(false);
+  const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [targetName, setTargetName] = useState("");
+  const [sheet, setSheet] = useState<SheetTarget | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -54,6 +59,10 @@ export default function MasterScreen() {
         setRows(m.masters || []);
         setPrimary(m.primary || null);
         setName(stack.name);
+        // Every party member can download every master, composite and saved product.
+        const dl = await api(`/api/parties/${encodeURIComponent(String(party))}/masters/downloads`).catch(() => null);
+        setDownloads(dl?.items || []);
+        setTargetName(dl?.target || stack.name);
       } else {
         const data = await api(`/api/parties/${party}`);
         const target = data.party?.stack;
@@ -274,9 +283,57 @@ export default function MasterScreen() {
           <Stat label="Rigs" value={String(current.rigs)} />
         </View>
         <Text style={styles.muted}>{current.key === "color" ? "The same master as Live stack: one-shot-color subs, debayered and stacked. Mono filters have their own tabs." : `Mono subs shot through ${current.label}.`} Linear FITS master on the shared grid.</Text>
-        <Actions primary={busyFile ? "Getting FITS…" : `Download ${current.label} FITS`} onPrimary={() => exportFits(active, false)}
-          onShare={() => exportFits(active, true)} disabled={busyFile} />
+        {stackId ? (
+          <Actions primary={downloadButton(dlItem(active), current.label).text} onPrimary={() => openSheet(active, current.label)}
+            onShare={() => exportFits(active, true)} disabled={busyFile || !dlItem(active)?.available} />
+        ) : (
+          <Actions primary={busyFile ? "Getting FITS…" : `Download ${current.label} FITS`} onPrimary={() => exportFits(active, false)}
+            onShare={() => exportFits(active, true)} disabled={busyFile} />
+        )}
       </>
+    );
+  }
+
+  function dlItem(id: string) {
+    return downloads.find((d) => d.id === id);
+  }
+  function openSheet(item: string, label: string) {
+    setSheet({ item, label });
+  }
+
+  // RGB and SHO composites (linear, unstretched FITS). A missing channel greys the button and says which.
+  function Composites() {
+    return (
+      <View style={[styles.card, { marginTop: 14 }]}>
+        <Text style={styles.kicker}>COMPOSITES · LINEAR FITS</Text>
+        {(["RGB", "SHO"] as const).map((id) => {
+          const b = downloadButton(dlItem(id), id);
+          const parts = id === "RGB" ? "R · G · B" : "SII→R · Ha→G · OIII→B";
+          return (
+            <View key={id} style={styles.dlRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.weightLabel, !b.enabled && styles.offText]}>{id} composite</Text>
+                <Text style={styles.hint}>{b.enabled ? parts : b.reason}</Text>
+              </View>
+              <Pressable style={[styles.dlBtn, !b.enabled && { opacity: 0.4 }]} disabled={!b.enabled} onPress={() => openSheet(id, `${id} composite`)}
+                accessibilityRole="button" accessibilityLabel={b.enabled ? b.text : `${b.text}: ${b.reason}`}>
+                <Text style={styles.shareText}>↓ Download</Text>
+              </Pressable>
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
+
+  // Saved products (blends, palettes, Auto) download separately once saved.
+  function ProductDownload({ item, label }: { item: string; label: string }) {
+    if (!stackId) return null;
+    const d = dlItem(item);
+    return (
+      <Pressable style={[styles.dlLink, !d && { opacity: 0.5 }]} disabled={!d} onPress={() => openSheet(item, label)} accessibilityRole="button">
+        <Text style={styles.link}>{d ? `↓ Download ${label} · FITS, TIFF, PNG or Send to ASIAIR` : `↓ Download ${label} (save it first)`}</Text>
+      </Pressable>
     );
   }
 
@@ -317,6 +374,7 @@ export default function MasterScreen() {
         ) : <Text style={styles.muted}>No Color master: the RGB composite is saved on its own.</Text>}
         <Actions primary={busyFile ? "Saving…" : has("color") ? COMBINE_SAVE_LABEL : "Save as RGB"} onPrimary={() => exportFits("rgb", false)}
           onShare={() => exportFits("rgb", true)} disabled={busyFile || !stackId} />
+        {stackId ? <Composites /> : null}
       </>
     );
   }
@@ -354,6 +412,7 @@ export default function MasterScreen() {
             <Text style={styles.muted}>{BLEND_MODES[blend.target].find((m) => m.key === blend.mode)?.hint}. The filter masters are not changed; the blend is saved as its own FITS.</Text>
             <Actions primary={busyFile ? "Saving…" : blendSaveLabel(blend.target, blend.source)} onPrimary={() => exportFits("blend", false)}
               onShare={() => exportFits("blend", true)} disabled={busyFile || !stackId} />
+            <ProductDownload item={downloadItemFor("blend", { blendSource: blend.source, blendTarget: blend.target })} label={blendSaveLabel(blend.target, blend.source).replace(/^Save as /, "")} />
           </>
         )}
         {!stackId ? <Text style={styles.muted}>Blending runs on the party stack. This target has no party stack yet.</Text> : null}
@@ -393,6 +452,7 @@ export default function MasterScreen() {
         )}
         <Actions primary={busyFile ? "Saving…" : `Save as ${p.palette}`} onPrimary={() => exportFits("palette", false)}
           onShare={() => exportFits("palette", true)} disabled={busyFile || !stackId} />
+        <ProductDownload item={downloadItemFor("palette", { palette: p.palette })} label={p.palette} />
         {!paletteOnly ? <Pressable onPress={() => setPalette(null)}><Text style={styles.link}>‹ Back to channel blend</Text></Pressable> : null}
       </>
     );
@@ -439,6 +499,7 @@ export default function MasterScreen() {
           </Pressable>
           <Pressable style={styles.shareBtn} onPress={tweak} accessibilityRole="button"><Text style={styles.shareText}>Tweak</Text></Pressable>
         </View>
+        <ProductDownload item="auto" label={chosen?.recipe ?? auto.recipe} />
         {auto.provider === "astrobin" ? <Text style={styles.hint}>{auto.notice}</Text> : null}
       </>
     );
@@ -447,6 +508,17 @@ export default function MasterScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 40 }}>
       <Text style={styles.title}>{name}</Text>
+      {stackId ? (
+        <View style={[styles.row, { marginTop: 0, marginBottom: 8, alignItems: "center" }]}>
+          <Pressable style={styles.allBtn} onPress={() => setSheet({ all: true })} accessibilityRole="button"
+            disabled={!downloads.some((d) => d.available)}>
+            <Text style={styles.shareText}>↓ Download all (zip)</Text>
+          </Pressable>
+          <Pressable style={styles.allBtn} onPress={() => router.push({ pathname: "/sky", params: { party: String(party) } })} accessibilityRole="button">
+            <Text style={styles.shareText}>Sky view</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabs} contentContainerStyle={{ gap: 8 }}
         accessibilityRole="tablist">
         {tabs.map((t) => (
@@ -462,6 +534,8 @@ export default function MasterScreen() {
       </ScrollView>
       {active === "blend" ? renderBlend() : active === "rgb" ? renderRgb() : renderChannel()}
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      <DownloadSheet target={sheet} onClose={() => setSheet(null)} server={server} partyId={String(party)} partyName={`Star Party ${party}`}
+        targetName={targetName || name} headers={auth ?? {}} items={downloads} />
     </ScrollView>
   );
 }
@@ -546,4 +620,8 @@ const styles = StyleSheet.create({
   weightLabel: { color: colors.ink, flex: 1, fontWeight: "600" },
   card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 12 },
   cardTitle: { color: colors.ink, fontSize: 20, fontWeight: "700", marginTop: 4 },
+  dlRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
+  dlBtn: { minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
+  dlLink: { marginTop: 6 },
+  allBtn: { minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
 });

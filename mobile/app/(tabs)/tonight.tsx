@@ -61,6 +61,7 @@ export default function Tonight() {
           {sub.reject_reason ? <Text style={styles.error}>{sub.reject_reason}</Text> : null}
         </View>
       ))}
+      <Pressable onPress={() => router.push("/profile")}><Text style={styles.link}>Profile · rigs and ASIAIR</Text></Pressable>
       <Pressable onPress={async () => { await setToken(null); router.replace("/"); }}><Text style={styles.link}>Log out</Text></Pressable>
     </ScrollView>
   );

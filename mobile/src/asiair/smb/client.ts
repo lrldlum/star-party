@@ -10,7 +10,7 @@ import { concat, filetimeToMs, fromUtf16le, randomBytes, u16, u32, u64, utf16le,
 import { authenticateMessage, Credentials, extractNtlm, negotiateMessage, parseChallenge, spnegoInit, spnegoResp } from "./ntlm";
 import type { Connector, Transport } from "./transport";
 
-const CMD = { NEGOTIATE: 0, SESSION_SETUP: 1, LOGOFF: 2, TREE_CONNECT: 3, TREE_DISCONNECT: 4, CREATE: 5, CLOSE: 6, READ: 8, QUERY_DIRECTORY: 0x0e } as const;
+const CMD = { NEGOTIATE: 0, SESSION_SETUP: 1, LOGOFF: 2, TREE_CONNECT: 3, TREE_DISCONNECT: 4, CREATE: 5, CLOSE: 6, READ: 8, WRITE: 9, QUERY_DIRECTORY: 0x0e, QUERY_INFO: 0x10, SET_INFO: 0x11 } as const;
 
 export const STATUS = {
   SUCCESS: 0,
@@ -25,6 +25,9 @@ export const STATUS = {
   BAD_NETWORK_NAME: 0xc00000cc,
   NOT_A_DIRECTORY: 0xc0000103,
   FILE_IS_A_DIRECTORY: 0xc00000ba,
+  OBJECT_NAME_COLLISION: 0xc0000035,
+  DISK_FULL: 0xc000007f,
+  MEDIA_WRITE_PROTECTED: 0xc00000a2,
 } as const;
 
 const STATUS_NAMES: Record<number, string> = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [v, k]));
@@ -50,6 +53,13 @@ const ACCESS_DIR_LIST = 0x00000001 | 0x00000080 | 0x00100000; // LIST_DIRECTORY|
 // Share read+write+delete so we never block the ASIAIR while it is writing a sub.
 const SHARE_ALL = 0x1 | 0x2 | 0x4;
 const FILE_OPEN = 1;
+// Write side (Send to ASIAIR). Files are only ever created new (FILE_CREATE fails with
+// OBJECT_NAME_COLLISION when the name exists), so nothing on the ASIAIR is ever overwritten.
+const FILE_CREATE = 2;
+const FILE_OPEN_IF = 3;
+const ACCESS_FILE_NEW = 0x00000002 | 0x00000080 | 0x00000100 | 0x00010000 | 0x00100000; // WRITE_DATA|READ_ATTR|WRITE_ATTR|DELETE|SYNCHRONIZE
+const ACCESS_DIR_MAKE = 0x00000001 | 0x00000080 | 0x00100000;
+const SHARE_READ = 0x1;
 const OPT_DIRECTORY = 0x1;
 const OPT_NON_DIRECTORY = 0x40;
 
@@ -72,6 +82,7 @@ export class SmbClient {
   dialect = 0;
   serverCaps = 0;
   maxRead = 65536;
+  maxWrite = 65536;
   isGuest = false;
   isAnonymous = false;
   private t: Transport;
@@ -228,6 +239,7 @@ export class SmbClient {
     const maxRead = u32(b, 32);
     const large = this.dialect !== 0x0202 && this.serverCaps & CAP_LARGE_MTU;
     this.maxRead = Math.min(maxRead, large ? 1 << 20 : 65536);
+    this.maxWrite = Math.min(u32(b, 36) || 65536, large ? 1 << 20 : 65536);
   }
 
   private async login(creds: Credentials[]) {
@@ -310,8 +322,10 @@ export class SmbTree {
     this.treeId = treeId;
   }
 
-  private async create(path: string, dir: boolean) {
+  private async create(path: string, dir: boolean, mode: "open" | "new" | "mkdir" = "open") {
     const name = utf16le(smbPath(path));
+    const access = mode === "new" ? ACCESS_FILE_NEW : mode === "mkdir" ? ACCESS_DIR_MAKE : dir ? ACCESS_DIR_LIST : ACCESS_FILE_READ;
+    const disposition = mode === "new" ? FILE_CREATE : mode === "mkdir" ? FILE_OPEN_IF : FILE_OPEN;
     const w = new Writer(128)
       .u16(57)
       .u8(0) // security flags
@@ -319,10 +333,10 @@ export class SmbTree {
       .u32(2) // impersonation
       .u64(0)
       .u64(0)
-      .u32(dir ? ACCESS_DIR_LIST : ACCESS_FILE_READ)
+      .u32(access)
       .u32(0)
-      .u32(SHARE_ALL)
-      .u32(FILE_OPEN) // open existing only; never create
+      .u32(mode === "new" ? SHARE_READ : SHARE_ALL)
+      .u32(disposition) // reads open existing only; writes create new only, never replace
       .u32(dir ? OPT_DIRECTORY : OPT_NON_DIRECTORY)
       .u16(120)
       .u16(name.length)
@@ -330,7 +344,7 @@ export class SmbTree {
       .u32(0);
     w.bytes(name.length ? name : new Uint8Array(1));
     const r = await this.client._req(CMD.CREATE, w.done(), this.treeId);
-    if (r.status !== STATUS.SUCCESS) throw new SmbError(r.status, `open "${path}"`);
+    if (r.status !== STATUS.SUCCESS) throw new SmbError(r.status, `${mode === "open" ? "open" : "create"} "${path}"`);
     const b = r.body;
     return {
       fileId: b.slice(64, 80),
@@ -411,6 +425,71 @@ export class SmbTree {
     return new SmbFile(this, path, h.fileId, h.size, h.mtime);
   }
 
+  /** Make each folder of path (open-if: existing folders are just opened). */
+  async ensureDir(path: string) {
+    const parts = smbPath(path).split("\\").filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) {
+      const sub = parts.slice(0, i).join("/");
+      let h;
+      try {
+        h = await this.create(sub, true, "mkdir");
+      } catch (e) {
+        // Some SMB servers refuse open-if on an existing folder; plain-open it instead.
+        if (!(e instanceof SmbError)) throw e;
+        try {
+          h = await this.create(sub, true, "open");
+        } catch {
+          throw e;
+        }
+      }
+      await this._close(h.fileId);
+      if (!h.isDirectory) throw new SmbError(STATUS.NOT_A_DIRECTORY, `create "${sub}"`);
+    }
+  }
+
+  /** A brand-new file. Throws SmbError(OBJECT_NAME_COLLISION) if the name exists; never replaces. */
+  async createNew(path: string): Promise<SmbWriter> {
+    const h = await this.create(path, false, "new");
+    return new SmbWriter(this, path, h.fileId);
+  }
+
+  /**
+   * Free and total bytes on the volume behind this share: FileFsFullSizeInformation (class 7, caller-available
+   * units), falling back to FileFsSizeInformation (class 3). NaN when the server reports neither.
+   */
+  async freeSpace(path = ""): Promise<{ free: number; total: number }> {
+    const h = await this.create(path, true);
+    const query = async (cls: number, size: number) => {
+      const body = new Writer(48).u16(41).u8(2).u8(cls).u32(size).u16(0).u16(0).u32(0).u32(0).u32(0).bytes(h.fileId).u8(0).done();
+      const r = await this.client._req(CMD.QUERY_INFO, body, this.treeId);
+      if (r.status !== STATUS.SUCCESS) return null;
+      const off = u16(r.body, 2);
+      const b = r.raw.subarray(off, off + u32(r.body, 4));
+      return b.length >= size ? b : null;
+    };
+    try {
+      const full = await query(7, 32);
+      if (full) {
+        const unit = u32(full, 24) * u32(full, 28);
+        return { free: u64(full, 8) * unit, total: u64(full, 0) * unit };
+      }
+      const sz = await query(3, 24);
+      if (sz) {
+        const unit = u32(sz, 16) * u32(sz, 20);
+        return { free: u64(sz, 8) * unit, total: u64(sz, 0) * unit };
+      }
+      return { free: NaN, total: NaN };
+    } finally {
+      await this._close(h.fileId);
+    }
+  }
+
+  /** @internal */ async _setInfo(fileId: Uint8Array, cls: number, buf: Uint8Array, what: string) {
+    const body = new Writer(40 + buf.length).u16(33).u8(1).u8(cls).u32(buf.length).u16(96).u16(0).u32(0).bytes(fileId).bytes(buf).done();
+    const r = await this.client._req(CMD.SET_INFO, body, this.treeId);
+    if (r.status !== STATUS.SUCCESS) throw new SmbError(r.status, what);
+  }
+
   async disconnect() {
     try {
       await this.client._req(CMD.TREE_DISCONNECT, new Writer(4).u16(4).u16(0).done(), this.treeId);
@@ -483,6 +562,60 @@ export class SmbFile {
   }
 
   async close() {
+    await this.tree._close(this.fileId);
+  }
+}
+
+/** A file this app just created (createNew). Writes, then renames into place without replacing. */
+export class SmbWriter {
+  tree: SmbTree;
+  path: string;
+  fileId: Uint8Array;
+  private open = true;
+  constructor(tree: SmbTree, path: string, fileId: Uint8Array) {
+    this.tree = tree;
+    this.path = path;
+    this.fileId = fileId;
+  }
+
+  /** Write bytes at offset in maxWrite-sized WRITEs. */
+  async write(offset: number, data: Uint8Array, onProgress?: (written: number) => void) {
+    const client = this.tree.client;
+    for (let at = 0; at < data.length; ) {
+      const chunk = data.subarray(at, Math.min(data.length, at + client.maxWrite));
+      const charge = Math.ceil(chunk.length / 65536) || 1;
+      const body = new Writer(48 + chunk.length).u16(49).u16(112).u32(chunk.length).u64(offset + at).bytes(this.fileId)
+        .u32(0).u32(0).u16(0).u16(0).u32(0).bytes(chunk).done();
+      const r = await client._req(CMD.WRITE, body, this.tree.treeId, charge);
+      if (r.status !== STATUS.SUCCESS) throw new SmbError(r.status, `write "${this.path}"`);
+      const n = u32(r.body, 4);
+      if (n <= 0) throw new SmbError(STATUS.DISK_FULL, `write "${this.path}"`);
+      at += n;
+      onProgress?.(at);
+    }
+  }
+
+  /** Rename to path (share-relative). ReplaceIfExists = 0, so an existing file wins and we get OBJECT_NAME_COLLISION. */
+  async renameTo(path: string) {
+    const name = utf16le(smbPath(path));
+    const buf = new Writer(20 + name.length).u8(0).bytes(new Uint8Array(7)).u64(0).u32(name.length).bytes(name).done();
+    await this.tree._setInfo(this.fileId, 10, buf, `rename "${this.path}"`);
+    this.path = path;
+  }
+
+  /** Remove this half-written file (only ever the one this app just created) and close it. */
+  async discard() {
+    try {
+      await this.tree._setInfo(this.fileId, 13, new Uint8Array([1]), `discard "${this.path}"`);
+    } catch {
+      /* best effort; a leftover .part file is named so it is easy to spot */
+    }
+    await this.close();
+  }
+
+  async close() {
+    if (!this.open) return;
+    this.open = false;
     await this.tree._close(this.fileId);
   }
 }
