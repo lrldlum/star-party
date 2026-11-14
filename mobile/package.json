@@ -41,6 +41,7 @@
     "web": "expo start --web",
     "test:asiair": "tsx --test --test-concurrency=1 test/asiair.unit.test.ts test/asiair.e2e.test.ts",
     "test:asiair:unit": "tsx --test test/asiair.unit.test.ts",
+    "test:masters": "tsx --test test/masters.unit.test.ts",
     "typecheck": "tsc --noEmit -p ."
   },
   "private": true

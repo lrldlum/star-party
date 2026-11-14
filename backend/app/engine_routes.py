@@ -16,6 +16,10 @@ host (creator) can re-integrate and change the shared stretch.
     PUT    /api/stacks/{id}/stretch            host only; stored per stack, re-applied on every update
     POST   /api/stacks/{id}/stretch/preview    anyone in the stack; returns a JPEG, nothing stored
     GET    /api/stacks/{id}/outputs/{kind}     fits | tiff16 | png16 | jpeg | preview
+    GET    /api/stacks/{id}/masters            per-filter master tabs: color, L, R, G, B, Ha, OIII, SII
+    GET    /api/stacks/{id}/masters/{ch}/{kind}  fits | preview (JPEG) of one filter's master
+    POST   /api/stacks/{id}/blend              {"target": "R"|"L", "strength": 0..1, "mode": ...}; any member
+    GET    /api/stacks/{id}/blend/{target}/{kind}  fits | preview of the latest Ha blend
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from .engine.channels import BLEND_MODES, CHANNELS, OTHER
 from .engine.session import ACTIVE, SessionError, StackSession
 from .engine.stretch import StretchParams, apply_stretch
 
@@ -277,3 +282,54 @@ def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if not path.exists():
         raise HTTPException(404, "no master yet")
     return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{name}")
+
+
+CHANNEL_FILES = {"fits": ("master.fits", "application/fits"), "preview": ("preview.jpg", "image/jpeg")}
+
+
+class BlendBody(BaseModel):
+    target: str = "R"  # R or L
+    strength: float = 0.5  # 0..1
+    mode: str | None = None  # R: screen | max | add ; L: lighten | add | screen
+
+
+@router.get("/{stack_id}/masters")
+def list_masters(stack_id: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    return {"primary": s.primary_channel(), "masters": s.masters(), "blend_modes": BLEND_MODES,
+            "blends": s.m.get("blends") or {}}
+
+
+@router.get("/{stack_id}/masters/{channel}/{kind}")
+def get_channel_output(stack_id: str, channel: str, kind: str, who: dict = Depends(current_member)):
+    if channel not in CHANNELS + (OTHER,) or kind not in CHANNEL_FILES:
+        raise HTTPException(404, "unknown master")
+    s = _open(stack_id)
+    name, media = CHANNEL_FILES[kind]
+    path = s.root / "outputs" / "channels" / channel / name
+    if not path.exists():
+        raise HTTPException(404, f"no subs yet for {channel}")
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{channel}_{name}")
+
+
+@router.post("/{stack_id}/blend")
+def blend_ha(stack_id: str, body: BlendBody, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _member_of(s, who)
+    with _lock(stack_id):
+        try:
+            return s.blend(body.target, body.strength, body.mode)
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+
+
+@router.get("/{stack_id}/blend/{target}/{kind}")
+def get_blend_output(stack_id: str, target: str, kind: str, who: dict = Depends(current_member)):
+    if target not in BLEND_MODES or kind not in CHANNEL_FILES:
+        raise HTTPException(404, "unknown blend")
+    s = _open(stack_id)
+    name, media = CHANNEL_FILES[kind]
+    path = s.root / "outputs" / "blend" / target / name
+    if not path.exists():
+        raise HTTPException(404, "no blend yet")
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_Ha_to_{target}_{name}")

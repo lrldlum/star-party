@@ -83,6 +83,10 @@ export default function PartyRoom() {
           <Pressable onPress={() => setSplit(Math.min(100, split + 10))}><Text style={styles.link}>After</Text></Pressable>
         </View>
       ) : null}
+      <Pressable style={styles.ghostButton} onPress={() => router.push({ pathname: "/master", params: { party: String(id) } })}
+        accessibilityLabel="Open master tabs: Color, L, R, G, B, Ha, OIII, SII and Blend">
+        <Text style={styles.ghostText}>Master tabs · Color, mono filters, Ha blend</Text>
+      </Pressable>
       {party.status === "live" ? (
         <Pressable style={styles.button} onPress={() => router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack" } })}>
           <Text style={styles.buttonText}>Connect ASIAIR</Text>
@@ -135,6 +139,8 @@ const styles = StyleSheet.create({
   input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginTop: 10 },
   button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginVertical: 10 },
   buttonText: { color: colors.amberInk, fontWeight: "700" },
+  ghostButton: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 10, minHeight: 48, justifyContent: "center" },
+  ghostText: { color: colors.teal, fontWeight: "600" },
   link: { color: colors.teal },
   error: { color: colors.rose },
 });

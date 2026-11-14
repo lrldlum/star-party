@@ -126,3 +126,35 @@ def test_calibration_upload(client, tmp_path):
     bad = client.post(f"/api/stacks/{sid}/calibration", data={"kind": "lights"},
                       files=[("files", ("x.fits", b"x", "application/fits"))], headers=H("justin"))
     assert bad.status_code == 422
+
+
+def test_per_filter_masters_and_ha_blend_api(client, tmp_path):
+    from app.engine import synth
+    from engine_helpers import SKY
+
+    osc = write_lights(tmp_path / "osc", justin_rig(), 2)
+    ha_rig = justin_rig(name="mono_ha", bayer=None, response=(1.0, 0.05, 0.02), seed=31)
+    ha = [synth.write_asiair_fits(tmp_path / "ha" / f"ha_{i}.fits",
+                                  synth.make_light(SKY, ha_rig, 180.0, (i * 3.0, -i * 2.0), index=i), ha_rig,
+                                  exptime=180.0, sky=SKY, index=i, filter_name="H-alpha") for i in range(2)]
+    sid = client.post("/api/stacks", json={"name": "M42"}, headers=H("justin")).json()["id"]
+    client.post(f"/api/stacks/{sid}/join", headers=H("amy"))
+    for p in osc:
+        _upload(client, sid, "justin", p)
+    assert client.post(f"/api/stacks/{sid}/blend", json={"target": "R"}, headers=H("amy")).status_code == 409
+    for p in ha:
+        assert _upload(client, sid, "amy", p).json()["sub"]["channel"] == "Ha"
+    m = client.get(f"/api/stacks/{sid}/masters", headers=H("amy")).json()
+    tabs = {r["channel"]: r for r in m["masters"]}
+    assert m["primary"] == "color" and tabs["color"]["subs"] == 2 and tabs["Ha"]["subs"] == 2
+    assert tabs["SII"]["empty"]
+    assert client.get(f"/api/stacks/{sid}/masters/Ha/preview", headers=H("amy")).headers["content-type"] == "image/jpeg"
+    assert client.get(f"/api/stacks/{sid}/masters/SII/preview", headers=H("amy")).status_code == 404
+    assert client.get(f"/api/stacks/{sid}/masters/XX/fits", headers=H("amy")).status_code == 404
+    r = client.post(f"/api/stacks/{sid}/blend", json={"target": "L", "strength": 0.4, "mode": "add"}, headers=H("amy"))
+    assert r.status_code == 200, r.text
+    assert r.json()["base"] == "color"  # no mono L master, so Ha goes into the color master's luminance
+    assert client.get(f"/api/stacks/{sid}/blend/L/preview", headers=H("amy")).status_code == 200
+    bad = client.post(f"/api/stacks/{sid}/blend", json={"target": "R", "mode": "lighten"}, headers=H("amy"))
+    assert bad.status_code == 400
+    assert client.post(f"/api/stacks/{sid}/blend", json={"target": "R"}, headers=H("mallory")).status_code == 403

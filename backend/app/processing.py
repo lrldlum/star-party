@@ -13,12 +13,13 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .models import Follow, Job, Notification, PushToken, Sub, Target, User, utcnow
+from .engine.channels import CHANNELS, COLOR, OTHER, classify_sub
+from .models import Follow, Job, Notification, PushToken, Sub, Target, TargetMaster, User, utcnow
 from .pipeline.grouping import angular_separation_deg, symmetric_overlap
 from .pipeline.naming import resolve_name
 from .pipeline.platesolve import wcs_from_text
 from .pipeline.prepare import Prepared, prepare_fits
-from .pipeline.stack import StackResult, stack_frames, stretch_preview, write_master_fits
+from .pipeline.stack import StackResult, stack_channels, stretch_preview, write_master_fits
 from .storage import delete_key, get_bytes, put_bytes
 
 log = logging.getLogger("stacktogether")
@@ -114,6 +115,7 @@ def _apply_prepared(sub: Sub, prepared: Prepared) -> None:
     sub.instrument = info.get("instrument")
     sub.object_name_header = info.get("object")
     sub.imagetyp = info.get("imagetyp")
+    sub.channel = classify_sub(sub.filter_name, is_cfa=not prepared.is_mono)
     if prepared.rgb is not None:
         sub.height, sub.width = prepared.rgb.shape[:2]
     if prepared.status == "failed":
@@ -277,7 +279,14 @@ def stack_target(db: Session, target_id: int) -> None:
         return
     target.status = "stacking"
     db.commit()
-    result: StackResult = stack_frames(frames, max_edge=get_settings().stack_max_edge)
+    # One master per filter (color for OSC, L/R/G/B/Ha/OIII/SII for mono), all on one grid.
+    by_channel: dict[str, list] = {}
+    subs_by_channel: dict[str, list] = {}
+    for sub, frame in zip(used, frames):
+        ch = sub.channel or classify_sub(sub.filter_name, is_cfa=not sub.is_mono)
+        by_channel.setdefault(ch, []).append(frame)
+        subs_by_channel.setdefault(ch, []).append(sub)
+    results, _grid = stack_channels(by_channel, max_edge=get_settings().stack_max_edge)
     for sub, frame in zip(used, frames):
         if frame.downweight_note:
             sub.downweight_note = frame.downweight_note
@@ -285,29 +294,52 @@ def stack_target(db: Session, target_id: int) -> None:
             flags.update(frame.flags)
             sub.flags = ",".join(sorted(flags))
     version = target.stack_version + 1
-    contributors = []
-    for user_id in sorted({sub.user_id for sub in used}):
-        user = db.get(User, user_id)
-        if user:
-            contributors.append(user.display_name)
     settings = get_settings()
-    master_path = settings.spool_dir / f"master-{target.id}.fits"
-    write_master_fits(
-        master_path,
-        result,
-        name=target.name,
-        exposure=float(sum(sub.exptime or 0 for sub in used)),
-        count=len(used),
-        contributors=contributors,
-    )
-    master_key = f"masters/{target.id}/v{version}.fits"
-    put_bytes(master_key, master_path.read_bytes(), "application/fits")
-    preview = stretch_preview(result.data)
-    png = io.BytesIO()
-    Image.fromarray(preview, mode="RGB").save(png, format="PNG")
-    preview_key = f"previews/{target.id}/v{version}.png"
-    put_bytes(preview_key, png.getvalue(), "image/png")
+    order = list(CHANNELS) + [OTHER]
+    primary = next(ch for ch in order if ch in results)
     now = utcnow()
+    keys: dict[str, tuple[str, str]] = {}
+    for ch in order:
+        if ch not in results:
+            continue
+        result: StackResult = results[ch]
+        ch_subs = subs_by_channel[ch]
+        contributors = []
+        for user_id in sorted({sub.user_id for sub in ch_subs}):
+            user = db.get(User, user_id)
+            if user:
+                contributors.append(user.display_name)
+        master_path = settings.spool_dir / f"master-{target.id}-{ch}.fits"
+        exposure = float(sum(sub.exptime or 0 for sub in ch_subs))
+        write_master_fits(master_path, result, name=target.name, exposure=exposure, count=len(ch_subs),
+                          contributors=contributors, filter_name="OSC" if ch == COLOR else ch)
+        master_key = f"masters/{target.id}/v{version}.fits" if ch == primary else f"masters/{target.id}/{ch}/v{version}.fits"
+        put_bytes(master_key, master_path.read_bytes(), "application/fits")
+        preview = stretch_preview(result.data)
+        png = io.BytesIO()
+        Image.fromarray(preview, mode="RGB" if preview.ndim == 3 else "L").save(png, format="PNG")
+        preview_key = f"previews/{target.id}/v{version}.png" if ch == primary else f"previews/{target.id}/{ch}/v{version}.png"
+        put_bytes(preview_key, png.getvalue(), "image/png")
+        keys[ch] = (master_key, preview_key)
+        row = db.scalar(select(TargetMaster).where(TargetMaster.target_id == target.id, TargetMaster.channel == ch))
+        if row is None:
+            row = TargetMaster(target_id=target.id, channel=ch)
+            db.add(row)
+        row.master_key, row.preview_key = master_key, preview_key
+        row.sub_count, row.total_exposure = len(ch_subs), exposure
+        row.contributor_count = len(contributors)
+        row.snr = float(result.snr)
+        row.stack_version = version
+        row.updated_at = now
+        try:
+            master_path.unlink()
+        except OSError:
+            pass
+    for row in db.scalars(select(TargetMaster).where(TargetMaster.target_id == target.id)).all():
+        if row.channel not in results:  # all of that filter's subs were withdrawn or rejected
+            db.delete(row)
+    master_key, preview_key = keys[primary]
+    result = results[primary]
     if target.preview_key and target.preview_key != preview_key:
         target.previous_preview_key = target.preview_key
     target.master_key = master_key
@@ -327,10 +359,6 @@ def stack_target(db: Session, target_id: int) -> None:
     again = target.restack_needed
     target.restack_needed = False
     db.commit()
-    try:
-        master_path.unlink()
-    except OSError:
-        pass
     if again:
         enqueue(db, "stack", target_id=target.id, delay=settings.stack_debounce_sec)
         db.commit()

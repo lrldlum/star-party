@@ -120,3 +120,15 @@ Remote push (the phone is locked, the app is not running) sends the Expo push to
 - **No internet on the hotspot.** iOS may keep using cellular for internet while on a Wi-Fi with no internet; Android binds the SMB socket to Wi-Fi explicitly. Either way, copied subs are queued on the phone and uploaded when a route to the server exists.
 - **Live mode in the background.** iOS suspends the app soon after it leaves the screen, so live mode runs while Star Party is open. Keep the phone awake on the pier, or let it catch up when you reopen it (copies are incremental).
 - **Background.** iOS will suspend a foreground upload if you lock the phone for a long time. Leave the app open while a burst of subs is going out, or use the desktop bridge for an unattended pier.
+
+
+## Master tabs (Nov 14 2026)
+
+`app/master.tsx` (opened from the party room, "Master tabs") shows one tab per
+master: Color, L, R, G, B, Ha, OIII, SII, then Blend. Each tab shows that
+filter's master preview, sub count, integration time and rigs; a tab with no
+subs shows "No subs yet for the <filter> filter". Blend picks Ha → Red or
+Ha → Lum, a 0–100 % strength (5 % steps, plus 0/25/50/75/100 shortcuts) and a
+blend mode, and shows a before/after split. The blend is rendered by the
+engine (`POST /api/stacks/{id}/blend`); the phone never edits the masters.
+Tab logic lives in `src/masters.ts` (`npm run test:masters`).

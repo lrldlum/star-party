@@ -15,3 +15,4 @@ the member may opt to pull them out).
 from .session import StackSession, SessionError  # noqa: F401
 from .stretch import StretchParams, apply_stretch  # noqa: F401
 from .integrate import IntegrationParams  # noqa: F401
+from .channels import CHANNELS, blend_ha, classify_sub, normalize_filter  # noqa: F401

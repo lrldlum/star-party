@@ -198,7 +198,8 @@ def make_flat(rig: Rig, level: float = 25000.0, index: int = 0) -> np.ndarray:
 
 
 def write_asiair_fits(path, data: np.ndarray, rig: Rig, imagetyp: str = "Light", exptime: float = 60.0,
-                      sky: Sky | None = None, index: int = 0, object_name: str = "M42") -> Path:
+                      sky: Sky | None = None, index: int = 0, object_name: str = "M42",
+                      filter_name: str | None = None) -> Path:
     """Write a 16-bit FITS with the header cards an ASIAIR Plus writes."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -218,6 +219,8 @@ def write_asiair_fits(path, data: np.ndarray, rig: Rig, imagetyp: str = "Light",
     hdr["INSTRUME"] = rig.instrument
     hdr["TELESCOP"] = rig.telescope
     hdr["FOCALLEN"] = rig.focallen
+    if filter_name:
+        hdr["FILTER"] = filter_name
     if rig.bayer:
         hdr["BAYERPAT"] = rig.bayer
         hdr["XBAYROFF"] = 0

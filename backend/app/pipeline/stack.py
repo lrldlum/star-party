@@ -199,7 +199,27 @@ def stretch_preview(image: np.ndarray) -> np.ndarray:
     return (np.clip(stretched, 0, 1) * 255).astype(np.uint8)
 
 
-def write_master_fits(path, result: StackResult, *, name: str, exposure: float, count: int, contributors: list[str]) -> None:
+def stack_channels(frames_by_channel: dict, max_edge: int = 1800) -> tuple[dict, tuple[WCS, tuple[int, int]]]:
+    """Stack each filter's frames into its own master on ONE shared grid.
+
+    ``frames_by_channel`` maps a channel ("color", "L", "R", "G", "B", "Ha",
+    "OIII", "SII", "other") to its frames. Every master lands on the same WCS
+    grid, so masters are pixel-aligned (needed for Ha-to-R / Ha-to-L blends).
+    Channels with no usable frames are left out of the result.
+    """
+    def ok(frame):
+        return frame.weight > 0 and frame.wcs is not None and frame.rgb is not None
+
+    usable = {ch: [f for f in frames if ok(f)] for ch, frames in frames_by_channel.items()}
+    usable = {ch: frames for ch, frames in usable.items() if frames}
+    if not usable:
+        raise ValueError("no frames to stack")
+    grid = optimal_grid([f for frames in usable.values() for f in frames], max_edge=max_edge)
+    return {ch: stack_frames(frames, grid=grid, max_edge=max_edge) for ch, frames in usable.items()}, grid
+
+
+def write_master_fits(path, result: StackResult, *, name: str, exposure: float, count: int, contributors: list[str],
+                      filter_name: str | None = None) -> None:
     data = np.asarray(result.data, dtype=np.float32)
     if data.ndim == 3:
         payload = np.moveaxis(data, -1, 0)
@@ -216,6 +236,8 @@ def write_master_fits(path, result: StackResult, *, name: str, exposure: float, 
     header["NCOMBINE"] = int(count)
     header["CREATOR"] = "StackTogether"
     header["STACKED"] = True
+    if filter_name:
+        header["FILTER"] = fits_text(filter_name)
     names = fits_text(", ".join(contributors))
     if names:
         header["CONTRIB"] = names

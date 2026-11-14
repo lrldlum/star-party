@@ -3,7 +3,8 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import Sub, Target, User
+from .engine.channels import CHANNELS
+from .models import Sub, Target, TargetMaster, User
 
 
 def user_public(user: User) -> dict:
@@ -19,6 +20,8 @@ def sub_public(db: Session, sub: Sub) -> dict:
         "reject_reason": sub.reject_reason,
         "flags": [flag for flag in (sub.flags or "").split(",") if flag],
         "exptime": sub.exptime,
+        "filter": sub.filter_name,
+        "channel": sub.channel,
         "star_count": sub.star_count,
         "fwhm_arcsec": sub.fwhm_arcsec,
         "fwhm_px": sub.fwhm_px,
@@ -77,4 +80,24 @@ def target_public(db: Session, target: Target) -> dict:
         "contributor_count": len(people),
         "preview_url": f"/api/targets/{target.id}/preview.png?v={target.stack_version}" if target.preview_key else None,
         "master_url": f"/api/targets/{target.id}/master.fits" if target.master_key else None,
+        "masters": target_masters(db, target),
     }
+
+
+def target_masters(db: Session, target: Target) -> list[dict]:
+    """Per-filter master tabs (color, L, R, G, B, Ha, OIII, SII); channels without subs are empty."""
+    rows = {row.channel: row for row in db.scalars(select(TargetMaster).where(TargetMaster.target_id == target.id)).all()}
+    out = []
+    for ch in CHANNELS + tuple(c for c in rows if c not in CHANNELS):
+        row = rows.get(ch)
+        out.append({
+            "channel": ch,
+            "subs": row.sub_count if row else 0,
+            "exposure_s": row.total_exposure if row else 0.0,
+            "contributor_count": row.contributor_count if row else 0,
+            "snr": row.snr if row else None,
+            "empty": row is None,
+            "preview_url": f"/api/targets/{target.id}/masters/{ch}/preview.png?v={row.stack_version}" if row and row.preview_key else None,
+            "master_url": f"/api/targets/{target.id}/masters/{ch}/master.fits" if row and row.master_key else None,
+        })
+    return out

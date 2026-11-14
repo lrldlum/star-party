@@ -33,6 +33,8 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE targets ADD COLUMN IF NOT EXISTS previous_preview_key VARCHAR(240)"))
+        conn.execute(text("ALTER TABLE subs ADD COLUMN IF NOT EXISTS channel VARCHAR(8)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_subs_channel ON subs (channel)"))
 
 
 def session():

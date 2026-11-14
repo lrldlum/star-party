@@ -80,6 +80,9 @@ class Sub(Base):
     exptime: Mapped[float] = mapped_column(Float, default=0)
     gain: Mapped[float | None] = mapped_column(Float, nullable=True)
     filter_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Master this sub feeds: "color" (OSC/Bayer) or a mono filter from FITS FILTER
+    # (L, R, G, B, Ha, OIII, SII; "other" if unrecognized). See engine/channels.py.
+    channel: Mapped[str | None] = mapped_column(String(8), nullable=True, index=True)
     bayerpat: Mapped[str | None] = mapped_column(String(8), nullable=True)
     instrument: Mapped[str | None] = mapped_column(String(80), nullable=True)
     object_name_header: Mapped[str | None] = mapped_column(String(80), nullable=True)
@@ -107,6 +110,27 @@ class Sub(Base):
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TargetMaster(Base):
+    """One per-filter master of a target (the tabs on the phone's master screen).
+
+    ``Target.master_key`` / ``preview_key`` keep pointing at the primary master
+    (color when there are OSC subs), so older clients keep working.
+    """
+    __tablename__ = "target_masters"
+    __table_args__ = (UniqueConstraint("target_id", "channel", name="uq_target_master_channel"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target_id: Mapped[int] = mapped_column(ForeignKey("targets.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(8))
+    master_key: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    preview_key: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    sub_count: Mapped[int] = mapped_column(Integer, default=0)
+    total_exposure: Mapped[float] = mapped_column(Float, default=0)
+    contributor_count: Mapped[int] = mapped_column(Integer, default=0)
+    snr: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stack_version: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Upload(Base):

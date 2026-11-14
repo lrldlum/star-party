@@ -76,6 +76,26 @@ try settings and get a JPEG back without saving anything.
 `POST /integrate` (host), `GET /contributions`, `GET|PUT /stretch`, `POST /stretch/preview`,
 `GET /outputs/{fits|tiff16|png16|jpeg|preview}`. Stacks live under `STACKS_DIR` (default `$DATA_DIR/stacks`).
 
+## Per-filter masters and Ha blending (`channels.py`, Nov 14 2026)
+
+Every light is assigned a channel when it arrives and each channel gets its own
+master on the shared reference grid. Subs of different filters are never
+averaged together.
+
+| Channel | Which subs |
+| --- | --- |
+| `color` | OSC / Bayer (`BAYERPAT` present) or already-RGB subs, whatever `FILTER` says (an L-eXtreme on a 2600MC is still color) |
+| `L` `R` `G` `B` | mono subs whose FITS `FILTER` is a broadband filter; a mono sub with no `FILTER` card counts as `L` |
+| `Ha` `OIII` `SII` | mono narrowband subs (`Ha`, `H-alpha`, `Ha 7nm`, `O3`, `OIII 6.5nm`, `S2`, `SII`, ...) |
+| `other` | mono subs with a filter name we do not recognize; kept out of the named tabs |
+
+- Each channel is normalized against the first sub of the *same* filter (never an Ha sub against an OSC sky) and integrated on its own. Masters go to `outputs/channels/<channel>/` (`master.fits` with a `FILTER` card, `master_linear.npy`, `preview.jpg`). Mono masters are single-plane FITS.
+- `outputs/master.fits` stays the *primary* master: color when there are OSC subs, otherwise the first mono channel with data (L first).
+- `StackSession.masters()` lists the eight tabs (empty ones included) with sub count, integration time and contributors.
+- `blend_ha(master, ha, target, strength, mode)` blends an Ha master into the red channel (`screen`, `max`, `add`) or into the luminance (`lighten`, `add`, `screen`) with strength 0..1. Ha's sky is matched to the target's sky first so only emission is lifted. Ha-to-L on an RGB master scales R, G and B by L'/L, which keeps hue and saturation. `StackSession.blend()` writes `outputs/blend/<R|L>/master.fits` + `preview.jpg` and never modifies the per-filter masters.
+- Database side: `Sub.channel`, a `target_masters` table (one row per target and channel), and `stack_target` stacks every channel onto one WCS grid (`pipeline.stack.stack_channels`). `Target.master_key` keeps pointing at the primary master.
+- API: `GET /api/stacks/{id}/masters`, `GET /api/stacks/{id}/masters/{ch}/{fits|preview}`, `POST /api/stacks/{id}/blend`, `GET /api/stacks/{id}/blend/{R|L}/{fits|preview}`, `GET /api/targets/{id}/masters/{ch}/{preview.png|master.fits}`.
+
 ## Tests
 
 ```bash

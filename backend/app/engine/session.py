@@ -5,7 +5,16 @@ State lives in one directory::
     <root>/manifest.json        members, subs, settings, history
     <root>/calib/<member>/<rig>/ master bias/dark/flat FITS
     <root>/cache/<sub>.npy       registered + normalized frame (float32 HxWx3)
-    <root>/outputs/              master.fits (linear) + stretched TIFF/PNG/JPEG
+    <root>/outputs/              master.fits (linear) + stretched TIFF/PNG/JPEG of the
+                                 primary channel (color when there are OSC subs)
+    <root>/outputs/channels/<ch>/ per-filter master: master.fits, master_linear.npy, preview.jpg
+                                 for ch in color, L, R, G, B, Ha, OIII, SII (and other)
+    <root>/outputs/blend/<R|L>/  latest Ha-to-R / Ha-to-L blend of the master
+
+Per-filter masters: each light is put in a channel when it arrives (OSC/Bayer
+subs -> ``color``; mono subs by their FITS FILTER card, see ``channels.py``).
+All channels register to the same reference grid, but each is normalized and
+integrated only with subs of its own filter.
 
 Leave policy (Justin, Nov 14 2026): when a member leaves, their subs STAY in
 the shared stack by default and they keep their credit. A member may opt to
@@ -32,6 +41,7 @@ from astropy.io import fits
 from scipy.spatial import cKDTree
 
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
+from .channels import BLEND_MODES, CHANNELS, COLOR, OTHER, blend_ha as _blend_ha, classify_sub
 from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, save_master
 from .debayer import debayer
 from .fitsio import load_fits
@@ -252,8 +262,28 @@ class StackSession:
         return cal
 
     # ------------------------------------------------------------ subs
-    def accepted_ids(self) -> list[str]:
-        return [sid for sid, s in self.m["subs"].items() if s["status"] == "accepted"]
+    def accepted_ids(self, channel: str | None = None) -> list[str]:
+        return [sid for sid, s in self.m["subs"].items()
+                if s["status"] == "accepted" and (channel is None or self._channel(s) == channel)]
+
+    @staticmethod
+    def _channel(rec: dict) -> str:
+        """Channel of a sub record (manifests from before per-filter masters have none)."""
+        ch = rec.get("channel")
+        if ch:
+            return ch
+        if rec.get("mono"):
+            return classify_sub((rec.get("header") or {}).get("filter_name"), is_cfa=False)
+        return COLOR
+
+    def channels_with_data(self) -> list[str]:
+        present = {self._channel(s) for s in self.m["subs"].values() if s["status"] == "accepted"}
+        return [c for c in CHANNELS + (OTHER,) if c in present]
+
+    def primary_channel(self) -> str | None:
+        """Channel shown as 'the master': color if any OSC subs, else the first mono channel with data."""
+        chans = self.channels_with_data()
+        return chans[0] if chans else None
 
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
                 integrate_now: bool | None = None) -> dict:
@@ -273,7 +303,7 @@ class StackSession:
             "id": sid, "member": member_id, "rig": rig, "filename": filename or path.name, "sha256": digest,
             "received_at": _now(), "status": "failed", "reason": None, "header": None, "quality": None,
             "transform": None, "normalization": None, "weight": 0.0, "rejected_pixel_fraction": None,
-            "calibrated": [],
+            "calibrated": [], "channel": None,
         }
         t0 = time.time()
         try:
@@ -284,6 +314,8 @@ class StackSession:
                 return self._store_sub(rec)
             cal = self._load_calibration(member_id, rig)
             is_cfa = data.ndim == 2 and bool(info.bayerpat)
+            channel = classify_sub(info.filter_name, is_cfa=is_cfa, is_rgb=data.ndim == 3)
+            rec["channel"] = channel
             if data.ndim == 2 and not cal.empty:
                 data = cal.apply(data, info.exptime, bayer=is_cfa)
                 rec["calibrated"] = [k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None]
@@ -319,7 +351,7 @@ class StackSession:
                     "sub": sid, "member": member_id, "shape": list(rgb.shape[:2]),
                     "stars": np.column_stack([stars.x, stars.y, stars.flux]).tolist(),
                     "loc": loc.tolist(), "scale": scale.tolist(), "noise": float(stars.noise),
-                    "fwhm": q.fwhm, "set_at": _now(),
+                    "fwhm": q.fwhm, "set_at": _now(), "channel": channel,
                 }
                 star_ratio = 1.0
                 np.save(self.root / "reference_lum.npy", lum)
@@ -352,8 +384,30 @@ class StackSession:
                 if covered < 0.2:
                     rec["status"], rec["reason"] = "rejected", f"only {covered:.0%} overlap with the shared field"
                     return self._store_sub(rec)
-                star_ratio = self._star_ratio(aligned, ref)
-            norm = compute_normalization(aligned, ref["loc"], ref["scale"], star_ratio=star_ratio, noise_px=stars.noise)
+            # Normalize against the first sub of the same filter, never across filters
+            # (an Ha sub scaled to an OSC sky would be meaningless).
+            norm_ref = ref
+            new_channel_ref = None
+            if self.m["reference"] is not None:
+                ref_channel = ref.get("channel") or self._channel(self.m["subs"].get(ref["sub"], {}))
+                if channel != ref_channel:
+                    norm_ref = (self.m.get("channel_refs") or {}).get(channel)
+                    if norm_ref is None:
+                        loc, scale = robust_stats(aligned)
+                        try:
+                            cst = detect_stars(luminance(aligned))
+                            cstars = np.column_stack([cst.x, cst.y, cst.flux]).tolist()
+                        except Exception:
+                            cstars = []
+                        new_channel_ref = norm_ref = {"sub": sid, "loc": loc.tolist(), "scale": scale.tolist(),
+                                                      "stars": cstars, "set_at": _now()}
+                        star_ratio = 1.0
+                    else:
+                        star_ratio = self._star_ratio(aligned, norm_ref)
+                else:
+                    star_ratio = self._star_ratio(aligned, ref)
+            norm = compute_normalization(aligned, norm_ref["loc"], norm_ref["scale"], star_ratio=star_ratio,
+                                         noise_px=stars.noise)
             # Noise per reference-pixel area (see docs): sigma * k * scale.
             sigma_eq = max(stars.noise * float(np.mean(norm.k)) * transform.scale, 1e-9)
             weight = 1.0 / sigma_eq**2
@@ -372,6 +426,9 @@ class StackSession:
                 with self._locked():
                     self.m["reference"] = ref
                 self.m["reference"] = ref
+            if new_channel_ref is not None:
+                with self._locked():
+                    self.m.setdefault("channel_refs", {})[channel] = new_channel_ref
         except CalibrationError as exc:
             rec["status"], rec["reason"] = "failed", f"calibration: {exc}"
             return self._store_sub(rec)
@@ -384,10 +441,11 @@ class StackSession:
         if integrate_now is None:
             integrate_now = self.m["live"].get("write_outputs", True)
         if integrate_now:
-            n = len(self.accepted_ids())
+            channel = self._channel(self.m["subs"][sid])
+            n = len(self.accepted_ids(channel))
             live = LiveParams.from_dict(self.m["live"])
             if n <= live.full_restack_limit or n % max(1, live.full_restack_every) == 0:
-                self.integrate()
+                self.integrate(channel=channel)
             else:
                 self.live_update(sid)
         return self.m["subs"][sid]
@@ -419,34 +477,87 @@ class StackSession:
     def _frames(self, ids):
         return [np.load(self.root / "cache" / f"{sid}.npy", mmap_mode="r") for sid in ids]
 
-    def integrate(self) -> dict:
-        ids = self.accepted_ids()
+    def _channel_dir(self, channel: str) -> Path:
+        return self.root / "outputs" / "channels" / channel
+
+    def _integrate_channel(self, channel: str, params: IntegrationParams) -> np.ndarray | None:
+        """Integrate one filter's subs into its own master. Returns the linear image (None if empty)."""
+        folder = self._channel_dir(channel)
+        ids = self.accepted_ids(channel)
         if not ids:
-            raise SessionError("no accepted subs to integrate", 409)
-        params = IntegrationParams.from_dict(self.m["integration"])
+            shutil.rmtree(folder, ignore_errors=True)
+            return None
         weights = [self.m["subs"][sid]["weight"] for sid in ids]
-        t0 = time.time()
         res = integrate(self._frames(ids), weights, params)
-        np.save(self.root / "outputs" / "master_linear.npy", res.image)
+        image = res.image
+        if channel != COLOR and channel != OTHER and image.ndim == 3:
+            image = np.ascontiguousarray(image[..., 0])  # mono planes are identical copies
+        folder.mkdir(parents=True, exist_ok=True)
+        np.save(folder / "master_linear.npy", image)
         with self._locked():
             for sid, frac in zip(ids, res.rejected_fraction):
                 self.m["subs"][sid]["rejected_pixel_fraction"] = round(float(frac), 5)
                 self.m["subs"][sid]["integrated"] = True
+            info = {"at": _now(), "subs": len(ids),
+                    "exposure_s": float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)),
+                    "coverage_max": int(res.coverage.max())}
+            self.m.setdefault("channel_masters", {})[channel] = info
+        if self.m["live"].get("write_outputs", True):
+            write_master_fits(folder / "master.fits", image, meta=self._meta(channel))
+            display, _ = apply_stretch(image, StretchParams.from_dict(self.m["stretch"]))
+            write_jpeg(folder / "preview.jpg", display, max_edge=1600)
+        return res.image
+
+    def integrate(self, channel: str | None = None) -> dict:
+        """Full rejection integration. ``channel=None`` restacks every filter's master."""
+        ids = self.accepted_ids()
+        if not ids:
+            raise SessionError("no accepted subs to integrate", 409)
+        params = IntegrationParams.from_dict(self.m["integration"])
+        primary = self.primary_channel()
+        if channel is None:
+            todo = list(CHANNELS) + [OTHER]
+        else:
+            todo = [channel]
+            if primary != channel and not (self.root / "outputs" / "master_linear.npy").exists():
+                todo.append(primary)
+        t0 = time.time()
+        images = {}
+        for ch in todo:
+            img = self._integrate_channel(ch, params)
+            if img is not None:
+                images[ch] = img
+        with self._locked():
+            # channels that lost all their subs (e.g. a member pulled them out)
+            for ch in list((self.m.get("channel_masters") or {}).keys()):
+                if not any(self._channel(s) == ch and s["status"] == "accepted" for s in self.m["subs"].values()):
+                    self.m["channel_masters"].pop(ch, None)
+                    shutil.rmtree(self._channel_dir(ch), ignore_errors=True)
             self.m["version"] += 1
+            primary_ids = self.accepted_ids(primary)
             self.m["last_integration"] = {
-                "at": _now(), "subs": len(ids), "seconds": round(time.time() - t0, 3), "mode": "full",
-                "params": params.to_dict(), "version": self.m["version"],
-                "coverage_max": int(res.coverage.max()),
+                "at": _now(), "subs": len(primary_ids), "seconds": round(time.time() - t0, 3), "mode": "full",
+                "params": params.to_dict(), "version": self.m["version"], "channel": primary,
+                "channels": {ch: info["subs"] for ch, info in (self.m.get("channel_masters") or {}).items()},
+                "coverage_max": int(self.m["channel_masters"][primary]["coverage_max"]),
             }
-            self._event("integrate", subs=len(ids), version=self.m["version"])
-        self._running = None
-        outputs = self._write_outputs(res.image) if self.m["live"].get("write_outputs", True) else {}
+            self._event("integrate", subs=len(primary_ids), version=self.m["version"], channels=sorted(images))
+        outputs = {}
+        if primary in images:
+            self._running = None
+            np.save(self.root / "outputs" / "master_linear.npy", images[primary])
+            if self.m["live"].get("write_outputs", True):
+                outputs = self._write_outputs(images[primary])
         return {**self.m["last_integration"], "outputs": outputs}
 
     def live_update(self, sid: str) -> dict:
-        """Cheap incremental update: add one frame to a running clipped mean."""
+        """Cheap incremental update: add one frame to a running clipped mean (primary channel only)."""
+        channel = self._channel(self.m["subs"][sid])
+        primary = self.primary_channel()
+        if channel != primary:
+            return self.integrate(channel=channel)
         if self._running is None:
-            ids = [i for i in self.accepted_ids() if i != sid]
+            ids = [i for i in self.accepted_ids(primary) if i != sid]
             shape = tuple(self.m["reference"]["shape"]) + (3,)
             self._running = RunningStack(shape)
             for i in ids:
@@ -455,13 +566,91 @@ class StackSession:
         frac = self._running.add(frame, self.m["subs"][sid]["weight"])
         image = self._running.mean()
         np.save(self.root / "outputs" / "master_linear.npy", image)
+        folder = self._channel_dir(primary)
+        folder.mkdir(parents=True, exist_ok=True)
+        np.save(folder / "master_linear.npy",
+                image if primary in (COLOR, OTHER) else np.ascontiguousarray(image[..., 0]))
         with self._locked():
             self.m["subs"][sid]["rejected_pixel_fraction"] = round(frac, 5)
             self.m["version"] += 1
+            ids = self.accepted_ids(primary)
+            cm = self.m.setdefault("channel_masters", {}).setdefault(primary, {"coverage_max": 0})
+            cm.update(at=_now(), subs=len(ids),
+                      exposure_s=float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)))
             self.m["last_integration"] = {"at": _now(), "subs": self._running.count, "mode": "running",
-                                          "version": self.m["version"]}
+                                          "version": self.m["version"], "channel": primary}
         outputs = self._write_outputs(image)
         return {**self.m["last_integration"], "outputs": outputs}
+
+    # ------------------------------------------------------------ per-filter masters
+    def channel_master(self, channel: str) -> np.ndarray:
+        p = self._channel_dir(channel) / "master_linear.npy"
+        if not p.exists():
+            raise SessionError(f"no {channel} master yet", 404)
+        return np.load(p)
+
+    def masters(self) -> list[dict]:
+        """One row per master tab: color, L, R, G, B, Ha, OIII, SII (empty ones included)."""
+        rows = []
+        primary = self.primary_channel()
+        built = self.m.get("channel_masters") or {}
+        extra = [OTHER] if self.accepted_ids(OTHER) else []
+        for ch in list(CHANNELS) + extra:
+            ids = self.accepted_ids(ch)
+            exposure = sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)
+            members = sorted({self.m["subs"][i]["member"] for i in ids})
+            folder = self._channel_dir(ch)
+            rows.append({
+                "channel": ch, "subs": len(ids), "exposure_s": float(exposure), "minutes": round(exposure / 60.0, 2),
+                "members": [self.m["members"][m]["name"] for m in members if m in self.m["members"]],
+                "has_master": (folder / "master_linear.npy").exists(), "primary": ch == primary,
+                "outputs": {k: f for k, f in (("fits", "master.fits"), ("preview", "preview.jpg"))
+                            if (folder / f).exists()},
+                "integrated_at": (built.get(ch) or {}).get("at"),
+                "empty": len(ids) == 0,
+            })
+        return rows
+
+    def blend(self, target: str = "R", strength: float = 0.5, mode: str | None = None) -> dict:
+        """Blend the Ha master into the red channel or the luminance of the master.
+
+        target="R": into R of the color master (or the mono R master when there is no color master).
+        target="L": into the mono L master when there is one, else into the color master's luminance.
+        Writes outputs/blend/<target>/master.fits (linear) and preview.jpg (stored stretch). The
+        per-filter masters themselves are never modified.
+        """
+        target = {"r": "R", "red": "R", "l": "L", "lum": "L", "luminance": "L"}.get(str(target).lower(), target)
+        if target not in BLEND_MODES:
+            raise SessionError("target must be R or L")
+        try:
+            ha = self.channel_master("Ha")
+        except SessionError:
+            raise SessionError("no Ha master yet: Ha subs are needed before blending", 409)
+        order = (COLOR, "R") if target == "R" else ("L", COLOR)
+        base_channel = next((c for c in order if (self._channel_dir(c) / "master_linear.npy").exists()), None)
+        if base_channel is None:
+            raise SessionError(f"no {' or '.join(order)} master to blend Ha into", 409)
+        base = self.channel_master(base_channel)
+        try:
+            image = _blend_ha(base, ha, target=target, strength=strength, mode=mode)
+        except ValueError as exc:
+            raise SessionError(str(exc))
+        mode = (mode or BLEND_MODES[target][0]).lower()
+        folder = self.root / "outputs" / "blend" / target
+        folder.mkdir(parents=True, exist_ok=True)
+        meta = self._meta(base_channel)
+        meta["history"] = meta["history"] + [
+            f"Ha blended into {target} of the {base_channel} master: mode {mode}, strength {strength:.2f}."]
+        meta["ncombine"] = len(self.accepted_ids(base_channel)) + len(self.accepted_ids("Ha"))
+        paths = {"fits": str(write_master_fits(folder / "master.fits", image, meta=meta))}
+        display, _ = apply_stretch(image, StretchParams.from_dict(self.m["stretch"]))
+        paths["preview"] = str(write_jpeg(folder / "preview.jpg", display, max_edge=1600))
+        info = {"target": target, "mode": mode, "strength": float(strength), "base": base_channel,
+                "at": _now(), "version": self.m["version"]}
+        with self._locked():
+            self.m.setdefault("blends", {})[target] = info
+            self._event("blend", **{k: v for k, v in info.items() if k != "at"})
+        return {**info, "outputs": paths}
 
     # ------------------------------------------------------------ outputs
     def _clear_outputs(self) -> None:
@@ -469,9 +658,17 @@ class StackSession:
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True, exist_ok=True)
 
-    def _meta(self) -> dict:
-        contrib = [c for c in self.contributions() if c["subs_in_stack"] > 0]
-        ids = self.accepted_ids()
+    def _meta(self, channel: str | None = None) -> dict:
+        channel = channel or self.primary_channel()
+        ids = self.accepted_ids(channel)
+        contrib = []
+        for c in self.contributions():
+            mine = [i for i in ids if self.m["subs"][i]["member"] == c["member"]]
+            if mine:
+                tot = sum(self.m["subs"][i]["weight"] for i in ids) or 1.0
+                contrib.append({"name": c["name"], "subs": len(mine),
+                                "exposure_s": float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in mine)),
+                                "weight_pct": round(100.0 * sum(self.m["subs"][i]["weight"] for i in mine) / tot, 2)})
         exposure = sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)
         params = self.m["integration"]
         hist = [
@@ -484,8 +681,8 @@ class StackSession:
             "object": self.m["name"], "ncombine": len(ids), "exptime": float(exposure),
             "reference": (self.m["reference"] or {}).get("sub"), "version": self.m["version"],
             "session": self.m["id"],
-            "contributors": [{"name": c["name"], "subs": c["subs_in_stack"], "exposure_s": c["exposure_s"],
-                              "weight_pct": c["weight_pct"]} for c in contrib],
+            "contributors": contrib,
+            "filter": {COLOR: "OSC", OTHER: None}.get(channel, channel) if channel else None,
             "history": hist,
         }
 
@@ -573,5 +770,6 @@ class StackSession:
             "integration": self.m["integration"], "stretch": self.m["stretch"], "live": self.m["live"],
             "last_integration": self.m["last_integration"], "last_render": self.m.get("last_render"),
             "members": list(self.m["members"].values()), "contributions": self.contributions(),
-            "outputs": outputs,
+            "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
+            "blends": self.m.get("blends") or {},
         }

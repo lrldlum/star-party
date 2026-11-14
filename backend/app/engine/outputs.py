@@ -31,6 +31,8 @@ def write_master_fits(path, image: np.ndarray, *, meta: dict) -> Path:
         if meta.get(card) is not None:
             v = meta[card]
             hdr[key] = _ascii(v) if isinstance(v, str) else v
+    if meta.get("filter"):
+        hdr["FILTER"] = (_ascii(str(meta["filter"])), "channel master (OSC = one-shot color)")
     contributors = meta.get("contributors") or []
     if contributors:
         hdr["NCONTRIB"] = len(contributors)

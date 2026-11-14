@@ -380,6 +380,27 @@ def master(target_id: int):
         db.close()
 
 
+@app.get("/api/targets/{target_id}/masters/{channel}/{kind}")
+def channel_master(target_id: int, channel: str, kind: str):
+    """One filter's master: preview.png or master.fits (see TargetMaster)."""
+    from .models import TargetMaster
+
+    if kind not in ("preview.png", "master.fits"):
+        raise HTTPException(status_code=404, detail="Unknown file.")
+    db = session()
+    try:
+        row = db.scalar(select(TargetMaster).where(TargetMaster.target_id == target_id, TargetMaster.channel == channel))
+        key = (row.preview_key if kind == "preview.png" else row.master_key) if row else None
+        if not key:
+            raise HTTPException(status_code=404, detail=f"No subs yet for {channel}.")
+        if kind == "preview.png":
+            return Response(content=get_bytes(key), media_type="image/png", headers={"Cache-Control": "no-cache"})
+        return Response(content=get_bytes(key), media_type="application/fits",
+                        headers={"Content-Disposition": f'attachment; filename="StackTogether_{target_id}_{channel}_v{row.stack_version}.fits"'})
+    finally:
+        db.close()
+
+
 @app.post("/api/targets/{target_id}/follow")
 def follow(target_id: int, request: Request):
     db = session()
