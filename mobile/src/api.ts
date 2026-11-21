@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
+import { configureDiag, diag } from "./diag";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
@@ -34,12 +35,29 @@ export async function setPairedAsiair(host: string | null) {
   await write(PAIRED_KEY, host);
 }
 
+let lastTokenRead = "";
 export async function getToken() {
-  return read(TOKEN_KEY);
+  const t = await read(TOKEN_KEY);
+  // Telemetry: which layer answered (memory/secure/file/none), only when it changes. Never the value.
+  const layer = store.lastRead(TOKEN_KEY) ?? "none";
+  if (layer !== lastTokenRead && layer !== "memory") diag("token_read", { layer, present: !!t });
+  lastTokenRead = layer;
+  return t;
 }
 export async function setToken(token: string | null) {
   await write(TOKEN_KEY, token);
+  diag(token ? "token_stored" : "token_cleared", { layer: store.lastWrite(TOKEN_KEY) ?? "unknown" });
 }
+
+const INSTALL_KEY = "st_install_id";
+let installId: string | null = null;
+async function getInstallId() {
+  if (installId) return installId;
+  installId = (await read(INSTALL_KEY)) || `i-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  await write(INSTALL_KEY, installId);
+  return installId;
+}
+configureDiag({ server: () => getServer(), token: () => read(TOKEN_KEY), installId: getInstallId });
 export async function getServer() {
   return (await read(SERVER_KEY)) || defaultServer();
 }
@@ -91,8 +109,12 @@ export async function api(path: string, options: RequestInit = {}) {
   } catch {
     if (response.ok) throw new ApiError(response.status, "The server sent something unexpected.", token ?? null);
   }
+  const route = path.split("?")[0];
+  if (response.ok && /^\/api\/auth\/(login|signup)$/.test(route)) diag("login_ok", { route });
   if (!response.ok) {
     const detail = typeof payload.detail === "string" ? payload.detail : `Request failed (${response.status})`;
+    if (response.status === 401) diag("http_401", { route, tokenSent: !!token, detail });
+    else if (response.status >= 400) diag("error", { where: "api", route, status: response.status, error: detail });
     throw new ApiError(response.status, detail, token ?? null);
   }
   return payload;

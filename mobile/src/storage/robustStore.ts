@@ -13,6 +13,8 @@ export type RobustStore = {
   write(key: string, value: string | null): Promise<void>;
   /** For tests and diagnostics: where the last write of a key landed. */
   lastWrite(key: string): "secure" | "file" | "memory" | "cleared" | undefined;
+  /** For diagnostics: which layer the last read of a key was answered from. */
+  lastRead(key: string): "memory" | "secure" | "file" | "none" | undefined;
 };
 
 type Logger = (msg: string) => void;
@@ -29,6 +31,7 @@ export function createRobustStore(secure: KV | null, file: KV | null, log: Logge
   // undefined = not looked up yet; null = known empty (cleared or nothing stored).
   const cache = new Map<string, string | null>();
   const where = new Map<string, "secure" | "file" | "memory" | "cleared">();
+  const readFrom = new Map<string, "memory" | "secure" | "file" | "none">();
 
   async function readBackend(kv: KV | null, key: string, name: string) {
     if (!kv) return null;
@@ -56,9 +59,13 @@ export function createRobustStore(secure: KV | null, file: KV | null, log: Logge
 
   return {
     async read(key) {
-      if (cache.has(key)) return cache.get(key) ?? null;
+      if (cache.has(key)) {
+        readFrom.set(key, cache.get(key) == null ? "none" : "memory");
+        return cache.get(key) ?? null;
+      }
       const fromSecure = await readBackend(secure, key, "secure");
       const value = fromSecure ?? (await readBackend(file, key, "file"));
+      readFrom.set(key, fromSecure != null ? "secure" : value != null ? "file" : "none");
       // Only cache a hit: a miss is re-checked next time (a write may land from another path).
       if (value != null) cache.set(key, value);
       return value;
@@ -90,6 +97,9 @@ export function createRobustStore(secure: KV | null, file: KV | null, log: Logge
     },
     lastWrite(key) {
       return where.get(key);
+    },
+    lastRead(key) {
+      return readFrom.get(key);
     },
   };
 }
