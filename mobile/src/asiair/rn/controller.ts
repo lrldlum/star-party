@@ -146,6 +146,8 @@ async function getQueue(): Promise<UploadQueue> {
 let readStart: { name: string; at: number; from: number } | null = null;
 let lastReadMark = 0;
 let lastUpMark = 0;
+let jobPhase: "lights" | "calibration" | null = null;
+let currentCopy: Promise<any> | null = null;
 /** MB/s (10^6 bytes) over a span, or null when too short to mean anything. */
 function rate(bytes: number, ms: number) {
   return ms > 250 && bytes > 0 ? Math.round((bytes / 1e6 / (ms / 1000)) * 100) / 100 : null;
@@ -461,7 +463,11 @@ async function tickWatchOnce() {
   if (!w || w.status !== "watching") return;
   if (!conn) { set({ watch: { ...w, lastError: "Reconnect to the ASIAIR to keep watching.", lastCheckAt: Date.now() } }); return; }
   try {
-    if (running) await running; // one SMB transfer at a time: let the job's copy finish first
+    // One SMB transfer at a time. While the job copies lights, let it finish; while it copies calibration,
+    // only wait for the file in hand: the calibration loop yields to this check before its next file, so a
+    // light saved mid-calibration goes up next instead of after every flat, dark and bias.
+    if (running && jobPhase === "calibration") { if (currentCopy) await currentCopy.catch(() => {}); }
+    else if (running) await running;
     const shares = [...new Set((w.sources.length ? w.sources.map((k) => k.split("|")[0]) : state.shares))];
     const roots = [...new Set(w.sources.map((k) => k.split("|")[1]).filter(Boolean))];
     const listed: RemoteSub[] = [];
@@ -526,7 +532,18 @@ async function runJobOnce() {
       diag("phase_start", { jobId: job.id, phase, files: remaining.length });
       abort.aborted = false;
       try {
-        const results = await getSync().syncOnce(remaining);
+        jobPhase = phase;
+        let results: Awaited<ReturnType<AsiairSync["syncOnce"]>> = [];
+        if (phase === "lights") results = await getSync().syncOnce(remaining);
+        else {
+          for (const f of remaining) {
+            if (watchBusy) await watchBusy.catch(() => {}); // a live-watch light goes first
+            if (abort.aborted) break;
+            currentCopy = getSync().syncOnce([f]);
+            results.push(...(await currentCopy));
+            currentCopy = null;
+          }
+        }
         const copied = new Set(state.job!.copied);
         const failed = state.job!.copyFailed.filter((f) => !remaining.some((s) => subKey(s) === f.key));
         for (const r of results) {
@@ -549,6 +566,7 @@ async function runJobOnce() {
         });
         return true;
       } catch (e) {
+        currentCopy = null;
         // Usually the ASIAIR Wi-Fi dropped or iOS suspended the app: resume when the app is active again.
         diag("error", { jobId: job.id, where: "copy", error: (e as Error).message });
         set({ job: { ...state.job!, phase: "paused", pausedReason: (e as Error).message }, transfer: { ...state.transfer, active: false } });
@@ -565,6 +583,7 @@ async function runJobOnce() {
       diag("phase_end", { jobId: job.id, phase });
     },
   });
+  jobPhase = null;
   if (!ok) return;
   if (state.job && state.job.phase === "copying") set({ job: { ...state.job, phase: "uploading" } });
   await q.pump();
