@@ -73,6 +73,7 @@ test("activity lines show reading vs uploading with MB/s", () => {
   const lines = activityLines({ active: true, current: "Light_2.fit", bytes: 10e6, total: 52e6, mbps: 3.04 }, { name: "Light_1.fit", sent: 26e6, total: 52e6, mbps: 4.5 });
   assert.deepEqual(lines, ["Uploading Light_1.fit · 26/52 MB · 4.5 MB/s", "Reading Light_2.fit from ASIAIR · 10/52 MB · 3.0 MB/s"]);
   assert.deepEqual(activityLines(null, null), []);
+  assert.deepEqual(activityLines(null, { name: "L.fit", sent: 52e6, total: 52e6, mbps: 9 }), ["Sent L.fit · the server is stacking it…"]);
 });
 
 test("job progress counts copy and upload halves, failures, and finishes", () => {

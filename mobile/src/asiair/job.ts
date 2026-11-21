@@ -89,7 +89,8 @@ export function activityLines(
   upload: { name: string; sent: number; total: number; mbps: number | null } | null,
 ): string[] {
   const out: string[] = [];
-  if (upload) out.push(`Uploading ${short(upload.name)} · ${mb(upload.sent)}/${mb(upload.total)} MB${upload.mbps ? ` · ${upload.mbps.toFixed(1)} MB/s` : ""}`);
+  if (upload && upload.total && upload.sent >= upload.total) out.push(`Sent ${short(upload.name)} · the server is stacking it…`);
+  else if (upload) out.push(`Uploading ${short(upload.name)} · ${mb(upload.sent)}/${mb(upload.total)} MB${upload.mbps ? ` · ${upload.mbps.toFixed(1)} MB/s` : ""}`);
   if (transfer?.active && transfer.current && transfer.total && transfer.bytes < transfer.total) {
     out.push(`Reading ${short(transfer.current)} from ASIAIR · ${mb(transfer.bytes)}/${mb(transfer.total)} MB${transfer.mbps ? ` · ${transfer.mbps.toFixed(1)} MB/s` : ""}`);
   }
