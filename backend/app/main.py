@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
@@ -20,6 +20,7 @@ from .models import Device, Follow, Notification, PairCode, PushToken, Sub, Targ
 from .processing import enqueue
 from .security import hash_password, hash_token, new_device_token, resolve_user, user_token, verify_password
 from .serialize import contributors, sub_public, target_public, user_public
+from .engine_user_subs import engine_stats, engine_subs_for_user
 from .party_hub import hub
 from .party_routes import register_pages, router as party_router
 from .storage import ensure_bucket, get_bytes, put_bytes
@@ -173,12 +174,14 @@ def me(request: Request):
         accepted = [sub for sub in subs if sub.status == "accepted"]
         targets = {sub.target_id for sub in accepted if sub.target_id}
         devices = db.scalars(select(Device).where(Device.user_id == user.id)).all()
+        party = engine_stats(engine_subs_for_user(user.id, user.display_name))
         return {
             "user": user_public(user),
             "stats": {
-                "sub_count": len(accepted),
-                "exposure_s": float(sum(sub.exptime or 0 for sub in accepted)),
-                "target_count": len(targets),
+                # DB uploads plus ASIAIR subs sent to party engine stacks (each party stack counts as a field).
+                "sub_count": len(accepted) + party["sub_count"],
+                "exposure_s": float(sum(sub.exptime or 0 for sub in accepted)) + party["exposure_s"],
+                "target_count": len(targets) + party["stacks"],
                 "queued": sum(1 for sub in subs if sub.status in {"queued", "solving"}),
             },
             "devices": [{"id": device.id, "name": device.name, "last_seen": device.last_seen.isoformat() if device.last_seen else None} for device in devices],
@@ -436,13 +439,28 @@ def unfollow(target_id: int, request: Request):
         db.close()
 
 
+def _sort_ts(value) -> float:
+    if not value:
+        return 0.0
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return 0.0
+
+
 @app.get("/api/me/subs")
 def my_subs(request: Request, limit: int = 40):
     db = session()
     try:
         user = resolve_user(db, request)
-        rows = db.scalars(select(Sub).where(Sub.user_id == user.id).order_by(Sub.created_at.desc()).limit(min(limit, 200))).all()
-        return {"subs": [sub_public(db, sub) for sub in rows]}
+        limit = max(1, min(limit, 200))
+        rows = db.scalars(select(Sub).where(Sub.user_id == user.id).order_by(Sub.created_at.desc()).limit(limit)).all()
+        merged = [sub_public(db, sub) for sub in rows] + engine_subs_for_user(user.id, user.display_name)
+        merged.sort(key=lambda s: _sort_ts(s.get("created_at")), reverse=True)
+        return {"subs": merged[:limit]}
     finally:
         db.close()
 
