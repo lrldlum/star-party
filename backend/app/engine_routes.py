@@ -416,6 +416,45 @@ def resume_incoming() -> int:
     return n
 
 
+def resume_calibration(max_age_h: float = 6.0) -> int:
+    """At startup: master rebuilds / recalibrations are in-memory timers, so a restart between the last calibration
+    frame and the rebuild left the stack uncalibrated until the next light. Re-schedule work that was cut off:
+    frames received after the masters were built (rebuild, then recalibrate), or lights stale against the current
+    masters (recalibrate). Only recent work (last frame within max_age_h)."""
+    root = stacks_root()
+    if not root.exists():
+        return 0
+    now = datetime.now(timezone.utc)
+
+    def ts(v):
+        try:
+            d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    n = 0
+    for index_path in root.glob("*/calib/*/*/raw/frames.json"):
+        rig_dir = index_path.parent.parent
+        rig, member_id, stack_id = rig_dir.name, rig_dir.parent.name, rig_dir.parent.parent.parent.name
+        try:
+            frames = json.loads(index_path.read_text())
+            last = max((t for t in (ts(e.get("received_at")) for e in frames) if t), default=None)
+            if not last or (now - last).total_seconds() > max_age_h * 3600:
+                continue
+            s = _open(stack_id)
+            info = (s.m.get("calibration") or {}).get(member_id, {}).get(rig) or {}
+            built = ts(info.get("updated_at")) if info else None
+            if not built or built < last:
+                _schedule_calibration(stack_id, member_id, rig)  # rebuild (debounced), then recalibrate
+                n += 1
+            elif s.calibration_state().get("stale"):
+                _schedule_recalibrate(stack_id, member_id, rig)
+                n += 1
+        except Exception as exc:
+            log.warning("resume_calibration skipped %s: %s", index_path, exc)
+    return n
+
+
 def wait_ingest(timeout: float = 120.0) -> None:
     """Tests: block until every stored light has been processed."""
     import time as _t

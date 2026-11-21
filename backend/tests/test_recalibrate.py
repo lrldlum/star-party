@@ -137,3 +137,39 @@ def test_api_calibration_after_lights_recalibrates_in_background(client, tmp_pat
     s = engine_routes._open(sid)
     assert all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values()), \
         [x["calibrated"] for x in s.m["subs"].values()]
+
+
+def test_restart_between_last_frame_and_rebuild_still_calibrates(client, tmp_path, monkeypatch):
+    """The debounced rebuild is an in-memory timer: an api restart used to drop it, leaving the stack uncalibrated."""
+    import time
+    rig = justin_rig(vignetting=0.35)
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    for p in write_lights(tmp_path / "l", rig, 2):
+        with open(p, "rb") as fh:
+            assert client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair"},
+                               files={"file": (p.name, fh, "application/fits")}, headers=H("justin")).status_code == 202
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
+    monkeypatch.setattr(engine_routes, "CAL_DEBOUNCE_S", 30)  # the rebuild is still pending when we "restart"
+    cal = write_calibration(tmp_path / "cal", rig, 60.0)
+    for kind, files in (("bias", cal["bias"]), ("dark", cal["darks"]), ("flat", cal["flats"])):
+        for f in files:
+            with open(f, "rb") as fh:
+                assert client.post(f"/api/stacks/{sid}/calibration?defer=true", data={"kind": kind, "rig": "asiair"},
+                                   files={"files": (f.name, fh, "application/fits")}, headers=H("justin")).status_code == 200
+    with engine_routes._cal_pending_lock:  # restart: timers gone
+        for t in engine_routes._cal_pending.values():
+            t.cancel()
+        engine_routes._cal_pending.clear()
+    monkeypatch.setattr(engine_routes, "CAL_DEBOUNCE_S", 0.2)
+    assert engine_routes.resume_calibration() == 1
+    end = time.time() + 90
+    while time.time() < end:
+        s = engine_routes._open(sid)
+        if all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values()) and s.status()["calibration_state"]["stale"] == 0:
+            break
+        time.sleep(0.3)
+    engine_routes.wait_recalibrations()
+    s = engine_routes._open(sid)
+    assert all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values())
+    assert engine_routes.resume_calibration() == 0  # nothing left to redo

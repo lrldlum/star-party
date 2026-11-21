@@ -73,6 +73,12 @@ async def startup() -> None:
         resume_incoming()
     except Exception:
         pass
+    try:  # master rebuilds / recalibrations cut off by the restart (in-memory timers) run again
+        from .engine_routes import resume_calibration
+
+        resume_calibration()
+    except Exception:
+        pass
 
 
 def db_session():
