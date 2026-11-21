@@ -47,10 +47,12 @@ app.include_router(party_router)
 from .engine_routes import party_router as engine_party_router  # noqa: E402
 from .engine_routes import router as engine_router  # noqa: E402
 from .rigs_routes import router as rigs_router  # noqa: E402
+from .diag_routes import router as diag_router  # noqa: E402
 
 app.include_router(engine_router)
 app.include_router(engine_party_router)
 app.include_router(rigs_router)
+app.include_router(diag_router)
 
 
 @app.on_event("startup")
