@@ -40,7 +40,10 @@ Downloads and the Sky view: any member of the stack or of its Star Party; anyone
 
 from __future__ import annotations
 
+import hashlib
+from datetime import datetime, timezone
 import io
+import json
 import os
 import re
 import shutil
@@ -210,7 +213,16 @@ def leave_stack(stack_id: str, body: LeaveBody | None = None, who: dict = Depend
 
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
-               rig_id: int | None = Form(None), who: dict = Depends(current_member)):
+               rig_id: int | None = Form(None), frame_type: str = Form("light"),
+               who: dict = Depends(current_member)):
+    ftype = (frame_type or "light").strip().lower()
+    if ftype in CAL_KINDS:
+        # Calibration frames from the phone's ASIAIR pull: stored by type and folded into this rig's masters.
+        info = upload_calibration(stack_id, ftype, [file], rig, who)
+        return {"sub": {"id": f"cal-{ftype}-{info['frames'][ftype]}", "status": "calibration", "frame_type": ftype,
+                        "filename": file.filename}, "calibration": info}
+    if ftype != "light":
+        raise HTTPException(422, f"frame_type must be light or one of {sorted(CAL_KINDS)}")
     s = _open(stack_id)
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
@@ -232,26 +244,54 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
 @router.post("/{stack_id}/calibration")
 def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadFile] = File(...),
                        rig: str = Form("default"), who: dict = Depends(current_member)):
+    """Add calibration frames of one type (bias/dark/flat/darkflat) and rebuild that rig's masters.
+
+    Frames accumulate across requests (the phone sends one file per request), each stored with its
+    frame type and original filename in calib/<member>/<rig>/raw/frames.json.
+    """
+    kind = (kind or "").strip().lower()
     if kind not in CAL_KINDS:
         raise HTTPException(422, f"kind must be one of {sorted(CAL_KINDS)}")
+    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", rig or ""):
+        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
     s = _open(stack_id)
     _member_of(s, who)
-    folder = s.root / "calib" / who["id"] / rig / "raw" / kind
-    folder.mkdir(parents=True, exist_ok=True)
-    for i, f in enumerate(files):
-        with open(folder / f"{i:04d}.fits", "wb") as fh:
-            shutil.copyfileobj(f.file, fh)
     raw = s.root / "calib" / who["id"] / rig / "raw"
-    def listing(k):
-        d = raw / k
-        return sorted(d.glob("*.fits")) if d.exists() else None
+    folder = raw / kind
     with _lock(stack_id):
+        folder.mkdir(parents=True, exist_ok=True)
+        index_path = raw / "frames.json"
+        try:
+            index = json.loads(index_path.read_text()) if index_path.exists() else []
+        except ValueError:
+            index = []
+        known = {(e["kind"], e.get("sha256")) for e in index}
+        added = 0
+        for f in files:
+            data = f.file.read()
+            digest = hashlib.sha256(data).hexdigest()
+            if (kind, digest) in known:
+                continue  # same frame sent twice (retry): keep one copy
+            n = len(list(folder.glob("*.fits")))
+            stored = folder / f"{n:04d}.fits"
+            stored.write_bytes(data)
+            index.append({"kind": kind, "file": f"{kind}/{stored.name}", "filename": f.filename or stored.name,
+                          "sha256": digest, "size": len(data), "received_at": datetime.now(timezone.utc).isoformat()})
+            known.add((kind, digest))
+            added += 1
+        index_path.write_text(json.dumps(index))
+
+        def listing(k):
+            d = raw / k
+            found = sorted(d.glob("*.fits")) if d.exists() else []
+            return found or None
         try:
             info = s.set_calibration(who["id"], rig, bias=listing("bias"), darks=listing("dark"),
                                      flats=listing("flat"), dark_flats=listing("darkflat"))
         except (SessionError, ValueError) as exc:
             raise HTTPException(422, str(exc))
-    return info
+    counts = {k: sum(1 for e in index if e["kind"] == k) for k in sorted(CAL_KINDS)}
+    return {**info, "kind": kind, "rig": rig, "added": added, "frames": counts}
 
 
 @router.post("/{stack_id}/integrate")

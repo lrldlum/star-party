@@ -11,7 +11,9 @@ from .db import session
 from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, User, Vote
 from .party_hub import hub
 from .party_logic import (
+    CHAT_MAX_LEN,
     allow_chat,
+    chat_unread,
     close_voting,
     end_party,
     ensure_party,
@@ -20,6 +22,7 @@ from .party_logic import (
     maybe_close_voting,
     message_payload,
     open_party,
+    party_member,
     party_payload,
 )
 from .pipeline.catalog import BRIGHT_OBJECTS
@@ -41,7 +44,12 @@ class VoteBody(BaseModel):
 
 
 class ChatBody(BaseModel):
-    body: str = Field(min_length=1, max_length=500)
+    # Length is checked in _send_chat so the phone gets a readable message, not a 422 list.
+    body: str = Field(default="", max_length=20000)
+
+
+class ReadBody(BaseModel):
+    last_id: int | None = None
 
 
 class LeaveBody(BaseModel):
@@ -55,6 +63,13 @@ class LocationBody(BaseModel):
 
 def _viewer(db, request: Request, required: bool = False) -> User | None:
     return resolve_user(db, request, required=required)
+
+
+def _require_member(db, party: Party, viewer: User | None):
+    member = party_member(db, party, viewer)
+    if member is None:
+        raise HTTPException(status_code=403, detail="Join the party to read and post in its chat.")
+    return member
 
 
 def _party_or_404(db, party_id: int) -> Party:
@@ -108,13 +123,16 @@ def get_party(party_id: int, request: Request):
     try:
         viewer = _viewer(db, request, required=False)
         party = _party_or_404(db, party_id)
+        member = party_member(db, party, viewer)
         messages = db.scalars(
             select(PartyMessage).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id)
-        ).all()
+        ).all() if member is not None else []
         return {
-            "party": party_payload(db, party, viewer),
+            "party": {**party_payload(db, party, viewer), "is_member": member is not None},
             "leaderboard": leaderboard(db, party),
-            "messages": [message_payload(db, message) for message in messages if message.deleted_at is None or True],
+            # Chat is members-only; everyone else sees the room without the conversation.
+            "messages": [message_payload(db, message) for message in messages],
+            "chat_unread": chat_unread(db, party, member) if member is not None else 0,
         }
     finally:
         db.close()
@@ -219,10 +237,11 @@ def leave_now(party_id: int, request: Request, body: LeaveBody | None = None):
 
 
 @router.get("/api/parties/{party_id}/messages")
-def list_messages(party_id: int):
+def list_messages(party_id: int, request: Request):
     db = session()
     try:
         party = _party_or_404(db, party_id)
+        _require_member(db, party, _viewer(db, request, required=True))
         rows = db.scalars(select(PartyMessage).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id)).all()
         return {"messages": [message_payload(db, row) for row in rows]}
     finally:
@@ -232,13 +251,14 @@ def list_messages(party_id: int):
 def _send_chat(db, party: Party, viewer: User, body: str) -> dict:
     if party.status == "closed":
         raise HTTPException(status_code=400, detail="This party is in the archive. Chat is closed.")
-    if party.status != "live":
-        raise HTTPException(status_code=400, detail="Chat opens when voting closes.")
+    _require_member(db, party, viewer)
     if is_muted(db, party.id, viewer.id):
         raise HTTPException(status_code=403, detail="The host muted you for this party.")
-    text = body.strip()
+    text = (body or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Write a message first.")
+    if len(text) > CHAT_MAX_LEN:
+        raise HTTPException(status_code=400, detail=f"Keep messages under {CHAT_MAX_LEN} characters ({len(text)} now).")
     if not allow_chat(viewer.id):
         raise HTTPException(status_code=429, detail="Slow down a little. Five messages every twenty seconds.")
     message = PartyMessage(party_id=party.id, user_id=viewer.id, kind="chat", body=text)
@@ -258,6 +278,77 @@ def post_message(party_id: int, body: ChatBody, request: Request):
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
         return _send_chat(db, party, viewer, body.body)
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/chat")
+def chat_list(party_id: int, request: Request, after: int = 0, limit: int = 100):
+    """Members-only chat feed. Poll with ?after=<last id> every few seconds."""
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = _require_member(db, party, viewer)
+        limit = max(1, min(limit, 200))
+        q = select(PartyMessage).where(PartyMessage.party_id == party.id)
+        if after:
+            rows = db.scalars(q.where(PartyMessage.id > after).order_by(PartyMessage.id).limit(limit)).all()
+        else:
+            rows = list(reversed(db.scalars(q.order_by(PartyMessage.id.desc()).limit(limit)).all()))
+        last = db.scalar(select(PartyMessage.id).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id.desc()).limit(1))
+        return {
+            "messages": [message_payload(db, row) for row in rows],
+            "last_id": last or 0,
+            "unread": chat_unread(db, party, member),
+            "last_read_id": member.last_read_message_id or 0,
+            "max_length": CHAT_MAX_LEN,
+            "can_post": party.status != "closed" and not is_muted(db, party.id, viewer.id),
+        }
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/chat")
+def chat_post(party_id: int, body: ChatBody, request: Request):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        message = _send_chat(db, party, viewer, body.body)
+        member = party_member(db, party, viewer)
+        if member is not None:
+            member.last_read_message_id = max(member.last_read_message_id or 0, message["id"])
+            db.commit()
+        return message
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/chat/read")
+def chat_read(party_id: int, request: Request, body: ReadBody | None = None):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = _require_member(db, party, viewer)
+        newest = db.scalar(select(PartyMessage.id).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id.desc()).limit(1)) or 0
+        upto = min(body.last_id, newest) if body and body.last_id is not None else newest
+        member.last_read_message_id = max(member.last_read_message_id or 0, upto)
+        db.commit()
+        return {"last_read_id": member.last_read_message_id, "unread": chat_unread(db, party, member)}
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/chat/unread")
+def chat_unread_count(party_id: int, request: Request):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = _require_member(db, party, viewer)
+        return {"unread": chat_unread(db, party, member)}
     finally:
         db.close()
 
@@ -348,6 +439,20 @@ def save_location(body: LocationBody, request: Request):
 @router.websocket("/ws/parties/{party_id}")
 async def party_socket(websocket: WebSocket, party_id: int):
     await websocket.accept()
+    # Live chat pushes are members-only, like the chat endpoints.
+    db = session()
+    try:
+        fake = Request(scope={"type": "http", "http_version": "1.1", "method": "GET", "path": "/", "query_string": b"",
+                              "headers": _headers(websocket, websocket.query_params.get("token")), "scheme": "http",
+                              "server": ("localhost", 80), "client": ("127.0.0.1", 0)})
+        viewer = resolve_user(db, fake, required=False)
+        party = db.get(Party, party_id)
+        allowed = party is not None and party_member(db, party, viewer) is not None
+    finally:
+        db.close()
+    if not allowed:
+        await websocket.close(code=4403)
+        return
     hub.add(party_id, websocket)
     try:
         while True:

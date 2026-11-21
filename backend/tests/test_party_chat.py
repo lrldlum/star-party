@@ -1,0 +1,122 @@
+"""Party chat: members-only read/post, length limit, polling with ?after, unread counts."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app import party_logic, party_routes
+from app.db import Base
+from app.models import Party, PartyMessage, User, utcnow
+from app.security import user_token
+
+
+@pytest.fixture()
+def env(monkeypatch):
+    engine = create_engine("sqlite://", future=True, connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+    monkeypatch.setattr(party_routes, "session", Session)
+    monkeypatch.setattr(party_logic, "allow_chat", lambda *a, **k: True)
+    monkeypatch.setattr(party_routes, "allow_chat", lambda *a, **k: True)
+    # SQLite drops tz info; the voting clock is not what these tests cover.
+    monkeypatch.setattr(party_routes, "maybe_close_voting", lambda db, party: party)
+    db = Session()
+    host = User(email="host@example.com", password_hash="x", display_name="Host")
+    amy = User(email="amy@example.com", password_hash="x", display_name="Amy")
+    eve = User(email="eve@example.com", password_hash="x", display_name="Eve")
+    db.add_all([host, amy, eve])
+    db.commit()
+    party = Party(host_user_id=host.id, status="voting", night_label="Nov 21", vote_closes_at=utcnow() + timedelta(hours=2))
+    db.add(party)
+    db.commit()
+    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body="Voting is open."))
+    db.commit()
+    app = FastAPI()
+    app.include_router(party_routes.router)
+    client = TestClient(app)
+    auth = {u.display_name: {"Authorization": f"Bearer {user_token(u.id)}"} for u in (host, amy, eve)}
+    yield client, party.id, auth
+    db.close()
+
+
+def test_only_members_read_and_post(env):
+    client, pid, auth = env
+    assert client.get(f"/api/parties/{pid}/chat").status_code == 401
+    assert client.get(f"/api/parties/{pid}/chat", headers=auth["Amy"]).status_code == 403
+    assert client.post(f"/api/parties/{pid}/chat", json={"body": "hi"}, headers=auth["Amy"]).status_code == 403
+    # Legacy endpoints and the room payload are members-only too.
+    assert client.get(f"/api/parties/{pid}/messages", headers=auth["Amy"]).status_code == 403
+    assert client.post(f"/api/parties/{pid}/messages", json={"body": "hi"}, headers=auth["Amy"]).status_code == 403
+    room = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()
+    assert room["messages"] == [] and room["party"]["is_member"] is False
+    # The host is a member without joining.
+    assert client.get(f"/api/parties/{pid}/chat", headers=auth["Host"]).status_code == 200
+    assert client.post(f"/api/parties/{pid}/join", headers=auth["Amy"]).status_code == 200
+    r = client.post(f"/api/parties/{pid}/chat", json={"body": "  clear skies  "}, headers=auth["Amy"])
+    assert r.status_code == 200, r.text
+    msg = r.json()
+    assert msg["body"] == "clear skies" and msg["display_name"] == "Amy" and msg["created_at"]
+    room = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()
+    assert room["party"]["is_member"] is True and any(m["body"] == "clear skies" for m in room["messages"])
+    assert client.get(f"/api/parties/{pid}/chat", headers=auth["Eve"]).status_code == 403
+
+
+def test_length_limit_and_empty(env):
+    client, pid, auth = env
+    assert client.post(f"/api/parties/{pid}/chat", json={"body": "x" * 500}, headers=auth["Host"]).status_code == 200
+    long = client.post(f"/api/parties/{pid}/chat", json={"body": "x" * 501}, headers=auth["Host"])
+    assert long.status_code == 400 and "500" in long.json()["detail"]
+    assert client.post(f"/api/parties/{pid}/chat", json={"body": "   "}, headers=auth["Host"]).status_code == 400
+
+
+def test_poll_after_and_unread(env):
+    client, pid, auth = env
+    client.post(f"/api/parties/{pid}/join", headers=auth["Amy"])
+    first = client.get(f"/api/parties/{pid}/chat", headers=auth["Amy"]).json()
+    assert first["unread"] == 0 and first["max_length"] == 500 and first["can_post"] is True
+    last = first["last_id"]
+    for text in ("one", "two", "three"):
+        assert client.post(f"/api/parties/{pid}/chat", json={"body": text}, headers=auth["Host"]).status_code == 200
+    feed = client.get(f"/api/parties/{pid}/chat?after={last}", headers=auth["Amy"]).json()
+    assert [m["body"] for m in feed["messages"]] == ["one", "two", "three"]
+    assert feed["unread"] == 3
+    assert client.get(f"/api/parties/{pid}/chat/unread", headers=auth["Amy"]).json()["unread"] == 3
+    assert client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()["chat_unread"] == 3
+    # Reading up to "two" leaves one unread; reading all clears it.
+    two = feed["messages"][1]["id"]
+    assert client.post(f"/api/parties/{pid}/chat/read", json={"last_id": two}, headers=auth["Amy"]).json()["unread"] == 1
+    assert client.post(f"/api/parties/{pid}/chat/read", json={}, headers=auth["Amy"]).json()["unread"] == 0
+    # Own messages never count as unread; the sender's read marker moves past them.
+    client.post(f"/api/parties/{pid}/chat", json={"body": "mine"}, headers=auth["Amy"])
+    assert client.get(f"/api/parties/{pid}/chat/unread", headers=auth["Amy"]).json()["unread"] == 0
+    assert client.get(f"/api/parties/{pid}/chat/unread", headers=auth["Host"]).json()["unread"] == 1
+
+
+def test_leaving_revokes_chat(env):
+    client, pid, auth = env
+    client.post(f"/api/parties/{pid}/join", headers=auth["Amy"])
+    assert client.get(f"/api/parties/{pid}/chat", headers=auth["Amy"]).status_code == 200
+    client.post(f"/api/parties/{pid}/leave", json={}, headers=auth["Amy"])
+    assert client.get(f"/api/parties/{pid}/chat", headers=auth["Amy"]).status_code == 403
+
+
+def test_party_stack_summary_prefers_engine_stack_when_target_is_empty(monkeypatch):
+    from app import party_logic
+
+    class T:
+        id, name, accepted_count, total_exposure, stack_version, status, master_key = 1, "M45", 0, 0.0, 0, "collecting", None
+
+    engine = {"name": "M42", "engine_stack_id": "abc", "accepted_count": 6, "total_exposure": 360.0}
+    monkeypatch.setattr(party_logic, "_engine_stack_payload", lambda pid: engine)
+    assert party_logic.party_stack_summary(T(), 1)["accepted_count"] == 6
+    T.accepted_count = 3
+    assert party_logic.party_stack_summary(T(), 1)["name"] == "M45"
+    monkeypatch.setattr(party_logic, "_engine_stack_payload", lambda pid: None)
+    assert party_logic.party_stack_summary(None, 1) is None

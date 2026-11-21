@@ -269,6 +269,8 @@ class PartyMember(Base):
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     subs_on_leave: Mapped[str | None] = mapped_column(String(12), nullable=True)
     withdrawn_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Chat: newest party message this member has seen (unread badge = newer chat messages from others).
+    last_read_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Rig(Base):

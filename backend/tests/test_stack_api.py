@@ -185,3 +185,38 @@ def test_per_filter_masters_and_ha_blend_api(client, tmp_path):
     pal = client.post(f"/api/stacks/{sid}/palette", json={"name": "HOO", "ha_in_green": 0.2}, headers=H("amy"))
     assert pal.status_code == 409 and "OIII" in pal.json()["detail"]  # no OIII master in this stack
     assert client.get(f"/api/stacks/{sid}/palette/XYZ/preview", headers=H("amy")).status_code == 404
+
+
+def test_calibration_accumulates_one_file_per_request_and_via_subs(client, tmp_path):
+    """The phone sends one calibration frame per request (frame_type on /subs); frames must add up, not overwrite."""
+    from engine_helpers import write_calibration
+
+    rig = justin_rig()
+    cal = write_calibration(tmp_path / "cal1", rig, n=3)
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    for kind, key in (("bias", "bias"), ("dark", "darks"), ("flat", "flats")):
+        for p in cal[key]:
+            with open(p, "rb") as fh:
+                r = client.post(f"/api/stacks/{sid}/subs", data={"frame_type": kind, "rig": "asiair"},
+                                files={"file": (p.name, fh, "application/fits")}, headers=H("justin"))
+            assert r.status_code == 200, r.text
+            assert r.json()["sub"]["status"] == "calibration" and r.json()["sub"]["frame_type"] == kind
+    info = r.json()["calibration"]
+    assert info["frames"]["bias"] == 3 and info["frames"]["dark"] == 3 and info["frames"]["flat"] == 3
+    assert "master bias from 3 frames" in info["notes"]
+    # A retried upload of the same frame is not counted twice.
+    with open(cal["flats"][0], "rb") as fh:
+        again = client.post(f"/api/stacks/{sid}/subs", data={"frame_type": "flat", "rig": "asiair"},
+                            files={"file": ("again.fits", fh, "application/fits")}, headers=H("justin")).json()
+    assert again["calibration"]["frames"]["flat"] == 3 and again["calibration"]["added"] == 0
+    light = write_lights(tmp_path / "l", rig, 1)[0]
+    with open(light, "rb") as fh:
+        rec = client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair"},
+                          files={"file": (light.name, fh, "application/fits")}, headers=H("justin")).json()["sub"]
+    assert rec["calibrated"] == ["bias", "dark", "flat"]
+    bad = client.post(f"/api/stacks/{sid}/subs", data={"frame_type": "preview"},
+                      files={"file": ("x.fits", b"x", "application/fits")}, headers=H("justin"))
+    assert bad.status_code == 422
+    traversal = client.post(f"/api/stacks/{sid}/calibration", data={"kind": "bias", "rig": "../x"},
+                            files=[("files", ("x.fits", b"x", "application/fits"))], headers=H("justin"))
+    assert traversal.status_code == 422

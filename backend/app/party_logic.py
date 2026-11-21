@@ -207,8 +207,19 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             if viewer and viewer.latitude is not None
             else None
         ),
-        "stack": _stack_payload(target) or _engine_stack_payload(party.id),
+        "stack": party_stack_summary(target, party.id),
     }
+
+
+def party_stack_summary(target: Target | None, party_id: int) -> dict | None:
+    """Use the shared target stack, unless it is still empty while phones are filling the party's engine stack."""
+    shared = _stack_payload(target)
+    if shared and shared.get("accepted_count"):
+        return shared
+    engine = _engine_stack_payload(party_id)
+    if engine and engine.get("accepted_count"):
+        return engine
+    return shared or engine
 
 
 def _engine_stack_payload(party_id: int) -> dict | None:
@@ -365,3 +376,39 @@ def leave_party(db: Session, party: Party, user: User, remove_subs: bool = False
     db.commit()
     return {"subs_on_leave": member.subs_on_leave, "withdrawn": withdrawn, "kept": kept,
             "left_at": member.left_at.isoformat()}
+
+
+CHAT_MAX_LEN = 500
+
+
+def party_member(db: Session, party: Party, user: User | None):
+    """The user's active membership row, or None. The host always counts as a member."""
+    from .models import PartyMember
+
+    if user is None:
+        return None
+    member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user.id))
+    if member is not None and member.left_at is None:
+        return member
+    if user.id == party.host_user_id:
+        if member is None:
+            member = PartyMember(party_id=party.id, user_id=user.id)
+            db.add(member)
+        else:
+            member.left_at = None
+        db.commit()
+        db.refresh(member)
+        return member
+    return None
+
+
+def chat_unread(db: Session, party: Party, member) -> int:
+    q = select(func.count()).select_from(PartyMessage).where(
+        PartyMessage.party_id == party.id,
+        PartyMessage.kind == "chat",
+        PartyMessage.deleted_at.is_(None),
+        PartyMessage.user_id != member.user_id,
+    )
+    if member.last_read_message_id:
+        q = q.where(PartyMessage.id > member.last_read_message_id)
+    return int(db.scalar(q) or 0)
