@@ -349,6 +349,68 @@ def preview_stretch(stack_id: str, body: dict, who: dict = Depends(current_membe
     return Response(buf.getvalue(), media_type="image/jpeg")
 
 
+_PREVIEW_KEY: bytes | None = None
+
+
+def _preview_key() -> bytes:
+    """Random per-server key (kept in the data volume), independent of the login signing secret."""
+    global _PREVIEW_KEY
+    if _PREVIEW_KEY is None:
+        path = stacks_root() / ".live_preview_key"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(os.urandom(32))
+            os.replace(tmp, path)
+            os.chmod(path, 0o600)
+        _PREVIEW_KEY = path.read_bytes()
+    return _PREVIEW_KEY
+
+
+def live_preview_token(stack_id: str) -> str:
+    """Capability token for a stack's live preview image. It rides in the URL because the app's <Image>
+    cannot send an Authorization header; only stack/party payloads for members carry it."""
+    import hmac
+    return hmac.new(_preview_key(), f"live-preview:{stack_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def live_preview_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
+@router.get("/{stack_id}/live/preview.jpg")
+def live_preview(stack_id: str, t: str = "", v: int = 0):
+    """The running stack, stretched, as a JPEG (re-rendered by the engine after every accepted sub).
+    The version in the URL changes with every sub, so clients never see a stale cached image."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    root = stacks_root() / stack_id
+    src = root / "outputs" / "preview.png"
+    if not src.exists():
+        raise HTTPException(404, "no preview yet")
+    out = root / "outputs" / "live_preview.jpg"
+    stamp_file = root / "outputs" / "live_preview.src"
+    src_stamp = str(src.stat().st_mtime_ns)
+    # Re-encode whenever preview.png changed at all (exact mtime, not "newer than", so nothing is ever stale).
+    if not out.exists() or not stamp_file.exists() or stamp_file.read_text() != src_stamp:
+        from PIL import Image
+        try:
+            with Image.open(src) as im:
+                im = im.convert("RGB")
+                im.thumbnail((1200, 1200))
+                tmp = out.with_suffix(".tmp.jpg")
+                im.save(tmp, "JPEG", quality=85)
+                os.replace(tmp, out)
+            stamp_file.write_text(src_stamp)
+        except (OSError, ValueError, SyntaxError):
+            # Mid-write by the engine: show the last good frame now, but don't let it be cached under this URL.
+            if out.exists():
+                return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+            raise HTTPException(503, "preview is being rendered", headers={"Retry-After": "1", "Cache-Control": "no-store"})
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
 @router.get("/{stack_id}/outputs/{kind}")
 def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if kind not in OUTPUT_FILES:

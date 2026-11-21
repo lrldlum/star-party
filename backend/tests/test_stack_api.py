@@ -26,6 +26,7 @@ def _who(request: Request) -> dict:
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine_routes, "_PREVIEW_KEY", None)
     monkeypatch.setenv("STACKS_DIR", str(tmp_path / "stacks"))
     app = FastAPI()
     app.include_router(engine_routes.router)
@@ -220,3 +221,40 @@ def test_calibration_accumulates_one_file_per_request_and_via_subs(client, tmp_p
     traversal = client.post(f"/api/stacks/{sid}/calibration", data={"kind": "bias", "rig": "../x"},
                             files=[("files", ("x.fits", b"x", "application/fits"))], headers=H("justin"))
     assert traversal.status_code == 422
+
+
+def test_live_preview_rerenders_after_every_single_sub(client, tmp_path):
+    """Live view: each accepted sub is stacked on arrival and the preview image changes after EVERY sub."""
+    import hashlib
+
+    from app import party_logic
+
+    created = client.post("/api/stacks", json={"name": "M42 live", "party_id": 77}, headers=H("justin")).json()
+    sid = created["id"]
+    lights = write_lights(tmp_path / "live", justin_rig(), 5)
+    seen_versions, seen_hashes = [], []
+    for n, p in enumerate(lights, start=1):
+        rec = _upload(client, sid, "justin", p).json()
+        assert rec["sub"]["status"] == "accepted"
+        summary = party_logic._engine_stack_payload(77)
+        assert summary["accepted_count"] == n and summary["received_count"] == n
+        url = summary["preview_url"]
+        assert url and f"v={summary['preview_version']}" in url and summary["preview_version"] == summary["stack_version"]
+        img = client.get(url)
+        assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+        seen_versions.append(summary["stack_version"])
+        seen_hashes.append(hashlib.sha256(img.content).hexdigest())
+    assert seen_versions == sorted(set(seen_versions)), seen_versions  # strictly increasing, one bump per sub
+    assert len(set(seen_hashes)) == len(lights), "preview must change after each sub"
+    # The image URL is a capability: wrong or missing token -> 404, and no auth header needed with the right one.
+    assert client.get(f"/api/stacks/{sid}/live/preview.jpg?v=1&t=bad").status_code == 404
+    assert client.get(f"/api/stacks/{sid}/live/preview.jpg").status_code == 404
+
+
+def test_engine_summary_shows_empty_stack_before_first_sub(client, tmp_path):
+    from app import party_logic
+
+    client.post("/api/stacks", json={"name": "Empty", "party_id": 78}, headers=H("justin"))
+    summary = party_logic._engine_stack_payload(78)
+    assert summary["accepted_count"] == 0 and summary["received_count"] == 0
+    assert summary["preview_url"] is None and summary["status"] == "waiting"

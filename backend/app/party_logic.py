@@ -216,17 +216,17 @@ def party_stack_summary(target: Target | None, party_id: int) -> dict | None:
     shared = _stack_payload(target)
     if shared and shared.get("accepted_count"):
         return shared
-    engine = _engine_stack_payload(party_id)
-    if engine and engine.get("accepted_count"):
-        return engine
-    return shared or engine
+    # Phones upload ASIAIR subs to the party's engine stack: show it (even while it is still empty,
+    # so the app can say how many subs have arrived) whenever the shared target stack has nothing.
+    return _engine_stack_payload(party_id) or shared
 
 
 def _engine_stack_payload(party_id: int) -> dict | None:
-    """The party's engine stack (where phones send ASIAIR subs) when no shared target exists yet."""
+    """The party's engine stack (where phones send ASIAIR subs): counts, and a live preview image that the
+    engine re-renders after every accepted sub (the URL carries the stack version, so it refreshes)."""
     try:
         from .engine.session import StackSession
-        from .engine_routes import _ID, stacks_root
+        from .engine_routes import _ID, live_preview_url, stacks_root
 
         root = stacks_root()
         if not root.exists():
@@ -241,22 +241,50 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                 continue
             if st.get("party_id") != party_id:
                 continue
-            accepted = st["counts"].get("accepted", 0)
+            counts = st.get("counts") or {}
+            accepted = counts.get("accepted", 0)
+            received = sum(v for k, v in counts.items() if k != "withdrawn")
             if best is None or accepted > best["accepted_count"]:
+                version = st.get("version") or 0
+                # The image URL carries the version that was actually RENDERED (written after preview.png), not
+                # the stack version, which is bumped before the render finishes: never an old image under a new URL.
+                try:
+                    rendered = int(((StackSession(d).m.get("last_render") or {}).get("version")) or 0)
+                except Exception:
+                    rendered = 0
+                has_preview = (d / "outputs" / "preview.png").exists() and accepted > 0 and rendered > 0
+                calib = _calibration_counts(d)
                 best = {
                     "name": st["name"],
                     "engine_stack_id": st["id"],
                     "accepted_count": accepted,
+                    "received_count": received,
+                    "rejected_count": counts.get("rejected", 0) + counts.get("failed", 0),
+                    "calibration_frames": calib,
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
-                    "stack_version": st.get("version") or 0,
-                    "status": "stacking" if accepted else "waiting",
-                    "preview_url": None,
+                    "stack_version": version,
+                    "status": "stacking" if accepted else ("processing" if received else "waiting"),
+                    "preview_url": live_preview_url(st["id"], rendered) if has_preview else None,
+                    "preview_version": rendered if has_preview else None,
                     "before_url": None,
                     "master_url": None,
                 }
         return best
     except Exception:
         return None
+
+
+def _calibration_counts(stack_dir) -> dict:
+    """Calibration frames received for this stack, by type (all members)."""
+    import json as _json
+    out: dict[str, int] = {}
+    for f in stack_dir.glob("calib/*/*/raw/frames.json"):
+        try:
+            for fr in _json.loads(f.read_text()):
+                out[fr["kind"]] = out.get(fr["kind"], 0) + 1
+        except Exception:
+            continue
+    return out
 
 
 def _stack_payload(target: Target | None) -> dict | None:

@@ -120,3 +120,15 @@ def test_party_stack_summary_prefers_engine_stack_when_target_is_empty(monkeypat
     assert party_logic.party_stack_summary(T(), 1)["name"] == "M45"
     monkeypatch.setattr(party_logic, "_engine_stack_payload", lambda pid: None)
     assert party_logic.party_stack_summary(None, 1) is None
+
+
+def test_double_tap_send_is_stored_once(env):
+    client, pid, auth = env
+    a = client.post(f"/api/parties/{pid}/chat", json={"body": "Test"}, headers=auth["Host"])
+    b = client.post(f"/api/parties/{pid}/chat", json={"body": "Test"}, headers=auth["Host"])
+    assert a.status_code == 200 and b.status_code == 200
+    assert a.json()["id"] == b.json()["id"]
+    msgs = [m for m in client.get(f"/api/parties/{pid}/chat", headers=auth["Host"]).json()["messages"] if m["kind"] == "chat"]
+    assert [m["body"] for m in msgs].count("Test") == 1
+    # A different message right after is still posted.
+    assert client.post(f"/api/parties/{pid}/chat", json={"body": "Second"}, headers=auth["Host"]).json()["id"] != a.json()["id"]

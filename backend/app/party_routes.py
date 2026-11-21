@@ -248,7 +248,29 @@ def list_messages(party_id: int, request: Request):
         db.close()
 
 
+def _age_seconds(ts) -> float:
+    from datetime import datetime, timezone
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - ts).total_seconds()
+
+
+import threading as _threading
+_chat_locks: dict[int, _threading.Lock] = {}
+_chat_locks_guard = _threading.Lock()
+
+
+def _chat_lock(user_id: int) -> _threading.Lock:
+    with _chat_locks_guard:
+        return _chat_locks.setdefault(user_id, _threading.Lock())
+
+
 def _send_chat(db, party: Party, viewer: User, body: str) -> dict:
+    with _chat_lock(viewer.id):  # serialises a person's own sends, so a double tap is caught below
+        return _send_chat_locked(db, party, viewer, body)
+
+
+def _send_chat_locked(db, party: Party, viewer: User, body: str) -> dict:
     if party.status == "closed":
         raise HTTPException(status_code=400, detail="This party is in the archive. Chat is closed.")
     _require_member(db, party, viewer)
@@ -259,6 +281,13 @@ def _send_chat(db, party: Party, viewer: User, body: str) -> dict:
         raise HTTPException(status_code=400, detail="Write a message first.")
     if len(text) > CHAT_MAX_LEN:
         raise HTTPException(status_code=400, detail=f"Keep messages under {CHAT_MAX_LEN} characters ({len(text)} now).")
+    # The same text from the same person within a few seconds is a double tap or a retry: return the
+    # message already stored instead of posting it again.
+    recent = db.scalar(select(PartyMessage).where(PartyMessage.party_id == party.id, PartyMessage.user_id == viewer.id,
+                                                  PartyMessage.kind == "chat", PartyMessage.deleted_at.is_(None))
+                       .order_by(PartyMessage.id.desc()).limit(1))
+    if recent is not None and recent.body == text and _age_seconds(recent.created_at) < 5:
+        return message_payload(db, recent)
     if not allow_chat(viewer.id):
         raise HTTPException(status_code=429, detail="Slow down a little. Five messages every twenty seconds.")
     message = PartyMessage(party_id=party.id, user_id=viewer.id, kind="chat", body=text)

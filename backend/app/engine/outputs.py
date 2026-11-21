@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 import zlib
 from pathlib import Path
@@ -95,5 +96,8 @@ def write_preview_png(path, display: np.ndarray, max_edge: int = 1600) -> Path:
     img = Image.fromarray(to_uint8(display))
     if max(img.size) > max_edge:
         img.thumbnail((max_edge, max_edge), Image.LANCZOS)
-    img.save(path, "PNG", optimize=True)
+    # Atomic: the live preview endpoint may read this file while the next sub's render is writing it.
+    tmp = path.with_name(path.name + ".tmp")
+    img.save(tmp, "PNG", optimize=True)
+    os.replace(tmp, path)
     return path
