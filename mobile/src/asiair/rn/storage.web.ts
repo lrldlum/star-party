@@ -42,3 +42,11 @@ export class ExpoQueueStore implements QueueStore {
 export function filePartFor(item: UploadItem): any {
   return new Blob((files.get(item.localPath) ?? []) as BlobPart[], { type: "application/fits" });
 }
+
+/** Web QA build: the watch state lives in localStorage (the phone keeps it in a file). */
+export const watchStore = {
+  load(): any | null {
+    try { const v = globalThis.localStorage?.getItem("st_watch_state"); return v ? JSON.parse(v) : null; } catch { return null; }
+  },
+  save(v: unknown) { try { globalThis.localStorage?.setItem("st_watch_state", JSON.stringify(v)); } catch { /* private mode */ } },
+};

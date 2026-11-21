@@ -1,14 +1,16 @@
-// Upload from ASIAIR: a guided wizard. Connect → Location → Flats? → Darks/biases? → Confirm → Area → Join party.
+// Upload from ASIAIR: a guided wizard. Connect → Location → Area → Pick subs → Flats? → Darks/biases? → Confirm → Join.
 // The last step joins the party and starts the upload in the background (src/asiair/rn/controller), then
 // opens the party's live view; the upload pill follows the user around the app.
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { isAsiairSsid } from "../../src/asiair/discovery";
 import { styles } from "../../src/asiair/rn/styles";
-import { canAdvance, emptyChoices, groupsInSources, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
+import { CALIBRATION_PER_KIND, canAdvance, emptyChoices, groupsInSources, pickCalibration, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
+import { BackButton } from "../../src/BackButton";
+import type { RemoteSub } from "../../src/asiair/listing";
 import { colors } from "../../src/theme";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
@@ -37,16 +39,34 @@ export default function UploadWizard() {
   }, [s.phase, s.listedAt]);
 
   const groups = useMemo(() => groupsInSources(s.groups, c.sourceKeys), [s.groups, c.sourceKeys]);
-  const counts = { flatCount: s.calibration.flat.length, darkCount: s.calibration.dark.length, biasCount: s.calibration.bias.length };
-  const ok = canAdvance(step, c, { connected: s.phase === "connected" && !s.listing, sources: s.sources });
   const picked = groups.filter((g) => c.groupKeys.includes(g.key));
-  const lightCount = picked.reduce((n, g) => n + g.count, 0);
+  const offered = useMemo(() => pickerSubs(s.groups, c), [s.groups, c]);
+  const chosen = useMemo(() => pickedSubs(s.groups, c), [s.groups, c]);
+  const capped = useMemo(() => pickCalibration(s.calibration, chosen.length ? chosen : offered), [s.calibration, chosen, offered]);
+  const counts = { flatCount: capped.flat.length, darkCount: capped.dark.length, biasCount: capped.bias.length };
+  const found = { flat: s.calibration.flat.length, dark: s.calibration.dark.length, bias: s.calibration.bias.length };
+  const ok = canAdvance(step, c, { connected: s.phase === "connected" && !s.listing, sources: s.sources });
+  const lightCount = chosen.length;
   const calCount = (c.flats ? counts.flatCount : 0) + (c.darks ? counts.darkCount + counts.biasCount : 0);
+
+  // Header Back walks back through the steps like the bottom Back; only step 1 leaves the wizard.
+  // Swipe-back would skip out of the wizard, so it is on only at step 1.
+  const navigation = useNavigation();
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      gestureEnabled: stepIndex === 0,
+      headerLeft: () => (stepIndex === 0
+        ? <BackButton fallback={party ? (`/party/${party}` as any) : "/(tabs)/tonight"} />
+        : <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={12} testID="header-back" onPress={() => back()} style={{ paddingRight: 12, paddingVertical: 4 }}>
+            <Text style={{ color: colors.ink, fontSize: 17 }}>‹ Back</Text>
+          </Pressable>),
+    });
+  }, [navigation, stepIndex, party]);
 
   function back() {
     setError("");
-    if (stepIndex === 0) return router.canGoBack() ? router.back() : router.replace("/(tabs)/tonight");
-    setStepIndex(stepIndex - 1);
+    if (stepIndex === 0) return router.canGoBack() ? router.back() : router.replace(party ? (`/party/${party}` as any) : "/(tabs)/tonight");
+    setStepIndex((i) => Math.max(0, i - 1));
   }
   function next() {
     setError("");
@@ -59,7 +79,7 @@ export default function UploadWizard() {
     setError("");
     try {
       await asiair.startUploadJob({ partyId: partyInfo.id, partyName: name ? String(name) : undefined, rigId: rig ? Number(rig) : null,
-        sourceKeys: c.sourceKeys, groupKeys: c.groupKeys, flats: !!c.flats, darks: !!c.darks });
+        sourceKeys: c.sourceKeys, lights: chosen, flats: !!c.flats, darks: !!c.darks });
       // The upload runs on its own; go watch the party. Back from there returns here.
       router.push({ pathname: "/party/[id]", params: { id: partyInfo.id } });
     } catch (e) {
@@ -103,22 +123,22 @@ export default function UploadWizard() {
 
         {step === "flats" ? (
           <>
-            <Text style={styles.muted}>{counts.flatCount ? `${counts.flatCount} flat frames found in the Flat folder.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up first.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
             <YesNo value={c.flats} onChange={(v) => setC({ ...c, flats: v })} />
           </>
         ) : null}
 
         {step === "darks" ? (
           <>
-            <Text style={styles.muted}>{counts.darkCount} darks and {counts.biasCount} biases found in the Dark and Bias folders. They remove hot pixels and sensor glow.</Text>
+            <Text style={styles.muted}>{found.dark} darks and {found.bias} biases in the Dark and Bias folders. Up to {CALIBRATION_PER_KIND} of each go up first (darks matching your subs' exposure, newest first), then the lights. They remove hot pixels and sensor glow.</Text>
             <YesNo value={c.darks} onChange={(v) => setC({ ...c, darks: v })} />
           </>
         ) : null}
 
         {step === "confirm" ? (
           <View style={styles.card} testID="wizard-summary">
-            {summaryLines(c, { sources: s.sources, ...counts }).map((l) => <Text key={l} style={styles.stepTitle}>{l}</Text>)}
-            <Text style={styles.mutedSmall}>Next: pick the area to send. Nothing is uploaded until you join the party.</Text>
+            {summaryLines(c, { sources: s.sources, ...counts, pickedCount: chosen.length, offeredCount: offered.length }).map((l) => <Text key={l} style={styles.stepTitle}>{l}</Text>)}
+            <Text style={styles.mutedSmall}>Nothing is uploaded until you join the party.</Text>
           </View>
         ) : null}
 
@@ -139,11 +159,13 @@ export default function UploadWizard() {
           )
         ) : null}
 
+        {step === "subs" ? <SubPicker subs={offered} chosen={chosen} onChange={(keys) => setC({ ...c, subKeys: keys })} /> : null}
+
         {step === "join" ? (
           <View style={styles.card}>
             <Text style={styles.stepTitle}>{partyInfo ? partyInfo.label : "Looking for tonight's party…"}</Text>
-            <Text style={styles.mutedSmall}>{lightCount} light subs ({picked.map((g) => g.target).join(", ")}) {calCount ? `+ ${calCount} calibration frames` : ""}</Text>
-            <Text style={styles.mutedSmall}>Joining adds you to the party and its chat, and starts the upload. It keeps going while you look around; keep the app open.</Text>
+            <Text style={styles.mutedSmall}>{lightCount} picked light subs ({picked.map((g) => g.target).join(", ")}) {calCount ? `+ ${calCount} calibration frames` : ""}</Text>
+            <Text style={styles.mutedSmall}>Joining adds you to the party and its chat, uploads these, then watches the ASIAIR and sends each new sub it saves. Keep the app open: iPhone pauses the watch in the background and catches up when you come back.</Text>
             <Pressable style={styles.button} onPress={joinAndUpload} disabled={busy || !partyInfo} testID="join-upload">
               {busy ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Join party and upload</Text>}
             </Pressable>
@@ -222,6 +244,42 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
           {s.steps.map((st, i) => <Text key={i} style={st.ok ? styles.okLine : styles.mutedSmall}>{st.ok ? "✓" : "·"} {st.method} {st.host}: {st.detail}</Text>)}
         </View>
       ) : null}
+    </>
+  );
+}
+
+const subKeyOf = (x: RemoteSub) => `${x.share}/${x.path}`;
+const when = (x: RemoteSub) => new Date(x.capturedAt || x.mtime).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** Multi-select of the existing light subs. No thumbnails: that would mean reading every 50 MB FITS over Wi-Fi. */
+function SubPicker({ subs, chosen, onChange }: { subs: RemoteSub[]; chosen: RemoteSub[]; onChange: (keys: string[]) => void }) {
+  const on = new Set(chosen.map(subKeyOf));
+  if (!subs.length) return <Text style={styles.muted}>No subs in this area yet. Press Next: new subs are picked up live after you join.</Text>;
+  return (
+    <>
+      <Text style={styles.muted} testID="picker-count">{on.size} of {subs.length} picked. Only these go up now; new subs saved after you join are added automatically.</Text>
+      <View style={{ flexDirection: "row", gap: 12 }}>
+        <Pressable style={[styles.ghost, { flex: 1 }]} onPress={() => onChange(subs.map(subKeyOf))} testID="pick-all"><Text style={styles.ghostText}>Select all</Text></Pressable>
+        <Pressable style={[styles.ghost, { flex: 1 }]} onPress={() => onChange([])} testID="pick-none"><Text style={styles.ghostText}>Select none</Text></Pressable>
+      </View>
+      {subs.map((x) => {
+        const k = subKeyOf(x);
+        const sel = on.has(k);
+        return (
+          <Pressable key={k} accessibilityRole="checkbox" accessibilityState={{ checked: sel }} testID={`pick-${x.name}`}
+            onPress={() => onChange(sel ? [...on].filter((y) => y !== k) : [...on, k])}
+            style={[styles.card, { flexDirection: "row", alignItems: "center", gap: 12 }, sel && { borderColor: colors.amber }]}>
+            <View style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: "#13202c", alignItems: "center", justifyContent: "center" }}>
+              <Text style={{ color: colors.muted, fontSize: 20 }}>✦</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.stepTitle} numberOfLines={1}>{x.target} · {when(x)}</Text>
+              <Text style={styles.mutedSmall}>{x.meta.exptime != null ? `${x.meta.exptime}s` : "? s"}{x.meta.filter ? ` · ${x.meta.filter}` : " · no filter"}{x.meta.gain != null ? ` · gain ${x.meta.gain}` : ""} · {x.name}</Text>
+            </View>
+            <Text style={{ color: sel ? colors.amber : colors.muted, fontSize: 20 }}>{sel ? "☑" : "☐"}</Text>
+          </Pressable>
+        );
+      })}
     </>
   );
 }

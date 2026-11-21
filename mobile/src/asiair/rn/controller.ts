@@ -9,12 +9,13 @@ import { discoverAsiair, DiscoveryStep, isAsiairSsid } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
 import { groupSubs, lightSources, LightSource, listCalibration, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
 import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
-import { groupsInSources } from "../wizard";
+import { pickCalibration } from "../wizard";
+import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey } from "../sync";
 import { httpSender, UploadItem, UploadQueue } from "../uploadQueue";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
-import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor } from "./storage";
+import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, watchStore } from "./storage";
 import { rnConnector } from "./transport";
 
 export type AsiairState = {
@@ -43,6 +44,8 @@ export type AsiairState = {
   job: UploadJob | null;
   progress: JobProgress | null;
   appState: AppStateStatus;
+  /** Live folder watch started by Join party: new light subs after go-live are copied and uploaded. */
+  watch: (WatchState & { partyId: string; stackId: string }) | null;
 };
 
 const initial: AsiairState = {
@@ -59,6 +62,7 @@ const initial: AsiairState = {
   job: null,
   progress: null,
   appState: "active",
+  watch: null,
 };
 
 let state = initial;
@@ -70,6 +74,9 @@ function set(patch: Partial<AsiairState>) {
     let job = state.job;
     if (job && progress?.done && job.phase === "uploading") job = { ...job, phase: "done" };
     state = { ...state, job, progress };
+  }
+  if ("watch" in patch) {
+    try { watchStore.save(state.watch); } catch { /* storage full: the in-memory watch keeps going */ }
   }
   listeners.forEach((l) => l());
 }
@@ -298,13 +305,14 @@ export const asiair = {
    * Wizard's last step: join the party and its stack, then copy + upload in the background.
    * Returns once the job is set up; screens can go back, close or open live view while it runs.
    */
-  async startUploadJob(o: { partyId: string; partyName?: string; rigId?: number | null; sourceKeys: string[]; groupKeys: string[]; flats: boolean; darks: boolean }) {
+  async startUploadJob(o: { partyId: string; partyName?: string; rigId?: number | null; sourceKeys: string[]; lights: RemoteSub[]; flats: boolean; darks: boolean; watch?: boolean }) {
     if (!conn) throw new Error("Connect to the ASIAIR first");
     await api(`/api/parties/${encodeURIComponent(o.partyId)}/join`, { method: "POST" });
     const stack = await this.usePartyStack(o.partyId, o.partyName, o.rigId ?? null);
-    const lights = groupsInSources(state.groups, o.sourceKeys).filter((g) => o.groupKeys.includes(g.key)).flatMap((g) => g.subs);
-    const cal = [...(o.flats ? state.calibration.flat : []), ...(o.darks ? [...state.calibration.dark, ...state.calibration.bias] : [])];
-    const subs = uploadOrder([...cal, ...lights]);
+    // Exactly the subs ticked in the picker, plus a capped, matching set of the chosen calibration.
+    const capped = pickCalibration(state.calibration, o.lights);
+    const cal = [...(o.flats ? capped.flat : []), ...(o.darks ? [...capped.dark, ...capped.bias] : [])];
+    const subs = uploadOrder([...cal, ...o.lights]);
     jobSubs = subs;
     const job: UploadJob = {
       id: `job-${Date.now().toString(36)}`, partyId: o.partyId, stackId: stack.id, stackName: stack.name ?? null,
@@ -312,9 +320,37 @@ export const asiair = {
       copied: [], copyFailed: [], phase: "copying", startedAt: Date.now(), pausedReason: null,
     };
     set({ job });
+    if (o.watch !== false) {
+      // Go live: everything on the card right now is "seen", so only subs saved from here on are swept in.
+      const present = state.groups.flatMap((g) => g.subs);
+      const sources = o.sourceKeys.length ? o.sourceKeys : state.sources.map((x) => x.key);
+      set({ watch: { ...startWatch(present, sources), partyId: o.partyId, stackId: stack.id } });
+      scheduleWatch(1000);
+    }
     void runJob();
     return job;
   },
+
+  pauseWatch() {
+    if (state.watch?.status === "watching") set({ watch: { ...state.watch, status: "paused" } });
+    if (watchTimer) clearTimeout(watchTimer);
+    watchTimer = null;
+  },
+
+  resumeWatch() {
+    if (!state.watch || state.watch.status === "stopped") return;
+    set({ watch: { ...state.watch, status: "watching", lastError: conn ? null : "Reconnect to the ASIAIR to keep watching." } });
+    scheduleWatch(0);
+  },
+
+  stopWatch() {
+    if (state.watch) set({ watch: { ...state.watch, status: "stopped" } });
+    if (watchTimer) clearTimeout(watchTimer);
+    watchTimer = null;
+  },
+
+  /** One check now (also what the timer and coming back to the app call). */
+  checkWatchNow() { return tickWatch(); },
 
   /** Retry what failed: uploads the server refused or dropped, and copies that broke off. */
   async retryJob() {
@@ -326,7 +362,7 @@ export const asiair = {
   },
 
   dismissJob() {
-    if (state.job && state.progress?.done) set({ job: null });
+    if (state.job && state.progress?.done && state.watch?.status !== "watching") set({ job: null });
   },
 
   async forgetPairedAsiair() {
@@ -344,6 +380,67 @@ export const asiair = {
 };
 
 let jobSubs: RemoteSub[] = [];
+let watchTimer: any = null;
+let watchBusy: Promise<void> | null = null;
+
+function scheduleWatch(ms: number) {
+  if (watchTimer) clearTimeout(watchTimer);
+  watchTimer = setTimeout(() => { watchTimer = null; void tickWatch(); }, ms);
+}
+
+/**
+ * Live folder watch, one pass: list the watched light folders (read-only), copy subs written after go-live that
+ * were never seen, queue them for the party's stack, and upload. A sub the ASIAIR is still writing is skipped
+ * until it is finished. Never writes, renames, moves or deletes anything on the ASIAIR.
+ */
+function tickWatch(): Promise<void> {
+  if (!watchBusy) watchBusy = tickWatchOnce().finally(() => {
+    watchBusy = null;
+    if (state.watch?.status === "watching" && state.appState === "active") scheduleWatch(state.watch.intervalSec * 1000);
+  });
+  return watchBusy;
+}
+
+async function tickWatchOnce() {
+  const w = state.watch;
+  if (!w || w.status !== "watching") return;
+  if (!conn) { set({ watch: { ...w, lastError: "Reconnect to the ASIAIR to keep watching.", lastCheckAt: Date.now() } }); return; }
+  try {
+    if (running) await running; // one SMB transfer at a time: let the job's copy finish first
+    const shares = [...new Set((w.sources.length ? w.sources.map((k) => k.split("|")[0]) : state.shares))];
+    const roots = [...new Set(w.sources.map((k) => k.split("|")[1]).filter(Boolean))];
+    const listed: RemoteSub[] = [];
+    for (const share of shares) listed.push(...(await listLights(conn, share, roots.length ? { roots } : {})));
+    const fresh = newSubs(listed, state.watch!);
+    let added: RemoteSub[] = [];
+    if (fresh.length) {
+      const q = await getQueue();
+      const results = await getSync().syncOnce(fresh);
+      for (const r of results) {
+        if (r.entry?.state !== "done" || !r.entry.localPath) continue; // still being written: next pass
+        added.push(r.sub);
+        await q.enqueue({ sourceKey: subKey(r.sub), localPath: r.entry.localPath, filename: r.sub.name, stackId: w.stackId, rig: "asiair",
+          frameType: "light", jobId: state.job?.id });
+      }
+      if (added.length && state.job && state.job.stackId === w.stackId) {
+        const have = new Set(state.job.files.map((f) => f.key));
+        const files = added.filter((x) => !have.has(subKey(x))).map((x) => ({ key: subKey(x), name: x.name, frameType: "light" as const }));
+        set({ job: { ...state.job, files: [...state.job.files, ...files], copied: [...new Set([...state.job.copied, ...added.map(subKey)])], phase: "uploading" } });
+      }
+      void q.pump();
+    }
+    const cur = state.watch!;
+    set({ watch: { ...cur, seen: [...new Set([...cur.seen, ...added.map(subKey)])], found: cur.found + added.length, lastCheckAt: Date.now(), lastError: null } });
+  } catch (e) {
+    set({ watch: { ...state.watch!, lastCheckAt: Date.now(), lastError: (e as Error).message } });
+  }
+}
+
+// A watch from before a restart comes back paused (the ASIAIR connection is gone); its seen-set is kept.
+try {
+  const saved = watchStore.load();
+  if (saved && saved.goLiveAt && saved.status !== "stopped") state = { ...state, watch: { ...saved, status: "paused", lastError: "Reconnect to the ASIAIR, then Resume." } };
+} catch { /* no saved watch */ }
 let running: Promise<void> | null = null;
 
 /** Copy the job's remaining files off the ASIAIR (resumable), queue each as it lands, then drain the queue. */
@@ -402,6 +499,7 @@ AppState.addEventListener?.("change", (next) => {
   set({ appState: next });
   if (next !== "active") return;
   queue?.wake();
+  if (state.watch?.status === "watching") void tickWatch(); // catch up on subs saved while the app was away
   if (state.job && (state.job.phase === "paused" || state.job.phase === "copying" || state.job.phase === "uploading")) void runJob();
 });
 

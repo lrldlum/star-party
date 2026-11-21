@@ -47,9 +47,14 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
     return () => clearInterval(t);
   }, [partyId, isMember]);
 
+  // One send at a time: a quick double tap used to post the same message several times.
+  const sendingRef = useRef(false);
+  const [sending, setSending] = useState(false);
   async function send() {
     const body = text.trim();
-    if (!body) return;
+    if (!body || sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
     setError("");
     try {
       await api(`/api/parties/${partyId}/chat`, { method: "POST", body: JSON.stringify({ body }) });
@@ -57,6 +62,9 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
       await poll();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
   }
   async function act(path: string, method = "POST") {
@@ -102,7 +110,7 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
             multiline onSubmitEditing={send} testID="chat-input" />
           <View style={s.row}>
             <Text style={[s.meta, over && { color: colors.rose }]}>{text.length}/{max}</Text>
-            <Pressable style={[s.button, { flex: 1 }, (over || !text.trim()) && { opacity: 0.4 }]} disabled={over || !text.trim()} accessibilityRole="button" accessibilityState={{ disabled: over || !text.trim() }} onPress={send} testID="chat-send">
+            <Pressable style={[s.button, { flex: 1 }, (over || !text.trim() || sending) && { opacity: 0.4 }]} disabled={over || !text.trim() || sending} accessibilityRole="button" accessibilityState={{ disabled: over || !text.trim() || sending }} onPress={send} testID="chat-send">
               <Text style={s.buttonText}>Send</Text>
             </Pressable>
           </View>

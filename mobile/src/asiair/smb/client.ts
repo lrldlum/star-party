@@ -86,7 +86,11 @@ export class SmbClient {
   isGuest = false;
   isAnonymous = false;
   private t: Transport;
-  private rx: Uint8Array = new Uint8Array(0);
+  // Received bytes not yet framed. Kept as a list of chunks and joined once per whole message: a 1 MB READ
+  // reply arrives in many small TCP chunks, and re-joining the buffer on every chunk was quadratic.
+  private rxParts: Uint8Array[] = [];
+  private rxLen = 0;
+  private rxNeed = -1;
   private nextId = 0;
   private credits = 1;
   private creditWaiters: (() => void)[] = [];
@@ -121,12 +125,23 @@ export class SmbClient {
   // ---- framing ----
 
   private onData(chunk: Uint8Array) {
-    this.rx = this.rx.length ? concat([this.rx, chunk]) : chunk.slice();
-    while (this.rx.length >= 4) {
-      const len = (this.rx[1] << 16) | (this.rx[2] << 8) | this.rx[3];
-      if (this.rx.length < 4 + len) break;
-      const msg = this.rx.slice(4, 4 + len);
-      this.rx = this.rx.slice(4 + len);
+    if (!chunk.length) return;
+    this.rxParts.push(chunk.slice());
+    this.rxLen += chunk.length;
+    for (;;) {
+      if (this.rxNeed < 0) {
+        if (this.rxLen < 4) return;
+        if (this.rxParts[0].length < 4) this.rxParts = [concat(this.rxParts)];
+        const h = this.rxParts[0];
+        this.rxNeed = 4 + ((h[1] << 16) | (h[2] << 8) | h[3]);
+      }
+      if (this.rxLen < this.rxNeed) return;
+      const all = this.rxParts.length === 1 ? this.rxParts[0] : concat(this.rxParts);
+      const msg = all.slice(4, this.rxNeed);
+      const rest = all.subarray(this.rxNeed);
+      this.rxParts = rest.length ? [rest.slice()] : [];
+      this.rxLen = rest.length;
+      this.rxNeed = -1;
       this.onMessage(msg);
     }
   }

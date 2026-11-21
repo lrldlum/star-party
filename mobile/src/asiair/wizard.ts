@@ -1,36 +1,84 @@
 // The ASIAIR upload wizard's steps and summary, kept pure so the order and skip rules are testable.
 import type { LightSource, RemoteSub, SubGroup } from "./listing";
 
-export type WizardStep = "connect" | "location" | "flats" | "darks" | "confirm" | "area" | "join";
-export const WIZARD_STEPS: WizardStep[] = ["connect", "location", "flats", "darks", "confirm", "area", "join"];
+export type WizardStep = "connect" | "location" | "area" | "subs" | "flats" | "darks" | "confirm" | "join";
+export const WIZARD_STEPS: WizardStep[] = ["connect", "location", "area", "subs", "flats", "darks", "confirm", "join"];
 export const STEP_TITLES: Record<WizardStep, string> = {
   connect: "Connect ASIAIR",
   location: "Location",
+  area: "Select the area",
+  subs: "Pick subs",
   flats: "Upload flats?",
   darks: "Upload darks or biases?",
   confirm: "Check your choices",
-  area: "Select the area",
   join: "Join the party",
 };
+
+/** At most this many calibration frames of each type go up: a master needs a handful, not months of them. */
+export const CALIBRATION_PER_KIND = 10;
 
 export type WizardChoices = {
   sourceKeys: string[]; // empty = every location
   flats: boolean | null;
   darks: boolean | null;
   groupKeys: string[];
+  /** Sync keys of the existing subs to upload; null = not chosen yet (the picker starts with all of them). */
+  subKeys: string[] | null;
 };
 
-export const emptyChoices: WizardChoices = { sourceKeys: [], flats: null, darks: null, groupKeys: [] };
+export const emptyChoices: WizardChoices = { sourceKeys: [], flats: null, darks: null, groupKeys: [], subKeys: null };
+
+const keyOf = (s: RemoteSub) => `${s.share}/${s.path}`;
+
+/** Lights the picker offers: the chosen areas in the chosen locations, newest first. */
+export function pickerSubs(groups: SubGroup[], c: WizardChoices): RemoteSub[] {
+  return groupsInSources(groups, c.sourceKeys).filter((g) => c.groupKeys.includes(g.key)).flatMap((g) => g.subs)
+    .sort((a, b) => Math.max(b.mtime, b.capturedAt) - Math.max(a.mtime, a.capturedAt));
+}
+
+/** The existing lights that will be uploaded: exactly the ones ticked (all of them until the user changes it). */
+export function pickedSubs(groups: SubGroup[], c: WizardChoices): RemoteSub[] {
+  const offer = pickerSubs(groups, c);
+  if (c.subKeys === null) return offer;
+  const on = new Set(c.subKeys);
+  return offer.filter((s) => on.has(keyOf(s)));
+}
+
+/**
+ * Calibration to send with these lights, capped per type and newest first. Darks prefer the lights'
+ * exposure (a dark only calibrates lights of the same length), flats the lights' filter.
+ */
+export function pickCalibration(cal: { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[] }, lights: RemoteSub[], perKind = CALIBRATION_PER_KIND) {
+  const newest = (xs: RemoteSub[]) => [...xs].sort((a, b) => Math.max(b.mtime, b.capturedAt) - Math.max(a.mtime, a.capturedAt));
+  const mode = <T,>(xs: (T | undefined)[]) => {
+    const n = new Map<T, number>();
+    for (const x of xs) if (x !== undefined) n.set(x, (n.get(x) ?? 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  };
+  const exp = mode(lights.map((l) => l.meta.exptime));
+  const filter = mode(lights.map((l) => l.meta.filter));
+  const prefer = (xs: RemoteSub[], match: (s: RemoteSub) => boolean) => {
+    const sorted = newest(xs);
+    const hit = sorted.filter(match);
+    return (hit.length ? hit : sorted).slice(0, perKind);
+  };
+  return {
+    flat: prefer(cal.flat, (f) => filter === undefined || f.meta.filter === filter),
+    dark: prefer(cal.dark, (d) => exp === undefined || d.meta.exptime === exp),
+    bias: newest(cal.bias).slice(0, perKind),
+  };
+}
 
 /** Can the user press Next on this step? */
 export function canAdvance(step: WizardStep, c: WizardChoices, ctx: { connected: boolean; sources: LightSource[] }): boolean {
   switch (step) {
     case "connect": return ctx.connected;
     case "location": return ctx.sources.length <= 1 || c.sourceKeys.length > 0;
+    case "area": return c.groupKeys.length > 0;
+    case "subs": return true; // zero is fine: upload nothing old, only what the live watch finds
     case "flats": return c.flats !== null;
     case "darks": return c.darks !== null;
     case "confirm": return true;
-    case "area": return c.groupKeys.length > 0;
     case "join": return true;
   }
 }
@@ -51,7 +99,7 @@ export function groupsInSources(groups: SubGroup[], sourceKeys: string[]): SubGr
     .filter((g) => g.count > 0);
 }
 
-export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; flatCount: number; darkCount: number; biasCount: number }): string[] {
+export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; flatCount: number; darkCount: number; biasCount: number; pickedCount?: number; offeredCount?: number }): string[] {
   const where = !ctx.sources.length
     ? "No light folders found yet"
     : c.sourceKeys.length
@@ -59,7 +107,9 @@ export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; fl
       : ctx.sources.map((s) => `${s.share} · ${s.root}`).join(", ");
   return [
     `Location: ${where}`,
-    `Flats: ${c.flats ? `yes (${ctx.flatCount} found)` : "no"}`,
-    `Darks and biases: ${c.darks ? `yes (${ctx.darkCount} darks, ${ctx.biasCount} biases found)` : "no"}`,
+    ...(ctx.pickedCount !== undefined ? [`Existing subs: ${ctx.pickedCount} of ${ctx.offeredCount ?? ctx.pickedCount} picked`] : []),
+    `Flats: ${c.flats ? `yes (${ctx.flatCount})` : "no"}`,
+    `Darks and biases: ${c.darks ? `yes (${ctx.darkCount} darks, ${ctx.biasCount} biases)` : "no"}`,
+    "After joining: new subs the ASIAIR saves are uploaded as they appear.",
   ];
 }

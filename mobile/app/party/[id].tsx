@@ -5,6 +5,7 @@ import { api, getServer, getToken } from "../../src/api";
 import { colors } from "../../src/theme";
 import { joinRig, type Rig } from "../../src/rigs";
 import { PartyChat } from "../../src/PartyChat";
+import { LivePreview, WatchCard } from "../../src/LivePreview";
 
 export default function PartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -30,7 +31,7 @@ export default function PartyRoom() {
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 4000);
+    const timer = setInterval(load, 3000); // live view: every new sub bumps the stack version
     let socket: WebSocket | null = null;
     (async () => {
       const base = await getServer();
@@ -79,14 +80,17 @@ export default function PartyRoom() {
           onRead={() => setData((d: any) => (d && d.chat_unread ? { ...d, chat_unread: 0 } : d))} />
       ) : (
         <>
-      <View style={styles.frame}>
-        {stack?.preview_url ? <Image source={{ uri: server + stack.preview_url }} style={styles.preview} /> : null}
-        {stack?.before_url ? (
+      {stack?.before_url ? (
+        <View style={styles.frame}>
+          <Image source={{ uri: server + stack.preview_url }} style={styles.preview} />
           <View style={[styles.before, { width: frameWidth * split / 100 }]}>
             <Image source={{ uri: server + stack.before_url }} style={{ width: frameWidth, height: 220 }} />
           </View>
-        ) : null}
-      </View>
+        </View>
+      ) : (
+        <LivePreview stack={stack} server={server} partyId={String(id)} width={frameWidth} />
+      )}
+      <WatchCard partyId={String(id)} />
       <Text style={styles.muted}>{hours} h · {stack ? stack.accepted_count : 0} subs · all filters{stack?.before_url ? " · drag the split between the last two masters" : ""}</Text>
       {stack?.before_url ? (
         <View style={styles.row}>

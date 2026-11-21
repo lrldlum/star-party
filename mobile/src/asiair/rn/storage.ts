@@ -76,3 +76,13 @@ export class ExpoQueueStore implements QueueStore {
 export function filePartFor(item: UploadItem): any {
   return { uri: item.localPath, name: item.filename, type: "application/fits" };
 }
+
+/** The live folder watch's state (go-live time and seen-set), so a restart never sweeps in old subs. */
+export const watchStore = {
+  load(): any | null {
+    const f = jsonFile("watch-state.json");
+    if (!f.exists) return null;
+    try { return JSON.parse(f.textSync()); } catch { return null; }
+  },
+  save(v: unknown) { jsonFile("watch-state.json").write(JSON.stringify(v)); },
+};

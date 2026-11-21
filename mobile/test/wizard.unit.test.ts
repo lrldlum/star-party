@@ -37,7 +37,8 @@ test("location step: one or no source needs no pick; several need one", () => {
 });
 
 test("wizard order and gates: connect, yes/no answers, area pick", () => {
-  assert.deepEqual(WIZARD_STEPS, ["connect", "location", "flats", "darks", "confirm", "area", "join"]);
+  assert.deepEqual(WIZARD_STEPS, ["connect", "location", "area", "subs", "flats", "darks", "confirm", "join"]);
+  assert.equal(canAdvance("subs", emptyChoices, { connected: true, sources: [] }), true);
   const ctx = { connected: false, sources: [] };
   assert.equal(canAdvance("connect", emptyChoices, ctx), false);
   assert.equal(canAdvance("connect", emptyChoices, { ...ctx, connected: true }), true);
@@ -47,7 +48,7 @@ test("wizard order and gates: connect, yes/no answers, area pick", () => {
   assert.equal(canAdvance("area", emptyChoices, ctx), false);
   assert.equal(canAdvance("area", { ...emptyChoices, groupKeys: ["M42|2026-11-21"] }, ctx), true);
   const lines = summaryLines({ ...emptyChoices, flats: true, darks: false }, { sources: [], flatCount: 3, darkCount: 2, biasCount: 1 });
-  assert.deepEqual(lines, ["Location: No light folders found yet", "Flats: yes (3 found)", "Darks and biases: no"]);
+  assert.deepEqual(lines, ["Location: No light folders found yet", "Flats: yes (3)", "Darks and biases: no", "After joining: new subs the ASIAIR saves are uploaded as they appear."]);
 });
 
 test("calibration uploads go first: bias, dark, flat, then lights", () => {
@@ -97,4 +98,44 @@ test("queue keeps frame type and the sender posts frame_type for calibration onl
   const r = await q.pump();
   assert.equal(r.uploaded, 2);
   assert.deepEqual(forms, [{ rig: "asiair", frame_type: "bias" }, { rig: "asiair" }]);
+});
+
+import { pickCalibration, pickedSubs, pickerSubs } from "../src/asiair/wizard";
+import { CLOCK_GRACE_MS, newSubs, startWatch } from "../src/asiair/watch";
+
+test("sub picker: all offered until changed, then exactly the ticked ones", () => {
+  const subs = [1, 2, 3, 4].map((n) => sub("EMMC Images", "Autorun/Light", "M42", n));
+  const groups = groupSubs(subs);
+  const c = { ...emptyChoices, groupKeys: groups.map((g) => g.key) };
+  assert.equal(pickerSubs(groups, c).length, 4);
+  assert.equal(pickedSubs(groups, c).length, 4); // null = all
+  const two = [subs[0], subs[2]].map((x) => `${x.share}/${x.path}`);
+  assert.deepEqual(pickedSubs(groups, { ...c, subKeys: two }).map((x) => x.name).sort(), [subs[0].name, subs[2].name].sort());
+  assert.equal(pickedSubs(groups, { ...c, subKeys: [] }).length, 0);
+});
+
+test("calibration is capped per type, newest first, darks matching the lights' exposure", () => {
+  const mk = (kind: string, n: number, exptime: number, mtime: number) => ({ ...sub("EMMC Images", `Autorun/${kind}`, kind, n, kind.toLowerCase()), meta: { exptime }, mtime, capturedAt: 0 });
+  const darks = [...Array.from({ length: 30 }, (_, i) => mk("Dark", i, 300, 100 + i)), ...Array.from({ length: 5 }, (_, i) => mk("Dark", 100 + i, 60, 50 + i))];
+  const bias = Array.from({ length: 40 }, (_, i) => mk("Bias", i, 0, i));
+  const lights = [sub("EMMC Images", "Autorun/Light", "M42", 1)]; // 60 s
+  const out = pickCalibration({ flat: [], dark: darks, bias }, lights, 10);
+  assert.equal(out.dark.length, 5);
+  assert.ok(out.dark.every((d) => d.meta.exptime === 60));
+  assert.equal(out.bias.length, 10);
+  assert.equal(out.bias[0].mtime, 39); // newest first
+});
+
+test("live watch: only unseen lights written after go-live, in watched folders", () => {
+  const goLive = Date.UTC(2026, 10, 21, 22, 0, 0);
+  const old = { ...sub("EMMC Images", "Autorun/Light", "M42", 1), mtime: goLive - 7 * 86400000 };
+  const present = { ...sub("EMMC Images", "Autorun/Light", "M42", 2), mtime: goLive - 60000 };
+  const w = startWatch([old, present], ["EMMC Images|Autorun/Light"], goLive);
+  const fresh = { ...sub("EMMC Images", "Autorun/Light", "M42", 3), mtime: goLive + 30000 };
+  const oldCopiedIn = { ...sub("EMMC Images", "Autorun/Light", "M42", 4), mtime: goLive - CLOCK_GRACE_MS - 1 };
+  const otherFolder = { ...sub("EMMC Images", "Plan/Light", "M42", 5), mtime: goLive + 30000 };
+  const flat = { ...sub("EMMC Images", "Autorun/Flat", "Flat", 6, "flat"), mtime: goLive + 30000 };
+  assert.deepEqual(newSubs([old, present, fresh, oldCopiedIn, otherFolder, flat], w).map((x) => x.name), [fresh.name]);
+  // Once copied it joins the seen-set and is never picked up again.
+  assert.deepEqual(newSubs([fresh], { ...w, seen: [...w.seen, `${fresh.share}/${fresh.path}`] }), []);
 });

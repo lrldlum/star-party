@@ -18,7 +18,7 @@ export function UploadBanner() {
     <View pointerEvents="box-none" style={[styles.wrap, { bottom: (path === "/asiair" ? 96 : 12) + insets.bottom }]}>
       <View style={[styles.pill, { borderColor: tone }]} accessibilityRole="summary" accessibilityLabel={`Upload ${p.percent} percent. ${p.label}`} testID="upload-banner">
         <Pressable style={{ flex: 1 }} onPress={() => router.push("/asiair/transfer")}>
-          <Text style={styles.title} numberOfLines={1}>{p.done ? "Upload finished" : job.phase === "paused" ? "Upload paused" : "Uploading to the party"} · {p.percent}%</Text>
+          <Text style={styles.title} numberOfLines={1}>{p.done ? (s.watch?.status === "watching" ? "Watching for new subs" : "Upload finished") : job.phase === "paused" ? "Upload paused" : "Uploading to the party"} · {p.percent}%</Text>
           <Text style={styles.sub} numberOfLines={1}>{p.label}</Text>
           <View style={styles.bar}><View style={[styles.fill, { width: `${p.percent}%`, backgroundColor: tone }]} /></View>
         </Pressable>
@@ -29,7 +29,7 @@ export function UploadBanner() {
           {p.failed || job.phase === "paused" ? (
             <Pressable onPress={() => asiair.retryJob()} hitSlop={8}><Text style={[styles.link, { color: colors.rose }]}>Retry</Text></Pressable>
           ) : null}
-          {p.done ? <Pressable onPress={() => asiair.dismissJob()} hitSlop={8}><Text style={styles.link}>Dismiss</Text></Pressable> : null}
+          {p.done && s.watch?.status !== "watching" ? <Pressable onPress={() => asiair.dismissJob()} hitSlop={8}><Text style={styles.link}>Dismiss</Text></Pressable> : null}
         </View>
       </View>
     </View>
