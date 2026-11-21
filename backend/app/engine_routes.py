@@ -598,6 +598,9 @@ def party_member(party_id: int | None, user_id: str) -> bool:
 def _can_download(s: StackSession, who: dict) -> None:
     if who["id"] in s.m["members"] or party_member(s.m.get("party_id"), who["id"]):
         return
+    # A stack retired when the host changed the party's target stays downloadable by that party's members.
+    if s.m.get("retired_party_id") is not None and party_member(s.m.get("retired_party_id"), who["id"]):
+        return
     raise HTTPException(403, "Only members of this Star Party can download its masters")
 
 

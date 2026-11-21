@@ -59,7 +59,7 @@ PYTHONPATH=backend pytest backend/tests/test_pipeline.py
 
 ## Star Party
 
-Star Party is the button on the home screen. Everyone nominates a target and casts one vote. If you share a location, each candidate shows its altitude and how many hours it stays above 30°. When voting closes, the leader opens a room: a websocket chat (report, host mute, host delete, and a short rate limit), the live master with a before/after slider, and a leaderboard by minutes. A solved sub from the phone or the ASIAIR bridge joins that room automatically when it lands on the winning field. Closed parties keep the final master, the chat, and the credits at `/parties`.
+Star Party is the button on the home screen. Everyone nominates a target and casts one vote. If you share a location, each candidate shows its altitude and how many hours it stays above 30°. When voting closes, the leader opens a room: a websocket chat (report, host mute, host delete, and a short rate limit), the live master with a before/after slider, and a leaderboard by minutes. A solved sub from the phone or the ASIAIR bridge joins that room automatically when it lands on the winning field. Closed parties keep the final master, the chat, and the credits at `/parties`. Several parties can run at once on any Messier, NGC or IC object, named object or RA/Dec, and the host can change the target; see [docs/STAR_PARTY.md](docs/STAR_PARTY.md). Target positions: CDS/SIMBAD (ODbL 1.0), Wenger et al. 2000, A&AS 143, 9.
 
 ## How a sub becomes part of a master
 

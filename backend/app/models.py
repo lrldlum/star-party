@@ -189,6 +189,9 @@ class Party(Base):
     winning_nomination_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The target the host picked (as typed or chosen in search). None on voted parties made before Nov 21 2026,
+    # which show the winning nomination / target name instead.
+    target_label: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
 
 class Nomination(Base):

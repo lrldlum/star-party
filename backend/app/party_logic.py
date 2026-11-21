@@ -30,8 +30,36 @@ def allow_chat(user_id: int, now: float | None = None) -> bool:
     return True
 
 
+OPEN = ("voting", "live")
+
+
 def open_party(db: Session) -> Party | None:
-    return db.scalar(select(Party).where(Party.status.in_(("voting", "live"))).order_by(Party.id.desc()))
+    """The newest open party (any host). Several can be open at once since Nov 21 2026."""
+    return db.scalar(select(Party).where(Party.status.in_(OPEN)).order_by(Party.id.desc()))
+
+
+def open_parties(db: Session) -> list[Party]:
+    return list(db.scalars(select(Party).where(Party.status.in_(OPEN)).order_by(Party.id.desc())).all())
+
+
+def current_party_for(db: Session, viewer: User | None) -> Party | None:
+    """What old builds call "the" party: the viewer's most recently joined open party, else the newest open one."""
+    from .models import PartyMember
+
+    if viewer is not None:
+        mine = db.scalar(
+            select(Party)
+            .join(PartyMember, PartyMember.party_id == Party.id)
+            .where(PartyMember.user_id == viewer.id, PartyMember.left_at.is_(None), Party.status.in_(OPEN))
+            .order_by(PartyMember.joined_at.desc(), Party.id.desc())
+        )
+        if mine is not None:
+            return mine
+        hosted = db.scalar(select(Party).where(Party.host_user_id == viewer.id, Party.status.in_(OPEN))
+                           .order_by(Party.id.desc()))
+        if hosted is not None:
+            return hosted
+    return open_party(db)
 
 
 def ensure_party(db: Session, host: User) -> Party:
@@ -47,15 +75,183 @@ def ensure_party(db: Session, host: User) -> Party:
     )
     db.add(party)
     db.flush()
-    for name in SUGGESTED:
-        found = next((row for row in BRIGHT_OBJECTS if row[0] == name), None)
-        if not found:
-            continue
-        db.add(Nomination(party_id=party.id, user_id=None, name=f"{found[0]} · {found[1]}", ra=found[2], dec=found[3]))
+    _seed_suggestions(db, party)
     db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body="Voting is open. One vote each. The winner is tonight's field."))
     db.commit()
     db.refresh(party)
     return party
+
+
+def _seed_suggestions(db: Session, party: Party, extra: dict | None = None) -> None:
+    names = []
+    if extra:
+        db.add(Nomination(party_id=party.id, user_id=party.host_user_id, name=extra["name"][:120],
+                          ra=extra["ra"], dec=extra["dec"]))
+        names.append(extra)
+    for name in SUGGESTED:
+        found = next((row for row in BRIGHT_OBJECTS if row[0] == name), None)
+        if not found:
+            continue
+        if any(angular_separation_deg(found[2], found[3], e["ra"], e["dec"]) < 0.3 for e in names):
+            continue
+        db.add(Nomination(party_id=party.id, user_id=None, name=f"{found[0]} · {found[1]}", ra=found[2], dec=found[3]))
+
+
+def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -> dict:
+    """{name, ra, dec} from a catalog name ("M45", "NGC 7000", "Pleiades") or a manual RA/Dec. ValueError if neither."""
+    from .pipeline import targets
+
+    label = (name or "").strip()
+    if ra is not None and dec is not None:
+        ra, dec = float(ra), float(dec)
+        if not (0 <= ra < 360 and -90 <= dec <= 90):
+            raise ValueError("RA must be 0–360° and Dec −90–90°.")
+        if not label:
+            found, source = resolve_name(ra, dec, simbad=False)
+            label = found if source == "bundled catalog" else f"RA {ra:.3f} Dec {dec:+.3f}"
+        return {"name": label[:160], "ra": ra, "dec": dec}
+    if not label:
+        raise ValueError("Pick a target: a catalog name like M45 or NGC 7000, or an RA and Dec.")
+    card = targets.resolve(label)
+    if card is None:
+        raise ValueError(f"No catalog object called \"{label}\". Try M31, NGC 7000, IC 434, Pleiades, or type RA and Dec.")
+    return {"name": card["name"][:160], "ra": float(card["ra"]), "dec": float(card["dec"])}
+
+
+def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
+                 vote_hours: float = 3.0) -> Party:
+    """A new party, alongside any others. With a target and no vote it goes live on that field at once;
+    otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
+    from .models import PartyMember
+
+    party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
+                  vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))))
+    db.add(party)
+    db.flush()
+    db.add(PartyMember(party_id=party.id, user_id=host.id))
+    if target and not voting:
+        record = target_for_field(db, target["name"], target["ra"], target["dec"])
+        party.status = "live"
+        party.target_id = record.id
+        party.target_label = target["name"]
+        party.vote_closes_at = utcnow()
+        db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
+                            body=f"{host.display_name} started a party on {target['name']}. "
+                                 "Subs uploaded here stack into this party's master."))
+    else:
+        _seed_suggestions(db, party, target)
+        db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
+                            body="Voting is open. One vote each. The winner is tonight's field."))
+    db.commit()
+    db.refresh(party)
+    return party
+
+
+def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
+    """Host only (checked by the route). Points the party at a new field.
+
+    Safest handling of subs already in (documented in docs/STAR_PARTY.md): nothing is moved or deleted. The
+    party's existing engine stack(s) were aligned on the old field, so they are retired from the party
+    (``party_id`` → ``retired_party_id``) with their subs, master and credits intact and still downloadable by
+    party members; the next upload starts a fresh stack on the new field. Legacy plate-solved subs stay on
+    their old Target row.
+    """
+    if party.status == "closed":
+        raise ValueError("This party is over; start a new one instead.")
+    old_label = party_target_label(db, party)
+    record = target_for_field(db, target["name"], target["ra"], target["dec"])
+    same_field = False
+    if party.target_id:
+        old = db.get(Target, party.target_id)
+        same_field = bool(old and angular_separation_deg(old.center_ra, old.center_dec, target["ra"], target["dec"])
+                          <= MATCH_RADIUS_DEG)
+    retired = [] if same_field else retire_engine_stacks(party.id, old_label, target["name"])
+    was_voting = party.status == "voting"
+    party.status = "live"
+    party.target_id = record.id
+    party.target_label = target["name"]
+    if was_voting:
+        party.vote_closes_at = utcnow()
+    kept = sum(item["accepted"] for item in retired)
+    note = f"{user.display_name} changed the target"
+    note += f" from {old_label} to {target['name']}." if old_label else f" to {target['name']}."
+    if kept:
+        note += (f" The {kept} sub(s) already stacked on {old_label} are kept in their own stack (still downloadable);"
+                 " new subs start a fresh stack on the new field.")
+    elif was_voting:
+        note += " Voting is closed."
+    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=note))
+    db.commit()
+    db.refresh(party)
+    return {"retired_stacks": retired, "message": note}
+
+
+def retire_engine_stacks(party_id: int, old_label: str | None, new_label: str) -> list[dict]:
+    """Detach the party's engine stacks (they are aligned on the old field). Nothing is deleted."""
+    out = []
+    try:
+        from .engine.session import StackSession
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.exists():
+            return out
+        for d in sorted(root.iterdir()):
+            if not d.is_dir() or not _ID.match(d.name):
+                continue
+            try:
+                s = StackSession(d)
+            except Exception:
+                continue
+            if s.m.get("party_id") != party_id:
+                continue
+            with s._locked():
+                s.m["party_id"] = None
+                s.m["retired_party_id"] = party_id
+                s.m["retired_note"] = f"Party target changed from {old_label or 'the old field'} to {new_label}."
+                s.m["retired_at"] = utcnow().isoformat()
+            out.append({"engine_stack_id": s.m["id"], "name": s.m.get("name"), "accepted": len(s.accepted_ids())})
+    except Exception:
+        pass
+    return out
+
+
+def retired_stacks(party_id: int) -> list[dict]:
+    out = []
+    try:
+        from .engine.session import StackSession
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.exists():
+            return out
+        for d in sorted(root.iterdir()):
+            if not d.is_dir() or not _ID.match(d.name):
+                continue
+            try:
+                s = StackSession(d)
+            except Exception:
+                continue
+            if s.m.get("retired_party_id") == party_id:
+                out.append({"engine_stack_id": s.m["id"], "name": s.m.get("name"), "accepted": len(s.accepted_ids()),
+                            "note": s.m.get("retired_note")})
+    except Exception:
+        pass
+    return out
+
+
+def party_target_label(db: Session, party: Party) -> str | None:
+    if party.target_label:
+        return party.target_label
+    if party.winning_nomination_id:
+        nom = db.get(Nomination, party.winning_nomination_id)
+        if nom:
+            return nom.name
+    if party.target_id:
+        target = db.get(Target, party.target_id)
+        if target:
+            return target.name
+    return None
 
 
 def _night_label() -> str:
@@ -115,21 +311,26 @@ def end_party(db: Session, party: Party) -> Party:
 
 
 def _target_for_nomination(db: Session, nomination: Nomination) -> Target:
+    return target_for_field(db, nomination.name, nomination.ra, nomination.dec)
+
+
+def target_for_field(db: Session, label: str, ra: float, dec: float) -> Target:
+    """The Target row for a field: an existing one within MATCH_RADIUS_DEG, else a new one."""
     best = None
     best_distance = MATCH_RADIUS_DEG
     for target in db.scalars(select(Target)).all():
-        distance = angular_separation_deg(nomination.ra, nomination.dec, target.center_ra, target.center_dec)
+        distance = angular_separation_deg(ra, dec, target.center_ra, target.center_dec)
         if distance < best_distance:
             best = target
             best_distance = distance
     if best:
         return best
-    name, source = resolve_name(nomination.ra, nomination.dec, simbad=False)
+    name, source = resolve_name(ra, dec, simbad=False)
     target = Target(
-        name=name if source == "bundled catalog" else nomination.name,
-        name_source=source,
-        center_ra=nomination.ra,
-        center_dec=nomination.dec,
+        name=(name if source == "bundled catalog" else label)[:160],
+        name_source=source if source == "bundled catalog" else "party host",
+        center_ra=ra,
+        center_dec=dec,
         status="collecting",
     )
     db.add(target)
@@ -138,31 +339,31 @@ def _target_for_nomination(db: Session, nomination: Nomination) -> Target:
 
 
 def live_party_target(db: Session, ra: float, dec: float) -> Target | None:
-    """The open party's field, when this solve lands on it."""
-    party = db.scalar(select(Party).where(Party.status == "live").order_by(Party.id.desc()))
-    if party is None or party.target_id is None:
-        return None
-    target = db.get(Target, party.target_id)
-    if target is None:
-        return None
-    if angular_separation_deg(ra, dec, target.center_ra, target.center_dec) <= MATCH_RADIUS_DEG:
-        return target
+    """The field of whichever live party this solve lands on (newest party first; several can be live)."""
+    parties = db.scalars(select(Party).where(Party.status == "live").order_by(Party.id.desc())).all()
+    for party in parties:
+        if party.target_id is None:
+            continue
+        target = db.get(Target, party.target_id)
+        if target is None:
+            continue
+        if angular_separation_deg(ra, dec, target.center_ra, target.center_dec) <= MATCH_RADIUS_DEG:
+            return target
     return None
 
 
 def note_master_updated(db: Session, target: Target) -> None:
-    party = db.scalar(select(Party).where(Party.target_id == target.id, Party.status == "live"))
-    if party is None:
-        return
+    parties = db.scalars(select(Party).where(Party.target_id == target.id, Party.status == "live")).all()
     minutes = target.total_exposure / 60.0
-    db.add(
-        PartyMessage(
-            party_id=party.id,
-            user_id=None,
-            kind="system",
-            body=f"Master updated · {target.accepted_count} subs · {minutes:.0f} min integration",
+    for party in parties:
+        db.add(
+            PartyMessage(
+                party_id=party.id,
+                user_id=None,
+                kind="system",
+                body=f"Master updated · {target.accepted_count} subs · {minutes:.0f} min integration",
+            )
         )
-    )
 
 
 def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer: User | None) -> dict:
@@ -208,7 +409,35 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             else None
         ),
         "stack": party_stack_summary(target, party.id),
+        # Added Nov 21 2026 (old builds ignore these).
+        "target": _target_card(db, party, target, viewer),
+        "member_count": member_count(db, party),
+        "previous_stacks": retired_stacks(party.id),
     }
+
+
+def member_count(db: Session, party: Party) -> int:
+    from .models import PartyMember
+
+    n = db.scalar(select(func.count()).select_from(PartyMember)
+                  .where(PartyMember.party_id == party.id, PartyMember.left_at.is_(None))) or 0
+    host_in = db.scalar(select(PartyMember.id).where(PartyMember.party_id == party.id,
+                                                     PartyMember.user_id == party.host_user_id))
+    return int(n) + (0 if host_in else 1)
+
+
+def _target_card(db: Session, party: Party, target: Target | None, viewer: User | None) -> dict | None:
+    label = party_target_label(db, party)
+    if target is None or label is None:
+        return None
+    sky = None
+    if viewer and viewer.latitude is not None and viewer.longitude is not None:
+        try:
+            sky = visibility(target.center_ra, target.center_dec, viewer.latitude, viewer.longitude)
+        except Exception:
+            sky = None
+    return {"name": label, "ra": target.center_ra, "dec": target.center_dec, "target_id": target.id,
+            "visibility": sky}
 
 
 def party_stack_summary(target: Target | None, party_id: int) -> dict | None:

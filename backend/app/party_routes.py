@@ -23,9 +23,13 @@ from .party_logic import (
     leaderboard,
     maybe_close_voting,
     message_payload,
+    change_target,
+    create_party,
+    current_party_for,
     open_party,
     party_member,
     party_payload,
+    resolve_target_spec,
 )
 from .pipeline.catalog import BRIGHT_OBJECTS
 from .pipeline.grouping import angular_separation_deg
@@ -39,6 +43,22 @@ class NominateBody(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     ra: float | None = None
     dec: float | None = None
+
+
+class TargetBody(BaseModel):
+    name: str | None = Field(default=None, max_length=160)
+    ra: float | None = None
+    dec: float | None = None
+
+
+class CreatePartyBody(BaseModel):
+    target: TargetBody | None = None
+    voting: bool = False  # True: open a vote (the host's pick, if any, is on the ballot with suggestions)
+    vote_hours: float = 3.0
+
+
+class PatchPartyBody(BaseModel):
+    target: TargetBody
 
 
 class VoteBody(BaseModel):
@@ -89,7 +109,73 @@ def _resolve_target(body: NominateBody) -> tuple[str, float, float]:
         label = f"{catalog_name} · {common}"
         if key in {catalog_name.lower(), common.lower(), label.lower()}:
             return label, ra, dec
-    raise HTTPException(status_code=400, detail="Name a catalog object, or send RA and Dec.")
+    # Any Messier / NGC / IC object or common name (Nov 21 2026).
+    try:
+        spec = resolve_target_spec(body.name, None, None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return spec["name"][:120], spec["ra"], spec["dec"]
+
+
+def _target_spec(body: TargetBody | None) -> dict | None:
+    if body is None or (not (body.name or "").strip() and (body.ra is None or body.dec is None)):
+        return None
+    try:
+        return resolve_target_spec(body.name, body.ra, body.dec)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/targets/search")
+def search_targets(q: str = "", limit: int = 20):
+    """Messier / NGC / IC / common names / 'NGC 7000' / 'RA Dec'. Offline (bundled CDS/SIMBAD snapshot)."""
+    from .pipeline import targets
+
+    return {"query": q, "results": targets.search(q, limit=limit), "credit": targets.CREDIT}
+
+
+@router.get("/api/targets/guess")
+def guess_target(object: str | None = None, plan: str | None = None, folder: str | None = None,
+                 filename: str | None = None):
+    """Suggest a party target from a FITS OBJECT header, an ASIAIR plan name, a folder or a file name."""
+    from .pipeline import targets
+
+    card = targets.guess_from_text(object, plan, folder, filename)
+    return {"suggestion": card}
+
+
+@router.post("/api/parties")
+def create_new_party(body: CreatePartyBody, request: Request):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        spec = _target_spec(body.target)
+        if spec is None and not body.voting:
+            raise HTTPException(status_code=400, detail="Pick a target, or start a vote.")
+        party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours)
+        return {**party_payload(db, party, viewer), "is_member": True}
+    finally:
+        db.close()
+
+
+@router.patch("/api/parties/{party_id}")
+def patch_party(party_id: int, body: PatchPartyBody, request: Request):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can change the target.")
+        spec = _target_spec(body.target)
+        if spec is None:
+            raise HTTPException(status_code=400, detail="Pick a target: a catalog name or an RA and Dec.")
+        try:
+            result = change_target(db, party, viewer, spec)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {**party_payload(db, party, viewer), "is_member": True, "change": result}
+    finally:
+        db.close()
 
 
 @router.get("/api/parties/current")
@@ -97,7 +183,7 @@ def current_party(request: Request):
     db = session()
     try:
         viewer = _viewer(db, request, required=False)
-        party = open_party(db)
+        party = current_party_for(db, viewer)
         if party is None:
             if viewer is None:
                 return {"party": None}
@@ -110,11 +196,30 @@ def current_party(request: Request):
 
 
 @router.get("/api/parties")
-def list_parties():
+def list_parties(request: Request, status: str = "all"):
+    """status=open (voting or live), closed, or all (default, as before). Signed-in callers also get
+    is_member and target visibility from their saved location."""
+    from .models import PartyMember
+
     db = session()
     try:
-        rows = db.scalars(select(Party).order_by(Party.id.desc())).all()
-        return {"parties": [party_payload(db, row, None) for row in rows]}
+        viewer = _viewer(db, request, required=False)
+        query = select(Party).order_by(Party.id.desc())
+        if status == "open":
+            query = query.where(Party.status.in_(("voting", "live")))
+        elif status == "closed":
+            query = query.where(Party.status == "closed")
+        rows = db.scalars(query).all()
+        mine = set()
+        if viewer is not None:
+            mine = set(db.scalars(select(PartyMember.party_id).where(PartyMember.user_id == viewer.id,
+                                                                     PartyMember.left_at.is_(None))).all())
+        out = []
+        for row in rows:
+            payload = party_payload(db, row, viewer)
+            payload["is_member"] = bool(viewer and (row.id in mine or row.host_user_id == viewer.id))
+            out.append(payload)
+        return {"parties": out}
     finally:
         db.close()
 

@@ -37,6 +37,8 @@ def init_db() -> None:
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_subs_channel ON subs (channel)"))
         # Party chat unread tracking (Nov 21 2026).
         conn.execute(text("ALTER TABLE party_members ADD COLUMN IF NOT EXISTS last_read_message_id INTEGER"))
+        # Many parties, any target, host can change it (Nov 21 2026). Nullable: old rows keep working.
+        conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS target_label VARCHAR(160)"))
 
 
 def session():
