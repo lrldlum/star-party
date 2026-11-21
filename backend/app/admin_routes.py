@@ -1,0 +1,127 @@
+"""Admin-only cleanup: delete a (test) account, delete an engine stack. Not open to normal users.
+
+Allowed when either
+  * the caller's token belongs to an email in ADMIN_EMAILS (comma-separated env list), or
+  * ADMIN_LOCAL=1 (the default) and the request comes from the box itself: a loopback/private address and none of
+    the headers Cloudflare adds to every tunnelled request (so nobody on the internet can use this path).
+Account delete also requires ?confirm_email= to match the account exactly, refuses admins and party hosts,
+and by default only @example.com accounts (pass allow_real=1 to override).
+"""
+from __future__ import annotations
+
+import os
+import shutil
+
+from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy import delete, select, update
+
+from .db import session
+from .security import resolve_user
+
+router = APIRouter()
+
+
+def _admin_emails() -> set[str]:
+    return {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
+
+
+def require_admin(request: Request) -> str:
+    """Returns who is acting ('local' or the admin email); raises 403 otherwise."""
+    if request.headers.get("authorization"):
+        db = session()
+        try:
+            user = resolve_user(db, request, required=False)
+        finally:
+            db.close()
+        if user and user.email.lower() in _admin_emails():
+            return user.email
+    if os.environ.get("ADMIN_LOCAL", "1") == "1":
+        from .diag_routes import _box_only
+
+        try:
+            _box_only(request)
+            return "local"
+        except HTTPException:
+            pass
+    raise HTTPException(403, "admin only")
+
+
+@router.delete("/api/admin/users/{user_id}")
+def delete_user(user_id: int, request: Request, confirm_email: str = "", allow_real: int = 0):
+    actor = require_admin(request)
+    from .models import (Device, Follow, Nomination, Notification, PairCode, Party, PartyMember, PartyMessage, PartyMute,
+                         PartyReport, PushToken, Rig, Sub, Upload, User, Vote)
+    from .storage import delete_key
+
+    db = session()
+    try:
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(404, "no such user")
+        if not confirm_email or confirm_email.strip().lower() != user.email.lower():
+            raise HTTPException(409, "confirm_email must match the account's email exactly")
+        if user.email.lower() in _admin_emails():
+            raise HTTPException(409, "refusing to delete an admin")
+        if not allow_real and not user.email.lower().endswith("@example.com"):
+            raise HTTPException(409, "only @example.com test accounts unless allow_real=1")
+        if db.scalar(select(Party.id).where(Party.host_user_id == user_id).limit(1)) is not None:
+            raise HTTPException(409, "this account hosts a party; refusing")
+        objects = []
+        for sub in db.scalars(select(Sub).where(Sub.user_id == user_id)).all():
+            objects += [k for k in (sub.object_key, getattr(sub, "thumb_key", None)) if k]
+        removed_objects = 0
+        for key in objects:
+            try:
+                delete_key(key)
+                removed_objects += 1
+            except Exception:
+                pass
+        counts = {}
+        for model in (Sub, Upload, Device, PairCode, Follow, PushToken, Vote, PartyMute, PartyReport, Notification,
+                      PartyMember, Rig):
+            counts[model.__tablename__] = db.execute(delete(model).where(model.user_id == user_id)).rowcount
+        for model in (PartyMessage, Nomination):  # keep the room history readable, unattributed
+            counts[f"{model.__tablename__}_unlinked"] = db.execute(update(model).where(model.user_id == user_id).values(user_id=None)).rowcount
+        email = user.email
+        db.delete(user)
+        db.commit()
+        return {"deleted_user": user_id, "email": email, "rows": counts, "objects": removed_objects, "by": actor}
+    finally:
+        db.close()
+
+
+@router.delete("/api/admin/stacks/{stack_id}")
+def delete_stack(stack_id: str, request: Request, refuse_party: int = 1):
+    actor = require_admin(request)
+    from .engine_routes import _ID, _lock, stacks_root
+    from .engine.session import StackSession
+
+    if not _ID.match(stack_id):
+        raise HTTPException(404, "no such stack")
+    root = stacks_root() / stack_id
+    if not root.exists():
+        raise HTTPException(404, "no such stack")
+    try:
+        party_id = StackSession(root).m.get("party_id")
+    except Exception:
+        party_id = None
+    if party_id is not None and refuse_party:
+        raise HTTPException(409, f"stack belongs to party {party_id}; refusing (refuse_party=0 to override)")
+    files = sum(1 for p in root.rglob("*") if p.is_file())
+    nbytes = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+    with _lock(stack_id):
+        shutil.rmtree(root)
+    removed_objects = 0
+    try:  # any object-store copies keyed by this stack id
+        from .config import get_settings
+        from .storage import client
+
+        bucket = get_settings().s3_bucket
+        for prefix in (f"stacks/{stack_id}/", f"engine/{stack_id}/", f"{stack_id}/"):
+            resp = client().list_objects_v2(Bucket=bucket, Prefix=prefix)
+            for o in resp.get("Contents", []) or []:
+                client().delete_object(Bucket=bucket, Key=o["Key"])
+                removed_objects += 1
+    except Exception:
+        pass
+    return {"deleted_stack": stack_id, "files": files, "bytes": nbytes, "objects": removed_objects, "by": actor}
