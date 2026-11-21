@@ -207,8 +207,45 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             if viewer and viewer.latitude is not None
             else None
         ),
-        "stack": _stack_payload(target),
+        "stack": _stack_payload(target) or _engine_stack_payload(party.id),
     }
+
+
+def _engine_stack_payload(party_id: int) -> dict | None:
+    """The party's engine stack (where phones send ASIAIR subs) when no shared target exists yet."""
+    try:
+        from .engine.session import StackSession
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.exists():
+            return None
+        best = None
+        for d in sorted(root.iterdir()):
+            if not d.is_dir() or not _ID.match(d.name):
+                continue
+            try:
+                st = StackSession(d).status()
+            except Exception:
+                continue
+            if st.get("party_id") != party_id:
+                continue
+            accepted = st["counts"].get("accepted", 0)
+            if best is None or accepted > best["accepted_count"]:
+                best = {
+                    "name": st["name"],
+                    "engine_stack_id": st["id"],
+                    "accepted_count": accepted,
+                    "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
+                    "stack_version": st.get("version") or 0,
+                    "status": "stacking" if accepted else "waiting",
+                    "preview_url": None,
+                    "before_url": None,
+                    "master_url": None,
+                }
+        return best
+    except Exception:
+        return None
 
 
 def _stack_payload(target: Target | None) -> dict | None:
