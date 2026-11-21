@@ -213,12 +213,19 @@ export class AsiairSync {
     const tries = this.o.linkRetries ?? 5;
     const t0 = this.now();
     let startBytes = -1;
+    let lastFailAt = -1; // .part bytes at the previous failure
+    let reconnects = 0;
     for (let attempt = 0; ; attempt++) {
       const r = await this.downloadOnce(sub, fileIndex, fileCount, (from) => { if (startBytes < 0) startBytes = from; });
+      // "About 5 tries" means 5 failures in a row without progress: a long file on a link that drops every
+      // minute or so keeps going as long as each connection moves at least 1 MB.
+      const at = r.entry?.bytes ?? 0;
+      if (r.link && lastFailAt >= 0 && at - lastFailAt >= 1024 * 1024) attempt = 0;
+      if (r.link) lastFailAt = at;
       if (r.outcome === "downloaded" || r.outcome === "resumed") {
         const secs = (this.now() - t0) / 1000;
         const bytes = sub.size - Math.max(0, startBytes);
-        this.ev("read_file_mbps", { file: sub.name, bytes, seconds: Math.round(secs * 10) / 10, mbps: secs > 0 ? Math.round((bytes / 1e6 / secs) * 100) / 100 : null, retries: attempt, level: this.tuner?.label() });
+        this.ev("read_file_mbps", { file: sub.name, bytes, seconds: Math.round(secs * 10) / 10, mbps: secs > 0 ? Math.round((bytes / 1e6 / secs) * 100) / 100 : null, retries: reconnects, level: this.tuner?.label() });
       }
       if (!r.link || attempt >= tries || this.o.signal?.aborted) {
         const { link: _l, ...out } = r;
@@ -235,6 +242,7 @@ export class AsiairSync {
       this.conn.drop();
       await this.sleep(wait);
       if (this.o.signal?.aborted) return { sub, outcome: "aborted", detail: "aborted" };
+      reconnects++;
       this.ev("smb_reconnect", { file: sub.name, attempt: attempt + 1, delayMs: wait });
     }
   }

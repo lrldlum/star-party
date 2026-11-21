@@ -132,6 +132,17 @@ test("sync: gives up after linkRetries reconnects, keeps the partial for the nex
   assert.match(r.detail!, /gave up after 3 reconnects/);
 });
 
+test("sync: the retry budget is per stretch without progress, so a link dropping every few MB still finishes", async () => {
+  const size = 2880 * 4000; // ~11.5 MB, a drop after every ~1.5 MB: 7 drops > linkRetries 3
+  const data = content(size);
+  const fails = Array.from({ length: 7 }, (_, i) => ({ afterBytes: Math.round((i + 1) * 1.5 * MB), kind: "drop" as const }));
+  const { conn } = flakyConn(data, fails);
+  const sync = new AsiairSync(conn, new MemorySyncStore(), nodeSink, { localRoot: mkdtempSync(join(tmpdir(), "smbres-")), settleMs: 0, linkRetries: 3, backoffMs: () => 0 });
+  const [r] = await sync.syncOnce([mkSub(size)]);
+  assert.ok(r.outcome === "resumed" || r.outcome === "downloaded", r.detail ?? r.outcome);
+  assert.deepEqual(new Uint8Array(readFileSync(r.entry!.localPath!)), data);
+});
+
 test("verifyLocalCopy: catches a truncated copy (vs the ASIAIR size and vs the FITS header)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "verify-"));
   const p = join(dir, "Light_0001.fit");
