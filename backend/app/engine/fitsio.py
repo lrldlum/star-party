@@ -210,3 +210,37 @@ def load_fits(path: str | Path) -> tuple[np.ndarray, fits.Header, SubHeader]:
     if image.ndim == 3:
         info.height, info.width = image.shape[:2]
     return image, header, info
+
+
+def truncation_problem(head: bytes, total: int, name: str = "file") -> str | None:
+    """A FITS upload shorter than its own primary header promises (a partial copy from the phone)? Returns the reason,
+    or None when it is whole or not parseable as FITS here (left to the normal loader)."""
+    B = 2880
+    if total <= 0 or not head.startswith(b"SIMPLE  ="):
+        return None
+    cards: dict[str, str] = {}
+    hdr_len = 0
+    for off in range(0, len(head) - 79, 80):
+        card = head[off:off + 80].decode("ascii", "replace")
+        key = card[:8].strip()
+        if key == "END":
+            hdr_len = ((off + 80 + B - 1) // B) * B
+            break
+        if card[8:10] == "= ":
+            cards[key] = card[10:].split("/")[0].strip()
+    if not hdr_len:
+        return None if len(head) < 36 * B else f"{name}: no END card in the FITS header"
+    try:
+        bitpix = abs(int(cards.get("BITPIX", "0")))
+        naxis = int(cards.get("NAXIS", "0"))
+        n = 1 if naxis else 0
+        for i in range(1, naxis + 1):
+            n *= int(cards.get(f"NAXIS{i}", "0"))
+    except ValueError:
+        return None
+    data = n * bitpix // 8
+    expected = hdr_len + ((data + B - 1) // B) * B
+    if total < hdr_len + data:
+        return (f"{name} is truncated: {total / 1e6:.1f} of {expected / 1e6:.1f} MB arrived (size from its FITS header). "
+                "Partial copy; re-copy it from the ASIAIR")
+    return None

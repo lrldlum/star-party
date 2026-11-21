@@ -57,6 +57,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from .engine.channels import BLEND_MODES, CHANNELS, COMBINE_MODES, OTHER
+from .engine.fitsio import truncation_problem
 from .engine.session import ACTIVE, SessionError, StackSession
 from .engine.stretch import StretchParams, apply_stretch
 
@@ -212,6 +213,15 @@ def leave_stack(stack_id: str, body: LeaveBody | None = None, who: dict = Depend
     return {**result, "status": s.status()}
 
 
+def _reject_truncated(path: Path, filename: str | None):
+    """Never parse (or stack) a partial copy: 422 with the real reason instead of a decoder error."""
+    with open(path, "rb") as fh:
+        head = fh.read(2880 * 36)
+    why = truncation_problem(head, path.stat().st_size, filename or "sub")
+    if why:
+        raise HTTPException(422, why)
+
+
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
                rig_id: int | None = Form(None), frame_type: str = Form("light"),
@@ -238,6 +248,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
         path = Path(tmp) / "sub.fits"
         with open(path, "wb") as fh:
             shutil.copyfileobj(file.file, fh)
+        _reject_truncated(path, file.filename)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
         with _lock(stack_id):
             s = _open(stack_id)  # inside the lock: a retry's sha256 duplicate check sees the first copy
@@ -286,6 +297,7 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
                 h.update(chunk)
                 fh.write(chunk)
         digest = h.hexdigest()
+        _reject_truncated(Path(tmp_name), file.filename)
         with _lock(stack_id):
             s = _open(stack_id)  # fresh manifest inside the lock
             for sub in s.m["subs"].values():
@@ -647,6 +659,9 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
         added = 0
         for f in files:
             data = f.file.read()
+            why = truncation_problem(data[:2880 * 36], len(data), f.filename or "calibration frame")
+            if why:
+                raise HTTPException(422, why)
             digest = hashlib.sha256(data).hexdigest()
             if (kind, digest) in known:
                 continue  # same frame sent twice (retry): keep one copy

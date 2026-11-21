@@ -115,3 +115,27 @@ def test_left_member_gets_409_before_anything_is_stored(client, tmp_path):
     r = _post(client, sid, write_lights(tmp_path / "l", justin_rig(), 1)[0], user="amy")
     assert r.status_code == 409
     assert not list((engine_routes.stacks_root() / sid / "incoming").glob("*")) if (engine_routes.stacks_root() / sid / "incoming").exists() else True
+
+
+def test_truncated_fits_is_refused_with_the_real_reason(client, tmp_path):
+    """A partial copy (phone cut off mid-file) must not be parsed or stacked: 422 naming truncation, nothing kept."""
+    from app.engine.fitsio import truncation_problem
+
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    whole = write_lights(tmp_path / "t", justin_rig(), 1)[0]
+    raw = whole.read_bytes()
+    assert truncation_problem(raw[:2880 * 36], len(raw)) is None
+    short = tmp_path / "Light_short.fit"
+    short.write_bytes(raw[: len(raw) // 3])
+    r = _post(client, sid, short)
+    assert r.status_code == 422
+    assert "truncated" in r.json()["detail"] and "Light_short.fit" in r.json()["detail"]
+    s = engine_routes._open(sid)
+    assert not s.m["subs"] and not list((s.root / "incoming").glob("*"))
+    # calibration frames too
+    r = client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair", "frame_type": "dark"},
+                    files={"file": ("Dark_short.fit", raw[: len(raw) // 2], "application/fits")}, headers=H("justin"))
+    assert r.status_code == 422 and "truncated" in r.json()["detail"]
+    # the whole file still goes in
+    assert _post(client, sid, whole).status_code == 202
+    engine_routes.wait_ingest()
