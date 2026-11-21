@@ -71,9 +71,9 @@ export default function PartyRoom() {
     setError("");
     try {
       const r = await changePartyTarget(String(id), t);
+      await load();
       setChanging(false);
       setNotice(r.change?.message ?? "");
-      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change the target.");
     } finally {
