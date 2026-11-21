@@ -15,9 +15,9 @@ import { runLightsFirst } from "../pipeline";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey } from "../sync";
-import { httpSender, UploadItem, UploadQueue } from "../uploadQueue";
+import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
-import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, watchStore } from "./storage";
+import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, watchStore } from "./storage";
 import { rnConnector } from "./transport";
 
 export type AsiairState = {
@@ -83,6 +83,9 @@ function set(patch: Partial<AsiairState>) {
   if ("watch" in patch) {
     try { watchStore.save(state.watch); } catch { /* storage full: the in-memory watch keeps going */ }
   }
+  if ("job" in patch) {
+    try { jobStore.save(state.job ? { job: state.job, subs: jobSubs } : null); } catch { /* the in-memory job keeps going */ }
+  }
   listeners.forEach((l) => l());
 }
 
@@ -144,6 +147,7 @@ async function getQueue(): Promise<UploadQueue> {
 }
 
 let readStart: { name: string; at: number; from: number } | null = null;
+let copyJobId: string | null = null;
 let lastReadMark = 0;
 let lastUpMark = 0;
 let jobPhase: "lights" | "calibration" | null = null;
@@ -159,7 +163,8 @@ function getSync(): AsiairSync {
     sync = new AsiairSync(conn, new ExpoSyncStore(), expoSink, {
       localRoot: asiairRoot(),
       settleMs: 1500,
-      signal: abort,
+      // Stop a copy that belongs to a cancelled or replaced job, as well as an explicit Stop.
+      signal: { get aborted() { return abort.aborted || (copyJobId !== null && copyJobId !== (state.job?.id ?? null)); } } as any,
       window: 8, // 8 x 1 MB READs in flight (large-MTU ASIAIR); still read-only
       onFileStart: (sub, from) => {
         readStart = { name: sub.name, at: Date.now(), from };
@@ -175,6 +180,7 @@ function getSync(): AsiairSync {
         set({ transfer: { ...state.transfer, active: true, current: p.sub.name, bytes: p.bytes, total: p.total, fileIndex: p.fileIndex, fileCount: p.fileCount, mbps } });
       },
       onFileDone: async (entry, sub) => {
+        if (copyJobId !== null && copyJobId !== state.job?.id) return; // a cancelled/replaced job's file: keep it on the phone only
         diag("read_end", { jobId: state.job?.id, file: sub.name, bytes: entry.size, total: entry.size,
           mbps: readStart && readStart.name === sub.name ? rate((entry.size ?? 0) - readStart.from, Date.now() - readStart.at) : null });
         const job = state.job;
@@ -232,6 +238,7 @@ export const asiair = {
       await setPairedAsiair(paired).catch(() => {});
     }
     set({ phase: "connected", host: found.host, via: found.via, shares: found.shares, pairedHost: paired });
+    if (state.job && state.job.phase === "paused") void runJob(); // a job from before a relaunch copies the rest
     return true;
   },
 
@@ -270,8 +277,24 @@ export const asiair = {
   },
 
   cancel() {
-    diag("job_cancel", { jobId: state.job?.id });
     abort.aborted = true;
+  },
+
+  /**
+   * Cancel the wizard upload: stop the ASIAIR copy, abort the upload in flight (the server keeps nothing of a
+   * half-sent file) and drop every queued file of this job. Files already on the server stay there.
+   * A cancelled job never comes back (also not after a relaunch).
+   */
+  async cancelJob() {
+    const job = state.job;
+    if (!job) return;
+    diag("job_cancel", { jobId: job.id });
+    const q = await getQueue();
+    jobSubs = [];
+    set({ job: null, upload: null, transfer: { ...initial.transfer } }); // the copy loop sees the job is gone and stops
+    const dropped = await q.cancelJob(job.id);
+    diag("job_cancelled", { jobId: job.id, dropped });
+    set({ queue: queueSummary(q.items) });
   },
 
   async startLive(share: string, target: string, intervalSec = 10) {
@@ -333,7 +356,8 @@ export const asiair = {
         connection: conn,
         pairedHost,
         storage,
-        signal: abort,
+        // Stop a copy that belongs to a cancelled or replaced job, as well as an explicit Stop.
+      signal: { get aborted() { return abort.aborted || (copyJobId !== null && copyJobId !== (state.job?.id ?? null)); } } as any,
         onAsiairNetwork: async () => {
           const wifi = await this.refreshWifi();
           if (isAsiairSsid(wifi?.ssid)) return true;
@@ -367,13 +391,19 @@ export const asiair = {
     const capped = pickCalibration(state.calibration, o.lights);
     const cal = [...(o.flats ? capped.flat : []), ...(o.darks ? [...capped.dark, ...capped.bias] : [])];
     const subs = uploadOrder([...cal, ...o.lights]);
-    jobSubs = subs;
     const job: UploadJob = {
       id: `job-${Date.now().toString(36)}`, partyId: o.partyId, stackId: stack.id, stackName: stack.name ?? null,
       files: subs.map((s) => ({ key: subKey(s), name: s.name, frameType: s.frameType ?? "light" })),
       copied: [], copyFailed: [], phase: "copying", startedAt: Date.now(), pausedReason: null,
     };
-    if (state.job && state.job.phase !== "done") diag("job_replace", { jobId: state.job.id, by: job.id });
+    jobSubs = subs;
+    const old = state.job;
+    if (old && old.phase !== "done") {
+      // A new upload replaces the old one: its unsent files are dropped, its copy stops.
+      diag("job_replace", { jobId: old.id, by: job.id });
+      const q = await getQueue();
+      await q.cancelJob(old.id);
+    }
     set({ job });
     diag("job_created", { jobId: job.id, partyId: o.partyId, stackId: stack.id, lights: o.lights.length, calibration: cal.length,
       bytes: subs.reduce((n, x) => n + (x.size ?? 0), 0) });
@@ -419,7 +449,7 @@ export const asiair = {
   },
 
   dismissJob() {
-    if (state.job && state.progress?.done && state.watch?.status !== "watching") set({ job: null });
+    if (state.job && state.progress?.done && state.watch?.status !== "watching") { jobSubs = []; set({ job: null }); }
   },
 
   async forgetPairedAsiair() {
@@ -502,19 +532,42 @@ try {
   const saved = watchStore.load();
   if (saved && saved.goLiveAt && saved.status !== "stopped") state = { ...state, watch: { ...saved, status: "paused", lastError: "Reconnect to the ASIAIR, then Resume." } };
 } catch { /* no saved watch */ }
+
+// The upload job and queue from before a relaunch come back: the banner shows again and queued files upload
+// right away (copying the rest off the ASIAIR resumes once it is reconnected). Cancelled jobs were cleared.
+try {
+  const saved = jobStore.load();
+  if (saved?.job?.id) {
+    jobSubs = Array.isArray(saved.subs) ? saved.subs : [];
+    const needsCopy = jobSubs.some((x: RemoteSub) => !saved.job.copied?.includes(subKey(x)));
+    state = { ...state, job: { ...saved.job, phase: saved.job.phase === "done" ? "done" : needsCopy ? "paused" : "uploading",
+      pausedReason: needsCopy ? "Reconnect to the ASIAIR to copy the rest." : null } };
+  }
+} catch { /* no saved job */ }
+setTimeout(() => {
+  getQueue().then((q) => { set({ job: state.job, queue: queueSummary(q.items) }); return q.pump(); }).catch(() => {});
+}, 0);
 let running: Promise<void> | null = null;
 
 /** Copy the job's remaining files off the ASIAIR (resumable), queue each as it lands, then drain the queue. */
+let runningJobId: string | null = null;
 function runJob(): Promise<void> {
-  if (!running) running = runJobOnce().finally(() => { running = null; });
-  return running;
+  const id = state.job?.id ?? null;
+  if (running && runningJobId === id) return running;
+  // A different (new) job: let the old run notice it was replaced and stop, then run this one.
+  const prev = running ?? Promise.resolve();
+  runningJobId = id;
+  const mine: Promise<void> = prev.catch(() => {}).then(() => runJobOnce()).finally(() => { if (running === mine) { running = null; runningJobId = null; } });
+  running = mine;
+  return mine;
 }
 
 async function runJobOnce() {
   const job = state.job;
   if (!job) return;
   const q = await getQueue();
-  const left = () => jobSubs.filter((s) => !state.job!.copied.includes(subKey(s)));
+  const mine = () => state.job?.id === job.id; // false once cancelled or replaced: stop touching state.job
+  const left = () => (mine() ? jobSubs.filter((s) => !state.job!.copied.includes(subKey(s))) : []);
   if (left().length && !conn) {
     set({ job: { ...state.job!, phase: "paused", pausedReason: "ASIAIR disconnected. Reconnect to copy the rest." } });
     await q.pump();
@@ -524,6 +577,7 @@ async function runJobOnce() {
   // Lights first (pipelined read + upload), then calibration in the background: see pipeline.ts.
   const ok = await runLightsFirst(left(), {
     copy: async (remaining, phase) => {
+      if (!mine()) return false;
       if (!conn) {
         set({ job: { ...state.job!, phase: "paused", pausedReason: "ASIAIR disconnected. Reconnect to copy the rest." } });
         return false;
@@ -533,6 +587,7 @@ async function runJobOnce() {
       abort.aborted = false;
       try {
         jobPhase = phase;
+        copyJobId = job.id;
         let results: Awaited<ReturnType<AsiairSync["syncOnce"]>> = [];
         if (phase === "lights") results = await getSync().syncOnce(remaining);
         else {
@@ -544,6 +599,8 @@ async function runJobOnce() {
             currentCopy = null;
           }
         }
+        copyJobId = null;
+        if (!mine()) return false; // cancelled or replaced while copying
         const copied = new Set(state.job!.copied);
         const failed = state.job!.copyFailed.filter((f) => !remaining.some((s) => subKey(s) === f.key));
         for (const r of results) {
@@ -567,6 +624,8 @@ async function runJobOnce() {
         return true;
       } catch (e) {
         currentCopy = null;
+        copyJobId = null;
+        if (!mine()) return false;
         // Usually the ASIAIR Wi-Fi dropped or iOS suspended the app: resume when the app is active again.
         diag("error", { jobId: job.id, where: "copy", error: (e as Error).message });
         set({ job: { ...state.job!, phase: "paused", pausedReason: (e as Error).message }, transfer: { ...state.transfer, active: false } });
@@ -574,10 +633,18 @@ async function runJobOnce() {
       }
     },
     drain: async (phase) => {
-      // pump() may hand back a pass that is just finishing; go again while anything due is still queued.
-      for (let i = 0; i < 100; i++) {
-        const r = await q.pump();
-        if (r.offline || !q.items.some((x) => x.state === "queued" && x.nextAt <= Date.now())) break;
+      if (phase === "lights") {
+        // Every light must be on the server before any calibration is read: if one is backing off (server or
+        // tunnel down, offline), keep waiting on the queue's retry timer. A light the server refused for good
+        // (4xx, "failed") does not hold the job.
+        const lightsLeft = () => q.items.some((x) => x.jobId === job.id && frameRankOf(x) === 0 && (x.state === "queued" || x.state === "uploading"));
+        while (mine()) {
+          await q.pump();
+          if (!lightsLeft()) break;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      } else {
+        await q.pump();
       }
       set({ queue: queueSummary(q.items) });
       diag("phase_end", { jobId: job.id, phase });

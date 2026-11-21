@@ -31,6 +31,7 @@ export function UploadBanner() {
           {p.failed || job.phase === "paused" ? (
             <Pressable onPress={() => asiair.retryJob()} hitSlop={8}><Text style={[styles.link, { color: colors.rose }]}>Retry</Text></Pressable>
           ) : null}
+          {!p.done ? <Pressable onPress={() => asiair.cancelJob()} hitSlop={8} testID="cancel-upload"><Text style={[styles.link, { color: colors.muted }]}>Cancel</Text></Pressable> : null}
           {p.done && s.watch?.status !== "watching" ? <Pressable onPress={() => asiair.dismissJob()} hitSlop={8}><Text style={styles.link}>Dismiss</Text></Pressable> : null}
         </View>
       </View>

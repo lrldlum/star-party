@@ -50,3 +50,10 @@ export const watchStore = {
   },
   save(v: unknown) { try { globalThis.localStorage?.setItem("st_watch_state", JSON.stringify(v)); } catch { /* private mode */ } },
 };
+
+export const jobStore = {
+  load(): any | null {
+    try { const v = globalThis.localStorage?.getItem("st_job_state"); return v ? JSON.parse(v) : null; } catch { return null; }
+  },
+  save(v: unknown) { try { globalThis.localStorage?.setItem("st_job_state", JSON.stringify(v)); } catch { /* private mode */ } },
+};

@@ -38,7 +38,7 @@ export interface QueueStore {
 
 export type SendResult = { status: number; body: any };
 /** Throws on a network failure (offline); resolves with any HTTP answer. */
-export type Sender = (item: UploadItem) => Promise<SendResult>;
+export type Sender = (item: UploadItem, signal?: AbortSignal) => Promise<SendResult>;
 
 export type QueueOptions = {
   baseDelayMs?: number;
@@ -67,6 +67,10 @@ export class UploadQueue {
   private send: Sender;
   private o: QueueOptions;
   private pumping: Promise<PumpReport> | null = null;
+  private again = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private inflight = new Map<string, AbortController>();
+  private stopped = false;
 
   constructor(store: QueueStore, send: Sender, opts: QueueOptions = {}) {
     this.store = store;
@@ -108,6 +112,7 @@ export class UploadQueue {
     };
     this.items.push(item);
     await this.persist();
+    this.scheduleNext(); // restart on every queue change, even if nobody calls pump()
     return item;
   }
 
@@ -119,7 +124,7 @@ export class UploadQueue {
 
   private delay(attempts: number) {
     const base = this.o.baseDelayMs ?? 2000;
-    return Math.min(this.o.maxDelayMs ?? 120000, base * 2 ** Math.max(0, attempts - 1));
+    return Math.min(this.o.maxDelayMs ?? 30000, base * 2 ** Math.max(0, attempts - 1));
   }
 
   /** Retry everything now (e.g. the phone just got internet back). */
@@ -130,8 +135,58 @@ export class UploadQueue {
 
   /** Send due items one at a time. Stops at the first sign of being offline. */
   pump(): Promise<PumpReport> {
-    if (!this.pumping) this.pumping = this.run().finally(() => { this.pumping = null; });
+    if (this.pumping) {
+      this.again = true; // something changed mid-pass: go round once more when it ends
+      return this.pumping;
+    }
+    this.pumping = (async () => {
+      let r: PumpReport;
+      do {
+        this.again = false;
+        r = await this.run();
+      } while (this.again && !r.offline);
+      return r;
+    })().finally(() => { this.pumping = null; this.scheduleNext(); });
     return this.pumping;
+  }
+
+  /**
+   * Never stall: after every pass, if anything is still queued (a retry backing off, the server or tunnel down,
+   * offline), come back at its retry time, at least every 15 s. Before this only the app coming to the front or
+   * the network returning restarted the queue, which froze the banner at "50% · 0 of N".
+   */
+  private scheduleNext() {
+    if (this.stopped) return;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    const due = this.items.filter((i) => i.state === "queued").map((i) => i.nextAt);
+    if (!due.length) return;
+    const wait = Math.min(15000, Math.max(500, Math.min(...due) - this.now()));
+    this.timer = setTimeout(() => { this.timer = null; void this.pump(); }, wait);
+    (this.timer as any)?.unref?.();
+  }
+
+  /** Stop the retry timer (tests, logout). */
+  stop() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /**
+   * Cancel a job's uploads: abort the one in flight (the server never stores a half-sent file), and drop
+   * everything of that job still waiting. Uploads already done stay done. Returns how many were dropped.
+   */
+  async cancelJob(jobId: string) {
+    let dropped = 0;
+    for (const i of this.items) {
+      if (i.jobId !== jobId) continue;
+      if (i.state === "uploading") this.inflight.get(i.id)?.abort();
+    }
+    const before = this.items.length;
+    this.items = this.items.filter((i) => !(i.jobId === jobId && (i.state === "queued" || i.state === "uploading" || i.state === "failed")));
+    dropped = before - this.items.length;
+    await this.persist();
+    return dropped;
   }
 
   async retryFailed() {
@@ -160,14 +215,19 @@ export class UploadQueue {
       let res: SendResult;
       const t0 = Date.now();
       this.o.onSendStart?.(item);
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+      if (ctrl) this.inflight.set(item.id, ctrl);
       try {
-        res = await this.send(item);
+        res = await this.send(item, ctrl?.signal);
         if (res.status === 403 && /join/i.test(String(res.body?.detail ?? "")) && this.o.join) {
           await this.o.join(item.stackId);
-          res = await this.send(item);
+          res = await this.send(item, ctrl?.signal);
         }
       } catch (e) {
+        this.inflight.delete(item.id);
         this.o.onSendEnd?.(item, { error: (e as Error).message, ms: Date.now() - t0 });
+        if (!this.items.includes(item)) continue; // cancelled while in flight: already removed
+        // Not a dead end: the retry timer (scheduleNext) brings it back at nextAt.
         item.state = "queued";
         item.error = `offline: ${(e as Error).message}`;
         item.nextAt = this.now() + this.delay(item.attempts);
@@ -175,7 +235,9 @@ export class UploadQueue {
         await this.persist();
         break; // no point trying the rest right now
       }
+      this.inflight.delete(item.id);
       this.o.onSendEnd?.(item, { status: res.status, body: res.body, ms: Date.now() - t0 });
+      if (!this.items.includes(item)) continue; // cancelled meanwhile
       if (res.status >= 200 && res.status < 300) {
         item.state = "done";
         item.error = undefined;
@@ -226,7 +288,7 @@ export function httpSender(opts: {
   onProgress?: SendProgressFn;
   stallMs?: number;
 }): Sender {
-  return async (item) => {
+  return async (item, signal) => {
     const base = String(await opts.baseUrl()).replace(/\/$/, "");
     const form = new FormData();
     const part = await opts.filePart(item);
@@ -235,6 +297,7 @@ export function httpSender(opts: {
     else form.append("file", part as any);
     form.append("rig", item.rig);
     if (item.frameType && item.frameType !== "light") form.append("frame_type", item.frameType);
+    form.append("upload_id", item.id); // idempotency: the server folds a retry of the same file into one sub
     const url = `${base}/api/stacks/${item.stackId}/subs`;
     const headers = { ...(await opts.headers?.()) };
     const parse = (status: number, text: string): SendResult => {
@@ -255,6 +318,8 @@ export function httpSender(opts: {
           const limit = uploaded ? 600000 : stallMs;
           if (Date.now() - lastAt > limit) { xhr.abort(); finish(() => reject(new Error(uploaded ? "server took too long to answer" : `upload stalled for ${Math.round(stallMs / 1000)} s`))); }
         }, 1000);
+        if (signal?.aborted) return reject(new Error("cancelled"));
+        signal?.addEventListener?.("abort", () => { xhr.abort(); finish(() => reject(new Error("cancelled"))); });
         xhr.open("POST", url);
         for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v as string);
         if (xhr.upload) {
@@ -270,6 +335,7 @@ export function httpSender(opts: {
     }
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs ?? uploadTimeoutMs(item.bytes)) : undefined;
+    if (signal) { if (signal.aborted) ctrl?.abort(); else signal.addEventListener?.("abort", () => ctrl?.abort()); }
     try {
       const res = await (opts.fetchImpl ?? fetch)(url, { method: "POST", headers, body: form, signal: ctrl?.signal });
       return parse(res.status, await res.text());

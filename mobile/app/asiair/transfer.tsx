@@ -35,6 +35,7 @@ export default function AsiairTransfer() {
             <Text style={styles.buttonText}>Open live view</Text>
           </Pressable>
           {p.failed || s.job.phase === "paused" ? <Pressable style={styles.ghost} onPress={() => asiair.retryJob()}><Text style={styles.ghostText}>Retry failed ({p.failed})</Text></Pressable> : null}
+          {!p.done ? <Pressable style={styles.ghost} onPress={() => asiair.cancelJob()} testID="cancel-job"><Text style={styles.ghostText}>Cancel this upload</Text></Pressable> : null}
           {p.done ? <Pressable style={styles.ghost} onPress={() => asiair.dismissJob()}><Text style={styles.ghostText}>Dismiss</Text></Pressable> : null}
         </View>
       ) : null}

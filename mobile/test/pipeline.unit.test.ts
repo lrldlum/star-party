@@ -143,3 +143,69 @@ test("telemetry scrub drops token-like fields and values", () => {
   assert.ok(!String(out.error).includes("eyJ"));
   assert.ok(!String(out.error).includes("xyz"));
 });
+
+test("queue restarts on its own after a failure (no foreground / network event needed)", async () => {
+  let up = false;
+  const sent: string[] = [];
+  const q = new UploadQueue(new MemoryQueueStore(), async (i) => {
+    if (!up) throw new Error("fetch failed");
+    sent.push(i.filename);
+    return { status: 202, body: { sub: { id: "p1", status: "processing" } } };
+  }, { baseDelayMs: 300, maxDelayMs: 600 });
+  await q.enqueue({ sourceKey: "l1", localPath: "x", filename: "L1", stackId: "s" });
+  await q.pump();
+  assert.equal(q.items[0].state, "queued");
+  up = true; // server back; nobody calls pump()
+  for (let i = 0; i < 40 && q.items[0].state !== "done"; i++) await sleep(100);
+  q.stop();
+  assert.equal(q.items[0].state, "done");
+  assert.deepEqual(sent, ["L1"]);
+});
+
+test("queue: a 5xx backs off and is retried by the timer too", async () => {
+  let n = 0;
+  const q = new UploadQueue(new MemoryQueueStore(), async () => (++n < 3 ? { status: 503, body: {} } : { status: 200, body: {} }), { baseDelayMs: 200, maxDelayMs: 300 });
+  await q.enqueue({ sourceKey: "l1", localPath: "x", filename: "L1", stackId: "s" }); // enqueue alone schedules a pass
+  for (let i = 0; i < 40 && q.items[0].state !== "done"; i++) await sleep(100);
+  q.stop();
+  assert.equal(q.items[0].state, "done");
+  assert.equal(n, 3);
+});
+
+test("cancelJob aborts the upload in flight and drops the job's queued files; done files stay", async () => {
+  const started: string[] = [];
+  let aborted = false;
+  const q = new UploadQueue(new MemoryQueueStore(), (i, signal) => new Promise((resolve, reject) => {
+    started.push(i.filename);
+    if (i.filename === "L1" || i.filename === "O1") return resolve({ status: 200, body: {} });
+    signal?.addEventListener("abort", () => { aborted = true; reject(new Error("cancelled")); });
+  }));
+  await q.enqueue({ sourceKey: "l1", localPath: "x", filename: "L1", stackId: "s", jobId: "A" });
+  await q.enqueue({ sourceKey: "l2", localPath: "x", filename: "L2", stackId: "s", jobId: "A" });
+  await q.enqueue({ sourceKey: "d1", localPath: "x", filename: "D1", stackId: "s", jobId: "A", frameType: "dark" });
+  await q.enqueue({ sourceKey: "o1", localPath: "x", filename: "O1", stackId: "s", jobId: "B" });
+  const pass = q.pump();
+  for (let i = 0; i < 50 && !started.includes("L2"); i++) await sleep(10);
+  const dropped = await q.cancelJob("A");
+  await pass;
+  q.stop();
+  assert.equal(aborted, true);
+  assert.equal(dropped, 2); // L2 (in flight) + D1 (queued)
+  assert.equal(q.items.find((i) => i.filename === "L1")?.state, "done");
+  assert.ok(q.items.some((i) => i.filename === "O1")); // another job's file is untouched
+  assert.ok(!q.items.some((i) => i.jobId === "A" && i.state !== "done"));
+  assert.ok(!started.includes("D1"));
+});
+
+test("sender passes an upload_id and honours the abort signal", async () => {
+  const { httpSender } = await import("../src/asiair/uploadQueue");
+  let form: FormData | null = null;
+  const send = httpSender({ baseUrl: () => "http://api", filePart: () => new Blob([new Uint8Array(4)]),
+    fetchImpl: (async (_u: string, init: any) => { form = init.body; if (init.signal?.aborted) throw new Error("aborted"); return new Response("{}", { status: 202 }); }) as any });
+  const item = { id: "abc-1", sourceKey: "k", localPath: "x", filename: "L.fit", stackId: "s", rig: "asiair", state: "queued", attempts: 0, nextAt: 0, addedAt: 0 } as UploadItem;
+  const r = await send(item);
+  assert.equal(r.status, 202);
+  assert.equal(form!.get("upload_id"), "abc-1");
+  const c = new AbortController(); c.abort();
+  await assert.rejects(send(item, c.signal));
+});

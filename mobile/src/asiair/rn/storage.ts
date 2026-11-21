@@ -86,3 +86,13 @@ export const watchStore = {
   },
   save(v: unknown) { jsonFile("watch-state.json").write(JSON.stringify(v)); },
 };
+
+/** The wizard upload job (and the subs it still has to copy), so the banner and the upload resume after a relaunch. */
+export const jobStore = {
+  load(): any | null {
+    const f = jsonFile("job-state.json");
+    if (!f.exists) return null;
+    try { return JSON.parse(f.textSync()); } catch { return null; }
+  },
+  save(v: unknown) { jsonFile("job-state.json").write(JSON.stringify(v)); },
+};

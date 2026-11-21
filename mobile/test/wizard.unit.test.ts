@@ -118,7 +118,8 @@ test("queue keeps frame type and the sender posts frame_type for calibration onl
   const r = await q.pump();
   assert.equal(r.uploaded, 2);
   // The light goes first even though the bias was queued first.
-  assert.deepEqual(forms, [{ rig: "asiair" }, { rig: "asiair", frame_type: "bias" }]);
+  assert.ok(forms.every((f) => typeof f.upload_id === "string" && f.upload_id.length > 0)); // idempotency key
+  assert.deepEqual(forms.map(({ upload_id, ...f }) => f), [{ rig: "asiair" }, { rig: "asiair", frame_type: "bias" }]);
 });
 
 import { pickCalibration, pickedSubs, pickerSubs } from "../src/asiair/wizard";
