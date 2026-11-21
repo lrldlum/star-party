@@ -49,6 +49,10 @@ export type QueueOptions = {
   /** Telemetry/progress hooks around each send. */
   onSendStart?: (item: UploadItem) => void;
   onSendEnd?: (item: UploadItem, r: { status?: number; body?: any; error?: string; ms: number }) => void;
+  /** Right before a send: null when the local file is whole, else the reason (truncated, missing). Never upload a partial. */
+  verify?: (item: UploadItem) => Promise<string | null>;
+  /** The item failed verify and was dropped from the queue: delete the bad copy and re-copy it. */
+  onVerifyFail?: (item: UploadItem, reason: string) => Promise<void> | void;
 };
 
 export type PumpReport = { uploaded: number; failed: number; offline: boolean; waiting: number };
@@ -209,6 +213,18 @@ export class UploadQueue {
       }
       if (!item) { r.waiting += waiting; break; }
       tried.add(item.id);
+      if (this.o.verify) {
+        let bad: string | null = null;
+        try { bad = await this.o.verify(item); } catch (e) { bad = `could not check ${item.filename} on the phone: ${(e as Error).message}`; }
+        if (bad) {
+          // Never upload (or let the server parse) a partial: drop it here; onVerifyFail re-copies it.
+          this.items = this.items.filter((x) => x !== item);
+          r.failed++;
+          await this.persist();
+          await this.o.onVerifyFail?.({ ...item, state: "failed", error: bad }, bad);
+          continue;
+        }
+      }
       item.state = "uploading";
       item.attempts++;
       await this.persist();

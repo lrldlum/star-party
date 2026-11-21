@@ -94,7 +94,7 @@ function fakeConn(files: Record<string, number>, bytesPerMs: number) {
       };
     },
   };
-  return { withTree: async (_share: string, fn: (t: any) => any) => fn(tree) } as any;
+  return { withTree: async (_share: string, fn: (t: any) => any) => fn(tree), tree: async () => tree, drop: () => {} } as any;
 }
 
 test("pipeline: light 1 uploads while light 2 is read; calibration read only after both lights are on the server", async () => {

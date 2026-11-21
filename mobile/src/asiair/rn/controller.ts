@@ -14,7 +14,7 @@ import { calibrationPlan } from "../wizard";
 import { runLightsFirst } from "../pipeline";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
-import { AsiairSync, Outcome, subKey } from "../sync";
+import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
 import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
@@ -129,6 +129,22 @@ async function getQueue(): Promise<UploadQueue> {
       set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent: 0, total: item.bytes ?? 0, mbps: null, startedAt: Date.now() } });
       diag("upload_start", { jobId: item.jobId, file: item.filename, total: item.bytes, frameType: item.frameType ?? "light", attempt: item.attempts });
     },
+    verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),
+    onVerifyFail: async (item, reason) => {
+      diag("error", { jobId: item.jobId, file: item.filename, where: "verify", error: reason });
+      await expoSink.remove(item.localPath).catch(() => {});
+      const e = sync?.store.get(item.sourceKey);
+      if (e) sync!.store.set({ ...e, state: "seen", bytes: 0, localPath: undefined });
+      await sync?.store.flush();
+      const n = (recopies.get(item.sourceKey) ?? 0) + 1;
+      recopies.set(item.sourceKey, n);
+      const job = state.job;
+      if (job && item.jobId === job.id) {
+        set({ error: reason, job: { ...job, copied: job.copied.filter((k) => k !== item.sourceKey),
+          copyFailed: [...job.copyFailed.filter((f) => f.key !== item.sourceKey), { key: item.sourceKey, detail: reason }] } });
+        if (n <= 3) void (running ?? Promise.resolve()).catch(() => {}).then(() => runJob()); // re-copy after the current pass
+      } else set({ error: reason });
+    },
     onSendEnd: (item, r) => {
       const mbps = item.bytes ? rate(item.bytes, r.ms) : null;
       set({ upload: null });
@@ -148,6 +164,7 @@ async function getQueue(): Promise<UploadQueue> {
 }
 
 let readStart: { name: string; at: number; from: number } | null = null;
+const recopies = new Map<string, number>(); // re-copies after a failed pre-upload check, per file
 let copyJobId: string | null = null;
 let lastReadMark = 0;
 let lastUpMark = 0;
@@ -166,7 +183,10 @@ function getSync(): AsiairSync {
       settleMs: 1500,
       // Stop a copy that belongs to a cancelled or replaced job, as well as an explicit Stop.
       signal: { get aborted() { return abort.aborted || (copyJobId !== null && copyJobId !== (state.job?.id ?? null)); } } as any,
-      window: 8, // 8 x 1 MB READs in flight (large-MTU ASIAIR); still read-only
+      // Up to 4 x 1 MB READs in flight; steps down to 256 KB x2 then 64 KB x1 after a timeout, back up after
+      // reads succeed again (readTuner.ts). Still read-only.
+      window: 4,
+      onEvent: (stage, fields) => diag(stage, { jobId: state.job?.id, ...fields }),
       onFileStart: (sub, from) => {
         readStart = { name: sub.name, at: Date.now(), from };
         lastReadMark = from;

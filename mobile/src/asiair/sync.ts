@@ -14,6 +14,8 @@ import type { AsiairConnection } from "./connection";
 import { expectedFitsSize, FITS_BLOCK, parseFitsHeader } from "./fits";
 import type { RemoteSub } from "./listing";
 import { joinPath } from "./names";
+import { ReadTuner } from "./readTuner";
+import { SmbError, SmbLinkError, SmbTimeoutError } from "./smb/client";
 
 export type SyncState = "seen" | "partial" | "done";
 export type SyncEntry = {
@@ -45,6 +47,26 @@ export interface FileSink {
   remove(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   mkdirp(dir: string): Promise<void>;
+  /** First n bytes of a local file (for the pre-upload FITS check). Optional: without it only the size is checked. */
+  readHead?(path: string, n: number): Promise<Uint8Array>;
+}
+
+/**
+ * Is the local copy whole? Size must equal the ASIAIR's size and, when the header parses as FITS, what the header
+ * promises (NAXIS x BITPIX + padding). Returns null when fine, else the real reason (shown to the user).
+ */
+export async function verifyLocalCopy(sink: FileSink, path: string, sourceSize: number | undefined, name = path.split("/").pop()): Promise<string | null> {
+  const mb = (n: number) => (n / 1e6).toFixed(1);
+  const have = await sink.size(path);
+  if (have < 0) return `${name} is missing on the phone; re-copying it from the ASIAIR`;
+  if (sourceSize && have !== sourceSize) return `${name} is truncated on the phone (${mb(have)} of ${mb(sourceSize)} MB); re-copying it from the ASIAIR`;
+  if (sink.readHead) {
+    try {
+      const want = expectedFitsSize(parseFitsHeader(await sink.readHead(path, FITS_BLOCK * 2)));
+      if (want !== undefined && want !== have) return `${name} is truncated (the FITS header promises ${mb(want)} MB, the phone has ${mb(have)} MB); re-copying it from the ASIAIR`;
+    } catch { /* not parseable as FITS: the size check stands */ }
+  }
+  return null;
 }
 
 export type Outcome = "downloaded" | "resumed" | "already" | "growing" | "error" | "aborted";
@@ -61,6 +83,12 @@ export type SyncOptions = {
   onFileStart?: (sub: RemoteSub, from: number) => void;
   onFileDone?: (entry: SyncEntry, sub: RemoteSub) => Promise<void> | void;
   signal?: { aborted: boolean };
+  /** Telemetry: smb_timeout, smb_link_error, smb_stepdown, smb_stepup, smb_reconnect, read_file_mbps. */
+  onEvent?: (stage: string, fields: Record<string, unknown>) => void;
+  /** Reconnect + resume tries per file after a link error or timeout (default 5), with backoff. */
+  linkRetries?: number;
+  /** Backoff before reconnect attempt n (ms). Default 1 s, 2 s, 4 s, 8 s, 16 s. */
+  backoffMs?: (attempt: number) => number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -174,12 +202,56 @@ export class AsiairSync {
     return results;
   }
 
+  tuner: ReadTuner | null = null;
+  private ev(stage: string, fields: Record<string, unknown>) { try { this.o.onEvent?.(stage, fields); } catch { /* telemetry never breaks a copy */ } }
+
+  /**
+   * Copy one file. A dropped link or a timed-out READ does not end the pass: step the read size down (after a
+   * timeout), reconnect with backoff and resume from the .part offset, up to linkRetries times.
+   */
   private async download(sub: RemoteSub, fileIndex: number, fileCount: number): Promise<FileResult> {
+    const tries = this.o.linkRetries ?? 5;
+    const t0 = this.now();
+    let startBytes = -1;
+    for (let attempt = 0; ; attempt++) {
+      const r = await this.downloadOnce(sub, fileIndex, fileCount, (from) => { if (startBytes < 0) startBytes = from; });
+      if (r.outcome === "downloaded" || r.outcome === "resumed") {
+        const secs = (this.now() - t0) / 1000;
+        const bytes = sub.size - Math.max(0, startBytes);
+        this.ev("read_file_mbps", { file: sub.name, bytes, seconds: Math.round(secs * 10) / 10, mbps: secs > 0 ? Math.round((bytes / 1e6 / secs) * 100) / 100 : null, retries: attempt, level: this.tuner?.label() });
+      }
+      if (!r.link || attempt >= tries || this.o.signal?.aborted) {
+        const { link: _l, ...out } = r;
+        if (r.link && attempt >= tries) out.detail = `${r.detail} (gave up after ${tries} reconnects; will resume from the copied part)`;
+        return out;
+      }
+      const timeout = r.link === "timeout";
+      this.ev(timeout ? "smb_timeout" : "smb_link_error", { file: sub.name, attempt: attempt + 1, error: r.detail, bytes: r.entry?.bytes ?? null, level: this.tuner?.label() });
+      if (timeout && this.tuner) {
+        const from = this.tuner.label();
+        if (this.tuner.stepDown()) this.ev("smb_stepdown", { file: sub.name, from, to: this.tuner.label() });
+      }
+      const wait = this.o.backoffMs ? this.o.backoffMs(attempt) : Math.min(16000, 1000 * 2 ** attempt);
+      this.conn.drop();
+      await this.sleep(wait);
+      if (this.o.signal?.aborted) return { sub, outcome: "aborted", detail: "aborted" };
+      this.ev("smb_reconnect", { file: sub.name, attempt: attempt + 1, delayMs: wait });
+    }
+  }
+
+  private async downloadOnce(sub: RemoteSub, fileIndex: number, fileCount: number, onStart: (from: number) => void): Promise<FileResult & { link?: "timeout" | "drop" }> {
     const key = subKey(sub);
     const finalPath = this.localPathFor(sub);
     const partPath = finalPath + ".part";
     try {
-      return await this.conn.withTree(sub.share, async (tree) => {
+      let tree;
+      try {
+        tree = await this.conn.tree(sub.share);
+      } catch (e) {
+        if (e instanceof SmbError) throw e; // a real SMB answer (no such share, access denied): not a link problem
+        throw new SmbLinkError(`could not reach the ASIAIR: ${(e as Error).message}`);
+      }
+      return await (async () => {
         const prev = this.store.get(key);
         const f = await tree.openRead(sub.path);
         try {
@@ -212,16 +284,28 @@ export class AsiairSync {
           let written = have;
           let lastSave = 0;
           this.o.onFileStart?.(sub, have);
-          await f.readRange(have, f.size, async (bytes) => {
-            if (this.o.signal?.aborted) throw new Error("aborted");
-            await this.sink.append(partPath, bytes);
-            written += bytes.length;
-            this.o.onProgress?.({ sub, bytes: written, total: f.size, fileIndex, fileCount });
-            if (written - lastSave > 4 * 1024 * 1024) {
-              lastSave = written;
-              this.remember(sub, { state: "partial", bytes: written });
-            }
-          }, this.o.window ?? 4);
+          onStart(have);
+          if (!this.tuner) this.tuner = new ReadTuner((tree as any).client?.maxRead ?? 1 << 20, this.o.window ?? 4);
+          const tuner = this.tuner;
+          // In segments, so a step back up (after reads succeed again) applies within the same file.
+          while (written < f.size) {
+            const lvl = tuner.level;
+            const segEnd = Math.min(f.size, written + Math.max(4 * 1024 * 1024, lvl.chunk * lvl.window * 4));
+            const before = written;
+            const pos = await f.readRange(written, segEnd, async (bytes) => {
+              if (this.o.signal?.aborted) throw new Error("aborted");
+              await this.sink.append(partPath, bytes);
+              written += bytes.length;
+              this.o.onProgress?.({ sub, bytes: written, total: f.size, fileIndex, fileCount });
+              if (written - lastSave > 4 * 1024 * 1024) {
+                lastSave = written;
+                this.remember(sub, { state: "partial", bytes: written });
+              }
+              const from = tuner.label();
+              if (tuner.onSuccess(bytes.length)) this.ev("smb_stepup", { file: sub.name, from, to: tuner.label() });
+            }, lvl.window, lvl.chunk);
+            if (pos < segEnd || written === before) break; // file ended early
+          }
           const got = await this.sink.size(partPath);
           if (got !== f.size) {
             this.remember(sub, { state: "partial", bytes: Math.max(0, got) });
@@ -234,15 +318,16 @@ export class AsiairSync {
           await this.o.onFileDone?.(entry, sub);
           return { sub, outcome: (resumedFrom > 0 ? "resumed" : "downloaded") as Outcome, entry };
         } finally {
-          await f.close();
+          await f.close().catch(() => {});
         }
-      });
+      })();
     } catch (e) {
       const msg = (e as Error).message;
       const got = await this.sink.size(partPath);
       this.remember(sub, { state: got > 0 ? "partial" : "seen", bytes: Math.max(0, got) });
       await this.store.flush();
-      return { sub, outcome: msg === "aborted" ? "aborted" : "error", detail: msg };
+      const link = e instanceof SmbTimeoutError ? "timeout" as const : e instanceof SmbLinkError ? "drop" as const : undefined;
+      return { sub, outcome: msg === "aborted" ? "aborted" : "error", detail: msg, entry: this.store.get(key), link };
     }
   }
 }

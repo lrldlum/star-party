@@ -23,6 +23,17 @@ export const expoSink: FileSink = {
     if (list) { files.set(to, list); files.delete(from); }
   },
   async mkdirp() {},
+  async readHead(p, n) {
+    const out = new Uint8Array(n);
+    let at = 0;
+    for (const part of files.get(p) ?? []) {
+      if (at >= n) break;
+      const take = part.subarray(0, n - at);
+      out.set(take, at);
+      at += take.length;
+    }
+    return out.subarray(0, at);
+  },
 };
 
 export class ExpoSyncStore implements SyncStore {

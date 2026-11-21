@@ -42,6 +42,25 @@ export class SmbError extends Error {
 
 /** The link to the ASIAIR broke (socket closed, timed out). Safe to reconnect and retry. */
 export class SmbLinkError extends Error {}
+/** A request got no answer in time (nothing arriving on the socket, or far past its byte-based deadline). */
+export class SmbTimeoutError extends SmbLinkError {}
+
+/** Floor for a request with nothing arriving on the socket: a slow hotspot can take far longer than 8 s per 1 MB READ. */
+export const STALL_FLOOR_MS = 30000;
+const MIN_RATE = 32 * 1024; // bytes/s assumed before (or below) any measurement
+
+/**
+ * Progress-based request deadline. A request fails only when (a) nothing at all has arrived on the socket for
+ * stallMs since it was sent (or since the last byte), or (b) it is far past what the bytes queued ahead of it
+ * (including itself) should take at the measured throughput: stallMs + 2 x bytesAhead / rate. Bytes still
+ * arriving keep every request alive.
+ */
+export function requestExpired(o: { now: number; sentAt: number; lastRxAt: number; rate: number; bytesAhead: number; stallMs: number }): "stall" | "deadline" | null {
+  if (o.now - Math.max(o.sentAt, o.lastRxAt) > o.stallMs) return "stall";
+  const r = Math.max(o.rate, MIN_RATE);
+  if (o.now > o.sentAt + o.stallMs + (2 * o.bytesAhead * 1000) / r) return "deadline";
+  return null;
+}
 
 export const DIALECTS = [0x0202, 0x0210, 0x0300, 0x0302, 0x0311];
 const CAP_LARGE_MTU = 0x4;
@@ -67,7 +86,7 @@ export type DirEntry = { name: string; isDirectory: boolean; size: number; mtime
 export type FileStat = { size: number; mtime: number; isDirectory: boolean };
 
 type Response = { status: number; command: number; flags: number; messageId: number; treeId: number; sessionId: Uint8Array; body: Uint8Array; raw: Uint8Array };
-type Pending = { resolve: (r: Response) => void; reject: (e: Error) => void; timer: any };
+type Pending = { resolve: (r: Response) => void; reject: (e: Error) => void; sentAt: number; expect: number; command: number };
 
 export type ConnectOptions = {
   credentials?: Credentials[];
@@ -75,6 +94,8 @@ export type ConnectOptions = {
   dialects?: number[];
   /** Max bytes per READ request. Defaults to what the server allows, capped at 1 MiB. */
   maxReadChunk?: number;
+  /** Fail a request after this long with nothing arriving on the socket (default STALL_FLOOR_MS). */
+  stallMs?: number;
 };
 
 export class SmbClient {
@@ -98,6 +119,13 @@ export class SmbClient {
   private sessionId: Uint8Array = new Uint8Array(8);
   private closed: Error | null = null;
   private timeoutMs: number;
+  stallMs = STALL_FLOOR_MS;
+  /** Received bytes/s (smoothed over ~1 s windows); 0 until measured. */
+  rxRate = 0;
+  private lastRxAt = 0;
+  private rxWinStart = 0;
+  private rxWinBytes = 0;
+  private watchdog: any = null;
 
   private constructor(host: string, t: Transport, timeoutMs: number) {
     this.host = host;
@@ -111,10 +139,14 @@ export class SmbClient {
     const timeoutMs = opts.timeoutMs ?? 8000;
     const t = await connector(host, port, timeoutMs);
     const c = new SmbClient(host, t, timeoutMs);
+    // Handshake requests keep the short connect timeout (discovery probes hosts that may not speak SMB);
+    // data requests afterwards use the progress-based stall floor.
+    c.stallMs = timeoutMs;
     try {
       await c.negotiate(opts.dialects ?? DIALECTS);
       if (opts.maxReadChunk) c.maxRead = Math.min(c.maxRead, opts.maxReadChunk);
       await c.login(opts.credentials ?? [{ kind: "user", user: "guest", password: "" }, { kind: "anonymous" }]);
+      c.stallMs = opts.stallMs ?? Math.max(STALL_FLOOR_MS, timeoutMs);
       return c;
     } catch (e) {
       c.close();
@@ -126,6 +158,16 @@ export class SmbClient {
 
   private onData(chunk: Uint8Array) {
     if (!chunk.length) return;
+    const now = Date.now();
+    this.lastRxAt = now;
+    if (!this.rxWinStart) this.rxWinStart = now;
+    this.rxWinBytes += chunk.length;
+    if (now - this.rxWinStart >= 1000) {
+      const inst = (this.rxWinBytes * 1000) / (now - this.rxWinStart);
+      this.rxRate = this.rxRate ? 0.6 * this.rxRate + 0.4 * inst : inst;
+      this.rxWinStart = now;
+      this.rxWinBytes = 0;
+    }
     this.rxParts.push(chunk.slice());
     this.rxLen += chunk.length;
     for (;;) {
@@ -158,17 +200,14 @@ export class SmbClient {
     const p = this.pending.get(messageId);
     if (!p) return;
     this.pending.delete(messageId);
-    clearTimeout(p.timer);
     p.resolve({ status, command: u16(m, 12), flags, messageId, treeId: u32(m, 36), sessionId: m.slice(40, 48), body: m.subarray(64), raw: m });
   }
 
   private onClose(err?: Error) {
     this.closed = new SmbLinkError(err ? `SMB connection lost: ${err.message}` : "SMB connection closed");
-    for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
-      p.reject(this.closed);
-    }
+    for (const p of this.pending.values()) p.reject(this.closed);
     this.pending.clear();
+    this.stopWatchdog();
     this.wakeCredits();
   }
 
@@ -186,7 +225,35 @@ export class SmbClient {
     this.credits -= n;
   }
 
-  private async send(command: number, body: Uint8Array, treeId = 0, creditCharge = 1): Promise<Response> {
+  private startWatchdog() {
+    if (this.watchdog) return;
+    this.watchdog = setInterval(() => this.checkTimeouts(), 1000);
+    (this.watchdog as any)?.unref?.();
+  }
+
+  private stopWatchdog() {
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+  }
+
+  /** Fail requests that are stalled or far past their byte-based deadline (see requestExpired). */
+  checkTimeouts(now = Date.now()) {
+    if (!this.pending.size) return this.stopWatchdog();
+    let ahead = 0;
+    for (const [id, p] of [...this.pending.entries()]) {
+      ahead += p.expect;
+      const why = requestExpired({ now, sentAt: p.sentAt, lastRxAt: this.lastRxAt, rate: this.rxRate, bytesAhead: ahead, stallMs: this.stallMs });
+      if (!why) continue;
+      this.pending.delete(id);
+      const secs = Math.round((now - Math.max(p.sentAt, this.lastRxAt)) / 1000);
+      p.reject(new SmbTimeoutError(why === "stall"
+        ? `SMB request ${p.command} timed out (nothing received for ${secs} s)`
+        : `SMB request ${p.command} timed out (${Math.round((now - p.sentAt) / 1000)} s, ${(this.rxRate / 1e6).toFixed(2)} MB/s link)`));
+    }
+    if (!this.pending.size) this.stopWatchdog();
+  }
+
+  private async send(command: number, body: Uint8Array, treeId = 0, creditCharge = 1, expectBytes = 512): Promise<Response> {
     if (this.closed) throw this.closed;
     const charge = Math.max(1, creditCharge);
     await this.takeCredits(charge);
@@ -214,11 +281,8 @@ export class SmbClient {
     frame[3] = h.length & 0xff;
     frame.set(h, 4);
     return new Promise<Response>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new SmbLinkError(`SMB request ${command} timed out`));
-      }, this.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, sentAt: Date.now(), expect: expectBytes + 128, command });
+      this.startWatchdog();
       this.t.write(frame);
     });
   }
@@ -298,8 +362,8 @@ export class SmbClient {
     return new SmbTree(this, share, r.treeId);
   }
 
-  /** @internal */ async _req(command: number, body: Uint8Array, treeId: number, charge = 1) {
-    return this.send(command, body, treeId, charge);
+  /** @internal */ async _req(command: number, body: Uint8Array, treeId: number, charge = 1, expectBytes = 512) {
+    return this.send(command, body, treeId, charge, expectBytes);
   }
 
   async logoff() {
@@ -318,6 +382,9 @@ export class SmbClient {
   close() {
     if (!this.closed) {
       this.closed = new SmbLinkError("closed");
+      for (const p of this.pending.values()) p.reject(this.closed);
+      this.pending.clear();
+      this.stopWatchdog();
       this.t.close();
     }
   }
@@ -534,7 +601,7 @@ export class SmbFile {
     const len = Math.min(length, client.maxRead);
     const charge = Math.ceil(len / 65536) || 1;
     const body = new Writer(64).u16(49).u8(0x50).u8(0).u32(len).u64(offset).bytes(this.fileId).u32(0).u32(0).u32(0).u16(0).u16(0).u8(0).done();
-    const r = await client._req(CMD.READ, body, this.tree.treeId, charge);
+    const r = await client._req(CMD.READ, body, this.tree.treeId, charge, len);
     if (r.status === STATUS.END_OF_FILE) return new Uint8Array(0);
     if (r.status !== STATUS.SUCCESS) throw new SmbError(r.status, `read "${this.path}"`);
     const dataOff = r.body[2];
@@ -546,8 +613,8 @@ export class SmbFile {
    * Read [offset, end) with several READs in flight. Chunks are delivered in
    * order. Stops early if the file is shorter than expected.
    */
-  async readRange(offset: number, end: number, onChunk: (bytes: Uint8Array, at: number) => Promise<void> | void, window = 4) {
-    const step = this.tree.client.maxRead;
+  async readRange(offset: number, end: number, onChunk: (bytes: Uint8Array, at: number) => Promise<void> | void, window = 4, chunk?: number) {
+    const step = Math.min(chunk ?? this.tree.client.maxRead, this.tree.client.maxRead);
     const inflight: { at: number; p: Promise<Uint8Array> }[] = [];
     let next = offset;
     let pos = offset;

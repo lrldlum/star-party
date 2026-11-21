@@ -14,6 +14,16 @@ export const nodeSink: FileSink = {
   async append(p, bytes) {
     await fsp.appendFile(p, bytes);
   },
+  async readHead(p, n) {
+    const h = await fsp.open(p, "r");
+    try {
+      const b = Buffer.alloc(n);
+      const { bytesRead } = await h.read(b, 0, n, 0);
+      return new Uint8Array(b.subarray(0, bytesRead));
+    } finally {
+      await h.close();
+    }
+  },
   async remove(p) {
     await fsp.rm(p, { force: true });
   },

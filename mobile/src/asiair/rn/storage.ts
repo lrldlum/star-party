@@ -33,6 +33,15 @@ export const expoSink: FileSink = {
     const dir = new Directory(d);
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   },
+  async readHead(p, n) {
+    const h = new File(p).open(FileMode.ReadOnly);
+    try {
+      h.offset = 0;
+      return await h.readBytes(n);
+    } finally {
+      h.close();
+    }
+  },
 };
 
 function jsonFile(name: string) {
