@@ -567,7 +567,7 @@ class StackSession:
                 r = self.m["subs"][sid]
                 r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
                          star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,
-                         noise_ref_units=float(sigma_eq), recalibrated_at=_now(), masters_at=masters_at)
+                         noise_ref_units=float(sigma_eq), recalibrated_at=_now())
                 r.pop("recalibrate_error", None)
                 self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(have))
             channels.add(channel)
@@ -575,6 +575,10 @@ class StackSession:
         if integrate_now and channels and self.m["live"].get("write_outputs", True):
             for ch in sorted(channels):
                 self.integrate(channel=ch)
+        # Marked done only once the stack is rebuilt, so calibration_state.stale == 0 means the master is calibrated.
+        with self._locked():
+            for sid in out["recalibrated"]:
+                self.m["subs"][sid]["masters_at"] = masters_at
         out["channels"] = sorted(channels)
         return out
 

@@ -126,7 +126,13 @@ def test_api_calibration_after_lights_recalibrates_in_background(client, tmp_pat
                                 files={"files": (f.name, fh, "application/fits")}, headers=H("justin"))
             assert r.status_code == 200, r.text
     import time
-    time.sleep(0.6)  # debounce fires the master rebuild, which schedules the recalibration
+    end = time.time() + 90  # debounce -> master rebuild -> recalibration (slower when the box is busy)
+    while time.time() < end:
+        s = engine_routes._open(sid)
+        if all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values()) \
+                and s.status()["calibration_state"]["stale"] == 0:
+            break
+        time.sleep(0.3)
     engine_routes.wait_recalibrations()
     s = engine_routes._open(sid)
     assert all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values()), \

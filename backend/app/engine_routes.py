@@ -454,7 +454,10 @@ def wait_integrations(timeout: float = 60.0) -> None:
             if not any(st["running"] or st["pending"] for st in _integrate_state.values()):
                 return
         _t.sleep(0.05)
-CAL_DEBOUNCE_S = float(os.environ.get("CAL_DEBOUNCE_S", "20"))
+# The phone sends calibration one frame at a time (~7-26 s apart at 5-2 MB/s). Rebuild the masters once the frames
+# stop coming, not after every frame (each rebuild re-reads every frame and then recalibrates the early lights).
+# A light that arrives meanwhile flushes the pending rebuild first, so it is still calibrated on arrival.
+CAL_DEBOUNCE_S = float(os.environ.get("CAL_DEBOUNCE_S", "45"))
 _cal_pending: dict[tuple, threading.Timer] = {}
 _cal_pending_lock = threading.Lock()
 
@@ -490,6 +493,7 @@ _recal_lock = threading.Lock()
 
 
 def _recalibrate_worker(key: tuple) -> None:
+    import time as _time
     stack_id, member_id, rig = key
     while True:
         with _recal_lock:
@@ -501,6 +505,12 @@ def _recalibrate_worker(key: tuple) -> None:
         try:
             if not RECALIBRATE_SYNC:
                 wait_ingest_stack(stack_id)
+                # more frames still coming (a rebuild is pending): wait and recalibrate once, on the final masters
+                while True:
+                    with _cal_pending_lock:
+                        if key not in _cal_pending:
+                            break
+                    _time.sleep(1.0)
             with _lock(stack_id):
                 res = _open(stack_id).recalibrate(member_id, rig)
             if res.get("recalibrated"):
