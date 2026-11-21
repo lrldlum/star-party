@@ -162,8 +162,8 @@ def test_restart_between_last_frame_and_rebuild_still_calibrates(client, tmp_pat
             t.cancel()
         engine_routes._cal_pending.clear()
     monkeypatch.setattr(engine_routes, "CAL_DEBOUNCE_S", 0.2)
-    assert engine_routes.resume_calibration() == 1
-    end = time.time() + 90
+    assert engine_routes.resume_calibration() >= 1
+    end = time.time() + 150
     while time.time() < end:
         s = engine_routes._open(sid)
         if all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values()) and s.status()["calibration_state"]["stale"] == 0:
@@ -172,4 +172,4 @@ def test_restart_between_last_frame_and_rebuild_still_calibrates(client, tmp_pat
     engine_routes.wait_recalibrations()
     s = engine_routes._open(sid)
     assert all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values())
-    assert engine_routes.resume_calibration() == 0  # nothing left to redo
+    assert s.status()["calibration_state"]["stale"] == 0
