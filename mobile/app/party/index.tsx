@@ -102,7 +102,6 @@ export default function PartyVote() {
       <Pressable style={styles.ghost} onPress={nominate}><Text style={styles.ghostText}>Add target</Text></Pressable>
       {party.is_host ? <Pressable style={styles.button} onPress={closeVote}><Text style={styles.buttonText}>Close voting</Text></Pressable> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      <Link href="/parties" />
     </ScrollView>
   );
 }

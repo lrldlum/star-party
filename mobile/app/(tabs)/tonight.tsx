@@ -55,7 +55,7 @@ export default function Tonight() {
       ) : null}
       <Text style={styles.h2}>Master updates</Text>
       {notes.length === 0 ? <Text style={styles.muted}>When a shared master is rebuilt, it shows up here and as a notification.</Text> : notes.map((note) => (
-        <Link key={note.id} href={note.target_id ? `/field/${note.target_id}` : "/(tabs)/fields"} asChild>
+        <Link key={note.id} href="/party" asChild>
           <Pressable style={styles.card}><Text style={styles.cardTitle}>{note.title}</Text><Text style={styles.muted}>{note.body}</Text></Pressable>
         </Link>
       ))}
