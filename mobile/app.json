@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.stacktogether.app",
+      "bundleIdentifier": "com.polaroytech.starparty",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Star Party reads subs from your ASIAIR over its Wi-Fi (SMB, read-only). It never changes or deletes anything on the ASIAIR.",
         "NSAppTransportSecurity": {
@@ -23,7 +23,7 @@
       }
     },
     "android": {
-      "package": "com.stacktogether.app",
+      "package": "com.polaroytech.starparty",
       "usesCleartextTraffic": true,
       "permissions": [
         "INTERNET",
