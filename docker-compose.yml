@@ -1,5 +1,6 @@
 services:
   db:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: stack
@@ -16,6 +17,7 @@ services:
       retries: 20
 
   minio:
+    restart: unless-stopped
     image: cgr.dev/chainguard/minio:latest
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
@@ -28,6 +30,7 @@ services:
       - "9001:9001"
 
   asiair:
+    restart: unless-stopped
     build: ./deploy/asiair-sim
     ports:
       - "1445:445"
@@ -35,8 +38,8 @@ services:
       - ./data/asiair:/share
 
   api:
+    restart: unless-stopped
     build: .
-    restart: on-failure
     depends_on:
       db:
         condition: service_healthy
@@ -62,8 +65,8 @@ services:
       - ./docs:/srv/docs:ro
 
   worker:
+    restart: unless-stopped
     build: .
-    restart: on-failure
     command: ["python", "-m", "app.worker"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
