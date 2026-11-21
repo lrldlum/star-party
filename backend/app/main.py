@@ -148,7 +148,7 @@ def signup(body: SignupBody, response: Response):
 def login(body: LoginBody, response: Response):
     db = session()
     try:
-        user = db.scalar(select(User).where(User.email == body.email.lower()))
+        user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
         if not user or not verify_password(body.password, user.password_hash):
             raise HTTPException(status_code=401, detail="Email or password does not match.")
         token = user_token(user.id)
