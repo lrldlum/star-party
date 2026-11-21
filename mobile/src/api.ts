@@ -5,6 +5,8 @@ const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
 
 export function defaultServer() {
+  const fromEnv = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "");
+  if (fromEnv) return fromEnv;
   return Platform.OS === "android" ? "http://10.0.2.2:8741" : "http://127.0.0.1:8741";
 }
 

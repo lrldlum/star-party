@@ -25,6 +25,9 @@
         "resourceClass": "default",
         "simulator": false,
         "enterpriseProvisioning": "adhoc"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://duration-among-cheapest-supposed.trycloudflare.com"
       }
     },
     "production": {
