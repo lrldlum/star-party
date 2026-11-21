@@ -41,14 +41,20 @@ def test_lights_first_then_calibration_matches_calibrated_first(tmp_path):
     assert len(list((late.root / "raw").glob("*.fits"))) == 3  # raws kept until the masters exist
     v0 = late.m["version"]
 
+    late.set_calibration("justin", bias=cal["bias"], darks=cal["darks"], flats=cal["flats"][:4])
+    assert len(late.recalibrate("justin")["recalibrated"]) == 3
+    assert late.status()["calibration_state"]["stale"] == 0
+    # the 5th flat lands after a rebuild from 4: the masters change, so the lights are redone with the new master
     late.set_calibration("justin", bias=cal["bias"], darks=cal["darks"], flats=cal["flats"])
+    assert late.status()["calibration_state"]["stale"] == 3
     res = late.recalibrate("justin")
     assert sorted(res["recalibrated"]) == sorted(late.accepted_ids())
     assert res["calibrated_with"] == ["bias", "dark", "flat"]
     assert all(s["calibrated"] == ["bias", "dark", "flat"] for s in late.m["subs"].values())
     assert late.m["version"] > v0
     after = np.load(late.root / "outputs" / "master_linear.npy")
-    assert not list((late.root / "raw").glob("*.fits"))  # done with the raws
+    state = late.status()["calibration_state"]
+    assert state["fully_calibrated"] == 3 and state["stale"] == 0
 
     def rel(a):  # median relative pixel difference vs the calibrated-first master
         return float(np.nanmedian(np.abs(a - want)) / np.nanmedian(np.abs(want)))
@@ -74,7 +80,8 @@ def test_partial_masters_keep_raw_and_upgrade_later(tmp_path):
     assert len(list((s.root / "raw").glob("*.fits"))) == 2  # flats/darks may still come
     s.set_calibration("justin", bias=cal["bias"], darks=cal["darks"], flats=cal["flats"])
     assert len(s.recalibrate("justin")["recalibrated"]) == 2
-    assert not list((s.root / "raw").glob("*.fits"))
+    assert all(x["calibrated"] == ["bias", "dark", "flat"] for x in s.m["subs"].values())
+    assert s.recalibrate("justin")["recalibrated"] == []  # same masters: nothing to redo
 
 
 def test_withdraw_drops_kept_raw(tmp_path):

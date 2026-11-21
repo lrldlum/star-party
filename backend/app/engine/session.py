@@ -52,7 +52,7 @@ from .outputs import write_jpeg, write_master_fits, write_png16, write_preview_p
 from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance
 
-FULL_CAL = {"bias", "dark", "flat"}  # a light calibrated with all three never needs its raw again
+FULL_CAL = {"bias", "dark", "flat"}  # a light calibrated on arrival with all three needs no kept raw
 
 ACTIVE = "active"
 LEFT = "left"
@@ -262,8 +262,10 @@ class StackSession:
         if cal.flat is not None:
             save_master(folder / "master_flat.fits", cal.flat, "Flat")
         with self._locked():
+            gen = int((self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation") or 0) + 1
             self.m["calibration"].setdefault(member_id, {})[rig] = {
-                **cal.describe(), "dark_exptime": cal.dark_exptime, "bayer": bayer, "updated_at": _now()}
+                **cal.describe(), "dark_exptime": cal.dark_exptime, "bayer": bayer, "updated_at": _now(),
+                "generation": gen}  # bumps on every master rebuild: recalibrate() redoes lights built on older masters
         return self.m["calibration"][member_id][rig]
 
     def _load_calibration(self, member_id: str, rig: str) -> CalibrationSet:
@@ -503,10 +505,15 @@ class StackSession:
         out = {"recalibrated": [], "skipped": [], "calibrated_with": sorted(have)}
         if not have:
             return out
+        masters_at = (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation")
         ref = self.m.get("reference")
+        # Redo a light when its masters changed since it was last calibrated (a new type, or more frames in a
+        # master: e.g. the 5th flat landing after a rebuild from 4). Only lights with a kept raw qualify, i.e.
+        # lights that arrived before the masters were complete; later lights were calibrated on arrival.
         todo = [sid for sid, r in self.m["subs"].items()
                 if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"
-                and set(r.get("calibrated") or []) != have and self._raw_path(sid).exists()]
+                and (set(r.get("calibrated") or []) != have or r.get("masters_at") != masters_at)
+                and self._raw_path(sid).exists()]
         if ref:
             todo.sort(key=lambda sid: sid != ref.get("sub"))
         live = LiveParams.from_dict(self.m["live"])
@@ -560,13 +567,11 @@ class StackSession:
                 r = self.m["subs"][sid]
                 r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
                          star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,
-                         noise_ref_units=float(sigma_eq), recalibrated_at=_now())
+                         noise_ref_units=float(sigma_eq), recalibrated_at=_now(), masters_at=masters_at)
                 r.pop("recalibrate_error", None)
                 self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(have))
             channels.add(channel)
             out["recalibrated"].append(sid)
-            if have >= FULL_CAL:
-                self._raw_path(sid).unlink(missing_ok=True)
         if integrate_now and channels and self.m["live"].get("write_outputs", True):
             for ch in sorted(channels):
                 self.integrate(channel=ch)
@@ -1219,4 +1224,24 @@ class StackSession:
             "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
             "blends": self.m.get("blends") or {}, "combine": self.m.get("combine"),
             "auto": {k: v for k, v in (self.m.get("auto") or {}).items() if k != "candidates"} or None,
+            "calibration_state": self.calibration_state(),
         }
+
+    def calibration_state(self) -> dict:
+        """How calibrated the accepted lights are: {'accepted': n, 'by_kinds': {'bias,dark,flat': k, '': m}, ...}."""
+        acc = [s for s in self.m["subs"].values() if s["status"] == "accepted"]
+        by = {}
+        for s in acc:
+            key = ",".join(sorted(s.get("calibrated") or []))
+            by[key] = by.get(key, 0) + 1
+        cal = self.m.get("calibration") or {}
+
+        def stale(s):  # a kept-raw light not yet redone with its member/rig's current masters
+            info = (cal.get(s["member"]) or {}).get(s.get("rig")) or {}
+            return bool(info) and self._raw_path(s["id"]).exists() and s.get("masters_at") != info.get("generation")
+        return {"accepted": len(acc), "by_kinds": by,
+                "fully_calibrated": sum(1 for s in acc if FULL_CAL <= set(s.get("calibrated") or [])),
+                "recalibrated": sum(1 for s in acc if s.get("recalibrated_at")),
+                "stale": sum(1 for s in acc if stale(s)),
+                "masters": {m: {r: {"generation": i.get("generation"), "notes": i.get("notes")} for r, i in rigs.items()}
+                            for m, rigs in cal.items()}}

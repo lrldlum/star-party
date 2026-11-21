@@ -597,6 +597,15 @@ def flush_calibration(stack_id: str, member_id: str, rig: str) -> bool:
     return True
 
 
+_cal_index_locks: dict[tuple, threading.Lock] = {}
+_cal_index_guard = threading.Lock()
+
+
+def _cal_index_lock(stack_id: str, member_id: str, rig: str) -> threading.Lock:
+    with _cal_index_guard:
+        return _cal_index_locks.setdefault((stack_id, str(member_id), rig), threading.Lock())
+
+
 @router.post("/{stack_id}/calibration")
 def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadFile] = File(...),
                        rig: str = Form("default"), who: dict = Depends(current_member), defer: bool = False):
@@ -614,7 +623,10 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     _member_of(s, who)
     raw = s.root / "calib" / who["id"] / rig / "raw"
     folder = raw / kind
-    with _lock(stack_id):
+    # Only this member/rig's calibration index is touched here, so do not wait for the stack lock (held for tens of
+    # seconds while masters are rebuilt, lights are recalibrated or the stack integrates): frames are written
+    # atomically (a master rebuild never reads a half-written file) under a small per-member index lock.
+    with _cal_index_lock(stack_id, who["id"], rig):
         folder.mkdir(parents=True, exist_ok=True)
         index_path = raw / "frames.json"
         try:
@@ -630,13 +642,18 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
                 continue  # same frame sent twice (retry): keep one copy
             n = len(list(folder.glob("*.fits")))
             stored = folder / f"{n:04d}.fits"
-            stored.write_bytes(data)
+            part = folder / f".{n:04d}.part"
+            part.write_bytes(data)
+            os.replace(part, stored)
             index.append({"kind": kind, "file": f"{kind}/{stored.name}", "filename": f.filename or stored.name,
                           "sha256": digest, "size": len(data), "received_at": datetime.now(timezone.utc).isoformat()})
             known.add((kind, digest))
             added += 1
-        index_path.write_text(json.dumps(index))
-        if not defer:
+        tmp_index = raw / ".frames.json.part"
+        tmp_index.write_text(json.dumps(index))
+        os.replace(tmp_index, index_path)
+    if not defer:
+        with _lock(stack_id):
             try:
                 info = _rebuild_calibration(stack_id, who["id"], rig)
             except (SessionError, ValueError) as exc:
