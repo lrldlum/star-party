@@ -14,3 +14,13 @@ enabled in /etc/systemd/system for a systemd host but never run here. What actua
 
 After a box restart nothing starts automatically: run `deploy/box/start-supervisor.sh` (idempotent).
 Containers also have `restart: unless-stopped`, so they come back whenever dockerd starts.
+
+## Durability (after the 2026-11-21 box move wiped docker volumes)
+- All persistent data is in bind mounts: `/workspace/astro/data/{pg,minio,spool}` (docker-compose.yml, override with `ASTRO_DATA`).
+  pg is owned by uid 70 (postgres:16-alpine), minio by uid 65532 (chainguard nonroot), spool by root (api/worker run as root).
+- `db-backup.sh` runs every supervisor loop and dumps hourly to `/workspace/astro/backups/auto/` (keeps 48). `db-backup.sh now` forces one.
+- `restore.sh` (copy at `/workspace/astro/deploy/restore.sh`): one command, idempotent. Installs docker/compose/cloudflared if missing,
+  brings the stack up from the bind mounts, restores the newest dump only if the DB has no users, starts forwarder + tunnel + supervisor,
+  prints local/tunnel health and the tunnel URL. A new quick-tunnel URL means mobile/eas.json must be updated before the next build.
+- `cf-edge-forward.py` is committed here and installed to /usr/local/bin by restore.sh / supervisor.sh; cloudflared runs with
+  `--edge 127.0.0.1:7844 --protocol http2` so its edge connection goes through the forwarder (CONNECT via the egress proxy).

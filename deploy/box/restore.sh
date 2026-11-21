@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# One-command recovery for the Star Party backend on this box (e.g. after a box move wiped /var/lib, /usr/local, /tmp).
+# Idempotent: safe to run on a healthy box; it only installs/starts what is missing and only restores the DB if it is EMPTY.
+#   1. installs docker (engine + compose plugin, Debian apt) and cloudflared (Cloudflare's free GitHub .deb) if missing
+#   2. starts dockerd (no systemd here) and brings the compose stack up from the bind mounts in $ASTRO/data/{pg,minio,spool}
+#   3. restores the newest dump (backups/auto/*.sql.gz, backups/*.sql.gz, backups/*.dump) if the DB has no tables
+#   4. installs + starts the edge forwarder, the quick tunnel and the supervisor (which does hourly dumps)
+#   5. prints local + tunnel health and the tunnel URL
+# Never prints secrets. Does not touch DNS / Cloudflare accounts. Canonical copy: repo deploy/box/restore.sh
+set -u
+# NB: no --build on purpose: a healthy box must not get its api recreated by a restore run (images build only if missing).
+ASTRO=${ASTRO:-/workspace/astro}
+REPO=$ASTRO/repo
+OPS=$REPO/deploy/box
+# (a copy also lives at $ASTRO/deploy/restore.sh; keep them identical)
+DATA=${ASTRO_DATA:-$ASTRO/data}
+say() { echo "[restore $(date -u +%H:%M:%SZ)] $*"; }
+dc() { (cd "$REPO" && sudo -n docker compose "$@"); }
+
+# 1. packages
+if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
+  say "installing docker.io + docker-compose (apt)"
+  sudo -n apt-get update -qq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose >/dev/null
+fi
+if ! command -v cloudflared >/dev/null; then
+  say "installing cloudflared (github.com/cloudflare/cloudflared release .deb)"
+  curl -fsSL -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
+    && sudo -n dpkg -i /tmp/cloudflared.deb >/dev/null
+fi
+say "docker: $(docker --version 2>/dev/null) / $(docker compose version 2>/dev/null) / $(cloudflared --version 2>/dev/null)"
+
+# 2. dockerd + data dirs + stack
+if ! sudo -n docker info >/dev/null 2>&1; then
+  pgrep -x dockerd >/dev/null || { say "starting dockerd"; sudo -n nohup /usr/sbin/dockerd --host=unix:///var/run/docker.sock --iptables=true >> "$ASTRO/dockerd.log" 2>&1 & }
+  for _ in $(seq 1 60); do sudo -n docker info >/dev/null 2>&1 && break; sleep 1; done
+fi
+sudo -n docker info >/dev/null 2>&1 || { say "dockerd failed to start; see $ASTRO/dockerd.log"; exit 1; }
+mkdir -p "$DATA/pg" "$DATA/minio" "$DATA/spool"
+[ -n "$(ls -A "$DATA/pg" 2>/dev/null)" ] || { sudo -n chown 70:70 "$DATA/pg"; sudo -n chmod 700 "$DATA/pg"; }   # postgres:16-alpine uid
+sudo -n chown 65532:65532 "$DATA/minio"                                                                      # chainguard minio nonroot
+say "compose up (bind mounts in $DATA)"
+dc up -d >> "$ASTRO/restore-compose.log" 2>&1 || { say "compose up failed; see $ASTRO/restore-compose.log"; exit 1; }
+for _ in $(seq 1 60); do dc exec -T db pg_isready -U stack -d stacktogether >/dev/null 2>&1 && break; sleep 1; done
+
+# 3. restore if empty (the api's startup create_all makes tables, so "empty" = no users rows AND no dump restored)
+users=$(dc exec -T db psql -U stack -d stacktogether -Atc "select count(*) from users" 2>/dev/null | tr -d '\r')
+if [ -z "$users" ] || [ "$users" = "0" ]; then
+  dump=$(ls -1t "$ASTRO"/backups/auto/*.sql.gz "$ASTRO"/backups/*.sql.gz "$ASTRO"/backups/*.dump 2>/dev/null | head -1)
+  if [ -n "$dump" ]; then
+    say "DB is empty (users=${users:-none}); restoring $dump"
+    dc stop api worker >/dev/null 2>&1
+    dc exec -T db psql -U stack -d postgres -qc "DROP DATABASE IF EXISTS stacktogether WITH (FORCE);" -c "CREATE DATABASE stacktogether OWNER stack;"
+    case "$dump" in
+      *.sql.gz) zcat "$dump" | dc exec -T db psql -U stack -d stacktogether -q -v ON_ERROR_STOP=1 > "$ASTRO/restore-db.log" 2>&1 ;;
+      *.dump)   dc exec -T db pg_restore -U stack -d stacktogether --no-owner < "$dump" > "$ASTRO/restore-db.log" 2>&1 ;;
+    esac
+    say "restore exit $? (log $ASTRO/restore-db.log); users now: $(dc exec -T db psql -U stack -d stacktogether -Atc 'select count(*) from users' | tr -d '\r')"
+    dc start api worker >/dev/null 2>&1
+  else
+    say "DB is empty and no dump found under $ASTRO/backups"
+  fi
+else
+  say "DB has $users users; not restoring"
+fi
+for _ in $(seq 1 60); do curl -sf http://127.0.0.1:8741/api/health >/dev/null && break; sleep 1; done
+
+# 4. forwarder + tunnel + supervisor
+sudo -n install -m 755 "$OPS/cf-edge-forward.py" /usr/local/bin/cf-edge-forward.py
+if ! pgrep -f cf-edge-forward.py >/dev/null; then
+  say "starting edge forwarder"; (cd "$REPO" && setsid nohup python3 /usr/local/bin/cf-edge-forward.py >> "$ASTRO/cf-edge-forward.log" 2>&1 < /dev/null &)
+fi
+if ! pgrep -f 'cloudflared tunnel --url http://127.0.0.1:8741' >/dev/null; then
+  say "starting quick tunnel (http2 via forwarder; URL WILL change)"
+  echo "=== restore.sh $(date -u +%FT%TZ)" >> "$ASTRO/tunnel.log"
+  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 setsid nohup cloudflared tunnel --url http://127.0.0.1:8741 --edge 127.0.0.1:7844 --protocol http2 --no-autoupdate --no-prechecks >> "$ASTRO/tunnel.log" 2>&1 < /dev/null &)
+  sleep 8
+fi
+"$OPS/start-supervisor.sh"
+
+# 5. report
+url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$ASTRO/tunnel.log" | tail -1)
+echo "$url" > "$ASTRO/tunnel_url.txt"
+code=000; for _ in $(seq 1 20); do code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/api/health"); [ "$code" = 200 ] && break; sleep 3; done
+say "local  /api/health: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8741/api/health)"
+say "tunnel /api/health: $code"
+say "TUNNEL URL: $url"
+grep -q "$url" "$REPO/mobile/eas.json" || say "NOTE: mobile/eas.json preview EXPO_PUBLIC_API_URL is not $url; update + commit it before an EAS build"

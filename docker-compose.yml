@@ -9,7 +9,8 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - pg:/var/lib/postgresql/data
+      # Bind mounts under /workspace (survives a box move; named volumes in /var/lib/docker did not). See deploy/box/restore.sh.
+      - ${ASTRO_DATA:-/workspace/astro/data}/pg:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U stack -d stacktogether"]
       interval: 5s
@@ -24,7 +25,7 @@ services:
       MINIO_ROOT_USER: stack
       MINIO_ROOT_PASSWORD: stackstack12
     volumes:
-      - minio:/data
+      - ${ASTRO_DATA:-/workspace/astro/data}/minio:/data
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -61,7 +62,7 @@ services:
     ports:
       - "8741:8741"
     volumes:
-      - spool:/data
+      - ${ASTRO_DATA:-/workspace/astro/data}/spool:/data
       - ./docs:/srv/docs:ro
 
   worker:
@@ -75,9 +76,5 @@ services:
         condition: service_healthy
     environment: *appenv
     volumes:
-      - spool:/data
+      - ${ASTRO_DATA:-/workspace/astro/data}/spool:/data
 
-volumes:
-  pg:
-  minio:
-  spool:
