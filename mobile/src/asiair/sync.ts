@@ -57,6 +57,8 @@ export type SyncOptions = {
   requireFitsBlocks?: boolean;
   window?: number;
   onProgress?: (p: Progress) => void;
+  /** A file's bulk copy is starting (from = bytes already on the phone). */
+  onFileStart?: (sub: RemoteSub, from: number) => void;
   onFileDone?: (entry: SyncEntry, sub: RemoteSub) => Promise<void> | void;
   signal?: { aborted: boolean };
   now?: () => number;
@@ -209,6 +211,7 @@ export class AsiairSync {
           }
           let written = have;
           let lastSave = 0;
+          this.o.onFileStart?.(sub, have);
           await f.readRange(have, f.size, async (bytes) => {
             if (this.o.signal?.aborted) throw new Error("aborted");
             await this.sink.append(partPath, bytes);

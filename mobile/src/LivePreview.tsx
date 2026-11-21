@@ -4,7 +4,9 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
+import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
+import { diag } from "./diag";
 import { colors } from "./theme";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
@@ -23,8 +25,8 @@ export function LivePreview({ stack, server, partyId, width }: { stack: any; ser
   let empty = "Waiting for the first sub. Use Upload from ASIAIR to start the live stack.";
   if (received > 0) empty = `Stacking first subs… (${received} received)`;
   else if (job && s.progress && !s.progress.done) {
-    const lightsLeft = job.files.some((f) => f.frameType !== "light" && !job.copied.includes(f.key));
-    empty = lightsLeft ? `Sending calibration frames first · ${s.progress.label}. Lights come next.` : `Uploading your subs · ${s.progress.label}`;
+    const now = activityLines(s.transfer, s.upload);
+    empty = `Your lights go first · ${s.progress.label}${now.length ? `\n${now.join("\n")}` : ""}`;
   } else if (s.watch?.status === "watching" && s.watch.partyId === String(partyId)) empty = "Watching the ASIAIR for the first new sub…";
 
   return (
@@ -33,7 +35,10 @@ export function LivePreview({ stack, server, partyId, width }: { stack: any; ser
         {shown ? <Image source={{ uri: shown }} style={{ position: "absolute", width, height: "100%" }} resizeMode="contain" testID="live-preview" /> : null}
         {uri && uri !== shown ? (
           <Image key={uri} source={{ uri }} style={{ position: "absolute", width, height: "100%", opacity: shown ? 0 : 1 }} resizeMode="contain"
-            onLoad={() => { setShown(uri); setShownAt(Date.now()); }} />
+            onLoad={() => {
+              if (!shown) diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((uri.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
+              setShown(uri); setShownAt(Date.now());
+            }} />
         ) : null}
         {!uri && !shown ? <Text style={{ color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
       </View>

@@ -15,7 +15,7 @@ export const STEP_TITLES: Record<WizardStep, string> = {
 };
 
 /** At most this many calibration frames of each type go up: a master needs a handful, not months of them. */
-export const CALIBRATION_PER_KIND = 10;
+export const CALIBRATION_PER_KIND = 5;
 
 export type WizardChoices = {
   sourceKeys: string[]; // empty = every location

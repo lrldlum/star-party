@@ -2,6 +2,12 @@
 // phone can reach StackTogether again, then go to the party stack through the
 // engine's existing API (POST /api/stacks/{id}/subs, multipart file + rig).
 
+/** 0 for lights, then bias, dark, flat: the order uploads go in. */
+export function frameRankOf(i: { frameType?: string }) {
+  const t = i.frameType;
+  return !t || t === "light" ? 0 : t === "bias" ? 1 : t === "dark" ? 2 : 3;
+}
+
 export type UploadState = "queued" | "uploading" | "done" | "failed";
 export type UploadItem = {
   id: string;
@@ -21,6 +27,8 @@ export type UploadItem = {
   error?: string;
   subId?: string;
   subStatus?: string;
+  /** File size, when known: sets the upload timeout and the MB/s shown while sending. */
+  bytes?: number;
 };
 
 export interface QueueStore {
@@ -38,6 +46,9 @@ export type QueueOptions = {
   now?: () => number;
   join?: (stackId: string) => Promise<void>;
   onChange?: (items: UploadItem[]) => void;
+  /** Telemetry/progress hooks around each send. */
+  onSendStart?: (item: UploadItem) => void;
+  onSendEnd?: (item: UploadItem, r: { status?: number; body?: any; error?: string; ms: number }) => void;
 };
 
 export type PumpReport = { uploaded: number; failed: number; offline: boolean; waiting: number };
@@ -77,7 +88,7 @@ export class UploadQueue {
     this.o.onChange?.(this.items.map((i) => ({ ...i })));
   }
 
-  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string }) {
+  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number }) {
     const dup = this.items.find((i) => i.sourceKey === x.sourceKey && i.stackId === x.stackId && i.state !== "failed");
     if (dup) return dup;
     const item: UploadItem = {
@@ -89,6 +100,7 @@ export class UploadQueue {
       rig: x.rig ?? "asiair",
       ...(x.frameType && x.frameType !== "light" ? { frameType: x.frameType } : {}),
       ...(x.jobId ? { jobId: x.jobId } : {}),
+      ...(x.bytes ? { bytes: x.bytes } : {}),
       state: "queued",
       attempts: 0,
       nextAt: 0,
@@ -129,13 +141,25 @@ export class UploadQueue {
 
   private async run(): Promise<PumpReport> {
     const r: PumpReport = { uploaded: 0, failed: 0, offline: false, waiting: 0 };
-    for (const item of this.items) {
-      if (item.state !== "queued") continue;
-      if (item.nextAt > this.now()) { r.waiting++; continue; }
+    const tried = new Set<string>();
+    for (;;) {
+      // Lights always go before calibration, even a light queued after calibration (the live watch),
+      // then oldest first. Items added while this pump runs are picked up on the next pass.
+      let item: UploadItem | undefined;
+      let waiting = 0;
+      for (const i of this.items) {
+        if (i.state !== "queued" || tried.has(i.id)) continue;
+        if (i.nextAt > this.now()) { waiting++; continue; }
+        if (!item || frameRankOf(i) < frameRankOf(item)) item = i;
+      }
+      if (!item) { r.waiting += waiting; break; }
+      tried.add(item.id);
       item.state = "uploading";
       item.attempts++;
       await this.persist();
       let res: SendResult;
+      const t0 = Date.now();
+      this.o.onSendStart?.(item);
       try {
         res = await this.send(item);
         if (res.status === 403 && /join/i.test(String(res.body?.detail ?? "")) && this.o.join) {
@@ -143,6 +167,7 @@ export class UploadQueue {
           res = await this.send(item);
         }
       } catch (e) {
+        this.o.onSendEnd?.(item, { error: (e as Error).message, ms: Date.now() - t0 });
         item.state = "queued";
         item.error = `offline: ${(e as Error).message}`;
         item.nextAt = this.now() + this.delay(item.attempts);
@@ -150,6 +175,7 @@ export class UploadQueue {
         await this.persist();
         break; // no point trying the rest right now
       }
+      this.o.onSendEnd?.(item, { status: res.status, body: res.body, ms: Date.now() - t0 });
       if (res.status >= 200 && res.status < 300) {
         item.state = "done";
         item.error = undefined;
@@ -173,12 +199,32 @@ export class UploadQueue {
 }
 
 /** Sender for the engine API using fetch + multipart FormData. */
+/** Upload progress of one file: bytes sent so far of the request total. */
+export type SendProgressFn = (item: UploadItem, sent: number, total: number) => void;
+
+/**
+ * How long one upload may take before it is given up and retried. A fixed 2 minutes used to cut off a
+ * 50 MB ASIAIR sub on any link slower than 0.42 MB/s, and the retry started from zero, forever. Now:
+ * 2 minutes plus 10 s per MB (a floor of 0.1 MB/s).
+ */
+export function uploadTimeoutMs(bytes: number | undefined, base = 120000) {
+  return base + Math.ceil((bytes ?? 0) / 100_000) * 1000;
+}
+
+/**
+ * Sender for the engine API: one multipart POST per file. React Native streams the file part straight from
+ * disk natively (no JS copy, no base64), which is faster on a phone than chunking it through JS.
+ * Uses XMLHttpRequest where it exists (the app) so the banner can show real upload bytes and MB/s, and so a
+ * stalled upload is cut off after 60 s without progress instead of a fixed total. fetch elsewhere (Node).
+ */
 export function httpSender(opts: {
   baseUrl: () => Promise<string> | string;
   headers?: () => Promise<Record<string, string>> | Record<string, string>;
   filePart: (item: UploadItem) => Promise<any> | any;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  onProgress?: SendProgressFn;
+  stallMs?: number;
 }): Sender {
   return async (item) => {
     const base = String(await opts.baseUrl()).replace(/\/$/, "");
@@ -189,19 +235,44 @@ export function httpSender(opts: {
     else form.append("file", part as any);
     form.append("rig", item.rig);
     if (item.frameType && item.frameType !== "light") form.append("frame_type", item.frameType);
-    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 120000) : undefined;
-    try {
-      const res = await (opts.fetchImpl ?? fetch)(`${base}/api/stacks/${item.stackId}/subs`, {
-        method: "POST",
-        headers: { ...(await opts.headers?.()) },
-        body: form,
-        signal: ctrl?.signal,
-      });
-      const text = await res.text();
+    const url = `${base}/api/stacks/${item.stackId}/subs`;
+    const headers = { ...(await opts.headers?.()) };
+    const parse = (status: number, text: string): SendResult => {
       let body: any = {};
       try { body = text ? JSON.parse(text) : {}; } catch { body = { detail: text.slice(0, 200) }; }
-      return { status: res.status, body };
+      return { status, body };
+    };
+    if (!opts.fetchImpl && typeof XMLHttpRequest !== "undefined") {
+      return new Promise<SendResult>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const stallMs = opts.stallMs ?? 60000;
+        let lastAt = Date.now();
+        let uploaded = false;
+        let settled = false;
+        const finish = (fn: () => void) => { if (!settled) { settled = true; clearInterval(watch); fn(); } };
+        // Cut off only a stalled send. Once every byte is up the server is stacking it: give it 10 minutes.
+        const watch = setInterval(() => {
+          const limit = uploaded ? 600000 : stallMs;
+          if (Date.now() - lastAt > limit) { xhr.abort(); finish(() => reject(new Error(uploaded ? "server took too long to answer" : `upload stalled for ${Math.round(stallMs / 1000)} s`))); }
+        }, 1000);
+        xhr.open("POST", url);
+        for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v as string);
+        if (xhr.upload) {
+          xhr.upload.onprogress = (e: any) => { lastAt = Date.now(); opts.onProgress?.(item, e.loaded ?? 0, e.total || item.bytes || 0); };
+          xhr.upload.onload = () => { uploaded = true; lastAt = Date.now(); };
+        }
+        xhr.onload = () => finish(() => resolve(parse(xhr.status, xhr.responseText ?? "")));
+        xhr.onerror = () => finish(() => reject(new Error("network error")));
+        xhr.ontimeout = () => finish(() => reject(new Error("timeout")));
+        xhr.onabort = () => finish(() => reject(new Error("aborted")));
+        xhr.send(form as any);
+      });
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs ?? uploadTimeoutMs(item.bytes)) : undefined;
+    try {
+      const res = await (opts.fetchImpl ?? fetch)(url, { method: "POST", headers, body: form, signal: ctrl?.signal });
+      return parse(res.status, await res.text());
     } finally {
       if (timer) clearTimeout(timer);
     }

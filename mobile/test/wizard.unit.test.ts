@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calibrationKindOf, isLightPath } from "../src/asiair/names";
 import { groupSubs, lightSources, type RemoteSub } from "../src/asiair/listing";
-import { canAdvance, emptyChoices, groupsInSources, subsInSources, summaryLines, WIZARD_STEPS } from "../src/asiair/wizard";
-import { jobProgress, uploadOrder, type UploadJob } from "../src/asiair/job";
+import { CALIBRATION_PER_KIND, canAdvance, emptyChoices, groupsInSources, subsInSources, summaryLines, WIZARD_STEPS } from "../src/asiair/wizard";
+import { activityLines, jobProgress, uploadOrder, type UploadJob } from "../src/asiair/job";
 import { httpSender, MemoryQueueStore, UploadQueue, type UploadItem } from "../src/asiair/uploadQueue";
 
 const sub = (share: string, root: string, target: string, n: number, frameType?: any): RemoteSub => ({
@@ -51,9 +51,28 @@ test("wizard order and gates: connect, yes/no answers, area pick", () => {
   assert.deepEqual(lines, ["Location: No light folders found yet", "Flats: yes (3)", "Darks and biases: no", "After joining: new subs the ASIAIR saves are uploaded as they appear."]);
 });
 
-test("calibration uploads go first: bias, dark, flat, then lights", () => {
-  const files = [{ n: "L1" }, { n: "F1", frameType: "flat" }, { n: "D1", frameType: "dark" }, { n: "L2" }, { n: "B1", frameType: "bias" }];
-  assert.deepEqual(uploadOrder(files).map((f) => f.n), ["B1", "D1", "F1", "L1", "L2"]);
+test("lights go strictly first, then bias, dark, flat; order kept within a type", () => {
+  const files = [{ n: "F1", frameType: "flat" }, { n: "L1" }, { n: "D1", frameType: "dark" }, { n: "L2", frameType: "light" }, { n: "B1", frameType: "bias" }, { n: "D2", frameType: "dark" }, { n: "L3" }];
+  const out = uploadOrder(files).map((f) => f.n);
+  assert.deepEqual(out, ["L1", "L2", "L3", "B1", "D1", "D2", "F1"]);
+  const lastLight = Math.max(...out.map((n, i) => (n.startsWith("L") ? i : -1)));
+  const firstCal = out.findIndex((n) => !n.startsWith("L"));
+  assert.ok(lastLight < firstCal);
+});
+
+test("calibration default is 5 per type", () => {
+  assert.equal(CALIBRATION_PER_KIND, 5);
+  const darks = Array.from({ length: 12 }, (_, i) => sub("ASI", "Autorun", "Dark", i, "dark"));
+  const bias = Array.from({ length: 12 }, (_, i) => sub("ASI", "Autorun", "Bias", i, "bias"));
+  const out = pickCalibration({ flat: [], dark: darks, bias }, [sub("ASI", "Autorun/Light", "M42", 1)]);
+  assert.equal(out.dark.length, 5);
+  assert.equal(out.bias.length, 5);
+});
+
+test("activity lines show reading vs uploading with MB/s", () => {
+  const lines = activityLines({ active: true, current: "Light_2.fit", bytes: 10e6, total: 52e6, mbps: 3.04 }, { name: "Light_1.fit", sent: 26e6, total: 52e6, mbps: 4.5 });
+  assert.deepEqual(lines, ["Uploading Light_1.fit · 26/52 MB · 4.5 MB/s", "Reading Light_2.fit from ASIAIR · 10/52 MB · 3.0 MB/s"]);
+  assert.deepEqual(activityLines(null, null), []);
 });
 
 test("job progress counts copy and upload halves, failures, and finishes", () => {
@@ -97,7 +116,8 @@ test("queue keeps frame type and the sender posts frame_type for calibration onl
   assert.equal(q.items[1].frameType, undefined);
   const r = await q.pump();
   assert.equal(r.uploaded, 2);
-  assert.deepEqual(forms, [{ rig: "asiair", frame_type: "bias" }, { rig: "asiair" }]);
+  // The light goes first even though the bias was queued first.
+  assert.deepEqual(forms, [{ rig: "asiair" }, { rig: "asiair", frame_type: "bias" }]);
 });
 
 import { pickCalibration, pickedSubs, pickerSubs } from "../src/asiair/wizard";

@@ -61,8 +61,37 @@ export function jobProgress(job: UploadJob | null, items: UploadItem[]): JobProg
   return { total, copied, uploaded, failed, pending, percent: Math.min(100, percent), label, done };
 }
 
-/** Calibration first (bias, dark, flat) so lights uploaded after it are calibrated by the engine. */
+/**
+ * Lights first, strictly: every light is copied off the ASIAIR and uploaded before any calibration frame is
+ * even read, so Live view shows a stack within a minute or two. Calibration (bias, dark, flat) follows in
+ * the background; the engine applies it to lights that arrive after the masters (the first lights stay uncalibrated).
+ */
+export function frameRank(t?: string) {
+  return !t || t === "light" ? 0 : t === "bias" ? 1 : t === "dark" ? 2 : 3;
+}
+export function isLight(f: { frameType?: string }) {
+  return frameRank(f.frameType) === 0;
+}
 export function uploadOrder<T extends { frameType?: string }>(files: T[]): T[] {
-  const rank = (t?: string) => (t === "bias" ? 0 : t === "dark" ? 1 : t === "flat" ? 2 : 3);
+  const rank = frameRank;
   return files.map((f, i) => [f, i] as const).sort((a, b) => rank(a[0].frameType) - rank(b[0].frameType) || a[1] - b[1]).map(([f]) => f);
+}
+
+const mb = (n: number) => (n / 1e6).toFixed(n >= 1e7 ? 0 : 1);
+const short = (name: string) => (name.length > 28 ? `…${name.slice(-27)}` : name);
+
+/**
+ * Honest per-file status lines: what is being read off the ASIAIR and what is being sent to the server
+ * right now (both can be true at once: the next sub is read while this one uploads), with MB/s.
+ */
+export function activityLines(
+  transfer: { active: boolean; current: string | null; bytes: number; total: number; mbps?: number | null } | null,
+  upload: { name: string; sent: number; total: number; mbps: number | null } | null,
+): string[] {
+  const out: string[] = [];
+  if (upload) out.push(`Uploading ${short(upload.name)} · ${mb(upload.sent)}/${mb(upload.total)} MB${upload.mbps ? ` · ${upload.mbps.toFixed(1)} MB/s` : ""}`);
+  if (transfer?.active && transfer.current && transfer.total && transfer.bytes < transfer.total) {
+    out.push(`Reading ${short(transfer.current)} from ASIAIR · ${mb(transfer.bytes)}/${mb(transfer.total)} MB${transfer.mbps ? ` · ${transfer.mbps.toFixed(1)} MB/s` : ""}`);
+  }
+  return out;
 }

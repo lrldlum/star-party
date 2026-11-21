@@ -124,14 +124,14 @@ export default function UploadWizard() {
 
         {step === "flats" ? (
           <>
-            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up first.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
             <YesNo value={c.flats} onChange={(v) => setC({ ...c, flats: v })} />
           </>
         ) : null}
 
         {step === "darks" ? (
           <>
-            <Text style={styles.muted}>{found.dark} darks and {found.bias} biases in the Dark and Bias folders. Up to {CALIBRATION_PER_KIND} of each go up first (darks matching your subs' exposure, newest first), then the lights. They remove hot pixels and sensor glow.</Text>
+            <Text style={styles.muted}>{found.dark} darks and {found.bias} biases in the Dark and Bias folders. Up to {CALIBRATION_PER_KIND} of each (darks matching your subs' exposure, newest first) go up after your lights, in the background, so Live view starts right away. They remove hot pixels and sensor glow.</Text>
             <YesNo value={c.darks} onChange={(v) => setC({ ...c, darks: v })} />
           </>
         ) : null}

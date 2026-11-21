@@ -9,7 +9,9 @@ import { discoverAsiair, DiscoveryStep, isAsiairSsid } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
 import { groupSubs, lightSources, LightSource, listCalibration, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
 import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
+import { diag } from "../../diag";
 import { pickCalibration } from "../wizard";
+import { runLightsFirst } from "../pipeline";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey } from "../sync";
@@ -29,7 +31,7 @@ export type AsiairState = {
   listing: boolean;
   groups: SubGroup[];
   listedAt: number | null;
-  transfer: { active: boolean; current: string | null; bytes: number; total: number; fileIndex: number; fileCount: number; results: { name: string; outcome: Outcome; detail?: string }[] };
+  transfer: { active: boolean; current: string | null; bytes: number; total: number; fileIndex: number; fileCount: number; mbps?: number | null; results: { name: string; outcome: Outcome; detail?: string }[] };
   live: { on: boolean; share: string | null; target: string | null; intervalSec: number; ticks: number; lastTickAt: number | null; lastError: string | null };
   queue: { queued: number; uploading: number; done: number; failed: number; recent: UploadItem[] };
   partyId: string | null;
@@ -46,6 +48,8 @@ export type AsiairState = {
   appState: AppStateStatus;
   /** Live folder watch started by Join party: new light subs after go-live are copied and uploaded. */
   watch: (WatchState & { partyId: string; stackId: string }) | null;
+  /** The file being sent to the server right now: bytes up so far and MB/s. */
+  upload: { name: string; frameType: string; sent: number; total: number; mbps: number | null; startedAt: number } | null;
 };
 
 const initial: AsiairState = {
@@ -63,6 +67,7 @@ const initial: AsiairState = {
   progress: null,
   appState: "active",
   watch: null,
+  upload: null,
 };
 
 let state = initial;
@@ -104,15 +109,46 @@ async function getQueue(): Promise<UploadQueue> {
     },
     // Native: FormData streams the file from disk by URI. Web QA build: a Blob from memory.
     filePart: (item) => filePartFor(item),
+    onProgress: (item, sent, total) => {
+      const u = state.upload;
+      const startedAt = u && u.name === item.filename ? u.startedAt : Date.now();
+      const mbps = rate(sent, Date.now() - startedAt);
+      if (sent - lastUpMark >= 5 * 1024 * 1024) { lastUpMark = sent; diag("upload_progress", { jobId: item.jobId, file: item.filename, bytes: sent, total, mbps }); }
+      set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent, total, mbps, startedAt } });
+    },
   });
   queue = new UploadQueue(new ExpoQueueStore(), sender, {
     join: async (stackId) => { await api(`/api/stacks/${stackId}/join`, { method: "POST" }); },
     onChange: (items) => set({ queue: queueSummary(items) }),
+    onSendStart: (item) => {
+      lastUpMark = 0;
+      set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent: 0, total: item.bytes ?? 0, mbps: null, startedAt: Date.now() } });
+      diag("upload_start", { jobId: item.jobId, file: item.filename, total: item.bytes, frameType: item.frameType ?? "light", attempt: item.attempts });
+    },
+    onSendEnd: (item, r) => {
+      const mbps = item.bytes ? rate(item.bytes, r.ms) : null;
+      set({ upload: null });
+      if (r.error || !r.status || r.status >= 300) {
+        diag("error", { jobId: item.jobId, file: item.filename, where: "upload", status: r.status, error: r.error ?? String(r.body?.detail ?? `HTTP ${r.status}`).slice(0, 300) });
+      }
+      diag("upload_end", { jobId: item.jobId, file: item.filename, bytes: item.bytes, ms: r.ms, mbps, status: r.status, error: r.error });
+      if (r.status && r.status < 300 && r.body?.sub) {
+        diag("sub_accepted", { jobId: item.jobId, file: item.filename, frameType: item.frameType ?? "light", subStatus: r.body.sub.status, version: r.body.version });
+      }
+    },
   });
   await queue.init();
   set({ queue: queueSummary(queue.items) });
   stopNet ??= onInternetBack(() => { queue?.wake(); });
   return queue;
+}
+
+let readStart: { name: string; at: number; from: number } | null = null;
+let lastReadMark = 0;
+let lastUpMark = 0;
+/** MB/s (10^6 bytes) over a span, or null when too short to mean anything. */
+function rate(bytes: number, ms: number) {
+  return ms > 250 && bytes > 0 ? Math.round((bytes / 1e6 / (ms / 1000)) * 100) / 100 : null;
 }
 
 function getSync(): AsiairSync {
@@ -122,14 +158,29 @@ function getSync(): AsiairSync {
       localRoot: asiairRoot(),
       settleMs: 1500,
       signal: abort,
-      onProgress: (p) => set({ transfer: { ...state.transfer, active: true, current: p.sub.name, bytes: p.bytes, total: p.total, fileIndex: p.fileIndex, fileCount: p.fileCount } }),
+      window: 8, // 8 x 1 MB READs in flight (large-MTU ASIAIR); still read-only
+      onFileStart: (sub, from) => {
+        readStart = { name: sub.name, at: Date.now(), from };
+        lastReadMark = from;
+        diag("read_start", { jobId: state.job?.id, file: sub.name, total: sub.size, bytes: from, frameType: sub.frameType ?? "light" });
+      },
+      onProgress: (p) => {
+        const mbps = readStart && readStart.name === p.sub.name ? rate(p.bytes - readStart.from, Date.now() - readStart.at) : null;
+        if (p.bytes - lastReadMark >= 5 * 1024 * 1024) {
+          lastReadMark = p.bytes;
+          diag("read_progress", { jobId: state.job?.id, file: p.sub.name, bytes: p.bytes, total: p.total, mbps });
+        }
+        set({ transfer: { ...state.transfer, active: true, current: p.sub.name, bytes: p.bytes, total: p.total, fileIndex: p.fileIndex, fileCount: p.fileCount, mbps } });
+      },
       onFileDone: async (entry, sub) => {
+        diag("read_end", { jobId: state.job?.id, file: sub.name, bytes: entry.size, total: entry.size,
+          mbps: readStart && readStart.name === sub.name ? rate((entry.size ?? 0) - readStart.from, Date.now() - readStart.at) : null });
         const job = state.job;
         const stackId = job?.stackId ?? state.stackId;
         if (!stackId) return; // copied to the phone; queued once a party stack is chosen
         const q = await getQueue();
         await q.enqueue({ sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId, rig: "asiair",
-          frameType: sub.frameType ?? "light", jobId: job?.id });
+          frameType: sub.frameType ?? "light", jobId: job?.id, bytes: entry.size ?? sub.size });
         if (job) {
           set({ job: { ...state.job!, copied: [...new Set([...state.job!.copied, entry.key])] } });
           q.pump(); // upload while the rest is still copying
@@ -217,6 +268,7 @@ export const asiair = {
   },
 
   cancel() {
+    diag("job_cancel", { jobId: state.job?.id });
     abort.aborted = true;
   },
 
@@ -319,7 +371,10 @@ export const asiair = {
       files: subs.map((s) => ({ key: subKey(s), name: s.name, frameType: s.frameType ?? "light" })),
       copied: [], copyFailed: [], phase: "copying", startedAt: Date.now(), pausedReason: null,
     };
+    if (state.job && state.job.phase !== "done") diag("job_replace", { jobId: state.job.id, by: job.id });
     set({ job });
+    diag("job_created", { jobId: job.id, partyId: o.partyId, stackId: stack.id, lights: o.lights.length, calibration: cal.length,
+      bytes: subs.reduce((n, x) => n + (x.size ?? 0), 0) });
     if (o.watch !== false) {
       // Go live: everything on the card right now is "seen", so only subs saved from here on are swept in.
       const present = state.groups.flatMap((g) => g.subs);
@@ -453,41 +508,65 @@ async function runJobOnce() {
   const job = state.job;
   if (!job) return;
   const q = await getQueue();
-  const remaining = jobSubs.filter((s) => !state.job!.copied.includes(subKey(s)));
-  if (remaining.length && conn) {
-    set({ job: { ...state.job!, phase: "copying", pausedReason: null }, transfer: { ...initial.transfer, active: true, fileCount: remaining.length } });
-    abort.aborted = false;
-    try {
-      const results = await getSync().syncOnce(remaining);
-      const copied = new Set(state.job!.copied);
-      const failed: { key: string; detail: string }[] = [];
-      for (const r of results) {
-        const key = subKey(r.sub);
-        if (r.entry?.state === "done" && r.entry.localPath) {
-          if (!copied.has(key)) {
-            // "already on the phone" never fires onFileDone: queue it here.
-            await q.enqueue({ sourceKey: key, localPath: r.entry.localPath, filename: r.sub.name, stackId: job.stackId, rig: "asiair",
-              frameType: r.sub.frameType ?? "light", jobId: job.id });
-          }
-          copied.add(key);
-        } else {
-          failed.push({ key, detail: r.detail ?? r.outcome });
-        }
-      }
-      set({
-        job: { ...state.job!, copied: [...copied], copyFailed: failed, phase: "uploading" },
-        transfer: { ...state.transfer, active: false, results: results.map((r) => ({ name: r.sub.name, outcome: r.outcome, detail: r.detail })) },
-      });
-    } catch (e) {
-      // Usually the ASIAIR Wi-Fi dropped or iOS suspended the app: resume when the app is active again.
-      set({ job: { ...state.job!, phase: "paused", pausedReason: (e as Error).message }, transfer: { ...state.transfer, active: false } });
-      return;
-    }
-  } else if (remaining.length && !conn) {
+  const left = () => jobSubs.filter((s) => !state.job!.copied.includes(subKey(s)));
+  if (left().length && !conn) {
     set({ job: { ...state.job!, phase: "paused", pausedReason: "ASIAIR disconnected. Reconnect to copy the rest." } });
-  } else {
-    set({ job: { ...state.job!, phase: "uploading" } });
+    await q.pump();
+    set({ queue: queueSummary(q.items) });
+    return;
   }
+  // Lights first (pipelined read + upload), then calibration in the background: see pipeline.ts.
+  const ok = await runLightsFirst(left(), {
+    copy: async (remaining, phase) => {
+      if (!conn) {
+        set({ job: { ...state.job!, phase: "paused", pausedReason: "ASIAIR disconnected. Reconnect to copy the rest." } });
+        return false;
+      }
+      set({ job: { ...state.job!, phase: "copying", pausedReason: null }, transfer: { ...initial.transfer, active: true, fileCount: remaining.length } });
+      diag("phase_start", { jobId: job.id, phase, files: remaining.length });
+      abort.aborted = false;
+      try {
+        const results = await getSync().syncOnce(remaining);
+        const copied = new Set(state.job!.copied);
+        const failed = state.job!.copyFailed.filter((f) => !remaining.some((s) => subKey(s) === f.key));
+        for (const r of results) {
+          const key = subKey(r.sub);
+          if (r.entry?.state === "done" && r.entry.localPath) {
+            if (!copied.has(key)) {
+              // "already on the phone" never fires onFileDone: queue it here.
+              await q.enqueue({ sourceKey: key, localPath: r.entry.localPath, filename: r.sub.name, stackId: job.stackId, rig: "asiair",
+                frameType: r.sub.frameType ?? "light", jobId: job.id, bytes: r.entry.size ?? r.sub.size });
+            }
+            copied.add(key);
+          } else {
+            failed.push({ key, detail: r.detail ?? r.outcome });
+            diag("error", { jobId: job.id, file: r.sub.name, where: "asiair_read", error: r.detail ?? r.outcome });
+          }
+        }
+        set({
+          job: { ...state.job!, copied: [...copied], copyFailed: failed, phase: "uploading" },
+          transfer: { ...state.transfer, active: false, results: results.map((r) => ({ name: r.sub.name, outcome: r.outcome, detail: r.detail })) },
+        });
+        return true;
+      } catch (e) {
+        // Usually the ASIAIR Wi-Fi dropped or iOS suspended the app: resume when the app is active again.
+        diag("error", { jobId: job.id, where: "copy", error: (e as Error).message });
+        set({ job: { ...state.job!, phase: "paused", pausedReason: (e as Error).message }, transfer: { ...state.transfer, active: false } });
+        return false;
+      }
+    },
+    drain: async (phase) => {
+      // pump() may hand back a pass that is just finishing; go again while anything due is still queued.
+      for (let i = 0; i < 100; i++) {
+        const r = await q.pump();
+        if (r.offline || !q.items.some((x) => x.state === "queued" && x.nextAt <= Date.now())) break;
+      }
+      set({ queue: queueSummary(q.items) });
+      diag("phase_end", { jobId: job.id, phase });
+    },
+  });
+  if (!ok) return;
+  if (state.job && state.job.phase === "copying") set({ job: { ...state.job, phase: "uploading" } });
   await q.pump();
   set({ queue: queueSummary(q.items) });
 }
