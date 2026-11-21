@@ -31,7 +31,7 @@ export default function Signup() {
       if (server.trim()) await setServer(server.trim());
       const payload = await api("/api/auth/signup", {
         method: "POST",
-        body: JSON.stringify({ email, password, display_name: name, share_consent: consent }),
+        body: JSON.stringify({ email: email.trim(), password, display_name: name, share_consent: consent }),
       });
       await setToken(payload.token);
       router.replace("/(tabs)/tonight");
@@ -57,9 +57,9 @@ export default function Signup() {
       <Text style={styles.label}>Display name</Text>
       <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Alex at the pier" placeholderTextColor={colors.muted} />
       <Text style={styles.label}>Email</Text>
-      <TextInput style={styles.input} autoCapitalize="none" value={email} onChangeText={setEmail} />
+      <TextInput style={styles.input} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" value={email} onChangeText={setEmail} />
       <Text style={styles.label}>Password</Text>
-      <TextInput style={styles.input} secureTextEntry value={password} onChangeText={setPassword} />
+      <TextInput style={styles.input} secureTextEntry textContentType="newPassword" value={password} onChangeText={setPassword} />
       <View style={styles.row}>
         <Switch value={consent} onValueChange={setConsent} />
         <Text style={styles.consent}>I agree that masters built from my subs can be shared with the other contributors and shown publicly.</Text>

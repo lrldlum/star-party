@@ -2,7 +2,7 @@ import { Link, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
-import { api, getToken, setToken } from "../../src/api";
+import { api, ApiError, getToken, setToken } from "../../src/api";
 import { colors } from "../../src/theme";
 
 export default function Tonight() {
@@ -28,6 +28,12 @@ export default function Tonight() {
       setNotes(notifications.notifications.slice(0, 3));
       setError("");
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        // Expired or revoked token: drop it so the welcome screen offers log in again.
+        await setToken(null);
+        router.replace("/");
+        return;
+      }
       setError(err instanceof Error ? err.message : "Could not load your night.");
     }
   }, [router]);
@@ -62,7 +68,7 @@ export default function Tonight() {
         </View>
       ))}
       <Pressable onPress={() => router.push("/profile")}><Text style={styles.link}>Profile · rigs and ASIAIR</Text></Pressable>
-      <Pressable onPress={async () => { await setToken(null); router.replace("/"); }}><Text style={styles.link}>Log out</Text></Pressable>
+      <Pressable onPress={async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); await setToken(null); router.replace("/"); }}><Text style={styles.link}>Log out</Text></Pressable>
     </ScrollView>
   );
 }
