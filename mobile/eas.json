@@ -23,9 +23,9 @@
       "distribution": "internal",
       "ios": {
         "resourceClass": "default",
-        "simulator": false
-      },
-      "enterpriseProvisioning": "adhoc"
+        "simulator": false,
+        "enterpriseProvisioning": "adhoc"
+      }
     },
     "production": {
       "developmentClient": false,
