@@ -19,7 +19,8 @@
         "NSBonjourServices": [
           "_smb._tcp"
         ],
-        "NSLocationWhenInUseUsageDescription": "iOS only shows the Wi-Fi name (to spot your ASIAIR_ hotspot) to apps with location access. Star Party does not track where you are."
+        "NSLocationWhenInUseUsageDescription": "iOS only shows the Wi-Fi name (to spot your ASIAIR_ hotspot) to apps with location access. Star Party does not track where you are.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
