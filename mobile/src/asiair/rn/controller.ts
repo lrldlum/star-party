@@ -502,8 +502,11 @@ async function tickWatchOnce() {
     // One SMB transfer at a time. While the job copies lights, let it finish; while it copies calibration,
     // only wait for the file in hand: the calibration loop yields to this check before its next file, so a
     // light saved mid-calibration goes up next instead of after every flat, dark and bias.
-    if (running && jobPhase === "calibration") { if (currentCopy) await currentCopy.catch(() => {}); }
-    else if (running) await running;
+    // Never `await running` here: the calibration loop itself waits for this tick (watchBusy), so waiting on the
+    // whole run deadlocked the job right after the lights (calibration never started). Wait only while the job
+    // is NOT in its calibration phase (lights copying/draining, setup), then for the one calibration file in hand.
+    while (running && jobPhase !== "calibration") await new Promise((r) => setTimeout(r, 500));
+    if (running && jobPhase === "calibration" && currentCopy) await currentCopy.catch(() => {});
     const shares = [...new Set((w.sources.length ? w.sources.map((k) => k.split("|")[0]) : state.shares))];
     const roots = [...new Set(w.sources.map((k) => k.split("|")[1]).filter(Boolean))];
     const listed: RemoteSub[] = [];
