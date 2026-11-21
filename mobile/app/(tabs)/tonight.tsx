@@ -11,7 +11,7 @@ export default function Tonight() {
   const [subs, setSubs] = useState<any[]>([]);
   const [notes, setNotes] = useState<any[]>([]);
   const [error, setError] = useState("");
-  const load = useCallback(async () => {
+  const load = useCallback(async function loadNight(retried = false): Promise<void> {
     const token = await getToken();
     if (!token) {
       router.replace("/");
@@ -29,9 +29,22 @@ export default function Tonight() {
       setError("");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        // Expired or revoked token: drop it so the welcome screen offers log in again.
-        await setToken(null);
-        router.replace("/");
+        const current = await getToken();
+        if (err.sentToken && current === err.sentToken) {
+          // The server rejected the very token we hold: expired or revoked. Drop it and offer log in again.
+          await setToken(null);
+          router.replace("/");
+          return;
+        }
+        if (!retried && current) {
+          // A race (the request left before the token was readable, or it changed meanwhile): try once more.
+          return loadNight(true);
+        }
+        if (!current) {
+          router.replace("/");
+          return;
+        }
+        setError("Could not confirm your session. Pull down to try again.");
         return;
       }
       setError(err instanceof Error ? err.message : "Could not load your night.");
@@ -39,7 +52,7 @@ export default function Tonight() {
   }, [router]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   return (
-    <ScrollView style={styles.screen} refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={colors.amber} />}>
+    <ScrollView style={styles.screen} refreshControl={<RefreshControl refreshing={false} onRefresh={() => load()} tintColor={colors.amber} />}>
       <Link href="/party" asChild>
         <Pressable style={styles.party}><Text style={styles.partyText}>Star Party</Text></Pressable>
       </Link>

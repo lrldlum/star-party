@@ -45,7 +45,8 @@
     "test:masters": "tsx --test test/masters.unit.test.ts",
     "typecheck": "tsc --noEmit -p .",
     "test:asiair-write": "tsx --test test/asiair.write.e2e.test.ts",
-    "test:wizard": "tsx --test test/wizard.unit.test.ts"
+    "test:wizard": "tsx --test test/wizard.unit.test.ts",
+    "test:auth": "tsx --test test/authStorage.unit.test.ts"
   },
   "private": true
 }

@@ -33,7 +33,8 @@ export default function Signup() {
         method: "POST",
         body: JSON.stringify({ email: email.trim(), password, display_name: name, share_consent: consent }),
       });
-      await setToken(payload.token);
+      // The server said yes: storage trouble must never turn that into an error on screen.
+      try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
       router.replace("/(tabs)/tonight");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create the account.");

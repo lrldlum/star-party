@@ -37,8 +37,11 @@ export default function PartyRoom() {
       const base = await getServer();
       const token = await getToken();
       const wsBase = base.replace(/^http/, "ws");
-      socket = new WebSocket(`${wsBase}/ws/parties/${id}${token ? `?token=${encodeURIComponent(token)}` : ""}`);
-      socket.onmessage = () => load();
+      try {
+        socket = new WebSocket(`${wsBase}/ws/parties/${id}${token ? `?token=${encodeURIComponent(token)}` : ""}`);
+        socket.onmessage = () => load();
+        socket.onerror = () => {}; // the 3 s poll keeps the room live without it
+      } catch { /* polling still runs */ }
     })();
     return () => {
       clearInterval(timer);

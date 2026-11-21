@@ -52,8 +52,9 @@ export function WatchCard({ partyId }: { partyId: string }) {
   const watching = w?.status === "watching";
   useEffect(() => {
     if (!watching) return;
-    activateKeepAwakeAsync("star-party-watch").catch(() => {});
-    return () => { deactivateKeepAwake("star-party-watch").catch?.(() => {}); };
+    // Keep-awake is a nicety: it must never throw into the party screen.
+    try { activateKeepAwakeAsync("star-party-watch").catch(() => {}); } catch { /* unavailable */ }
+    return () => { try { deactivateKeepAwake("star-party-watch").catch?.(() => {}); } catch { /* unavailable */ } };
   }, [watching]);
   if (!w || w.status === "stopped") return null;
   return (

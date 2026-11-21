@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
-import * as SecureStore from "expo-secure-store";
+import { fileKV, secureKV } from "./storage/backends";
+import { createRobustStore } from "./storage/robustStore";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
@@ -10,19 +11,18 @@ export function defaultServer() {
   return Platform.OS === "android" ? "http://10.0.2.2:8741" : "http://127.0.0.1:8741";
 }
 
+// Memory cache -> SecureStore (keychain) -> documents-folder file. Never throws, so a keychain hiccup
+// can't sign anyone out or turn a successful login into an error.
+const store = createRobustStore(secureKV, fileKV, (msg) => {
+  if ((globalThis as any).__DEV__) console.warn(`[storage] ${msg}`);
+});
+
 async function read(key: string) {
-  if (Platform.OS === "web") return globalThis.localStorage?.getItem(key) ?? null;
-  return SecureStore.getItemAsync(key);
+  return store.read(key);
 }
 
 async function write(key: string, value: string | null) {
-  if (Platform.OS === "web") {
-    if (value == null) globalThis.localStorage?.removeItem(key);
-    else globalThis.localStorage?.setItem(key, value);
-    return;
-  }
-  if (value == null) await SecureStore.deleteItemAsync(key);
-  else await SecureStore.setItemAsync(key, value);
+  await store.write(key, value);
 }
 
 const PAIRED_KEY = "st_asiair_paired";
@@ -49,9 +49,12 @@ export async function setServer(url: string) {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** The bearer token this request carried (null if none): lets a 401 handler tell a rejected token from a race. */
+  sentToken: string | null;
+  constructor(status: number, message: string, sentToken: string | null = null) {
     super(message);
     this.status = status;
+    this.sentToken = sentToken;
   }
 }
 
@@ -82,10 +85,15 @@ export async function api(path: string, options: RequestInit = {}) {
     if (!isDeadTunnel(response)) await setServer(fallback);
   }
   const text = await response.text();
-  const payload = text ? JSON.parse(text) : {};
+  let payload: any = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    if (response.ok) throw new ApiError(response.status, "The server sent something unexpected.", token ?? null);
+  }
   if (!response.ok) {
     const detail = typeof payload.detail === "string" ? payload.detail : `Request failed (${response.status})`;
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, detail, token ?? null);
   }
   return payload;
 }
