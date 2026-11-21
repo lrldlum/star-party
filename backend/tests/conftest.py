@@ -2,3 +2,4 @@
 import os
 
 os.environ.setdefault("BACKGROUND_INTEGRATE", "0")
+os.environ.setdefault("ASYNC_INGEST", "0")  # most API tests check the sub right after upload; async has its own tests

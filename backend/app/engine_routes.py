@@ -215,6 +215,7 @@ def leave_stack(stack_id: str, body: LeaveBody | None = None, who: dict = Depend
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
                rig_id: int | None = Form(None), frame_type: str = Form("light"),
+               upload_id: str | None = Form(None),
                who: dict = Depends(current_member)):
     ftype = (frame_type or "light").strip().lower()
     if ftype in CAL_KINDS:
@@ -229,6 +230,8 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
         raise HTTPException(409, "you left this party; rejoin to add subs")
+    if ASYNC_INGEST:
+        return _ingest_async(stack_id, file, rig, rig_id, who, upload_id)
     if flush_calibration(stack_id, who["id"], rig):  # frames still waiting for a master rebuild calibrate this light
         s = _open(stack_id)  # re-read the manifest the rebuild just updated
     with tempfile.TemporaryDirectory() as tmp:
@@ -237,6 +240,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
             shutil.copyfileobj(file.file, fh)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
         with _lock(stack_id):
+            s = _open(stack_id)  # inside the lock: a retry's sha256 duplicate check sees the first copy
             try:
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
                 rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
@@ -244,12 +248,166 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
                                 integrate_now=None if not background else False)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
-    if background and rec.get("status") == "accepted":
-        # Answer as soon as the sub is calibrated, registered and stored (~20 s for 26 MP), and stack it in the
-        # background. Integrating + writing full-size outputs inside the request took 60-90 s, which kept the
-        # phone's next sub waiting and ran into Cloudflare's 100 s request limit.
+    if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
         _schedule_integrate(stack_id, rec["id"])
     return {"sub": rec, "version": s.m["version"]}
+
+
+# ---------------------------------------------------------------- async ingest
+# The upload request only stores the bytes (streamed to disk while hashing) and answers 202. Calibrating,
+# registering and stacking a 26 MP light took 85-200 s, longer than Cloudflare's 100 s origin limit and the
+# phone's timeout; retries then re-sent 52 MB and counted the light twice. Now:
+#   * idempotent: same content (sha256) from anyone already in the stack, or already in flight, is answered with the
+#     same record and never processed twice (checked inside the stack lock); the client's upload_id is recorded;
+#   * durable: each pending light is a file + JSON sidecar under <stack>/incoming/, re-queued at startup;
+#   * one worker thread per stack processes lights in arrival order, then the coalescing integrate stacks them.
+ASYNC_INGEST = os.environ.get("ASYNC_INGEST", "1") == "1"
+_inflight: dict[str, dict[str, dict]] = {}  # stack_id -> sha256 -> pending record
+_ingest_q: dict[str, list[str]] = {}  # stack_id -> sha256s waiting
+_ingest_running: set[str] = set()
+_ingest_lock = threading.Lock()
+
+
+def _incoming(stack_id: str) -> Path:
+    d = stacks_root() / stack_id / "incoming"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict, upload_id: str | None):
+    from fastapi.responses import JSONResponse
+
+    inc = _incoming(stack_id)
+    h = hashlib.sha256()
+    fd, tmp_name = tempfile.mkstemp(dir=inc, suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            while chunk := file.file.read(1024 * 1024):
+                h.update(chunk)
+                fh.write(chunk)
+        digest = h.hexdigest()
+        with _lock(stack_id):
+            s = _open(stack_id)  # fresh manifest inside the lock
+            for sub in s.m["subs"].values():
+                if sub.get("sha256") == digest:
+                    return {"sub": {**sub, "duplicate": True}, "version": s.m["version"]}
+            with _ingest_lock:
+                pending = _inflight.setdefault(stack_id, {}).get(digest)
+                if pending:
+                    return JSONResponse({"sub": {**pending, "duplicate": True}, "version": s.m["version"], "processing": True}, status_code=202)
+                pending = {"id": "p" + digest[:11], "status": "processing", "sha256": digest, "member": str(who["id"]),
+                           "filename": file.filename or "sub.fits", "received_at": datetime.now(timezone.utc).isoformat(),
+                           "upload_id": (upload_id or "")[:80] or None}
+                meta = {**pending, "rig": rig, "rig_id": rig_id, "who": {"id": str(who["id"]), "name": who.get("name")}}
+                os.replace(tmp_name, inc / f"{digest}.fits")
+                tmp_name = None
+                (inc / f"{digest}.json").write_text(json.dumps(meta))
+                _inflight[stack_id][digest] = pending
+            version = s.m["version"]
+        _enqueue_ingest(stack_id, digest)
+        return JSONResponse({"sub": pending, "version": version, "processing": True}, status_code=202)
+    finally:
+        if tmp_name and os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def _enqueue_ingest(stack_id: str, digest: str) -> None:
+    with _ingest_lock:
+        q = _ingest_q.setdefault(stack_id, [])
+        if digest not in q:
+            q.append(digest)
+        if stack_id in _ingest_running:
+            return
+        _ingest_running.add(stack_id)
+    threading.Thread(target=_ingest_worker, args=(stack_id,), daemon=True, name=f"ingest-{stack_id}").start()
+
+
+def _ingest_one(stack_id: str, digest: str) -> dict | None:
+    inc = stacks_root() / stack_id / "incoming"
+    path, side = inc / f"{digest}.fits", inc / f"{digest}.json"
+    if not path.exists() or not side.exists():
+        return None
+    meta = json.loads(side.read_text())
+    who, rig, rig_id = meta["who"], meta.get("rig") or "default", meta.get("rig_id")
+    flush_calibration(stack_id, who["id"], rig)  # frames still waiting for a master rebuild calibrate this light
+    with _lock(stack_id):
+        s = _open(stack_id)
+        background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
+        try:
+            profile = rig_snapshot_for(who, rig_id) if rig_id else None
+        except Exception:
+            profile = None
+        rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
+                        filename=meta.get("filename") or "sub.fits", rig_profile=profile,
+                        integrate_now=None if not background else False)
+    if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
+        _schedule_integrate(stack_id, rec["id"])
+    return rec
+
+
+def _ingest_worker(stack_id: str) -> None:
+    while True:
+        with _ingest_lock:
+            q = _ingest_q.get(stack_id) or []
+            if not q:
+                _ingest_running.discard(stack_id)
+                return
+            digest = q.pop(0)
+        try:
+            _ingest_one(stack_id, digest)
+        except SessionError as exc:  # left the stack meanwhile, etc.: drop it
+            log.warning("ingest dropped %s/%s: %s", stack_id, digest[:12], exc)
+        except Exception as exc:  # keep the worker alive
+            log.warning("ingest failed for %s/%s: %s", stack_id, digest[:12], exc)
+        finally:
+            inc = stacks_root() / stack_id / "incoming"
+            for f in (inc / f"{digest}.fits", inc / f"{digest}.json"):
+                try:
+                    f.unlink()
+                except FileNotFoundError:
+                    pass
+            with _ingest_lock:
+                _inflight.get(stack_id, {}).pop(digest, None)
+
+
+def processing_count(stack_id: str) -> int:
+    with _ingest_lock:
+        return len(_inflight.get(stack_id, {}))
+
+
+def resume_incoming() -> int:
+    """At startup: re-queue lights that were stored but not processed before a restart."""
+    root = stacks_root()
+    n = 0
+    if not root.exists():
+        return 0
+    for side in root.glob("*/incoming/*.json"):
+        stack_id, digest = side.parent.parent.name, side.stem
+        try:
+            meta = json.loads(side.read_text())
+        except ValueError:
+            continue
+        if not (side.parent / f"{digest}.fits").exists():
+            side.unlink(missing_ok=True)
+            continue
+        with _ingest_lock:
+            _inflight.setdefault(stack_id, {})[digest] = {k: meta.get(k) for k in ("id", "status", "sha256", "member", "filename", "received_at", "upload_id")}
+        _enqueue_ingest(stack_id, digest)
+        n += 1
+    for part in root.glob("*/incoming/*.part"):
+        part.unlink(missing_ok=True)
+    return n
+
+
+def wait_ingest(timeout: float = 120.0) -> None:
+    """Tests: block until every stored light has been processed."""
+    import time as _t
+    end = _t.time() + timeout
+    while _t.time() < end:
+        with _ingest_lock:
+            if not _ingest_running and not any(_inflight.values()):
+                return
+        _t.sleep(0.05)
 
 
 log = logging.getLogger("stacktogether.engine")

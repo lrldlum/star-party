@@ -473,6 +473,13 @@ def _engine_stack_payload(party_id: int) -> dict | None:
             counts = st.get("counts") or {}
             accepted = counts.get("accepted", 0)
             received = sum(v for k, v in counts.items() if k != "withdrawn")
+            try:  # lights stored and waiting to be stacked (async ingest) count as received
+                from .engine_routes import processing_count
+
+                processing = processing_count(st["id"])
+            except Exception:
+                processing = 0
+            received += processing
             if best is None or accepted > best["accepted_count"]:
                 version = st.get("version") or 0
                 # The image URL carries the version that was actually RENDERED (written after preview.png), not
@@ -488,6 +495,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "engine_stack_id": st["id"],
                     "accepted_count": accepted,
                     "received_count": received,
+                    "processing_count": processing,
                     "rejected_count": counts.get("rejected", 0) + counts.get("failed", 0),
                     "calibration_frames": calib,
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
