@@ -37,22 +37,40 @@ export default function PartyRoom() {
   useEffect(() => {
     load();
     const timer = setInterval(load, 3000); // live view: every new sub bumps the stack version
+    // The server pushes each new live preview (and chat) here; reconnect after the tunnel or Wi-Fi drops,
+    // otherwise the room silently falls back to the 3 s poll for the rest of the night.
     let socket: WebSocket | null = null;
-    (async () => {
+    let closed = false;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let tries = 0;
+    const connect = async () => {
+      if (closed) return;
       const base = await getServer();
       const token = await getToken();
-      const wsBase = base.replace(/^http/, "ws");
+      if (closed) return;
       try {
-        socket = new WebSocket(`${wsBase}/ws/parties/${id}`);
-        socket.onopen = () => {
-          if (token) socket?.send(JSON.stringify({ type: "auth", token }));
+        const ws = new WebSocket(`${base.replace(/^http/, "ws")}/ws/parties/${id}`);
+        socket = ws;
+        ws.onopen = () => {
+          tries = 0;
+          if (token) ws.send(JSON.stringify({ type: "auth", token }));
+          load(); // catch up on anything missed while disconnected
         };
-        socket.onmessage = () => load();
-        socket.onerror = () => {}; // the 3 s poll keeps the room live without it
-      } catch { /* polling still runs */ }
-    })();
+        ws.onmessage = () => load();
+        ws.onerror = () => {}; // onclose follows
+        ws.onclose = (e) => {
+          if (closed || socket !== ws || e.code === 4403) return; // unmounted, replaced, or not a member
+          retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++));
+        };
+      } catch {
+        retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++)); // the poll still runs meanwhile
+      }
+    };
+    void connect();
     return () => {
+      closed = true;
       clearInterval(timer);
+      if (retry) clearTimeout(retry);
       socket?.close();
     };
   }, [id, load]);
