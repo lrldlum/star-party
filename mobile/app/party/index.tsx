@@ -1,126 +1,104 @@
-import { Link, useRouter } from "expo-router";
+// Star Party home: every open party (yours first), and Create party on any target.
+// Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec.
+// Voting is optional ("Let everyone vote instead").
+import { Link, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect } from "expo-router";
-import { api } from "../../src/api";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useAsiair } from "../../src/asiair/rn/controller";
+import { createParty, listOpenParties, partyTitle, suggestTarget, type PartySummary, type TargetCard } from "../../src/parties";
+import { TargetSearch } from "../../src/TargetSearch";
 import { colors } from "../../src/theme";
 
-export default function PartyVote() {
+export default function PartyList() {
   const router = useRouter();
-  const [party, setParty] = useState<any>(null);
-  const [name, setName] = useState("");
+  const s = useAsiair();
+  const [parties, setParties] = useState<PartySummary[] | null>(null);
   const [error, setError] = useState("");
-  const [lat, setLat] = useState("");
-  const [lon, setLon] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [suggestion, setSuggestion] = useState<TargetCard | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const payload = await api("/api/parties/current");
-      if (payload.party && payload.party.status !== "voting") {
-        router.replace(`/party/${payload.party.id}`);
-        return;
-      }
-      setParty(payload.party);
-      if (payload.party?.viewer_location) {
-        setLat(String(payload.party.viewer_location.latitude));
-        setLon(String(payload.party.viewer_location.longitude));
-      }
+      setParties(await listOpenParties());
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign in to join the vote.");
+      setError(err instanceof Error ? err.message : "Could not load parties.");
     }
-  }, [router]);
+  }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  async function vote(id: number) {
-    setError("");
-    try {
-      const next = await api(`/api/parties/${party.id}/votes`, { method: "POST", body: JSON.stringify({ nomination_id: id }) });
-      setParty(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not vote.");
-    }
-  }
-  async function nominate() {
-    setError("");
-    try {
-      const next = await api(`/api/parties/${party.id}/nominations`, { method: "POST", body: JSON.stringify({ name }) });
-      setParty(next);
-      setName("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not nominate.");
-    }
-  }
-  async function savePlace() {
-    try {
-      await api("/api/me/location", { method: "PUT", body: JSON.stringify({ latitude: Number(lat), longitude: Number(lon) }) });
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Location needs a signed-in account.");
-    }
-  }
-  async function closeVote() {
-    const next = await api(`/api/parties/${party.id}/close-voting`, { method: "POST" });
-    router.replace(`/party/${next.id}`);
+  async function openCreate() {
+    setCreating(true);
+    if (s.groups.length) suggestTarget(s.groups).then(setSuggestion).catch(() => {});
   }
 
-  if (!party) {
-    return (
-      <View style={styles.screen}>
-        <Text style={styles.title}>Star Party</Text>
-        <Text style={styles.muted}>{error || "Sign in and this opens tonight's ballot. You host it."}</Text>
-        <Link href="/login"><Text style={styles.link}>Log in</Text></Link>
-      </View>
-    );
+  function open(p: PartySummary) {
+    router.push(p.status === "voting" ? { pathname: "/party/vote", params: { id: String(p.id) } } : { pathname: "/party/[id]", params: { id: String(p.id) } });
   }
-  const closes = new Date(party.vote_closes_at).toLocaleString();
+
+  async function create(target: { name?: string; ra?: number; dec?: number } | null, voting = false) {
+    setBusy(true);
+    setError("");
+    try {
+      const p = await createParty(target, voting);
+      setCreating(false);
+      open(p);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start the party.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <ScrollView style={styles.screen}>
-      <Text style={styles.kicker}>{party.night_label.toUpperCase()}</Text>
-      <Text style={styles.title}>Star Party</Text>
-      <Text style={styles.muted}>One vote. Closes {closes}. The leader is highlighted.</Text>
-      <Text style={styles.label}>Your latitude / longitude</Text>
-      <View style={styles.row}>
-        <TextInput style={[styles.input, { flex: 1 }]} value={lat} onChangeText={setLat} placeholder="34.0" placeholderTextColor={colors.muted} />
-        <TextInput style={[styles.input, { flex: 1 }]} value={lon} onChangeText={setLon} placeholder="-118.2" placeholderTextColor={colors.muted} />
-      </View>
-      <Pressable style={styles.ghost} onPress={savePlace}><Text style={styles.ghostText}>Save location</Text></Pressable>
-      {party.nominations.map((item: any) => {
-        const leading = item.id === party.leading_id && item.votes > 0;
-        const sky = item.visibility ? `${item.visibility.altitude}° now · ${item.visibility.hours_above_30} h above 30°` : "Add a location to see altitude";
+    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 140 }} keyboardShouldPersistTaps="handled">
+      <Text style={styles.title}>Star Parties</Text>
+      <Text style={styles.muted}>Join as many as you like. Each party stacks its own target.</Text>
+      {creating ? (
+        <View style={styles.panel} testID="create-panel">
+          <Text style={styles.h}>New party · pick the target</Text>
+          <TargetSearch suggestion={suggestion} busy={busy} cta="Start party" onPick={(t) => create(t)} />
+          <Pressable onPress={() => create(null, true)} disabled={busy} testID="create-vote"><Text style={styles.link}>Let everyone vote on the target instead</Text></Pressable>
+          <Pressable onPress={() => setCreating(false)}><Text style={styles.link}>Cancel</Text></Pressable>
+        </View>
+      ) : (
+        <Pressable style={styles.button} onPress={openCreate} testID="create-party"><Text style={styles.buttonText}>Create party</Text></Pressable>
+      )}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {parties === null && !error ? <Text style={styles.muted}>Loading parties…</Text> : null}
+      {parties && !parties.length ? <Text style={styles.muted}>No party is open. Create one on any target.</Text> : null}
+      {(parties || []).map((p) => {
+        const vis = p.target?.visibility;
         return (
-          <View key={item.id} style={[styles.card, leading && styles.lead]}>
-            <Text style={styles.cardTitle}>{item.name}{leading ? " · leading" : ""}</Text>
-            <Text style={styles.muted}>{sky}</Text>
-            <Text style={styles.muted}>{item.votes} {item.votes === 1 ? "vote" : "votes"}</Text>
-            <Pressable style={styles.button} onPress={() => vote(item.id)}><Text style={styles.buttonText}>{item.mine ? "Your vote" : "Vote"}</Text></Pressable>
-          </View>
+          <Pressable key={p.id} style={[styles.card, p.is_member && styles.mine]} onPress={() => open(p)} testID={`party-${p.id}`} accessibilityRole="button">
+            <Text style={styles.kicker}>{p.status === "voting" ? "VOTING" : "LIVE"}{p.is_member ? " · YOU'RE IN" : ""}</Text>
+            <Text style={styles.cardTitle}>{partyTitle(p)}</Text>
+            <Text style={styles.muted}>
+              Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} {(p.member_count ?? 1) === 1 ? "member" : "members"}
+              {p.stack?.accepted_count ? ` · ${p.stack.accepted_count} subs` : ""}
+            </Text>
+            {vis ? <Text style={styles.muted}>{vis.altitude}° up now · {vis.hours_above_30} h above 30° tonight</Text> : null}
+          </Pressable>
         );
       })}
-      <Text style={styles.label}>Nominate</Text>
-      <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="M13 or M42" placeholderTextColor={colors.muted} />
-      <Pressable style={styles.ghost} onPress={nominate}><Text style={styles.ghostText}>Add target</Text></Pressable>
-      {party.is_host ? <Pressable style={styles.button} onPress={closeVote}><Text style={styles.buttonText}>Close voting</Text></Pressable> : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {!parties && error ? <Link href="/login"><Text style={styles.link}>Log in</Text></Link> : null}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 11, fontWeight: "700" },
   title: { color: colors.ink, fontSize: 32, fontWeight: "700" },
+  h: { color: colors.ink, fontSize: 18, fontWeight: "700", marginBottom: 8 },
   muted: { color: colors.muted },
-  label: { color: colors.muted, marginTop: 12, marginBottom: 6 },
-  row: { flexDirection: "row", gap: 8 },
-  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
+  panel: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginTop: 12, borderWidth: 1, borderColor: colors.amber },
   card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginTop: 10, borderWidth: 1, borderColor: colors.line },
-  lead: { borderColor: colors.amber },
-  cardTitle: { color: colors.ink, fontWeight: "700", fontSize: 16 },
-  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 8 },
-  buttonText: { color: colors.amberInk, fontWeight: "700" },
-  ghost: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 8 },
-  ghostText: { color: colors.ink },
-  error: { color: colors.rose, marginTop: 8 },
-  link: { color: colors.teal, marginTop: 12 },
+  mine: { borderColor: colors.amber },
+  cardTitle: { color: colors.ink, fontWeight: "700", fontSize: 17, marginVertical: 2 },
+  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 14, alignItems: "center", marginTop: 12 },
+  buttonText: { color: colors.amberInk, fontWeight: "800", fontSize: 16 },
+  link: { color: colors.amber, marginTop: 10 },
+  error: { color: "#ff8a80", marginTop: 8 },
 });

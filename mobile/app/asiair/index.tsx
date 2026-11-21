@@ -10,6 +10,7 @@ import { isAsiairSsid } from "../../src/asiair/discovery";
 import { styles } from "../../src/asiair/rn/styles";
 import { CALIBRATION_PER_KIND, canAdvance, emptyChoices, groupsInSources, pickCalibration, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
 import { BackButton } from "../../src/BackButton";
+import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
 import { colors } from "../../src/theme";
 
@@ -21,7 +22,7 @@ export default function UploadWizard() {
   const s = useAsiair();
   const [stepIndex, setStepIndex] = useState(0);
   const [c, setC] = useState<WizardChoices>(emptyChoices);
-  const [partyInfo, setPartyInfo] = useState<{ id: string; label: string } | null>(party ? { id: String(party), label: name ? String(name) : `Party ${party}` } : null);
+  const [partyInfo, setPartyInfo] = useState<PartyChoice | null>(party ? { id: String(party), label: name ? String(name) : `Party ${party}` } : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const step = WIZARD_STEPS[stepIndex];
@@ -29,7 +30,7 @@ export default function UploadWizard() {
   useEffect(() => {
     asiair.refreshWifi();
     if (!party) {
-      api("/api/parties/current").then((r) => r.party && setPartyInfo({ id: String(r.party.id), label: r.party.night_label })).catch(() => {});
+      api("/api/parties/current").then((r) => r.party && setPartyInfo((cur) => cur ?? { id: String(r.party.id), label: r.party.target?.name ?? r.party.night_label, name: r.party.target?.name })).catch(() => {});
     }
   }, [party]);
 
@@ -78,7 +79,7 @@ export default function UploadWizard() {
     setBusy(true);
     setError("");
     try {
-      await asiair.startUploadJob({ partyId: partyInfo.id, partyName: name ? String(name) : undefined, rigId: rig ? Number(rig) : null,
+      await asiair.startUploadJob({ partyId: partyInfo.id, partyName: partyInfo.name ?? (name ? String(name) : undefined), rigId: rig ? Number(rig) : null,
         sourceKeys: c.sourceKeys, lights: chosen, flats: !!c.flats, darks: !!c.darks });
       // The upload runs on its own; go watch the party. Back from there returns here.
       router.push({ pathname: "/party/[id]", params: { id: partyInfo.id } });
@@ -164,6 +165,7 @@ export default function UploadWizard() {
         {step === "join" ? (
           <View style={styles.card}>
             <Text style={styles.stepTitle}>{partyInfo ? partyInfo.label : "Looking for tonight's party…"}</Text>
+            <PartyPicker selected={partyInfo?.id} onSelect={setPartyInfo} />
             <Text style={styles.mutedSmall}>{lightCount} picked light subs ({picked.map((g) => g.target).join(", ")}) {calCount ? `+ ${calCount} calibration frames` : ""}</Text>
             <Text style={styles.mutedSmall}>Joining adds you to the party and its chat, uploads these, then watches the ASIAIR and sends each new sub it saves. Keep the app open: iPhone pauses the watch in the background and catches up when you come back.</Text>
             <Pressable style={styles.button} onPress={joinAndUpload} disabled={busy || !partyInfo} testID="join-upload">

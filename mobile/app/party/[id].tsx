@@ -6,6 +6,8 @@ import { colors } from "../../src/theme";
 import { joinRig, type Rig } from "../../src/rigs";
 import { PartyChat } from "../../src/PartyChat";
 import { LivePreview, WatchCard } from "../../src/LivePreview";
+import { changePartyTarget } from "../../src/parties";
+import { TargetSearch } from "../../src/TargetSearch";
 
 export default function PartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -17,6 +19,9 @@ export default function PartyRoom() {
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
   const [tab, setTab] = useState<"room" | "chat">("room");
+  const [changing, setChanging] = useState(false);
+  const [changeBusy, setChangeBusy] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -61,6 +66,21 @@ export default function PartyRoom() {
     }
   }
 
+  async function changeTarget(t: { name?: string; ra?: number; dec?: number }) {
+    setChangeBusy(true);
+    setError("");
+    try {
+      const r = await changePartyTarget(String(id), t);
+      setChanging(false);
+      setNotice(r.change?.message ?? "");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change the target.");
+    } finally {
+      setChangeBusy(false);
+    }
+  }
+
   if (!data) return <View style={styles.screen}><Text style={styles.muted}>{error || "Opening the room…"}</Text></View>;
   const party = data.party;
   const stack = party.stack;
@@ -69,7 +89,24 @@ export default function PartyRoom() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.kicker}>{party.night_label.toUpperCase()} · {party.status.toUpperCase()}</Text>
-      <Text style={styles.title}>{stack ? stack.name : "Star Party"}</Text>
+      <Text style={styles.title} testID="party-target">{party.target?.name ?? (stack ? stack.name : "Star Party")}</Text>
+      {party.host?.display_name ? <Text style={styles.muted}>Host {party.host.display_name}{party.member_count ? ` · ${party.member_count} ${party.member_count === 1 ? "member" : "members"}` : ""}</Text> : null}
+      {party.is_host && party.status !== "closed" ? (
+        changing ? (
+          <View style={{ marginTop: 8 }} testID="change-target-panel">
+            <Text style={styles.muted}>Pick the new target. Subs already stacked stay in their own stack (still downloadable); new subs start a fresh stack.</Text>
+            <TargetSearch busy={changeBusy} cta="Change target" onPick={(t) => changeTarget(t)} />
+            <Pressable onPress={() => setChanging(false)}><Text style={styles.link}>Cancel</Text></Pressable>
+          </View>
+        ) : (
+          <Pressable onPress={() => { setNotice(""); setChanging(true); }} testID="change-target" accessibilityRole="button"><Text style={styles.link}>Change target</Text></Pressable>
+        )
+      ) : null}
+      {notice ? <Text style={styles.muted} testID="change-notice">{notice}</Text> : null}
+      {error && data ? <Text style={{ color: "#ff8a80" }}>{error}</Text> : null}
+      {party.previous_stacks?.length ? (
+        <Text style={styles.muted}>Earlier target: {party.previous_stacks.map((p: any) => `${p.accepted} sub(s) kept in “${p.name}”`).join(", ")}</Text>
+      ) : null}
       <View style={styles.tabs}>
         {(["room", "chat"] as const).map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} testID={`tab-${t}`}>

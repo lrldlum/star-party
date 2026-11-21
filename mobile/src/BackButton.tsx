@@ -11,14 +11,15 @@ const partyOf = (params: Params): Href | null => {
 };
 
 // Route name (as the Stack sees it) -> where Back goes when there is no history.
-// /party redirects to the current party, so party screens fall back to Tonight (never a bounce loop).
+// /party is the party list (it no longer redirects), so a party room falls back to the list.
 export const BACK_FALLBACK: Record<string, Href | ((params: Params) => Href)> = {
   login: "/",
   signup: "/",
   "(tabs)/capture": "/(tabs)/tonight",
   "party/index": "/(tabs)/tonight",
-  "party/[id]": "/(tabs)/tonight",
-  master: (p) => partyOf(p) ?? "/(tabs)/tonight",
+  "party/[id]": "/party",
+  "party/vote": "/party",
+  master: (p) => partyOf(p) ?? "/party",
   sky: (p) => partyOf(p) ?? "/(tabs)/tonight",
   "profile/index": "/(tabs)/tonight",
   "profile/rig": "/profile",

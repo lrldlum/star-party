@@ -1,0 +1,38 @@
+// Pure helpers for the party list and target suggestions (no React Native imports, so unit tests can load them).
+import type { PartySummary } from "./parties";
+
+/** What a party is about, for list rows and headers. */
+export function partyTitle(p: Pick<PartySummary, "status" | "target" | "nominations" | "id">): string {
+  if (p.target?.name) return p.target.name;
+  if (p.status === "voting") return "Voting on a target";
+  return `Party ${p.id}`;
+}
+
+/** Open parties, the ones you are in first, then newest. */
+export function sortParties(list: PartySummary[]): PartySummary[] {
+  return [...list].sort((a, b) => Number(!!b.is_member) - Number(!!a.is_member) || b.id - a.id);
+}
+
+type HintSub = { target?: string; root?: string; capturedAt?: number; meta?: { object?: string } };
+export type HintGroup = { target: string; newest?: number; subs: HintSub[] };
+
+/** Clues for the target from what the ASIAIR shows, newest session first: FITS OBJECT header, then the
+ * ASIAIR plan / target folder name ("Plan/Light/NGC7000", "Autorun/Light/M45"). Deduplicated. */
+export function targetHints(groups: HintGroup[]): { object?: string; plan?: string; folder?: string }[] {
+  const out: { object?: string; plan?: string; folder?: string }[] = [];
+  const seen = new Set<string>();
+  for (const g of [...groups].sort((a, b) => (b.newest ?? 0) - (a.newest ?? 0))) {
+    const sub = g.subs.find((s) => s.meta?.object) ?? g.subs[0];
+    const object = sub?.meta?.object?.trim() || undefined;
+    const isPlan = (sub?.root || "").startsWith("Plan");
+    const folder = g.target && g.target !== "Unsorted" ? g.target : undefined;
+    const hint = { object, plan: isPlan ? folder : undefined, folder: isPlan ? undefined : folder };
+    const key = `${object}|${folder}`;
+    if ((object || folder) && !seen.has(key)) {
+      seen.add(key);
+      out.push(hint);
+    }
+  }
+  return out;
+}
+
