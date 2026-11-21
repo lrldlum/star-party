@@ -2,16 +2,19 @@
 // upload queue, exposed to screens through useAsiair().
 
 import { useSyncExternalStore } from "react";
+import { AppState, type AppStateStatus } from "react-native";
 import { api, getPairedAsiair, getServer, getToken, setPairedAsiair } from "../../api";
 import type { AsiairConnection } from "../connection";
 import { discoverAsiair, DiscoveryStep, isAsiairSsid } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
-import { groupSubs, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
+import { groupSubs, lightSources, LightSource, listCalibration, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
+import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
+import { groupsInSources } from "../wizard";
 import { LiveWatcher } from "../live";
-import { AsiairSync, Outcome } from "../sync";
+import { AsiairSync, Outcome, subKey } from "../sync";
 import { httpSender, UploadItem, UploadQueue } from "../uploadQueue";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
-import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink } from "./storage";
+import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor } from "./storage";
 import { rnConnector } from "./transport";
 
 export type AsiairState = {
@@ -33,6 +36,13 @@ export type AsiairState = {
   stackName: string | null;
   pairedHost: string | null;
   send: { active: boolean; progress: SendProgress | null; sent: SentFile[]; error: string | null; errorKind: string | null };
+  /** Light folders found (share + Autorun/Plan root) and calibration frames, for the wizard. */
+  sources: LightSource[];
+  calibration: { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[] };
+  /** The background upload the wizard started. Screens only read this; nothing waits on it. */
+  job: UploadJob | null;
+  progress: JobProgress | null;
+  appState: AppStateStatus;
 };
 
 const initial: AsiairState = {
@@ -44,12 +54,23 @@ const initial: AsiairState = {
   partyId: null, stackId: null, stackName: null,
   pairedHost: null,
   send: { active: false, progress: null, sent: [], error: null, errorKind: null },
+  sources: [],
+  calibration: { flat: [], dark: [], bias: [] },
+  job: null,
+  progress: null,
+  appState: "active",
 };
 
 let state = initial;
 const listeners = new Set<() => void>();
 function set(patch: Partial<AsiairState>) {
   state = { ...state, ...patch };
+  if ("job" in patch || "queue" in patch) {
+    const progress = jobProgress(state.job, queue?.items ?? []);
+    let job = state.job;
+    if (job && progress?.done && job.phase === "uploading") job = { ...job, phase: "done" };
+    state = { ...state, job, progress };
+  }
   listeners.forEach((l) => l());
 }
 
@@ -74,8 +95,8 @@ async function getQueue(): Promise<UploadQueue> {
       const t = await getToken();
       return t ? { Authorization: `Bearer ${t}` } : ({} as Record<string, string>);
     },
-    // React Native FormData streams the file from disk by URI.
-    filePart: (item) => ({ uri: item.localPath, name: item.filename, type: "application/fits" }),
+    // Native: FormData streams the file from disk by URI. Web QA build: a Blob from memory.
+    filePart: (item) => filePartFor(item),
   });
   queue = new UploadQueue(new ExpoQueueStore(), sender, {
     join: async (stackId) => { await api(`/api/stacks/${stackId}/join`, { method: "POST" }); },
@@ -96,9 +117,16 @@ function getSync(): AsiairSync {
       signal: abort,
       onProgress: (p) => set({ transfer: { ...state.transfer, active: true, current: p.sub.name, bytes: p.bytes, total: p.total, fileIndex: p.fileIndex, fileCount: p.fileCount } }),
       onFileDone: async (entry, sub) => {
-        if (!state.stackId) return; // copied to the phone; queued once a party stack is chosen
+        const job = state.job;
+        const stackId = job?.stackId ?? state.stackId;
+        if (!stackId) return; // copied to the phone; queued once a party stack is chosen
         const q = await getQueue();
-        await q.enqueue({ sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId: state.stackId, rig: "asiair" });
+        await q.enqueue({ sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId, rig: "asiair",
+          frameType: sub.frameType ?? "light", jobId: job?.id });
+        if (job) {
+          set({ job: { ...state.job!, copied: [...new Set([...state.job!.copied, entry.key])] } });
+          q.pump(); // upload while the rest is still copying
+        }
       },
     });
   }
@@ -152,9 +180,13 @@ export const asiair = {
     set({ listing: true, error: null });
     try {
       const all: RemoteSub[] = [];
-      for (const share of state.shares) all.push(...(await listLights(conn, share)));
+      const cal = { flat: [] as RemoteSub[], dark: [] as RemoteSub[], bias: [] as RemoteSub[] };
+      for (const share of state.shares) {
+        all.push(...(await listLights(conn, share)));
+        for (const f of await listCalibration(conn, share, ["flat", "dark", "bias"])) cal[f.frameType as "flat" | "dark" | "bias"].push(f);
+      }
       if (withHeaders) await readHeaders(conn, all.slice(-50));
-      set({ groups: groupSubs(all), listedAt: Date.now() });
+      set({ groups: groupSubs(all), sources: lightSources(all), calibration: cal, listedAt: Date.now() });
     } catch (e) {
       set({ error: (e as Error).message });
     } finally {
@@ -262,6 +294,41 @@ export const asiair = {
     }
   },
 
+  /**
+   * Wizard's last step: join the party and its stack, then copy + upload in the background.
+   * Returns once the job is set up; screens can go back, close or open live view while it runs.
+   */
+  async startUploadJob(o: { partyId: string; partyName?: string; rigId?: number | null; sourceKeys: string[]; groupKeys: string[]; flats: boolean; darks: boolean }) {
+    if (!conn) throw new Error("Connect to the ASIAIR first");
+    await api(`/api/parties/${encodeURIComponent(o.partyId)}/join`, { method: "POST" });
+    const stack = await this.usePartyStack(o.partyId, o.partyName, o.rigId ?? null);
+    const lights = groupsInSources(state.groups, o.sourceKeys).filter((g) => o.groupKeys.includes(g.key)).flatMap((g) => g.subs);
+    const cal = [...(o.flats ? state.calibration.flat : []), ...(o.darks ? [...state.calibration.dark, ...state.calibration.bias] : [])];
+    const subs = uploadOrder([...cal, ...lights]);
+    jobSubs = subs;
+    const job: UploadJob = {
+      id: `job-${Date.now().toString(36)}`, partyId: o.partyId, stackId: stack.id, stackName: stack.name ?? null,
+      files: subs.map((s) => ({ key: subKey(s), name: s.name, frameType: s.frameType ?? "light" })),
+      copied: [], copyFailed: [], phase: "copying", startedAt: Date.now(), pausedReason: null,
+    };
+    set({ job });
+    void runJob();
+    return job;
+  },
+
+  /** Retry what failed: uploads the server refused or dropped, and copies that broke off. */
+  async retryJob() {
+    const q = await getQueue();
+    await q.retryFailed();
+    if (state.job && state.job.copyFailed.length) set({ job: { ...state.job, copyFailed: [], phase: "copying" } });
+    if (state.job && state.job.phase !== "copying") set({ job: { ...state.job, phase: "uploading" } });
+    void runJob();
+  },
+
+  dismissJob() {
+    if (state.job && state.progress?.done) set({ job: null });
+  },
+
   async forgetPairedAsiair() {
     await setPairedAsiair(null);
     set({ pairedHost: null });
@@ -272,9 +339,71 @@ export const asiair = {
     if (conn) await conn.close().catch(() => {});
     conn = null;
     sync = null;
-    set({ phase: "idle", host: null, via: null, shares: [], groups: [] });
+    set({ phase: "idle", host: null, via: null, shares: [], groups: [], sources: [], calibration: { flat: [], dark: [], bias: [] } });
   },
 };
+
+let jobSubs: RemoteSub[] = [];
+let running: Promise<void> | null = null;
+
+/** Copy the job's remaining files off the ASIAIR (resumable), queue each as it lands, then drain the queue. */
+function runJob(): Promise<void> {
+  if (!running) running = runJobOnce().finally(() => { running = null; });
+  return running;
+}
+
+async function runJobOnce() {
+  const job = state.job;
+  if (!job) return;
+  const q = await getQueue();
+  const remaining = jobSubs.filter((s) => !state.job!.copied.includes(subKey(s)));
+  if (remaining.length && conn) {
+    set({ job: { ...state.job!, phase: "copying", pausedReason: null }, transfer: { ...initial.transfer, active: true, fileCount: remaining.length } });
+    abort.aborted = false;
+    try {
+      const results = await getSync().syncOnce(remaining);
+      const copied = new Set(state.job!.copied);
+      const failed: { key: string; detail: string }[] = [];
+      for (const r of results) {
+        const key = subKey(r.sub);
+        if (r.entry?.state === "done" && r.entry.localPath) {
+          if (!copied.has(key)) {
+            // "already on the phone" never fires onFileDone: queue it here.
+            await q.enqueue({ sourceKey: key, localPath: r.entry.localPath, filename: r.sub.name, stackId: job.stackId, rig: "asiair",
+              frameType: r.sub.frameType ?? "light", jobId: job.id });
+          }
+          copied.add(key);
+        } else {
+          failed.push({ key, detail: r.detail ?? r.outcome });
+        }
+      }
+      set({
+        job: { ...state.job!, copied: [...copied], copyFailed: failed, phase: "uploading" },
+        transfer: { ...state.transfer, active: false, results: results.map((r) => ({ name: r.sub.name, outcome: r.outcome, detail: r.detail })) },
+      });
+    } catch (e) {
+      // Usually the ASIAIR Wi-Fi dropped or iOS suspended the app: resume when the app is active again.
+      set({ job: { ...state.job!, phase: "paused", pausedReason: (e as Error).message }, transfer: { ...state.transfer, active: false } });
+      return;
+    }
+  } else if (remaining.length && !conn) {
+    set({ job: { ...state.job!, phase: "paused", pausedReason: "ASIAIR disconnected. Reconnect to copy the rest." } });
+  } else {
+    set({ job: { ...state.job!, phase: "uploading" } });
+  }
+  await q.pump();
+  set({ queue: queueSummary(q.items) });
+}
+
+// iOS suspends the app's JavaScript (and its sockets) shortly after it leaves the screen, so a copy or
+// upload cannot keep going in the background. When the app comes back: retry queued uploads now and
+// resume copying from the bytes already on the phone.
+AppState.addEventListener?.("change", (next) => {
+  set({ appState: next });
+  if (next !== "active") return;
+  queue?.wake();
+  if (state.job && (state.job.phase === "paused" || state.job.phase === "copying" || state.job.phase === "uploading")) void runJob();
+});
 
 export function useAsiair(): AsiairState {
   return useSyncExternalStore(asiair.subscribe, asiair.get, asiair.get);

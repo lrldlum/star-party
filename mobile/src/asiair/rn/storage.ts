@@ -71,3 +71,8 @@ export class ExpoQueueStore implements QueueStore {
   }
   async save(items: UploadItem[]) { this.file.write(JSON.stringify(items)); }
 }
+
+/** The multipart file part for one queued upload. React Native streams the file from disk by URI. */
+export function filePartFor(item: UploadItem): any {
+  return { uri: item.localPath, name: item.filename, type: "application/fits" };
+}

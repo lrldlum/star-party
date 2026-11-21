@@ -1,0 +1,100 @@
+// Unit tests: calibration frame detection, wizard step rules, background job progress, frame_type on upload.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { calibrationKindOf, isLightPath } from "../src/asiair/names";
+import { groupSubs, lightSources, type RemoteSub } from "../src/asiair/listing";
+import { canAdvance, emptyChoices, groupsInSources, subsInSources, summaryLines, WIZARD_STEPS } from "../src/asiair/wizard";
+import { jobProgress, uploadOrder, type UploadJob } from "../src/asiair/job";
+import { httpSender, MemoryQueueStore, UploadQueue, type UploadItem } from "../src/asiair/uploadQueue";
+
+const sub = (share: string, root: string, target: string, n: number, frameType?: any): RemoteSub => ({
+  share, root, target, path: `${root}/${target}/Light_${target}_${n}.fit`, name: `Light_${target}_${n}.fit`, size: 2880 * 10, mtime: 1000 + n,
+  capturedAt: Date.UTC(2026, 10, 21, 23, 0, n), night: "2026-11-21", meta: { exptime: 60 }, frameType,
+});
+
+test("calibration frames are recognised by name or folder, and never as lights", () => {
+  assert.equal(calibrationKindOf("Autorun/Flat/Flat_1.0s_Bin1_gain100_0001.fit"), "flat");
+  assert.equal(calibrationKindOf("Autorun/Dark/Dark_300.0s_Bin1_gain100_-10.0C_0001.fit"), "dark");
+  assert.equal(calibrationKindOf("Autorun/Bias/Bias_0.0s_Bin1_gain100_0001.fit"), "bias");
+  assert.equal(calibrationKindOf("Plan/Flats/frame_0001.fits"), "flat");
+  assert.equal(calibrationKindOf("Autorun/Dark/notes.txt"), null);
+  assert.equal(calibrationKindOf("Autorun/DarkFlat/DarkFlat_0001.fit"), null);
+  assert.equal(isLightPath("Autorun/Flat/Flat_0001.fit"), false);
+});
+
+test("location step: one or no source needs no pick; several need one", () => {
+  const a = [sub("EMMC Images", "Autorun/Light", "M42", 1), sub("EMMC Images", "Autorun/Light", "M42", 2)];
+  const b = [sub("Udisk Images", "Plan/Light", "M31", 1)];
+  assert.equal(canAdvance("location", emptyChoices, { connected: true, sources: [] }), true);
+  assert.equal(canAdvance("location", emptyChoices, { connected: true, sources: lightSources(a) }), true);
+  const both = lightSources([...a, ...b]);
+  assert.deepEqual(both.map((s) => [s.key, s.count]), [["EMMC Images|Autorun/Light", 2], ["Udisk Images|Plan/Light", 1]]);
+  assert.equal(canAdvance("location", emptyChoices, { connected: true, sources: both }), false);
+  const c = { ...emptyChoices, sourceKeys: ["Udisk Images|Plan/Light"] };
+  assert.equal(canAdvance("location", c, { connected: true, sources: both }), true);
+  assert.deepEqual(subsInSources([...a, ...b], c.sourceKeys).map((s) => s.target), ["M31"]);
+  assert.deepEqual(groupsInSources(groupSubs([...a, ...b]), c.sourceKeys).map((g) => g.target), ["M31"]);
+});
+
+test("wizard order and gates: connect, yes/no answers, area pick", () => {
+  assert.deepEqual(WIZARD_STEPS, ["connect", "location", "flats", "darks", "confirm", "area", "join"]);
+  const ctx = { connected: false, sources: [] };
+  assert.equal(canAdvance("connect", emptyChoices, ctx), false);
+  assert.equal(canAdvance("connect", emptyChoices, { ...ctx, connected: true }), true);
+  assert.equal(canAdvance("flats", emptyChoices, ctx), false);
+  assert.equal(canAdvance("flats", { ...emptyChoices, flats: false }, ctx), true);
+  assert.equal(canAdvance("darks", { ...emptyChoices, darks: true }, ctx), true);
+  assert.equal(canAdvance("area", emptyChoices, ctx), false);
+  assert.equal(canAdvance("area", { ...emptyChoices, groupKeys: ["M42|2026-11-21"] }, ctx), true);
+  const lines = summaryLines({ ...emptyChoices, flats: true, darks: false }, { sources: [], flatCount: 3, darkCount: 2, biasCount: 1 });
+  assert.deepEqual(lines, ["Location: No light folders found yet", "Flats: yes (3 found)", "Darks and biases: no"]);
+});
+
+test("calibration uploads go first: bias, dark, flat, then lights", () => {
+  const files = [{ n: "L1" }, { n: "F1", frameType: "flat" }, { n: "D1", frameType: "dark" }, { n: "L2" }, { n: "B1", frameType: "bias" }];
+  assert.deepEqual(uploadOrder(files).map((f) => f.n), ["B1", "D1", "F1", "L1", "L2"]);
+});
+
+test("job progress counts copy and upload halves, failures, and finishes", () => {
+  const job: UploadJob = { id: "j", partyId: "1", stackId: "s", stackName: null, startedAt: 0, phase: "copying",
+    files: ["a", "b", "c", "d"].map((k) => ({ key: k, name: k, frameType: "light" as const })), copied: [], copyFailed: [] };
+  const item = (k: string, state: UploadItem["state"]): UploadItem => ({ id: k, sourceKey: k, localPath: k, filename: k, stackId: "s", rig: "asiair", state, attempts: 1, nextAt: 0, addedAt: 0 });
+  assert.equal(jobProgress(null, []), null);
+  let p = jobProgress(job, [])!;
+  assert.equal(p.percent, 0);
+  assert.match(p.label, /Copying 0 of 4/);
+  p = jobProgress({ ...job, copied: ["a", "b"] }, [item("a", "done"), item("b", "uploading")])!;
+  assert.equal(p.percent, 38); // (2 copied + 1 uploaded) / 8
+  assert.equal(p.uploaded, 1);
+  p = jobProgress({ ...job, phase: "uploading", copied: ["a", "b", "c"], copyFailed: [{ key: "d", detail: "error" }] },
+    [item("a", "done"), item("b", "done"), item("c", "failed"), item("x", "done")])!;
+  assert.equal(p.uploaded, 2);
+  assert.equal(p.failed, 2);
+  assert.equal(p.done, true);
+  assert.equal(p.percent, 100);
+  assert.equal(p.label, "2 of 4 uploaded · 2 failed");
+  // Items for another stack never count.
+  p = jobProgress({ ...job, phase: "uploading", copied: ["a"] }, [{ ...item("a", "done"), stackId: "other" }])!;
+  assert.equal(p.uploaded, 0);
+});
+
+test("queue keeps frame type and the sender posts frame_type for calibration only", async () => {
+  const forms: Record<string, string>[] = [];
+  const fetchImpl = (async (_url: string, init: any) => {
+    const f: Record<string, string> = {};
+    for (const [k, v] of (init.body as FormData).entries()) if (typeof v === "string") f[k] = v;
+    forms.push(f);
+    return new Response(JSON.stringify({ sub: { id: "x", status: "accepted" } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const send = httpSender({ baseUrl: () => "http://api", filePart: () => new Blob([new Uint8Array(4)]), fetchImpl });
+  const q = new UploadQueue(new MemoryQueueStore(), send);
+  await q.init();
+  await q.enqueue({ sourceKey: "bias1", localPath: "/p/b", filename: "Bias_1.fit", stackId: "s", frameType: "bias", jobId: "j" });
+  await q.enqueue({ sourceKey: "light1", localPath: "/p/l", filename: "Light_1.fit", stackId: "s", frameType: "light" });
+  assert.equal(q.items[0].frameType, "bias");
+  assert.equal(q.items[0].jobId, "j");
+  assert.equal(q.items[1].frameType, undefined);
+  const r = await q.pump();
+  assert.equal(r.uploaded, 2);
+  assert.deepEqual(forms, [{ rig: "asiair", frame_type: "bias" }, { rig: "asiair" }]);
+});

@@ -2,6 +2,31 @@
 
 export const ASIAIR_SHARES = ["EMMC Images", "Udisk Images", "Images", "Samba"];
 export const LIGHT_ROOTS = ["Autorun/Light", "Plan/Light"];
+
+export type FrameType = "light" | "flat" | "dark" | "bias";
+export type CalibrationKind = Exclude<FrameType, "light">;
+/** ASIAIR keeps calibration frames beside the lights: Autorun/Flat, Autorun/Dark, Autorun/Bias (and Plan/... for plans). */
+export const CALIBRATION_ROOTS: Record<CalibrationKind, string[]> = {
+  flat: ["Autorun/Flat", "Plan/Flat"],
+  dark: ["Autorun/Dark", "Plan/Dark"],
+  bias: ["Autorun/Bias", "Plan/Bias"],
+};
+
+/** Frame type from an ASIAIR file name (Flat_…, Dark_…, Bias_…), else from the folder. */
+export function calibrationKindOf(path: string): CalibrationKind | null {
+  const parts = path.split("/").filter(Boolean);
+  const name = parts[parts.length - 1] ?? "";
+  if (!FITS_EXT.test(name) || name.startsWith(".")) return null;
+  if (/^darkflat/i.test(name) || parts.some((p) => /^darkflats?$/i.test(p))) return null;
+  for (const kind of ["flat", "dark", "bias"] as CalibrationKind[]) {
+    if (new RegExp(`^${kind}`, "i").test(name)) return kind;
+  }
+  for (const seg of parts.slice(0, -1)) {
+    const k = seg.toLowerCase().replace(/s$/, "");
+    if (k === "flat" || k === "dark" || k === "bias") return k as CalibrationKind;
+  }
+  return null;
+}
 const FITS_EXT = /\.(fit|fits|fts)$/i;
 const SKIP_SEGMENTS = new Set(["dark", "darks", "flat", "flats", "bias", "biases", "preview", "previews", "master", "masters", "stack", "stacked", "darkflat", "darkflats"]);
 const SKIP_PREFIX = /^(dark|flat|bias|preview|stacked|stack_|master|darkflat)/i;

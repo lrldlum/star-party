@@ -1,26 +1,175 @@
-// Connect ASIAIR: join its Wi-Fi, find it, confirm the shares.
+// Upload from ASIAIR: a guided wizard. Connect → Location → Flats? → Darks/biases? → Confirm → Area → Join party.
+// The last step joins the party and starts the upload in the background (src/asiair/rn/controller), then
+// opens the party's live view; the upload pill follows the user around the app.
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { isAsiairSsid } from "../../src/asiair/discovery";
 import { styles } from "../../src/asiair/rn/styles";
+import { canAdvance, emptyChoices, groupsInSources, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
 import { colors } from "../../src/theme";
 
-export default function ConnectAsiair() {
+const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
+
+export default function UploadWizard() {
   const router = useRouter();
   const { party, name, host, rig } = useLocalSearchParams<{ party?: string; name?: string; host?: string; rig?: string }>();
   const s = useAsiair();
-  const [manual, setManual] = useState(host ? String(host) : "");
-  const [ssid, setSsid] = useState("");
-  const [password, setPassword] = useState("");
-  const [note, setNote] = useState("");
+  const [stepIndex, setStepIndex] = useState(0);
+  const [c, setC] = useState<WizardChoices>(emptyChoices);
+  const [partyInfo, setPartyInfo] = useState<{ id: string; label: string } | null>(party ? { id: String(party), label: name ? String(name) : `Party ${party}` } : null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const step = WIZARD_STEPS[stepIndex];
 
   useEffect(() => {
     asiair.refreshWifi();
-    if (party) asiair.usePartyStack(String(party), name ? String(name) : undefined, rig ? Number(rig) : null).catch((e) => setNote(`Party stack: ${e.message}`));
-  }, [party, name, rig]);
+    if (!party) {
+      api("/api/parties/current").then((r) => r.party && setPartyInfo({ id: String(r.party.id), label: r.party.night_label })).catch(() => {});
+    }
+  }, [party]);
 
+  // Already connected (e.g. came back to start another upload): skip straight past Connect.
+  useEffect(() => {
+    if (step === "connect" && s.phase === "connected" && s.listedAt) setStepIndex(1);
+  }, [s.phase, s.listedAt]);
+
+  const groups = useMemo(() => groupsInSources(s.groups, c.sourceKeys), [s.groups, c.sourceKeys]);
+  const counts = { flatCount: s.calibration.flat.length, darkCount: s.calibration.dark.length, biasCount: s.calibration.bias.length };
+  const ok = canAdvance(step, c, { connected: s.phase === "connected" && !s.listing, sources: s.sources });
+  const picked = groups.filter((g) => c.groupKeys.includes(g.key));
+  const lightCount = picked.reduce((n, g) => n + g.count, 0);
+  const calCount = (c.flats ? counts.flatCount : 0) + (c.darks ? counts.darkCount + counts.biasCount : 0);
+
+  function back() {
+    setError("");
+    if (stepIndex === 0) return router.canGoBack() ? router.back() : router.replace("/(tabs)/tonight");
+    setStepIndex(stepIndex - 1);
+  }
+  function next() {
+    setError("");
+    if (stepIndex < WIZARD_STEPS.length - 1) setStepIndex(stepIndex + 1);
+  }
+
+  async function joinAndUpload() {
+    if (!partyInfo) return setError("No party is open right now. Start one from Star Party first.");
+    setBusy(true);
+    setError("");
+    try {
+      await asiair.startUploadJob({ partyId: partyInfo.id, partyName: name ? String(name) : undefined, rigId: rig ? Number(rig) : null,
+        sourceKeys: c.sourceKeys, groupKeys: c.groupKeys, flats: !!c.flats, darks: !!c.darks });
+      // The upload runs on its own; go watch the party. Back from there returns here.
+      router.push({ pathname: "/party/[id]", params: { id: partyInfo.id } });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 160 }} keyboardShouldPersistTaps="handled">
+        <Dots index={stepIndex} />
+        <Text style={styles.kicker}>STEP {stepIndex + 1} OF {WIZARD_STEPS.length}</Text>
+        <Text style={styles.title} testID="wizard-title">{STEP_TITLES[step]}</Text>
+
+        {step === "connect" ? <ConnectStep initialHost={host ? String(host) : ""} /> : null}
+
+        {step === "location" ? (
+          s.sources.length === 0 ? (
+            <Text style={styles.muted}>No light folders on this ASIAIR yet, so there is nothing to choose. Press Next.</Text>
+          ) : s.sources.length === 1 ? (
+            <View style={styles.card}>
+              <Text style={styles.stepTitle}>{s.sources[0].share} · {s.sources[0].root}</Text>
+              <Text style={styles.mutedSmall}>{s.sources[0].count} subs · {s.sources[0].targets.join(", ")}</Text>
+              <Text style={styles.note}>The only place with subs, so it is used. Press Next.</Text>
+            </View>
+          ) : (
+            <>
+              <Text style={styles.muted}>Subs were found in more than one place. Pick which to use.</Text>
+              {s.sources.map((src) => {
+                const on = c.sourceKeys.includes(src.key);
+                return (
+                  <Choice key={src.key} on={on} onPress={() => setC({ ...c, groupKeys: [], sourceKeys: on ? c.sourceKeys.filter((k) => k !== src.key) : [...c.sourceKeys, src.key] })}
+                    title={`${src.share} · ${src.root}`} body={`${src.count} subs · ${src.targets.join(", ")}`} />
+                );
+              })}
+            </>
+          )
+        ) : null}
+
+        {step === "flats" ? (
+          <>
+            <Text style={styles.muted}>{counts.flatCount ? `${counts.flatCount} flat frames found in the Flat folder.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            <YesNo value={c.flats} onChange={(v) => setC({ ...c, flats: v })} />
+          </>
+        ) : null}
+
+        {step === "darks" ? (
+          <>
+            <Text style={styles.muted}>{counts.darkCount} darks and {counts.biasCount} biases found in the Dark and Bias folders. They remove hot pixels and sensor glow.</Text>
+            <YesNo value={c.darks} onChange={(v) => setC({ ...c, darks: v })} />
+          </>
+        ) : null}
+
+        {step === "confirm" ? (
+          <View style={styles.card} testID="wizard-summary">
+            {summaryLines(c, { sources: s.sources, ...counts }).map((l) => <Text key={l} style={styles.stepTitle}>{l}</Text>)}
+            <Text style={styles.mutedSmall}>Next: pick the area to send. Nothing is uploaded until you join the party.</Text>
+          </View>
+        ) : null}
+
+        {step === "area" ? (
+          groups.length === 0 ? (
+            <Text style={styles.muted}>No light subs here yet. Start a sequence on the ASIAIR, then come back.</Text>
+          ) : (
+            <>
+              <Text style={styles.muted}>Pick the target (field) whose subs go to the party.</Text>
+              {groups.map((g) => {
+                const on = c.groupKeys.includes(g.key);
+                return (
+                  <Choice key={g.key} on={on} onPress={() => setC({ ...c, groupKeys: on ? c.groupKeys.filter((k) => k !== g.key) : [...c.groupKeys, g.key] })}
+                    title={g.target} body={`Night of ${g.night} · ${g.count} subs · ${mb(g.bytes)} MB · ${(g.exposureSec / 60).toFixed(0)} min${g.filters.length ? ` · ${g.filters.join("/")}` : ""}`} />
+                );
+              })}
+            </>
+          )
+        ) : null}
+
+        {step === "join" ? (
+          <View style={styles.card}>
+            <Text style={styles.stepTitle}>{partyInfo ? partyInfo.label : "Looking for tonight's party…"}</Text>
+            <Text style={styles.mutedSmall}>{lightCount} light subs ({picked.map((g) => g.target).join(", ")}) {calCount ? `+ ${calCount} calibration frames` : ""}</Text>
+            <Text style={styles.mutedSmall}>Joining adds you to the party and its chat, and starts the upload. It keeps going while you look around; keep the app open.</Text>
+            <Pressable style={styles.button} onPress={joinAndUpload} disabled={busy || !partyInfo} testID="join-upload">
+              {busy ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Join party and upload</Text>}
+            </Pressable>
+          </View>
+        ) : null}
+
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+      </ScrollView>
+      <View style={nav.bar}>
+        <Pressable style={[styles.ghost, nav.btn]} onPress={back} testID="wizard-back"><Text style={styles.ghostText}>Back</Text></Pressable>
+        {step !== "join" ? (
+          <Pressable style={[styles.button, nav.btn, !ok && { opacity: 0.4 }]} disabled={!ok} onPress={next} testID="wizard-next">
+            <Text style={styles.buttonText}>Next</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function ConnectStep({ initialHost }: { initialHost: string }) {
+  const s = useAsiair();
+  const [manual, setManual] = useState(initialHost);
+  const [ssid, setSsid] = useState("");
+  const [password, setPassword] = useState("");
+  const [note, setNote] = useState("");
   const onAsiairWifi = isAsiairSsid(s.wifi?.ssid);
 
   async function join() {
@@ -34,75 +183,85 @@ export default function ConnectAsiair() {
       setNote(`Could not join from the app (${(e as Error).message}). Use Wi-Fi settings instead.`);
     }
   }
-
   async function find() {
     setNote("");
-    const ok = await asiair.discover(manual.trim() || undefined);
-    if (ok) await asiair.list();
+    if (await asiair.discover(manual.trim() || undefined)) await asiair.list();
   }
 
+  if (s.phase === "connected") {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.okLine}>✓ Connected to {s.host} (found by {s.via})</Text>
+        <Text style={styles.mutedSmall}>Storage: {s.shares.join(", ")}</Text>
+        <Text style={styles.mutedSmall}>{s.listing ? "Looking for subs…" : `${s.groups.reduce((n, g) => n + g.count, 0)} light subs · ${s.calibration.flat.length} flats · ${s.calibration.dark.length} darks · ${s.calibration.bias.length} biases`}</Text>
+        <Pressable style={styles.ghost} onPress={() => asiair.disconnect()}><Text style={styles.ghostText}>Choose another ASIAIR</Text></Pressable>
+      </View>
+    );
+  }
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 48 }}>
-      <Text style={styles.kicker}>ASIAIR SETUP</Text>
-      <Text style={styles.title}>{s.phase === "connected" ? "ASIAIR found" : "Join your ASIAIR's Wi-Fi"}</Text>
-      <Text style={styles.muted}>Your subs copy to this phone straight off the ASIAIR over its own Wi-Fi. Star Party only reads; it never changes or deletes anything on the ASIAIR.</Text>
-
-      {s.phase !== "connected" ? (
-        <>
-          <View style={styles.card}>
-            <Step n={1} title="Turn on your ASIAIR" body="Wait about a minute for its Wi-Fi to start." />
-            <Step n={2} title="Join its Wi-Fi network" body={`Pick the network that starts with “ASIAIR_”.${s.wifi?.ssid ? ` Now on: ${s.wifi.ssid}` : ""}`} done={onAsiairWifi} />
-            <Step n={3} title="Find it" body="Star Party checks 10.0.0.1, then Bonjour, then your network." />
-          </View>
-          <Text style={styles.label}>Wi-Fi name (optional; blank = any ASIAIR_ network on iPhone)</Text>
-          <TextInput style={styles.input} autoCapitalize="none" placeholder="ASIAIR_7F2A" placeholderTextColor={colors.muted} value={ssid} onChangeText={setSsid} />
-          <Text style={styles.label}>Wi-Fi password (blank if none)</Text>
-          <TextInput style={styles.input} autoCapitalize="none" secureTextEntry value={password} onChangeText={setPassword} />
-          <Pressable style={styles.ghost} onPress={join}><Text style={styles.ghostText}>Join ASIAIR Wi-Fi</Text></Pressable>
-          <Pressable style={styles.ghost} onPress={() => (Platform.OS === "ios" ? Linking.openURL("App-Prefs:WIFI").catch(() => Linking.openSettings()) : Linking.sendIntent("android.settings.WIFI_SETTINGS").catch(() => Linking.openSettings()))}>
-            <Text style={styles.ghostText}>Open Wi-Fi settings</Text>
-          </Pressable>
-          <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
-          <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="10.0.0.1 or 192.168.1.40" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} />
-          <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"}>
-            {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
-          </Pressable>
-        </>
-      ) : (
-        <>
-          <View style={styles.card}>
-            <Step title="Connected" body={`${s.host} · found by ${s.via}`} done />
-            <Step title="Local network allowed" body="Star Party can reach your ASIAIR" done />
-            <Step title="Storage" body={s.shares.join(", ")} done />
-            <Step title={s.listing ? "Looking for subs…" : `${s.groups.reduce((n, g) => n + g.count, 0)} light subs`} body={s.groups[0] ? `${s.groups[0].target} · ${s.groups[0].night}` : "Autorun/Light and Plan/Light"} done={!s.listing} />
-            <Step title="Party stack" body={s.stackName ? `${s.stackName} (uploads go here)` : "Open this from a party to send subs to its stack"} done={!!s.stackId} />
-          </View>
-          <Pressable style={styles.button} onPress={() => router.push("/asiair/subs")}><Text style={styles.buttonText}>See subs</Text></Pressable>
-          <Pressable style={styles.ghost} onPress={() => asiair.disconnect()}><Text style={styles.ghostText}>Choose another ASIAIR</Text></Pressable>
-        </>
-      )}
+    <>
+      <Text style={styles.muted}>Subs copy straight off the ASIAIR over its own Wi-Fi. Star Party only reads; it never changes or deletes anything on the ASIAIR.</Text>
+      <Text style={styles.mutedSmall}>{s.wifi?.ssid ? `Now on: ${s.wifi.ssid}${onAsiairWifi ? " ✓" : ""}` : "Join the Wi-Fi that starts with “ASIAIR_”."}</Text>
+      <Text style={styles.label}>Wi-Fi name (optional; blank = any ASIAIR_ network on iPhone)</Text>
+      <TextInput style={styles.input} autoCapitalize="none" placeholder="ASIAIR_7F2A" placeholderTextColor={colors.muted} value={ssid} onChangeText={setSsid} />
+      <Text style={styles.label}>Wi-Fi password (blank if none)</Text>
+      <TextInput style={styles.input} autoCapitalize="none" secureTextEntry value={password} onChangeText={setPassword} />
+      <Pressable style={styles.ghost} onPress={join}><Text style={styles.ghostText}>Join ASIAIR Wi-Fi</Text></Pressable>
+      <Pressable style={styles.ghost} onPress={() => (Platform.OS === "ios" ? Linking.openURL("App-Prefs:WIFI").catch(() => Linking.openSettings()) : Linking.sendIntent("android.settings.WIFI_SETTINGS").catch(() => Linking.openSettings()))}>
+        <Text style={styles.ghostText}>Open Wi-Fi settings</Text>
+      </Pressable>
+      <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
+      <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="10.0.0.1 or 192.168.1.40" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
+      <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
+        {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
+      </Pressable>
       {s.error ? <Text style={styles.error}>{s.error}</Text> : null}
       {note ? <Text style={styles.note}>{note}</Text> : null}
       {s.steps.length ? (
-        <View style={[styles.card, { marginTop: 16 }]}>
-          <Text style={styles.label}>What Star Party tried</Text>
-          {s.steps.map((st, i) => (
-            <Text key={i} style={st.ok ? styles.okLine : styles.mutedSmall}>{st.ok ? "✓" : "·"} {st.method} {st.host}: {st.detail}</Text>
-          ))}
+        <View style={styles.card}>
+          {s.steps.map((st, i) => <Text key={i} style={st.ok ? styles.okLine : styles.mutedSmall}>{st.ok ? "✓" : "·"} {st.method} {st.host}: {st.detail}</Text>)}
         </View>
       ) : null}
-    </ScrollView>
+    </>
   );
 }
 
-function Step({ n, title, body, done }: { n?: number; title: string; body: string; done?: boolean }) {
+function Dots({ index }: { index: number }) {
   return (
-    <View style={styles.step}>
-      <View style={[styles.dot, done && styles.dotDone]}><Text style={done ? styles.dotDoneText : styles.dotText}>{done ? "✓" : n ?? "·"}</Text></View>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.stepTitle}>{title}</Text>
-        <Text style={styles.mutedSmall}>{body}</Text>
-      </View>
+    <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }} accessibilityLabel={`Step ${index + 1} of ${WIZARD_STEPS.length}`}>
+      {WIZARD_STEPS.map((st, i) => (
+        <View key={st} style={{ width: i === index ? 22 : 8, height: 8, borderRadius: 4, backgroundColor: i <= index ? colors.amber : "#22313f" }} />
+      ))}
     </View>
   );
 }
+
+function YesNo({ value, onChange }: { value: boolean | null; onChange: (v: boolean) => void }) {
+  return (
+    <View style={{ flexDirection: "row", gap: 12, marginTop: 8 }}>
+      {[true, false].map((v) => (
+        <Pressable key={String(v)} onPress={() => onChange(v)} accessibilityRole="radio" accessibilityState={{ checked: value === v }}
+          style={[styles.ghost, { flex: 1, marginTop: 0 }, value === v && { backgroundColor: colors.amber, borderColor: colors.amber }]}>
+          <Text style={[styles.ghostText, value === v && { color: colors.amberInk, fontWeight: "700" }]}>{v ? "Yes" : "No"}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function Choice({ on, onPress, title, body }: { on: boolean; onPress: () => void; title: string; body: string }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={[styles.card, on && { borderColor: colors.amber }]}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <Text style={styles.stepTitle}>{title}</Text>
+        <Text style={{ color: on ? colors.amber : colors.muted }}>{on ? "Selected" : "Tap to select"}</Text>
+      </View>
+      <Text style={styles.mutedSmall}>{body}</Text>
+    </Pressable>
+  );
+}
+
+const nav = {
+  bar: { flexDirection: "row" as const, gap: 12, padding: 16, paddingBottom: 28, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.bg },
+  btn: { flex: 1, marginTop: 0 },
+};

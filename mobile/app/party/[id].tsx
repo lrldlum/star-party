@@ -4,17 +4,18 @@ import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import { api, getServer, getToken } from "../../src/api";
 import { colors } from "../../src/theme";
 import { joinRig, type Rig } from "../../src/rigs";
+import { PartyChat } from "../../src/PartyChat";
 
 export default function PartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const [data, setData] = useState<any>(null);
-  const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [split, setSplit] = useState(50);
   const [server, setServerUrl] = useState("");
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
+  const [tab, setTab] = useState<"room" | "chat">("room");
 
   const load = useCallback(async () => {
     try {
@@ -44,16 +45,6 @@ export default function PartyRoom() {
     };
   }, [id, load]);
 
-  async function send() {
-    setError("");
-    try {
-      await api(`/api/parties/${id}/messages`, { method: "POST", body: JSON.stringify({ body: text }) });
-      setText("");
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send.");
-    }
-  }
   async function act(path: string, method = "POST") {
     try {
       await api(path, { method });
@@ -69,9 +60,25 @@ export default function PartyRoom() {
   const hours = stack ? (stack.total_exposure / 3600).toFixed(2) : "0.00";
   const frameWidth = Dimensions.get("window").width - 32;
   return (
-    <ScrollView style={styles.screen}>
+    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.kicker}>{party.night_label.toUpperCase()} · {party.status.toUpperCase()}</Text>
       <Text style={styles.title}>{stack ? stack.name : "Star Party"}</Text>
+      <View style={styles.tabs}>
+        {(["room", "chat"] as const).map((t) => (
+          <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} testID={`tab-${t}`}>
+            <Text style={[styles.tabText, tab === t && styles.tabTextOn]}>{t === "room" ? "Live view" : "Chat"}</Text>
+            {t === "chat" && tab !== "chat" && (data.chat_unread || 0) > 0 ? (
+              <View style={styles.badge} testID="chat-badge"><Text style={styles.badgeText}>{data.chat_unread > 99 ? "99+" : data.chat_unread}</Text></View>
+            ) : null}
+          </Pressable>
+        ))}
+      </View>
+      {tab === "chat" ? (
+        <PartyChat partyId={String(id)} isHost={!!party.is_host} isMember={!!party.is_member}
+          onJoin={async () => { await api(`/api/parties/${id}/join`, { method: "POST" }); await load(); }}
+          onRead={() => setData((d: any) => (d && d.chat_unread ? { ...d, chat_unread: 0 } : d))} />
+      ) : (
+        <>
       <View style={styles.frame}>
         {stack?.preview_url ? <Image source={{ uri: server + stack.preview_url }} style={styles.preview} /> : null}
         {stack?.before_url ? (
@@ -116,37 +123,17 @@ export default function PartyRoom() {
           )}
         </>
       ) : null}
-      {party.status === "live" ? (
-        <Pressable style={styles.button} onPress={() => router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? "") } })}>
-          <Text style={styles.buttonText}>Connect ASIAIR</Text>
+      {party.status !== "closed" ? (
+        <Pressable style={styles.button} testID="open-wizard" onPress={() => router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? "") } })}>
+          <Text style={styles.buttonText}>Upload from ASIAIR</Text>
         </Pressable>
       ) : null}
       <Text style={styles.h}>Leaderboard</Text>
       {data.leaderboard.map((row: any, index: number) => (
         <Text key={row.display_name} style={styles.body}>{index + 1}. {row.display_name} · {row.minutes} min · {row.sub_count} subs</Text>
       ))}
-      <Text style={styles.h}>Chat</Text>
-      {data.messages.map((message: any) => (
-        <View key={message.id} style={styles.card}>
-          <Text style={styles.muted}>{message.display_name} · {new Date(message.created_at).toLocaleTimeString()}</Text>
-          <Text style={message.kind === "system" || message.deleted ? styles.system : styles.body}>{message.deleted ? "Removed by the host." : message.body}</Text>
-          {message.kind === "chat" && party.is_host && !message.deleted ? (
-            <View style={styles.row}>
-              <Pressable onPress={() => act(`/api/parties/${id}/messages/${message.id}`, "DELETE")}><Text style={styles.link}>Delete</Text></Pressable>
-              {message.user_id ? <Pressable onPress={() => act(`/api/parties/${id}/mute/${message.user_id}`)}><Text style={styles.link}>Mute</Text></Pressable> : null}
-            </View>
-          ) : null}
-          {message.kind === "chat" && message.user_id ? (
-            <Pressable onPress={() => act(`/api/parties/${id}/messages/${message.id}/report`)}><Text style={styles.link}>Report</Text></Pressable>
-          ) : null}
-        </View>
-      ))}
-      {party.status === "live" ? (
-        <>
-          <TextInput style={styles.input} value={text} onChangeText={setText} placeholder="Message the party" placeholderTextColor={colors.muted} />
-          <Pressable style={styles.button} onPress={send}><Text style={styles.buttonText}>Send</Text></Pressable>
         </>
-      ) : <Text style={styles.muted}>This party is archived. The chat and the master stay.</Text>}
+      )}
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </ScrollView>
   );
@@ -175,4 +162,11 @@ const styles = StyleSheet.create({
   ghostText: { color: colors.teal, fontWeight: "600" },
   link: { color: colors.teal },
   error: { color: colors.rose },
+  tabs: { flexDirection: "row", gap: 8, marginBottom: 12 },
+  tab: { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingVertical: 10 },
+  tabOn: { backgroundColor: colors.amber, borderColor: colors.amber },
+  tabText: { color: colors.ink, fontWeight: "600" },
+  tabTextOn: { color: colors.amberInk },
+  badge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.rose, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
+  badgeText: { color: "#1b0808", fontSize: 12, fontWeight: "800" },
 });

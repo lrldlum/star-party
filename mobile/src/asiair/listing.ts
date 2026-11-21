@@ -2,7 +2,7 @@
 
 import type { AsiairConnection } from "./connection";
 import { FITS_BLOCK, parseFitsHeader, SubMeta, subMeta } from "./fits";
-import { isLightPath, joinPath, LIGHT_ROOTS, NameMeta, nightOf, parseAsiairName } from "./names";
+import { CALIBRATION_ROOTS, calibrationKindOf, CalibrationKind, FrameType, isLightPath, joinPath, LIGHT_ROOTS, NameMeta, nightOf, parseAsiairName } from "./names";
 import { SmbError, SmbTree, STATUS } from "./smb/client";
 
 export type RemoteSub = {
@@ -17,6 +17,7 @@ export type RemoteSub = {
   night: string;
   meta: NameMeta & SubMeta;
   headerRead?: boolean;
+  frameType?: FrameType; // undefined = light
 };
 
 export type SubGroup = {
@@ -139,4 +140,45 @@ export async function readHeaders(conn: AsiairConnection, subs: RemoteSub[], max
       }
     });
   }
+}
+
+
+/** Calibration frames (flat/dark/bias) in the ASIAIR calibration folders of one share. Read-only listing. */
+export async function listCalibration(conn: AsiairConnection, share: string, kinds: CalibrationKind[], maxDepth = 2): Promise<RemoteSub[]> {
+  if (!kinds.length) return [];
+  return conn.withTree(share, async (tree) => {
+    const out: RemoteSub[] = [];
+    const walk = async (root: string, rel: string, depth: number, kind: CalibrationKind) => {
+      for (const e of await listOrEmpty(tree, joinPath(root, rel))) {
+        const relPath = rel ? `${rel}/${e.name}` : e.name;
+        const full = joinPath(root, relPath);
+        if (e.isDirectory) {
+          if (depth < maxDepth) await walk(root, relPath, depth + 1, kind);
+          continue;
+        }
+        if (calibrationKindOf(full) !== kind) continue;
+        const meta = parseAsiairName(e.name);
+        const capturedAt = meta.capturedAt ?? e.mtime;
+        out.push({ share, path: full, name: e.name, root, target: `Calibration ${kind}`, size: e.size, mtime: e.mtime,
+          capturedAt, night: nightOf(capturedAt), meta, frameType: kind });
+      }
+    };
+    for (const kind of kinds) for (const root of CALIBRATION_ROOTS[kind]) await walk(root, "", 0, kind);
+    return out.sort((a, b) => a.path.localeCompare(b.path));
+  });
+}
+
+export type LightSource = { key: string; share: string; root: string; count: number; targets: string[] };
+
+/** Where the lights live (share + Autorun/Plan root), for the wizard's Location step. */
+export function lightSources(subs: RemoteSub[]): LightSource[] {
+  const map = new Map<string, LightSource>();
+  for (const s of subs) {
+    const key = `${s.share}|${s.root}`;
+    let src = map.get(key);
+    if (!src) map.set(key, (src = { key, share: s.share, root: s.root, count: 0, targets: [] }));
+    src.count++;
+    if (!src.targets.includes(s.target)) src.targets.push(s.target);
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count);
 }

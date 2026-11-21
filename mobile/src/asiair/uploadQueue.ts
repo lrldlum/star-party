@@ -10,6 +10,10 @@ export type UploadItem = {
   filename: string;
   stackId: string;
   rig: string;
+  /** light (default) or a calibration type; sent as frame_type so the server files it correctly. */
+  frameType?: "light" | "flat" | "dark" | "bias";
+  /** The wizard upload this item belongs to (for the progress banner). */
+  jobId?: string;
   state: UploadState;
   attempts: number;
   nextAt: number;
@@ -73,7 +77,7 @@ export class UploadQueue {
     this.o.onChange?.(this.items.map((i) => ({ ...i })));
   }
 
-  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string }) {
+  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string }) {
     const dup = this.items.find((i) => i.sourceKey === x.sourceKey && i.stackId === x.stackId && i.state !== "failed");
     if (dup) return dup;
     const item: UploadItem = {
@@ -83,6 +87,8 @@ export class UploadQueue {
       filename: x.filename,
       stackId: x.stackId,
       rig: x.rig ?? "asiair",
+      ...(x.frameType && x.frameType !== "light" ? { frameType: x.frameType } : {}),
+      ...(x.jobId ? { jobId: x.jobId } : {}),
       state: "queued",
       attempts: 0,
       nextAt: 0,
@@ -182,6 +188,7 @@ export function httpSender(opts: {
     if (typeof Blob !== "undefined" && part instanceof Blob) form.append("file", part, item.filename);
     else form.append("file", part as any);
     form.append("rig", item.rig);
+    if (item.frameType && item.frameType !== "light") form.append("frame_type", item.frameType);
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 120000) : undefined;
     try {

@@ -1,4 +1,5 @@
 // Download and upload progress, plus live mode status.
+import { useRouter } from "expo-router";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { colors } from "../../src/theme";
@@ -11,12 +12,32 @@ const LABEL: Record<string, string> = {
 
 export default function AsiairTransfer() {
   const s = useAsiair();
+  const router = useRouter();
   const t = s.transfer;
+  const p = s.progress;
   const pct = t.total ? Math.round((100 * t.bytes) / t.total) : 0;
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 48 }}>
       <Text style={styles.kicker}>ASIAIR → PHONE → PARTY</Text>
       <Text style={styles.title}>Transfers</Text>
+      <Text style={styles.muted}>Uploads keep going while you use the rest of the app. Keep Star Party open: iPhone pauses it in the background, and it picks up where it stopped when you come back.</Text>
+
+      {s.job && p ? (
+        <View style={styles.card} testID="job-card">
+          <Text style={styles.stepTitle}>{p.done ? "Upload finished" : s.job.phase === "paused" ? "Upload paused" : "Uploading to the party"} · {p.percent}%</Text>
+          <Text style={styles.mutedSmall}>{p.label} · {p.copied} of {p.total} copied off the ASIAIR</Text>
+          <View style={{ height: 8, backgroundColor: "#16283a", borderRadius: 4, marginTop: 8, overflow: "hidden" }}>
+            <View style={{ width: `${p.percent}%`, height: 8, backgroundColor: p.failed ? colors.rose : colors.teal }} />
+          </View>
+          {s.job.pausedReason ? <Text style={styles.error}>{s.job.pausedReason}</Text> : null}
+          {s.job.copyFailed.slice(0, 5).map((f) => <Text key={f.key} style={styles.error}>✕ {f.key.split("/").pop()} · {f.detail}</Text>)}
+          <Pressable style={styles.button} onPress={() => router.push({ pathname: "/party/[id]", params: { id: s.job!.partyId } })}>
+            <Text style={styles.buttonText}>Open live view</Text>
+          </Pressable>
+          {p.failed || s.job.phase === "paused" ? <Pressable style={styles.ghost} onPress={() => asiair.retryJob()}><Text style={styles.ghostText}>Retry failed ({p.failed})</Text></Pressable> : null}
+          {p.done ? <Pressable style={styles.ghost} onPress={() => asiair.dismissJob()}><Text style={styles.ghostText}>Dismiss</Text></Pressable> : null}
+        </View>
+      ) : null}
 
       <View style={styles.card}>
         <Text style={styles.stepTitle}>{t.active ? `Copying ${t.fileIndex + 1} of ${t.fileCount}` : "Copy from ASIAIR"}</Text>
@@ -47,7 +68,7 @@ export default function AsiairTransfer() {
         <Pressable style={styles.ghost} onPress={() => asiair.retryUploads()}><Text style={styles.ghostText}>Retry uploads now</Text></Pressable>
         {s.queue.recent.slice(0, 12).map((i) => (
           <Text key={i.id} style={i.state === "failed" ? styles.error : styles.mutedSmall}>
-            {i.state === "done" ? "✓" : i.state === "failed" ? "✕" : "…"} {i.filename}{i.subStatus ? ` · ${i.subStatus}` : ""}{i.error && i.state !== "done" ? ` · ${i.error}` : ""}
+            {i.state === "done" ? "✓" : i.state === "failed" ? "✕" : "…"} {i.frameType ? `[${i.frameType}] ` : ""}{i.filename}{i.subStatus ? ` · ${i.subStatus}` : ""}{i.error && i.state !== "done" ? ` · ${i.error}` : ""}
           </Text>
         ))}
       </View>

@@ -1,0 +1,44 @@
+// Web build only (Playwright QA in a browser): copied subs live in memory, since a browser has no app
+// documents folder. Same exports as storage.ts. The iPhone app uses storage.ts (expo-file-system).
+import type { FileSink, SyncEntry, SyncStore } from "../sync";
+import type { QueueStore, UploadItem } from "../uploadQueue";
+
+const files = new Map<string, Uint8Array[]>();
+const sizeOf = (p: string) => (files.get(p) ?? []).reduce((n, b) => n + b.length, 0);
+
+export function asiairRoot(): string {
+  return "memory://asiair";
+}
+
+export const expoSink: FileSink = {
+  async size(p) { return files.has(p) ? sizeOf(p) : -1; },
+  async append(p, bytes) {
+    const list = files.get(p) ?? [];
+    list.push(bytes.slice());
+    files.set(p, list);
+  },
+  async remove(p) { files.delete(p); },
+  async rename(from, to) {
+    const list = files.get(from);
+    if (list) { files.set(to, list); files.delete(from); }
+  },
+  async mkdirp() {},
+};
+
+export class ExpoSyncStore implements SyncStore {
+  private map = new Map<string, SyncEntry>();
+  get(k: string) { return this.map.get(k); }
+  set(e: SyncEntry) { this.map.set(e.key, { ...e }); }
+  entries() { return [...this.map.values()]; }
+  async flush() {}
+}
+
+export class ExpoQueueStore implements QueueStore {
+  private items: UploadItem[] = [];
+  async load() { return this.items.map((i) => ({ ...i })); }
+  async save(items: UploadItem[]) { this.items = items.map((i) => ({ ...i })); }
+}
+
+export function filePartFor(item: UploadItem): any {
+  return new Blob((files.get(item.localPath) ?? []) as BlobPart[], { type: "application/fits" });
+}
