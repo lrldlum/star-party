@@ -1,0 +1,7 @@
+[Unit]
+Description=Star Party tunnel watchdog (read-only: records URL changes and health failures)
+
+[Service]
+Type=oneshot
+User=box
+ExecStart=/workspace/astro/repo/deploy/box/tunnel-watchdog.sh

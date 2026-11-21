@@ -1,0 +1,19 @@
+[Unit]
+Description=Cloudflare quick tunnel to the Star Party API (URL changes on every new start)
+After=network-online.target stacktogether-compose.service stacktogether-edge-forward.service
+Wants=stacktogether-edge-forward.service
+
+[Service]
+User=box
+WorkingDirectory=/workspace/astro/repo
+Environment=TUNNEL_TRANSPORT_PROTOCOL=http2
+# Only start if no cloudflared quick tunnel is already running, so the live URL is never replaced.
+ExecCondition=/bin/sh -c '! pgrep -f "cloudflared tunnel --url http://127.0.0.1:8741"'
+ExecStart=/usr/local/bin/cloudflared tunnel --url http://127.0.0.1:8741 --no-autoupdate --no-prechecks
+StandardOutput=append:/workspace/astro/tunnel.log
+StandardError=append:/workspace/astro/tunnel.log
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

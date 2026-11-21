@@ -1,0 +1,17 @@
+[Unit]
+Description=Local HTTP/2 edge forwarder for cloudflared (127.0.0.1:7844 via the box CONNECT proxy)
+After=network-online.target
+
+[Service]
+User=box
+WorkingDirectory=/workspace/astro/repo
+# Never start a second copy next to one launched by hand.
+ExecCondition=/bin/sh -c '! pgrep -f cf-edge-forward.py'
+ExecStart=/usr/bin/python3 /usr/local/bin/cf-edge-forward.py
+StandardOutput=append:/workspace/astro/cf-edge-forward.log
+StandardError=append:/workspace/astro/cf-edge-forward.log
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
