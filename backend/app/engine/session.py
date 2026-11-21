@@ -28,6 +28,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 import shutil
 import time
 import uuid
@@ -50,6 +51,8 @@ from .integrate import IntegrationParams, RunningStack, compute_normalization, i
 from .outputs import write_jpeg, write_master_fits, write_png16, write_preview_png, write_tiff16
 from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance
+
+FULL_CAL = {"bias", "dark", "flat"}  # a light calibrated with all three never needs its raw again
 
 ACTIVE = "active"
 LEFT = "left"
@@ -223,6 +226,7 @@ class StackSession:
                         cache = self.root / "cache" / f"{sid}.npy"
                         if cache.exists():
                             cache.unlink()
+                        self._raw_path(sid).unlink(missing_ok=True)
                 if self.m["reference"] and self.m["reference"].get("sub") in removed:
                     # Keep the grid geometry (no pixels of theirs remain) but say so.
                     self.m["reference"]["owner_withdrawn"] = True
@@ -457,6 +461,8 @@ class StackSession:
         finally:
             rec["process_s"] = round(time.time() - t0, 3)
         self._store_sub(rec)
+        if FULL_CAL - set(rec.get("calibrated") or []):
+            self._keep_raw(sid, path)  # masters still incomplete: keep the light so recalibrate() can redo it later
         if self.m["subs"][sid]["status"] == "accepted" and \
                 self._frame_key(member_id, self.m["subs"][sid].get("rig_profile")) not in (self.m.get("solves") or {}):
             self._first_frame(self.m["subs"][sid])  # Sky view: this member's first frame on the sky
@@ -465,6 +471,129 @@ class StackSession:
         if integrate_now:
             self.integrate_after(sid)
         return self.m["subs"][sid]
+
+    # ------------------------------------------------------------ late calibration
+    def _raw_path(self, sid: str) -> Path:
+        return self.root / "raw" / f"{sid}.fits"
+
+    def _keep_raw(self, sid: str, path: Path) -> None:
+        dst = self._raw_path(sid)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if dst.exists():
+                return
+            try:
+                os.link(path, dst)  # same filesystem (incoming/ is inside the stack): free
+            except OSError:
+                shutil.copyfile(path, dst)
+        except OSError:
+            pass
+
+    def recalibrate(self, member_id: str, rig: str = "default", integrate_now: bool = True) -> dict:
+        """Re-apply this member/rig's CURRENT masters to lights that were accepted before those masters existed.
+
+        Lights go first and calibration arrives later, so the first lights are stacked uncalibrated (fine for the
+        first Live view image). Once the masters are (re)built this redoes calibration on the kept raw lights,
+        keeping each sub's registration (calibration does not move stars) and re-normalizing against the same
+        reference, then restacks the affected channels so the final image is calibrated.
+        """
+        member_id = str(member_id)
+        cal = self._load_calibration(member_id, rig)
+        have = {k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None}
+        out = {"recalibrated": [], "skipped": [], "calibrated_with": sorted(have)}
+        if not have:
+            return out
+        ref = self.m.get("reference")
+        todo = [sid for sid, r in self.m["subs"].items()
+                if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"
+                and set(r.get("calibrated") or []) != have and self._raw_path(sid).exists()]
+        if ref:
+            todo.sort(key=lambda sid: sid != ref.get("sub"))
+        live = LiveParams.from_dict(self.m["live"])
+        params = IntegrationParams.from_dict(self.m["integration"])
+        channels = set()
+        for sid in todo:
+            rec = dict(self.m["subs"][sid])
+            try:
+                data, _, info = load_fits(self._raw_path(sid))
+                if data.ndim != 2:
+                    out["skipped"].append(sid)
+                    continue
+                is_cfa = bool(info.bayerpat)
+                data = cal.apply(data, info.exptime, bayer=is_cfa)
+                if live.cosmetic:
+                    data, _fixed = cosmetic_correct(data, cfa=is_cfa)
+                rgb = debayer(data, info.bayerpat) if is_cfa else np.repeat(data[..., None], 3, axis=2)
+                rgb = _bin(rgb, int(self.m["live"].get("bin_factor", 1)))
+                stars = detect_stars(luminance(rgb))
+                tr = Transform.from_dict(rec["transform"])
+                is_ref = bool(ref) and ref.get("sub") == sid
+                aligned = rgb if is_ref else warp(rgb, tr, tuple(ref["shape"]))
+                channel = self._channel(rec)
+                norm_ref = ref
+                ref_channel = (ref or {}).get("channel") or COLOR
+                if ref and channel != ref_channel:
+                    norm_ref = (self.m.get("channel_refs") or {}).get(channel) or ref
+                if is_ref:
+                    self._rebase_reference_loc(aligned, skip=set(todo), channels=channels)
+                    norm_ref = ref = self.m["reference"]
+                if is_ref or (norm_ref is not ref and norm_ref.get("sub") == sid):
+                    star_ratio = 1.0
+                else:
+                    star_ratio = self._star_ratio(aligned, norm_ref)
+                norm = compute_normalization(aligned, norm_ref["loc"], norm_ref["scale"], star_ratio=star_ratio,
+                                             noise_px=stars.noise)
+                sigma_eq = max(stars.noise * float(np.mean(norm.k)) * tr.scale, 1e-9)
+                weight = 1.0 / sigma_eq**2
+                if params.weighting == "equal":
+                    weight = 1.0
+                elif params.weighting == "exposure":
+                    weight = max(info.exptime, 1e-3)
+                normalized = norm.apply(aligned) if params.normalize else aligned
+                np.save(self.root / "cache" / f"{sid}.npy", normalized.astype(np.float32))
+            except (CalibrationError, OSError, ValueError, KeyError) as exc:
+                out["skipped"].append(sid)
+                with self._locked():
+                    self.m["subs"][sid]["recalibrate_error"] = str(exc)[:200]
+                continue
+            with self._locked():
+                r = self.m["subs"][sid]
+                r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
+                         star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,
+                         noise_ref_units=float(sigma_eq), recalibrated_at=_now())
+                r.pop("recalibrate_error", None)
+                self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(have))
+            channels.add(channel)
+            out["recalibrated"].append(sid)
+            if have >= FULL_CAL:
+                self._raw_path(sid).unlink(missing_ok=True)
+        if integrate_now and channels and self.m["live"].get("write_outputs", True):
+            for ch in sorted(channels):
+                self.integrate(channel=ch)
+        out["channels"] = sorted(channels)
+        return out
+
+    def _rebase_reference_loc(self, calibrated_ref: np.ndarray, skip: set, channels: set) -> None:
+        """The reference sub was stacked uncalibrated, so the shared background level (reference loc) still holds its
+        bias/dark pedestal. Move it to the calibrated level and shift every other sub normalized against it by the
+        same per-channel offset (frame' = (frame - loc) * k + ref_loc is affine in ref_loc), so all stay consistent."""
+        new_loc, _ = robust_stats(calibrated_ref)
+        ref = self.m["reference"]
+        delta = np.asarray(new_loc, np.float32) - np.asarray(ref["loc"], np.float32)
+        ref_channel = ref.get("channel") or COLOR
+        for sid, r in self.m["subs"].items():
+            if sid in skip or r["status"] != "accepted" or self._channel(r) != ref_channel:
+                continue
+            cache = self.root / "cache" / f"{sid}.npy"
+            if cache.exists():
+                np.save(cache, (np.load(cache) + delta).astype(np.float32))
+            if r.get("normalization"):
+                with self._locked():
+                    self.m["subs"][sid]["normalization"]["ref_loc"] = list(map(float, new_loc))
+            channels.add(ref_channel)
+        with self._locked():
+            self.m["reference"]["loc"] = list(map(float, new_loc))
+            self.m["reference"]["recalibrated_at"] = _now()
 
     def integrate_after(self, sid: str) -> dict | None:
         """Fold an accepted sub into the live stack (full restack while small, else the running mean)."""

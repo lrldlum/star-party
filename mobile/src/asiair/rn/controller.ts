@@ -10,11 +10,12 @@ import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFil
 import { groupSubs, lightSources, LightSource, listCalibration, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
 import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
 import { diag } from "../../diag";
-import { pickCalibration } from "../wizard";
+import { calibrationPlan } from "../wizard";
 import { runLightsFirst } from "../pipeline";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey } from "../sync";
+import { frameTypeOfPath } from "../names";
 import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, watchStore } from "./storage";
@@ -334,7 +335,13 @@ export const asiair = {
     // Subs already copied before a stack was picked go in now.
     const q = await getQueue();
     for (const e of sync?.store.entries() ?? []) {
-      if (e.state === "done" && e.localPath) await q.enqueue({ sourceKey: e.key, localPath: e.localPath, filename: e.path.split("/").pop()!, stackId: stack.id, rig: "asiair" });
+      if (e.state !== "done" || !e.localPath) continue;
+      // Keep the frame type: a calibration frame queued as a light would go to /subs (and be rejected there).
+      const frameType = frameTypeOfPath(e.path);
+      if (!frameType) continue;
+      await q.enqueue({ sourceKey: e.key, localPath: e.localPath, filename: e.path.split("/").pop()!, stackId: stack.id, rig: "asiair",
+        frameType, jobId: state.job && state.job.stackId === stack.id && state.job.files.some((f) => f.key === e.key) ? state.job.id : undefined,
+        bytes: e.size });
     }
     q.pump();
     return stack;
@@ -388,8 +395,7 @@ export const asiair = {
     await api(`/api/parties/${encodeURIComponent(o.partyId)}/join`, { method: "POST" });
     const stack = await this.usePartyStack(o.partyId, o.partyName, o.rigId ?? null);
     // Exactly the subs ticked in the picker, plus a capped, matching set of the chosen calibration.
-    const capped = pickCalibration(state.calibration, o.lights);
-    const cal = [...(o.flats ? capped.flat : []), ...(o.darks ? [...capped.dark, ...capped.bias] : [])];
+    const cal = calibrationPlan(state.calibration, o.lights, { flats: o.flats, darks: o.darks }).files;
     const subs = uploadOrder([...cal, ...o.lights]);
     const job: UploadJob = {
       id: `job-${Date.now().toString(36)}`, partyId: o.partyId, stackId: stack.id, stackName: stack.name ?? null,

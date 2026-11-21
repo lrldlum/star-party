@@ -88,3 +88,49 @@ def test_local_admin_deletes_standalone_stack_but_not_party_stack(env, monkeypat
     r = c.delete("/api/admin/stacks/aaaaaaaaaaaa")
     assert r.status_code == 200 and not (root / "aaaaaaaaaaaa").exists()
     assert (root / "bbbbbbbbbbbb").exists()
+
+
+def _test_party(S, host, members=()):
+    db = S()
+    p = Party(host_user_id=host.id, status="live", night_label="Nov 21", vote_closes_at=utcnow())
+    db.add(p)
+    db.commit()
+    db.add_all([PartyMember(party_id=p.id, user_id=host.id)] + [PartyMember(party_id=p.id, user_id=m.id) for m in members]
+               + [PartyMessage(party_id=p.id, user_id=host.id, kind="user", body="hello")])
+    db.commit()
+    pid = p.id
+    db.close()
+    return pid
+
+
+def test_admin_party_delete_test_party_only(env, monkeypatch, tmp_path):
+    c, S, u = env
+    pid = _test_party(S, u["qa"], [u["other"]])
+    # its engine stack on disk goes too
+    from app.engine.session import StackSession
+    StackSession.create(tmp_path / "stacks" / "abcdef123456", party_id=pid)
+    assert c.delete(f"/api/admin/parties/{pid}?confirm_host_email=qa-1@example.com", headers=A(u["other"])).status_code == 403
+    assert c.delete(f"/api/admin/parties/{pid}?confirm_host_email=wrong@example.com", headers=A(u["boss"])).status_code == 409
+    r = c.delete(f"/api/admin/parties/{pid}?confirm_host_email=qa-1@example.com", headers=A(u["boss"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["stacks"] == ["abcdef123456"] and r.json()["rows"]["party_members"] == 2
+    db = S()
+    assert db.get(Party, pid) is None
+    assert db.scalar(select(User).where(User.email == "qa-1@example.com")) is not None  # host account kept
+    db.close()
+    assert not (tmp_path / "stacks" / "abcdef123456").exists()
+
+
+def test_admin_party_delete_refuses_real_people_and_protected(env, monkeypatch):
+    c, S, u = env
+    # a real host (the fixture party, host justin@gmail.com)
+    real = u["party"].id
+    assert c.delete(f"/api/admin/parties/{real}?confirm_host_email=justin@gmail.com", headers=A(u["boss"])).status_code == 409
+    # a test host but a real member joined
+    mixed = _test_party(S, u["qa"], [u["host"]])
+    assert c.delete(f"/api/admin/parties/{mixed}?confirm_host_email=qa-1@example.com", headers=A(u["boss"])).status_code == 409
+    # protected id (party 3 by default)
+    assert 3 in admin_routes.PROTECTED_PARTIES
+    monkeypatch.setattr(admin_routes, "PROTECTED_PARTIES", {mixed})
+    r = c.delete(f"/api/admin/parties/{mixed}?confirm_host_email=qa-1@example.com", headers=A(u["boss"]))
+    assert r.status_code == 409 and "protected" in r.text

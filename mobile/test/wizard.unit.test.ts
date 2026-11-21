@@ -161,3 +161,33 @@ test("live watch: only unseen lights written after go-live, in watched folders",
   // Once copied it joins the seen-set and is never picked up again.
   assert.deepEqual(newSubs([fresh], { ...w, seen: [...w.seen, `${fresh.share}/${fresh.path}`] }), []);
 });
+
+import { calibrationPlan } from "../src/asiair/wizard";
+import { frameTypeOfPath } from "../src/asiair/names";
+
+test("wizard calibration counts equal what the job uploads (5 per type at most)", () => {
+  const cal = (kind: "flat" | "dark" | "bias", n: number) => Array.from({ length: n }, (_, i) => ({
+    ...sub("ASI", `Autorun/${kind[0].toUpperCase()}${kind.slice(1)}`, kind, i + 1, kind),
+    name: `${kind}_${i}.fit`, path: `Autorun/${kind}/${kind}_${i}.fit`, meta: { exptime: kind === "dark" ? 60 : 0 },
+  }));
+  const all = { flat: cal("flat", 12), dark: cal("dark", 9), bias: cal("bias", 7) };
+  const lights = [sub("ASI", "Autorun/Light", "M42", 1), sub("ASI", "Autorun/Light", "M42", 2)];
+  const shown = calibrationPlan(all, lights, { flats: true, darks: true });
+  assert.deepEqual(shown.counts, { flatCount: CALIBRATION_PER_KIND, darkCount: CALIBRATION_PER_KIND, biasCount: CALIBRATION_PER_KIND });
+  assert.equal(CALIBRATION_PER_KIND, 5);
+  assert.equal(shown.files.length, shown.counts.flatCount + shown.counts.darkCount + shown.counts.biasCount);
+  const noFlats = calibrationPlan(all, lights, { flats: false, darks: true });
+  assert.equal(noFlats.files.length, 10);
+  assert.equal(noFlats.files.filter((f) => f.frameType === "flat").length, 0);
+  const few = calibrationPlan({ flat: cal("flat", 2), dark: [], bias: cal("bias", 3) }, lights, { flats: true, darks: true });
+  assert.deepEqual(few.counts, { flatCount: 2, darkCount: 0, biasCount: 3 });
+  assert.equal(few.files.length, 5);
+});
+
+test("frame type of an already-copied file comes from its path (usePartyStack re-queue)", () => {
+  assert.equal(frameTypeOfPath("Autorun/Light/M42/Light_M42_60.0s_0001.fit"), "light");
+  assert.equal(frameTypeOfPath("Autorun/Flat/Flat_1.0s_0001.fit"), "flat");
+  assert.equal(frameTypeOfPath("Autorun/Dark/Dark_60.0s_0001.fit"), "dark");
+  assert.equal(frameTypeOfPath("Autorun/Bias/Bias_0001.fit"), "bias");
+  assert.equal(frameTypeOfPath("Autorun/DarkFlat/DarkFlat_0001.fit"), null);
+});

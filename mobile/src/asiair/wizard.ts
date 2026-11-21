@@ -99,6 +99,18 @@ export function groupsInSources(groups: SubGroup[], sourceKeys: string[]): SubGr
     .filter((g) => g.count > 0);
 }
 
+/**
+ * Exactly the calibration frames a job uploads. The wizard's counts and startUploadJob both use this, so the
+ * numbers on screen always equal what goes up (CALIBRATION_PER_KIND of each type at most).
+ */
+export function calibrationPlan(cal: { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[] }, lights: RemoteSub[], o: { flats: boolean; darks: boolean }) {
+  const capped = pickCalibration(cal, lights);
+  const flat = o.flats ? capped.flat : [];
+  const dark = o.darks ? capped.dark : [];
+  const bias = o.darks ? capped.bias : [];
+  return { flat, dark, bias, files: [...flat, ...dark, ...bias], counts: { flatCount: capped.flat.length, darkCount: capped.dark.length, biasCount: capped.bias.length } };
+}
+
 export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; flatCount: number; darkCount: number; biasCount: number; pickedCount?: number; offeredCount?: number }): string[] {
   const where = !ctx.sources.length
     ? "No light folders found yet"

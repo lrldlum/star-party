@@ -342,6 +342,7 @@ def _ingest_one(stack_id: str, digest: str) -> dict | None:
                         integrate_now=None if not background else False)
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
         _schedule_integrate(stack_id, rec["id"])
+    _notify_party(stack_id, "sub", status=rec.get("status"))
     return rec
 
 
@@ -427,6 +428,7 @@ def _integrate_worker(stack_id: str) -> None:
         try:
             with _lock(stack_id):
                 _open(stack_id).integrate_after(sid)
+            _notify_party(stack_id, "stack")
         except Exception as exc:  # keep the worker alive; the next sub integrates again
             log.warning("background integrate failed for %s: %s", stack_id, exc)
 
@@ -469,6 +471,88 @@ def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
                              flats=listing("flat"), dark_flats=listing("darkflat"))
 
 
+def _notify_party(stack_id: str, kind: str = "stack", **extra) -> None:
+    """Live progress push: tell the party room's websockets the stack changed (the app reloads on any message)."""
+    try:
+        from .party_hub import hub
+        s = _open(stack_id)
+        pid = s.m.get("party_id")
+        if pid is None:
+            return
+        hub.publish(int(pid), {"type": kind, "party_id": int(pid), "stack_id": stack_id,
+                               "version": s.m.get("version"), **extra})
+    except Exception:
+        pass
+
+
+_recal_state: dict[tuple, dict] = {}
+_recal_lock = threading.Lock()
+
+
+def _recalibrate_worker(key: tuple) -> None:
+    stack_id, member_id, rig = key
+    while True:
+        with _recal_lock:
+            st = _recal_state[key]
+            if not st["pending"]:
+                st["running"] = False
+                return
+            st["pending"] = False
+        try:
+            if not RECALIBRATE_SYNC:
+                wait_ingest_stack(stack_id)
+            with _lock(stack_id):
+                res = _open(stack_id).recalibrate(member_id, rig)
+            if res.get("recalibrated"):
+                log.info("recalibrated %d light(s) in %s with %s", len(res["recalibrated"]), stack_id, res["calibrated_with"])
+                _notify_party(stack_id, "stack", recalibrated=len(res["recalibrated"]))
+        except Exception as exc:
+            log.warning("recalibrate failed for %s/%s: %s", stack_id, rig, exc)
+
+
+def _schedule_recalibrate(stack_id: str, member_id: str, rig: str) -> None:
+    """After a master rebuild: re-apply calibration to lights that were stacked before the masters existed."""
+    if not RECALIBRATE:
+        return
+    key = (stack_id, str(member_id), rig)
+    with _recal_lock:
+        st = _recal_state.setdefault(key, {"pending": False, "running": False})
+        st["pending"] = True
+        if st["running"]:
+            return
+        st["running"] = True
+    if RECALIBRATE_SYNC:
+        _recalibrate_worker(key)
+    else:
+        threading.Thread(target=_recalibrate_worker, args=(key,), daemon=True, name=f"recal-{stack_id}").start()
+
+
+def wait_ingest_stack(stack_id: str, timeout: float = 600.0) -> None:
+    """Let lights already stored for this stack be processed first (they are recalibrated in the same pass)."""
+    import time as _t
+    end = _t.time() + timeout
+    while _t.time() < end:
+        with _ingest_lock:
+            if stack_id not in _ingest_running and not _inflight.get(stack_id):
+                return
+        _t.sleep(0.2)
+
+
+def wait_recalibrations(timeout: float = 120.0) -> None:
+    """Tests: block until late recalibration is idle."""
+    import time as _t
+    end = _t.time() + timeout
+    while _t.time() < end:
+        with _recal_lock:
+            if not any(st["running"] or st["pending"] for st in _recal_state.values()):
+                return
+        _t.sleep(0.05)
+
+
+RECALIBRATE = os.environ.get("RECALIBRATE", "1") == "1"
+RECALIBRATE_SYNC = os.environ.get("RECALIBRATE_SYNC", "0") == "1"
+
+
 def _fire_calibration(key: tuple) -> None:
     with _cal_pending_lock:
         if _cal_pending.pop(key, None) is None:
@@ -479,6 +563,8 @@ def _fire_calibration(key: tuple) -> None:
             _rebuild_calibration(stack_id, member_id, rig)
     except Exception as exc:  # a bad frame must not kill the timer thread; the next frame or light retries
         log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
+        return
+    _schedule_recalibrate(stack_id, member_id, rig)
 
 
 def _schedule_calibration(stack_id: str, member_id: str, rig: str) -> None:
@@ -506,6 +592,8 @@ def flush_calibration(stack_id: str, member_id: str, rig: str) -> bool:
             _rebuild_calibration(stack_id, str(member_id), rig)
     except (SessionError, ValueError) as exc:
         log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
+        return True
+    _schedule_recalibrate(stack_id, str(member_id), rig)
     return True
 
 
@@ -553,6 +641,8 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
                 info = _rebuild_calibration(stack_id, who["id"], rig)
             except (SessionError, ValueError) as exc:
                 raise HTTPException(422, str(exc))
+    if not defer:
+        _schedule_recalibrate(stack_id, who["id"], rig)
     if defer:
         _schedule_calibration(stack_id, who["id"], rig)
         info = {"pending": True}

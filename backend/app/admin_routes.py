@@ -125,3 +125,61 @@ def delete_stack(stack_id: str, request: Request, refuse_party: int = 1):
     except Exception:
         pass
     return {"deleted_stack": stack_id, "files": files, "bytes": nbytes, "objects": removed_objects, "by": actor}
+
+
+PROTECTED_PARTIES = {int(x) for x in os.environ.get("ADMIN_PROTECTED_PARTIES", "3").split(",") if x.strip().isdigit()}
+
+
+@router.delete("/api/admin/parties/{party_id}")
+def delete_party(party_id: int, request: Request, confirm_host_email: str = ""):
+    """Delete a TEST party: its rows (members, chat, votes, nominations, mutes, reports) and its engine stack(s).
+
+    Refused for protected parties (ADMIN_PROTECTED_PARTIES, default "3"), unless confirm_host_email matches the
+    host exactly, and unless the host and every member are @example.com test accounts (so a real person's party,
+    or a party a real person joined, can never be removed this way). The host account itself is kept; delete it
+    afterwards with DELETE /api/admin/users/{id}.
+    """
+    actor = require_admin(request)
+    from .engine_routes import _lock, stacks_root
+    from .engine.session import StackSession
+    from .models import Nomination, Party, PartyMember, PartyMessage, PartyMute, PartyReport, User, Vote
+
+    if party_id in PROTECTED_PARTIES:
+        raise HTTPException(409, f"party {party_id} is protected; refusing")
+    db = session()
+    try:
+        party = db.get(Party, party_id)
+        if party is None:
+            raise HTTPException(404, "no such party")
+        host = db.get(User, party.host_user_id)
+        host_email = (host.email if host else "").lower()
+        if not confirm_host_email or confirm_host_email.strip().lower() != host_email:
+            raise HTTPException(409, "confirm_host_email must match the party host's email exactly")
+        member_ids = set(db.scalars(select(PartyMember.user_id).where(PartyMember.party_id == party_id)).all())
+        member_ids.add(party.host_user_id)
+        emails = [e.lower() for e in db.scalars(select(User.email).where(User.id.in_(member_ids))).all()]
+        real = [e for e in emails if not e.endswith("@example.com")]
+        if real or not host_email.endswith("@example.com"):
+            raise HTTPException(409, "party has a non-test (non-@example.com) host or member; refusing")
+        counts = {}
+        for model in (PartyReport, PartyMute, Vote, PartyMessage, Nomination, PartyMember):
+            counts[model.__tablename__] = db.execute(delete(model).where(model.party_id == party_id)).rowcount
+        db.delete(party)
+        db.commit()
+    finally:
+        db.close()
+    stacks, files, nbytes = [], 0, 0
+    root = stacks_root()
+    for d in (root.glob("*") if root.exists() else []):
+        try:
+            if not (d / "manifest.json").exists() or StackSession(d).m.get("party_id") != party_id:
+                continue
+        except Exception:
+            continue
+        files += sum(1 for p in d.rglob("*") if p.is_file())
+        nbytes += sum(p.stat().st_size for p in d.rglob("*") if p.is_file())
+        with _lock(d.name):
+            shutil.rmtree(d)
+        stacks.append(d.name)
+    return {"deleted_party": party_id, "host_email": host_email, "rows": counts, "stacks": stacks, "files": files,
+            "bytes": nbytes, "by": actor}

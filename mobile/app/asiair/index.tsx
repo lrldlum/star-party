@@ -8,7 +8,7 @@ import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { isAsiairSsid } from "../../src/asiair/discovery";
 import { styles } from "../../src/asiair/rn/styles";
-import { CALIBRATION_PER_KIND, canAdvance, emptyChoices, groupsInSources, pickCalibration, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
+import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, groupsInSources, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
 import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
@@ -43,8 +43,9 @@ export default function UploadWizard() {
   const picked = groups.filter((g) => c.groupKeys.includes(g.key));
   const offered = useMemo(() => pickerSubs(s.groups, c), [s.groups, c]);
   const chosen = useMemo(() => pickedSubs(s.groups, c), [s.groups, c]);
-  const capped = useMemo(() => pickCalibration(s.calibration, chosen.length ? chosen : offered), [s.calibration, chosen, offered]);
-  const counts = { flatCount: capped.flat.length, darkCount: capped.dark.length, biasCount: capped.bias.length };
+  // Same function and same lights as startUploadJob, so these counts are exactly what gets uploaded.
+  const plan = useMemo(() => calibrationPlan(s.calibration, chosen, { flats: true, darks: true }), [s.calibration, chosen]);
+  const counts = plan.counts;
   const found = { flat: s.calibration.flat.length, dark: s.calibration.dark.length, bias: s.calibration.bias.length };
   const ok = canAdvance(step, c, { connected: s.phase === "connected" && !s.listing, sources: s.sources });
   const lightCount = chosen.length;
@@ -131,7 +132,7 @@ export default function UploadWizard() {
 
         {step === "darks" ? (
           <>
-            <Text style={styles.muted}>{found.dark} darks and {found.bias} biases in the Dark and Bias folders. Up to {CALIBRATION_PER_KIND} of each (darks matching your subs' exposure, newest first) go up after your lights, in the background, so Live view starts right away. They remove hot pixels and sensor glow.</Text>
+            <Text style={styles.muted}>{found.dark} darks and {found.bias} biases in the Dark and Bias folders. {counts.darkCount} darks{counts.darkCount < found.dark ? ` (of ${found.dark})` : ""} and {counts.biasCount} biases{counts.biasCount < found.bias ? ` (of ${found.bias})` : ""} go up (at most {CALIBRATION_PER_KIND} of each, darks matching your subs' exposure, newest first), after your lights, in the background, so Live view starts right away. They remove hot pixels and sensor glow.</Text>
             <YesNo value={c.darks} onChange={(v) => setC({ ...c, darks: v })} />
           </>
         ) : null}

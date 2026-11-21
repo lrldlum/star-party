@@ -156,7 +156,7 @@ test("queue restarts on its own after a failure (no foreground / network event n
   await q.pump();
   assert.equal(q.items[0].state, "queued");
   up = true; // server back; nobody calls pump()
-  for (let i = 0; i < 40 && q.items[0].state !== "done"; i++) await sleep(100);
+  for (let i = 0; i < 40 && (q.items[0].state as string) !== "done"; i++) await sleep(100);
   q.stop();
   assert.equal(q.items[0].state, "done");
   assert.deepEqual(sent, ["L1"]);

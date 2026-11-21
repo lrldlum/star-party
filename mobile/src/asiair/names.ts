@@ -40,6 +40,13 @@ export function isLightPath(path: string): boolean {
   return true;
 }
 
+/** Frame type of a copied ASIAIR file from its path: calibration folder/prefix, a light, or null (skip, e.g. darkflat). */
+export function frameTypeOfPath(path: string): "light" | CalibrationKind | null {
+  const kind = calibrationKindOf(path);
+  if (kind) return kind;
+  return isLightPath(path) ? "light" : null;
+}
+
 export type NameMeta = { exptime?: number; gain?: number; filter?: string; ccdTemp?: number; capturedAt?: number; bin?: number };
 
 /**
