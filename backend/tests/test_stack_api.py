@@ -123,7 +123,7 @@ def test_calibration_upload(client, tmp_path):
     assert info["bias"] and info["dark"] and info["flat"]
     light = write_lights(tmp_path / "l", rig, 1)[0]
     rec = _upload(client, sid, "justin", light).json()["sub"]
-    assert rec["calibrated"] == ["bias", "dark", "flat"]
+    assert rec["calibrated"] == ["bias", "dark", "flat"]  # the pending rebuild ran before this light
     bad = client.post(f"/api/stacks/{sid}/calibration", data={"kind": "lights"},
                       files=[("files", ("x.fits", b"x", "application/fits"))], headers=H("justin"))
     assert bad.status_code == 422
@@ -204,7 +204,8 @@ def test_calibration_accumulates_one_file_per_request_and_via_subs(client, tmp_p
             assert r.json()["sub"]["status"] == "calibration" and r.json()["sub"]["frame_type"] == kind
     info = r.json()["calibration"]
     assert info["frames"]["bias"] == 3 and info["frames"]["dark"] == 3 and info["frames"]["flat"] == 3
-    assert "master bias from 3 frames" in info["notes"]
+    # Masters are rebuilt once after the last frame (debounced), not once per 50 MB file.
+    assert info["pending"] is True
     # A retried upload of the same frame is not counted twice.
     with open(cal["flats"][0], "rb") as fh:
         again = client.post(f"/api/stacks/{sid}/subs", data={"frame_type": "flat", "rig": "asiair"},
@@ -214,10 +215,12 @@ def test_calibration_accumulates_one_file_per_request_and_via_subs(client, tmp_p
     with open(light, "rb") as fh:
         rec = client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair"},
                           files={"file": (light.name, fh, "application/fits")}, headers=H("justin")).json()["sub"]
-    assert rec["calibrated"] == ["bias", "dark", "flat"]
+    assert rec["calibrated"] == ["bias", "dark", "flat"]  # the pending rebuild ran before this light
     bad = client.post(f"/api/stacks/{sid}/subs", data={"frame_type": "preview"},
                       files={"file": ("x.fits", b"x", "application/fits")}, headers=H("justin"))
     assert bad.status_code == 422
+    from app import engine_routes
+    assert not engine_routes._cal_pending  # flushed by the light
     traversal = client.post(f"/api/stacks/{sid}/calibration", data={"kind": "bias", "rig": "../x"},
                             files=[("files", ("x.fits", b"x", "application/fits"))], headers=H("justin"))
     assert traversal.status_code == 422
@@ -258,3 +261,48 @@ def test_engine_summary_shows_empty_stack_before_first_sub(client, tmp_path):
     summary = party_logic._engine_stack_payload(78)
     assert summary["accepted_count"] == 0 and summary["received_count"] == 0
     assert summary["preview_url"] is None and summary["status"] == "waiting"
+
+
+def test_debounced_calibration_rebuilds_once_on_its_own(client, tmp_path, monkeypatch):
+    """With no light following, the masters are still built shortly after the last frame."""
+    import time
+    from app import engine_routes
+    from engine_helpers import write_calibration
+
+    monkeypatch.setattr(engine_routes, "CAL_DEBOUNCE_S", 0.3)
+    calls = []
+    real = engine_routes._rebuild_calibration
+    monkeypatch.setattr(engine_routes, "_rebuild_calibration", lambda *a: calls.append(a) or real(*a))
+    cal = write_calibration(tmp_path / "cal2", justin_rig(), n=3)
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    for p in cal["bias"]:
+        with open(p, "rb") as fh:
+            assert client.post(f"/api/stacks/{sid}/subs", data={"frame_type": "bias", "rig": "asiair"},
+                               files={"file": (p.name, fh, "application/fits")}, headers=H("justin")).status_code == 200
+    built = False
+    for _ in range(100):
+        built = any("asiair" in rigs for rigs in engine_routes._open(sid).m["calibration"].values())
+        if built:
+            break
+        time.sleep(0.1)
+    assert built and len(calls) == 1
+
+
+def test_background_integration_answers_before_stacking(client, tmp_path, monkeypatch):
+    """Live server mode: the upload answers once the sub is stored; stacking (and the preview) follows in a thread."""
+    from app import engine_routes
+
+    monkeypatch.setattr(engine_routes, "BACKGROUND_INTEGRATE", True)
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    lights = write_lights(tmp_path / "bg", justin_rig(), 2)
+    for p in lights:
+        with open(p, "rb") as fh:
+            r = client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair"},
+                            files={"file": (p.name, fh, "application/fits")}, headers=H("justin"))
+        assert r.status_code == 200 and r.json()["sub"]["status"] == "accepted"
+    engine_routes.wait_integrations()
+    s = engine_routes._open(sid)
+    assert s.m["version"] >= 1
+    assert (s.root / "outputs" / "preview.png").exists()
+    assert (s.m.get("last_render") or {}).get("version") == s.m["version"]
+    assert all(sub.get("integrated") for sub in s.m["subs"].values() if sub["status"] == "accepted")

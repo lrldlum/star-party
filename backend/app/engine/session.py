@@ -57,6 +57,18 @@ KEEP = "kept"
 WITHDRAWN = "withdrawn"
 
 
+
+def preview_source(image: np.ndarray, max_edge: int = 1600) -> np.ndarray:
+    """Block-average a master down to at least ``max_edge`` px on its long side, for fast previews."""
+    a = np.asarray(image)
+    f = max(1, max(a.shape[0], a.shape[1]) // max_edge)
+    if f == 1:
+        return a
+    h, w = (a.shape[0] // f) * f, (a.shape[1] // f) * f
+    a = a[:h, :w]
+    shape = (h // f, f, w // f, f) + a.shape[2:]
+    return a.reshape(shape).mean(axis=(1, 3), dtype=np.float32)
+
 class SessionError(Exception):
     def __init__(self, message: str, code: int = 400):
         super().__init__(message)
@@ -451,14 +463,20 @@ class StackSession:
         if integrate_now is None:
             integrate_now = self.m["live"].get("write_outputs", True)
         if integrate_now:
-            channel = self._channel(self.m["subs"][sid])
-            n = len(self.accepted_ids(channel))
-            live = LiveParams.from_dict(self.m["live"])
-            if n <= live.full_restack_limit or n % max(1, live.full_restack_every) == 0:
-                self.integrate(channel=channel)
-            else:
-                self.live_update(sid)
+            self.integrate_after(sid)
         return self.m["subs"][sid]
+
+    def integrate_after(self, sid: str) -> dict | None:
+        """Fold an accepted sub into the live stack (full restack while small, else the running mean)."""
+        sub = self.m["subs"].get(sid)
+        if not sub or sub["status"] != "accepted":
+            return None
+        channel = self._channel(sub)
+        n = len(self.accepted_ids(channel))
+        live = LiveParams.from_dict(self.m["live"])
+        if n <= live.full_restack_limit or n % max(1, live.full_restack_every) == 0:
+            return self.integrate(channel=channel)
+        return self.live_update(sid)
 
     # ------------------------------------------------------------ sky view (FOV of each member's rig)
     @staticmethod
@@ -648,7 +666,8 @@ class StackSession:
             self.m.setdefault("channel_masters", {})[channel] = info
         if self.m["live"].get("write_outputs", True):
             write_master_fits(folder / "master.fits", image, meta=self._meta(channel))
-            display, _ = apply_stretch(image, StretchParams.from_dict(self.m["stretch"]))
+            # Preview from a block-averaged copy: a full 26 MP stretch took ~17 s and only fed a 1600 px JPEG.
+            display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
             write_jpeg(folder / "preview.jpg", display, max_edge=1600)
         return res.image
 
@@ -972,9 +991,23 @@ class StackSession:
     def _write_outputs(self, image: np.ndarray) -> dict:
         out = self.root / "outputs"
         out.mkdir(exist_ok=True)
-        paths = {"fits": str(write_master_fits(out / "master.fits", image, meta=self._meta()))}
-        paths.update(self.render(image))
+        # Live view first: the small preview lands within a second or two of the integration, before the
+        # full-resolution FITS/TIFF/PNG downloads (which take tens of seconds on a 26 MP master).
+        paths = {"preview": self.write_preview(image)}
+        paths["fits"] = str(write_master_fits(out / "master.fits", image, meta=self._meta()))
+        paths.update(self.render(image, preview=False))
         return paths
+
+    def write_preview(self, image: np.ndarray) -> str:
+        """The live preview (preview.png, max 1600 px), stretched from a block-averaged copy of the master."""
+        display, report = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+        path = str(write_preview_png(self.root / "outputs" / "preview.png", display))
+        # The party payload's preview URL carries last_render.version: publish it as soon as preview.png is
+        # written (render() refreshes the report after the full-resolution files, same version).
+        with self._locked():
+            self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report.to_dict(),
+                                     "balance": channel_balance(display), "preview_only": True}
+        return path
 
     def linear_master(self) -> np.ndarray:
         p = self.root / "outputs" / "master_linear.npy"
@@ -982,7 +1015,7 @@ class StackSession:
             raise SessionError("no master yet", 404)
         return np.load(p)
 
-    def render(self, image: np.ndarray | None = None) -> dict:
+    def render(self, image: np.ndarray | None = None, preview: bool = True) -> dict:
         """(Re)apply the stored stretch parameters to the linear master."""
         if image is None:
             image = self.linear_master()
@@ -994,8 +1027,9 @@ class StackSession:
             "tiff16": str(write_tiff16(out / "master_stretched.tif", display, description=desc)),
             "png16": str(write_png16(out / "master_stretched_16bit.png", display)),
             "jpeg": str(write_jpeg(out / "master_share.jpg", display)),
-            "preview": str(write_preview_png(out / "preview.png", display)),
         }
+        if preview:
+            paths["preview"] = str(write_preview_png(out / "preview.png", display))
         with self._locked():
             self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report.to_dict(),
                                      "balance": channel_balance(display)}

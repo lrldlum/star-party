@@ -48,6 +48,7 @@ import os
 import re
 import shutil
 import tempfile
+import logging
 import threading
 from pathlib import Path
 
@@ -217,8 +218,9 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
                who: dict = Depends(current_member)):
     ftype = (frame_type or "light").strip().lower()
     if ftype in CAL_KINDS:
-        # Calibration frames from the phone's ASIAIR pull: stored by type and folded into this rig's masters.
-        info = upload_calibration(stack_id, ftype, [file], rig, who)
+        # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
+        # rebuilt once, CAL_DEBOUNCE_S after the last frame (or right before the next light), not per file.
+        info = upload_calibration(stack_id, ftype, [file], rig, who, defer=True)
         return {"sub": {"id": f"cal-{ftype}-{info['frames'][ftype]}", "status": "calibration", "frame_type": ftype,
                         "filename": file.filename}, "calibration": info}
     if ftype != "light":
@@ -227,23 +229,131 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
         raise HTTPException(409, "you left this party; rejoin to add subs")
+    if flush_calibration(stack_id, who["id"], rig):  # frames still waiting for a master rebuild calibrate this light
+        s = _open(stack_id)  # re-read the manifest the rebuild just updated
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "sub.fits"
         with open(path, "wb") as fh:
             shutil.copyfileobj(file.file, fh)
+        background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
         with _lock(stack_id):
             try:
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
                 rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
-                                filename=file.filename or "sub.fits", rig_profile=profile)
+                                filename=file.filename or "sub.fits", rig_profile=profile,
+                                integrate_now=None if not background else False)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
+    if background and rec.get("status") == "accepted":
+        # Answer as soon as the sub is calibrated, registered and stored (~20 s for 26 MP), and stack it in the
+        # background. Integrating + writing full-size outputs inside the request took 60-90 s, which kept the
+        # phone's next sub waiting and ran into Cloudflare's 100 s request limit.
+        _schedule_integrate(stack_id, rec["id"])
     return {"sub": rec, "version": s.m["version"]}
+
+
+log = logging.getLogger("stacktogether.engine")
+BACKGROUND_INTEGRATE = os.environ.get("BACKGROUND_INTEGRATE", "1") == "1"
+_integrate_state: dict[str, dict] = {}
+_integrate_state_lock = threading.Lock()
+
+
+def _integrate_worker(stack_id: str) -> None:
+    while True:
+        with _integrate_state_lock:
+            st = _integrate_state[stack_id]
+            if not st["pending"]:
+                st["running"] = False
+                return
+            sid, st["pending"] = st["pending"], None
+        try:
+            with _lock(stack_id):
+                _open(stack_id).integrate_after(sid)
+        except Exception as exc:  # keep the worker alive; the next sub integrates again
+            log.warning("background integrate failed for %s: %s", stack_id, exc)
+
+
+def _schedule_integrate(stack_id: str, sid: str) -> None:
+    """Coalescing background stacker: one thread per stack; subs that arrive mid-run fold into the next pass
+    (every pass restacks or rebuilds the running mean from all accepted subs)."""
+    with _integrate_state_lock:
+        st = _integrate_state.setdefault(stack_id, {"pending": None, "running": False})
+        st["pending"] = sid
+        if st["running"]:
+            return
+        st["running"] = True
+    threading.Thread(target=_integrate_worker, args=(stack_id,), daemon=True, name=f"integrate-{stack_id}").start()
+
+
+def wait_integrations(timeout: float = 60.0) -> None:
+    """Tests: block until background stacking is idle."""
+    import time as _t
+    end = _t.time() + timeout
+    while _t.time() < end:
+        with _integrate_state_lock:
+            if not any(st["running"] or st["pending"] for st in _integrate_state.values()):
+                return
+        _t.sleep(0.05)
+CAL_DEBOUNCE_S = float(os.environ.get("CAL_DEBOUNCE_S", "20"))
+_cal_pending: dict[tuple, threading.Timer] = {}
+_cal_pending_lock = threading.Lock()
+
+
+def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
+    s = _open(stack_id)
+    raw = s.root / "calib" / member_id / rig / "raw"
+
+    def listing(k):
+        d = raw / k
+        found = sorted(d.glob("*.fits")) if d.exists() else []
+        return found or None
+    return s.set_calibration(member_id, rig, bias=listing("bias"), darks=listing("dark"),
+                             flats=listing("flat"), dark_flats=listing("darkflat"))
+
+
+def _fire_calibration(key: tuple) -> None:
+    with _cal_pending_lock:
+        if _cal_pending.pop(key, None) is None:
+            return  # already flushed by a light
+    stack_id, member_id, rig = key
+    try:
+        with _lock(stack_id):
+            _rebuild_calibration(stack_id, member_id, rig)
+    except Exception as exc:  # a bad frame must not kill the timer thread; the next frame or light retries
+        log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
+
+
+def _schedule_calibration(stack_id: str, member_id: str, rig: str) -> None:
+    key = (stack_id, str(member_id), rig)
+    with _cal_pending_lock:
+        old = _cal_pending.pop(key, None)
+        if old:
+            old.cancel()
+        t = threading.Timer(CAL_DEBOUNCE_S, _fire_calibration, args=(key,))
+        t.daemon = True
+        _cal_pending[key] = t
+        t.start()
+
+
+def flush_calibration(stack_id: str, member_id: str, rig: str) -> bool:
+    """Run a pending (debounced) master rebuild now, so the light about to be added is calibrated."""
+    key = (stack_id, str(member_id), rig)
+    with _cal_pending_lock:
+        t = _cal_pending.pop(key, None)
+    if t is None:
+        return False
+    t.cancel()
+    try:
+        with _lock(stack_id):
+            _rebuild_calibration(stack_id, str(member_id), rig)
+    except (SessionError, ValueError) as exc:
+        log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
+    return True
 
 
 @router.post("/{stack_id}/calibration")
 def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadFile] = File(...),
-                       rig: str = Form("default"), who: dict = Depends(current_member)):
+                       rig: str = Form("default"), who: dict = Depends(current_member), defer: bool = False):
     """Add calibration frames of one type (bias/dark/flat/darkflat) and rebuild that rig's masters.
 
     Frames accumulate across requests (the phone sends one file per request), each stored with its
@@ -280,16 +390,14 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
             known.add((kind, digest))
             added += 1
         index_path.write_text(json.dumps(index))
-
-        def listing(k):
-            d = raw / k
-            found = sorted(d.glob("*.fits")) if d.exists() else []
-            return found or None
-        try:
-            info = s.set_calibration(who["id"], rig, bias=listing("bias"), darks=listing("dark"),
-                                     flats=listing("flat"), dark_flats=listing("darkflat"))
-        except (SessionError, ValueError) as exc:
-            raise HTTPException(422, str(exc))
+        if not defer:
+            try:
+                info = _rebuild_calibration(stack_id, who["id"], rig)
+            except (SessionError, ValueError) as exc:
+                raise HTTPException(422, str(exc))
+    if defer:
+        _schedule_calibration(stack_id, who["id"], rig)
+        info = {"pending": True}
     counts = {k: sum(1 for e in index if e["kind"] == k) for k in sorted(CAL_KINDS)}
     return {**info, "kind": kind, "rig": rig, "added": added, "frames": counts}
 
