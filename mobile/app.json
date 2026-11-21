@@ -32,7 +32,8 @@
         "POST_NOTIFICATIONS",
         "CHANGE_WIFI_STATE",
         "CHANGE_NETWORK_STATE",
-        "CHANGE_WIFI_MULTICAST_STATE"
+        "CHANGE_WIFI_MULTICAST_STATE",
+        "android.permission.ACCESS_FINE_LOCATION"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#071018",
@@ -58,6 +59,17 @@
           "fineLocationPermission": true
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "56b23826-1273-4cf3-8ecc-97743fd61641"
+      }
+    },
+    "owner": "polaroytech"
   }
 }
