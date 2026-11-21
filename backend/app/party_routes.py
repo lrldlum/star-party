@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -469,12 +471,10 @@ def save_location(body: LocationBody, request: Request):
 async def party_socket(websocket: WebSocket, party_id: int):
     await websocket.accept()
     # Live chat pushes are members-only, like the chat endpoints.
+    # Auth is the session cookie, or a first {type:"auth", token} message — never a ?token= query.
+    viewer = await _socket_viewer(websocket)
     db = session()
     try:
-        fake = Request(scope={"type": "http", "http_version": "1.1", "method": "GET", "path": "/", "query_string": b"",
-                              "headers": _headers(websocket, websocket.query_params.get("token")), "scheme": "http",
-                              "server": ("localhost", 80), "client": ("127.0.0.1", 0)})
-        viewer = resolve_user(db, fake, required=False)
         party = db.get(Party, party_id)
         allowed = party is not None and party_member(db, party, viewer) is not None
     finally:
@@ -491,17 +491,19 @@ async def party_socket(websocket: WebSocket, party_id: int):
             token = incoming.get("token")
             db = session()
             try:
+                frame_viewer = viewer
                 if token:
                     websocket.scope.setdefault("headers", [])
-                # Resolve from the cookie or the token carried in the frame.
-                fake = Request(scope={"type": "http", "http_version": "1.1", "method": "GET", "path": "/", "query_string": b"", "headers": _headers(websocket, token), "scheme": "http", "server": ("localhost", 80), "client": ("127.0.0.1", 0)})
-                viewer = resolve_user(db, fake, required=False)
+                    frame_viewer = resolve_user(db, _fake_request(websocket, token), required=False)
+                elif frame_viewer is None:
+                    # Cookie-authenticated sockets still resolve on each frame.
+                    frame_viewer = resolve_user(db, _fake_request(websocket, None), required=False)
                 party = db.get(Party, party_id)
-                if viewer is None or party is None:
+                if frame_viewer is None or party is None:
                     await websocket.send_json({"type": "error", "detail": "Sign in to talk."})
                     continue
                 try:
-                    _send_chat(db, party, viewer, str(incoming.get("body") or ""))
+                    _send_chat(db, party, frame_viewer, str(incoming.get("body") or ""))
                 except HTTPException as exc:
                     detail = exc.detail if isinstance(exc.detail, str) else "Could not send."
                     await websocket.send_json({"type": "error", "detail": detail})
@@ -511,6 +513,37 @@ async def party_socket(websocket: WebSocket, party_id: int):
         hub.drop(party_id, websocket)
     except Exception:
         hub.drop(party_id, websocket)
+
+
+def _fake_request(websocket: WebSocket, token: str | None) -> Request:
+    return Request(scope={"type": "http", "http_version": "1.1", "method": "GET", "path": "/", "query_string": b"",
+                          "headers": _headers(websocket, token), "scheme": "http",
+                          "server": ("localhost", 80), "client": ("127.0.0.1", 0)})
+
+
+async def _socket_viewer(websocket: WebSocket):
+    """Identify the caller from the st_session cookie, or from the first auth frame."""
+    db = session()
+    try:
+        viewer = resolve_user(db, _fake_request(websocket, None), required=False)
+        if viewer is not None:
+            return viewer
+    finally:
+        db.close()
+    try:
+        incoming = await asyncio.wait_for(websocket.receive_json(), timeout=5)
+    except Exception:
+        return None
+    if incoming.get("type") != "auth":
+        return None
+    token = incoming.get("token")
+    if not isinstance(token, str) or not token:
+        return None
+    db = session()
+    try:
+        return resolve_user(db, _fake_request(websocket, token), required=False)
+    finally:
+        db.close()
 
 
 def _headers(websocket: WebSocket, token: str | None) -> list[tuple[bytes, bytes]]:

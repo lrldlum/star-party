@@ -132,3 +132,50 @@ def test_double_tap_send_is_stored_once(env):
     assert [m["body"] for m in msgs].count("Test") == 1
     # A different message right after is still posted.
     assert client.post(f"/api/parties/{pid}/chat", json={"body": "Second"}, headers=auth["Host"]).json()["id"] != a.json()["id"]
+
+
+def test_ws_auth_message_lets_a_member_connect(env):
+    client, pid, auth = env
+    client.post(f"/api/parties/{pid}/join", headers=auth["Amy"])
+    token = auth["Amy"]["Authorization"].removeprefix("Bearer ")
+    with client.websocket_connect(f"/ws/parties/{pid}") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        ws.send_json({"type": "chat", "body": "hello socket"})
+    msgs = client.get(f"/api/parties/{pid}/chat", headers=auth["Amy"]).json()["messages"]
+    assert any(m.get("body") == "hello socket" for m in msgs)
+
+
+def test_ws_cookie_lets_a_member_connect(env):
+    client, pid, auth = env
+    token = auth["Host"]["Authorization"].removeprefix("Bearer ")
+    with client.websocket_connect(f"/ws/parties/{pid}", cookies={"st_session": token}) as ws:
+        ws.send_json({"type": "chat", "body": "cookie hello"})
+    msgs = client.get(f"/api/parties/{pid}/chat", headers=auth["Host"]).json()["messages"]
+    assert any(m.get("body") == "cookie hello" for m in msgs)
+
+
+def test_ws_query_token_is_ignored(env):
+    from starlette.websockets import WebSocketDisconnect
+
+    client, pid, auth = env
+    client.post(f"/api/parties/{pid}/join", headers=auth["Amy"])
+    token = auth["Amy"]["Authorization"].removeprefix("Bearer ")
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(f"/ws/parties/{pid}?token={token}") as ws:
+            ws.send_json({"type": "chat", "body": "should not post"})
+            ws.receive_json()
+    assert exc.value.code == 4403
+    msgs = client.get(f"/api/parties/{pid}/chat", headers=auth["Amy"]).json()["messages"]
+    assert not any(m.get("body") == "should not post" for m in msgs)
+
+
+def test_ws_rejects_non_member_auth(env):
+    from starlette.websockets import WebSocketDisconnect
+
+    client, pid, auth = env
+    token = auth["Eve"]["Authorization"].removeprefix("Bearer ")
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(f"/ws/parties/{pid}") as ws:
+            ws.send_json({"type": "auth", "token": token})
+            ws.receive_json()
+    assert exc.value.code == 4403

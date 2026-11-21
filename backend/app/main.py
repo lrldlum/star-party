@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from .config import get_settings
+from .log_redact import install_log_redaction
+
+install_log_redaction()
 from .db import init_db, session
 from .models import Device, Follow, Notification, PairCode, PushToken, Sub, Target, Upload, User, utcnow
 from .processing import enqueue
