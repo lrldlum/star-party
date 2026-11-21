@@ -298,23 +298,27 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
                 fh.write(chunk)
         digest = h.hexdigest()
         _reject_truncated(Path(tmp_name), file.filename)
-        with _lock(stack_id):
-            s = _open(stack_id)  # fresh manifest inside the lock
+        # Not under the stack lock: that is held for minutes while masters are rebuilt / lights recalibrated, and a
+        # light arriving then waited that long for its 202 (phone timeouts, retries). _ingest_lock is enough: the
+        # worker saves the manifest (under the stack lock) BEFORE it drops the digest from _inflight (under
+        # _ingest_lock), so with _ingest_lock held either _inflight or the manifest read here has it. add_sub's own
+        # sha256 check stays as the last guard.
+        with _ingest_lock:
+            s = _open(stack_id)
             for sub in s.m["subs"].values():
                 if sub.get("sha256") == digest:
                     return {"sub": {**sub, "duplicate": True}, "version": s.m["version"]}
-            with _ingest_lock:
-                pending = _inflight.setdefault(stack_id, {}).get(digest)
-                if pending:
-                    return JSONResponse({"sub": {**pending, "duplicate": True}, "version": s.m["version"], "processing": True}, status_code=202)
-                pending = {"id": "p" + digest[:11], "status": "processing", "sha256": digest, "member": str(who["id"]),
-                           "filename": file.filename or "sub.fits", "received_at": datetime.now(timezone.utc).isoformat(),
-                           "upload_id": (upload_id or "")[:80] or None}
-                meta = {**pending, "rig": rig, "rig_id": rig_id, "who": {"id": str(who["id"]), "name": who.get("name")}}
-                os.replace(tmp_name, inc / f"{digest}.fits")
-                tmp_name = None
-                (inc / f"{digest}.json").write_text(json.dumps(meta))
-                _inflight[stack_id][digest] = pending
+            pending = _inflight.setdefault(stack_id, {}).get(digest)
+            if pending:
+                return JSONResponse({"sub": {**pending, "duplicate": True}, "version": s.m["version"], "processing": True}, status_code=202)
+            pending = {"id": "p" + digest[:11], "status": "processing", "sha256": digest, "member": str(who["id"]),
+                       "filename": file.filename or "sub.fits", "received_at": datetime.now(timezone.utc).isoformat(),
+                       "upload_id": (upload_id or "")[:80] or None}
+            meta = {**pending, "rig": rig, "rig_id": rig_id, "who": {"id": str(who["id"]), "name": who.get("name")}}
+            os.replace(tmp_name, inc / f"{digest}.fits")
+            tmp_name = None
+            (inc / f"{digest}.json").write_text(json.dumps(meta))
+            _inflight[stack_id][digest] = pending
             version = s.m["version"]
         _enqueue_ingest(stack_id, digest)
         return JSONResponse({"sub": pending, "version": version, "processing": True}, status_code=202)

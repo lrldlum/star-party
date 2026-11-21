@@ -139,3 +139,20 @@ def test_truncated_fits_is_refused_with_the_real_reason(client, tmp_path):
     # the whole file still goes in
     assert _post(client, sid, whole).status_code == 202
     engine_routes.wait_ingest()
+
+
+def test_upload_202_does_not_wait_for_the_stack_lock(client, tmp_path):
+    """A light arriving while masters are rebuilt (stack lock held for minutes) still gets its 202 right away."""
+    import time
+
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    light = write_lights(tmp_path / "l", justin_rig(), 1)[0]
+    with engine_routes._lock(sid):  # e.g. a calibration rebuild in progress
+        t0 = time.monotonic()
+        r = _post(client, sid, light)
+        assert r.status_code == 202 and time.monotonic() - t0 < 5
+        assert _post(client, sid, light).json()["sub"]["duplicate"] is True  # retry folds into the pending one
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
+    s = engine_routes._open(sid)
+    assert [x["status"] for x in s.m["subs"].values()] == ["accepted"]
