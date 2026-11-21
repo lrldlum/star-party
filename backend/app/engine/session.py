@@ -118,6 +118,10 @@ def _sha256(path: Path) -> str:
 
 
 class StackSession:
+    # Called right after the live preview (preview.png + last_render.version) is written, i.e. tens of seconds
+    # before the full-resolution outputs: the api pushes it to the party room's websockets.
+    on_preview = None
+
     def __init__(self, root: str | Path):
         self.root = Path(root)
         if not (self.root / "manifest.json").exists():
@@ -1145,6 +1149,11 @@ class StackSession:
         with self._locked():
             self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report.to_dict(),
                                      "balance": channel_balance(display), "preview_only": True}
+        if self.on_preview:
+            try:
+                self.on_preview(self)
+            except Exception:
+                pass
         return path
 
     def linear_master(self) -> np.ndarray:

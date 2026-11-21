@@ -102,9 +102,24 @@ def _open(stack_id: str) -> StackSession:
     if not _ID.match(stack_id):
         raise HTTPException(404, "no such stack")
     try:
-        return StackSession(stacks_root() / stack_id)
+        s = StackSession(stacks_root() / stack_id)
     except SessionError as exc:
         raise HTTPException(exc.code, str(exc))
+    s.on_preview = _push_preview
+    return s
+
+
+def _push_preview(s: StackSession) -> None:
+    """A new live preview JPEG is available: push it to the party room now (the app reloads on the message),
+    not after the full-resolution outputs are written."""
+    try:
+        from .party_hub import hub
+        pid = s.m.get("party_id")
+        if pid is not None:
+            hub.publish(int(pid), {"type": "stack", "party_id": int(pid), "stack_id": s.root.name,
+                                   "version": s.m.get("version"), "preview": True})
+    except Exception:
+        pass
 
 
 def _member_of(s: StackSession, who: dict) -> dict:

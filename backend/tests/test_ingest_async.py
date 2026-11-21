@@ -156,3 +156,31 @@ def test_upload_202_does_not_wait_for_the_stack_lock(client, tmp_path):
     engine_routes.wait_integrations()
     s = engine_routes._open(sid)
     assert [x["status"] for x in s.m["subs"].values()] == ["accepted"]
+
+
+def test_live_preview_is_pushed_as_soon_as_it_is_written(client, tmp_path, monkeypatch):
+    """The party room hears about each new preview right away (websocket), before the full-res outputs."""
+    from app import party_hub
+    sent = []
+    monkeypatch.setattr(party_hub.hub, "publish", lambda pid, payload: sent.append(payload))
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    s = engine_routes._open(sid)
+    with s._locked():
+        s.m["party_id"] = 99
+    order = []
+    real_fits = engine_routes.StackSession._write_outputs
+    def spy(self, image):
+        order.append("outputs_start")
+        r = real_fits(self, image)
+        order.append("outputs_end")
+        return r
+    monkeypatch.setattr(engine_routes.StackSession, "_write_outputs", spy)
+    real_push = engine_routes._push_preview
+    monkeypatch.setattr(engine_routes, "_push_preview", lambda s: (order.append("push"), real_push(s)))
+    for p in write_lights(tmp_path / "w", justin_rig(), 2):
+        _post(client, sid, p)
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
+    previews = [x for x in sent if x.get("type") == "stack" and x.get("preview")]
+    assert len(previews) >= 2 and previews[-1]["version"] == engine_routes._open(sid).m["version"]
+    assert order.index("push") < order.index("outputs_end")  # pushed before the full-resolution files
