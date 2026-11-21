@@ -24,7 +24,8 @@
       "ios": {
         "resourceClass": "default",
         "simulator": false
-      }
+      },
+      "enterpriseProvisioning": "adhoc"
     },
     "production": {
       "developmentClient": false,
