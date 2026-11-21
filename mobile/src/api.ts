@@ -55,6 +55,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Cloudflare's answers for a tunnel that no longer exists or has no origin (530/52x, HTML 404). */
+function isDeadTunnel(response: Response) {
+  if (response.status >= 520 && response.status <= 530) return true;
+  if (response.status === 502 || response.status === 503 || response.status === 504) return true;
+  return response.status === 404 && !(response.headers.get("content-type") || "").includes("json");
+}
+
 export async function api(path: string, options: RequestInit = {}) {
   const server = await getServer();
   const token = await getToken();
@@ -63,7 +70,17 @@ export async function api(path: string, options: RequestInit = {}) {
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(server + path, { ...options, headers });
+  let response: Response;
+  try {
+    response = await fetch(server + path, { ...options, headers });
+    if (isDeadTunnel(response) && server !== defaultServer()) throw new TypeError("server unreachable");
+  } catch (err) {
+    // A saved server (often an old quick-tunnel URL) is gone: fall back to this build's default and keep it if it answers.
+    const fallback = defaultServer();
+    if (server === fallback) throw err;
+    response = await fetch(fallback + path, { ...options, headers });
+    if (!isDeadTunnel(response)) await setServer(fallback);
+  }
   const text = await response.text();
   const payload = text ? JSON.parse(text) : {};
   if (!response.ok) {
