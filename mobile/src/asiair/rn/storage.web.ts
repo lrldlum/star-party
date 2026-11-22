@@ -23,6 +23,22 @@ export const expoSink: FileSink = {
     if (list) { files.set(to, list); files.delete(from); }
   },
   async mkdirp() {},
+  async readRange(p, offset, n) {
+    const out = new Uint8Array(n);
+    let at = 0, pos = 0;
+    for (const part of files.get(p) ?? []) {
+      const end = pos + part.length;
+      if (end > offset && at < n) {
+        const from = Math.max(0, offset - pos);
+        const take = part.subarray(from, from + (n - at));
+        out.set(take, at);
+        at += take.length;
+      }
+      pos = end;
+      if (at >= n) break;
+    }
+    return out.subarray(0, at);
+  },
   async readHead(p, n) {
     const out = new Uint8Array(n);
     let at = 0;

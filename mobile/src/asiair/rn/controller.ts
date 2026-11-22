@@ -146,6 +146,7 @@ async function getQueue(): Promise<UploadQueue> {
     verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),
     // Lights first: calibration waits while a light is being read or streamed, and while the job copies lights.
     holdCalibration: () => jobPhase === "lights" || [...streams.values()].some((s) => !s.stream.broken),
+    holdUploads: () => activeStreams() >= MAX_STREAMS,
     onCancelStream: (item) => { streams.get(item.sourceKey)?.stream.abort("cancelled"); streams.delete(item.sourceKey); },
     onVerifyFail: async (item, reason) => {
       diag("error", { jobId: item.jobId, file: item.filename, where: "verify", error: reason });
@@ -182,6 +183,10 @@ async function getQueue(): Promise<UploadQueue> {
 
 // ---- upload while reading (streamUpload.ts): one stream per light being read off the ASIAIR
 const streams = new StreamRegistry<{ stream: LightStream; jobId?: string; at: number }>();
+// QA e8cd59c P2-A: one light streams at a time (the rest are read to the phone and sent whole, one by one, after it);
+// with the queue holding while it streams, at most 2 uploads ever share the uplink.
+const MAX_STREAMS = 1;
+const activeStreams = () => [...streams.values()].filter((s) => s.stream.active).length;
 const streamHttp: StreamHttp = async (method, path, init) => {
   const server = await getServer();
   const t = await getToken();
@@ -284,7 +289,7 @@ function getSync(): AsiairSync {
         const live = streams.get(key);
         // A resumed read (after a link drop) keeps its stream when it continues exactly where the stream is.
         if (live && (from === 0 || live.stream.broken || live.stream.bytesRead !== from)) { live.stream.abort("read restarted"); streams.delete(key); }
-        if (!streams.has(key) && from === 0 && (sub.frameType ?? "light") === "light" && stackId) {
+        if (!streams.has(key) && from === 0 && (sub.frameType ?? "light") === "light" && stackId && activeStreams() < MAX_STREAMS) {
           streams.set(key, { jobId: state.job?.id, at: Date.now(), stream: new LightStream(streamHttp, stackId,
             { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair", jobId: state.job?.id },
             { onSent: (sent, total) => set({ upload: { name: sub.name, frameType: "light", sent, total, mbps: null, startedAt: readStart?.at ?? Date.now() } }) }) });
@@ -315,6 +320,8 @@ function getSync(): AsiairSync {
         const x = { sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId, rig: "asiair",
           frameType: sub.frameType ?? "light", jobId: job?.id, bytes: entry.size ?? sub.size } as const;
         if (st && !st.stream.broken) {
+          const local = entry.localPath!;
+          if (expoSink.readRange) st.stream.setLocal((o, n) => expoSink.readRange!(local, o, n)); // a spilled stream sends the rest from here
           // Most of it is on the server already: send the tail and complete in the background, keep copying.
           const item = await q.enqueueStreaming(x);
           void streams.finishTracked(entry.key).then(async (res) => {

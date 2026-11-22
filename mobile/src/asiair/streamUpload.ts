@@ -24,15 +24,27 @@ export class LightStream {
   private pumping: Promise<void> | null = null;
   private started: Promise<void> | null = null;
   broken: string | null = null;
-  private o: { minChunk: number; maxBacklog: number; onSent?: (sent: number, total: number) => void };
+  private o: { minChunk: number; maxBacklog: number; putRetries: number; retryMs: number; onSent?: (sent: number, total: number) => void };
+  /** QA e8cd59c P2-A: past maxBacklog the in-memory pieces are dropped and the rest is sent from the phone's copy. */
+  private spilled = false;
+  private readLocal: ((offset: number, n: number) => Promise<Uint8Array>) | null = null;
+  resumes = 0;
 
   constructor(http: StreamHttp, stackId: string, info: StreamInfo,
-              opts: { minChunk?: number; maxBacklog?: number; onSent?: (sent: number, total: number) => void } = {}) {
+              opts: { minChunk?: number; maxBacklog?: number; putRetries?: number; retryMs?: number; onSent?: (sent: number, total: number) => void } = {}) {
     this.http = http;
     this.base = `/api/stacks/${stackId}/subs/stream`;
     this.info = info;
-    this.o = { minChunk: opts.minChunk ?? 1024 * 1024, maxBacklog: opts.maxBacklog ?? 48 * 1024 * 1024, onSent: opts.onSent };
+    this.o = { minChunk: opts.minChunk ?? 1024 * 1024, maxBacklog: opts.maxBacklog ?? 16 * 1024 * 1024,
+      putRetries: opts.putRetries ?? 5, retryMs: opts.retryMs ?? 1000, onSent: opts.onSent };
   }
+
+  /** Where the rest can be read from once the light is on the phone (set when its read ends). */
+  setLocal(read: (offset: number, n: number) => Promise<Uint8Array>) { this.readLocal = read; }
+  get isSpilled() { return this.spilled; }
+  /** Still holding the uplink (for the one-stream-at-a-time rule). */
+  get active() { return !this.broken && !this.done; }
+  private done = false;
 
   private ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
   get bytesSent() { return this.sent; }
@@ -51,9 +63,17 @@ export class LightStream {
     if (this.broken) return;
     if (offset !== this.expect) return this.fail(`read jumped from ${this.expect} to ${offset}`);
     this.expect += bytes.length;
+    if (this.spilled) return; // the rest goes from the phone's copy in finish()
     this.queue.push(bytes);
     this.queued += bytes.length;
-    if (this.queued > this.o.maxBacklog) return this.fail("upload fell too far behind the read");
+    if (this.queued > this.o.maxBacklog) {
+      // Bounded memory: the upload is slower than the read. Keep what is in flight, drop the buffer; finish() sends
+      // [sent, size) from the local file (bytes already sent are never sent again).
+      this.spilled = true;
+      this.queue = [];
+      this.queued = 0;
+      return;
+    }
     if (this.queued >= this.o.minChunk) this.kick();
   }
 
@@ -86,11 +106,7 @@ export class LightStream {
           const body = new Uint8Array(n);
           let p = 0;
           for (const b of parts) { body.set(b, p); p += b.length; }
-          const r = await this.http("PUT", `${this.base}/${this.token}`, { body, headers: { "Upload-Offset": String(this.sent) },
-            timeoutMs: Math.max(60000, (n / (64 * 1024)) * 1000), signal: this.ctrl?.signal });
-          if (r.status !== 200) throw new Error(`stream append: HTTP ${r.status} ${r.body?.detail ?? ""}`);
-          this.sent = r.body.offset;
-          this.o.onSent?.(this.sent, this.info.size);
+          await this.put(body);
         }
       } catch (e) {
         this.fail((e as Error).message);
@@ -98,6 +114,47 @@ export class LightStream {
         this.pumping = null;
       }
     })();
+  }
+
+  /** Append `body` at this.sent. A broken PUT (socket hang-up, timeout, 5xx, offset mismatch) is resumed from the
+   * offset the server reports: only the missing bytes go again, never the whole file (QA e8cd59c P2-A). */
+  private async put(body: Uint8Array) {
+    const from = this.sent;
+    for (let attempt = 0; ; attempt++) {
+      let err: string;
+      try {
+        const r = await this.http("PUT", `${this.base}/${this.token}`, { body: body.subarray(this.sent - from), headers: { "Upload-Offset": String(this.sent) },
+          timeoutMs: Math.max(60000, ((body.length - (this.sent - from)) / (64 * 1024)) * 1000), signal: this.ctrl?.signal });
+        if (r.status === 200) {
+          this.sent = r.body.offset;
+          this.o.onSent?.(this.sent, this.info.size);
+          return;
+        }
+        if (r.status === 409 && typeof r.body?.offset !== "number") throw new Error(`stream append: HTTP 409 ${r.body?.detail ?? ""}`); // job cancelled
+        if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 409 && r.status !== 429) throw new Error(`stream append: HTTP ${r.status} ${r.body?.detail ?? ""}`);
+        err = `HTTP ${r.status}`;
+      } catch (e) {
+        if (this.broken) throw e;
+        err = (e as Error).message;
+        if (/^stream append: HTTP/.test(err)) throw e;
+      }
+      if (attempt >= this.o.putRetries) throw new Error(`stream append failed ${attempt + 1} times: ${err}`);
+      await new Promise((ok) => setTimeout(ok, this.o.retryMs * (attempt + 1)));
+      if (this.broken) throw new Error(this.broken);
+      // Ask the server where it is (start without restart = resume) and continue from there.
+      const r = await this.http("POST", this.base, { json: { upload_id: this.info.uploadId, filename: this.info.filename,
+        size: this.info.size, rig: this.info.rig, frame_type: this.info.frameType ?? "light", restart: false, job_id: this.info.jobId },
+        timeoutMs: 30000, signal: this.ctrl?.signal }).catch((e) => ({ status: 0, body: { detail: (e as Error).message } }));
+      if (r.status === 200 && typeof r.body?.offset === "number") {
+        const have = r.body.offset;
+        if (have < from || have > from + body.length) throw new Error(`server has ${have} bytes, expected ${from}..${from + body.length}`);
+        this.resumes++;
+        this.sent = have;
+        if (have === from + body.length) { this.o.onSent?.(this.sent, this.info.size); return; }
+      } else if (r.status === 409) {
+        throw new Error(`stream resume: HTTP 409 ${r.body?.detail ?? ""}`);
+      }
+    }
   }
 
   /** The read finished: send the rest and complete. null = the stream broke (send the file the normal way). */
@@ -109,10 +166,26 @@ export class LightStream {
       await this.pumping;
     }
     if (this.broken) return null;
+    if (this.spilled && this.sent < this.info.size) {
+      if (!this.readLocal) { this.fail("upload fell too far behind the read"); return null; }
+      try {
+        await this.start();
+        while (!this.broken && this.sent < this.info.size) {
+          const n = Math.min(MAX_PUT, this.info.size - this.sent);
+          const bytes = await this.readLocal(this.sent, n);
+          if (bytes.length !== n) throw new Error(`local copy: read ${bytes.length} of ${n} bytes at ${this.sent}`);
+          await this.put(bytes);
+        }
+      } catch (e) {
+        this.fail((e as Error).message);
+        return null;
+      }
+    }
+    if (this.broken) return null;
     if (this.sent !== this.info.size) { this.fail(`server has ${this.sent} of ${this.info.size} bytes`); return null; }
     try {
       const r = await this.http("POST", `${this.base}/${this.token}/complete`, { timeoutMs: 60000, signal: this.ctrl?.signal });
-      if (r.status >= 200 && r.status < 300) return r;
+      if (r.status >= 200 && r.status < 300) { this.done = true; return r; }
       this.fail(`stream complete: HTTP ${r.status} ${r.body?.detail ?? ""}`); // the queue resends and shows the reason
       return null;
     } catch (e) {

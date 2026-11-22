@@ -49,6 +49,8 @@ export interface FileSink {
   mkdirp(dir: string): Promise<void>;
   /** First n bytes of a local file (for the pre-upload FITS check). Optional: without it only the size is checked. */
   readHead?(path: string, n: number): Promise<Uint8Array>;
+  /** n bytes at offset of a local file (a streamed light that fell behind sends the rest from the phone's copy). */
+  readRange?(path: string, offset: number, n: number): Promise<Uint8Array>;
 }
 
 /**

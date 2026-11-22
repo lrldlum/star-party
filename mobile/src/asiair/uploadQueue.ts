@@ -65,6 +65,9 @@ export type QueueOptions = {
   onVerifyFail?: (item: UploadItem, reason: string) => Promise<void> | void;
   /** Hold calibration back while this says so (lights still being read / streamed): lights land first. */
   holdCalibration?: () => boolean;
+  /** QA e8cd59c P2-A: a light is streaming (uploading while it is read): hold every other upload so it gets the
+   * whole uplink (parallel uploads split it and made the first real light 4x slower). */
+  holdUploads?: () => boolean;
   /** cancelJob() dropped a streaming item: stop its stream. */
   onCancelStream?: (item: UploadItem) => void;
 };
@@ -213,7 +216,7 @@ export class UploadQueue {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     const due = this.items.filter((i) => i.state === "queued").map((i) => i.nextAt);
     if (!due.length) return;
-    const floor = this.o.holdCalibration?.() ? 2000 : 500; // calibration held back: check again in a moment
+    const floor = this.o.holdUploads?.() ? 1000 : this.o.holdCalibration?.() ? 2000 : 500; // calibration held back: check again in a moment
     const wait = Math.min(15000, Math.max(floor, Math.min(...due) - this.now()));
     this.timer = setTimeout(() => { this.timer = null; void this.pump(); }, wait);
     (this.timer as any)?.unref?.();
@@ -258,7 +261,9 @@ export class UploadQueue {
       let item: UploadItem | undefined;
       let waiting = 0;
       const holdCal = this.o.holdCalibration?.() ?? false;
+      const holdAll = this.o.holdUploads?.() ?? false;
       for (const i of this.items) {
+        if (holdAll && i.state === "queued") { waiting++; continue; }
         if (i.state !== "queued" || tried.has(i.id)) continue;
         if (i.nextAt > this.now()) { waiting++; continue; }
         if (holdCal && frameRankOf(i) > 0) { waiting++; continue; } // lights first: calibration waits

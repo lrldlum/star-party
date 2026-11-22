@@ -33,6 +33,15 @@ export const expoSink: FileSink = {
     const dir = new Directory(d);
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   },
+  async readRange(p, offset, n) {
+    const h = new File(p).open(FileMode.ReadOnly);
+    try {
+      h.offset = offset;
+      return await h.readBytes(n);
+    } finally {
+      h.close();
+    }
+  },
   async readHead(p, n) {
     const h = new File(p).open(FileMode.ReadOnly);
     try {
