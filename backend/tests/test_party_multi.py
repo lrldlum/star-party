@@ -185,3 +185,21 @@ def test_live_party_target_checks_every_live_party(env):
         assert live_party_target(db, 56.85, 24.11).name == "M45 · Pleiades"
         assert live_party_target(db, 10.68, 41.27) is not None
         assert live_party_target(db, 200.0, -60.0) is None
+
+
+def test_target_change_is_host_only_and_pushed_to_members(env, monkeypatch):
+    from app import party_hub
+
+    client, old_id, auth, Session, stacks = env
+    sent = []
+    monkeypatch.setattr(party_hub.hub, "publish", lambda pid, payload: sent.append((pid, payload)))
+    r = client.patch(f"/api/parties/{old_id}", json={"target": {"name": "M31", "ra": 10.68, "dec": 41.27}}, headers=auth["Amy"])
+    assert r.status_code == 403 and sent == []
+    bad = client.patch(f"/api/parties/{old_id}", json={"target": {"ra": 400, "dec": 0}}, headers=auth["Justin"])
+    assert bad.status_code == 400 and "RA must be" in bad.json()["detail"]
+    r = client.patch(f"/api/parties/{old_id}", json={"target": {"name": "My field", "ra": 83.822083, "dec": -5.391111}},
+                     headers=auth["Justin"])
+    assert r.status_code == 200, r.text
+    assert sent and sent[-1][0] == old_id
+    assert sent[-1][1]["type"] == "party" and sent[-1][1]["event"] == "target"
+    assert sent[-1][1]["target"]["ra"] == pytest.approx(83.822083)

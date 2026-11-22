@@ -173,6 +173,13 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
             result = change_target(db, party, viewer, spec)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:  # every member's room reloads now (the app reloads on any message), not on its next poll
+            from .party_hub import hub
+            hub.publish(party.id, {"type": "party", "event": "target", "party_id": party.id,
+                                   "target": {"name": spec["name"], "ra": spec["ra"], "dec": spec["dec"]},
+                                   "message": result.get("message")})
+        except Exception:
+            pass
         return {**party_payload(db, party, viewer), "is_member": True, "change": result}
     finally:
         db.close()
