@@ -58,6 +58,9 @@ app.include_router(admin_router)
 from .library_routes import router as library_router  # noqa: E402
 
 app.include_router(library_router)
+from .enhance_routes import router as enhance_router  # noqa: E402
+
+app.include_router(enhance_router)
 
 
 @app.on_event("startup")

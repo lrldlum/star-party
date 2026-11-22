@@ -321,3 +321,40 @@ def test_background_integration_answers_before_stacking(client, tmp_path, monkey
     assert (s.root / "outputs" / "preview.png").exists()
     assert (s.m.get("last_render") or {}).get("version") == s.m["version"]
     assert all(sub.get("integrated") for sub in s.m["subs"].values() if sub["status"] == "accepted")
+
+
+def test_enhance_api_preview_then_full_members_only(client, tmp_path, monkeypatch):
+    """AI Enhance v1: members start it, it never touches the master, results under outputs/enhanced/, memory gate."""
+    import hashlib as _h
+    import time as _t
+    import numpy as np
+    from app import enhance_routes
+    from app.engine_routes import stacks_root
+
+    client.app.include_router(enhance_routes.router)
+    sid = client.post("/api/stacks", json={"name": "Enh", "party_id": 91}, headers=H("justin")).json()["id"]
+    for p in write_lights(tmp_path / "enh", justin_rig(), 3):
+        assert _upload(client, sid, "justin", p).json()["sub"]["status"] == "accepted"
+    assert client.post(f"/api/stacks/{sid}/enhance", json={"size": "preview"}, headers=H("guest")).status_code in (403, 401)
+    root = stacks_root() / sid
+    master = root / "outputs" / "master_linear.npy"
+    sha = _h.sha256(master.read_bytes()).hexdigest() if master.exists() else None
+    r = client.post(f"/api/stacks/{sid}/enhance", json={"size": "preview"}, headers=H("justin"))
+    assert r.status_code == 202, r.text
+    for _ in range(300):
+        st = client.get(f"/api/stacks/{sid}/enhance", headers=H("justin")).json()
+        if st["preview"]["state"] in ("done", "failed"):
+            break
+        _t.sleep(0.2)
+    assert st["preview"]["state"] == "done", st
+    assert st["preview"]["timings_s"]["total"] > 0 and st["preview"]["metrics"]["sky_balance_pct"] < 3
+    img = client.get(st["preview"]["url"])
+    assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+    assert client.get(st["preview"]["url"].replace("t=", "t=x")).status_code == 404
+    if sha:
+        assert _h.sha256(master.read_bytes()).hexdigest() == sha, "master untouched"
+    written = {p.relative_to(root).parts[:2] for p in root.rglob("*") if p.is_file() and "enhanced" in p.parts}
+    assert written and all(w == ("outputs", "enhanced") for w in written)
+    monkeypatch.setattr(enhance_routes, "mem_available", lambda: 1 << 30)
+    r = client.post(f"/api/stacks/{sid}/enhance", json={"size": "full"}, headers=H("justin"))
+    assert r.status_code == 503
