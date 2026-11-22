@@ -19,7 +19,7 @@ import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
 import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
-import { LightStream, StreamHttp, StreamRegistry } from "../streamUpload";
+import { LightStream, resumableSend, StreamHttp, StreamRegistry } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
 import { rnConnector } from "./transport";
@@ -108,7 +108,7 @@ function queueSummary(items: UploadItem[]) {
 
 async function getQueue(): Promise<UploadQueue> {
   if (queue) return queue;
-  const sender = httpSender({
+  const plainSender = httpSender({
     baseUrl: getServer,
     headers: async () => {
       const t = await getToken();
@@ -125,6 +125,18 @@ async function getQueue(): Promise<UploadQueue> {
       set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent, total, mbps, startedAt } });
     },
   });
+  // Calibration frames go over the resumable protocol from the phone's copy: a light found by the watch can stop one
+  // mid-way (preemptCalibration) and it continues from the server's offset afterwards (QA e8cd59c P2-C).
+  const sender: typeof plainSender = async (item, signal) => {
+    if ((item.frameType ?? "light") === "light" || !item.bytes || !expoSink.readRange) return plainSender(item, signal);
+    const r = await resumableSend(streamHttp, (p, o, n) => expoSink.readRange!(p, o, n), item as any, signal, (sent, total) => {
+      const u = state.upload;
+      const startedAt = u && u.name === item.filename ? u.startedAt : Date.now();
+      set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent, total, mbps: rate(sent, Date.now() - startedAt), startedAt } });
+    });
+    if (r.resumedAt) diag("upload_resumed", { jobId: item.jobId, file: item.filename, bytes: r.resumedAt, total: item.bytes });
+    return r;
+  };
   queue = new UploadQueue(new ExpoQueueStore(), sender, {
     join: async (stackId) => { await api(`/api/stacks/${stackId}/join`, { method: "POST" }); },
     onChange: (items) => set({ queue: queueSummary(items) }),
@@ -294,6 +306,8 @@ function getSync(): AsiairSync {
             { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair", jobId: state.job?.id },
             { onSent: (sent, total) => set({ upload: { name: sub.name, frameType: "light", sent, total, mbps: null, startedAt: readStart?.at ?? Date.now() } }) }) });
           diag("stream_start", { jobId: state.job?.id, file: sub.name, total: sub.size });
+          const stopped = queue?.preemptCalibration() ?? 0;
+          if (stopped) diag("calibration_upload_preempted", { jobId: state.job?.id, file: sub.name, stopped });
         }
         lastReadMark = from;
         diag("read_start", { jobId: state.job?.id, file: sub.name, total: sub.size, bytes: from, frameType: sub.frameType ?? "light" });
@@ -333,6 +347,10 @@ function getSync(): AsiairSync {
             await q.streamDone(item.id, res);
           });
         } else {
+          if ((sub.frameType ?? "light") === "light") {
+            const stopped = q.preemptCalibration();
+            if (stopped) diag("calibration_upload_preempted", { jobId: job?.id, file: sub.name, stopped });
+          }
           untrack();
           if (st) diag("stream_end", { jobId: job?.id, file: sub.name, ms: Date.now() - st.at, status: null, broken: st.stream.broken });
           await q.enqueue(x);

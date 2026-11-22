@@ -196,6 +196,22 @@ export class UploadQueue {
   // the pause exactly one request goes (the probe); only its success lets the rest go. Retry-After is honoured.
   // (Before, each round re-sent every queued 52 MB file to the failing server.)
   private pausedUntil = 0;
+  private preempted = new Set<string>();
+
+  /** QA e8cd59c P2-C: a new light is waiting: stop the calibration upload in flight (it resumes later from the server's
+   * offset, see resumableSend) so the light goes now. Returns how many were stopped. */
+  preemptCalibration(): number {
+    let n = 0;
+    for (const i of this.items) {
+      if (i.state !== "uploading" || i.streaming || frameRankOf(i) === 0) continue;
+      const c = this.inflight.get(i.id);
+      if (!c) continue;
+      this.preempted.add(i.id);
+      c.abort();
+      n++;
+    }
+    return n;
+  }
   private failStreak = 0;
   get pausedForMs() { return Math.max(0, this.pausedUntil - this.now()); }
   private pauseQueue(retryAfterMs?: number) {
@@ -329,6 +345,14 @@ export class UploadQueue {
         this.inflight.delete(item.id);
         this.o.onSendEnd?.(item, { error: (e as Error).message, ms: Date.now() - t0 });
         if (!this.items.includes(item)) continue; // cancelled while in flight: already removed
+        if (this.preempted.delete(item.id)) { // gave way to a light: back in line, no error, no backoff
+          item.state = "queued";
+          item.nextAt = 0;
+          item.attempts = Math.max(0, item.attempts - 1);
+          await this.persist();
+          tried.delete(item.id);
+          continue;
+        }
         let online: boolean | null = null;
         try { online = (await this.o.online?.()) ?? null; } catch { /* unknown */ }
         const c = classifyUploadError(e, online);

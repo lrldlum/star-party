@@ -221,3 +221,35 @@ export class StreamRegistry<E extends { stream: LightStream; jobId?: string }> e
     }
   }
 }
+
+/** QA e8cd59c P2-C: a whole-file upload over the resumable stream protocol, read from the phone's copy. A light found by
+ * the live watch can pre-empt it (abort) and it continues later from the server's offset instead of starting over.
+ * Used for calibration frames (52 MB each, they used to block a new light for a whole upload). */
+export function resumableSend(http: StreamHttp, readRange: (path: string, offset: number, n: number) => Promise<Uint8Array>,
+  item: { id: string; localPath: string; filename: string; bytes?: number; rig: string; frameType?: string; jobId?: string; stackId: string },
+  signal?: AbortSignal, onProgress?: (sent: number, total: number) => void): Promise<StreamResult & { resumedAt?: number }> {
+  return (async () => {
+    const size = item.bytes ?? 0;
+    const base = `/api/stacks/${item.stackId}/subs/stream`;
+    const start = await http("POST", base, { json: { upload_id: item.id, filename: item.filename, size, rig: item.rig,
+      frame_type: item.frameType ?? "light", restart: false, job_id: item.jobId }, timeoutMs: 30000, signal });
+    if (start.status !== 200 || !start.body?.token) return start;
+    const token = start.body.token as string;
+    let off = Number(start.body.offset) || 0;
+    const resumedAt = off;
+    while (off < size) {
+      if (signal?.aborted) throw new Error("aborted");
+      const n = Math.min(MAX_PUT, size - off);
+      const body = await readRange(item.localPath, off, n);
+      if (body.length !== n) throw new Error(`local copy: read ${body.length} of ${n} bytes at ${off}`);
+      const r = await http("PUT", `${base}/${token}`, { body, headers: { "Upload-Offset": String(off) },
+        timeoutMs: Math.max(60000, (n / (64 * 1024)) * 1000), signal });
+      if (r.status === 409 && typeof r.body?.offset === "number") { off = r.body.offset; continue; }
+      if (r.status !== 200) return r;
+      off = r.body.offset;
+      onProgress?.(off, size);
+    }
+    const done = await http("POST", `${base}/${token}/complete`, { timeoutMs: 120000, signal });
+    return { ...done, resumedAt };
+  })();
+}
