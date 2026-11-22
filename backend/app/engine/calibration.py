@@ -15,15 +15,7 @@ class CalibrationError(ValueError):
     pass
 
 
-def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -> np.ndarray:
-    """Sigma-clipped mean of a frame list (median for <3 frames)."""
-    if not frames:
-        raise CalibrationError("no frames to combine")
-    shape = frames[0].shape
-    for f in frames:
-        if f.shape != shape:
-            raise CalibrationError(f"calibration frames differ in size: {f.shape} vs {shape}")
-    cube = np.stack([np.asarray(f, dtype=np.float32) for f in frames], axis=0)
+def _combine_cube(cube: np.ndarray, kappa: float, iterations: int) -> np.ndarray:
     if cube.shape[0] < 3:
         return np.median(cube, axis=0).astype(np.float32)
     data = cube.copy()
@@ -38,6 +30,31 @@ def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -
     result = np.nanmean(data, axis=0)
     fallback = np.median(cube, axis=0)
     return np.where(np.isfinite(result), result, fallback).astype(np.float32)
+
+
+COMBINE_STRIP_PIXELS = 2_000_000  # pixels per strip: bounds the temporaries (a 26 MP x 15-frame cube was ~4 GB)
+
+
+def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -> np.ndarray:
+    """Sigma-clipped mean of a frame list (median for <3 frames).
+
+    Per-pixel along the frame axis, so it is computed in row strips: same result as one big cube, a fraction of
+    the memory (the api was OOM-killed rebuilding 26 MP masters)."""
+    if not frames:
+        raise CalibrationError("no frames to combine")
+    shape = frames[0].shape
+    for f in frames:
+        if f.shape != shape:
+            raise CalibrationError(f"calibration frames differ in size: {f.shape} vs {shape}")
+    if len(shape) == 0:
+        return _combine_cube(np.stack([np.asarray(f, dtype=np.float32) for f in frames], axis=0), kappa, iterations)
+    per_row = int(np.prod(shape[1:])) if len(shape) > 1 else 1
+    step = max(1, COMBINE_STRIP_PIXELS // max(1, per_row))
+    result = np.empty(shape, dtype=np.float32)
+    for y0 in range(0, shape[0], step):
+        cube = np.stack([np.asarray(f[y0:y0 + step], dtype=np.float32) for f in frames], axis=0)
+        result[y0:y0 + step] = _combine_cube(cube, kappa, iterations)
+    return result
 
 
 def _load_all(paths) -> tuple[list[np.ndarray], list[float]]:
