@@ -66,3 +66,35 @@ test("sha256Js (Hermes fallback) matches node crypto", () => {
     assert.equal(sha256Js(b), createHash("sha256").update(b).digest("hex"), `n=${n}`);
   }
 });
+
+import { classifyUploadError, MemoryQueueStore, UploadQueue } from "../src/asiair/uploadQueue";
+
+test("upload errors are classified, not all 'offline'", () => {
+  assert.equal(classifyUploadError(new Error("Unsupported FormDataPart implementation")).kind, "app_error");
+  assert.equal(classifyUploadError(new Error("Unsupported FormDataPart implementation")).retry, false);
+  assert.equal(classifyUploadError(new Error("network error"), false).kind, "offline");
+  assert.equal(classifyUploadError(new Error("network error"), true).kind, "server_unreachable");
+  assert.equal(classifyUploadError(new Error("network error")).kind, "network");
+  assert.equal(classifyUploadError(new Error("upload stalled for 60 s")).kind, "stalled");
+  assert.equal(classifyUploadError(new Error("server took too long to answer")).kind, "timeout");
+  assert.equal(classifyUploadError(new UploadAppError("x")).kind, "app_error");
+});
+
+test("queue: an app error fails the item with the real text (no endless 'offline' retries) and reports upload_error", async () => {
+  const seen: any[] = [];
+  const q = new UploadQueue(new MemoryQueueStore(), async () => { throw new Error("Unsupported FormDataPart implementation"); },
+    { online: () => true, onUploadError: (_i, e) => seen.push(e) });
+  await q.init();
+  await q.enqueue({ sourceKey: "a", localPath: "/x/a.fit", filename: "a.fit", stackId: "s", frameType: "light" } as any);
+  await q.pump();
+  assert.equal(q.items[0].state, "failed");
+  assert.equal(q.items[0].errorKind, "app_error");
+  assert.match(q.items[0].error!, /App error, not the network: Unsupported FormDataPart/);
+  assert.equal(seen[0].kind, "app_error");
+  const q2 = new UploadQueue(new MemoryQueueStore(), async () => { throw new Error("network error"); }, { online: () => false });
+  await q2.init();
+  await q2.enqueue({ sourceKey: "b", localPath: "/x/b.fit", filename: "b.fit", stackId: "s", frameType: "light" } as any);
+  await q2.pump();
+  assert.equal(q2.items[0].state, "queued"); assert.equal(q2.items[0].errorKind, "offline");
+  assert.match(q2.items[0].error!, /No internet on this phone/);
+});

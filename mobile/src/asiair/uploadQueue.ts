@@ -25,6 +25,8 @@ export type UploadItem = {
   nextAt: number;
   addedAt: number;
   error?: string;
+  /** Why the last attempt failed (classifyUploadError). */
+  errorKind?: UploadErrorKind;
   subId?: string;
   subStatus?: string;
   /** File size, when known: sets the upload timeout and the MB/s shown while sending. */
@@ -49,6 +51,10 @@ export type QueueOptions = {
   /** Telemetry/progress hooks around each send. */
   onSendStart?: (item: UploadItem) => void;
   onSendEnd?: (item: UploadItem, r: { status?: number; body?: any; error?: string; ms: number }) => void;
+  /** Is this phone on the internet right now (NetInfo)? Used to tell "offline" from "server unreachable". */
+  online?: () => Promise<boolean | null> | boolean | null;
+  /** Every failed attempt, classified (telemetry: upload_error). */
+  onUploadError?: (item: UploadItem, e: ClassifiedUploadError) => void;
   /** Right before a send: null when the local file is whole, else the reason (truncated, missing). Never upload a partial. */
   verify?: (item: UploadItem) => Promise<string | null>;
   /** The item failed verify and was dropped from the queue: delete the bad copy and re-copy it. */
@@ -243,9 +249,21 @@ export class UploadQueue {
         this.inflight.delete(item.id);
         this.o.onSendEnd?.(item, { error: (e as Error).message, ms: Date.now() - t0 });
         if (!this.items.includes(item)) continue; // cancelled while in flight: already removed
+        let online: boolean | null = null;
+        try { online = (await this.o.online?.()) ?? null; } catch { /* unknown */ }
+        const c = classifyUploadError(e, online);
+        this.o.onUploadError?.(item, c);
+        item.error = c.message;
+        item.errorKind = c.kind;
+        if (!c.retry) {
+          // A bug in this build (e.g. an unsupported upload body): retrying cannot help, say so.
+          item.state = "failed";
+          r.failed++;
+          await this.persist();
+          continue;
+        }
         // Not a dead end: the retry timer (scheduleNext) brings it back at nextAt.
         item.state = "queued";
-        item.error = `offline: ${(e as Error).message}`;
         item.nextAt = this.now() + this.delay(item.attempts);
         r.offline = true;
         await this.persist();
@@ -299,6 +317,29 @@ export type NativeUpload = (o: {
   url: string; fileUri: string; fieldName: string; mimeType: string; fields: Record<string, string>;
   headers: Record<string, string>; signal?: AbortSignal; onProgress?: (sent: number, total: number) => void;
 }) => Promise<{ status: number; body: string }>;
+
+export type UploadErrorKind = "offline" | "server_unreachable" | "network" | "stalled" | "timeout" | "tls" | "cancelled" | "app_error" | "unknown";
+export type ClassifiedUploadError = { kind: UploadErrorKind; message: string; retry: boolean; raw: string };
+
+/** Turn a thrown upload error into a reason a person can act on (was always "offline: <text>"). */
+export function classifyUploadError(e: unknown, online: boolean | null = null): ClassifiedUploadError {
+  const raw = String((e as Error)?.message ?? e ?? "unknown error");
+  const m = raw.toLowerCase();
+  const out = (kind: UploadErrorKind, message: string, retry = true): ClassifiedUploadError => ({ kind, message, retry, raw });
+  if (e instanceof UploadAppError || /unsupported formdata|formdatapart|is not a function|undefined is not|cannot read propert|not supported/.test(m)) {
+    return out("app_error", `App error, not the network: ${raw}. Retrying will not help; please report it.`, false);
+  }
+  if (/cancel|abort/.test(m)) return out("cancelled", "Upload cancelled");
+  if (/stalled/.test(m)) return out("stalled", `Upload stalled (${raw}); retrying`);
+  if (/timeout|timed out|took too long/.test(m)) return out("timeout", `Upload timed out (${raw}); retrying`);
+  if (/ssl|tls|certificate/.test(m)) return out("tls", `Secure connection to the server failed (${raw}); retrying`);
+  if (/network|fetch failed|failed to fetch|request failed|err_|econn|enotfound|host|offline|internet/.test(m)) {
+    if (online === false) return out("offline", "No internet on this phone (still on the ASIAIR Wi-Fi?). Uploads resume when it is back.");
+    if (online === true) return out("server_unreachable", `The phone is online but the server did not answer (${raw}); retrying`);
+    return out("network", `Network error reaching the server (${raw}); retrying`);
+  }
+  return out("unknown", `Upload failed: ${raw}; retrying`);
+}
 
 /** A programming/build problem (not the network): retrying will not help, so the item fails with this text. */
 export class UploadAppError extends Error {}

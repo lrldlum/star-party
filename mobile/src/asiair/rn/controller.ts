@@ -130,6 +130,9 @@ async function getQueue(): Promise<UploadQueue> {
       set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent: 0, total: item.bytes ?? 0, mbps: null, startedAt: Date.now() } });
       diag("upload_start", { jobId: item.jobId, file: item.filename, total: item.bytes, frameType: item.frameType ?? "light", attempt: item.attempts });
     },
+    online: async () => (await wifiInfo().catch(() => null))?.internet ?? null,
+    onUploadError: (item, e) => diag("upload_error", { jobId: item.jobId, file: item.filename, frameType: item.frameType ?? "light",
+      attempt: item.attempts, kind: e.kind, retry: e.retry, error: e.raw.slice(0, 300) }),
     verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),
     onVerifyFail: async (item, reason) => {
       diag("error", { jobId: item.jobId, file: item.filename, where: "verify", error: reason });
