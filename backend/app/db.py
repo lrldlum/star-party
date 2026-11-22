@@ -41,6 +41,9 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS target_label VARCHAR(160)"))
         # Party names (Nov 22 2026); existing parties get "<target> · <date>" below.
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS name VARCHAR(80)"))
+        # Chat: client message id, so a resend after a reconnect is stored once (Nov 22 2026).
+        conn.execute(text("ALTER TABLE party_messages ADD COLUMN IF NOT EXISTS client_id VARCHAR(64)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
     try:
         from .party_logic import backfill_party_names
 

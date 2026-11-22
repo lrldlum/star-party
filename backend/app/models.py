@@ -226,6 +226,8 @@ class PartyMessage(Base):
     body: Mapped[str] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The phone's id for one composed message (uuid): a resend of it (retap after a reconnect, retry) is the same message.
+    client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class PartyMute(Base):

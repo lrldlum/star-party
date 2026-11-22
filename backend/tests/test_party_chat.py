@@ -134,6 +134,21 @@ def test_double_tap_send_is_stored_once(env):
     assert client.post(f"/api/parties/{pid}/chat", json={"body": "Second"}, headers=auth["Host"]).json()["id"] != a.json()["id"]
 
 
+def test_resend_with_the_same_client_id_is_stored_once_at_any_age(env, monkeypatch):
+    """QA ec77050 P3-2: a retap 6 s later, after a reconnect, posted twice (5 s text window, no client id)."""
+    from app import party_routes
+    client, pid, auth = env
+    a = client.post(f"/api/parties/{pid}/chat", json={"body": "Clear skies", "client_id": "c-1"}, headers=auth["Host"])
+    monkeypatch.setattr(party_routes, "_age_seconds", lambda _t: 600.0)  # minutes later
+    b = client.post(f"/api/parties/{pid}/chat", json={"body": "Clear skies", "client_id": "c-1"}, headers=auth["Host"])
+    assert a.status_code == b.status_code == 200 and a.json()["id"] == b.json()["id"]
+    # the same words composed again on purpose (new client id) are a new message
+    c = client.post(f"/api/parties/{pid}/chat", json={"body": "Clear skies", "client_id": "c-2"}, headers=auth["Host"])
+    assert c.json()["id"] != a.json()["id"]
+    msgs = [m for m in client.get(f"/api/parties/{pid}/chat", headers=auth["Host"]).json()["messages"] if m["kind"] == "chat"]
+    assert [m["body"] for m in msgs].count("Clear skies") == 2
+
+
 def test_ws_auth_message_lets_a_member_connect(env):
     client, pid, auth = env
     client.post(f"/api/parties/{pid}/join", headers=auth["Amy"])

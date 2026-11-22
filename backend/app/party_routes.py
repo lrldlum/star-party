@@ -70,6 +70,7 @@ class VoteBody(BaseModel):
 class ChatBody(BaseModel):
     # Length is checked in _send_chat so the phone gets a readable message, not a 422 list.
     body: str = Field(default="", max_length=20000)
+    client_id: str | None = Field(default=None, max_length=64)  # uuid per composed message (resend = same message)
 
 
 class ReadBody(BaseModel):
@@ -412,12 +413,12 @@ def _chat_lock(user_id: int) -> _threading.Lock:
         return _chat_locks.setdefault(user_id, _threading.Lock())
 
 
-def _send_chat(db, party: Party, viewer: User, body: str) -> dict:
+def _send_chat(db, party: Party, viewer: User, body: str, client_id: str | None = None) -> dict:
     with _chat_lock(viewer.id):  # serialises a person's own sends, so a double tap is caught below
-        return _send_chat_locked(db, party, viewer, body)
+        return _send_chat_locked(db, party, viewer, body, client_id)
 
 
-def _send_chat_locked(db, party: Party, viewer: User, body: str) -> dict:
+def _send_chat_locked(db, party: Party, viewer: User, body: str, client_id: str | None = None) -> dict:
     if party.status == "closed":
         raise HTTPException(status_code=400, detail="This party is in the archive. Chat is closed.")
     _require_member(db, party, viewer)
@@ -428,8 +429,14 @@ def _send_chat_locked(db, party: Party, viewer: User, body: str) -> dict:
         raise HTTPException(status_code=400, detail="Write a message first.")
     if len(text) > CHAT_MAX_LEN:
         raise HTTPException(status_code=400, detail=f"Keep messages under {CHAT_MAX_LEN} characters ({len(text)} now).")
-    # The same text from the same person within a few seconds is a double tap or a retry: return the
-    # message already stored instead of posting it again.
+    client_id = (client_id or "").strip()[:64] or None
+    if client_id:  # the same composed message sent again (retap after a reconnect, a retry): any age
+        same = db.scalar(select(PartyMessage).where(PartyMessage.party_id == party.id, PartyMessage.user_id == viewer.id,
+                                                    PartyMessage.client_id == client_id))
+        if same is not None:
+            return message_payload(db, same)
+    # The same text from the same person within a few seconds is a double tap or a retry (older apps send no
+    # client_id): return the message already stored instead of posting it again.
     recent = db.scalar(select(PartyMessage).where(PartyMessage.party_id == party.id, PartyMessage.user_id == viewer.id,
                                                   PartyMessage.kind == "chat", PartyMessage.deleted_at.is_(None))
                        .order_by(PartyMessage.id.desc()).limit(1))
@@ -437,7 +444,7 @@ def _send_chat_locked(db, party: Party, viewer: User, body: str) -> dict:
         return message_payload(db, recent)
     if not allow_chat(viewer.id):
         raise HTTPException(status_code=429, detail="Slow down a little. Five messages every twenty seconds.")
-    message = PartyMessage(party_id=party.id, user_id=viewer.id, kind="chat", body=text)
+    message = PartyMessage(party_id=party.id, user_id=viewer.id, kind="chat", body=text, client_id=client_id)
     db.add(message)
     db.commit()
     db.refresh(message)
@@ -453,7 +460,7 @@ def post_message(party_id: int, body: ChatBody, request: Request):
     try:
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
-        return _send_chat(db, party, viewer, body.body)
+        return _send_chat(db, party, viewer, body.body, body.client_id)
     finally:
         db.close()
 
@@ -491,7 +498,7 @@ def chat_post(party_id: int, body: ChatBody, request: Request):
     try:
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
-        message = _send_chat(db, party, viewer, body.body)
+        message = _send_chat(db, party, viewer, body.body, body.client_id)
         member = party_member(db, party, viewer)
         if member is not None:
             member.last_read_message_id = max(member.last_read_message_id or 0, message["id"])

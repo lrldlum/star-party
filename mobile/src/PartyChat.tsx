@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "./api";
 import { colors } from "./theme";
+import { chatDraftId } from "./chatDraft";
 
 export type ChatMessage = { id: number; kind: string; body: string; display_name: string; user_id: number | null; created_at: string; deleted: boolean };
 const POLL_MS = 3000;
@@ -50,6 +51,8 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
   // One send at a time: a quick double tap used to post the same message several times.
   const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);
+  // One id per composed message, kept until it is sent: a retap after a failed send / reconnect is the same message.
+  const draft = useRef<{ body: string; id: string } | null>(null);
   async function send() {
     const body = text.trim();
     if (!body || sendingRef.current) return;
@@ -57,7 +60,9 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
     setSending(true);
     setError("");
     try {
-      await api(`/api/parties/${partyId}/chat`, { method: "POST", body: JSON.stringify({ body }) });
+      draft.current = chatDraftId(draft.current, body);
+      await api(`/api/parties/${partyId}/chat`, { method: "POST", body: JSON.stringify({ body, client_id: draft.current.id }) });
+      draft.current = null;
       setText("");
       await poll();
     } catch (e) {
