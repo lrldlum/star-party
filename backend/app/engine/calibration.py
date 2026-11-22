@@ -64,6 +64,7 @@ def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -
 def _load_all(paths) -> tuple[list[np.ndarray], list[float]]:
     images, exps = [], []
     for p in paths:
+        preempt_check()  # a master rebuild reads 5-50 x 52 MB frames: give way between them too
         if isinstance(p, np.ndarray):
             images.append(p.astype(np.float32))
             exps.append(0.0)

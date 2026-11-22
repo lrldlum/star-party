@@ -50,6 +50,7 @@ import shutil
 import tempfile
 import logging
 import threading
+from contextlib import contextmanager
 import time as _time
 from pathlib import Path
 
@@ -65,7 +66,60 @@ from .engine.stretch import StretchParams, apply_stretch
 
 router = APIRouter(prefix="/api/stacks", tags=["stacks"])
 party_router = APIRouter(prefix="/api/parties", tags=["stacks"])
-_locks: dict[str, threading.Lock] = {}
+class _StackLock:
+    """Per-stack lock. ``with _lock(id)`` is exclusive (master rebuilds, recalibration, full restack, settings);
+    ``with _lock(id).shared()`` is for light ingest and the Live view, which may run side by side: they only add
+    files of their own and update the manifest under its file lock. Readers never wait for a waiting writer:
+    lights first (background writers also give way between chunks while a light is pending, see preempt)."""
+
+    def __init__(self):
+        self._c = threading.Condition()
+        self._readers = 0
+        self._writer = False
+
+    def __enter__(self):
+        with self._c:
+            while self._writer or self._readers:
+                self._c.wait()
+            self._writer = True
+        return self
+
+    def __exit__(self, *exc):
+        with self._c:
+            self._writer = False
+            self._c.notify_all()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        with self._c:
+            if not blocking and (self._writer or self._readers):
+                return False
+            ok = self._c.wait_for(lambda: not (self._writer or self._readers), None if timeout < 0 else timeout)
+            if ok:
+                self._writer = True
+            return ok
+
+    def release(self) -> None:
+        self.__exit__()
+
+    def locked(self) -> bool:
+        return self._writer
+
+    @contextmanager
+    def shared(self):
+        with self._c:
+            while self._writer:
+                self._c.wait()
+            self._readers += 1
+        try:
+            yield self
+        finally:
+            with self._c:
+                self._readers -= 1
+                self._c.notify_all()
+
+
+_locks: dict[str, _StackLock] = {}
+_locks_guard = threading.Lock()
 _ID = re.compile(r"^[a-f0-9]{6,32}$")
 OUTPUT_FILES = {
     "fits": ("master.fits", "application/fits"),
@@ -96,8 +150,9 @@ def current_member(request: Request) -> dict:
         return {"id": str(user.id), "name": user.display_name}
 
 
-def _lock(stack_id: str) -> threading.Lock:
-    return _locks.setdefault(stack_id, threading.Lock())
+def _lock(stack_id: str) -> _StackLock:
+    with _locks_guard:
+        return _locks.setdefault(stack_id, _StackLock())
 
 
 def _open(stack_id: str) -> StackSession:
@@ -230,10 +285,17 @@ def leave_stack(stack_id: str, body: LeaveBody | None = None, who: dict = Depend
     return {**result, "status": s.status()}
 
 
+def _reject_not_fits(head: bytes, filename: str | None) -> None:
+    """QA ec77050 P3-1: a non-FITS file got 202 and failed later. A FITS file starts with SIMPLE  = in its first card."""
+    if not head.startswith(b"SIMPLE  ="):
+        raise HTTPException(415, f"{filename or 'file'} is not a FITS file (no FITS header); send the .fit/.fits from the ASIAIR")
+
+
 def _reject_truncated(path: Path, filename: str | None):
     """Never parse (or stack) a partial copy: 422 with the real reason instead of a decoder error."""
     with open(path, "rb") as fh:
         head = fh.read(2880 * 36)
+    _reject_not_fits(head, filename)
     why = truncation_problem(head, path.stat().st_size, filename or "sub")
     if why:
         raise HTTPException(422, why)
@@ -273,7 +335,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
                 rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
                                 filename=file.filename or "sub.fits", rig_profile=profile,
-                                integrate_now=None if not background else False)
+                                integrate_now=None if not background else False, upload_id=upload_id)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
@@ -415,6 +477,11 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
         # sha256 check stays as the last guard.
         with _ingest_lock:
             s = _open(stack_id)
+            for sub in list(s.m["subs"].values()):
+                if sub.get("sha256") == digest and sub.get("ingest_error"):
+                    _forget_failed(s, sub)  # processing crashed last time: this retry is processed afresh
+                    s = _open(stack_id)
+                    break
             for sub in s.m["subs"].values():
                 if sub.get("sha256") == digest:
                     return {"sub": {**sub, "duplicate": True}, "version": s.m["version"]}
@@ -437,29 +504,51 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
             os.unlink(tmp_name)
 
 
+INGEST_WORKERS = max(1, int(os.environ.get("INGEST_WORKERS", "2")))
+_ingest_busy: dict[str, int] = {}  # stack_id -> lights being calibrated/registered right now
+_ingest_workers: dict[str, int] = {}  # stack_id -> worker threads alive
+_has_reference: set[str] = set()
+
+
 def _enqueue_ingest(stack_id: str, digest: str) -> None:
     with _ingest_lock:
         q = _ingest_q.setdefault(stack_id, [])
         if digest not in q:
             q.append(digest)
-        if stack_id in _ingest_running:
+        if _ingest_workers.get(stack_id, 0) >= INGEST_WORKERS:
             return
+        _ingest_workers[stack_id] = _ingest_workers.get(stack_id, 0) + 1
         _ingest_running.add(stack_id)
     threading.Thread(target=_ingest_worker, args=(stack_id,), daemon=True, name=f"ingest-{stack_id}").start()
 
 
+def _stack_has_reference(stack_id: str) -> bool:
+    if stack_id in _has_reference:
+        return True
+    try:
+        if _open(stack_id).m.get("reference") is not None:
+            _has_reference.add(stack_id)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _ingest_one(stack_id: str, digest: str) -> dict | None:
+    """Ingest = calibrate + register one light (the slow part, ~12 s at 26 MP). Up to INGEST_WORKERS lights of a stack
+    run side by side (shared stack lock; the first light, which sets the reference, alone). The Live view is NOT made
+    here: the light is handed to the stack's Live thread, which folds it into running sums and pushes one new
+    version per accepted light (QA ec77050 P1-1/P1-3). The light stays "pending" (lights first) until then."""
     inc = stacks_root() / stack_id / "incoming"
     path, side = inc / f"{digest}.fits", inc / f"{digest}.json"
     if not path.exists() or not side.exists():
         return None
     meta = json.loads(side.read_text())
     who, rig, rig_id = meta["who"], meta.get("rig") or "default", meta.get("rig_id")
-    # Lights first: a light never waits for a pending master rebuild (that took up to 2 min). It is calibrated with
-    # the masters that exist now; the rebuild runs when no light is waiting and recalibrate() redoes it.
-    # Background work holding the stack lock gives it back within one chunk (preempt.check), since this light is
-    # in _inflight until its Live view is pushed.
-    with _lock(stack_id):
+    # Lights first: a light never waits for a pending master rebuild. It is calibrated with the masters that exist
+    # now; the rebuild runs when no light is waiting and recalibrate() redoes it. Background work holding the stack
+    # lock gives it back within one chunk (preempt.check), since this light is in _inflight until its Live view.
+    with _lock(stack_id).shared():
         s = _open(stack_id)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
         try:
@@ -468,33 +557,80 @@ def _ingest_one(stack_id: str, digest: str) -> dict | None:
             profile = None
         rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
                         filename=meta.get("filename") or "sub.fits", rig_profile=profile,
-                        integrate_now=None if not background else False)
-        if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
-            try:
-                s.live_preview()  # preview-size stack + preview.png + websocket push, seconds after the light
-            except Exception as exc:
-                log.warning("live preview failed for %s: %s", stack_id, exc)
-    _last_light_at[stack_id] = _time.monotonic()
-    if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
-        _schedule_integrate(stack_id, rec["id"])  # full-resolution master later, when no light is waiting
+                        integrate_now=None if not background else False, upload_id=meta.get("upload_id"))
     _notify_party(stack_id, "sub", status=rec.get("status"))
+    if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
+        _schedule_live(stack_id, rec["id"], digest)
+        return {**rec, "_live": True}
+    _last_light_at[stack_id] = _time.monotonic()
     return rec
+
+
+def _forget_failed(s: StackSession, sub: dict) -> None:
+    with s._locked():
+        s.m["subs"].pop(sub["id"], None)
+    for f in (s.root / "failed").glob(f"{sub.get('sha256')}.*"):
+        f.unlink(missing_ok=True)
+
+
+def _ingest_failed(stack_id: str, digest: str, exc: Exception) -> None:
+    """Processing crashed after the 202 (QA ec77050 P2-2: the files were deleted and the light silently lost). Keep
+    the files under failed/, and record the light as failed with the reason, so the app shows it and a retry of the
+    same file (sha256) is processed again."""
+    root = stacks_root() / stack_id
+    inc, failed = root / "incoming", root / "failed"
+    failed.mkdir(exist_ok=True)
+    meta = {}
+    try:
+        meta = json.loads((inc / f"{digest}.json").read_text())
+    except Exception:
+        pass
+    for ext in ("fits", "json"):
+        try:
+            os.replace(inc / f"{digest}.{ext}", failed / f"{digest}.{ext}")
+        except FileNotFoundError:
+            pass
+    try:
+        s = _open(stack_id)
+        with s._locked():
+            if not any(x.get("sha256") == digest for x in s.m["subs"].values()):
+                sid = "f" + digest[:11]
+                s.m["subs"][sid] = {
+                    "id": sid, "member": str((meta.get("who") or {}).get("id") or meta.get("member") or ""),
+                    "rig": meta.get("rig") or "default", "filename": meta.get("filename") or "sub.fits",
+                    "sha256": digest, "upload_id": meta.get("upload_id"), "received_at": meta.get("received_at"),
+                    "status": "failed", "reason": f"processing error: {str(exc)[:300]} (send it again to retry)",
+                    "ingest_error": True, "header": None, "quality": None, "weight": 0.0, "calibrated": [], "channel": None}
+                s._event("sub", member=s.m["subs"][sid]["member"], sub=sid, status="failed", reason="processing error")
+        _notify_party(stack_id, "sub", status="failed")
+    except Exception as exc2:
+        log.warning("could not record failed ingest %s/%s: %s", stack_id, digest[:12], exc2)
 
 
 def _ingest_worker(stack_id: str) -> None:
     while True:
         with _ingest_lock:
             q = _ingest_q.get(stack_id) or []
-            if not q:
-                _ingest_running.discard(stack_id)
+            first_running = _ingest_busy.get(stack_id, 0) > 0 and not _stack_has_reference(stack_id)
+            if not q or first_running:  # done, or the reference light runs alone (its worker carries on the queue)
+                _ingest_workers[stack_id] = _ingest_workers.get(stack_id, 1) - 1
+                if _ingest_workers[stack_id] <= 0:
+                    _ingest_workers.pop(stack_id, None)
+                    _ingest_running.discard(stack_id)
                 return
             digest = q.pop(0)
+            _ingest_busy[stack_id] = _ingest_busy.get(stack_id, 0) + 1
+        handed = False
         try:
-            _ingest_one(stack_id, digest)
+            rec = _ingest_one(stack_id, digest)
+            handed = bool(rec and rec.get("_live"))
+            if rec and rec.get("status") == "accepted":
+                _has_reference.add(stack_id)
         except SessionError as exc:  # left the stack meanwhile, etc.: drop it
             log.warning("ingest dropped %s/%s: %s", stack_id, digest[:12], exc)
-        except Exception as exc:  # keep the worker alive
+        except Exception as exc:  # keep the worker alive; keep the files and tell the member
             log.warning("ingest failed for %s/%s: %s", stack_id, digest[:12], exc)
+            _ingest_failed(stack_id, digest, exc)
         finally:
             inc = stacks_root() / stack_id / "incoming"
             for f in (inc / f"{digest}.fits", inc / f"{digest}.json"):
@@ -503,7 +639,51 @@ def _ingest_worker(stack_id: str) -> None:
                 except FileNotFoundError:
                     pass
             with _ingest_lock:
+                _ingest_busy[stack_id] = max(0, _ingest_busy.get(stack_id, 1) - 1)
+                if not handed:
+                    _inflight.get(stack_id, {}).pop(digest, None)
+                more = bool(_ingest_q.get(stack_id)) and _ingest_workers.get(stack_id, 0) < INGEST_WORKERS
+                if more:  # e.g. the reference light is in: a second worker may join now
+                    _ingest_workers[stack_id] = _ingest_workers.get(stack_id, 0) + 1
+            if more:
+                threading.Thread(target=_ingest_worker, args=(stack_id,), daemon=True, name=f"ingest-{stack_id}").start()
+
+
+# ---------------------------------------------------------------- Live view thread (one per stack)
+_live_q: dict[str, list[tuple[str, str]]] = {}
+_live_running: set[str] = set()
+_live_lock = threading.Lock()
+
+
+def _schedule_live(stack_id: str, sid: str, digest: str) -> None:
+    with _live_lock:
+        _live_q.setdefault(stack_id, []).append((sid, digest))
+        if stack_id in _live_running:
+            return
+        _live_running.add(stack_id)
+    threading.Thread(target=_live_worker, args=(stack_id,), daemon=True, name=f"live-{stack_id}").start()
+
+
+def _live_worker(stack_id: str) -> None:
+    """Fold each accepted light into the Live view (running sums at preview size, constant cost) and push one new
+    version per light, in the order lights finish ingest. Then the full-resolution restack is scheduled for later."""
+    while True:
+        with _live_lock:
+            q = _live_q.get(stack_id) or []
+            if not q:
+                _live_running.discard(stack_id)
+                return
+            sid, digest = q.pop(0)
+        try:
+            with _lock(stack_id).shared():
+                _open(stack_id).live_preview()
+        except Exception as exc:
+            log.warning("live preview failed for %s: %s", stack_id, exc)
+        finally:
+            _last_light_at[stack_id] = _time.monotonic()
+            with _ingest_lock:
                 _inflight.get(stack_id, {}).pop(digest, None)
+        _schedule_integrate(stack_id, sid)  # full-resolution master later, when no light is waiting
 
 
 def processing_count(stack_id: str) -> int:
@@ -580,7 +760,7 @@ def wait_ingest(timeout: float = 120.0) -> None:
     end = _t.time() + timeout
     while _t.time() < end:
         with _ingest_lock:
-            if not _ingest_running and not any(_inflight.values()):
+            if not _ingest_running and not any(_inflight.values()) and not _live_running:
                 return
         _t.sleep(0.05)
 
@@ -776,7 +956,7 @@ def wait_ingest_stack(stack_id: str, timeout: float = 600.0) -> None:
     end = _t.time() + timeout
     while _t.time() < end:
         with _ingest_lock:
-            if stack_id not in _ingest_running and not _inflight.get(stack_id):
+            if stack_id not in _ingest_running and not _inflight.get(stack_id) and stack_id not in _live_running:
                 return
         _t.sleep(0.2)
 
@@ -887,6 +1067,7 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
         added = 0
         for f in files:
             data = f.file.read()
+            _reject_not_fits(data[:2880], f.filename)
             why = truncation_problem(data[:2880 * 36], len(data), f.filename or "calibration frame")
             if why:
                 raise HTTPException(422, why)

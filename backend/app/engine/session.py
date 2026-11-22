@@ -64,6 +64,9 @@ WITHDRAWN = "withdrawn"
 
 
 LIVE_PREVIEW_EDGE = 1200  # Live view source size: 6248 px frames -> 1249 px (block of 5); phone screens are ~1200 px wide
+# Live view: exact rejection stack (preview size) while few lights; beyond that a persisted running clipped mean, so a
+# light's Live view costs the same at light 50 as at light 5 (QA ec77050 P1-1: it grew 0.5 s -> 7 s by light 12).
+LIVE_EXACT_MAX = int(os.environ.get("LIVE_EXACT_MAX", "3"))
 
 
 def preview_source(image: np.ndarray, max_edge: int = 1600) -> np.ndarray:
@@ -319,7 +322,7 @@ class StackSession:
         return chans[0] if chans else None
 
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
-                integrate_now: bool | None = None, rig_profile: dict | None = None) -> dict:
+                integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None) -> dict:
         member_id = str(member_id)
         path = Path(path)
         mem = self.m["members"].get(member_id)
@@ -338,6 +341,7 @@ class StackSession:
             "transform": None, "normalization": None, "weight": 0.0, "rejected_pixel_fraction": None,
             "calibrated": [], "channel": None,
             "rig_profile": rig_profile or mem.get("rig"),  # Profile rig snapshot: name, camera, scale, FOV
+            "upload_id": (upload_id or "")[:80] or None,  # the phone's id for this upload: a retry is matched by it too
         }
         t0 = time.time()
         try:
@@ -452,6 +456,7 @@ class StackSession:
                 weight = max(info.exptime, 1e-3)
             normalized = norm.apply(aligned) if params.normalize else aligned
             np.save(self.root / "cache" / f"{sid}.npy", normalized.astype(np.float32))
+            self._write_small(sid, normalized)  # the Live view never re-reads the 313 MB frame
             rec.update(status="accepted", reason=None, transform=transform.to_dict(),
                        normalization=norm.to_dict(), weight=float(weight),
                        star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,  # NaN = unknown; keep JSON valid
@@ -461,8 +466,8 @@ class StackSession:
                     self.m["reference"] = ref
                 self.m["reference"] = ref
             if new_channel_ref is not None:
-                with self._locked():
-                    self.m.setdefault("channel_refs", {})[channel] = new_channel_ref
+                with self._locked():  # lights are ingested in parallel: the first one stored wins
+                    self.m.setdefault("channel_refs", {}).setdefault(channel, new_channel_ref)
         except CalibrationError as exc:
             rec["status"], rec["reason"] = "failed", f"calibration: {exc}"
             return self._store_sub(rec)
@@ -544,16 +549,24 @@ class StackSession:
                 if data.ndim != 2:
                     out["skipped"].append(sid)
                     continue
+                # Give way within a light too (each step is seconds at 26 MP): a waiting light waited up to a whole
+                # light's recalibration (~10-35 s). Nothing is written before the steps below are all done.
+                preempt_check()
                 is_cfa = bool(info.bayerpat)
                 data = cal.apply(data, info.exptime, bayer=is_cfa)
+                preempt_check()
                 if live.cosmetic:
                     data, _fixed = cosmetic_correct(data, cfa=is_cfa)
+                    preempt_check()
                 rgb = debayer(data, info.bayerpat) if is_cfa else np.repeat(data[..., None], 3, axis=2)
                 rgb = _bin(rgb, int(self.m["live"].get("bin_factor", 1)))
+                preempt_check()
                 stars = detect_stars(luminance(rgb))
+                preempt_check()
                 tr = Transform.from_dict(rec["transform"])
                 is_ref = bool(ref) and ref.get("sub") == sid
                 aligned = rgb if is_ref else warp(rgb, tr, tuple(ref["shape"]))
+                preempt_check()
                 channel = self._channel(rec)
                 norm_ref = ref
                 ref_channel = (ref or {}).get("channel") or COLOR
@@ -885,24 +898,77 @@ class StackSession:
         os.replace(tmp, small)
         return np.load(small, mmap_mode="r")
 
+    def _write_small(self, sid: str, frame: np.ndarray) -> None:
+        small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"
+        tmp = small.with_suffix(".tmp.npy")
+        np.save(tmp, np.ascontiguousarray(preview_source(frame, LIVE_PREVIEW_EDGE), dtype=np.float32))
+        os.replace(tmp, small)  # written after the full frame: its mtime marks it current (see _small_cache)
+
+    def _live_state_path(self) -> Path:
+        return self.root / "cache" / "live_running.npz"
+
+    def _live_running(self, primary: str, ids: list[str]) -> tuple[RunningStack, list[str], str]:
+        """The Live view's running sums, brought up to date with ``ids``: new lights are folded in (O(1) each);
+        anything else (a light recalibrated, removed or rejected, another primary channel) rebuilds them."""
+        sig = {i: self._small_sig(i) for i in ids}
+        st, mode = None, "fold"
+        try:
+            z = np.load(self._live_state_path(), allow_pickle=False)
+            meta = json.loads(str(z["meta"]))
+            have = meta["ids"]
+            if meta["channel"] == primary and meta["edge"] == LIVE_PREVIEW_EDGE and set(have) <= set(ids) and \
+                    all(meta["sig"].get(i) == sig[i] for i in have):
+                st = RunningStack(z["sum_w"].shape)
+                st.sum_w, st.sum_wx, st.sum_wxx, st.count = z["sum_w"], z["sum_wx"], z["sum_wxx"], int(meta["count"])
+        except (FileNotFoundError, KeyError, ValueError, OSError):
+            st = None
+        if st is None:
+            have, mode = [], "rebuild"
+        new = [i for i in ids if i not in set(have)]
+        if new:
+            if st is None:
+                st = RunningStack(self._small_cache(new[0]).shape)
+            for i in new:
+                st.add(np.asarray(self._small_cache(i), dtype=np.float64), self.m["subs"][i]["weight"])
+            have = have + new
+            tmp = self._live_state_path().with_suffix(".tmp.npz")
+            with open(tmp, "wb") as fh:
+                np.savez(fh, sum_w=st.sum_w, sum_wx=st.sum_wx, sum_wxx=st.sum_wxx,
+                         meta=json.dumps({"ids": have, "sig": {i: sig[i] for i in have}, "count": st.count,
+                                          "channel": primary, "edge": LIVE_PREVIEW_EDGE}))
+            os.replace(tmp, self._live_state_path())
+        return st, have, mode
+
+    def _small_sig(self, sid: str) -> int:
+        self._small_cache(sid)  # (re)made if missing or older than the full frame
+        return (self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy").stat().st_mtime_ns
+
     def live_preview(self) -> dict | None:
-        """Fast Live view after a light: rejection-integrate the primary channel's subs at preview size (about a
-        second, versus minutes at 26 MP), bump the version and write + push preview.png. The full-resolution master
-        and downloads are refreshed later by integrate(), when no light is waiting."""
+        """Fast Live view after a light (one new version per call): the primary channel's subs at preview size,
+        exact rejection while there are few, then the running clipped mean (new lights folded in, constant cost);
+        bump the version and write + push preview.png. The full-resolution master and downloads are refreshed later
+        by integrate(), when no light is waiting."""
         primary = self.primary_channel()
         ids = self.accepted_ids(primary) if primary else []
         if not ids:
             return None
         t0 = time.time()
-        params = IntegrationParams.from_dict(self.m["integration"])
-        res = integrate([self._small_cache(i) for i in ids], [self.m["subs"][i]["weight"] for i in ids], params)
+        st, _have, mode = self._live_running(primary, ids)
+        if len(ids) <= LIVE_EXACT_MAX:
+            params = IntegrationParams.from_dict(self.m["integration"])
+            image = integrate([self._small_cache(i) for i in ids], [self.m["subs"][i]["weight"] for i in ids], params).image
+            how = "exact"
+        else:
+            image, how = st.mean(), f"running-{mode}"
         with self._locked():
             self.m["version"] += 1
             self.m["live_preview"] = {"at": _now(), "subs": len(ids), "version": self.m["version"], "channel": primary,
-                                      "seconds": round(time.time() - t0, 3)}
+                                      "seconds": round(time.time() - t0, 3), "mode": how}
             for i in ids:
-                self.m["subs"][i]["integrated"] = True
-        self.write_preview(res.image)
+                if i in self.m["subs"]:
+                    self.m["subs"][i]["integrated"] = True
+        self.write_preview(image)
+        self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
         return self.m["live_preview"]
 
     def live_update(self, sid: str) -> dict:
