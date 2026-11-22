@@ -1,0 +1,98 @@
+// Fullscreen Live view: tap the preview -> black screen. Pinch 1x-8x (8x of the fitted width is past 1:1 sensor
+// pixels; past the preview's own resolution the full-resolution master is fetched), pan, double-tap fit <-> 2x,
+// swipe down or X to close. New subs swap the image underneath without resetting the zoom.
+// Gesture maths is in zoom.ts (unit-tested); this file only wires it to the screen. Minimal UI on purpose.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Image, Modal, PanResponder, PixelRatio, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { clampPan, doubleTap, fitSize, pinch, shouldClose, wantsFullRes, zoomLabel, type View2D } from "./zoom";
+
+type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number };
+
+const PREVIEW_PX = 1200; // LIVE_PREVIEW_EDGE on the server
+
+export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs }: Props) {
+  const win = useWindowDimensions();
+  const [aspect, setAspect] = useState(1.5);
+  const [view, setView] = useState<View2D>({ scale: 1, x: 0, y: 0 });
+  const [shown, setShown] = useState<string | null>(uri);
+  const [fullShown, setFullShown] = useState<string | null>(null);
+  const [fullWanted, setFullWanted] = useState(false);
+  const drag = useRef(new Animated.Value(0)).current; // swipe-down offset at fit
+  const fit = fitSize(win.width, win.height, aspect);
+  const ref = useRef({ view, fit, win });
+  ref.current = { view, fit, win };
+
+  useEffect(() => { if (uri) Image.getSize(uri, (w, h) => h && setAspect(w / h), () => {}); }, [uri]);
+  useEffect(() => { if (!visible) { setView({ scale: 1, x: 0, y: 0 }); drag.setValue(0); } }, [visible]);
+  useEffect(() => { if (wantsFullRes(view.scale, fit.w, PREVIEW_PX, PixelRatio.get())) setFullWanted(true); }, [view.scale, fit.w]);
+
+  const g = useRef({ start: view, d0: 0, lastTap: 0, moved: false, touches: 0 });
+  const responder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: (e) => {
+      g.current = { ...g.current, start: ref.current.view, d0: 0, moved: false, touches: e.nativeEvent.touches.length };
+    },
+    onPanResponderMove: (e: GestureResponderEvent, s) => {
+      const { view: v, fit: f, win: w } = ref.current;
+      const t = e.nativeEvent.touches;
+      if (t.length >= 2) {
+        const d = Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY);
+        if (!g.current.d0 || g.current.touches < 2) { g.current.d0 = d; g.current.start = v; g.current.touches = 2; }
+        const cx = (t[0].pageX + t[1].pageX) / 2 - w.width / 2, cy = (t[0].pageY + t[1].pageY) / 2 - w.height / 2;
+        setView(clampPan(pinch(g.current.start, g.current.d0, d, cx, cy), w.width, w.height, f.w, f.h));
+        g.current.moved = true;
+        return;
+      }
+      if (Math.abs(s.dx) + Math.abs(s.dy) > 6) g.current.moved = true;
+      if (g.current.touches >= 2) return; // finger lifted after a pinch: don't jump
+      if (g.current.start.scale > 1.01) {
+        const st = g.current.start;
+        setView(clampPan({ scale: st.scale, x: st.x + s.dx, y: st.y + s.dy }, w.width, w.height, f.w, f.h));
+      } else if (s.dy > 0) drag.setValue(s.dy);
+    },
+    onPanResponderRelease: (e, s) => {
+      const { view: v, win: w } = ref.current;
+      if (!g.current.moved) {
+        const now = Date.now();
+        if (now - g.current.lastTap < 300) {
+          setView(clampPan(doubleTap(v, e.nativeEvent.pageX - w.width / 2, e.nativeEvent.pageY - w.height / 2), w.width, w.height, ref.current.fit.w, ref.current.fit.h));
+          g.current.lastTap = 0;
+        } else g.current.lastTap = now;
+        return;
+      }
+      if (shouldClose(v, s.dx, s.dy, s.vy)) { onClose(); return; }
+      Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start();
+    },
+  }), []);
+
+  const img = (u: string, onLoad?: () => void, hidden?: boolean) => (
+    <Image key={u} source={{ uri: u }} onLoad={onLoad} resizeMode="contain"
+      style={{ position: "absolute", width: fit.w, height: fit.h, opacity: hidden ? 0 : 1 }} />
+  );
+  const fullSrc = fullWanted && fullUri ? fullUri : null;
+  return (
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
+      <View style={{ flex: 1, backgroundColor: "#000" }} {...responder.panHandlers} testID="fullscreen-live">
+        <Animated.View style={{ position: "absolute", left: (win.width - fit.w) / 2, top: (win.height - fit.h) / 2, width: fit.w, height: fit.h,
+          transform: [{ translateX: view.x }, { translateY: Animated.add(drag, view.y) as any }, { scale: view.scale }] }}>
+          {shown ? img(shown) : null}
+          {uri && uri !== shown ? img(uri, () => setShown(uri), true) : null}
+          {fullShown ? img(fullShown) : null}
+          {fullSrc && fullSrc !== fullShown ? img(fullSrc, () => setFullShown(fullSrc), true) : null}
+        </Animated.View>
+        <Pressable onPress={onClose} style={{ position: "absolute", top: 48, left: 12, width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+          accessibilityRole="button" accessibilityLabel="Close fullscreen" testID="fullscreen-close" hitSlop={8}>
+          <Text style={{ color: "#fff", fontSize: 26 }}>✕</Text>
+        </Pressable>
+        <View pointerEvents="none" style={{ position: "absolute", top: 56, left: 64, right: 64, alignItems: "center" }}>
+          <Text style={{ color: "#fff", fontWeight: "700" }} numberOfLines={1} testID="fullscreen-title">{title}</Text>
+          <Text style={{ color: "#bbb", fontSize: 12 }}>{subs} {subs === 1 ? "sub" : "subs"}</Text>
+        </View>
+        <View pointerEvents="none" style={{ position: "absolute", bottom: 40, left: 0, right: 0, alignItems: "center" }}>
+          <Text style={{ color: "#ddd", fontSize: 13 }} testID="fullscreen-zoom">{zoomLabel(view.scale)}{fullShown && view.scale > 1.5 ? " · full res" : ""}</Text>
+        </View>
+      </View>
+    </Modal>
+  );
+}

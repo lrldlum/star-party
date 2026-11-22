@@ -19,6 +19,8 @@ export const BACK_FALLBACK: Record<string, Href | ((params: Params) => Href)> = 
   "party/index": "/(tabs)/tonight",
   "party/[id]": "/party",
   "party/vote": "/party",
+  library: "/party",
+  "party/join": "/party",
   master: (p) => partyOf(p) ?? "/party",
   sky: (p) => partyOf(p) ?? "/(tabs)/tonight",
   "profile/index": "/(tabs)/tonight",

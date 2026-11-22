@@ -1,7 +1,9 @@
 // Many Star Parties at once, any target (server: docs/STAR_PARTY.md).
-//   GET   /api/parties?status=open        open parties: target, host, member_count, is_member
-//   POST  /api/parties                    {target: {name} | {name?, ra, dec}, voting?}
-//   PATCH /api/parties/{id}               host only: {target}
+//   GET   /api/parties                    my ACTIVE parties (Nov 22 2026; ended/idle ones are in the Library)
+//   GET   /api/parties?status=open        every open party (to find one to join)
+//   POST  /api/parties                    {target: {name} | {name?, ra, dec}, voting?, name?}
+//   PATCH /api/parties/{id}               host only: {target} and/or {name}
+//   GET   /api/library                    my finished stacks + master frames
 //   GET   /api/targets/search?q=          Messier / NGC / IC / common names / "RA Dec"
 //   GET   /api/targets/guess?object=&plan=&folder=   suggestion from the ASIAIR (FITS OBJECT header, plan, folder)
 import { api } from "./api";
@@ -22,6 +24,8 @@ export type TargetCard = {
 
 export type PartySummary = {
   id: number;
+  name?: string;
+  state?: "active" | "ended";
   status: "voting" | "live" | "closed";
   night_label: string;
   host: { id: number; display_name: string } | null;
@@ -30,10 +34,41 @@ export type PartySummary = {
   member_count?: number;
   target: { name: string; ra: number; dec: number; visibility?: { altitude: number; hours_above_30: number; up: boolean } | null } | null;
   nominations?: { id: number; name: string; votes: number }[];
-  stack?: { accepted_count?: number; name?: string } | null;
+  stack?: { accepted_count?: number; name?: string; total_exposure?: number; received_count?: number; status?: string } | null;
 };
 
 export type TargetPick = { name?: string; ra?: number; dec?: number };
+
+/** The party list: my active parties (an older server returns every party: keep mine that are not over). */
+export async function listMyParties(): Promise<PartySummary[]> {
+  const r = await api("/api/parties");
+  const list: PartySummary[] = r.parties || [];
+  return sortParties(list.filter((p) => p.status !== "closed" && p.state !== "ended" && (p.is_member || p.is_host)));
+}
+
+/** Open parties I am not in yet (Join). */
+export async function listJoinable(): Promise<PartySummary[]> {
+  const r = await api("/api/parties?status=open");
+  return sortParties((r.parties || []).filter((p: PartySummary) => !p.is_member));
+}
+
+export async function joinParty(id: number | string) {
+  return api(`/api/parties/${encodeURIComponent(String(id))}/join`, { method: "POST" });
+}
+
+export async function renameParty(id: number | string, name: string): Promise<PartySummary> {
+  return api(`/api/parties/${encodeURIComponent(String(id))}`, { method: "PATCH", body: JSON.stringify({ name }) });
+}
+
+export type LibraryStack = { stack_id: string; party_id: number | null; party_name: string; party_state: string; target: string; date: string | null;
+  subs: number; integration_s: number; rigs: number; thumb_url: string | null; share_url: string | null };
+export type LibraryMaster = { kind: "flat" | "dark" | "bias"; rig: string; stack_id: string; party_id?: number | null; party_name: string; date: string | null;
+  frames: number | null; exptime_s: number | null; notes: string[] };
+export type TargetMasterRow = { target_id: number; target: string | null; channel: string; subs: number; integration_s: number; date: string | null; thumb_url: string | null; fits_url?: string };
+export async function getLibrary(): Promise<{ stacks: LibraryStack[]; masters: LibraryMaster[]; target_masters: TargetMasterRow[] }> {
+  const r = await api("/api/library");
+  return { stacks: r.stacks || [], masters: r.masters || [], target_masters: r.target_masters || [] };
+}
 
 export async function listOpenParties(): Promise<PartySummary[]> {
   const r = await api("/api/parties?status=open");
@@ -46,8 +81,8 @@ export async function searchTargets(q: string, limit = 12): Promise<TargetCard[]
   return r.results || [];
 }
 
-export async function createParty(target: TargetPick | null, voting = false): Promise<PartySummary> {
-  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting }) });
+export async function createParty(target: TargetPick | null, voting = false, name?: string): Promise<PartySummary> {
+  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, ...(name !== undefined ? { name } : {}) }) });
 }
 
 export async function changePartyTarget(id: number | string, target: TargetPick): Promise<PartySummary & { change?: { message: string } }> {

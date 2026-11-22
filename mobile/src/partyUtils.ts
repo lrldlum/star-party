@@ -2,7 +2,8 @@
 import type { PartySummary } from "./parties";
 
 /** What a party is about, for list rows and headers. */
-export function partyTitle(p: Pick<PartySummary, "status" | "target" | "nominations" | "id">): string {
+export function partyTitle(p: Pick<PartySummary, "status" | "target" | "nominations" | "id"> & { name?: string }): string {
+  if (p.name?.trim()) return p.name.trim();
   if (p.target?.name) return p.target.name;
   if (p.status === "voting") return "Voting on a target";
   return `Party ${p.id}`;

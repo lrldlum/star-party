@@ -1,12 +1,13 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Dimensions, Image, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, getServer, getToken } from "../../src/api";
 import { colors } from "../../src/theme";
 import { joinRig, type Rig } from "../../src/rigs";
 import { PartyChat } from "../../src/PartyChat";
 import { LivePreview, WatchCard } from "../../src/LivePreview";
-import { changePartyTarget } from "../../src/parties";
+import { changePartyTarget, renameParty } from "../../src/parties";
+import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { subscribeParty } from "../../src/partySocket";
 
@@ -23,6 +24,7 @@ export default function PartyRoom() {
   const [changing, setChanging] = useState(false);
   const [changeBusy, setChangeBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [renaming, setRenaming] = useState<string | null>(null); // the draft while the host edits the name
 
   const load = useCallback(async () => {
     try {
@@ -72,6 +74,20 @@ export default function PartyRoom() {
     }
   }
 
+  async function saveName() {
+    if (renaming === null || nameError(renaming)) return;
+    setChangeBusy(true);
+    try {
+      await renameParty(String(id), cleanName(renaming));
+      setRenaming(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rename the party.");
+    } finally {
+      setChangeBusy(false);
+    }
+  }
+
   if (!data) return <View style={styles.screen}><Text style={styles.muted}>{error || "Opening the room…"}</Text></View>;
   const party = data.party;
   const stack = party.stack;
@@ -80,7 +96,27 @@ export default function PartyRoom() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 120 }}>
       <Text style={styles.kicker}>{party.night_label.toUpperCase()} · {party.status.toUpperCase()}</Text>
-      <Text style={styles.title} testID="party-target">{party.target?.name ?? (stack ? stack.name : "Star Party")}</Text>
+      {renaming !== null ? (
+        <View testID="rename-panel">
+          <TextInput style={styles.input} value={renaming} onChangeText={setRenaming} maxLength={NAME_MAX} autoFocus testID="rename-input"
+            placeholder="Give your party a name" placeholderTextColor={colors.muted} accessibilityLabel="Party name" />
+          {nameError(renaming) ? <Text style={styles.error}>{nameError(renaming)}</Text> : null}
+          <View style={styles.row}>
+            <Pressable onPress={saveName} disabled={changeBusy || !!nameError(renaming)} testID="rename-save"><Text style={styles.link}>Save name</Text></Pressable>
+            <Pressable onPress={() => setRenaming(null)}><Text style={styles.link}>Cancel</Text></Pressable>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.row}>
+          <Text style={[styles.title, { flexShrink: 1 }]} testID="party-name">{displayName(party)}</Text>
+          {party.is_host ? (
+            <Pressable onPress={() => setRenaming(displayName(party))} hitSlop={10} testID="rename-party" accessibilityRole="button" accessibilityLabel="Rename party">
+              <Text style={[styles.link, { fontSize: 20, marginTop: 6 }]}>✎</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
+      {party.name && party.target?.name ? <Text style={styles.body} testID="party-target">{party.target.name}</Text> : null}
       {party.host?.display_name ? <Text style={styles.muted}>Host {party.host.display_name}{party.member_count ? ` · ${party.member_count} ${party.member_count === 1 ? "member" : "members"}` : ""}</Text> : null}
       {party.is_host && party.status !== "closed" ? (
         changing ? (
@@ -93,6 +129,9 @@ export default function PartyRoom() {
           <Pressable onPress={() => { setNotice(""); setChanging(true); }} testID="change-target" accessibilityRole="button"><Text style={styles.link}>Change target</Text></Pressable>
         )
       ) : null}
+      <Pressable onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} testID="invite" accessibilityRole="button">
+        <Text style={styles.link}>Invite · party #{party.id}</Text>
+      </Pressable>
       {notice ? <Text style={styles.muted} testID="change-notice">{notice}</Text> : null}
       {error && data ? <Text style={{ color: "#ff8a80" }}>{error}</Text> : null}
       {party.previous_stacks?.length ? (
@@ -122,7 +161,7 @@ export default function PartyRoom() {
           </View>
         </View>
       ) : (
-        <LivePreview stack={stack} server={server} partyId={String(id)} width={frameWidth} />
+        <LivePreview stack={stack} server={server} partyId={String(id)} width={frameWidth} title={displayName(party)} />
       )}
       <WatchCard partyId={String(id)} />
       <Text style={styles.muted}>{hours} h · {stack ? stack.accepted_count : 0} subs · all filters{stack?.before_url ? " · drag the split between the last two masters" : ""}</Text>

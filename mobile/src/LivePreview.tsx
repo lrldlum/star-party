@@ -4,6 +4,7 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
+import { FullscreenLive } from "./FullscreenLive";
 import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
@@ -11,7 +12,8 @@ import { colors } from "./theme";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
 
-export function LivePreview({ stack, server, partyId, width }: { stack: any; server: string; partyId: string; width: number }) {
+export function LivePreview({ stack, server, partyId, width, title = "" }: { stack: any; server: string; partyId: string; width: number; title?: string }) {
+  const [full, setFull] = useState(false);
   const s = useAsiair();
   const uri = stack?.preview_url ? server + stack.preview_url : null;
   const [shown, setShown] = useState<string | null>(null);
@@ -31,6 +33,7 @@ export function LivePreview({ stack, server, partyId, width }: { stack: any; ser
 
   return (
     <View>
+      <Pressable onPress={() => shown && setFull(true)} disabled={!shown} accessibilityRole="imagebutton" accessibilityLabel="Open the live view fullscreen" testID="live-open-fullscreen">
       <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#03080d", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }}>
         {shown ? <Image source={{ uri: shown }} style={{ position: "absolute", width, height: "100%" }} resizeMode="contain" testID="live-preview" /> : null}
         {uri && uri !== shown ? (
@@ -42,6 +45,9 @@ export function LivePreview({ stack, server, partyId, width }: { stack: any; ser
         ) : null}
         {!uri && !shown ? <Text style={{ color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
       </View>
+      </Pressable>
+      <FullscreenLive visible={full} onClose={() => setFull(false)} uri={uri ?? shown} title={title} subs={accepted}
+        fullUri={stack?.full_url ? server + stack.full_url : null} />
       <Text style={{ color: colors.muted, marginTop: 8 }} testID="live-counts">
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
         {shown ? ` · v${(shown.match(/[?&]v=(\d+)/) || [])[1] ?? "?"} at ${time(shownAt)}` : ""}
