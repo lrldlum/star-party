@@ -795,6 +795,37 @@ def _live_worker(stack_id: str) -> None:
         _schedule_integrate(stack_id, sid)  # full-resolution master later, when no light is waiting
 
 
+def refresh_live_looks(limit: int | None = None) -> int:
+    """QA e8cd59c P2-F: once at startup, in the background: stacks whose Live JPEG came from an older Live stretch get it
+    re-rendered (one at a time, nice, under the stack lock), so existing parties show the current look without
+    waiting for a new sub. Returns how many were refreshed."""
+    n = 0
+    root = stacks_root()
+    if not root.exists():
+        return 0
+    for d in sorted(root.iterdir(), key=lambda p: -p.stat().st_mtime):
+        if limit is not None and n >= limit:
+            break
+        if not _ID.match(d.name) or not (d / "manifest.json").exists():
+            continue
+        try:
+            s = _open(d.name)
+            if not s.live_look_outdated():
+                continue
+            with _lock(d.name):
+                if _open(d.name).refresh_live_look():
+                    n += 1
+        except Exception as exc:  # never block startup on one bad stack
+            log.warning("live look refresh failed for %s: %s", d.name, exc)
+    return n
+
+
+def start_live_look_refresh() -> None:
+    t = threading.Thread(target=lambda: (os.nice(5) if hasattr(os, "nice") else None, refresh_live_looks()),
+                         name="live-look-refresh", daemon=True)
+    t.start()
+
+
 def processing_count(stack_id: str) -> int:
     """Lights received but not yet a sub (a light already stored as a sub that waits for its Live view counts once)."""
     with _ingest_lock:
@@ -1323,7 +1354,8 @@ def live_full(stack_id: str, t: str = "", v: int = 0):
         raise HTTPException(404, "no full-resolution master yet")
     out = root / "outputs" / "live_full.jpg"
     stamp_file = root / "outputs" / "live_full.src"
-    stamp = str(src.stat().st_mtime_ns)
+    stf_path = root / "outputs" / "live_stf.npz"
+    stamp = str(src.stat().st_mtime_ns) + (f":{stf_path.stat().st_mtime_ns}" if stf_path.exists() else "")
     with _FULL_LOCK:  # one 26 MP render at a time (memory)
         if not out.exists() or not stamp_file.exists() or stamp_file.read_text() != stamp:
             import numpy as np
@@ -1334,8 +1366,20 @@ def live_full(stack_id: str, t: str = "", v: int = 0):
                 image = np.load(src, mmap_mode="r")
             except (OSError, ValueError):
                 raise HTTPException(503, "master is being written", headers={"Retry-After": "2", "Cache-Control": "no-store"})
-            factor = max(1, max(image.shape[0], image.shape[1]) // LIVE_PREVIEW_EDGE)
-            display, _ = live_autostretch_full(image, factor)
+            display = None
+            if stf_path.exists():  # QA e8cd59c P2-E: the preview's exact stretch, so zoom never changes the look
+                from .engine.stretch import apply_live_stf_full
+                try:
+                    with np.load(stf_path) as z:
+                        stf = json.loads(bytes(z["stf"]).decode())
+                        models = z["models"] if z["models"].ndim == 3 else None
+                    if len(stf.get("lo") or []) == 3:
+                        display, _ = apply_live_stf_full(image, stf, models)
+                except (OSError, ValueError, KeyError):
+                    display = None
+            if display is None:
+                factor = max(1, max(image.shape[0], image.shape[1]) // LIVE_PREVIEW_EDGE)
+                display, _ = live_autostretch_full(image, factor)
             rgb8 = (display * 255.0 + 0.5).astype("uint8")
             del display
             tmp = out.with_suffix(".tmp.jpg")

@@ -54,3 +54,70 @@ def test_cancel_is_per_member_and_validates_the_id(client):  # noqa: F811
     assert engine_routes._job_cancelled(sid, "justin", "job-1") or any(
         engine_routes._job_cancelled(sid, k, "job-1") for k in ("1", "justin"))
     assert not engine_routes._job_cancelled(sid, "someone-else", "job-1")
+
+
+def _jpeg_stats(content: bytes, size=None):
+    import io
+
+    import numpy as np
+    from PIL import Image
+    im = Image.open(io.BytesIO(content)).convert("RGB")
+    if size:
+        im = im.resize(size, Image.BOX)
+    a = np.asarray(im).astype(float)
+    h, w = a.shape[:2]
+    c = a[h // 4: 3 * h // 4, w // 4: 3 * w // 4]
+    return np.median(c.reshape(-1, 3), axis=0), float((a == 0).any(axis=2).mean())
+
+
+def test_full_jpg_has_the_live_previews_exact_look(client, tmp_path, monkeypatch):  # noqa: F811
+    """P2-E: full.jpg was darker (sky 40 vs 56) with a magenta cast; now the preview's exact stretch is reused."""
+    import numpy as np
+    monkeypatch.setattr(engine_routes, "ASYNC_INGEST", True)
+    sid = _stack(client)
+    from test_ingest_async import _post
+    for p in write_lights(tmp_path / "e", justin_rig(), 4):
+        _post(client, sid, p)
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
+    s = engine_routes._open(sid)
+    # the Live view as the party sees it right now
+    s.write_preview(np.load(s.root / "outputs" / "master_linear.npy"))
+    tok = engine_routes.live_preview_token(sid)
+    pv = client.get(f"/api/stacks/{sid}/live/preview.jpg?t={tok}")
+    full = client.get(f"/api/stacks/{sid}/live/full.jpg?t={tok}")
+    assert pv.status_code == 200 and full.status_code == 200
+    from PIL import Image
+    import io
+    w, h = Image.open(io.BytesIO(pv.content)).size
+    sky_p, _ = _jpeg_stats(pv.content)
+    sky_f, zero_f = _jpeg_stats(full.content, (w, h))
+    assert np.abs(sky_p - sky_f).max() <= 4, (sky_p, sky_f)  # same sky level per channel (was 56 vs 40)
+    cast_p, cast_f = np.ptp(sky_p), np.ptp(sky_f)
+    assert cast_f <= cast_p + 3, (sky_p, sky_f)  # no new colour cast (was magenta 5-6)
+    assert zero_f <= 0.01, zero_f  # soft black point: no zeroed-channel speckle at 1:1 (was 5.7 %)
+
+
+def test_old_parties_get_the_current_live_look_once_at_startup(client, tmp_path, monkeypatch):  # noqa: F811
+    """P2-F: an existing party kept the old unstretched Live JPEG until a new sub; now it is re-rendered (new version)."""
+    from app import party_hub
+    sent = []
+    monkeypatch.setattr(party_hub.hub, "publish", lambda pid, payload: sent.append(payload))
+    sid = _stack(client)
+    from test_ingest_async import _post
+    for p in write_lights(tmp_path / "o", justin_rig(), 2):
+        _post(client, sid, p)
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
+    s = engine_routes._open(sid)
+    with s._locked():
+        s.m["party_id"] = 9
+    (s.root / "outputs" / "live_stf.npz").unlink(missing_ok=True)  # rendered by the old stretch
+    v0 = engine_routes._open(sid).m["version"]
+    assert engine_routes._open(sid).live_look_outdated()
+    assert engine_routes.refresh_live_looks() >= 1
+    s2 = engine_routes._open(sid)
+    assert s2.m["version"] == v0 + 1 and not s2.live_look_outdated()
+    assert s2.m["last_render"]["version"] == v0 + 1  # new preview URL, so phones fetch it
+    assert any(x.get("preview") and x.get("stack_id") == sid for x in sent)
+    assert engine_routes.refresh_live_looks() == 0  # once

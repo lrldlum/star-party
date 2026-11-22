@@ -514,16 +514,24 @@ def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, 
     rgb = np.repeat(data[..., None], 3, axis=2) if data.ndim == 2 else data[..., :3]
     finite = np.isfinite(rgb).all(axis=2)
     out = np.zeros(rgb.shape, dtype=np.float32)
-    report = {"mode": "live_stf", "target_background": target, "flatten": flatten, "black": [], "midtones": [], "sky": []}
+    report = {"mode": "live_stf", "target_background": target, "flatten": flatten, "black": [], "midtones": [], "sky": [],
+              "lo": [], "span": [], "offset": [], "src_med": [], "src_madn": []}
+    models = []
     for c in range(3):
         p = rgb[..., c].astype(np.float32, copy=True)
         if not finite.any():
             break
         fill = float(np.median(p[finite]))
         p[~finite] = fill
+        smed, smad = _median_madn(p[finite])
+        report["src_med"].append(smed)
+        report["src_madn"].append(smad)
+        offset = 0.0
         if flatten:
             model = background_model(np.where(finite, p, np.nan))
-            p = p - model + float(np.median(model[finite]))
+            offset = float(np.median(model[finite]))
+            p = p - model + offset
+            models.append(model.astype(np.float32))
         v = p[finite]
         lo, hi = float(np.min(v)), float(np.percentile(_sample(v), 99.995))
         span = max(hi - lo, 1e-12)
@@ -537,8 +545,60 @@ def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, 
         report["black"].append(c0)
         report["midtones"].append(m)
         report["sky"].append(med)
+        report["lo"].append(lo)
+        report["span"].append(span)
+        report["offset"].append(offset)
     out[~finite] = 0.0
+    if models and len(models) == 3:
+        report["_models"] = np.stack(models)  # popped by the caller (saved next to preview.png, not in the manifest)
     return np.clip(out, 0, 1), report
+
+
+def apply_live_stf_full(image: np.ndarray, stf: dict, models: np.ndarray | None) -> tuple[np.ndarray, dict]:
+    """QA e8cd59c P2-E: the full-resolution zoom with the Live preview's EXACT stretch (same sky model, black point,
+    midtones per channel), so zooming in never changes brightness or colour. The master is first matched to the data
+    the preview was stretched from (per channel median/MAD at preview scale), in case the full restack's level differs."""
+    from scipy.ndimage import zoom as _zoom
+
+    data = np.asarray(image, dtype=np.float32)
+    rgb = np.repeat(data[..., None], 3, axis=2) if data.ndim == 2 else data[..., :3]
+    H, W = rgb.shape[:2]
+    out = np.zeros(rgb.shape, dtype=np.float32)
+    ph, pw = (models.shape[1], models.shape[2]) if models is not None else (max(1, H // 5), max(1, W // 5))
+    f = max(1, int(round(min(H / ph, W / pw))))
+    h, w = (H // f) * f, (W // f) * f
+    small = rgb[:h, :w].reshape(h // f, f, w // f, f, 3).mean(axis=(1, 3), dtype=np.float32) if f > 1 else rgb
+    report = {"mode": "live_stf_exact", "factor": f, "gain": [], "bias": []}
+    for c in range(3):
+        sp = small[..., c]
+        fin = np.isfinite(sp)
+        med, madn = _median_madn(sp[fin])
+        a = (stf["src_madn"][c] / madn) if madn > 0 and stf["src_madn"][c] > 0 else 1.0
+        b = stf["src_med"][c] - a * med
+        report["gain"].append(float(a))
+        report["bias"].append(float(b))
+        lo, span, offset = stf["lo"][c], max(stf["span"][c], 1e-12), stf["offset"][c]
+        c0, m = stf["black"][c], stf["midtones"][c]
+        x = np.nan_to_num(rgb[..., c], nan=float(med)) * a + b
+        if models is not None:
+            big = _zoom(models[c], (H / models.shape[1], W / models.shape[2]), order=1)[:H, :W]
+            if big.shape != (H, W):
+                big = np.pad(big, ((0, H - big.shape[0]), (0, W - big.shape[1])), mode="edge")
+            x = x - big + offset
+            del big
+        x = (x - lo) / span
+        np.clip(x, 0, 1, out=x)
+        x = (x - c0) / max(1 - c0, 1e-9)
+        # Soft black point: at 1:1 the sky noise is ~factor x the preview's, so a hard clip at the preview's black
+        # point zeroed 5-15 % of the pixels (one channel at 0 = coloured speckle). A softplus toe of width bg/4 keeps
+        # them just above black and moves the sky median by < 1 %.
+        bg = (stf["sky"][c] - c0) / max(1 - c0, 1e-9) if stf.get("sky") else 0.0
+        tw = max(bg / 4.0, 1e-4)
+        x = np.where(x < 4 * tw, tw * np.log1p(np.exp(np.minimum(x, 4 * tw) / tw)), x).astype(np.float32)
+        np.clip(x, 0, 1, out=x)
+        out[..., c] = mtf(m, x)
+        del x
+    return np.clip(out, 0, 1, out=out), report
 
 
 def live_autostretch_full(image: np.ndarray, factor: int, target: float = LIVE_TARGET_BACKGROUND,

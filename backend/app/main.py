@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -83,6 +84,13 @@ async def startup() -> None:
         from .engine_routes import resume_calibration
 
         resume_calibration()
+    except Exception:
+        pass
+    try:  # existing parties get the current Live look (P2-F), in the background
+        from .engine_routes import start_live_look_refresh
+
+        if os.environ.get("REFRESH_LIVE_LOOKS", "1") == "1":
+            start_live_look_refresh()
     except Exception:
         pass
 

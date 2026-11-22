@@ -63,6 +63,8 @@ WITHDRAWN = "withdrawn"
 
 
 
+# Bumped whenever the Live view's look changes: previews rendered with an older version are re-rendered (P2-F).
+LIVE_STRETCH_VERSION = 2
 LIVE_PREVIEW_EDGE = 1200  # Live view source size: 6248 px frames -> 1249 px (block of 5); phone screens are ~1200 px wide
 # Live view: exact rejection stack (preview size) while few lights; beyond that a persisted running clipped mean, so a
 # light's Live view costs the same at light 50 as at light 5 (QA ec77050 P1-1: it grew 0.5 s -> 7 s by light 12).
@@ -1278,12 +1280,48 @@ class StackSession:
         paths.update(self.render(image, preview=False))
         return paths
 
+    def _save_stf(self, live: dict, models) -> None:
+        """QA e8cd59c P2-E: keep the Live preview's exact stretch (and sky model) so full.jpg gets the same look."""
+        try:
+            tmp = self.root / "outputs" / "live_stf.tmp.npz"
+            with open(tmp, "wb") as fh:
+                np.savez(fh, models=models if models is not None else np.zeros((0,), np.float32),
+                         stf=np.frombuffer(json.dumps({**live, "stretch_version": LIVE_STRETCH_VERSION}).encode(), dtype=np.uint8))
+            os.replace(tmp, self.root / "outputs" / "live_stf.npz")
+        except OSError:
+            pass
+
+    def live_look_outdated(self) -> bool:
+        """The Live JPEG was rendered by an older Live stretch (P2-F: old parties kept the old blue/unstretched look)."""
+        if not (self.root / "outputs" / "preview.png").exists():
+            return False
+        p = self.root / "outputs" / "live_stf.npz"
+        try:
+            with np.load(p) as z:
+                return int(json.loads(bytes(z["stf"]).decode()).get("stretch_version", 0)) < LIVE_STRETCH_VERSION
+        except (OSError, ValueError, KeyError):
+            return True
+
+    def refresh_live_look(self) -> dict | None:
+        """Re-render the Live view of an existing stack with the current stretch (new version, pushed to the room)."""
+        src = self.root / "outputs" / "master_linear.npy"
+        if not src.exists():
+            return None
+        image = preview_source(np.load(src, mmap_mode="r"), LIVE_PREVIEW_EDGE)
+        with self._locked():
+            self.m["version"] += 1
+            self.m["live_look_refreshed"] = {"at": _now(), "version": self.m["version"], "stretch_version": LIVE_STRETCH_VERSION}
+        self.write_preview(np.asarray(image, dtype=np.float32))
+        return self.m["live_look_refreshed"]
+
     def write_preview(self, image: np.ndarray) -> str:
         """The live preview (preview.png, max 1600 px), stretched from a block-averaged copy of the master."""
         # The Live view is ALWAYS auto-stretched (live_autostretch: flatten + unlinked STF, sky at 0.25), with or
         # without darks/flats/bias, on every refresh. The user's stretch settings apply to the master downloads.
         display, live = live_autostretch(preview_source(image))
+        models = live.pop("_models", None)
         path = str(write_preview_png(self.root / "outputs" / "preview.png", display))
+        self._save_stf(live, models)
         report = {"params": StretchParams.from_dict(self.m["stretch"]).to_dict(), "live": live}
         # The party payload's preview URL carries last_render.version: publish it as soon as preview.png is
         # written (render() refreshes the report after the full-resolution files, same version).
@@ -1317,7 +1355,9 @@ class StackSession:
             "jpeg": str(write_jpeg(out / "master_share.jpg", display)),
         }
         if preview:
-            paths["preview"] = str(write_preview_png(out / "preview.png", live_autostretch(preview_source(image))[0]))
+            _disp, _live = live_autostretch(preview_source(image))
+            paths["preview"] = str(write_preview_png(out / "preview.png", _disp))
+            self._save_stf(_live, _live.pop("_models", None))
         with self._locked():
             self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report.to_dict(),
                                      "balance": channel_balance(display)}
