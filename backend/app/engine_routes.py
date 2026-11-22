@@ -687,8 +687,16 @@ def _live_worker(stack_id: str) -> None:
 
 
 def processing_count(stack_id: str) -> int:
+    """Lights received but not yet a sub (a light already stored as a sub that waits for its Live view counts once)."""
     with _ingest_lock:
-        return len(_inflight.get(stack_id, {}))
+        pending = set(_inflight.get(stack_id, {}))
+    if not pending:
+        return 0
+    try:
+        stored = {x.get("sha256") for x in _open(stack_id).m["subs"].values()}
+    except Exception:
+        stored = set()
+    return len(pending - stored)
 
 
 def resume_incoming() -> int:

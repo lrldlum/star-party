@@ -121,3 +121,21 @@ def test_stack_lock_shared_for_ingest_exclusive_for_background():
         assert not got  # a light waits for the (preemptible) writer
     t.join(2)
     assert got
+
+
+def test_processing_count_does_not_double_count_a_light_waiting_for_its_live_view(client, tmp_path, monkeypatch):  # noqa: F811
+    sid = _new(client)
+    gate = threading.Event()
+    real = engine_routes._live_worker
+    monkeypatch.setattr(engine_routes, "_live_worker", lambda stack_id: (gate.wait(10), real(stack_id)))
+    light = write_lights(tmp_path / "p", justin_rig(), 1)[0]
+    _post(client, sid, light)
+    import time
+    end = time.time() + 30
+    while time.time() < end and not engine_routes._open(sid).m["subs"]:
+        time.sleep(0.05)
+    assert engine_routes._open(sid).m["subs"]  # stored as a sub, Live view still to come
+    assert engine_routes.processing_count(sid) == 0
+    gate.set()
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
