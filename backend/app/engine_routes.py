@@ -342,8 +342,9 @@ def _quick_preview(stack_id: str, body: bytes, who: dict) -> dict:
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
                rig_id: int | None = Form(None), frame_type: str = Form("light"),
-               upload_id: str | None = Form(None),
+               upload_id: str | None = Form(None), job_id: str | None = Form(None),
                who: dict = Depends(current_member)):
+    _reject_cancelled(stack_id, str(who["id"]), job_id)
     ftype = (frame_type or "light").strip().lower()
     if ftype in CAL_KINDS:
         # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
@@ -396,6 +397,33 @@ class StreamStart(BaseModel):
     rig_id: int | None = None
     frame_type: str = "light"
     restart: bool = False  # drop bytes an earlier attempt left (the phone reads the file from the start again)
+    job_id: str | None = None  # the phone's copy job: once that job is cancelled or replaced, its streams get 409
+
+
+# QA e8cd59c P1-A: Cancel/Replace on the phone must stop lights that are already streaming. The phone tells the server
+# (POST .../jobs/{job_id}/cancel); from then on every start/PUT/complete/POST /subs carrying that job id gets 409 and
+# the job's half-sent streams are dropped. Kept per stack and member in <stack>/cancelled_jobs.json (last 200).
+_cancel_lock = threading.Lock()
+UPLOAD_ID_MAX = 128
+
+
+def _cancelled_path(stack_id: str) -> Path:
+    return stacks_root() / stack_id / "cancelled_jobs.json"
+
+
+def _job_cancelled(stack_id: str, member: str, job_id: str | None) -> bool:
+    if not job_id:
+        return False
+    p = _cancelled_path(stack_id)
+    try:
+        return f"{member}:{job_id}" in json.loads(p.read_text())
+    except (OSError, ValueError):
+        return False
+
+
+def _reject_cancelled(stack_id: str, member: str, job_id: str | None) -> None:
+    if _job_cancelled(stack_id, member, job_id):
+        raise HTTPException(409, "this copy job was cancelled or replaced on the phone; its files are not added")
 
 
 STREAM_MAX_BYTES = 400 * 1024 * 1024
@@ -419,6 +447,7 @@ def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_m
         raise HTTPException(422, f"frame_type must be light or one of {sorted(CAL_KINDS)}")
     if not (0 < body.size <= STREAM_MAX_BYTES):
         raise HTTPException(422, "size must be between 1 byte and 400 MB")
+    _reject_cancelled(stack_id, str(who["id"]), body.job_id)
     token = hashlib.sha256(f"{who['id']}:{body.upload_id}".encode()).hexdigest()[:24]
     data, meta = _stream_paths(stack_id, who, token)
     old = json.loads(meta.read_text()) if meta.exists() else None
@@ -426,8 +455,9 @@ def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_m
         data.unlink(missing_ok=True)  # a different file under the same upload_id: start over
         old = None
     if not old:
-        meta.write_text(json.dumps({"member": str(who["id"]), "upload_id": body.upload_id[:80], "filename": body.filename[-240:],
-                                    "size": body.size, "rig": body.rig, "rig_id": body.rig_id, "frame_type": ftype}))
+        meta.write_text(json.dumps({"member": str(who["id"]), "upload_id": body.upload_id[:UPLOAD_ID_MAX], "filename": body.filename[-240:],
+                                    "size": body.size, "rig": body.rig, "rig_id": body.rig_id, "frame_type": ftype,
+                                    "job_id": (body.job_id or "")[:80] or None}))
     if not data.exists():
         data.touch()
     return {"token": token, "offset": data.stat().st_size, "size": body.size}
@@ -438,6 +468,7 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
     data, meta = _stream_paths(stack_id, who, token)
     if not meta.exists() or json.loads(meta.read_text()).get("member") != str(who["id"]):
         raise HTTPException(404, "no such upload")
+    _reject_cancelled(stack_id, str(who["id"]), json.loads(meta.read_text()).get("job_id"))
     size = int(json.loads(meta.read_text())["size"])
     try:
         offset = int(request.headers.get("upload-offset", ""))
@@ -463,16 +494,56 @@ def stream_complete(stack_id: str, token: str, who: dict = Depends(current_membe
     meta = json.loads(meta_path.read_text())
     if meta.get("member") != str(who["id"]):
         raise HTTPException(404, "no such upload")
+    if _job_cancelled(stack_id, str(who["id"]), meta.get("job_id")):
+        data.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        raise HTTPException(409, "this copy job was cancelled or replaced on the phone; its files are not added")
     have = data.stat().st_size if data.exists() else 0
     if have != int(meta["size"]):
         raise HTTPException(409, f"{meta['filename']}: {have} of {meta['size']} bytes arrived; send the rest first")
     with open(data, "rb") as fh:
         res = upload_sub(stack_id, file=UploadFile(file=fh, filename=meta["filename"]), rig=meta.get("rig") or "default",
                          rig_id=meta.get("rig_id"), frame_type=meta.get("frame_type") or "light",
-                         upload_id=meta.get("upload_id"), who=who)
+                         upload_id=meta.get("upload_id"), job_id=None, who=who)
     data.unlink(missing_ok=True)
     meta_path.unlink(missing_ok=True)
     return res
+
+class JobCancel(BaseModel):
+    reason: str = "cancelled"
+
+
+@router.post("/{stack_id}/jobs/{job_id}/cancel")
+def cancel_job(stack_id: str, job_id: str, body: JobCancel | None = None, who: dict = Depends(current_member)):
+    """The phone cancelled or replaced a copy job: refuse anything more from it and drop its half-sent streams."""
+    if not re.match(r"^[A-Za-z0-9._:-]{1,80}$", job_id or ""):
+        raise HTTPException(422, "bad job id")
+    s = _open(stack_id)
+    _member_of(s, who)
+    member = str(who["id"])
+    with _cancel_lock:
+        p = _cancelled_path(stack_id)
+        try:
+            jobs = json.loads(p.read_text())
+        except (OSError, ValueError):
+            jobs = {}
+        jobs[f"{member}:{job_id}"] = {"at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()), "reason": (body.reason if body else "cancelled")[:40]}
+        jobs = dict(list(jobs.items())[-200:])
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(jobs))
+        os.replace(tmp, p)
+    dropped = 0
+    for m in _incoming(stack_id).glob("stream-*.meta"):
+        try:
+            meta = json.loads(m.read_text())
+        except (OSError, ValueError):
+            continue
+        if meta.get("member") == member and meta.get("job_id") == job_id:
+            m.with_suffix(".stream").unlink(missing_ok=True)
+            m.unlink(missing_ok=True)
+            dropped += 1
+    return {"cancelled": job_id, "streams_dropped": dropped}
+
 
 # ---------------------------------------------------------------- async ingest
 # The upload request only stores the bytes (streamed to disk while hashing) and answers 202. Calibrating,
@@ -528,7 +599,7 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
                 return JSONResponse({"sub": {**pending, "duplicate": True}, "version": s.m["version"], "processing": True}, status_code=202)
             pending = {"id": "p" + digest[:11], "status": "processing", "sha256": digest, "member": str(who["id"]),
                        "filename": file.filename or "sub.fits", "received_at": datetime.now(timezone.utc).isoformat(),
-                       "upload_id": (upload_id or "")[:80] or None}
+                       "upload_id": (upload_id or "")[:UPLOAD_ID_MAX] or None}
             meta = {**pending, "rig": rig, "rig_id": rig_id, "who": {"id": str(who["id"]), "name": who.get("name")}}
             os.replace(tmp_name, inc / f"{digest}.fits")
             tmp_name = None

@@ -341,7 +341,7 @@ class StackSession:
             "transform": None, "normalization": None, "weight": 0.0, "rejected_pixel_fraction": None,
             "calibrated": [], "channel": None,
             "rig_profile": rig_profile or mem.get("rig"),  # Profile rig snapshot: name, camera, scale, FOV
-            "upload_id": (upload_id or "")[:80] or None,  # the phone's id for this upload: a retry is matched by it too
+            "upload_id": (upload_id or "")[:128] or None,  # the phone's id for this upload: a retry is matched by it too
         }
         t0 = time.time()
         try:
