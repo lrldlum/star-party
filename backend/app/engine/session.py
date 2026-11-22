@@ -52,7 +52,7 @@ from .fitsio import load_fits
 from .integrate import IntegrationParams, RunningStack, compute_normalization, integrate, robust_stats
 from .outputs import write_jpeg, write_master_fits, write_png16, write_preview_png, write_tiff16
 from .stars import assess, detect_stars, luminance
-from .stretch import StretchParams, apply_stretch, channel_balance
+from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
 FULL_CAL = {"bias", "dark", "flat"}  # a light calibrated on arrival with all three needs no kept raw
 
@@ -1194,12 +1194,15 @@ class StackSession:
 
     def write_preview(self, image: np.ndarray) -> str:
         """The live preview (preview.png, max 1600 px), stretched from a block-averaged copy of the master."""
-        display, report = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+        # The Live view is ALWAYS auto-stretched (live_autostretch: flatten + unlinked STF, sky at 0.25), with or
+        # without darks/flats/bias, on every refresh. The user's stretch settings apply to the master downloads.
+        display, live = live_autostretch(preview_source(image))
         path = str(write_preview_png(self.root / "outputs" / "preview.png", display))
+        report = {"params": StretchParams.from_dict(self.m["stretch"]).to_dict(), "live": live}
         # The party payload's preview URL carries last_render.version: publish it as soon as preview.png is
         # written (render() refreshes the report after the full-resolution files, same version).
         with self._locked():
-            self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report.to_dict(),
+            self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report,
                                      "balance": channel_balance(display), "preview_only": True}
         if self.on_preview:
             try:
@@ -1228,7 +1231,7 @@ class StackSession:
             "jpeg": str(write_jpeg(out / "master_share.jpg", display)),
         }
         if preview:
-            paths["preview"] = str(write_preview_png(out / "preview.png", display))
+            paths["preview"] = str(write_preview_png(out / "preview.png", live_autostretch(preview_source(image))[0]))
         with self._locked():
             self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report.to_dict(),
                                      "balance": channel_balance(display)}

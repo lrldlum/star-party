@@ -411,3 +411,131 @@ def channel_balance(display: np.ndarray) -> dict:
         "sky_rgb": [round(float(v), 4) for v in sky],
         "green_excess": round(float(sky[1] - 0.5 * (sky[0] + sky[2])), 4),
     }
+
+
+# ----------------------------------------------------------------------------------------------- live preview
+LIVE_TARGET_BACKGROUND = 0.25
+
+
+def _tile_sky(plane: np.ndarray, gy: int, gx: int):
+    """Sky level per tile (median of the tile without its stars) with the tile centres; NaN where empty."""
+    h, w = plane.shape
+    g = np.full((gy, gx), np.nan)
+    for i in range(gy):
+        for j in range(gx):
+            t = plane[i * h // gy:(i + 1) * h // gy, j * w // gx:(j + 1) * w // gx]
+            t = t[np.isfinite(t)]
+            if t.size < 32:
+                continue
+            med = float(np.median(t))
+            madn = 1.4826 * float(np.median(np.abs(t - med)))
+            sky = t[t < med + 2.0 * madn] if madn > 0 else t
+            g[i, j] = float(np.median(sky)) if sky.size else med
+    return g
+
+
+def _radial_model(plane: np.ndarray, gy: int = 16, gx: int = 24) -> np.ndarray:
+    """Vignetting + gradient: a + tilt + saddle + r^2, r^4, r^6, fitted robustly to the tile skies (tiles that
+    stand ABOVE the fit, i.e. the object, are rejected over a few rounds). Extrapolates sensibly to the corners."""
+    h, w = plane.shape
+    g = _tile_sky(plane, gy, gx)
+    ii, jj = np.nonzero(np.isfinite(g))
+    if ii.size < 12:
+        return np.full(plane.shape, float(np.nanmedian(g)) if np.isfinite(g).any() else 0.0, np.float32)
+    ys = ((ii + 0.5) * h / gy - h / 2) / (w / 2)
+    xs = ((jj + 0.5) * w / gx - w / 2) / (w / 2)
+    vs = g[ii, jj]
+
+    def terms(y, x):
+        r2 = x * x + y * y
+        return [np.ones_like(x), x, y, x * y, x * x - y * y, r2, r2 * r2, r2 * r2 * r2]
+
+    A = np.stack(terms(ys, xs), axis=1)
+    keep = np.ones(vs.size, bool)
+    coef = np.linalg.lstsq(A, vs, rcond=None)[0]
+    for _ in range(5):
+        coef = np.linalg.lstsq(A[keep], vs[keep], rcond=None)[0]
+        res = vs - A @ coef
+        sd = 1.4826 * float(np.median(np.abs(res[keep]))) or 1e-12
+        new = res < 2.5 * sd
+        if new.sum() < A.shape[1] + 4 or (new == keep).all():
+            break
+        keep = new
+    yy = ((np.arange(h) + 0.5 - h / 2) / (w / 2))[:, None]
+    xx = ((np.arange(w) + 0.5 - w / 2) / (w / 2))[None, :]
+    return sum(c * t for c, t in zip(coef, terms(yy, xx))).astype(np.float32)
+
+
+def _residual_grid_model(plane: np.ndarray, gy: int = 12, gx: int = 18) -> np.ndarray:
+    """What the radial fit leaves (off-centre glow, patchy gradient): a coarse tile grid, object tiles replaced by
+    their neighbourhood, smoothed, cubic-upsampled."""
+    from scipy.ndimage import gaussian_filter, median_filter, zoom
+
+    h, w = plane.shape
+    g = _tile_sky(plane, gy, gx)
+    if not np.isfinite(g).any():
+        return np.zeros(plane.shape, np.float32)
+    g = np.where(np.isfinite(g), g, np.nanmedian(g))
+    for _ in range(3):
+        ref = median_filter(g, size=5, mode="nearest")
+        d = g - ref
+        sd = 1.4826 * float(np.median(np.abs(d))) or 1e-12
+        bad = d > 2.5 * sd
+        if not bad.any():
+            break
+        g = np.where(bad, ref, g)
+    g = gaussian_filter(g, 1.0, mode="nearest")
+    m = zoom(g, (h / gy, w / gx), order=3, mode="nearest", grid_mode=True)
+    out = np.empty(plane.shape, np.float32)
+    out[: m.shape[0], : m.shape[1]] = m[:h, :w]
+    if m.shape[0] < h:
+        out[m.shape[0]:] = out[m.shape[0] - 1]
+    if m.shape[1] < w:
+        out[:, m.shape[1]:] = out[:, m.shape[1] - 1: m.shape[1]]
+    return out
+
+
+def background_model(plane: np.ndarray) -> np.ndarray:
+    """Smooth sky model of one channel (what flats + gradient removal would take out): radial vignetting fit plus
+    a coarse residual grid. Tuned on Justin's uncalibrated IC 342 subs (2600MC): flat sky, galaxy kept."""
+    r = _radial_model(plane)
+    return r + _residual_grid_model(plane - r)
+
+
+def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, shadows_clip: float = -2.8,
+                     flatten: bool = True) -> tuple[np.ndarray, dict]:
+    """The Live view look, the same on every refresh whatever calibration the stack has (none, darks, flats, all):
+
+    1. per channel, subtract a smooth sky model (vignetting / gradient) and put the sky back at its median;
+    2. background neutralization + STF per channel (unlinked): black point at median - 2.8 * MAD, midtones so the
+       sky lands on ``target`` (0.25) in R, G and B alike, so there is no colour cast and no dark corners.
+    Returns (display float32 HxWx3 in [0, 1], report)."""
+    data = np.asarray(image, dtype=np.float32)
+    rgb = np.repeat(data[..., None], 3, axis=2) if data.ndim == 2 else data[..., :3]
+    finite = np.isfinite(rgb).all(axis=2)
+    out = np.zeros(rgb.shape, dtype=np.float32)
+    report = {"mode": "live_stf", "target_background": target, "flatten": flatten, "black": [], "midtones": [], "sky": []}
+    for c in range(3):
+        p = rgb[..., c].astype(np.float32, copy=True)
+        if not finite.any():
+            break
+        fill = float(np.median(p[finite]))
+        p[~finite] = fill
+        if flatten:
+            model = background_model(np.where(finite, p, np.nan))
+            p = p - model + float(np.median(model[finite]))
+        v = p[finite]
+        lo, hi = float(np.min(v)), float(np.percentile(_sample(v), 99.995))
+        span = max(hi - lo, 1e-12)
+        x = np.clip((p - lo) / span, 0, 1)
+        med, madn = _median_madn(x[finite])
+        c0 = float(np.clip(med + shadows_clip * madn, 0, med)) if madn > 0 else 0.0
+        bg = (med - c0) / max(1 - c0, 1e-9)
+        m = float(mtf(target, bg)) if 0 < bg < 1 else 0.5
+        m = float(np.clip(m if np.isfinite(m) else 0.5, 1e-6, 1 - 1e-6))
+        out[..., c] = mtf(m, np.clip((x - c0) / max(1 - c0, 1e-9), 0, 1))
+        report["black"].append(c0)
+        report["midtones"].append(m)
+        report["sky"].append(med)
+    out[~finite] = 0.0
+    return np.clip(out, 0, 1), report
