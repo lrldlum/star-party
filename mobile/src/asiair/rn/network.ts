@@ -2,14 +2,15 @@
 import NetInfo from "@react-native-community/netinfo";
 import { Platform } from "react-native";
 
-export type WifiInfo = { ssid: string | null; ipAddress: string | null; internet: boolean | null };
+export type WifiInfo = { ssid: string | null; ipAddress: string | null; internet: boolean | null; type?: string | null; subnet?: string | null };
 
 export async function wifiInfo(): Promise<WifiInfo> {
   const s = await NetInfo.fetch();
   const d: any = s.details ?? {};
   // iOS only reveals the SSID with the wifi-info entitlement + location permission;
   // without it we still probe 10.0.0.1, so a missing name is not fatal.
-  return { ssid: s.type === "wifi" ? d.ssid ?? null : null, ipAddress: d.ipAddress ?? null, internet: s.isInternetReachable };
+  return { ssid: s.type === "wifi" ? d.ssid ?? null : null, ipAddress: d.ipAddress ?? null, internet: s.isInternetReachable,
+    type: Platform.OS === "web" ? null : s.type ?? null, subnet: d.subnet ?? null };
 }
 
 export function onInternetBack(cb: () => void): () => void {

@@ -41,6 +41,32 @@ export function isAsiairSsid(ssid?: string | null): boolean {
   return !!ssid && ASIAIR_SSID.test(ssid);
 }
 
+const ip4 = (s: string | null | undefined) => {
+  const m = String(s ?? "").match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)(?::\d+)?$/);
+  return m ? m.slice(1, 5).map(Number) : null;
+};
+
+/**
+ * Quick "are we even on the ASIAIR's network?" check before any SMB probe (each probe can wait seconds).
+ * Returns a plain sentence to show, or null to go ahead. Only blocks on clear evidence: no Wi-Fi at all
+ * (cellular / none), or a typed ASIAIR address outside the phone's Wi-Fi subnet.
+ */
+export function asiairNetworkProblem(net: { type?: string | null; ipAddress?: string | null; subnet?: string | null; ssid?: string | null } | null,
+                                     manualHost?: string | null): string | null {
+  if (!net) return null;
+  if (net.type === "none") return "Your phone has no network. Join the ASIAIR's Wi-Fi (ASIAIR_…) or the Wi-Fi the ASIAIR is on, then tap Find again.";
+  if (net.type === "cellular") return "Your phone is on cellular, not Wi-Fi. Join the ASIAIR's Wi-Fi (ASIAIR_…) or the Wi-Fi the ASIAIR is on, then tap Find again.";
+  const host = ip4(manualHost), me = ip4(net.ipAddress);
+  if (net.type === "wifi" && host && me && host[0] !== 127) {
+    const mask = ip4(net.subnet) ?? [255, 255, 255, 0];
+    if (host.some((v, i) => (v & mask[i]) !== (me[i] & mask[i]))) {
+      return `The ASIAIR address ${manualHost} is not on this Wi-Fi${net.ssid ? ` (${net.ssid})` : ""}: your phone is ${net.ipAddress}. ` +
+        "Join the ASIAIR's Wi-Fi or the network it is on, or check the address.";
+    }
+  }
+  return null;
+}
+
 export function subnetHosts(localIp: string): string[] {
   const m = localIp.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (!m) return [];

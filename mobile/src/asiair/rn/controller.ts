@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import { api, getPairedAsiair, getServer, getToken, setPairedAsiair } from "../../api";
 import type { AsiairConnection } from "../connection";
-import { discoverAsiair, DiscoveryStep, isAsiairSsid } from "../discovery";
+import { discoverAsiair, DiscoveryStep, isAsiairSsid, asiairNetworkProblem } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
 import { groupSubs, lightSources, LightSource, listCalibration, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
 import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
@@ -242,6 +242,12 @@ export const asiair = {
     await this.disconnect();
     set({ phase: "discovering", steps: [], error: null });
     const wifi = await this.refreshWifi();
+    const problem = asiairNetworkProblem(wifi, manualHost || null);
+    if (problem) {
+      diag("error", { where: "asiair_network", error: problem, netType: wifi?.type ?? null });
+      set({ phase: "error", steps: [], error: problem });
+      return false;
+    }
     const { found, steps } = await discoverAsiair({
       connector: rnConnector,
       ssid: wifi?.ssid,
