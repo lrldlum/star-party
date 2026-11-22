@@ -13,16 +13,18 @@ import { MemoryQueueStore, UploadQueue, type UploadItem } from "../src/asiair/up
 
 const MB = 1024 * 1024;
 
-test("requestExpired: bytes still arriving keep a READ alive past the old fixed 8 s", () => {
+test("requestExpired: only no progress times a request out, never total time while bytes arrive (QA P2-4)", () => {
   const base = { sentAt: 0, rate: 0.5 * 1e6, bytesAhead: 4 * MB, stallMs: STALL_FLOOR_MS };
-  // 40 s after send, last byte 1 s ago, 4 MB ahead at 0.5 MB/s => deadline 30 + 16.8 s: alive.
   assert.equal(requestExpired({ ...base, now: 40_000, lastRxAt: 39_000 }), null);
   // Nothing received for 31 s: stalled.
   assert.equal(requestExpired({ ...base, now: 31_001, lastRxAt: 0 }), "stall");
-  // Trickling, but far beyond what the bytes ahead should take.
-  assert.equal(requestExpired({ ...base, now: 60_000, lastRxAt: 59_900 }), "deadline");
-  // No measurement yet: floor rate 32 KB/s => a 1 MB READ gets 30 + 64 s while bytes trickle.
-  assert.equal(requestExpired({ now: 80_000, sentAt: 0, lastRxAt: 79_000, rate: 0, bytesAhead: MB, stallMs: 30_000 }), null);
+  // Trickling for a long time (a deep queue ahead on a slow link): still alive.
+  assert.equal(requestExpired({ ...base, now: 600_000, lastRxAt: 599_900 }), null);
+  // The QA case: 52 s after send on a 9.4 MB/s link with bytes arriving: alive (was "timed out (52 s, 9.40 MB/s)").
+  assert.equal(requestExpired({ now: 52_000, sentAt: 0, lastRxAt: 51_990, rate: 9.4e6, bytesAhead: 4 * MB, stallMs: 30_000 }), null);
+  // Its own answer is lost: a later request was answered 31 s ago while bytes kept arriving.
+  assert.equal(requestExpired({ now: 61_000, sentAt: 0, lastRxAt: 60_900, stallMs: 30_000, overtakenAt: 30_000 }), "skipped");
+  assert.equal(requestExpired({ now: 50_000, sentAt: 0, lastRxAt: 49_900, stallMs: 30_000, overtakenAt: 30_000 }), null);
 });
 
 test("SmbClient.checkTimeouts: rejects only expired requests, with an SmbTimeoutError naming the reason", () => {

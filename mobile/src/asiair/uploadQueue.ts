@@ -47,6 +47,8 @@ export type Sender = (item: UploadItem, signal?: AbortSignal) => Promise<SendRes
 export type QueueOptions = {
   baseDelayMs?: number;
   maxDelayMs?: number;
+  /** Jitter source (tests). */
+  random?: () => number;
   now?: () => number;
   join?: (stackId: string) => Promise<void>;
   onChange?: (items: UploadItem[]) => void;
@@ -171,9 +173,11 @@ export class UploadQueue {
     return c;
   }
 
+  /** Exponential backoff with jitter (0.75-1.25x), so phones and files do not retry in lockstep every 2-4 s. */
   private delay(attempts: number) {
     const base = this.o.baseDelayMs ?? 2000;
-    return Math.min(this.o.maxDelayMs ?? 30000, base * 2 ** Math.max(0, attempts - 1));
+    const d = Math.min(this.o.maxDelayMs ?? 30000, base * 2 ** Math.max(0, attempts - 1));
+    return Math.round(d * (0.75 + 0.5 * (this.o.random ?? Math.random)()));
   }
 
   /** Retry everything now (e.g. the phone just got internet back). */
@@ -321,7 +325,20 @@ export class UploadQueue {
         item.subId = res.body?.sub?.id ?? res.body?.sub?.sub_id;
         item.subStatus = res.body?.sub?.status;
         r.uploaded++;
-      } else if (res.status === 401 || res.status === 408 || res.status === 429 || res.status >= 500) {
+      } else if (res.status === 408 || res.status === 429 || res.status >= 500) {
+        // The server (or Cloudflare / a proxy in front of it) is down or overloaded: same as not answering.
+        // Classified + reported (upload_error), backed off, and the rest of the queue waits too (no hammering).
+        const c = classifyHttpStatus(res.status, res.body?.detail);
+        this.o.onUploadError?.(item, c);
+        item.state = "queued";
+        item.error = c.message;
+        item.errorKind = c.kind;
+        item.nextAt = this.now() + this.delay(item.attempts);
+        r.waiting++;
+        r.offline = true;
+        await this.persist();
+        break;
+      } else if (res.status === 401) {
         item.state = "queued";
         item.error = `HTTP ${res.status}: ${res.body?.detail ?? "will retry"}`;
         item.nextAt = this.now() + this.delay(item.attempts);
@@ -382,6 +399,14 @@ export function classifyUploadError(e: unknown, online: boolean | null = null): 
     return out("network", `Network error reaching the server (${raw}); retrying`);
   }
   return out("unknown", `Upload failed: ${raw}; retrying`);
+}
+
+/** An HTTP answer that means "try again later": 5xx (incl. Cloudflare 52x), 408, 429. */
+export function classifyHttpStatus(status: number, detail?: unknown): ClassifiedUploadError {
+  const raw = `HTTP ${status}${detail ? `: ${String(detail).slice(0, 120)}` : ""}`;
+  if (status === 429) return { kind: "server_unreachable", message: `The server is busy (${raw}); retrying`, retry: true, raw };
+  if (status === 408) return { kind: "timeout", message: `The server timed out (${raw}); retrying`, retry: true, raw };
+  return { kind: "server_unreachable", message: `The server is not answering (${raw}); retrying`, retry: true, raw };
 }
 
 /** A programming/build problem (not the network): retrying will not help, so the item fails with this text. */

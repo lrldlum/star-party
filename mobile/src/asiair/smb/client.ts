@@ -47,18 +47,17 @@ export class SmbTimeoutError extends SmbLinkError {}
 
 /** Floor for a request with nothing arriving on the socket: a slow hotspot can take far longer than 8 s per 1 MB READ. */
 export const STALL_FLOOR_MS = 30000;
-const MIN_RATE = 32 * 1024; // bytes/s assumed before (or below) any measurement
 
 /**
- * Progress-based request deadline. A request fails only when (a) nothing at all has arrived on the socket for
- * stallMs since it was sent (or since the last byte), or (b) it is far past what the bytes queued ahead of it
- * (including itself) should take at the measured throughput: stallMs + 2 x bytesAhead / rate. Bytes still
- * arriving keep every request alive.
+ * No-progress request timeout (QA ec77050 P2-4: a total-time "deadline" cut a READ at 52 s on a clean 9.4 MB/s link
+ * while bytes were still arriving). A request fails only when (a) nothing at all has arrived on the socket for stallMs
+ * since it was sent (or since the last byte): "stall"; or (b) its own reply is missing although a request sent after
+ * it was answered stallMs ago (the link works, this answer was lost): "skipped". Bytes still arriving for requests
+ * ahead of it keep it alive, however long the queue ahead takes. (rate/bytesAhead are accepted and ignored.)
  */
-export function requestExpired(o: { now: number; sentAt: number; lastRxAt: number; rate: number; bytesAhead: number; stallMs: number }): "stall" | "deadline" | null {
+export function requestExpired(o: { now: number; sentAt: number; lastRxAt: number; stallMs: number; overtakenAt?: number; rate?: number; bytesAhead?: number }): "stall" | "skipped" | null {
   if (o.now - Math.max(o.sentAt, o.lastRxAt) > o.stallMs) return "stall";
-  const r = Math.max(o.rate, MIN_RATE);
-  if (o.now > o.sentAt + o.stallMs + (2 * o.bytesAhead * 1000) / r) return "deadline";
+  if (o.overtakenAt && o.now - o.overtakenAt > o.stallMs) return "skipped";
   return null;
 }
 
@@ -86,7 +85,7 @@ export type DirEntry = { name: string; isDirectory: boolean; size: number; mtime
 export type FileStat = { size: number; mtime: number; isDirectory: boolean };
 
 type Response = { status: number; command: number; flags: number; messageId: number; treeId: number; sessionId: Uint8Array; body: Uint8Array; raw: Uint8Array };
-type Pending = { resolve: (r: Response) => void; reject: (e: Error) => void; sentAt: number; expect: number; command: number };
+type Pending = { resolve: (r: Response) => void; reject: (e: Error) => void; sentAt: number; expect: number; command: number; overtakenAt?: number };
 
 export type ConnectOptions = {
   credentials?: Credentials[];
@@ -200,6 +199,8 @@ export class SmbClient {
     const p = this.pending.get(messageId);
     if (!p) return;
     this.pending.delete(messageId);
+    const now = Date.now();
+    for (const q of this.pending.values()) if (q.sentAt < p.sentAt && !q.overtakenAt) q.overtakenAt = now; // answered out of order
     p.resolve({ status, command: u16(m, 12), flags, messageId, treeId: u32(m, 36), sessionId: m.slice(40, 48), body: m.subarray(64), raw: m });
   }
 
@@ -236,19 +237,17 @@ export class SmbClient {
     this.watchdog = null;
   }
 
-  /** Fail requests that are stalled or far past their byte-based deadline (see requestExpired). */
+  /** Fail requests that made no progress (see requestExpired): never on total time while bytes arrive. */
   checkTimeouts(now = Date.now()) {
     if (!this.pending.size) return this.stopWatchdog();
-    let ahead = 0;
     for (const [id, p] of [...this.pending.entries()]) {
-      ahead += p.expect;
-      const why = requestExpired({ now, sentAt: p.sentAt, lastRxAt: this.lastRxAt, rate: this.rxRate, bytesAhead: ahead, stallMs: this.stallMs });
+      const why = requestExpired({ now, sentAt: p.sentAt, lastRxAt: this.lastRxAt, stallMs: this.stallMs, overtakenAt: p.overtakenAt });
       if (!why) continue;
       this.pending.delete(id);
       const secs = Math.round((now - Math.max(p.sentAt, this.lastRxAt)) / 1000);
       p.reject(new SmbTimeoutError(why === "stall"
         ? `SMB request ${p.command} timed out (nothing received for ${secs} s)`
-        : `SMB request ${p.command} timed out (${Math.round((now - p.sentAt) / 1000)} s, ${(this.rxRate / 1e6).toFixed(2)} MB/s link)`));
+        : `SMB request ${p.command} timed out (no answer ${Math.round((now - (p.overtakenAt ?? now)) / 1000)} s after later requests were answered)`));
     }
     if (!this.pending.size) this.stopWatchdog();
   }

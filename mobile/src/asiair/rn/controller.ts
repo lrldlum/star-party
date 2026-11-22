@@ -12,7 +12,7 @@ import { groupSubs, lightSources, LightSource, listCalibration, listLights, read
 import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
 import { diag } from "../../diag";
 import { calibrationPlan } from "../wizard";
-import { runLightsFirst } from "../pipeline";
+import { copyCalibrationYielding, runLightsFirst } from "../pipeline";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
@@ -211,6 +211,7 @@ let copyJobId: string | null = null;
 let lastReadMark = 0;
 let lastUpMark = 0;
 let jobPhase: "lights" | "calibration" | null = null;
+let calYield = false;
 let currentCopy: Promise<any> | null = null;
 /** MB/s (10^6 bytes) over a span, or null when too short to mean anything. */
 function rate(bytes: number, ms: number) {
@@ -224,7 +225,9 @@ function getSync(): AsiairSync {
       localRoot: asiairRoot(),
       settleMs: 1500,
       // Stop a copy that belongs to a cancelled or replaced job, as well as an explicit Stop.
-      signal: { get aborted() { return abort.aborted || (copyJobId !== null && copyJobId !== (state.job?.id ?? null)); } } as any,
+      // calYield: the live watch found a new light mid-calibration; the calibration copy in hand stops (its .part is
+      // kept and resumed right after the light), see tickWatchOnce and copyCalibrationYielding.
+      signal: { get aborted() { return abort.aborted || (copyJobId !== null && copyJobId !== (state.job?.id ?? null)) || (calYield && jobPhase === "calibration"); } } as any,
       // Up to 4 x 1 MB READs in flight; steps down to 256 KB x2 then 64 KB x1 after a timeout, back up after
       // reads succeed again (readTuner.ts). Still read-only.
       window: 4,
@@ -612,12 +615,18 @@ async function tickWatchOnce() {
     // whole run deadlocked the job right after the lights (calibration never started). Wait only while the job
     // is NOT in its calibration phase (lights copying/draining, setup), then for the one calibration file in hand.
     while (running && jobPhase !== "calibration") await new Promise((r) => setTimeout(r, 500));
-    if (running && jobPhase === "calibration" && currentCopy) await currentCopy.catch(() => {});
+    // List first (a few small requests): only when a new light is there does the calibration copy in hand stop
+    // (calYield; its .part is kept and resumes right after this light), instead of the light waiting for it.
     const shares = [...new Set((w.sources.length ? w.sources.map((k) => k.split("|")[0]) : state.shares))];
     const roots = [...new Set(w.sources.map((k) => k.split("|")[1]).filter(Boolean))];
     const listed: RemoteSub[] = [];
     for (const share of shares) listed.push(...(await listLights(conn, share, roots.length ? { roots } : {})));
     const fresh = newSubs(listed, state.watch!);
+    if (fresh.length && running && jobPhase === "calibration" && currentCopy) {
+      calYield = true;
+      diag("watch_preempt_calibration", { jobId: state.job?.id, lights: fresh.length });
+      try { await currentCopy.catch(() => {}); } finally { calYield = false; }
+    }
     let added: RemoteSub[] = [];
     if (fresh.length) {
       const q = await getQueue();
@@ -706,13 +715,12 @@ async function runJobOnce() {
         let results: Awaited<ReturnType<AsiairSync["syncOnce"]>> = [];
         if (phase === "lights") results = await getSync().syncOnce(remaining);
         else {
-          for (const f of remaining) {
-            if (watchBusy) await watchBusy.catch(() => {}); // a live-watch light goes first
-            if (abort.aborted) break;
-            currentCopy = getSync().syncOnce([f]);
-            results.push(...(await currentCopy));
-            currentCopy = null;
-          }
+          results = await copyCalibrationYielding(remaining, {
+            copyOne: (f) => getSync().syncOnce([f]),
+            beforeEach: async () => { if (watchBusy) await watchBusy.catch(() => {}); }, // a live-watch light goes first
+            stopped: () => abort.aborted || !mine(),
+            onCopy: (p) => { currentCopy = p; },
+          });
         }
         copyJobId = null;
         if (!mine()) return false; // cancelled or replaced while copying
