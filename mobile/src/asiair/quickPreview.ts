@@ -69,3 +69,36 @@ export async function reducedFits(read: ReadAt, o: { k?: number; window?: number
   out.set(data, hdr.length);
   return out;
 }
+
+type Openable = { read: ReadAt; close: () => Promise<void> };
+
+/** A flaky link drops or stalls the SMB session: reopen the file once for all in-flight reads and re-read only the
+ * failed range (at most `maxRetries` times in all). */
+export function retryingReader(open: () => Promise<Openable>, stopped: () => boolean, maxRetries = 6, pauseMs = 1000) {
+  let f: Openable | null = null;
+  let first: Promise<void> | null = null;
+  let reopening: Promise<void> | null = null;
+  let retries = 0;
+  const read: ReadAt = async (o, l) => {
+    first ??= open().then((x) => { f = x; }, () => { f = null; });
+    await first;
+    for (;;) {
+      const mine = f;
+      try {
+        if (!mine) throw new Error("ASIAIR file not open");
+        return await mine.read(o, l);
+      } catch (e) {
+        if (stopped() || ++retries > maxRetries) throw e;
+        if (f === mine) {
+          reopening ??= (async () => {
+            await new Promise((ok) => setTimeout(ok, pauseMs));
+            await mine?.close().catch(() => {});
+            f = await open().catch(() => null);
+          })().finally(() => { reopening = null; });
+        }
+        await reopening;
+      }
+    }
+  };
+  return { read, retries: () => retries, close: async () => { await f?.close().catch(() => {}); } };
+}

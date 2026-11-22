@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reducedFits } from "../src/asiair/quickPreview";
+import { reducedFits, retryingReader } from "../src/asiair/quickPreview";
 import { parseFitsHeader } from "../src/asiair/fits";
 
 function fits(W: number, H: number): Uint8Array {
@@ -36,4 +36,29 @@ test("quick preview: not a 2-D mosaic (an RGB cube) -> nothing to send", async (
   const s = String.fromCharCode(...src.subarray(0, 2880)).replace("NAXIS   =                    2", "NAXIS   =                    3");
   src.set(Uint8Array.from(s, (c) => c.charCodeAt(0)));
   assert.equal(await reducedFits(async (o, l) => src.slice(o, o + l)), null);
+});
+
+test("quick preview on a flaky link: a dropped session is reopened once for all reads, failed rows re-read, same result", async () => {
+  const W = 64, H = 48, src = fits(W, H);
+  const clean = (await reducedFits(async (o, l) => src.slice(o, o + l), { k: 4 }))!;
+  let opens = 0, calls = 0;
+  const open = async () => {
+    const gen = ++opens;
+    return { read: async (o: number, l: number) => {
+      calls++;
+      if (gen === 1 && calls > 3) throw new Error("SMB request 8 timed out (nothing received for 31 s)"); // session dies
+      return src.slice(o, o + l);
+    }, close: async () => {} };
+  };
+  const rr = retryingReader(open, () => false, 6, 1);
+  const out = (await reducedFits(rr.read, { k: 4, window: 4 }))!;
+  assert.deepEqual(out, clean);
+  assert.equal(opens, 2); // one reopen shared by the in-flight reads
+  assert.ok(rr.retries() >= 1 && rr.retries() <= 4);
+});
+
+test("quick preview: gives up after the retry budget (the full copy then goes ahead)", async () => {
+  const rr = retryingReader(async () => ({ read: async () => { throw new Error("link down"); }, close: async () => {} }), () => false, 2, 1);
+  await assert.rejects(reducedFits(rr.read), /link down/);
+  assert.equal(rr.retries(), 3);
 });

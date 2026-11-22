@@ -13,7 +13,7 @@ import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
 import { diag } from "../../diag";
 import { calibrationPlan } from "../wizard";
 import { copyCalibrationYielding, runLightsFirst } from "../pipeline";
-import { reducedFits } from "../quickPreview";
+import { reducedFits, retryingReader } from "../quickPreview";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
@@ -203,28 +203,27 @@ const streamHttp: StreamHttp = async (method, path, init) => {
 };
 // QA ec77050 P2-1: before the first full light of a new job, send a reduced first look (every 8th Bayer block, about
 // 1/8 of the file read, ~0.8 MB sent for a 2600MC frame) so a slow ASIAIR link shows something in seconds instead of
-// minutes. Best effort, capped at 45 s; the server shows it only until the first real Live view.
+// minutes. Best effort, capped at 90 s (a dropped session is reopened and only the failed rows re-read); the server shows it only until the first real Live view.
 const quickSent = new Set<string>();
 async function sendQuickPreview(sub: { share: string; path: string; name: string } | undefined, stackId: string) {
   if (!sub || !conn || quickSent.has(stackId)) return;
   quickSent.add(stackId);
   const t0 = Date.now();
   let stop = false;
-  const timer = setTimeout(() => { stop = true; }, 45000);
+  const timer = setTimeout(() => { stop = true; }, 90000);
+  const rr = retryingReader(async () => (await conn!.tree(sub.share)).openRead(sub.path), () => stop || abort.aborted || !conn);
   try {
-    const tree = await conn.tree(sub.share);
-    const f = await tree.openRead(sub.path);
     let bytes: Uint8Array | null;
     try {
-      bytes = await reducedFits((o, l) => f.read(o, l), { stopped: () => stop || abort.aborted });
+      bytes = await reducedFits(rr.read, { stopped: () => stop || abort.aborted });
     } finally {
-      await f.close().catch(() => {});
+      await rr.close();
     }
     if (!bytes) return;
     const r = await streamHttp("POST", `/api/stacks/${stackId}/quick_preview`, { body: bytes, headers: { "Content-Type": "application/fits" }, timeoutMs: 30000 });
-    diag("quick_preview", { stackId, file: sub.name, bytes: bytes.length, ms: Date.now() - t0, status: r.status, used: r.body?.used ?? null });
+    diag("quick_preview", { stackId, file: sub.name, bytes: bytes.length, ms: Date.now() - t0, retries: rr.retries(), status: r.status, used: r.body?.used ?? null });
   } catch (e) {
-    diag("quick_preview", { stackId, file: sub.name, ms: Date.now() - t0, error: (e as Error).message });
+    diag("quick_preview", { stackId, file: sub.name, ms: Date.now() - t0, retries: rr.retries(), error: (e as Error).message });
   } finally {
     clearTimeout(timer);
   }
