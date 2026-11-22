@@ -56,12 +56,40 @@ export async function fetchConfiguredServer(url = CONFIG_URL, f: FetchLike = fet
 let lastTry = 0;
 let inflight: Promise<string | null> | null = null;
 
+// ---- When may the app leave its current server? (Nov 22 2026: an api restart of ~5-20 s made the app hop to
+// another server and keep uploading there, where its token was not valid: 401 forever, calibration never landed.)
+export type DownReason = "dead_tunnel" | "unreachable";
+export const HOP_AFTER_MS = 45000; // an api restart is over well within this; a tunnel that moved is not
+const downSince = new Map<string, number>();
+const norm = (s: string) => s.replace(/\/+$/, "");
+
+/** The server answered: forget any outage. */
+export function markServerUp(server: string) { downSince.delete(norm(server)); }
+/** The server did not answer; returns how long it has been down (ms). */
+export function markServerDown(server: string, now = Date.now()): number {
+  const k = norm(server);
+  if (!downSince.has(k)) downSince.set(k, now);
+  return now - downSince.get(k)!;
+}
+/**
+ * Leave `server` for another one? Never from a non-https server (a local/dev/QA api: it must never be swapped
+ * for production), at once when Cloudflare says the tunnel itself is gone (530), otherwise only after it has been
+ * unreachable for `sustainMs` (a restart or a Wi-Fi blip is not a reason to move the upload queue elsewhere).
+ */
+export function mayLeaveServer(server: string, reason: DownReason, now = Date.now(), sustainMs = HOP_AFTER_MS): boolean {
+  if (!/^https:\/\//i.test(server.trim())) return false;
+  if (reason === "dead_tunnel") return true;
+  const since = downSince.get(norm(server));
+  return since !== undefined && now - since >= sustainMs;
+}
+
 /**
  * If `current` does not answer, switch to the configured server when that one answers our signature.
  * Returns the new server (already saved through `save`) or null. At most one attempt every `minGapMs`.
  */
 export function recoverServer(current: string, save: (url: string) => Promise<void>,
                               opts: { f?: FetchLike; minGapMs?: number; now?: () => number; configUrl?: string; checkCurrent?: boolean;
+                                      reason?: DownReason; sustainMs?: number;
                                       onEvent?: (stage: string, fields: Record<string, unknown>) => void } = {}): Promise<string | null> {
   const now = opts.now ?? Date.now;
   if (inflight) return inflight;
@@ -69,7 +97,12 @@ export function recoverServer(current: string, save: (url: string) => Promise<vo
   lastTry = now();
   inflight = (async () => {
     const f = opts.f ?? (fetch as any);
-    if (opts.checkCurrent && (await isOurServer(current, f))) return null;
+    if (opts.checkCurrent && (await isOurServer(current, f))) { markServerUp(current); return null; }
+    const downMs = markServerDown(current, now());
+    if (!mayLeaveServer(current, opts.reason ?? "unreachable", now(), opts.sustainMs ?? HOP_AFTER_MS)) {
+      opts.onEvent?.("server_hop_wait", { server: current, down_ms: downMs, reason: opts.reason ?? "unreachable" });
+      return null;
+    }
     const next = await fetchConfiguredServer(opts.configUrl ?? CONFIG_URL, f);
     if (!next || next === current.replace(/\/$/, "")) return null;
     if (!(await isOurServer(next, f))) { opts.onEvent?.("server_config_unhealthy", { to: next }); return null; }
@@ -81,4 +114,4 @@ export function recoverServer(current: string, save: (url: string) => Promise<vo
 }
 
 /** Tests. */
-export function _resetRecover() { lastTry = 0; inflight = null; }
+export function _resetRecover() { lastTry = 0; inflight = null; downSince.clear(); }

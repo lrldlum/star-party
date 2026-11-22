@@ -14,7 +14,7 @@ import { recoverServer } from "../src/serverConfig";
 export default function RootLayout() {
   useEffect(() => {
     // On launch: if the saved server no longer answers, switch to the one the stable config file names.
-    void getServer().then((s) => recoverServer(s, setServer, { checkCurrent: true, minGapMs: 0, onEvent: (st, f) => diag(st, f) })).catch(() => {});
+    void getServer().then((s) => recoverServer(s, setServer, { checkCurrent: true, minGapMs: 0, sustainMs: 0, onEvent: (st, f) => diag(st, f) })).catch(() => {});
   }, []);
   return (
     <SafeAreaProvider>

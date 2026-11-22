@@ -3,7 +3,7 @@ import { sha256Hex } from "./sha256";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
-import { recoverServer } from "./serverConfig";
+import { type DownReason, markServerUp, mayLeaveServer, recoverServer } from "./serverConfig";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
@@ -103,9 +103,12 @@ export async function api(path: string, options: RequestInit = {}) {
   if (!response || isDeadTunnel(response)) {
     // The server is gone (usually a quick tunnel that was recreated under a new URL). First the stable config file
     // (serverConfig.ts: validated https URL whose /api/health answers our signature), then this build's default.
-    const next = await recoverServer(server, setServer, { onEvent: (stage, f) => diag(stage, f) }).catch(() => null);
+    // 530 = Cloudflare says this tunnel no longer exists (it moved): look elsewhere now. Anything else (refused,
+    // 502 while the api restarts, Wi-Fi blip) only after HOP_AFTER_MS of outage: never move mid-restart.
+    const reason: DownReason = response && response.status === 530 ? "dead_tunnel" : "unreachable";
+    const next = await recoverServer(server, setServer, { reason, onEvent: (stage, f) => diag(stage, f) }).catch(() => null);
     const fallback = defaultServer();
-    const alt = next ?? (server !== fallback ? fallback : null);
+    const alt = next ?? (server !== fallback && mayLeaveServer(server, reason) ? fallback : null);
     if (alt) {
       try {
         const r2 = await fetch(alt + path, { ...options, headers });
@@ -119,6 +122,7 @@ export async function api(path: string, options: RequestInit = {}) {
     }
     if (!response) throw firstErr ?? new TypeError("server unreachable");
   }
+  if (!isDeadTunnel(response)) markServerUp(server);
   const text = await response.text();
   let payload: any = {};
   try {
