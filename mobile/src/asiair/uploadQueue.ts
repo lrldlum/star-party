@@ -31,6 +31,8 @@ export type UploadItem = {
   subStatus?: string;
   /** File size, when known: sets the upload timeout and the MB/s shown while sending. */
   bytes?: number;
+  /** Being uploaded by a stream while it is read off the ASIAIR (streamUpload.ts); the queue does not send it. */
+  streaming?: boolean;
 };
 
 export interface QueueStore {
@@ -59,6 +61,10 @@ export type QueueOptions = {
   verify?: (item: UploadItem) => Promise<string | null>;
   /** The item failed verify and was dropped from the queue: delete the bad copy and re-copy it. */
   onVerifyFail?: (item: UploadItem, reason: string) => Promise<void> | void;
+  /** Hold calibration back while this says so (lights still being read / streamed): lights land first. */
+  holdCalibration?: () => boolean;
+  /** cancelJob() dropped a streaming item: stop its stream. */
+  onCancelStream?: (item: UploadItem) => void;
 };
 
 export type PumpReport = { uploaded: number; failed: number; offline: boolean; waiting: number };
@@ -93,8 +99,41 @@ export class UploadQueue {
   async init() {
     this.items = await this.store.load();
     // An upload cut off by the app closing goes back in line.
-    for (const i of this.items) if (i.state === "uploading") i.state = "queued";
+    for (const i of this.items) {
+      if (i.state === "uploading") i.state = "queued";
+      delete i.streaming; // a stream does not survive a relaunch: the queue sends the file
+    }
     await this.persist();
+  }
+
+  /** Queue an item that a stream is already uploading (shown as uploading; the pump skips it). */
+  async enqueueStreaming(x: Parameters<UploadQueue["enqueue"]>[0]) {
+    const item = await this.enqueue(x);
+    if (item.state === "queued") {
+      item.state = "uploading";
+      item.streaming = true;
+      item.attempts++;
+      await this.persist();
+    }
+    return item;
+  }
+
+  /** The stream finished: done with the server's answer, or (res null) back in line for a normal upload. */
+  async streamDone(id: string, res: SendResult | null) {
+    const item = this.items.find((i) => i.id === id);
+    if (!item || !item.streaming) return;
+    delete item.streaming;
+    if (res && res.status >= 200 && res.status < 300) {
+      item.state = "done";
+      item.error = undefined;
+      item.subId = res.body?.sub?.id ?? res.body?.sub?.sub_id;
+      item.subStatus = res.body?.sub?.status;
+    } else {
+      item.state = "queued";
+      item.nextAt = 0;
+    }
+    await this.persist();
+    void this.pump();
   }
 
   private async persist() {
@@ -170,7 +209,8 @@ export class UploadQueue {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     const due = this.items.filter((i) => i.state === "queued").map((i) => i.nextAt);
     if (!due.length) return;
-    const wait = Math.min(15000, Math.max(500, Math.min(...due) - this.now()));
+    const floor = this.o.holdCalibration?.() ? 2000 : 500; // calibration held back: check again in a moment
+    const wait = Math.min(15000, Math.max(floor, Math.min(...due) - this.now()));
     this.timer = setTimeout(() => { this.timer = null; void this.pump(); }, wait);
     (this.timer as any)?.unref?.();
   }
@@ -191,6 +231,7 @@ export class UploadQueue {
     for (const i of this.items) {
       if (i.jobId !== jobId) continue;
       if (i.state === "uploading") this.inflight.get(i.id)?.abort();
+      if (i.streaming) this.o.onCancelStream?.(i);
     }
     const before = this.items.length;
     this.items = this.items.filter((i) => !(i.jobId === jobId && (i.state === "queued" || i.state === "uploading" || i.state === "failed")));
@@ -212,9 +253,11 @@ export class UploadQueue {
       // then oldest first. Items added while this pump runs are picked up on the next pass.
       let item: UploadItem | undefined;
       let waiting = 0;
+      const holdCal = this.o.holdCalibration?.() ?? false;
       for (const i of this.items) {
         if (i.state !== "queued" || tried.has(i.id)) continue;
         if (i.nextAt > this.now()) { waiting++; continue; }
+        if (holdCal && frameRankOf(i) > 0) { waiting++; continue; } // lights first: calibration waits
         if (!item || frameRankOf(i) < frameRankOf(item)) item = i;
       }
       if (!item) { r.waiting += waiting; break; }

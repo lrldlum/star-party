@@ -17,6 +17,7 @@ import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
 import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
+import { LightStream, StreamHttp } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
 import { rnConnector } from "./transport";
@@ -134,6 +135,9 @@ async function getQueue(): Promise<UploadQueue> {
     onUploadError: (item, e) => diag("upload_error", { jobId: item.jobId, file: item.filename, frameType: item.frameType ?? "light",
       attempt: item.attempts, kind: e.kind, retry: e.retry, error: e.raw.slice(0, 300) }),
     verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),
+    // Lights first: calibration waits while a light is being read or streamed, and while the job copies lights.
+    holdCalibration: () => jobPhase === "lights" || [...streams.values()].some((s) => !s.stream.broken),
+    onCancelStream: (item) => { streams.get(item.sourceKey)?.stream.abort("cancelled"); streams.delete(item.sourceKey); },
     onVerifyFail: async (item, reason) => {
       diag("error", { jobId: item.jobId, file: item.filename, where: "verify", error: reason });
       await expoSink.remove(item.localPath).catch(() => {});
@@ -167,6 +171,32 @@ async function getQueue(): Promise<UploadQueue> {
   return queue;
 }
 
+// ---- upload while reading (streamUpload.ts): one stream per light being read off the ASIAIR
+const streams = new Map<string, { stream: LightStream; jobId?: string; at: number }>();
+const streamHttp: StreamHttp = async (method, path, init) => {
+  const server = await getServer();
+  const t = await getToken();
+  const headers: Record<string, string> = { ...(t ? { Authorization: `Bearer ${t}` } : {}), ...(init.headers ?? {}) };
+  let body: any = init.body;
+  if (init.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(init.json); }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 60000);
+  init.signal?.addEventListener?.("abort", () => ctrl.abort());
+  try {
+    const r = await fetch(server.replace(/\/$/, "") + path, { method, headers, body, signal: ctrl.signal });
+    const text = await r.text();
+    let parsed: any = {};
+    try { parsed = text ? JSON.parse(text) : {}; } catch { /* not JSON */ }
+    return { status: r.status, body: parsed };
+  } finally {
+    clearTimeout(timer);
+  }
+};
+function stopStreams(why: string) {
+  for (const s of streams.values()) s.stream.abort(why);
+  streams.clear();
+}
+
 let readStart: { name: string; at: number; from: number } | null = null;
 const recopies = new Map<string, number>(); // re-copies after a failed pre-upload check, per file
 let copyJobId: string | null = null;
@@ -193,9 +223,21 @@ function getSync(): AsiairSync {
       onEvent: (stage, fields) => diag(stage, { jobId: state.job?.id, ...fields }),
       onFileStart: (sub, from) => {
         readStart = { name: sub.name, at: Date.now(), from };
+        const key = subKey(sub);
+        const stackId = state.job?.stackId ?? state.stackId;
+        const live = streams.get(key);
+        // A resumed read (after a link drop) keeps its stream when it continues exactly where the stream is.
+        if (live && (from === 0 || live.stream.broken || live.stream.bytesRead !== from)) { live.stream.abort("read restarted"); streams.delete(key); }
+        if (!streams.has(key) && from === 0 && (sub.frameType ?? "light") === "light" && stackId) {
+          streams.set(key, { jobId: state.job?.id, at: Date.now(), stream: new LightStream(streamHttp, stackId,
+            { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair" },
+            { onSent: (sent, total) => set({ upload: { name: sub.name, frameType: "light", sent, total, mbps: null, startedAt: readStart?.at ?? Date.now() } }) }) });
+          diag("stream_start", { jobId: state.job?.id, file: sub.name, total: sub.size });
+        }
         lastReadMark = from;
         diag("read_start", { jobId: state.job?.id, file: sub.name, total: sub.size, bytes: from, frameType: sub.frameType ?? "light" });
       },
+      onBytes: (sub, offset, bytes) => { streams.get(subKey(sub))?.stream.push(offset, bytes); },
       onProgress: (p) => {
         const mbps = readStart && readStart.name === p.sub.name ? rate(p.bytes - readStart.from, Date.now() - readStart.at) : null;
         if (p.bytes - lastReadMark >= 5 * 1024 * 1024) {
@@ -212,8 +254,24 @@ function getSync(): AsiairSync {
         const stackId = job?.stackId ?? state.stackId;
         if (!stackId) return; // copied to the phone; queued once a party stack is chosen
         const q = await getQueue();
-        await q.enqueue({ sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId, rig: "asiair",
-          frameType: sub.frameType ?? "light", jobId: job?.id, bytes: entry.size ?? sub.size });
+        const st = streams.get(entry.key);
+        streams.delete(entry.key);
+        const x = { sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId, rig: "asiair",
+          frameType: sub.frameType ?? "light", jobId: job?.id, bytes: entry.size ?? sub.size } as const;
+        if (st && !st.stream.broken) {
+          // Most of it is on the server already: send the tail and complete in the background, keep copying.
+          const item = await q.enqueueStreaming(x);
+          void st.stream.finish().then(async (res) => {
+            diag("stream_end", { jobId: job?.id, file: sub.name, ms: Date.now() - st.at, status: res?.status ?? null,
+              broken: st.stream.broken, subStatus: res?.body?.sub?.status });
+            if (res?.body?.sub) diag("sub_accepted", { jobId: job?.id, file: sub.name, frameType: "light", subStatus: res.body.sub.status, version: res.body.version, via: "stream" });
+            if (state.upload?.name === sub.name) set({ upload: null });
+            await q.streamDone(item.id, res);
+          });
+        } else {
+          if (st) diag("stream_end", { jobId: job?.id, file: sub.name, ms: Date.now() - st.at, status: null, broken: st.stream.broken });
+          await q.enqueue(x);
+        }
         if (job) {
           set({ job: { ...state.job!, copied: [...new Set([...state.job!.copied, entry.key])] } });
           q.pump(); // upload while the rest is still copying
@@ -323,6 +381,7 @@ export const asiair = {
     const q = await getQueue();
     jobSubs = [];
     set({ job: null, upload: null, transfer: { ...initial.transfer } }); // the copy loop sees the job is gone and stops
+    stopStreams("cancelled");
     const dropped = await q.cancelJob(job.id);
     diag("job_cancelled", { jobId: job.id, dropped });
     set({ queue: queueSummary(q.items) });
@@ -438,6 +497,7 @@ export const asiair = {
       // A new upload replaces the old one: its unsent files are dropped, its copy stops.
       diag("job_replace", { jobId: old.id, by: job.id });
       const q = await getQueue();
+      stopStreams("replaced");
       await q.cancelJob(old.id);
     }
     set({ job });

@@ -82,6 +82,8 @@ export type SyncOptions = {
   /** A file's bulk copy is starting (from = bytes already on the phone). */
   onFileStart?: (sub: RemoteSub, from: number) => void;
   onFileDone?: (entry: SyncEntry, sub: RemoteSub) => Promise<void> | void;
+  /** Each piece as it lands on the phone (offset in the file), e.g. to upload while the read goes on. */
+  onBytes?: (sub: RemoteSub, offset: number, bytes: Uint8Array) => void;
   signal?: { aborted: boolean };
   /** Telemetry: smb_timeout, smb_link_error, smb_stepdown, smb_stepup, smb_reconnect, read_file_mbps. */
   onEvent?: (stage: string, fields: Record<string, unknown>) => void;
@@ -303,6 +305,7 @@ export class AsiairSync {
             const pos = await f.readRange(written, segEnd, async (bytes) => {
               if (this.o.signal?.aborted) throw new Error("aborted");
               await this.sink.append(partPath, bytes);
+              try { this.o.onBytes?.(sub, written, bytes); } catch { /* the copy never depends on the upload */ }
               written += bytes.length;
               this.o.onProgress?.({ sub, bytes: written, total: f.size, fileIndex, fileCount });
               if (written - lastSave > 4 * 1024 * 1024) {
