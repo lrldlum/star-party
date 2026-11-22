@@ -26,6 +26,8 @@ if ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get
   exit 0
 fi
 mkdir -p "$CONFIG_DIR"
+# Start from what is published (someone may have edited it); a failed pull just means we compare with the local copy.
+[ -d "$CONFIG_DIR/.git" ] && (cd "$CONFIG_DIR" && git pull -q --ff-only origin main) >> "$CLOG" 2>&1
 current=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("api",""))' "$CONFIG_DIR/server.json" 2>/dev/null || true)
 [ "$current" = "$url" ] && exit 0
 tmp=$(mktemp "$CONFIG_DIR/.server.json.XXXX")
@@ -39,8 +41,13 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["api"].sta
 mv "$tmp" "$CONFIG_DIR/server.json"
 log "server.json now points at $url (was ${current:-none})"
 if [ -d "$CONFIG_DIR/.git" ]; then
-  if (cd "$CONFIG_DIR" && git add server.json && git commit -qm "server: $url" && git push -q) >> "$CLOG" 2>&1; then
-    log "published $url"
+  # Only server.json ever goes into the config repo: pathspec-limited add/commit, nothing else staged or pushed.
+  # DRY_RUN=1: commit locally and run `git push --dry-run` (checks auth + fast-forward, changes nothing remote).
+  push_args=(-q); [ "${DRY_RUN:-0}" = 1 ] && push_args=(--dry-run)
+  if (cd "$CONFIG_DIR" && git add -- server.json \
+        && git -c user.name="Star Party box" -c user.email="box@starparty.invalid" commit -q -m "server: $url" -- server.json \
+        && git push "${push_args[@]}" origin HEAD:main) >> "$CLOG" 2>&1; then
+    log "published $url${DRY_RUN:+ (dry run: nothing pushed)}"
   else
     log "PUBLISH FAILED for $url (the app keeps its baked-in and last known URLs)"
   fi
