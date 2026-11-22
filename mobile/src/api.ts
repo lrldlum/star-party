@@ -3,6 +3,7 @@ import { sha256Hex } from "./sha256";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
+import { recoverServer } from "./serverConfig";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
@@ -92,16 +93,31 @@ export async function api(path: string, options: RequestInit = {}) {
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  let response: Response;
+  let response: Response | null = null;
+  let firstErr: unknown = null;
   try {
     response = await fetch(server + path, { ...options, headers });
-    if (isDeadTunnel(response) && server !== defaultServer()) throw new TypeError("server unreachable");
   } catch (err) {
-    // A saved server (often an old quick-tunnel URL) is gone: fall back to this build's default and keep it if it answers.
+    firstErr = err;
+  }
+  if (!response || isDeadTunnel(response)) {
+    // The server is gone (usually a quick tunnel that was recreated under a new URL). First the stable config file
+    // (serverConfig.ts: validated https URL whose /api/health answers our signature), then this build's default.
+    const next = await recoverServer(server, setServer, { onEvent: (stage, f) => diag(stage, f) }).catch(() => null);
     const fallback = defaultServer();
-    if (server === fallback) throw err;
-    response = await fetch(fallback + path, { ...options, headers });
-    if (!isDeadTunnel(response)) await setServer(fallback);
+    const alt = next ?? (server !== fallback ? fallback : null);
+    if (alt) {
+      try {
+        const r2 = await fetch(alt + path, { ...options, headers });
+        if (!isDeadTunnel(r2)) {
+          if (!next) await setServer(alt);
+          response = r2;
+        } else if (!response) response = r2;
+      } catch (err) {
+        if (!response) throw firstErr ?? err;
+      }
+    }
+    if (!response) throw firstErr ?? new TypeError("server unreachable");
   }
   const text = await response.text();
   let payload: any = {};

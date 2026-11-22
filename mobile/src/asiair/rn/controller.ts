@@ -3,7 +3,8 @@
 
 import { useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { api, getPairedAsiair, getServer, getToken, setPairedAsiair } from "../../api";
+import { api, getPairedAsiair, getServer, getToken, setPairedAsiair, setServer } from "../../api";
+import { recoverServer } from "../../serverConfig";
 import type { AsiairConnection } from "../connection";
 import { discoverAsiair, DiscoveryStep, isAsiairSsid, asiairNetworkProblem } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
@@ -132,8 +133,15 @@ async function getQueue(): Promise<UploadQueue> {
       diag("upload_start", { jobId: item.jobId, file: item.filename, total: item.bytes, frameType: item.frameType ?? "light", attempt: item.attempts });
     },
     online: async () => (await wifiInfo().catch(() => null))?.internet ?? null,
-    onUploadError: (item, e) => diag("upload_error", { jobId: item.jobId, file: item.filename, frameType: item.frameType ?? "light",
-      attempt: item.attempts, kind: e.kind, retry: e.retry, error: e.raw.slice(0, 300) }),
+    onUploadError: (item, e) => {
+      diag("upload_error", { jobId: item.jobId, file: item.filename, frameType: item.frameType ?? "light",
+        attempt: item.attempts, kind: e.kind, retry: e.retry, error: e.raw.slice(0, 300) });
+      // The phone is online but the server is not answering: maybe the tunnel moved; ask the stable config.
+      if (e.kind === "server_unreachable" || e.kind === "network" || e.kind === "tls") {
+        void getServer().then((s) => recoverServer(s, setServer, { checkCurrent: true, onEvent: (st, f) => diag(st, f) }))
+          .then((next) => { if (next) queue?.wake(); }).catch(() => {});
+      }
+    },
     verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),
     // Lights first: calibration waits while a light is being read or streamed, and while the job copies lights.
     holdCalibration: () => jobPhase === "lights" || [...streams.values()].some((s) => !s.stream.broken),
