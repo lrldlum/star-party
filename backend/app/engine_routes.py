@@ -285,6 +285,9 @@ def leave_stack(stack_id: str, body: LeaveBody | None = None, who: dict = Depend
     return {**result, "status": s.status()}
 
 
+QUICK_PREVIEW_MAX = 4 * 1024 * 1024
+
+
 def _reject_not_fits(head: bytes, filename: str | None) -> None:
     """QA ec77050 P3-1: a non-FITS file got 202 and failed later. A FITS file starts with SIMPLE  = in its first card."""
     if not head.startswith(b"SIMPLE  ="):
@@ -299,6 +302,34 @@ def _reject_truncated(path: Path, filename: str | None):
     why = truncation_problem(head, path.stat().st_size, filename or "sub")
     if why:
         raise HTTPException(422, why)
+
+
+@router.post("/{stack_id}/quick_preview")
+def quick_preview(stack_id: str, file: UploadFile = File(...), who: dict = Depends(current_member)):
+    """QA ec77050 P2-1: a reduced first preview (small FITS, a few hundred KB) from the phone while the first full light
+    is still crossing a slow ASIAIR link. Shown until the first real Live view; never stacked."""
+    s = _open(stack_id)
+    if _member_of(s, who)["status"] != ACTIVE:
+        raise HTTPException(409, "you left this party; rejoin to add subs")
+    head = file.file.read(2880)
+    _reject_not_fits(head, file.filename)
+    body = head + file.file.read(QUICK_PREVIEW_MAX + 1)
+    if len(body) > QUICK_PREVIEW_MAX:
+        raise HTTPException(413, "a quick preview is a reduced frame (at most 4 MB)")
+    lock = _lock(stack_id)
+    if not lock.acquire(blocking=False):  # a light is being ingested: its real Live view is seconds away
+        return {"used": False, "reason": "busy"}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "quick.fits"
+            path.write_bytes(body)
+            try:
+                info = _open(stack_id).quick_preview(path, who["id"])
+            except (OSError, ValueError, TypeError) as exc:
+                raise HTTPException(422, f"quick preview unreadable: {exc}")
+    finally:
+        lock.release()
+    return {"used": info is not None, "quick_preview": info}
 
 
 @router.post("/{stack_id}/subs")

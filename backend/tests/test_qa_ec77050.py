@@ -139,3 +139,42 @@ def test_processing_count_does_not_double_count_a_light_waiting_for_its_live_vie
     gate.set()
     engine_routes.wait_ingest()
     engine_routes.wait_integrations()
+
+
+def _reduced(src, dst, k=8):
+    """What the phone sends for P2-1: every k-th Bayer 2x2 block of the light (pattern kept), header otherwise as is."""
+    from astropy.io import fits
+    with fits.open(src) as h:
+        data, hdr = h[0].data, h[0].header.copy()
+    keep_r = np.concatenate([[r, r + 1] for r in range(0, data.shape[0] - 1, 2 * k)])
+    keep_c = np.concatenate([[c, c + 1] for c in range(0, data.shape[1] - 1, 2 * k)])
+    fits.PrimaryHDU(data[np.ix_(keep_r, keep_c)], header=hdr).writeto(dst, overwrite=True)
+    return dst
+
+
+def test_quick_preview_shows_a_reduced_first_look_until_the_first_light_lands(client, tmp_path, monkeypatch):  # noqa: F811
+    from app import party_hub
+    sent = []
+    monkeypatch.setattr(party_hub.hub, "publish", lambda pid, payload: sent.append(payload))
+    sid = _new(client)
+    light = write_lights(tmp_path / "q", justin_rig(), 1)[0]
+    small = _reduced(light, tmp_path / "quick.fits")
+    assert small.stat().st_size < light.stat().st_size / 20
+    r = client.post(f"/api/stacks/{sid}/quick_preview", files={"file": ("quick.fits", small.read_bytes())},
+                    headers=H("justin"))
+    assert r.status_code == 200 and r.json()["used"] is True, r.text
+    s = engine_routes._open(sid)
+    assert s.m["quick_preview"]["version"] == s.m["last_render"]["version"]
+    assert (s.root / "outputs" / "preview.png").exists()
+    assert [x for x in sent if x.get("preview")], sent  # pushed to the room like a Live view
+    assert not s.accepted_ids()  # never stacked
+    # non-FITS refused; and once the first light is accepted the quick look is ignored
+    assert client.post(f"/api/stacks/{sid}/quick_preview", files={"file": ("x.jpg", b"\xff\xd8" * 100)},
+                       headers=H("justin")).status_code == 415
+    _post(client, sid, light)
+    engine_routes.wait_ingest()
+    r2 = client.post(f"/api/stacks/{sid}/quick_preview", files={"file": ("quick.fits", small.read_bytes())},
+                     headers=H("justin"))
+    assert r2.json()["used"] is False
+    assert engine_routes._open(sid).m["live_preview"]["subs"] == 1
+    engine_routes.wait_integrations()

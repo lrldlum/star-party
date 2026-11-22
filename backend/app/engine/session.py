@@ -971,6 +971,26 @@ class StackSession:
         self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
         return self.m["live_preview"]
 
+    def quick_preview(self, path: str | Path, member_id: str | None = None) -> dict | None:
+        """QA ec77050 P2-1: a reduced first look while the first full light is still being copied over a slow ASIAIR
+        link. The phone sends a small FITS (every k-th Bayer 2x2 block of the first light: same pattern, ~1/64 of the
+        pixels). It is shown only until the first real Live view: once a light is accepted it is ignored."""
+        if self.accepted_ids() or self.m.get("live_preview"):
+            return None
+        data, _, info = load_fits(path)
+        if data.ndim == 2 and info.bayerpat:
+            data = debayer(data, info.bayerpat)
+        elif data.ndim == 2:
+            data = np.repeat(data[..., None], 3, axis=2)
+        with self._locked():
+            if self.accepted_ids() or self.m.get("live_preview"):
+                return None
+            self.m["version"] += 1
+            self.m["quick_preview"] = {"at": _now(), "version": self.m["version"], "member": member_id,
+                                       "shape": [int(data.shape[0]), int(data.shape[1])]}
+        self.write_preview(data.astype(np.float32))
+        return self.m["quick_preview"]
+
     def live_update(self, sid: str) -> dict:
         """Cheap incremental update: add one frame to a running clipped mean (primary channel only)."""
         channel = self._channel(self.m["subs"][sid])

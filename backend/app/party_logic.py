@@ -489,10 +489,12 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                 # The image URL carries the version that was actually RENDERED (written after preview.png), not
                 # the stack version, which is bumped before the render finishes: never an old image under a new URL.
                 try:
-                    rendered = int(((StackSession(d).m.get("last_render") or {}).get("version")) or 0)
+                    _m = StackSession(d).m
+                    rendered = int(((_m.get("last_render") or {}).get("version")) or 0)
+                    quick = bool(_m.get("quick_preview"))  # reduced first look before the first light (P2-1)
                 except Exception:
-                    rendered = 0
-                has_preview = (d / "outputs" / "preview.png").exists() and accepted > 0 and rendered > 0
+                    rendered, quick = 0, False
+                has_preview = (d / "outputs" / "preview.png").exists() and (accepted > 0 or quick) and rendered > 0
                 calib = _calibration_counts(d)
                 best = {
                     "name": st["name"],
