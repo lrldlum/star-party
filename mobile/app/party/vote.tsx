@@ -5,12 +5,15 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
 import { colors } from "../../src/theme";
+import { parseRaDec } from "../../src/coords";
 
 export default function PartyVote() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const [party, setParty] = useState<any>(null);
   const [name, setName] = useState("");
+  const [ra, setRa] = useState("");
+  const [dec, setDec] = useState("");
   const [error, setError] = useState("");
   const [lat, setLat] = useState("");
   const [lon, setLon] = useState("");
@@ -46,9 +49,17 @@ export default function PartyVote() {
   async function nominate() {
     setError("");
     try {
-      const next = await api(`/api/parties/${party.id}/nominations`, { method: "POST", body: JSON.stringify({ name }) });
+      let body: Record<string, unknown> = { name };
+      if (ra.trim() || dec.trim()) {
+        const p = parseRaDec(ra, dec);
+        if ("error" in p) return setError(p.error);
+        body = { name: name.trim() || `RA ${p.ra.toFixed(3)} Dec ${p.dec.toFixed(3)}`, ra: p.ra, dec: p.dec };
+      }
+      const next = await api(`/api/parties/${party.id}/nominations`, { method: "POST", body: JSON.stringify(body) });
       setParty(next);
       setName("");
+      setRa("");
+      setDec("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not nominate.");
     }
@@ -101,6 +112,12 @@ export default function PartyVote() {
       })}
       <Text style={styles.label}>Nominate</Text>
       <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="M13 or M42" placeholderTextColor={colors.muted} />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <TextInput style={[styles.input, { flex: 1 }]} value={ra} onChangeText={setRa} autoCorrect={false} autoCapitalize="none" keyboardType="numbers-and-punctuation"
+          placeholder="RA 05h35m17s / 83.82" placeholderTextColor={colors.muted} testID="nominate-ra" accessibilityLabel="Right ascension" />
+        <TextInput style={[styles.input, { flex: 1 }]} value={dec} onChangeText={setDec} autoCorrect={false} autoCapitalize="none" keyboardType="numbers-and-punctuation"
+          placeholder={"Dec -05°23'28\" / -5.39"} placeholderTextColor={colors.muted} testID="nominate-dec" accessibilityLabel="Declination" />
+      </View>
       <Pressable style={styles.ghost} onPress={nominate}><Text style={styles.ghostText}>Add target</Text></Pressable>
       {party.is_host ? <Pressable style={styles.button} onPress={closeVote}><Text style={styles.buttonText}>Close voting</Text></Pressable> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}

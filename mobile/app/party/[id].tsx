@@ -8,6 +8,7 @@ import { PartyChat } from "../../src/PartyChat";
 import { LivePreview, WatchCard } from "../../src/LivePreview";
 import { changePartyTarget } from "../../src/parties";
 import { TargetSearch } from "../../src/TargetSearch";
+import { subscribeParty } from "../../src/partySocket";
 
 export default function PartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -37,41 +38,13 @@ export default function PartyRoom() {
   useEffect(() => {
     load();
     const timer = setInterval(load, 3000); // live view: every new sub bumps the stack version
-    // The server pushes each new live preview (and chat) here; reconnect after the tunnel or Wi-Fi drops,
-    // otherwise the room silently falls back to the 3 s poll for the rest of the night.
-    let socket: WebSocket | null = null;
-    let closed = false;
-    let retry: ReturnType<typeof setTimeout> | null = null;
-    let tries = 0;
-    const connect = async () => {
-      if (closed) return;
-      const base = await getServer();
-      const token = await getToken();
-      if (closed) return;
-      try {
-        const ws = new WebSocket(`${base.replace(/^http/, "ws")}/ws/parties/${id}`);
-        socket = ws;
-        ws.onopen = () => {
-          tries = 0;
-          if (token) ws.send(JSON.stringify({ type: "auth", token }));
-          load(); // catch up on anything missed while disconnected
-        };
-        ws.onmessage = () => load();
-        ws.onerror = () => {}; // onclose follows
-        ws.onclose = (e) => {
-          if (closed || socket !== ws || e.code === 4403) return; // unmounted, replaced, or not a member
-          retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++));
-        };
-      } catch {
-        retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++)); // the poll still runs meanwhile
-      }
-    };
-    void connect();
+    // The server pushes each new live preview, target change and chat here (one shared socket per party: two
+    // mounted rooms used to open two and load everything twice); it reconnects after the tunnel or Wi-Fi drops.
+    const unsubscribe = subscribeParty(String(id), { onMessage: () => load(), onOpen: () => load() },
+      { url: getServer, token: getToken });
     return () => {
-      closed = true;
       clearInterval(timer);
-      if (retry) clearTimeout(retry);
-      socket?.close();
+      unsubscribe();
     };
   }, [id, load]);
 
