@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { sha256Hex } from "./sha256";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
@@ -121,12 +122,9 @@ export async function api(path: string, options: RequestInit = {}) {
 }
 
 export async function uploadFits(filename: string, bytes: Uint8Array) {
-  if (!globalThis.crypto?.subtle) {
-    const form = new FormData();
-    form.append("file", new Blob([bytes as BlobPart], { type: "application/fits" }), filename);
-    return api("/api/uploads/file", { method: "POST", body: form });
-  }
-  const digest = await sha256(bytes);
+  // Always the resumable raw-bytes protocol: a multipart FormData body through Expo's fetch is not supported on
+  // native (and Hermes has no crypto.subtle, which used to send it down that path).
+  const digest = await sha256Hex(bytes);
   const started = await api("/api/uploads", {
     method: "POST",
     body: JSON.stringify({ filename, size: bytes.byteLength, sha256: digest }),
@@ -149,7 +147,3 @@ export async function uploadFits(filename: string, bytes: Uint8Array) {
   return api(`/api/uploads/${started.id}/complete`, { method: "POST" });
 }
 
-async function sha256(bytes: Uint8Array) {
-  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}

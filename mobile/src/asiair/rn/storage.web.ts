@@ -1,7 +1,7 @@
 // Web build only (Playwright QA in a browser): copied subs live in memory, since a browser has no app
 // documents folder. Same exports as storage.ts. The iPhone app uses storage.ts (expo-file-system).
 import type { FileSink, SyncEntry, SyncStore } from "../sync";
-import type { QueueStore, UploadItem } from "../uploadQueue";
+import type { NativeUpload, QueueStore, UploadItem } from "../uploadQueue";
 
 const files = new Map<string, Uint8Array[]>();
 const sizeOf = (p: string) => (files.get(p) ?? []).reduce((n, b) => n + b.length, 0);
@@ -68,3 +68,6 @@ export const jobStore = {
   },
   save(v: unknown) { try { globalThis.localStorage?.setItem("st_job_state", JSON.stringify(v)); } catch { /* private mode */ } },
 };
+
+/** Web QA build: files are Blobs in memory (sent with fetch + FormData); no native uploader. */
+export const nativeUpload: NativeUpload | undefined = undefined;

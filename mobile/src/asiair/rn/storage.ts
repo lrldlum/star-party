@@ -1,7 +1,7 @@
 // expo-file-system implementations of the sync and queue storage.
 import { Directory, File, FileMode, Paths } from "expo-file-system";
 import type { FileSink, SyncEntry, SyncStore } from "../sync";
-import type { QueueStore, UploadItem } from "../uploadQueue";
+import type { NativeUpload, QueueStore, UploadItem } from "../uploadQueue";
 
 export function asiairRoot(): string {
   return new Directory(Paths.document, "asiair").uri.replace(/\/$/, "");
@@ -104,4 +104,20 @@ export const jobStore = {
     try { return JSON.parse(f.textSync()); } catch { return null; }
   },
   save(v: unknown) { jsonFile("job-state.json").write(JSON.stringify(v)); },
+};
+
+/**
+ * Native multipart upload straight from the file on disk (expo-file-system), the fallback for a native file part
+ * when RN's XMLHttpRequest is unavailable. Never goes through the global (expo/fetch) fetch.
+ */
+export const nativeUpload: NativeUpload = async (o) => {
+  const FS = await import("expo-file-system/legacy");
+  const task = FS.createUploadTask(o.url, o.fileUri, {
+    httpMethod: "POST", uploadType: FS.FileSystemUploadType.MULTIPART, fieldName: o.fieldName, mimeType: o.mimeType,
+    parameters: o.fields, headers: o.headers,
+  }, (p) => o.onProgress?.(p.totalBytesSent, p.totalBytesExpectedToSend));
+  o.signal?.addEventListener?.("abort", () => { void task.cancelAsync(); });
+  const r = await task.uploadAsync();
+  if (!r) throw new Error("cancelled");
+  return { status: r.status, body: r.body };
 };

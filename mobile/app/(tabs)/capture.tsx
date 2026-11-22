@@ -1,4 +1,5 @@
 import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -50,8 +51,8 @@ export default function Capture() {
     const picked = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
     if (picked.canceled) return;
     for (const asset of picked.assets) {
-      const response = await fetch(asset.uri);
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      // Native: read the picked file from disk (Expo's fetch does not read file:// URIs). Web: a blob: URL.
+      const bytes = Platform.OS === "web" ? new Uint8Array(await (await fetch(asset.uri)).arrayBuffer()) : await new File(asset.uri).bytes();
       await pushFile(asset.name || "light.fits", bytes);
     }
   }

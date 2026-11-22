@@ -295,6 +295,19 @@ export function uploadTimeoutMs(bytes: number | undefined, base = 120000) {
  * Uses XMLHttpRequest where it exists (the app) so the banner can show real upload bytes and MB/s, and so a
  * stalled upload is cut off after 60 s without progress instead of a fixed total. fetch elsewhere (Node).
  */
+export type NativeUpload = (o: {
+  url: string; fileUri: string; fieldName: string; mimeType: string; fields: Record<string, string>;
+  headers: Record<string, string>; signal?: AbortSignal; onProgress?: (sent: number, total: number) => void;
+}) => Promise<{ status: number; body: string }>;
+
+/** A programming/build problem (not the network): retrying will not help, so the item fails with this text. */
+export class UploadAppError extends Error {}
+
+/** React Native's file part: {uri, name, type}. */
+export function isUriPart(part: unknown): part is { uri: string; name?: string; type?: string } {
+  return !!part && typeof part === "object" && typeof (part as any).uri === "string" && !(typeof Blob !== "undefined" && part instanceof Blob);
+}
+
 export function httpSender(opts: {
   baseUrl: () => Promise<string> | string;
   headers?: () => Promise<Record<string, string>> | Record<string, string>;
@@ -303,18 +316,35 @@ export function httpSender(opts: {
   timeoutMs?: number;
   onProgress?: SendProgressFn;
   stallMs?: number;
+  /** Native multipart upload from a file URI (expo-file-system), used for a {uri} part when XHR is missing. */
+  nativeUpload?: NativeUpload;
 }): Sender {
   return async (item, signal) => {
     const base = String(await opts.baseUrl()).replace(/\/$/, "");
-    const form = new FormData();
     const part = await opts.filePart(item);
+    const native = isUriPart(part);
+    const url0 = `${base}/api/stacks/${item.stackId}/subs`;
+    const fields: Record<string, string> = { rig: item.rig, upload_id: item.id };
+    if (item.frameType && item.frameType !== "light") fields.frame_type = item.frameType;
+    // A {uri} file part is React Native's FormData extension. Expo replaces the global fetch with expo/fetch, which
+    // rejects it ("Unsupported FormDataPart implementation"): a native file must go through RN's XMLHttpRequest
+    // (streams from disk, upload progress) or expo-file-system's native multipart upload. NEVER fetch.
+    if (native && (opts.fetchImpl || typeof XMLHttpRequest === "undefined")) {
+      if (!opts.nativeUpload) throw new UploadAppError("this build cannot upload a file from disk (no XMLHttpRequest or native uploader)");
+      if (signal?.aborted) throw new Error("cancelled");
+      const r = await opts.nativeUpload({ url: url0, fileUri: part.uri, fieldName: "file", mimeType: part.type || "application/fits",
+        fields, headers: { ...(await opts.headers?.()) }, signal, onProgress: (sent, total) => opts.onProgress?.(item, sent, total) });
+      let body: any = {};
+      try { body = r.body ? JSON.parse(r.body) : {}; } catch { body = { detail: String(r.body).slice(0, 200) }; }
+      return { status: r.status, body };
+    }
+    const form = new FormData();
     // RN wants {uri,name,type}; Node/web want a Blob plus a filename.
     if (typeof Blob !== "undefined" && part instanceof Blob) form.append("file", part, item.filename);
     else form.append("file", part as any);
-    form.append("rig", item.rig);
-    if (item.frameType && item.frameType !== "light") form.append("frame_type", item.frameType);
-    form.append("upload_id", item.id); // idempotency: the server folds a retry of the same file into one sub
-    const url = `${base}/api/stacks/${item.stackId}/subs`;
+    // upload_id is idempotency: the server folds a retry of the same file into one sub
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    const url = url0;
     const headers = { ...(await opts.headers?.()) };
     const parse = (status: number, text: string): SendResult => {
       let body: any = {};
@@ -353,6 +383,7 @@ export function httpSender(opts: {
     const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs ?? uploadTimeoutMs(item.bytes)) : undefined;
     if (signal) { if (signal.aborted) ctrl?.abort(); else signal.addEventListener?.("abort", () => ctrl?.abort()); }
     try {
+      if (native) throw new UploadAppError("refusing to send a {uri} file part through fetch"); // see above: never
       const res = await (opts.fetchImpl ?? fetch)(url, { method: "POST", headers, body: form, signal: ctrl?.signal });
       return parse(res.status, await res.text());
     } finally {

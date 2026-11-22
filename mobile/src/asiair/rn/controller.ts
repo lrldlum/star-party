@@ -18,7 +18,7 @@ import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
 import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
-import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, watchStore } from "./storage";
+import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
 import { rnConnector } from "./transport";
 
 export type AsiairState = {
@@ -113,6 +113,7 @@ async function getQueue(): Promise<UploadQueue> {
     },
     // Native: FormData streams the file from disk by URI. Web QA build: a Blob from memory.
     filePart: (item) => filePartFor(item),
+    nativeUpload, // only if RN XMLHttpRequest is missing; a {uri} part never goes through fetch
     onProgress: (item, sent, total) => {
       const u = state.upload;
       const startedAt = u && u.name === item.filename ? u.startedAt : Date.now();
