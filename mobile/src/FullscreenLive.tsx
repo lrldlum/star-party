@@ -6,11 +6,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Image, Modal, PanResponder, PixelRatio, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { clampPan, doubleTap, fitSize, pinch, shouldClose, wantsFullRes, zoomLabel, type View2D } from "./zoom";
 
-type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number };
+type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number; fullCurrent?: boolean };
 
 const PREVIEW_PX = 1200; // LIVE_PREVIEW_EDGE on the server
 
-export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs }: Props) {
+export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fullCurrent = true }: Props) {
   const win = useWindowDimensions();
   const [aspect, setAspect] = useState(1.5);
   const [view, setView] = useState<View2D>({ scale: 1, x: 0, y: 0 });
@@ -70,7 +70,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs }: 
     <Image key={u} source={{ uri: u }} onLoad={onLoad} resizeMode="contain"
       style={{ position: "absolute", width: fit.w, height: fit.h, opacity: hidden ? 0 : 1 }} />
   );
-  const fullSrc = fullWanted && fullUri ? fullUri : null;
+  const fullSrc = fullWanted && fullUri && fullCurrent ? fullUri : null;
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <View style={{ flex: 1, backgroundColor: "#000" }} {...responder.panHandlers} testID="fullscreen-live">
@@ -78,7 +78,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs }: 
           transform: [{ translateX: view.x }, { translateY: Animated.add(drag, view.y) as any }, { scale: view.scale }] }}>
           {shown ? img(shown) : null}
           {uri && uri !== shown ? img(uri, () => setShown(uri), true) : null}
-          {fullShown ? img(fullShown) : null}
+          {fullShown && fullCurrent ? img(fullShown) : null}
           {fullSrc && fullSrc !== fullShown ? img(fullSrc, () => setFullShown(fullSrc), true) : null}
         </Animated.View>
         <Pressable onPress={onClose} style={{ position: "absolute", top: 48, left: 12, width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -90,7 +90,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs }: 
           <Text style={{ color: "#bbb", fontSize: 12 }}>{subs} {subs === 1 ? "sub" : "subs"}</Text>
         </View>
         <View pointerEvents="none" style={{ position: "absolute", bottom: 40, left: 0, right: 0, alignItems: "center" }}>
-          <Text style={{ color: "#ddd", fontSize: 13 }} testID="fullscreen-zoom">{zoomLabel(view.scale)}{fullShown && view.scale > 1.5 ? " · full res" : ""}</Text>
+          <Text style={{ color: "#ddd", fontSize: 13 }} testID="fullscreen-zoom">{zoomLabel(view.scale)}{fullShown && fullCurrent && wantsFullRes(view.scale, fit.w, PREVIEW_PX, PixelRatio.get()) ? " · full res" : ""}</Text>
         </View>
       </View>
     </Modal>

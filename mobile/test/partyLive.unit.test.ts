@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanName, defaultPartyName, displayName, inviteText, nameError, NAME_MAX, partyNumber } from "../src/partyName";
 import { dayLabel, duration, groupByDay } from "../src/libraryUtils";
-import { clampPan, clampScale, doubleTap, fitSize, pinch, sensorRatio, shouldClose, wantsFullRes, zoomLabel } from "../src/zoom";
+import { clampPan, clampScale, doubleTap, fitSize, fullIsCurrent, pinch, sensorRatio, shouldClose, wantsFullRes, zoomLabel } from "../src/zoom";
 import { partyTitle } from "../src/partyUtils";
 
 test("party name: prefilled target · date, trimmed, max 60, cleared -> asks for a name", () => {
@@ -60,7 +60,10 @@ test("zoom reaches at least 1:1 sensor pixels and asks for full res past the pre
   assert.ok(sensorRatio(8, fit.w, 6248, 3) >= 1); // iPhone (3x): 8x = 9360 px across a 6248 px sensor
   assert.ok(sensorRatio(8, fit.w, 6248, 2) >= 0.99); // 2x screens: 6240 px, ~1:1
   assert.equal(wantsFullRes(1, fit.w, 1200, 3), false);
-  assert.equal(wantsFullRes(1.2, fit.w, 1200, 3), true);
+  assert.equal(wantsFullRes(1.4, fit.w, 1200, 3), false); // QA e8cd59c P2-D: 18 MB was fetched from ~1.4x
+  assert.equal(wantsFullRes(3.2, fit.w, 1200, 3), true); // ~3x magnification on the real (DPR) pixels
+  assert.equal(wantsFullRes(4.5, fit.w, 1200, 2), false); // 2x screen: later
+  assert.equal(wantsFullRes(4.7, fit.w, 1200, 2), true);
 });
 
 test("swipe down closes only at fit and only when it is a real downward swipe", () => {
@@ -69,4 +72,11 @@ test("swipe down closes only at fit and only when it is a real downward swipe", 
   assert.equal(shouldClose({ scale: 1, x: 0, y: 0 }, 200, 150, 0.2), false);
   assert.equal(shouldClose({ scale: 2, x: 0, y: 0 }, 0, 300, 2), false);
   assert.equal(shouldClose({ scale: 1, x: 0, y: 0 }, 0, -300, 2), false);
+});
+
+test("full-res layer only when its master is not behind the Live view (else the preview shows)", () => {
+  assert.equal(fullIsCurrent(12, 12), true);
+  assert.equal(fullIsCurrent(12, 16), false); // v16 preview arrived, master still from 12 subs: stale
+  assert.equal(fullIsCurrent(null, 3), false);
+  assert.equal(fullIsCurrent(5, null), true);
 });

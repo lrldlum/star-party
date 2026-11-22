@@ -5,6 +5,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
 import { FullscreenLive } from "./FullscreenLive";
+import { fullIsCurrent } from "./zoom";
 import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
@@ -47,7 +48,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
       </View>
       </Pressable>
       <FullscreenLive visible={full} onClose={() => setFull(false)} uri={uri ?? shown} title={title} subs={accepted}
-        fullUri={stack?.full_url ? server + stack.full_url : null} />
+        fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)} />
       <Text style={{ color: colors.muted, marginTop: 8 }} testID="live-counts">
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
         {shown ? ` · v${(shown.match(/[?&]v=(\d+)/) || [])[1] ?? "?"} at ${time(shownAt)}` : ""}

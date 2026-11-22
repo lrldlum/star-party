@@ -39,8 +39,16 @@ export function fitSize(viewW: number, viewH: number, aspect: number) {
 }
 
 /** Show the full-resolution image once zoomed past what the preview has pixels for. */
-export const wantsFullRes = (scale: number, fitW: number, previewPx: number, pixelRatio: number) =>
-  scale * fitW * pixelRatio > previewPx * 1.1;
+/** QA e8cd59c P2-D: fetch the 18 MB full-resolution image only when the preview is magnified ~3x on the screen's real
+ * (DPR-aware) pixels; below that the 1200 px preview still looks sharp. */
+export const FULL_RES_FROM = 3;
+export const wantsFullRes = (scale: number, fitW: number, previewPx: number, pixelRatio: number, from = FULL_RES_FROM) =>
+  scale * fitW * pixelRatio > previewPx * from;
+
+/** Show the full-resolution layer only when its master holds at least the subs the Live view shows; an older master
+ * (the full restack runs minutes after the lights) would hide newer subs: fall back to the preview. */
+export const fullIsCurrent = (fullSubs: number | null | undefined, previewSubs: number | null | undefined) =>
+  typeof fullSubs === "number" && (typeof previewSubs !== "number" || fullSubs >= previewSubs);
 
 /** Screen pixels per sensor pixel at this zoom (>= 1 means 1:1 or closer). */
 export const sensorRatio = (scale: number, fitW: number, sensorW: number, pixelRatio: number) =>
