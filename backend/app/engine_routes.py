@@ -281,6 +281,98 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     return {"sub": rec, "version": s.m["version"]}
 
 
+
+# ---------------------------------------------------------------- streamed upload (upload while the phone reads)
+# The phone reads a 52 MB light from the ASIAIR at 0.5-5 MB/s. Instead of waiting for the whole file and then
+# uploading it, it appends each piece it has read: POST .../subs/stream (start or resume: returns the offset the
+# server has), PUT .../subs/stream/{token} with Upload-Offset (raw bytes), POST .../complete (then exactly like
+# POST /subs: truncation check, idempotent by content, 202 + background stacking). Pieces live in
+# incoming/stream-<token>.stream (not *.part, which startup clears).
+class StreamStart(BaseModel):
+    upload_id: str
+    filename: str
+    size: int
+    rig: str = "default"
+    rig_id: int | None = None
+    frame_type: str = "light"
+
+
+STREAM_MAX_BYTES = 400 * 1024 * 1024
+
+
+def _stream_paths(stack_id: str, who: dict, token: str) -> tuple[Path, Path]:
+    if not re.match(r"^[a-f0-9]{24}$", token or ""):
+        raise HTTPException(404, "no such upload")
+    inc = _incoming(stack_id)
+    return inc / f"stream-{token}.stream", inc / f"stream-{token}.meta"
+
+
+@router.post("/{stack_id}/subs/stream")
+def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    mem = _member_of(s, who)
+    if mem["status"] != ACTIVE:
+        raise HTTPException(409, "you left this party; rejoin to add subs")
+    ftype = (body.frame_type or "light").strip().lower()
+    if ftype != "light" and ftype not in CAL_KINDS:
+        raise HTTPException(422, f"frame_type must be light or one of {sorted(CAL_KINDS)}")
+    if not (0 < body.size <= STREAM_MAX_BYTES):
+        raise HTTPException(422, "size must be between 1 byte and 400 MB")
+    token = hashlib.sha256(f"{who['id']}:{body.upload_id}".encode()).hexdigest()[:24]
+    data, meta = _stream_paths(stack_id, who, token)
+    old = json.loads(meta.read_text()) if meta.exists() else None
+    if old and (old.get("size") != body.size or old.get("filename") != body.filename):
+        data.unlink(missing_ok=True)  # a different file under the same upload_id: start over
+        old = None
+    if not old:
+        meta.write_text(json.dumps({"member": str(who["id"]), "upload_id": body.upload_id[:80], "filename": body.filename[-240:],
+                                    "size": body.size, "rig": body.rig, "rig_id": body.rig_id, "frame_type": ftype}))
+    if not data.exists():
+        data.touch()
+    return {"token": token, "offset": data.stat().st_size, "size": body.size}
+
+
+@router.put("/{stack_id}/subs/stream/{token}")
+async def stream_append(stack_id: str, token: str, request: Request, who: dict = Depends(current_member)):
+    data, meta = _stream_paths(stack_id, who, token)
+    if not meta.exists() or json.loads(meta.read_text()).get("member") != str(who["id"]):
+        raise HTTPException(404, "no such upload")
+    size = int(json.loads(meta.read_text())["size"])
+    try:
+        offset = int(request.headers.get("upload-offset", ""))
+    except ValueError:
+        raise HTTPException(400, "send the Upload-Offset header")
+    body = await request.body()
+    have = data.stat().st_size if data.exists() else 0
+    if offset != have:
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": f"offset mismatch: the server has {have} bytes", "offset": have}, status_code=409)
+    if have + len(body) > size:
+        raise HTTPException(422, f"more bytes than the announced size ({size})")
+    with open(data, "ab") as fh:
+        fh.write(body)
+    return {"offset": have + len(body), "size": size}
+
+
+@router.post("/{stack_id}/subs/stream/{token}/complete")
+def stream_complete(stack_id: str, token: str, who: dict = Depends(current_member)):
+    data, meta_path = _stream_paths(stack_id, who, token)
+    if not meta_path.exists():
+        raise HTTPException(404, "no such upload")
+    meta = json.loads(meta_path.read_text())
+    if meta.get("member") != str(who["id"]):
+        raise HTTPException(404, "no such upload")
+    have = data.stat().st_size if data.exists() else 0
+    if have != int(meta["size"]):
+        raise HTTPException(409, f"{meta['filename']}: {have} of {meta['size']} bytes arrived; send the rest first")
+    with open(data, "rb") as fh:
+        res = upload_sub(stack_id, file=UploadFile(file=fh, filename=meta["filename"]), rig=meta.get("rig") or "default",
+                         rig_id=meta.get("rig_id"), frame_type=meta.get("frame_type") or "light",
+                         upload_id=meta.get("upload_id"), who=who)
+    data.unlink(missing_ok=True)
+    meta_path.unlink(missing_ok=True)
+    return res
+
 # ---------------------------------------------------------------- async ingest
 # The upload request only stores the bytes (streamed to disk while hashing) and answers 202. Calibrating,
 # registering and stacking a 26 MP light took 85-200 s, longer than Cloudflare's 100 s origin limit and the

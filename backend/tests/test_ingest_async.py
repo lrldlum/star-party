@@ -184,3 +184,33 @@ def test_live_preview_is_pushed_as_soon_as_it_is_written(client, tmp_path, monke
     previews = [x for x in sent if x.get("type") == "stack" and x.get("preview")]
     assert len(previews) >= 2 and previews[-1]["version"] == engine_routes._open(sid).m["version"]
     assert order.index("push") < order.index("outputs_end")  # pushed before the full-resolution files
+
+
+def test_streamed_upload_appends_pieces_then_ingests_once(client, tmp_path):
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    light = write_lights(tmp_path / "s", justin_rig(), 1)[0]
+    data = light.read_bytes()
+    start = {"upload_id": "item-s1", "filename": light.name, "size": len(data), "rig": "asiair"}
+    r = client.post(f"/api/stacks/{sid}/subs/stream", json=start, headers=H("justin"))
+    assert r.status_code == 200 and r.json()["offset"] == 0
+    tok = r.json()["token"]
+    half = len(data) // 2
+    url = f"/api/stacks/{sid}/subs/stream/{tok}"
+    assert client.put(url, content=data[:half], headers={**H("justin"), "Upload-Offset": "0"}).json()["offset"] == half
+    # complete too early: refused with the real reason
+    early = client.post(url + "/complete", headers=H("justin"))
+    assert early.status_code == 409 and "send the rest" in early.json()["detail"]
+    # a resumed start reports what the server has; a wrong offset is refused with it
+    assert client.post(f"/api/stacks/{sid}/subs/stream", json=start, headers=H("justin")).json()["offset"] == half
+    bad = client.put(url, content=data[half:], headers={**H("justin"), "Upload-Offset": "0"})
+    assert bad.status_code == 409 and bad.json()["offset"] == half
+    assert client.put(url, content=data[half:], headers={**H("justin"), "Upload-Offset": str(half)}).json()["offset"] == len(data)
+    # another member cannot touch it
+    assert client.put(url, content=b"x", headers={**H("guest"), "Upload-Offset": str(len(data))}).status_code in (403, 404)
+    done = client.post(url + "/complete", headers=H("justin"))
+    assert done.status_code == 202 and done.json()["sub"]["upload_id"] == "item-s1"
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
+    s = engine_routes._open(sid)
+    assert [x["status"] for x in s.m["subs"].values()] == ["accepted"]
+    assert not list((s.root / "incoming").glob("stream-*"))
