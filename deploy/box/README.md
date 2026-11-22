@@ -24,3 +24,12 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
   prints local/tunnel health and the tunnel URL. A new quick-tunnel URL means mobile/eas.json must be updated before the next build.
 - `cf-edge-forward.py` is committed here and installed to /usr/local/bin by restore.sh / supervisor.sh; cloudflared runs with
   `--edge 127.0.0.1:7844 --protocol http2` so its edge connection goes through the forwarder (CONNECT via the egress proxy).
+
+## Stable server URL (publish-server-config.sh)
+
+Installed builds read `{"api": "https://..."}` from `EXPO_PUBLIC_CONFIG_URL` (eas.json) and switch to it when their
+server stops answering, after its `/api/health` answers `{"ok": true, "service": "stacktogether"}`.
+`tunnel-watchdog.sh` (every supervisor loop, 5 min) runs `publish-server-config.sh`, which validates the current
+quick-tunnel URL and rewrites `$ASTRO/server-config/server.json` when it changes. To publish it, make
+`$ASTRO/server-config` a clone of the public config repo (e.g. github.com/<user>/starparty-config, file
+`server.json` on `main`) with push access of its own (deploy key); the script then commits and pushes.

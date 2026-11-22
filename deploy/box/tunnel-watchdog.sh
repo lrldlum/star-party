@@ -40,3 +40,6 @@ path, url, healthy, changed, checked = sys.argv[1:]
 json.dump({"url": url or None, "healthy": healthy == "true", "changed_at": changed or None, "checked_at": checked}, open(path, "w"))
 PY
 mv "$tmp" "$STATUS"
+
+# Keep the app's stable config file pointing at the live tunnel (validated; no-op when unchanged).
+"$(dirname "$0")/publish-server-config.sh" || true
