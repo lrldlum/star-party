@@ -434,6 +434,7 @@ export function httpSender(opts: {
     const native = isUriPart(part);
     const url0 = `${base}/api/stacks/${item.stackId}/subs`;
     const fields: Record<string, string> = { rig: item.rig, upload_id: item.id };
+    if (item.jobId) fields.job_id = item.jobId; // the server refuses (409) files of a job cancelled/replaced on the phone
     if (item.frameType && item.frameType !== "light") fields.frame_type = item.frameType;
     // A {uri} file part is React Native's FormData extension. Expo replaces the global fetch with expo/fetch, which
     // rejects it ("Unsupported FormDataPart implementation"): a native file must go through RN's XMLHttpRequest

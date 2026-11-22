@@ -7,7 +7,7 @@
 export type StreamHttp = (method: "POST" | "PUT", path: string,
   init: { json?: unknown; body?: Uint8Array; headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal }) => Promise<{ status: number; body: any }>;
 
-export type StreamInfo = { uploadId: string; filename: string; size: number; rig: string; frameType?: string };
+export type StreamInfo = { uploadId: string; filename: string; size: number; rig: string; frameType?: string; jobId?: string };
 export type StreamResult = { status: number; body: any };
 
 const MAX_PUT = 4 * 1024 * 1024;
@@ -60,7 +60,7 @@ export class LightStream {
   private start(): Promise<void> {
     this.started ??= (async () => {
       const r = await this.http("POST", this.base, { json: { upload_id: this.info.uploadId, filename: this.info.filename,
-        size: this.info.size, rig: this.info.rig, frame_type: this.info.frameType ?? "light", restart: true }, timeoutMs: 30000,
+        size: this.info.size, rig: this.info.rig, frame_type: this.info.frameType ?? "light", restart: true, job_id: this.info.jobId }, timeoutMs: 30000,
         signal: this.ctrl?.signal });
       if (r.status !== 200 || !r.body?.token) throw new Error(`stream start: HTTP ${r.status} ${r.body?.detail ?? ""}`);
       this.token = r.body.token;
@@ -122,4 +122,29 @@ export class LightStream {
   }
 
   abort(why = "cancelled") { this.fail(why); }
+  /** Aborted by Cancel/Replace (not a network problem): nothing about this file may be sent again. */
+  get cancelled() { return this.broken === "cancelled" || this.broken === "replaced"; }
+}
+
+/** The phone's live streams by file key. QA e8cd59c P1-A: a stream stays here until its finish() settles (the tail
+ * PUTs and the complete happen after the READ ended), so Cancel/Replace can always abort it. */
+export class StreamRegistry<E extends { stream: LightStream; jobId?: string }> extends Map<string, E> {
+  /** Finish the stream under `key`; it is untracked only once that has settled (and only if it is still the same one). */
+  async finishTracked(key: string): Promise<StreamResult | null> {
+    const e = this.get(key);
+    if (!e) return null;
+    try {
+      return await e.stream.finish();
+    } finally {
+      if (this.get(key) === e) this.delete(key);
+    }
+  }
+  /** Abort every stream (or only one job's) and forget them. */
+  abortAll(why: string, jobId?: string) {
+    for (const [k, e] of this) {
+      if (jobId && e.jobId && e.jobId !== jobId) continue;
+      e.stream.abort(why);
+      this.delete(k);
+    }
+  }
 }

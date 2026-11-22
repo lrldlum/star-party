@@ -119,7 +119,7 @@ test("queue keeps frame type and the sender posts frame_type for calibration onl
   assert.equal(r.uploaded, 2);
   // The light goes first even though the bias was queued first.
   assert.ok(forms.every((f) => typeof f.upload_id === "string" && f.upload_id.length > 0)); // idempotency key
-  assert.deepEqual(forms.map(({ upload_id, ...f }) => f), [{ rig: "asiair" }, { rig: "asiair", frame_type: "bias" }]);
+  assert.deepEqual(forms.map(({ upload_id, ...f }) => f), [{ rig: "asiair" }, { rig: "asiair", frame_type: "bias", job_id: "j" }]); // job_id: the server refuses a cancelled job's files (P1-A)
 });
 
 import { pickCalibration, pickedSubs, pickerSubs } from "../src/asiair/wizard";

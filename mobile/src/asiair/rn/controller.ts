@@ -19,7 +19,7 @@ import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
 import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
-import { LightStream, StreamHttp } from "../streamUpload";
+import { LightStream, StreamHttp, StreamRegistry } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
 import { rnConnector } from "./transport";
@@ -181,7 +181,7 @@ async function getQueue(): Promise<UploadQueue> {
 }
 
 // ---- upload while reading (streamUpload.ts): one stream per light being read off the ASIAIR
-const streams = new Map<string, { stream: LightStream; jobId?: string; at: number }>();
+const streams = new StreamRegistry<{ stream: LightStream; jobId?: string; at: number }>();
 const streamHttp: StreamHttp = async (method, path, init) => {
   const server = await getServer();
   const t = await getToken();
@@ -228,9 +228,26 @@ async function sendQuickPreview(sub: { share: string; path: string; name: string
     clearTimeout(timer);
   }
 }
-function stopStreams(why: string) {
-  for (const s of streams.values()) s.stream.abort(why);
-  streams.clear();
+// QA e8cd59c P1-A: a light whose READ has ended keeps its stream in `streams` until finish() settles, so Cancel and
+// Replace still reach it (it used to be detached and kept uploading at full speed after Cancel).
+function stopStreams(why: string, jobId?: string) {
+  streams.abortAll(why, jobId);
+}
+
+/** Tell the server a copy job is gone: its streams/uploads get 409 from now on (the backstop if a request is in
+ * flight). Best effort, a few tries. */
+async function cancelJobOnServer(stackId: string | null | undefined, jobId: string, reason: string) {
+  if (!stackId) return;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const r = await streamHttp("POST", `/api/stacks/${stackId}/jobs/${encodeURIComponent(jobId)}/cancel`, { json: { reason }, timeoutMs: 15000 });
+      diag("job_cancel_server", { jobId, status: r.status, dropped: r.body?.streams_dropped ?? null });
+      if (r.status < 500) return;
+    } catch (e) {
+      diag("job_cancel_server", { jobId, error: (e as Error).message });
+    }
+    await new Promise((ok) => setTimeout(ok, 2000 * (i + 1)));
+  }
 }
 
 let readStart: { name: string; at: number; from: number } | null = null;
@@ -269,7 +286,7 @@ function getSync(): AsiairSync {
         if (live && (from === 0 || live.stream.broken || live.stream.bytesRead !== from)) { live.stream.abort("read restarted"); streams.delete(key); }
         if (!streams.has(key) && from === 0 && (sub.frameType ?? "light") === "light" && stackId) {
           streams.set(key, { jobId: state.job?.id, at: Date.now(), stream: new LightStream(streamHttp, stackId,
-            { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair" },
+            { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair", jobId: state.job?.id },
             { onSent: (sent, total) => set({ upload: { name: sub.name, frameType: "light", sent, total, mbps: null, startedAt: readStart?.at ?? Date.now() } }) }) });
           diag("stream_start", { jobId: state.job?.id, file: sub.name, total: sub.size });
         }
@@ -294,13 +311,14 @@ function getSync(): AsiairSync {
         if (!stackId) return; // copied to the phone; queued once a party stack is chosen
         const q = await getQueue();
         const st = streams.get(entry.key);
-        streams.delete(entry.key);
+        const untrack = () => { if (st && streams.get(entry.key) === st) streams.delete(entry.key); };
         const x = { sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId, rig: "asiair",
           frameType: sub.frameType ?? "light", jobId: job?.id, bytes: entry.size ?? sub.size } as const;
         if (st && !st.stream.broken) {
           // Most of it is on the server already: send the tail and complete in the background, keep copying.
           const item = await q.enqueueStreaming(x);
-          void st.stream.finish().then(async (res) => {
+          void streams.finishTracked(entry.key).then(async (res) => {
+            if (st.stream.cancelled) { diag("stream_end", { jobId: job?.id, file: sub.name, ms: Date.now() - st.at, status: null, broken: st.stream.broken }); await q.streamDone(item.id, null); return; }
             diag("stream_end", { jobId: job?.id, file: sub.name, ms: Date.now() - st.at, status: res?.status ?? null,
               broken: st.stream.broken, subStatus: res?.body?.sub?.status });
             if (res?.body?.sub) diag("sub_accepted", { jobId: job?.id, file: sub.name, frameType: "light", subStatus: res.body.sub.status, version: res.body.version, via: "stream" });
@@ -308,6 +326,7 @@ function getSync(): AsiairSync {
             await q.streamDone(item.id, res);
           });
         } else {
+          untrack();
           if (st) diag("stream_end", { jobId: job?.id, file: sub.name, ms: Date.now() - st.at, status: null, broken: st.stream.broken });
           await q.enqueue(x);
         }
@@ -428,8 +447,9 @@ export const asiair = {
     const q = await getQueue();
     jobSubs = [];
     set({ job: null, upload: null, transfer: { ...initial.transfer } }); // the copy loop sees the job is gone and stops
+    const dropped = await q.cancelJob(job.id); // first: a stream that ends now finds no queue item to re-send
     stopStreams("cancelled");
-    const dropped = await q.cancelJob(job.id);
+    void cancelJobOnServer(job.stackId, job.id, "cancelled");
     diag("job_cancelled", { jobId: job.id, dropped });
     set({ queue: queueSummary(q.items) });
   },
@@ -544,8 +564,9 @@ export const asiair = {
       // A new upload replaces the old one: its unsent files are dropped, its copy stops.
       diag("job_replace", { jobId: old.id, by: job.id });
       const q = await getQueue();
-      stopStreams("replaced");
       await q.cancelJob(old.id);
+      stopStreams("replaced");
+      void cancelJobOnServer(old.stackId, old.id, "replaced");
     }
     set({ job });
     diag("job_created", { jobId: job.id, partyId: o.partyId, stackId: stack.id, lights: o.lights.length, calibration: cal.length,
