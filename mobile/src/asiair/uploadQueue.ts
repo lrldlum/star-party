@@ -40,7 +40,16 @@ export interface QueueStore {
   save(items: UploadItem[]): Promise<void>;
 }
 
-export type SendResult = { status: number; body: any };
+export type SendResult = { status: number; body: any; retryAfterMs?: number };
+
+/** Retry-After (seconds or an HTTP date) in ms, capped at 10 minutes; undefined when absent/garbage. */
+export function parseRetryAfter(v: string | null | undefined, now = Date.now()): number | undefined {
+  if (!v) return undefined;
+  const t = v.trim();
+  if (/^\d+(\.\d+)?$/.test(t)) return Math.min(600000, Math.round(Number(t) * 1000));
+  const d = Date.parse(t);
+  return Number.isFinite(d) ? Math.min(600000, Math.max(0, d - now)) : undefined;
+}
 /** Throws on a network failure (offline); resolves with any HTTP answer. */
 export type Sender = (item: UploadItem, signal?: AbortSignal) => Promise<SendResult>;
 
@@ -183,8 +192,22 @@ export class UploadQueue {
     return Math.round(d * (0.75 + 0.5 * (this.o.random ?? Math.random)()));
   }
 
+  // QA e8cd59c P2-B: when the server is down (5xx/429/network with the phone online) the WHOLE queue pauses; after
+  // the pause exactly one request goes (the probe); only its success lets the rest go. Retry-After is honoured.
+  // (Before, each round re-sent every queued 52 MB file to the failing server.)
+  private pausedUntil = 0;
+  private failStreak = 0;
+  get pausedForMs() { return Math.max(0, this.pausedUntil - this.now()); }
+  private pauseQueue(retryAfterMs?: number) {
+    this.failStreak++;
+    const wait = Math.max(retryAfterMs ?? 0, this.delay(this.failStreak));
+    this.pausedUntil = this.now() + wait;
+    return this.pausedUntil;
+  }
+
   /** Retry everything now (e.g. the phone just got internet back). */
   async wake() {
+    this.pausedUntil = 0;
     for (const i of this.items) if (i.state === "queued") i.nextAt = 0;
     return this.pump();
   }
@@ -217,7 +240,7 @@ export class UploadQueue {
     const due = this.items.filter((i) => i.state === "queued").map((i) => i.nextAt);
     if (!due.length) return;
     const floor = this.o.holdUploads?.() ? 1000 : this.o.holdCalibration?.() ? 2000 : 500; // calibration held back: check again in a moment
-    const wait = Math.min(15000, Math.max(floor, Math.min(...due) - this.now()));
+    const wait = Math.min(15000, Math.max(floor, Math.min(...due) - this.now(), this.pausedUntil - this.now()));
     this.timer = setTimeout(() => { this.timer = null; void this.pump(); }, wait);
     (this.timer as any)?.unref?.();
   }
@@ -256,6 +279,11 @@ export class UploadQueue {
     const r: PumpReport = { uploaded: 0, failed: 0, offline: false, waiting: 0 };
     const tried = new Set<string>();
     for (;;) {
+      if (this.now() < this.pausedUntil) { // server down: nothing goes until the pause ends, then one probe
+        r.waiting += this.items.filter((i) => i.state === "queued").length;
+        r.offline = true;
+        break;
+      }
       // Lights always go before calibration, even a light queued after calibration (the live watch),
       // then oldest first. Items added while this pump runs are picked up on the next pass.
       let item: UploadItem | undefined;
@@ -317,6 +345,7 @@ export class UploadQueue {
         // Not a dead end: the retry timer (scheduleNext) brings it back at nextAt.
         item.state = "queued";
         item.nextAt = this.now() + this.delay(item.attempts);
+        if (c.kind === "server_unreachable") item.nextAt = this.pauseQueue(); // online but the server is not answering
         r.offline = true;
         await this.persist();
         break; // no point trying the rest right now
@@ -325,6 +354,7 @@ export class UploadQueue {
       this.o.onSendEnd?.(item, { status: res.status, body: res.body, ms: Date.now() - t0 });
       if (!this.items.includes(item)) continue; // cancelled meanwhile
       if (res.status >= 200 && res.status < 300) {
+        this.failStreak = 0;
         item.state = "done";
         item.error = undefined;
         item.subId = res.body?.sub?.id ?? res.body?.sub?.sub_id;
@@ -338,7 +368,7 @@ export class UploadQueue {
         item.state = "queued";
         item.error = c.message;
         item.errorKind = c.kind;
-        item.nextAt = this.now() + this.delay(item.attempts);
+        item.nextAt = this.pauseQueue(res.retryAfterMs);
         r.waiting++;
         r.offline = true;
         await this.persist();
@@ -487,7 +517,7 @@ export function httpSender(opts: {
           xhr.upload.onprogress = (e: any) => { lastAt = Date.now(); opts.onProgress?.(item, e.loaded ?? 0, e.total || item.bytes || 0); };
           xhr.upload.onload = () => { uploaded = true; lastAt = Date.now(); };
         }
-        xhr.onload = () => finish(() => resolve(parse(xhr.status, xhr.responseText ?? "")));
+        xhr.onload = () => finish(() => resolve({ ...parse(xhr.status, xhr.responseText ?? ""), retryAfterMs: parseRetryAfter(xhr.getResponseHeader?.("Retry-After")) }));
         xhr.onerror = () => finish(() => reject(new Error("network error")));
         xhr.ontimeout = () => finish(() => reject(new Error("timeout")));
         xhr.onabort = () => finish(() => reject(new Error("aborted")));
@@ -500,7 +530,7 @@ export function httpSender(opts: {
     try {
       if (native) throw new UploadAppError("refusing to send a {uri} file part through fetch"); // see above: never
       const res = await (opts.fetchImpl ?? fetch)(url, { method: "POST", headers, body: form, signal: ctrl?.signal });
-      return parse(res.status, await res.text());
+      return { ...parse(res.status, await res.text()), retryAfterMs: parseRetryAfter(res.headers?.get?.("Retry-After")) };
     } finally {
       if (timer) clearTimeout(timer);
     }
