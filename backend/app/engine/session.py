@@ -63,7 +63,7 @@ WITHDRAWN = "withdrawn"
 
 
 
-LIVE_PREVIEW_EDGE = 1600
+LIVE_PREVIEW_EDGE = 1200  # Live view source size: 6248 px frames -> 1249 px (block of 5); phone screens are ~1200 px wide
 
 
 def preview_source(image: np.ndarray, max_edge: int = 1600) -> np.ndarray:
@@ -873,7 +873,7 @@ class StackSession:
         """A sub's registered frame block-averaged to preview size (cached next to the full one, redone if that
         changed, e.g. after recalibration)."""
         big = self.root / "cache" / f"{sid}.npy"
-        small = self.root / "cache" / f"{sid}.small.npy"
+        small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"  # size in the name: never mix sizes
         try:
             if small.stat().st_mtime_ns >= big.stat().st_mtime_ns:
                 return np.load(small, mmap_mode="r")

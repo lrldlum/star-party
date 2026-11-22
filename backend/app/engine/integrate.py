@@ -122,6 +122,24 @@ def noise_floor(cube: np.ndarray) -> np.ndarray | float:
     return f if np.isfinite(f) else 0.0
 
 
+def nanmedian0(a: np.ndarray) -> np.ndarray:
+    """np.nanmedian(a, axis=0), same result, without numpy's masked-array path.
+
+    For a few frames (axis 0 small) numpy falls back to a masked-array median that took ~2/3 of every integration
+    (15 s for 4 preview-size frames on the box). Sorting along axis 0 puts NaNs last; the median of the n valid
+    samples is then the mean of the elements at (n-1)//2 and n//2. All-NaN columns give NaN, like numpy.
+    """
+    a = np.asarray(a)
+    s = np.sort(a, axis=0)
+    n = (~np.isnan(a)).sum(axis=0)
+    lo = np.maximum((n - 1) // 2, 0)[None]
+    hi = np.maximum(n // 2, 0)[None]
+    vlo = np.take_along_axis(s, lo, axis=0)[0]
+    vhi = np.take_along_axis(s, hi, axis=0)[0]
+    out = (vlo + vhi) / np.asarray(2, dtype=s.dtype)
+    return np.where(n > 0, out, np.nan).astype(s.dtype if np.issubdtype(s.dtype, np.floating) else np.float64, copy=False)
+
+
 def _clip(cube: np.ndarray, params: IntegrationParams) -> np.ndarray:
     """Return a boolean "keep" mask for cube (N, ...)."""
     with warnings.catch_warnings():
@@ -140,10 +158,10 @@ def _clip_impl(cube: np.ndarray, params: IntegrationParams) -> np.ndarray:
     for _ in range(params.iterations):
         work = np.where(keep, data, np.nan)
         with np.errstate(all="ignore"):
-            center = np.nanmedian(work, axis=0)
+            center = nanmedian0(work)
             # Robust spread: with few frames the plain std is inflated by the
             # very outlier we want to remove, so start from MAD.
-            sigma = 1.4826 * np.nanmedian(np.abs(work - center), axis=0)
+            sigma = 1.4826 * nanmedian0(np.abs(work - center))
             if params.rejection == "winsorized":
                 # Winsorize: clamp to center +/- 1.5 sigma, recompute sigma.
                 for _w in range(3):

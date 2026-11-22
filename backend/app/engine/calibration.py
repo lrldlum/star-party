@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .preempt import check as preempt_check
+from .integrate import nanmedian0
 from astropy.io import fits
 
 from .fitsio import load_fits
@@ -22,8 +23,8 @@ def _combine_cube(cube: np.ndarray, kappa: float, iterations: int) -> np.ndarray
         return np.median(cube, axis=0).astype(np.float32)
     data = cube.copy()
     for _ in range(iterations):
-        center = np.nanmedian(data, axis=0)
-        sigma = 1.4826 * np.nanmedian(np.abs(data - center), axis=0)
+        center = nanmedian0(data)
+        sigma = 1.4826 * nanmedian0(np.abs(data - center))
         sigma = np.maximum(sigma, 1e-6)
         out = np.abs(data - center) > kappa * sigma
         if not out.any():
