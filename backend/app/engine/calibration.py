@@ -219,6 +219,46 @@ def save_master(path: str | Path, image: np.ndarray, kind: str, exptime: float =
     fits.writeto(path, np.asarray(image, dtype=np.float32), header, overwrite=True)
 
 
+def _median_filter_par(img: np.ndarray, footprint: np.ndarray, parts: int = 4) -> np.ndarray:
+    """scipy median_filter(img, footprint, mode="mirror") in row strips on threads (ndimage releases the GIL).
+    Each strip carries a halo of the footprint radius, so the result is identical to one call."""
+    from concurrent.futures import ThreadPoolExecutor
+    from scipy.ndimage import median_filter
+
+    h = img.shape[0]
+    halo = footprint.shape[0] // 2
+    if h < 64 * parts:
+        return median_filter(img, footprint=footprint, mode="mirror")
+    bounds = [(h * i // parts, h * (i + 1) // parts) for i in range(parts)]
+    out = np.empty_like(img)
+
+    def run(b):
+        r0, r1 = b
+        a0, a1 = max(0, r0 - halo), min(h, r1 + halo)
+        # Mirror at real image edges; inner strip edges see real rows through the halo.
+        res = median_filter(img[a0:a1], footprint=footprint, mode="mirror")
+        out[r0:r1] = res[r0 - a0:r0 - a0 + (r1 - r0)]
+
+    with ThreadPoolExecutor(max_workers=parts) as pool:
+        list(pool.map(run, bounds))
+    return out
+
+
+def _same_colour_median_at(data: np.ndarray, bad: np.ndarray, step: int) -> np.ndarray:
+    """At each bad pixel, what median_filter(data, footprint=<8 same-colour neighbours>, mode="mirror") gives,
+    computed only there (rank 4 of 8 sorted, like scipy) instead of over all 26 MP."""
+    ys, xs = np.nonzero(bad)
+    h, w = data.shape
+
+    def mirror(i, n):
+        i = np.where(i < 0, -i, i)
+        return np.where(i >= n, 2 * (n - 1) - i, i)
+
+    vals = [data[mirror(ys + dy, h), mirror(xs + dx, w)]
+            for dy in (-step, 0, step) for dx in (-step, 0, step) if dy or dx]
+    return np.sort(np.stack(vals, axis=1), axis=1)[:, len(vals) // 2]
+
+
 def cosmetic_correct(raw: np.ndarray, cfa: bool = True, sigma: float = 6.0) -> tuple[np.ndarray, int]:
     """Remove isolated hot/cold pixels (no dark needed), like Siril's cosmetic correction.
 
@@ -244,7 +284,7 @@ def cosmetic_correct(raw: np.ndarray, cfa: bool = True, sigma: float = 6.0) -> t
             eq /= m
     ring = np.ones((3, 3), bool)
     ring[1, 1] = False
-    med8 = median_filter(eq, footprint=ring, mode="mirror")
+    med8 = _median_filter_par(eq, ring)
     excess = eq - med8
     spread = 1.4826 * float(np.median(np.abs(excess - np.median(excess))))
     spread = max(spread, 1e-6)
@@ -257,13 +297,6 @@ def cosmetic_correct(raw: np.ndarray, cfa: bool = True, sigma: float = 6.0) -> t
     if n == 0:
         return data, 0
     step = 2 if cfa else 1
-    size = 2 * step + 1
-    same = np.zeros((size, size), bool)
-    for dy in (-step, 0, step):
-        for dx in (-step, 0, step):
-            if dy or dx:
-                same[dy + step, dx + step] = True
-    repl = median_filter(data, footprint=same, mode="mirror")
     out = data.copy()
-    out[bad] = repl[bad]
+    out[bad] = _same_colour_median_at(data, bad, step)
     return out, n
