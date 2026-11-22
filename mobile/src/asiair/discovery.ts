@@ -28,6 +28,8 @@ export type DiscoveryEnv = {
   bonjour?: (timeoutMs: number) => Promise<{ host: string; port?: number; name?: string }[]>;
   mdnsNames?: string[];
   manualHost?: string | null;
+  /** Only try the typed address (one quick probe), nothing else. */
+  manualOnly?: boolean;
   probeTimeoutMs?: number;
   subnetConcurrency?: number;
   subnet?: boolean;
@@ -121,7 +123,7 @@ export async function discoverAsiair(env: DiscoveryEnv): Promise<{ found: FoundA
   if (env.manualHost?.trim()) {
     const [h, p] = env.manualHost.trim().split(":");
     const r = await attempt(h, "manual", p ? Number(p) : port);
-    if (r) return { found: r, steps };
+    if (r || env.manualOnly) return { found: r, steps };
   }
   if (isAsiairSsid(env.ssid)) {
     const r = await attempt(gateway, "hotspot");

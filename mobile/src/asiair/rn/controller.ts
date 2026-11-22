@@ -301,7 +301,9 @@ export const asiair = {
     set({ phase: "discovering", steps: [], error: null });
     const wifi = await this.refreshWifi();
     const problem = asiairNetworkProblem(wifi, manualHost || null);
-    if (problem) {
+    // No Wi-Fi at all: say so at once. A typed address outside this Wi-Fi's subnet may still be routed (mesh,
+    // VLANs): one quick probe of just that address (1.5 s), and the plain message only if it does not answer.
+    if (problem && !(manualHost && wifi?.type === "wifi")) {
       diag("error", { where: "asiair_network", error: problem, netType: wifi?.type ?? null });
       set({ phase: "error", steps: [], error: problem });
       return false;
@@ -311,9 +313,15 @@ export const asiair = {
       ssid: wifi?.ssid,
       localIp: wifi?.ipAddress,
       manualHost: manualHost || null,
+      manualOnly: !!problem,
       bonjour: browseSmb,
       onStep: (s) => set({ steps: [...state.steps, s] }),
     });
+    if (!found && problem) {
+      diag("error", { where: "asiair_network", error: problem, netType: wifi?.type ?? null, probed: true });
+      set({ phase: "error", steps, error: problem });
+      return false;
+    }
     if (!found) {
       set({ phase: "error", steps, error: "No ASIAIR answered. Check you are on its Wi-Fi (ASIAIR_…), allow Local Network for Star Party, or type its address." });
       return false;

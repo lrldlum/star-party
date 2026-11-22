@@ -22,3 +22,14 @@ test("unknown state or names never block (probing decides)", () => {
   assert.equal(asiairNetworkProblem({ type: "wifi", ipAddress: "192.168.1.23" }, "127.0.0.1:1455"), null);
   assert.equal(asiairNetworkProblem({ type: "wifi", ipAddress: "192.168.1.23", ssid: "Home" }), null);
 });
+
+import { discoverAsiair } from "../src/asiair/discovery";
+
+test("manualOnly: one quick probe of the typed address, nothing else", async () => {
+  const hosts: string[] = [];
+  const connector = async (host: string) => { hosts.push(host); throw new Error("refused"); };
+  const r = await discoverAsiair({ connector: connector as any, ssid: "ASIAIR_123", localIp: "192.168.40.170", manualHost: "192.168.1.40",
+    manualOnly: true, probeTimeoutMs: 50 } as any);
+  assert.equal(r.found, null);
+  assert.deepEqual(hosts, ["192.168.1.40"]);
+});
