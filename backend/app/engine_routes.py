@@ -295,6 +295,7 @@ class StreamStart(BaseModel):
     rig: str = "default"
     rig_id: int | None = None
     frame_type: str = "light"
+    restart: bool = False  # drop bytes an earlier attempt left (the phone reads the file from the start again)
 
 
 STREAM_MAX_BYTES = 400 * 1024 * 1024
@@ -321,7 +322,7 @@ def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_m
     token = hashlib.sha256(f"{who['id']}:{body.upload_id}".encode()).hexdigest()[:24]
     data, meta = _stream_paths(stack_id, who, token)
     old = json.loads(meta.read_text()) if meta.exists() else None
-    if old and (old.get("size") != body.size or old.get("filename") != body.filename):
+    if old and (body.restart or old.get("size") != body.size or old.get("filename") != body.filename):
         data.unlink(missing_ok=True)  # a different file under the same upload_id: start over
         old = None
     if not old:
