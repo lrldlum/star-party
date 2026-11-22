@@ -38,6 +38,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+
+from .preempt import check as preempt_check
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
@@ -59,6 +61,9 @@ LEFT = "left"
 KEEP = "kept"
 WITHDRAWN = "withdrawn"
 
+
+
+LIVE_PREVIEW_EDGE = 1600
 
 
 def preview_source(image: np.ndarray, max_edge: int = 1600) -> np.ndarray:
@@ -517,13 +522,22 @@ class StackSession:
         todo = [sid for sid, r in self.m["subs"].items()
                 if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"
                 and (set(r.get("calibrated") or []) != have or r.get("masters_at") != masters_at)
+                # already redone on these masters by a pass that a light preempted before the restack
+                and not (r.get("recal_gen") == masters_at and set(r.get("calibrated") or []) == have)
                 and self._raw_path(sid).exists()]
+        # lights redone by an earlier (preempted) pass still need the restack below before they count as done
+        done_before = [sid for sid, r in self.m["subs"].items()
+                       if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"
+                       and r.get("recal_gen") == masters_at and r.get("masters_at") != masters_at]
         if ref:
             todo.sort(key=lambda sid: sid != ref.get("sub"))
         live = LiveParams.from_dict(self.m["live"])
         params = IntegrationParams.from_dict(self.m["integration"])
         channels = set()
+        for sid in done_before:
+            channels.add(self._channel(self.m["subs"][sid]))
         for sid in todo:
+            preempt_check()  # background: a waiting light goes first; finished lights keep recal_gen
             rec = dict(self.m["subs"][sid])
             try:
                 data, _, info = load_fits(self._raw_path(sid))
@@ -571,7 +585,7 @@ class StackSession:
                 r = self.m["subs"][sid]
                 r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
                          star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,
-                         noise_ref_units=float(sigma_eq), recalibrated_at=_now())
+                         noise_ref_units=float(sigma_eq), recalibrated_at=_now(), recal_gen=masters_at)
                 r.pop("recalibrate_error", None)
                 self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(have))
             channels.add(channel)
@@ -581,7 +595,7 @@ class StackSession:
                 self.integrate(channel=ch)
         # Marked done only once the stack is rebuilt, so calibration_state.stale == 0 means the master is calibrated.
         with self._locked():
-            for sid in out["recalibrated"]:
+            for sid in out["recalibrated"] + done_before:
                 self.m["subs"][sid]["masters_at"] = masters_at
         out["channels"] = sorted(channels)
         return out
@@ -854,6 +868,42 @@ class StackSession:
             if self.m["live"].get("write_outputs", True):
                 outputs = self._write_outputs(images[primary])
         return {**self.m["last_integration"], "outputs": outputs}
+
+    def _small_cache(self, sid: str) -> np.ndarray:
+        """A sub's registered frame block-averaged to preview size (cached next to the full one, redone if that
+        changed, e.g. after recalibration)."""
+        big = self.root / "cache" / f"{sid}.npy"
+        small = self.root / "cache" / f"{sid}.small.npy"
+        try:
+            if small.stat().st_mtime_ns >= big.stat().st_mtime_ns:
+                return np.load(small, mmap_mode="r")
+        except FileNotFoundError:
+            pass
+        a = preview_source(np.load(big, mmap_mode="r"), LIVE_PREVIEW_EDGE)
+        tmp = small.with_suffix(".tmp.npy")
+        np.save(tmp, np.ascontiguousarray(a, dtype=np.float32))
+        os.replace(tmp, small)
+        return np.load(small, mmap_mode="r")
+
+    def live_preview(self) -> dict | None:
+        """Fast Live view after a light: rejection-integrate the primary channel's subs at preview size (about a
+        second, versus minutes at 26 MP), bump the version and write + push preview.png. The full-resolution master
+        and downloads are refreshed later by integrate(), when no light is waiting."""
+        primary = self.primary_channel()
+        ids = self.accepted_ids(primary) if primary else []
+        if not ids:
+            return None
+        t0 = time.time()
+        params = IntegrationParams.from_dict(self.m["integration"])
+        res = integrate([self._small_cache(i) for i in ids], [self.m["subs"][i]["weight"] for i in ids], params)
+        with self._locked():
+            self.m["version"] += 1
+            self.m["live_preview"] = {"at": _now(), "subs": len(ids), "version": self.m["version"], "channel": primary,
+                                      "seconds": round(time.time() - t0, 3)}
+            for i in ids:
+                self.m["subs"][i]["integrated"] = True
+        self.write_preview(res.image)
+        return self.m["live_preview"]
 
     def live_update(self, sid: str) -> dict:
         """Cheap incremental update: add one frame to a running clipped mean (primary channel only)."""
@@ -1136,7 +1186,9 @@ class StackSession:
         # Live view first: the small preview lands within a second or two of the integration, before the
         # full-resolution FITS/TIFF/PNG downloads (which take tens of seconds on a 26 MP master).
         paths = {"preview": self.write_preview(image)}
+        preempt_check()  # background: the full-resolution files wait for a light that is waiting
         paths["fits"] = str(write_master_fits(out / "master.fits", image, meta=self._meta()))
+        preempt_check()
         paths.update(self.render(image, preview=False))
         return paths
 

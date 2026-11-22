@@ -50,12 +50,14 @@ import shutil
 import tempfile
 import logging
 import threading
+import time as _time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from .engine import preempt
 from .engine.channels import BLEND_MODES, CHANNELS, COMBINE_MODES, OTHER
 from .engine.fitsio import truncation_problem
 from .engine.session import ACTIVE, SessionError, StackSession
@@ -360,7 +362,10 @@ def _ingest_one(stack_id: str, digest: str) -> dict | None:
         return None
     meta = json.loads(side.read_text())
     who, rig, rig_id = meta["who"], meta.get("rig") or "default", meta.get("rig_id")
-    flush_calibration(stack_id, who["id"], rig)  # frames still waiting for a master rebuild calibrate this light
+    # Lights first: a light never waits for a pending master rebuild (that took up to 2 min). It is calibrated with
+    # the masters that exist now; the rebuild runs when no light is waiting and recalibrate() redoes it.
+    # Background work holding the stack lock gives it back within one chunk (preempt.check), since this light is
+    # in _inflight until its Live view is pushed.
     with _lock(stack_id):
         s = _open(stack_id)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
@@ -371,8 +376,14 @@ def _ingest_one(stack_id: str, digest: str) -> dict | None:
         rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
                         filename=meta.get("filename") or "sub.fits", rig_profile=profile,
                         integrate_now=None if not background else False)
+        if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
+            try:
+                s.live_preview()  # preview-size stack + preview.png + websocket push, seconds after the light
+            except Exception as exc:
+                log.warning("live preview failed for %s: %s", stack_id, exc)
+    _last_light_at[stack_id] = _time.monotonic()
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
-        _schedule_integrate(stack_id, rec["id"])
+        _schedule_integrate(stack_id, rec["id"])  # full-resolution master later, when no light is waiting
     _notify_party(stack_id, "sub", status=rec.get("status"))
     return rec
 
@@ -487,6 +498,42 @@ _integrate_state: dict[str, dict] = {}
 _integrate_state_lock = threading.Lock()
 
 
+# ---------------------------------------------------------------- lights first
+# A light that has arrived (202) and is not yet in the Live view is "pending". Background work (master rebuilds,
+# late recalibration, the full-resolution rejection integration and its outputs) waits while one is pending, and
+# when it already holds the stack lock it stops at the next chunk (preempt.Preempted) and is retried later.
+REFINE_DELAY_S = float(os.environ.get("REFINE_DELAY_S", "20"))  # quiet time after a light before the full restack
+_last_light_at: dict[str, float] = {}
+_refine_kick = threading.Event()  # tests: skip the quiet delay
+
+
+def _light_pending(stack_id: str) -> bool:
+    with _ingest_lock:
+        return bool(_inflight.get(stack_id))
+
+
+def _wait_no_lights(stack_id: str, timeout: float = 3600.0) -> None:
+    end = _time.monotonic() + timeout
+    while _light_pending(stack_id) and _time.monotonic() < end:
+        _time.sleep(0.2)
+
+
+def _background(stack_id: str):
+    return preempt.preemptible(lambda: _light_pending(stack_id))
+
+
+def _wait_quiet(stack_id: str) -> None:
+    """No light pending, and none landed for REFINE_DELAY_S (lights at a party come every exposure)."""
+    while True:
+        _wait_no_lights(stack_id)
+        left = REFINE_DELAY_S - (_time.monotonic() - _last_light_at.get(stack_id, 0.0))
+        if left <= 0 or _refine_kick.is_set():
+            if not _light_pending(stack_id):
+                return
+            continue
+        _refine_kick.wait(min(left, 1.0))
+
+
 def _integrate_worker(stack_id: str) -> None:
     while True:
         with _integrate_state_lock:
@@ -494,11 +541,22 @@ def _integrate_worker(stack_id: str) -> None:
             if not st["pending"]:
                 st["running"] = False
                 return
-            sid, st["pending"] = st["pending"], None
+            sid = st["pending"]
+        _wait_quiet(stack_id)
+        with _integrate_state_lock:
+            sid, st["pending"] = st["pending"] or sid, None
         try:
-            with _lock(stack_id):
-                _open(stack_id).integrate_after(sid)
+            with _background(stack_id):
+                with _lock(stack_id):
+                    preempt.check()
+                    s = _open(stack_id)
+                    sub = s.m["subs"].get(sid)
+                    if sub and sub["status"] == "accepted":
+                        s.integrate(channel=s._channel(sub))
             _notify_party(stack_id, "stack")
+        except preempt.Preempted:
+            with _integrate_state_lock:  # a light came in: restack after it (it set pending itself)
+                st["pending"] = st["pending"] or sid
         except Exception as exc:  # keep the worker alive; the next sub integrates again
             log.warning("background integrate failed for %s: %s", stack_id, exc)
 
@@ -519,11 +577,15 @@ def wait_integrations(timeout: float = 60.0) -> None:
     """Tests: block until background stacking is idle."""
     import time as _t
     end = _t.time() + timeout
-    while _t.time() < end:
-        with _integrate_state_lock:
-            if not any(st["running"] or st["pending"] for st in _integrate_state.values()):
-                return
-        _t.sleep(0.05)
+    _refine_kick.set()
+    try:
+        while _t.time() < end:
+            with _integrate_state_lock:
+                if not any(st["running"] or st["pending"] for st in _integrate_state.values()):
+                    return
+            _t.sleep(0.05)
+    finally:
+        _refine_kick.clear()
 # The phone sends calibration one frame at a time (~7-26 s apart at 5-2 MB/s). Rebuild the masters once the frames
 # stop coming, not after every frame (each rebuild re-reads every frame and then recalibrates the early lights).
 # A light that arrives meanwhile flushes the pending rebuild first, so it is still calibrated on arrival.
@@ -581,8 +643,16 @@ def _recalibrate_worker(key: tuple) -> None:
                         if key not in _cal_pending:
                             break
                     _time.sleep(1.0)
-            with _lock(stack_id):
-                res = _open(stack_id).recalibrate(member_id, rig)
+            try:
+                with _background(stack_id):
+                    _wait_no_lights(stack_id)
+                    with _lock(stack_id):
+                        preempt.check()
+                        res = _open(stack_id).recalibrate(member_id, rig)
+            except preempt.Preempted:
+                with _recal_lock:  # a light came in: finish recalibrating after it
+                    _recal_state[key]["pending"] = True
+                continue
             if res.get("recalibrated"):
                 log.info("recalibrated %d light(s) in %s with %s", len(res["recalibrated"]), stack_id, res["calibrated_with"])
                 _notify_party(stack_id, "stack", recalibrated=len(res["recalibrated"]))
@@ -638,12 +708,19 @@ def _fire_calibration(key: tuple) -> None:
         if _cal_pending.pop(key, None) is None:
             return  # already flushed by a light
     stack_id, member_id, rig = key
-    try:
-        with _lock(stack_id):
-            _rebuild_calibration(stack_id, member_id, rig)
-    except Exception as exc:  # a bad frame must not kill the timer thread; the next frame or light retries
-        log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
-        return
+    while True:
+        try:
+            with _background(stack_id):  # lights first: wait for them, and stop between strips if one arrives
+                _wait_no_lights(stack_id)
+                with _lock(stack_id):
+                    preempt.check()
+                    _rebuild_calibration(stack_id, member_id, rig)
+            break
+        except preempt.Preempted:
+            continue
+        except Exception as exc:  # a bad frame must not kill the timer thread; the next frame or light retries
+            log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
+            return
     _schedule_recalibrate(stack_id, member_id, rig)
 
 

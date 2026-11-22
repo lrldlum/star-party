@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+
+from .preempt import check as preempt_check
 from astropy.io import fits
 
 from .fitsio import load_fits
@@ -52,6 +54,7 @@ def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -
     step = max(1, COMBINE_STRIP_PIXELS // max(1, per_row))
     result = np.empty(shape, dtype=np.float32)
     for y0 in range(0, shape[0], step):
+        preempt_check()  # a master rebuild gives way to a waiting light between strips
         cube = np.stack([np.asarray(f[y0:y0 + step], dtype=np.float32) for f in frames], axis=0)
         result[y0:y0 + step] = _combine_cube(cube, kappa, iterations)
     return result

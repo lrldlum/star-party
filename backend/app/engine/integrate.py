@@ -8,6 +8,8 @@ import warnings
 
 import numpy as np
 
+from .preempt import check as preempt_check
+
 
 @dataclass
 class IntegrationParams:
@@ -188,6 +190,7 @@ def integrate(frames, weights, params: IntegrationParams | None = None) -> Integ
     covered = np.zeros(len(frames), dtype=np.float64)
     wv = w.reshape((-1,) + (1,) * len(shape)).astype(np.float32)
     for y0 in range(0, h, rows):
+        preempt_check()  # background integration gives way to a waiting light between row chunks
         y1 = min(h, y0 + rows)
         cube = np.stack([np.asarray(f[y0:y1], dtype=np.float32) for f in frames], axis=0)
         valid = np.isfinite(cube)
