@@ -53,12 +53,14 @@ class TargetBody(BaseModel):
 
 class CreatePartyBody(BaseModel):
     target: TargetBody | None = None
+    name: str | None = Field(default=None, max_length=400)  # trimmed to 60; empty -> "<target> · <date>"
     voting: bool = False  # True: open a vote (the host's pick, if any, is on the ballot with suggestions)
     vote_hours: float = 3.0
 
 
 class PatchPartyBody(BaseModel):
-    target: TargetBody
+    target: TargetBody | None = None
+    name: str | None = Field(default=None, max_length=400)  # host rename; "" -> back to the default name
 
 
 class VoteBody(BaseModel):
@@ -152,7 +154,7 @@ def create_new_party(body: CreatePartyBody, request: Request):
         spec = _target_spec(body.target)
         if spec is None and not body.voting:
             raise HTTPException(status_code=400, detail="Pick a target, or start a vote.")
-        party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours)
+        party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name)
         return {**party_payload(db, party, viewer), "is_member": True}
     finally:
         db.close()
@@ -165,7 +167,22 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
         if viewer.id != party.host_user_id:
-            raise HTTPException(status_code=403, detail="Only the host can change the target.")
+            raise HTTPException(status_code=403, detail="Only the host can change the party.")
+        if body.target is None and body.name is None:
+            raise HTTPException(status_code=400, detail="Nothing to change.")
+        if body.name is not None:
+            from .party_logic import clean_party_name, default_party_name
+
+            party.name = clean_party_name(body.name) or default_party_name(db, party)
+            db.commit()
+            db.refresh(party)
+            try:
+                from .party_hub import hub
+                hub.publish(party.id, {"type": "party", "event": "renamed", "party_id": party.id, "name": party.name})
+            except Exception:
+                pass
+            if body.target is None:
+                return {**party_payload(db, party, viewer), "is_member": True}
         spec = _target_spec(body.target)
         if spec is None:
             raise HTTPException(status_code=400, detail="Pick a target: a catalog name or an RA and Dec.")
@@ -203,14 +220,30 @@ def current_party(request: Request):
 
 
 @router.get("/api/parties")
-def list_parties(request: Request, status: str = "all"):
-    """status=open (voting or live), closed, or all (default, as before). Signed-in callers also get
-    is_member and target visibility from their saved location."""
+def list_parties(request: Request, status: str = "active"):
+    """Default (Nov 22 2026): only ACTIVE parties the caller hosts or belongs to (idle ones auto-end first);
+    signed out: none. status=open (voting or live), closed, or all: every party, as before."""
     from .models import PartyMember
+    from .party_logic import auto_end_if_idle, stack_activity
 
     db = session()
     try:
         viewer = _viewer(db, request, required=False)
+        if status == "active":
+            if viewer is None:
+                return {"parties": []}
+            mine_ids = set(db.scalars(select(PartyMember.party_id).where(PartyMember.user_id == viewer.id,
+                                                                         PartyMember.left_at.is_(None))).all())
+            rows = db.scalars(select(Party).where(Party.status != "closed",
+                                                  (Party.host_user_id == viewer.id) | Party.id.in_(mine_ids or {-1}))
+                              .order_by(Party.id.desc())).all()
+            activity = stack_activity()
+            out = []
+            for row in rows:
+                if auto_end_if_idle(db, row, activity):
+                    continue
+                out.append({**party_payload(db, row, viewer), "is_member": True})
+            return {"parties": out}
         query = select(Party).order_by(Party.id.desc())
         if status == "open":
             query = query.where(Party.status.in_(("voting", "live")))

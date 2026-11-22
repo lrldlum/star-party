@@ -119,7 +119,7 @@ def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -
 
 
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
-                 vote_hours: float = 3.0) -> Party:
+                 vote_hours: float = 3.0, name: str | None = None) -> Party:
     """A new party, alongside any others. With a target and no vote it goes live on that field at once;
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
@@ -142,6 +142,7 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
         _seed_suggestions(db, party, target)
         db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
                             body="Voting is open. One vote each. The winner is tonight's field."))
+    party.name = clean_party_name(name) or default_party_name(db, party)
     db.commit()
     db.refresh(party)
     return party
@@ -394,6 +395,9 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     target = db.get(Target, party.target_id) if party.target_id else None
     return {
         "id": party.id,
+        "name": party_name(db, party),
+        "name_is_default": not party.name,
+        "state": party_state(party),
         "status": party.status,
         "night_label": party.night_label,
         "vote_closes_at": party.vote_closes_at.isoformat(),
@@ -455,7 +459,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
     engine re-renders after every accepted sub (the URL carries the stack version, so it refreshes)."""
     try:
         from .engine.session import StackSession
-        from .engine_routes import _ID, live_preview_url, stacks_root
+        from .engine_routes import _ID, live_full_url, live_preview_url, stacks_root
 
         root = stacks_root()
         if not root.exists():
@@ -502,6 +506,9 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
                     "preview_url": live_preview_url(st["id"], rendered) if has_preview else None,
+                    # fullscreen zoom: the full-resolution master, versioned by when the engine last integrated it
+                    "full_url": (f"{live_full_url(st['id'])}&m={int((d / 'outputs' / 'master_linear.npy').stat().st_mtime)}"
+                                 if has_preview and (d / "outputs" / "master_linear.npy").exists() else None),
                     "preview_version": rendered if has_preview else None,
                     "before_url": None,
                     "master_url": None,
@@ -677,3 +684,133 @@ def chat_unread(db: Session, party: Party, member) -> int:
     if member.last_read_message_id:
         q = q.where(PartyMessage.id > member.last_read_message_id)
     return int(db.scalar(q) or 0)
+
+
+# ------------------------------------------------------------------ names, active/ended (Nov 22 2026)
+NAME_MAX = 60
+IDLE_END_HOURS = 12.0
+
+
+def clean_party_name(raw: str | None) -> str | None:
+    """Trimmed, inner whitespace collapsed, at most NAME_MAX characters; None when empty."""
+    if raw is None:
+        return None
+    name = " ".join(str(raw).split())
+    return name[:NAME_MAX].rstrip() or None
+
+
+def default_party_name(db: Session, party: Party) -> str:
+    import os
+    from zoneinfo import ZoneInfo
+
+    when = party.created_at or utcnow()
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    try:
+        when = when.astimezone(ZoneInfo(os.environ.get("PARTY_TZ", "America/New_York")))
+    except Exception:
+        pass
+    label = party_target_label(db, party) or "Star party"
+    label = label.split(" · ")[0] if len(label) > 40 else label
+    return clean_party_name(f"{label} · {when.day} {when.strftime('%b')}") or "Star party"
+
+
+def party_name(db: Session, party: Party) -> str:
+    return party.name or default_party_name(db, party)
+
+
+def backfill_party_names(db: Session) -> int:
+    rows = db.scalars(select(Party).where(Party.name.is_(None))).all()
+    for party in rows:
+        party.name = default_party_name(db, party)
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def party_state(party: Party) -> str:
+    return "ended" if party.status == "closed" else "active"
+
+
+_activity_cache: dict[str, tuple[int, int | None]] = {}
+
+
+def stack_activity() -> dict[int, datetime]:
+    """party_id -> newest write to any of its engine stacks (manifest mtime): the 'last upload' clock."""
+    import json as _json
+    out: dict[int, datetime] = {}
+    try:
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.exists():
+            return out
+        for d in root.iterdir():
+            mf = d / "manifest.json"
+            if not _ID.match(d.name) or not mf.exists():
+                continue
+            mtime = mf.stat().st_mtime_ns
+            cached = _activity_cache.get(d.name)
+            if cached and cached[0] == mtime:
+                pid = cached[1]
+            else:
+                try:
+                    pid = _json.loads(mf.read_text()).get("party_id")
+                except Exception:
+                    continue
+                _activity_cache[d.name] = (mtime, pid)
+            if pid is None:
+                continue
+            at = datetime.fromtimestamp(mtime / 1e9, tz=timezone.utc)
+            if pid not in out or at > out[pid]:
+                out[int(pid)] = at
+    except Exception:
+        pass
+    return out
+
+
+def last_activity(party: Party, activity: dict[int, datetime] | None = None) -> datetime:
+    created = party.created_at or utcnow()
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    seen = (activity if activity is not None else stack_activity()).get(party.id)
+    return max(created, seen) if seen else created
+
+
+def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | None = None,
+                     now: datetime | None = None) -> bool:
+    """An active party with no uploads for IDLE_END_HOURS ends (reversible: status 'closed', data kept)."""
+    if party.status == "closed":
+        return False
+    now = now or utcnow()
+    if now - last_activity(party, activity) < timedelta(hours=IDLE_END_HOURS):
+        return False
+    if party.status == "voting":
+        close_voting(db, party)
+        db.refresh(party)
+    party.status = "closed"
+    party.closed_at = now
+    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
+                        body=f"The party ended after {IDLE_END_HOURS:g} hours with no uploads. The master and chat stay."))
+    db.commit()
+    db.refresh(party)
+    return True
+
+
+def set_party_state(db: Session, party: Party, state: str) -> Party:
+    """Admin, reversible: 'ended' hides a party from lists (nothing deleted, no chat message);
+    'active' brings it back (live when it has a target, else voting)."""
+    if state == "ended":
+        if party.status != "closed":
+            party.status = "closed"
+            party.closed_at = utcnow()
+    elif state == "active":
+        party.status = "live" if party.target_id else "voting"
+        party.closed_at = None
+        if party.status == "voting" and party.vote_closes_at and party.vote_closes_at < utcnow():
+            party.vote_closes_at = utcnow() + timedelta(hours=3)
+    else:
+        raise ValueError("state must be ended or active")
+    db.commit()
+    db.refresh(party)
+    return party

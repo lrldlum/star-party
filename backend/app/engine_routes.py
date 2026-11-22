@@ -1004,6 +1004,49 @@ def live_preview_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
 
 
+_FULL_LOCK = threading.Lock()
+
+
+def live_full_url(stack_id: str) -> str:
+    return f"/api/stacks/{stack_id}/live/full.jpg?t={live_preview_token(stack_id)}"
+
+
+@router.get("/{stack_id}/live/full.jpg")
+def live_full(stack_id: str, t: str = "", v: int = 0):
+    """Fullscreen Live zoom: the latest full-resolution master (1:1 sensor pixels), with the same Live-view
+    auto-stretch as preview.jpg. Rendered once per master (cached by the master's mtime); 404 until the
+    engine has integrated a full-resolution master (the app then keeps zooming the preview)."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    root = stacks_root() / stack_id
+    src = root / "outputs" / "master_linear.npy"
+    if not src.exists():
+        raise HTTPException(404, "no full-resolution master yet")
+    out = root / "outputs" / "live_full.jpg"
+    stamp_file = root / "outputs" / "live_full.src"
+    stamp = str(src.stat().st_mtime_ns)
+    with _FULL_LOCK:  # one 26 MP render at a time (memory)
+        if not out.exists() or not stamp_file.exists() or stamp_file.read_text() != stamp:
+            import numpy as np
+            from PIL import Image
+            from .engine.session import LIVE_PREVIEW_EDGE
+            from .engine.stretch import live_autostretch_full
+            try:
+                image = np.load(src, mmap_mode="r")
+            except (OSError, ValueError):
+                raise HTTPException(503, "master is being written", headers={"Retry-After": "2", "Cache-Control": "no-store"})
+            factor = max(1, max(image.shape[0], image.shape[1]) // LIVE_PREVIEW_EDGE)
+            display, _ = live_autostretch_full(image, factor)
+            rgb8 = (display * 255.0 + 0.5).astype("uint8")
+            del display
+            tmp = out.with_suffix(".tmp.jpg")
+            Image.fromarray(rgb8, "RGB").save(tmp, "JPEG", quality=90)
+            os.replace(tmp, out)
+            stamp_file.write_text(stamp)
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-cache", "X-Master-Stamp": stamp})
+
+
 @router.get("/{stack_id}/live/preview.jpg")
 def live_preview(stack_id: str, t: str = "", v: int = 0):
     """The running stack, stretched, as a JPEG (re-rendered by the engine after every accepted sub).

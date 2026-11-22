@@ -183,3 +183,25 @@ def delete_party(party_id: int, request: Request, confirm_host_email: str = ""):
         stacks.append(d.name)
     return {"deleted_party": party_id, "host_email": host_email, "rows": counts, "stacks": stacks, "files": files,
             "bytes": nbytes, "by": actor}
+
+
+@router.post("/api/admin/parties/{party_id}/state")
+def set_state(party_id: int, request: Request, state: str = "ended"):
+    """Reversible hide (Nov 22 2026): state=ended takes a party off every list, nothing is deleted and no chat
+    message is posted; state=active brings it back."""
+    actor = require_admin(request)
+    from .models import Party
+    from .party_logic import party_state, set_party_state
+
+    db = session()
+    try:
+        party = db.get(Party, party_id)
+        if party is None:
+            raise HTTPException(404, "no such party")
+        try:
+            set_party_state(db, party, state)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"party_id": party.id, "state": party_state(party), "status": party.status, "by": actor}
+    finally:
+        db.close()

@@ -252,6 +252,21 @@ def test_live_preview_rerenders_after_every_single_sub(client, tmp_path):
     # The image URL is a capability: wrong or missing token -> 404, and no auth header needed with the right one.
     assert client.get(f"/api/stacks/{sid}/live/preview.jpg?v=1&t=bad").status_code == 404
     assert client.get(f"/api/stacks/{sid}/live/preview.jpg").status_code == 404
+    # Fullscreen zoom: the full-resolution master with the same token, 1:1 sensor pixels.
+    import numpy as np
+    from PIL import Image
+    from app.engine_routes import stacks_root
+    master = stacks_root() / sid / "outputs" / "master_linear.npy"
+    if not master.exists():
+        assert summary["full_url"] is None  # nothing to zoom into yet: the app keeps the preview
+        np.save(master, np.random.default_rng(1).random((300, 450), dtype=np.float32) * 0.1 + 0.05)
+    full_url = party_logic._engine_stack_payload(77)["full_url"]
+    assert full_url and "/live/full.jpg?t=" in full_url and "&m=" in full_url
+    shape = np.load(master, mmap_mode="r").shape
+    full = client.get(full_url)
+    assert full.status_code == 200 and full.headers["content-type"] == "image/jpeg"
+    assert Image.open(io.BytesIO(full.content)).size == (shape[1], shape[0])
+    assert client.get(full_url.replace("t=", "t=x")).status_code == 404
 
 
 def test_engine_summary_shows_empty_stack_before_first_sub(client, tmp_path):

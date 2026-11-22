@@ -69,3 +69,20 @@ def test_session_preview_ignores_stored_manual_stretch(tmp_path):
     sky = np.median(a[10:], axis=(0, 1))
     assert np.allclose(sky, 0.25, atol=0.04), sky
     assert s.m["last_render"]["report"]["live"]["mode"] == "live_stf"
+
+
+@pytest.mark.parametrize("kind", ["uncalibrated", "full"])
+def test_full_resolution_live_matches_preview_look(kind):
+    """Fullscreen zoom to 1:1: the full-size render has the preview's sky (0.25, neutral) and no dark corners."""
+    from app.engine.stretch import live_autostretch_full
+
+    img = _path(kind)
+    full, rep = live_autostretch_full(img, 3)
+    assert full.shape == img.shape and rep["factor"] == 3
+    small, _ = live_autostretch(img.reshape(H // 3, 3, W // 3, 3, 3).mean(axis=(1, 3)))
+    sky_full = np.median(full[20:].reshape(-1, 3), axis=0)
+    sky_small = np.median(small[10:].reshape(-1, 3), axis=0)
+    assert np.allclose(sky_full, 0.25, atol=0.04), sky_full
+    assert np.allclose(sky_full, sky_small, atol=0.03), (sky_full, sky_small)
+    corners = [full[10:60, :50], full[10:60, -50:], full[-50:, :50], full[-50:, -50:]]
+    assert all(abs(float(np.median(c)) - 0.25) < 0.06 for c in corners)

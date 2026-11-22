@@ -539,3 +539,51 @@ def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, 
         report["sky"].append(med)
     out[~finite] = 0.0
     return np.clip(out, 0, 1), report
+
+
+def live_autostretch_full(image: np.ndarray, factor: int, target: float = LIVE_TARGET_BACKGROUND,
+                          shadows_clip: float = -2.8) -> tuple[np.ndarray, dict]:
+    """The Live view look at FULL resolution (fullscreen zoom to 1:1 sensor pixels), matching the small preview:
+    the sky model, black point and midtones are measured on a ``factor``x block-averaged copy (what the Live view
+    shows) and applied to every pixel, so zooming in changes detail, not brightness or colour."""
+    from scipy.ndimage import zoom as _zoom
+
+    data = np.asarray(image, dtype=np.float32)
+    rgb = np.repeat(data[..., None], 3, axis=2) if data.ndim == 2 else data[..., :3]
+    H, W = rgb.shape[:2]
+    f = max(1, int(factor))
+    h, w = (H // f) * f, (W // f) * f
+    small = rgb[:h, :w].reshape(h // f, f, w // f, f, 3).mean(axis=(1, 3), dtype=np.float32) if f > 1 else rgb
+    out = np.zeros(rgb.shape, dtype=np.float32)
+    report = {"mode": "live_stf_full", "factor": f, "black": [], "midtones": []}
+    for c in range(3):
+        sp = small[..., c].astype(np.float32, copy=True)
+        sfin = np.isfinite(sp)
+        if not sfin.any():
+            break
+        sp[~sfin] = float(np.median(sp[sfin]))
+        model = background_model(np.where(sfin, sp, np.nan))
+        offset = float(np.median(model[sfin]))
+        sp = sp - model + offset
+        v = sp[sfin]
+        lo, hi = float(np.min(v)), float(np.percentile(_sample(v), 99.995))
+        span = max(hi - lo, 1e-12)
+        xs = np.clip((sp - lo) / span, 0, 1)
+        med, madn = _median_madn(xs[sfin])
+        c0 = float(np.clip(med + shadows_clip * madn, 0, med)) if madn > 0 else 0.0
+        bg = (med - c0) / max(1 - c0, 1e-9)
+        m = float(mtf(target, bg)) if 0 < bg < 1 else 0.5
+        m = float(np.clip(m if np.isfinite(m) else 0.5, 1e-6, 1 - 1e-6))
+        big = _zoom(model.astype(np.float32), (H / model.shape[0], W / model.shape[1]), order=1)[:H, :W]
+        if big.shape != (H, W):
+            big = np.pad(big, ((0, H - big.shape[0]), (0, W - big.shape[1])), mode="edge")
+        p = rgb[..., c]
+        x = (np.nan_to_num(p, nan=lo) - big + offset - lo) / span
+        np.clip(x, 0, 1, out=x)
+        x = (x - c0) / max(1 - c0, 1e-9)
+        np.clip(x, 0, 1, out=x)
+        out[..., c] = mtf(m, x)
+        del big, x
+        report["black"].append(c0)
+        report["midtones"].append(m)
+    return np.clip(out, 0, 1, out=out), report

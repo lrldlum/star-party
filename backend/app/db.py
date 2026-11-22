@@ -39,6 +39,15 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE party_members ADD COLUMN IF NOT EXISTS last_read_message_id INTEGER"))
         # Many parties, any target, host can change it (Nov 21 2026). Nullable: old rows keep working.
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS target_label VARCHAR(160)"))
+        # Party names (Nov 22 2026); existing parties get "<target> · <date>" below.
+        conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS name VARCHAR(80)"))
+    try:
+        from .party_logic import backfill_party_names
+
+        with SessionLocal() as db:
+            backfill_party_names(db)
+    except Exception:
+        pass
 
 
 def session():

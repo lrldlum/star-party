@@ -1,0 +1,132 @@
+"""Party names, active/ended state, the active-only list, admin hide, and the Library (Nov 22 2026)."""
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+
+import pytest
+
+from app import library_routes, party_logic
+from app.models import Party, utcnow
+from test_party_multi import env  # noqa: F401  (fixture)
+
+
+def _create(client, auth, who="Justin", **body):
+    r = client.post("/api/parties", json={"target": {"name": "IC 342", "ra": 56.7, "dec": 68.1}, **body}, headers=auth[who])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_name_defaults_to_target_and_date_and_is_trimmed(env):
+    client, _old, auth, Session, _ = env
+    p = _create(client, auth)
+    assert p["name"].startswith("IC 342 · ") and p["state"] == "active"
+    p2 = _create(client, auth, name="   Penobscot   Bay\n star party  ")
+    assert p2["name"] == "Penobscot Bay star party"
+    p3 = _create(client, auth, name="x" * 200)
+    assert len(p3["name"]) == 60
+    p4 = _create(client, auth, name="   ")
+    assert p4["name"].startswith("IC 342 · ")
+
+
+def test_rename_is_host_only_and_pushed(env, monkeypatch):
+    from app import party_hub
+
+    client, _old, auth, Session, _ = env
+    sent = []
+    monkeypatch.setattr(party_hub.hub, "publish", lambda pid, payload: sent.append((pid, payload)))
+    p = _create(client, auth)
+    client.post(f"/api/parties/{p['id']}/join", headers=auth["Amy"])
+    r = client.patch(f"/api/parties/{p['id']}", json={"name": "Amy's now"}, headers=auth["Amy"])
+    assert r.status_code == 403 and not [s for s in sent if s[1].get("event") == "renamed"]
+    r = client.patch(f"/api/parties/{p['id']}", json={"name": "  Dark site  "}, headers=auth["Justin"])
+    assert r.status_code == 200 and r.json()["name"] == "Dark site"
+    assert sent[-1] == (p["id"], {"type": "party", "event": "renamed", "party_id": p["id"], "name": "Dark site"})
+    r = client.patch(f"/api/parties/{p['id']}", json={"name": ""}, headers=auth["Justin"])
+    assert r.json()["name"].startswith("IC 342 · ")
+
+
+def test_list_shows_only_my_active_parties_and_idle_ones_auto_end(env):
+    client, old_id, auth, Session, _ = env
+    mine = _create(client, auth)
+    other = _create(client, auth, who="Eve")
+    ids = [p["id"] for p in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
+    assert mine["id"] in ids and other["id"] not in ids
+    assert client.get("/api/parties").json()["parties"] == []  # signed out: nothing
+    # Ended by the host: gone from the list (still readable by id).
+    client.post(f"/api/parties/{mine['id']}/end", headers=auth["Justin"])
+    ids = [p["id"] for p in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
+    assert mine["id"] not in ids
+    assert client.get(f"/api/parties/{mine['id']}", headers=auth["Justin"]).json()["party"]["state"] == "ended"
+    # 12 h with no uploads: auto-ends on the next list.
+    with Session() as db:
+        old = db.get(Party, old_id)
+        old.created_at = utcnow() - timedelta(hours=13)
+        db.commit()
+    ids = [p["id"] for p in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
+    assert old_id not in ids
+    with Session() as db:
+        assert db.get(Party, old_id).status == "closed"
+    # The old "every party" listing still works for old callers that ask for it.
+    assert old_id in [p["id"] for p in client.get("/api/parties?status=all").json()["parties"]]
+
+
+def test_recent_stack_writes_keep_a_party_active(env, monkeypatch):
+    client, old_id, auth, Session, _ = env
+    with Session() as db:
+        old = db.get(Party, old_id)
+        old.created_at = utcnow() - timedelta(hours=30)
+        db.commit()
+        assert party_logic.auto_end_if_idle(db, old, {old_id: utcnow() - timedelta(hours=1)}) is False
+        assert party_logic.auto_end_if_idle(db, old, {old_id: utcnow() - timedelta(hours=13)}) is True
+
+
+def test_admin_hide_is_reversible(env):
+    client, old_id, auth, Session, _ = env
+    with Session() as db:
+        p = db.get(Party, old_id)
+        party_logic.set_party_state(db, p, "ended")
+        assert p.status == "closed"
+        party_logic.set_party_state(db, p, "active")
+        assert p.status == "live" and p.closed_at is None
+        with pytest.raises(ValueError):
+            party_logic.set_party_state(db, p, "gone")
+
+
+def test_backfill_gives_old_parties_a_default_name(env):
+    client, old_id, auth, Session, _ = env
+    with Session() as db:
+        assert db.get(Party, old_id).name is None
+        assert party_logic.backfill_party_names(db) >= 1
+        assert db.get(Party, old_id).name.startswith("M45 · Pleiades · ")
+
+
+def test_library_lists_my_stacks_and_calibration_masters(env, monkeypatch):
+    client, old_id, auth, Session, stacks = env
+    monkeypatch.setattr(library_routes, "session", Session)
+    client.app.include_router(library_routes.router)
+    with Session() as db:
+        from app.models import User
+        justin = db.query(User).filter_by(display_name="Justin").one()
+    d = stacks / "abcdef123456"
+    (d / "outputs").mkdir(parents=True)
+    (d / "outputs" / "preview.png").write_bytes(b"png")
+    (d / "calib" / str(justin.id) / "asiair" / "raw").mkdir(parents=True)
+    (d / "calib" / str(justin.id) / "asiair" / "raw" / "frames.json").write_text(json.dumps([{"kind": "flat"}] * 5))
+    (d / "manifest.json").write_text(json.dumps({
+        "id": "abcdef123456", "name": "IC 342", "party_id": old_id, "created_at": "2026-11-22T02:18:46+00:00",
+        "members": {str(justin.id): {}}, "last_render": {"version": 3},
+        "subs": {"a": {"status": "accepted", "member": str(justin.id), "rig": "asiair", "header": {"exptime": 240}},
+                 "b": {"status": "rejected"}},
+        "calibration": {str(justin.id): {"asiair": {"flat": True, "dark": False, "bias": False,
+                                                    "notes": ["master flat from 5 frames"], "updated_at": "2026-11-22T02:22:13+00:00"}}},
+    }))
+    lib = client.get("/api/library", headers=auth["Justin"]).json()
+    assert len(lib["stacks"]) == 1
+    s = lib["stacks"][0]
+    assert s["subs"] == 1 and s["integration_s"] == 240 and s["thumb_url"] and s["party_name"]
+    assert lib["masters"] == [{"kind": "flat", "rig": "asiair", "stack_id": "abcdef123456", "party_id": lib["stacks"][0]["party_id"], "party_name": s["party_name"],
+                               "date": "2026-11-22T02:22:13+00:00", "frames": 5, "exptime_s": None,
+                               "notes": ["master flat from 5 frames"]}]
+    assert client.get("/api/library", headers=auth["Amy"]).json()["stacks"] == []  # not hers
+    assert client.get("/api/library").status_code == 401

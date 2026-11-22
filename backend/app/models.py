@@ -192,6 +192,8 @@ class Party(Base):
     # The target the host picked (as typed or chosen in search). None on voted parties made before Nov 21 2026,
     # which show the winning nomination / target name instead.
     target_label: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    # Party name (Nov 22 2026): optional at creation, defaults to "<target> · <date>", host can rename.
+    name: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class Nomination(Base):
