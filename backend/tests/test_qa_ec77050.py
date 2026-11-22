@@ -160,7 +160,7 @@ def test_quick_preview_shows_a_reduced_first_look_until_the_first_light_lands(cl
     light = write_lights(tmp_path / "q", justin_rig(), 1)[0]
     small = _reduced(light, tmp_path / "quick.fits")
     assert small.stat().st_size < light.stat().st_size / 20
-    r = client.post(f"/api/stacks/{sid}/quick_preview", files={"file": ("quick.fits", small.read_bytes())},
+    r = client.post(f"/api/stacks/{sid}/quick_preview", content=small.read_bytes(),
                     headers=H("justin"))
     assert r.status_code == 200 and r.json()["used"] is True, r.text
     s = engine_routes._open(sid)
@@ -169,11 +169,11 @@ def test_quick_preview_shows_a_reduced_first_look_until_the_first_light_lands(cl
     assert [x for x in sent if x.get("preview")], sent  # pushed to the room like a Live view
     assert not s.accepted_ids()  # never stacked
     # non-FITS refused; and once the first light is accepted the quick look is ignored
-    assert client.post(f"/api/stacks/{sid}/quick_preview", files={"file": ("x.jpg", b"\xff\xd8" * 100)},
+    assert client.post(f"/api/stacks/{sid}/quick_preview", content=b"\xff\xd8" * 100,
                        headers=H("justin")).status_code == 415
     _post(client, sid, light)
     engine_routes.wait_ingest()
-    r2 = client.post(f"/api/stacks/{sid}/quick_preview", files={"file": ("quick.fits", small.read_bytes())},
+    r2 = client.post(f"/api/stacks/{sid}/quick_preview", content=small.read_bytes(),
                      headers=H("justin"))
     assert r2.json()["used"] is False
     assert engine_routes._open(sid).m["live_preview"]["subs"] == 1

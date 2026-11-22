@@ -54,6 +54,7 @@ from contextlib import contextmanager
 import time as _time
 from pathlib import Path
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
@@ -285,7 +286,7 @@ def leave_stack(stack_id: str, body: LeaveBody | None = None, who: dict = Depend
     return {**result, "status": s.status()}
 
 
-QUICK_PREVIEW_MAX = 4 * 1024 * 1024
+QUICK_PREVIEW_MAX = 8 * 1024 * 1024
 
 
 def _reject_not_fits(head: bytes, filename: str | None) -> None:
@@ -305,17 +306,23 @@ def _reject_truncated(path: Path, filename: str | None):
 
 
 @router.post("/{stack_id}/quick_preview")
-def quick_preview(stack_id: str, file: UploadFile = File(...), who: dict = Depends(current_member)):
-    """QA ec77050 P2-1: a reduced first preview (small FITS, a few hundred KB) from the phone while the first full light
-    is still crossing a slow ASIAIR link. Shown until the first real Live view; never stacked."""
+async def quick_preview(stack_id: str, request: Request, who: dict = Depends(current_member)):
+    """QA ec77050 P2-1: a reduced first preview from the phone while the first full light is still crossing a slow
+    ASIAIR link. The body is a small FITS (raw bytes, application/fits; a few hundred KB to a few MB). Shown until the
+    first real Live view; never stacked."""
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > QUICK_PREVIEW_MAX:
+            raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MB)")
+    return await run_in_threadpool(_quick_preview, stack_id, body, who)
+
+
+def _quick_preview(stack_id: str, body: bytes, who: dict) -> dict:
     s = _open(stack_id)
     if _member_of(s, who)["status"] != ACTIVE:
         raise HTTPException(409, "you left this party; rejoin to add subs")
-    head = file.file.read(2880)
-    _reject_not_fits(head, file.filename)
-    body = head + file.file.read(QUICK_PREVIEW_MAX + 1)
-    if len(body) > QUICK_PREVIEW_MAX:
-        raise HTTPException(413, "a quick preview is a reduced frame (at most 4 MB)")
+    _reject_not_fits(body[:2880], "quick preview")
     lock = _lock(stack_id)
     if not lock.acquire(blocking=False):  # a light is being ingested: its real Live view is seconds away
         return {"used": False, "reason": "busy"}
@@ -325,7 +332,7 @@ def quick_preview(stack_id: str, file: UploadFile = File(...), who: dict = Depen
             path.write_bytes(body)
             try:
                 info = _open(stack_id).quick_preview(path, who["id"])
-            except (OSError, ValueError, TypeError) as exc:
+            except (OSError, ValueError, TypeError, KeyError) as exc:
                 raise HTTPException(422, f"quick preview unreadable: {exc}")
     finally:
         lock.release()
