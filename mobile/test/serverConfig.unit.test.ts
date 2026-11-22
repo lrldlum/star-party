@@ -55,3 +55,19 @@ test("a dead server switches to the configured one only after its health check",
   _resetRecover(); // no config URL in this build: nothing happens
   assert.equal(await fetchConfiguredServer("", ok.f as any), null);
 });
+
+test("a missing (404) or invalid config is ignored quietly: the stored/baked server stays", async () => {
+  const cfg = "https://raw.example/server.json";
+  for (const body of [resp(404, "404: Not Found"), resp(200, "<html>not json"), resp(200, { api: "http://plain.example" }), resp(200, { nope: true })]) {
+    _resetRecover();
+    const events: string[] = [];
+    const { f } = fakeNet({ [cfg]: body });
+    const next = await recoverServer("https://old.trycloudflare.com", async () => assert.fail("must not switch"),
+      { f: f as any, configUrl: cfg, onEvent: (s) => events.push(s) });
+    assert.equal(next, null);
+    assert.deepEqual(events, []); // nothing reported, nothing shown
+  }
+  _resetRecover();
+  const down = fakeNet({}); // config host unreachable
+  assert.equal(await recoverServer("https://old.trycloudflare.com", async () => assert.fail(), { f: down.f as any, configUrl: cfg }), null);
+});
