@@ -105,7 +105,8 @@ export async function api(path: string, options: RequestInit = {}) {
     // (serverConfig.ts: validated https URL whose /api/health answers our signature), then this build's default.
     // 530 = Cloudflare says this tunnel no longer exists (it moved): look elsewhere now. Anything else (refused,
     // 502 while the api restarts, Wi-Fi blip) only after HOP_AFTER_MS of outage: never move mid-restart.
-    const reason: DownReason = response && response.status === 530 ? "dead_tunnel" : "unreachable";
+    // QA 263bb4b add-on: no HTTP answer at all (TLS EOF from a dead quick tunnel, DNS gone) reads the config at once too.
+    const reason: DownReason = !response ? "no_response" : response.status === 530 ? "dead_tunnel" : "unreachable";
     const next = await recoverServer(server, setServer, { reason, onEvent: (stage, f) => diag(stage, f) }).catch(() => null);
     const fallback = defaultServer();
     const alt = next ?? (server !== fallback && mayLeaveServer(server, reason) ? fallback : null);

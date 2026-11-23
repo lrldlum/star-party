@@ -154,7 +154,9 @@ async function getQueue(): Promise<UploadQueue> {
         attempt: item.attempts, kind: e.kind, retry: e.retry, error: e.raw.slice(0, 300) });
       // The phone is online but the server is not answering: maybe the tunnel moved; ask the stable config.
       if (e.kind === "server_unreachable" || e.kind === "network" || e.kind === "tls") {
-        void getServer().then((s) => recoverServer(s, setServer, { checkCurrent: true, onEvent: (st, f) => diag(st, f) }))
+        // No HTTP answer at all (thrown: TLS, refused, DNS) = the tunnel is gone, like a 530: follow the config now.
+        const reason = /^HTTP 530/.test(e.raw) ? "dead_tunnel" as const : /^HTTP \d/.test(e.raw) ? "unreachable" as const : "no_response" as const;
+        void getServer().then((s) => recoverServer(s, setServer, { checkCurrent: true, reason, onEvent: (st, f) => diag(st, f) }))
           .then((next) => { if (next) queue?.wake(); }).catch(() => {});
       }
     },

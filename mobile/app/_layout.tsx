@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BackButton, ROOT_ROUTES, backFallback } from "../src/BackButton";
 import { UploadBanner } from "../src/UploadBanner";
+import { ReconnectBanner } from "../src/ReconnectBanner";
 import { colors } from "../src/theme";
 import { useEffect } from "react";
 import { getServer, setServer } from "../src/api";
@@ -49,6 +50,7 @@ export default function RootLayout() {
           <Stack.Screen name="party/join" options={{ title: "Join a party" }} />
         </Stack>
         <UploadBanner />
+        <ReconnectBanner />
       </View>
     </SafeAreaProvider>
   );
