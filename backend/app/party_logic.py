@@ -719,8 +719,12 @@ def default_party_name(db: Session, party: Party, tz_offset_min: int | None = No
             # QA e8cd59c P3: the device's local date (JS getTimezoneOffset: minutes west of UTC), as the app prefills it
             from datetime import timedelta
             when = when.astimezone(timezone(timedelta(minutes=-int(tz_offset_min))))
+        elif os.environ.get("PARTY_TZ"):
+            when = when.astimezone(ZoneInfo(os.environ["PARTY_TZ"]))
         else:
-            when = when.astimezone(ZoneInfo(os.environ.get("PARTY_TZ", "America/New_York")))
+            # QA 263bb4b P3: a client that does not say its offset (older builds, direct API) gets the UTC date, not
+            # New York's (which was a day behind for most of the world's evening).
+            when = when.astimezone(timezone.utc)
     except Exception:
         pass
     label = party_target_label(db, party) or "Star party"
