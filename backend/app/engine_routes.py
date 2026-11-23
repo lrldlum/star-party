@@ -59,7 +59,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .engine import preempt
+from .engine import heavy, preempt
 from .engine.channels import BLEND_MODES, CHANNELS, COMBINE_MODES, OTHER
 from .engine.fitsio import truncation_problem
 from .engine.session import ACTIVE, SessionError, StackSession
@@ -1013,7 +1013,7 @@ def _integrate_worker(stack_id: str) -> None:
             sid, st["pending"] = st["pending"] or sid, None
         try:
             with _background(stack_id):
-                with _lock(stack_id):
+                with heavy.slot(f"integrate {stack_id}"), _lock(stack_id):
                     preempt.check()
                     s = _open(stack_id)
                     sub = s.m["subs"].get(sid)
@@ -1112,7 +1112,7 @@ def _recalibrate_worker(key: tuple) -> None:
             try:
                 with _background(stack_id):
                     _wait_no_lights(stack_id)
-                    with _lock(stack_id):
+                    with heavy.slot(f"recalibrate {stack_id}"), _lock(stack_id):
                         preempt.check()
                         res = _open(stack_id).recalibrate(member_id, rig)
             except preempt.Preempted:
@@ -1178,7 +1178,7 @@ def _fire_calibration(key: tuple) -> None:
         try:
             with _background(stack_id):  # lights first: wait for them, and stop between strips if one arrives
                 _wait_no_lights(stack_id)
-                with _lock(stack_id):
+                with heavy.slot(f"master rebuild {stack_id}"), _lock(stack_id):
                     preempt.check()
                     _rebuild_calibration(stack_id, member_id, rig)
             break
