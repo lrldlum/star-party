@@ -300,6 +300,10 @@ def _reject_truncated(path: Path, filename: str | None):
     with open(path, "rb") as fh:
         head = fh.read(2880 * 36)
     _reject_not_fits(head, filename)
+    # QA e8cd59c P3: an invalid Bayer pattern was accepted silently (and stacked wrong). Refuse it before the 202.
+    m = re.search(rb"BAYERPAT= *'([^']*)'", head[:2880 * 36])
+    if m and m.group(1).strip().upper() not in (b"", b"RGGB", b"BGGR", b"GRBG", b"GBRG"):
+        raise HTTPException(422, f"{filename or 'file'}: unknown Bayer pattern {m.group(1).decode('latin-1').strip()!r} (RGGB, BGGR, GRBG or GBRG)")
     why = truncation_problem(head, path.stat().st_size, filename or "sub")
     if why:
         raise HTTPException(422, why)

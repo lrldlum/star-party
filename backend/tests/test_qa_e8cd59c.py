@@ -121,3 +121,21 @@ def test_old_parties_get_the_current_live_look_once_at_startup(client, tmp_path,
     assert s2.m["last_render"]["version"] == v0 + 1  # new preview URL, so phones fetch it
     assert any(x.get("preview") and x.get("stack_id") == sid for x in sent)
     assert engine_routes.refresh_live_looks() == 0  # once
+
+
+def test_invalid_bayer_pattern_is_refused_with_422(client, tmp_path):  # noqa: F811 (QA e8cd59c P3)
+    sid = _stack(client)
+    (a,) = write_lights(tmp_path / "l", justin_rig(), 1)
+    raw = a.read_bytes()
+    i = raw.find(b"BAYERPAT=")
+    assert i >= 0
+    bad = raw[:i] + b"BAYERPAT= 'XYZW    '".ljust(80) + raw[i + 80:]
+    r = client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair"},
+                    files={"file": ("bad.fits", bad, "application/fits")}, headers=H("justin"))
+    assert r.status_code == 422 and "Bayer" in r.text
+    with open(a, "rb") as fh:
+        ok = client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair"},
+                         files={"file": (a.name, fh, "application/fits")}, headers=H("justin"))
+    assert ok.status_code in (200, 202), ok.text
+    engine_routes.wait_ingest()
+    engine_routes.wait_integrations()
