@@ -1016,6 +1016,8 @@ def stop_stack(stack_id: str) -> dict:
         if st and st["pending"]:
             st["pending"] = None
             out["integrate_dropped"] += 1
+    for key in [k for k in list(heavy._first_wait) if isinstance(k, tuple) and len(k) > 1 and k[1] == stack_id]:
+        heavy.job_done(key)  # its deferral clock goes with it
     log.info("stack %s stopping: %s", stack_id, out)
     return out
 

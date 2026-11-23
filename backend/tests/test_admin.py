@@ -236,3 +236,17 @@ def test_stop_stack_preempts_a_job_waiting_for_the_heavy_slot(monkeypatch):
         holder_go.set()
         th.join(5)
         engine_routes.resume_stack(sid)
+
+
+def test_stop_stack_drops_its_deferral_clocks():
+    from app.engine import heavy
+
+    heavy._first_wait[("recalibrate", "abcabcabcabc", "7", "default")] = 1.0
+    heavy._first_wait[("integrate", "def0def0def0")] = 2.0
+    try:
+        engine_routes.stop_stack("abcabcabcabc")
+        assert ("recalibrate", "abcabcabcabc", "7", "default") not in heavy._first_wait
+        assert ("integrate", "def0def0def0") in heavy._first_wait
+    finally:
+        heavy._first_wait.pop(("integrate", "def0def0def0"), None)
+        engine_routes.resume_stack("abcabcabcabc")
