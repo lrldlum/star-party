@@ -601,6 +601,18 @@ def apply_live_stf_full(image: np.ndarray, stf: dict, models: np.ndarray | None)
     return np.clip(out, 0, 1, out=out), report
 
 
+FULL_BLACK_FLOOR = 3.0 / 255.0  # QA 263bb4b P3: full.jpg's darkest value, the same in R, G and B
+
+
+def black_floor(display: np.ndarray, floor: float = FULL_BLACK_FLOOR) -> np.ndarray:
+    """Lift the display's black to ``floor`` in all three channels alike (in place): at 1:1 the sky noise reaches
+    the black point and a channel at 0 shows as coloured speckle (3.1 % of full.jpg pixels in QA 263bb4b). A common
+    floor keeps every channel above 0 after 8-bit/JPEG and leaves the black neutral."""
+    display *= (1.0 - floor)
+    display += floor
+    return display
+
+
 def live_autostretch_full(image: np.ndarray, factor: int, target: float = LIVE_TARGET_BACKGROUND,
                           shadows_clip: float = -2.8) -> tuple[np.ndarray, dict]:
     """The Live view look at FULL resolution (fullscreen zoom to 1:1 sensor pixels), matching the small preview:

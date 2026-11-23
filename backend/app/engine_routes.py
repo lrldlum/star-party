@@ -1384,6 +1384,8 @@ def live_full(stack_id: str, t: str = "", v: int = 0):
             if display is None:
                 factor = max(1, max(image.shape[0], image.shape[1]) // LIVE_PREVIEW_EDGE)
                 display, _ = live_autostretch_full(image, factor)
+            from .engine.stretch import black_floor
+            black_floor(display)
             rgb8 = (display * 255.0 + 0.5).astype("uint8")
             del display
             tmp = out.with_suffix(".tmp.jpg")
