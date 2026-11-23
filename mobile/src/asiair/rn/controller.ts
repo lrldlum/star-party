@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import { api, getPairedAsiair, getServer, getToken, setPairedAsiair, setServer } from "../../api";
-import { recoverServer } from "../../serverConfig";
+import { isOurServer, recoverServer } from "../../serverConfig";
 import type { AsiairConnection } from "../connection";
 import { discoverAsiair, DiscoveryStep, isAsiairSsid, asiairNetworkProblem } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
@@ -146,6 +146,9 @@ async function getQueue(): Promise<UploadQueue> {
       diag("upload_start", { jobId: item.jobId, file: item.filename, total: item.bytes, frameType: item.frameType ?? "light", attempt: item.attempts });
     },
     online: async () => (await wifiInfo().catch(() => null))?.internet ?? null,
+    // QA 263bb4b P2-3: after a server failure, GET /api/health (a few hundred bytes) before any file goes again.
+    probe: async () => isOurServer(await getServer(), fetch as any, 10000),
+    onProbe: (ok, ms) => diag("queue_probe", { ok, ms }),
     onUploadError: (item, e) => {
       diag("upload_error", { jobId: item.jobId, file: item.filename, frameType: item.frameType ?? "light",
         attempt: item.attempts, kind: e.kind, retry: e.retry, error: e.raw.slice(0, 300) });

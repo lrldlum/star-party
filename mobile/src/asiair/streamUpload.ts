@@ -138,21 +138,28 @@ export class LightStream {
         err = (e as Error).message;
         if (/^stream append: HTTP/.test(err)) throw e;
       }
-      if (attempt >= this.o.putRetries) throw new Error(`stream append failed ${attempt + 1} times: ${err}`);
-      await new Promise((ok) => setTimeout(ok, this.o.retryMs * (attempt + 1)));
-      if (this.broken) throw new Error(this.broken);
-      // Ask the server where it is (start without restart = resume) and continue from there.
-      const r = await this.http("POST", this.base, { json: { upload_id: this.info.uploadId, filename: this.info.filename,
-        size: this.info.size, rig: this.info.rig, frame_type: this.info.frameType ?? "light", restart: false, job_id: this.info.jobId },
-        timeoutMs: 30000, signal: this.ctrl?.signal }).catch((e) => ({ status: 0, body: { detail: (e as Error).message } }));
-      if (r.status === 200 && typeof r.body?.offset === "number") {
-        const have = r.body.offset;
-        if (have < from || have > from + body.length) throw new Error(`server has ${have} bytes, expected ${from}..${from + body.length}`);
-        this.resumes++;
-        this.sent = have;
-        if (have === from + body.length) { this.o.onSent?.(this.sent, this.info.size); return; }
-      } else if (r.status === 409) {
-        throw new Error(`stream resume: HTTP 409 ${r.body?.detail ?? ""}`);
+      // Ask the server where it is (start without restart = resume, a few hundred bytes) and continue from there.
+      // QA 263bb4b P2-3: the chunk goes again only once that small request answered; a failing server gets
+      // small probes, not the same 4 MB again and again.
+      for (;;) {
+        if (attempt >= this.o.putRetries) throw new Error(`stream append failed ${attempt + 1} times: ${err}`);
+        await new Promise((ok) => setTimeout(ok, this.o.retryMs * (attempt + 1)));
+        if (this.broken) throw new Error(this.broken);
+        const r = await this.http("POST", this.base, { json: { upload_id: this.info.uploadId, filename: this.info.filename,
+          size: this.info.size, rig: this.info.rig, frame_type: this.info.frameType ?? "light", restart: false, job_id: this.info.jobId },
+          timeoutMs: 30000, signal: this.ctrl?.signal }).catch((e) => ({ status: 0, body: { detail: (e as Error).message } }));
+        if (r.status === 200 && typeof r.body?.offset === "number") {
+          const have = r.body.offset;
+          if (have < from || have > from + body.length) throw new Error(`server has ${have} bytes, expected ${from}..${from + body.length}`);
+          this.resumes++;
+          this.sent = have;
+          if (have === from + body.length) { this.o.onSent?.(this.sent, this.info.size); return; }
+          break; // the server answers: PUT the rest of this chunk
+        }
+        if (r.status === 409) throw new Error(`stream resume: HTTP 409 ${r.body?.detail ?? ""}`);
+        if (this.broken) throw new Error(this.broken);
+        attempt++;
+        err = r.status ? `resume HTTP ${r.status}` : String(r.body?.detail ?? "no answer");
       }
     }
   }

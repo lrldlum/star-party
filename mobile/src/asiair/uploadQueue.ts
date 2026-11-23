@@ -79,6 +79,12 @@ export type QueueOptions = {
   holdUploads?: () => boolean;
   /** cancelJob() dropped a streaming item: stop its stream. */
   onCancelStream?: (item: UploadItem) => void;
+  /** QA 263bb4b P2-3: after the server failed (5xx/429/408 or online-but-no-answer), a cheap check (GET /api/health)
+   * runs when the pause ends; only when it answers does a file go again. Without it the "probe" was the next whole
+   * file (6 rounds x 52 MB = 313 MB sent to a failing server). True = the server answers. */
+  probe?: () => Promise<boolean>;
+  /** Telemetry for each probe. */
+  onProbe?: (ok: boolean, ms: number) => void;
 };
 
 export type PumpReport = { uploaded: number; failed: number; offline: boolean; waiting: number };
@@ -213,9 +219,14 @@ export class UploadQueue {
     return n;
   }
   private failStreak = 0;
+  /** The server failed: the next send waits for probe() to answer (P2-3). */
+  private needsProbe = false;
+  /** Probes made / failed (tests, telemetry). */
+  probes = { sent: 0, failed: 0 };
   get pausedForMs() { return Math.max(0, this.pausedUntil - this.now()); }
   private pauseQueue(retryAfterMs?: number) {
     this.failStreak++;
+    this.needsProbe = true;
     const wait = Math.max(retryAfterMs ?? 0, this.delay(this.failStreak));
     this.pausedUntil = this.now() + wait;
     return this.pausedUntil;
@@ -300,6 +311,24 @@ export class UploadQueue {
         r.offline = true;
         break;
       }
+      if (this.needsProbe && this.o.probe && this.items.some((i) => i.state === "queued" && i.nextAt <= this.now())) {
+        // P2-3: the pause is over. Ask the server with a few bytes first; a file goes only once it answers.
+        const t0 = Date.now();
+        let ok = false;
+        this.probes.sent++;
+        try { ok = await this.o.probe(); } catch { ok = false; }
+        this.o.onProbe?.(ok, Date.now() - t0);
+        if (!ok) {
+          this.probes.failed++;
+          const until = this.pauseQueue();
+          for (const i of this.items) if (i.state === "queued" && i.nextAt < until) i.nextAt = until;
+          r.waiting += this.items.filter((i) => i.state === "queued").length;
+          r.offline = true;
+          await this.persist();
+          break;
+        }
+        this.needsProbe = false;
+      }
       // Lights always go before calibration, even a light queued after calibration (the live watch),
       // then oldest first. Items added while this pump runs are picked up on the next pass.
       let item: UploadItem | undefined;
@@ -379,6 +408,7 @@ export class UploadQueue {
       if (!this.items.includes(item)) continue; // cancelled meanwhile
       if (res.status >= 200 && res.status < 300) {
         this.failStreak = 0;
+        this.needsProbe = false;
         item.state = "done";
         item.error = undefined;
         item.subId = res.body?.sub?.id ?? res.body?.sub?.sub_id;
