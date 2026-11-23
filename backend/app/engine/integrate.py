@@ -54,6 +54,44 @@ def robust_stats(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.array(loc), np.array(scl)
 
 
+def robust_stats_banded(image: np.ndarray, rows: int = 256) -> tuple[np.ndarray, np.ndarray]:
+    """robust_stats() with the same result, reading the frame in row bands (a memory map stays a memory map): the
+    finite samples kept are exactly v[::step] of the full-frame version, gathered band by band, so no full-frame
+    copy per channel is made (QA 44e5528 P3-6)."""
+    planes_nd = image.ndim
+    nch = 1 if planes_nd == 2 else image.shape[-1]
+    h = image.shape[0]
+    counts = np.zeros(nch, dtype=np.int64)
+    for y0 in range(0, h, rows):
+        band = np.asarray(image[y0:y0 + rows])
+        band = band[..., None] if planes_nd == 2 else band
+        counts += np.isfinite(band).reshape(-1, nch).sum(axis=0)
+    steps = [int(n // 2_000_000 + 1) if n > 2_000_000 else 1 for n in counts]
+    pieces: list[list[np.ndarray]] = [[] for _ in range(nch)]
+    pos = [0] * nch
+    for y0 in range(0, h, rows):
+        band = np.asarray(image[y0:y0 + rows])
+        band = band[..., None] if planes_nd == 2 else band
+        for c in range(nch):
+            v = band[..., c]
+            v = v[np.isfinite(v)]
+            first = (-pos[c]) % steps[c]
+            pieces[c].append(np.array(v[first::steps[c]]))
+            pos[c] += v.size
+    loc, scl = [], []
+    for c in range(nch):
+        if counts[c] == 0:
+            loc.append(0.0)
+            scl.append(1.0)
+            continue
+        v = np.concatenate(pieces[c])
+        m = float(np.median(v))
+        s = float(np.median(np.abs(v - m))) * 1.4826
+        loc.append(m)
+        scl.append(max(s, 1e-9))
+    return np.array(loc), np.array(scl)
+
+
 @dataclass
 class Normalization:
     """frame' = (frame - loc) * k + ref_loc, per channel."""
@@ -78,14 +116,14 @@ class Normalization:
 
 
 def compute_normalization(frame: np.ndarray, ref_loc, ref_scale, star_ratio: float | None = None,
-                          noise_px: float | None = None) -> Normalization:
+                          noise_px: float | None = None, stats=None) -> Normalization:
     """Match a registered frame to the reference.
 
     Location: per-channel background median. Scale: the ratio of star fluxes
     when known (photometric, robust across cameras/gains) else the ratio of
     background dispersion.
     """
-    loc, scale = robust_stats(frame)
+    loc, scale = stats if stats is not None else robust_stats(frame)
     if star_ratio and np.isfinite(star_ratio) and star_ratio > 0:
         k = np.full_like(loc, 1.0 / star_ratio)
     else:

@@ -39,6 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import heavy
 from .preempt import check as preempt_check
 from astropy.io import fits
 from scipy.spatial import cKDTree
@@ -46,10 +47,11 @@ from scipy.spatial import cKDTree
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
 from .channels import (BLEND_MODES, CHANNELS, COLOR, COMBINE_MODES, NARROWBAND, OTHER, _norm_target, blend_narrowband,
                        blend_rgb_into_color, classify_sub, combine_rgb, product_name)
-from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, save_master
+from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, load_hot_pixels, load_master, save_master
 from .debayer import debayer
 from .fitsio import load_fits
-from .integrate import IntegrationParams, RunningStack, compute_normalization, integrate, robust_stats
+from .integrate import (IntegrationParams, RunningStack, compute_normalization, integrate, robust_stats,
+                        robust_stats_banded)
 from .outputs import write_jpeg, write_master_fits, write_png16, write_preview_png, write_tiff16
 from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
@@ -69,6 +71,66 @@ LIVE_PREVIEW_EDGE = 1200  # Live view source size: 6248 px frames -> 1249 px (bl
 # Live view: exact rejection stack (preview size) while few lights; beyond that a persisted running clipped mean, so a
 # light's Live view costs the same at light 50 as at light 5 (QA ec77050 P1-1: it grew 0.5 s -> 7 s by light 12).
 LIVE_EXACT_MAX = int(os.environ.get("LIVE_EXACT_MAX", "3"))
+
+
+# ---------------------------------------------------------------- bounded-memory helpers (QA 44e5528 P3-6)
+BAND_ROWS = 256
+
+
+def _tmp_memmap(path: Path, shape: tuple, tmp_files: list) -> np.ndarray:
+    tmp_files.append(path)
+    return np.lib.format.open_memmap(path, mode="w+", dtype=np.float32, shape=tuple(int(x) for x in shape))
+
+
+def _unlink_tmp(path: Path, tmp_files: list) -> None:
+    path.unlink(missing_ok=True)
+    if path in tmp_files:
+        tmp_files.remove(path)
+
+
+def _release(arr) -> None:
+    """Write a memory map's dirty pages back and drop them from this process (the data stays in the file)."""
+    mm = getattr(arr, "_mmap", None)
+    if mm is None:
+        return
+    try:
+        arr.flush()
+        import mmap as _mmap_mod
+        mm.madvise(_mmap_mod.MADV_DONTNEED)
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+def _luminance_banded(rgb: np.ndarray, rows: int = BAND_ROWS) -> np.ndarray:
+    """luminance(rgb) computed row band by row band (same values; no full-frame float temporaries)."""
+    if rgb.ndim == 2:
+        return np.asarray(rgb, dtype=np.float32)
+    h = rgb.shape[0]
+    lum = np.empty(rgb.shape[:2], dtype=np.float32)
+    for y0 in range(0, h, rows):
+        lum[y0:y0 + rows] = luminance(np.asarray(rgb[y0:y0 + rows]))
+    _release(rgb)
+    return lum
+
+
+def _write_cache_banded(dst: Path, src: np.ndarray, fn, tmp_files: list, rows: int = BAND_ROWS) -> None:
+    """dst = fn(src) as float32 .npy, written in row bands into a memory-mapped temp file next to dst, which then
+    replaces dst in one step (a reader mapping the old file keeps it; a crash never leaves half a frame)."""
+    tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp.npy")
+    out = _tmp_memmap(tmp, src.shape, tmp_files)
+    for y0 in range(0, src.shape[0], rows):
+        band = np.asarray(src[y0:y0 + rows], dtype=np.float32)
+        out[y0:y0 + rows] = fn(band) if fn is not None else band
+        if (y0 // rows) % 8 == 7:
+            _release(out)
+            _release(src)
+    out.flush()
+    _release(out)
+    _release(src)
+    del out
+    os.replace(tmp, dst)
+    if tmp in tmp_files:
+        tmp_files.remove(tmp)
 
 
 def preview_source(image: np.ndarray, max_edge: int = 1600) -> np.ndarray:
@@ -273,7 +335,7 @@ class StackSession:
         # Saved masters taken from an earlier stack (adopt_masters) stay until frames of that kind arrive here.
         reused = {k: v for k, v in (before.get("reused") or {}).items()
                   if not {"bias": bias, "dark": darks, "flat": flats}.get(k) and (folder / f"master_{k}.fits").exists()}
-        bias_master = fits.getdata(folder / "master_bias.fits").astype(np.float32) if "bias" in reused else None
+        bias_master = load_master(folder / "master_bias.fits") if "bias" in reused else None
         cal = CalibrationSet.build(bias=bias, darks=darks, flats=flats, dark_flats=dark_flats, bayer=bayer,
                                    bias_master=bias_master)
         if bias and cal.bias is not None:
@@ -346,20 +408,23 @@ class StackSession:
         return taken
 
     def _load_calibration(self, member_id: str, rig: str) -> CalibrationSet:
+        """This member/rig's masters as read-only float32 memory maps (shared page cache, not 3 x 104 MB of private
+        memory per light; the hot pixel map is cached next to them)."""
         info = self.m["calibration"].get(member_id, {}).get(rig)
         cal = CalibrationSet()
         if not info:
             return cal
         folder = self.root / "calib" / member_id / rig
-        if (folder / "master_bias.fits").exists():
-            cal.bias = fits.getdata(folder / "master_bias.fits").astype(np.float32)
+        bias_path = folder / "master_bias.fits"
+        if bias_path.exists():
+            cal.bias = load_master(bias_path)
         if (folder / "master_dark.fits").exists():
-            cal.dark = fits.getdata(folder / "master_dark.fits").astype(np.float32)
+            cal.dark = load_master(folder / "master_dark.fits")
             cal.dark_exptime = float(info.get("dark_exptime", 0))
-            from .calibration import hot_pixel_map
-            cal.hot_pixels = hot_pixel_map(cal.dark, cal.bias)
+            cal.hot_pixels = load_hot_pixels(folder / "master_dark.fits", bias_path if cal.bias is not None else None,
+                                             cal.dark, cal.bias)
         if (folder / "master_flat.fits").exists():
-            cal.flat = fits.getdata(folder / "master_flat.fits").astype(np.float32)
+            cal.flat = load_master(folder / "master_flat.fits")
         return cal
 
     # ------------------------------------------------------------ subs
@@ -420,10 +485,10 @@ class StackSession:
             channel = classify_sub(info.filter_name, is_cfa=is_cfa, is_rgb=data.ndim == 3)
             rec["channel"] = channel
             if data.ndim == 2 and not cal.empty:
-                data = cal.apply(data, info.exptime, bayer=is_cfa)
+                data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
                 rec["calibrated"] = [k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None]
             if data.ndim == 2 and LiveParams.from_dict(self.m["live"]).cosmetic:
-                data, fixed = cosmetic_correct(data, cfa=is_cfa)
+                data, fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
                 rec["cosmetic_pixels"] = fixed
             if is_cfa:
                 rgb = debayer(data, info.bayerpat)
@@ -520,7 +585,8 @@ class StackSession:
             elif params.weighting == "exposure":
                 weight = max(info.exptime, 1e-3)
             normalized = norm.apply(aligned) if params.normalize else aligned
-            np.save(self.root / "cache" / f"{sid}.npy", normalized.astype(np.float32))
+            # no float32 copy of a float32 frame (313 MB at 26 MP); same bytes on disk
+            np.save(self.root / "cache" / f"{sid}.npy", normalized if normalized.dtype == np.float32 else normalized.astype(np.float32))
             self._write_small(sid, normalized)  # the Live view never re-reads the 313 MB frame
             rec.update(status="accepted", reason=None, transform=transform.to_dict(),
                        normalization=norm.to_dict(), weight=float(weight),
@@ -556,6 +622,11 @@ class StackSession:
     # ------------------------------------------------------------ late calibration
     def _raw_path(self, sid: str) -> Path:
         return self.root / "raw" / f"{sid}.fits"
+
+    def _tmp_dir(self) -> Path:
+        d = self.root / "tmp"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     def _keep_raw(self, sid: str, path: Path) -> None:
         dst = self._raw_path(sid)
@@ -608,7 +679,9 @@ class StackSession:
             channels.add(self._channel(self.m["subs"][sid]))
         for sid in todo:
             preempt_check()  # background: a waiting light goes first; finished lights keep recal_gen
+            heavy.wait_memory("recalibrate a light")  # ~0.5 GB per 26 MP light: wait while memory is short
             rec = dict(self.m["subs"][sid])
+            tmp_files: list[Path] = []
             try:
                 data, _, info = load_fits(self._raw_path(sid))
                 if data.ndim != 2:
@@ -616,49 +689,73 @@ class StackSession:
                     continue
                 # Give way within a light too (each step is seconds at 26 MP): a waiting light waited up to a whole
                 # light's recalibration (~10-35 s). Nothing is written before the steps below are all done.
+                # Bounded memory (QA 44e5528 P3-6, ~2.8 GB over the process for one 26 MP light before): the mosaic
+                # is calibrated in place, the colour frame and the registered frame go to memory-mapped files in
+                # tmp/ (row bands), and the cache file replaces the old one only when the light is finished.
                 preempt_check()
                 is_cfa = bool(info.bayerpat)
-                data = cal.apply(data, info.exptime, bayer=is_cfa)
+                data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
                 preempt_check()
                 if live.cosmetic:
-                    data, _fixed = cosmetic_correct(data, cfa=is_cfa)
+                    data, _fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
                     preempt_check()
-                rgb = debayer(data, info.bayerpat) if is_cfa else np.repeat(data[..., None], 3, axis=2)
-                rgb = _bin(rgb, int(self.m["live"].get("bin_factor", 1)))
+                bin_factor = int(self.m["live"].get("bin_factor", 1))
+                if is_cfa and bin_factor <= 1:
+                    rgb = _tmp_memmap(self._tmp_dir() / f"{sid}.rgb.npy", data.shape + (3,), tmp_files)
+                    debayer(data, info.bayerpat, out=rgb)
+                    _release(rgb)
+                else:
+                    rgb = debayer(data, info.bayerpat) if is_cfa else np.repeat(data[..., None], 3, axis=2)
+                    rgb = _bin(rgb, bin_factor)
+                del data
                 preempt_check()
-                stars = detect_stars(luminance(rgb))
+                stars = detect_stars(_luminance_banded(rgb))
                 preempt_check()
                 tr = Transform.from_dict(rec["transform"])
                 is_ref = bool(ref) and ref.get("sub") == sid
-                aligned = rgb if is_ref else warp(rgb, tr, tuple(ref["shape"]))
+                if is_ref:
+                    aligned = rgb
+                else:
+                    shape = tuple(ref["shape"])
+                    aligned = _tmp_memmap(self._tmp_dir() / f"{sid}.aligned.npy", shape + rgb.shape[2:], tmp_files)
+                    warp(rgb, tr, shape, out=aligned)
+                    _release(aligned)
+                    del rgb
+                    _unlink_tmp(self._tmp_dir() / f"{sid}.rgb.npy", tmp_files)
                 preempt_check()
                 channel = self._channel(rec)
                 norm_ref = ref
                 ref_channel = (ref or {}).get("channel") or COLOR
                 if ref and channel != ref_channel:
                     norm_ref = (self.m.get("channel_refs") or {}).get(channel) or ref
+                stats = robust_stats_banded(aligned)
                 if is_ref:
-                    self._rebase_reference_loc(aligned, skip=set(todo), channels=channels)
+                    self._rebase_reference_loc(aligned, skip=set(todo), channels=channels, stats=stats)
                     norm_ref = ref = self.m["reference"]
                 if is_ref or (norm_ref is not ref and norm_ref.get("sub") == sid):
                     star_ratio = 1.0
                 else:
-                    star_ratio = self._star_ratio(aligned, norm_ref)
+                    star_ratio = self._star_ratio(None, norm_ref, lum=_luminance_banded(aligned))
                 norm = compute_normalization(aligned, norm_ref["loc"], norm_ref["scale"], star_ratio=star_ratio,
-                                             noise_px=stars.noise)
+                                             noise_px=stars.noise, stats=stats)
                 sigma_eq = max(stars.noise * float(np.mean(norm.k)) * tr.scale, 1e-9)
                 weight = 1.0 / sigma_eq**2
                 if params.weighting == "equal":
                     weight = 1.0
                 elif params.weighting == "exposure":
                     weight = max(info.exptime, 1e-3)
-                normalized = norm.apply(aligned) if params.normalize else aligned
-                np.save(self.root / "cache" / f"{sid}.npy", normalized.astype(np.float32))
+                preempt_check()
+                _write_cache_banded(self.root / "cache" / f"{sid}.npy", aligned,
+                                    norm.apply if params.normalize else None, tmp_files)
+                del aligned
             except (CalibrationError, OSError, ValueError, KeyError) as exc:
                 out["skipped"].append(sid)
                 with self._locked():
                     self.m["subs"][sid]["recalibrate_error"] = str(exc)[:200]
                 continue
+            finally:
+                for f in tmp_files:
+                    f.unlink(missing_ok=True)
             with self._locked():
                 r = self.m["subs"][sid]
                 r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
@@ -678,11 +775,11 @@ class StackSession:
         out["channels"] = sorted(channels)
         return out
 
-    def _rebase_reference_loc(self, calibrated_ref: np.ndarray, skip: set, channels: set) -> None:
+    def _rebase_reference_loc(self, calibrated_ref: np.ndarray, skip: set, channels: set, stats=None) -> None:
         """The reference sub was stacked uncalibrated, so the shared background level (reference loc) still holds its
         bias/dark pedestal. Move it to the calibrated level and shift every other sub normalized against it by the
         same per-channel offset (frame' = (frame - loc) * k + ref_loc is affine in ref_loc), so all stay consistent."""
-        new_loc, _ = robust_stats(calibrated_ref)
+        new_loc, _ = stats if stats is not None else robust_stats_banded(calibrated_ref)
         ref = self.m["reference"]
         delta = np.asarray(new_loc, np.float32) - np.asarray(ref["loc"], np.float32)
         ref_channel = ref.get("channel") or COLOR
@@ -690,8 +787,15 @@ class StackSession:
             if sid in skip or r["status"] != "accepted" or self._channel(r) != ref_channel:
                 continue
             cache = self.root / "cache" / f"{sid}.npy"
-            if cache.exists():
-                np.save(cache, (np.load(cache) + delta).astype(np.float32))
+            if cache.exists():  # row bands through memory maps, not 2 x 313 MB in memory per sub
+                tmp_files: list[Path] = []
+                try:
+                    src = np.load(cache, mmap_mode="r")
+                    _write_cache_banded(cache, src, lambda band: band + delta, tmp_files)
+                    del src
+                finally:
+                    for f in tmp_files:
+                        f.unlink(missing_ok=True)
             if r.get("normalization"):
                 with self._locked():
                     self.m["subs"][sid]["normalization"]["ref_loc"] = list(map(float, new_loc))
@@ -846,10 +950,10 @@ class StackSession:
                         for f in frames + pending if (f.get("rig") or {}).get("image_scale_arcsec_px")}
         return out
 
-    def _star_ratio(self, aligned: np.ndarray, ref: dict) -> float:
+    def _star_ratio(self, aligned: np.ndarray | None, ref: dict, lum: np.ndarray | None = None) -> float:
         """Median flux ratio (frame / reference) of stars matched on the reference grid."""
         try:
-            st = detect_stars(luminance(aligned))
+            st = detect_stars(lum if lum is not None else luminance(aligned))
         except Exception:
             return float("nan")
         ref_arr = np.asarray(ref["stars"])
