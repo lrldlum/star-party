@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import { api, getPairedAsiair, getServer, getToken, setPairedAsiair, setServer } from "../../api";
-import { isOurServer, recoverServer } from "../../serverConfig";
+import { probeServer, recoverServer } from "../../serverConfig";
 import type { AsiairConnection } from "../connection";
 import { discoverAsiair, DiscoveryStep, isAsiairSsid, asiairNetworkProblem } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
@@ -148,8 +148,9 @@ async function getQueue(): Promise<UploadQueue> {
     },
     online: async () => (await wifiInfo().catch(() => null))?.internet ?? null,
     // QA 263bb4b P2-3: after a server failure, GET /api/health (a few hundred bytes) before any file goes again.
-    probe: async () => isOurServer(await getServer(), fetch as any, 10000),
-    onProbe: (ok, ms) => diag("queue_probe", { ok, ms }),
+    // QA 44e5528 bug 1: a 429/503 answer's Retry-After comes back with it and sets the next probe's time.
+    probe: async () => probeServer(await getServer(), fetch as any, 10000),
+    onProbe: (ok, ms, retryAfterMs) => diag("queue_probe", { ok, ms, retryAfterMs }),
     onUploadError: (item, e) => {
       diag("upload_error", { jobId: item.jobId, file: item.filename, frameType: item.frameType ?? "light",
         attempt: item.attempts, kind: e.kind, retry: e.retry, error: e.raw.slice(0, 300) });
@@ -158,7 +159,7 @@ async function getQueue(): Promise<UploadQueue> {
         // No HTTP answer at all (thrown: TLS, refused, DNS) = the tunnel is gone, like a 530: follow the config now.
         const reason = /^HTTP 530/.test(e.raw) ? "dead_tunnel" as const : /^HTTP \d/.test(e.raw) ? "unreachable" as const : "no_response" as const;
         void getServer().then((s) => recoverServer(s, setServer, { checkCurrent: true, reason, onEvent: (st, f) => diag(st, f) }))
-          .then((next) => { if (next) queue?.wake(); }).catch(() => {});
+          .then((next) => { if (next) queue?.wake({ serverChanged: true }); }).catch(() => {});
       }
     },
     verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),

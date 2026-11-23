@@ -84,10 +84,11 @@ export type QueueOptions = {
   onCancelStream?: (item: UploadItem) => void;
   /** QA 263bb4b P2-3: after the server failed (5xx/429/408 or online-but-no-answer), a cheap check (GET /api/health)
    * runs when the pause ends; only when it answers does a file go again. Without it the "probe" was the next whole
-   * file (6 rounds x 52 MB = 313 MB sent to a failing server). True = the server answers. */
-  probe?: () => Promise<boolean>;
+   * file (6 rounds x 52 MB = 313 MB sent to a failing server). True / {ok: true} = the server answers.
+   * QA 44e5528 bug 1: a failed probe may carry the server's Retry-After (429/503); the next probe waits at least that. */
+  probe?: () => Promise<boolean | { ok: boolean; retryAfterMs?: number }>;
   /** Telemetry for each probe. */
-  onProbe?: (ok: boolean, ms: number) => void;
+  onProbe?: (ok: boolean, ms: number, retryAfterMs?: number) => void;
 };
 
 export type PumpReport = { uploaded: number; failed: number; offline: boolean; waiting: number };
@@ -227,18 +228,25 @@ export class UploadQueue {
   /** Probes made / failed (tests, telemetry). */
   probes = { sent: 0, failed: 0 };
   get pausedForMs() { return Math.max(0, this.pausedUntil - this.now()); }
+  /** QA 44e5528 bug 1: the server's own Retry-After (from an upload or a probe). wake() does not cut it short, except
+   * when the server changed (a new tunnel has not asked us to wait). */
+  private retryAfterUntil = 0;
   private pauseQueue(retryAfterMs?: number) {
     this.failStreak++;
     this.needsProbe = true;
     const wait = Math.max(retryAfterMs ?? 0, this.delay(this.failStreak));
     this.pausedUntil = this.now() + wait;
+    if (retryAfterMs) this.retryAfterUntil = Math.max(this.retryAfterUntil, this.now() + retryAfterMs);
     return this.pausedUntil;
   }
 
-  /** Retry everything now (e.g. the phone just got internet back). */
-  async wake() {
-    this.pausedUntil = 0;
-    for (const i of this.items) if (i.state === "queued") i.nextAt = 0;
+  /** Retry everything now (e.g. the phone just got internet back), but not before a Retry-After the same server gave.
+   * serverChanged: the app moved to another server (tunnel follow), so the old server's Retry-After no longer applies. */
+  async wake(opts: { serverChanged?: boolean } = {}) {
+    if (opts.serverChanged) this.retryAfterUntil = 0;
+    const hold = this.retryAfterUntil > this.now() ? this.retryAfterUntil : 0;
+    this.pausedUntil = hold;
+    for (const i of this.items) if (i.state === "queued") i.nextAt = Math.min(i.nextAt, hold);
     return this.pump();
   }
 
@@ -318,12 +326,17 @@ export class UploadQueue {
         // P2-3: the pause is over. Ask the server with a few bytes first; a file goes only once it answers.
         const t0 = Date.now();
         let ok = false;
+        let probeRetryAfter: number | undefined;
         this.probes.sent++;
-        try { ok = await this.o.probe(); } catch { ok = false; }
-        this.o.onProbe?.(ok, Date.now() - t0);
+        try {
+          const p = await this.o.probe();
+          if (typeof p === "boolean") ok = p;
+          else { ok = !!p?.ok; probeRetryAfter = p?.retryAfterMs; }
+        } catch { ok = false; }
+        this.o.onProbe?.(ok, Date.now() - t0, probeRetryAfter);
         if (!ok) {
           this.probes.failed++;
-          const until = this.pauseQueue();
+          const until = this.pauseQueue(probeRetryAfter);
           for (const i of this.items) if (i.state === "queued" && i.nextAt < until) i.nextAt = until;
           r.waiting += this.items.filter((i) => i.state === "queued").length;
           r.offline = true;
@@ -413,6 +426,7 @@ export class UploadQueue {
       if (res.status >= 200 && res.status < 300) {
         this.failStreak = 0;
         this.needsProbe = false;
+        this.retryAfterUntil = 0;
         item.state = "done";
         item.error = undefined;
         item.subId = res.body?.sub?.id ?? res.body?.sub?.sub_id;

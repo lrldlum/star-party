@@ -7,7 +7,19 @@
 export const CONFIG_URL = (process.env.EXPO_PUBLIC_CONFIG_URL ?? "").trim();
 export const APP_SIGNATURE = "stacktogether";
 
-type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
+type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; text: () => Promise<string>; headers?: { get?: (n: string) => string | null } }>;
+
+/** Retry-After (seconds or an HTTP date) in ms, capped at 10 minutes; undefined when absent/garbage. */
+export function parseRetryAfterHeader(v: string | null | undefined, now = Date.now()): number | undefined {
+  if (!v) return undefined;
+  const t = v.trim();
+  if (/^\d+(\.\d+)?$/.test(t)) return Math.min(600000, Math.round(Number(t) * 1000));
+  const d = Date.parse(t);
+  return Number.isFinite(d) ? Math.min(600000, Math.max(0, d - now)) : undefined;
+}
+
+/** What a health check learned: ok = our server answered; retryAfterMs = the server (429/503) asked us to wait. */
+export type ProbeResult = { ok: boolean; status?: number; retryAfterMs?: number };
 
 export function validateConfig(raw: unknown): string | null {
   if (!raw || typeof raw !== "object") return null;
@@ -25,18 +37,27 @@ async function withTimeout<T>(p: (signal: AbortSignal | undefined) => Promise<T>
   try { return await p(ctrl?.signal); } finally { clearTimeout(t); }
 }
 
-/** True when `server`/api/health answers {"ok": true, "service": "stacktogether"}. */
-export async function isOurServer(server: string, f: FetchLike = fetch as any, ms = 6000): Promise<boolean> {
+/** GET `server`/api/health. ok when it answers {"ok": true, "service": "stacktogether"}; a 429/503 (or any answer)
+ * carrying Retry-After reports it (QA 44e5528 bug 1: the queue probe lost it because this was a boolean). */
+export async function probeServer(server: string, f: FetchLike = fetch as any, ms = 6000): Promise<ProbeResult> {
   try {
     return await withTimeout(async (signal) => {
       const r = await f(`${server.replace(/\/$/, "")}/api/health`, { signal });
-      if (!r.ok) return false;
+      if (!r.ok) {
+        const retryAfterMs = parseRetryAfterHeader(r.headers?.get?.("Retry-After"));
+        return retryAfterMs === undefined ? { ok: false, status: r.status } : { ok: false, status: r.status, retryAfterMs };
+      }
       const d = JSON.parse(await r.text());
-      return d?.ok === true && d?.service === APP_SIGNATURE;
+      return { ok: d?.ok === true && d?.service === APP_SIGNATURE, status: r.status };
     }, ms);
   } catch {
-    return false;
+    return { ok: false };
   }
+}
+
+/** True when `server`/api/health answers {"ok": true, "service": "stacktogether"}. */
+export async function isOurServer(server: string, f: FetchLike = fetch as any, ms = 6000): Promise<boolean> {
+  return (await probeServer(server, f, ms)).ok;
 }
 
 /** The server the config file names (validated), or null. */
