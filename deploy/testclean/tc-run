@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# tc-run LABEL -- command args...   Runs any test command with automatic cleanup on pass/fail/Ctrl-C/kill.
+# The command (and anything it spawns) can register more items by appending JSON lines to $TC_REG
+# (node: require('/workspace/astro/repo/deploy/testclean/tc.cjs'); python/bash: testclean.py add "$TC_REG" ...).
+set -u
+L=${1:?label}; shift; [ "${1:-}" = "--" ] && shift
+source "$(dirname "$(readlink -f "$0")")/tc.sh"
+tc_begin "$L"
+tc_run_child "$@"

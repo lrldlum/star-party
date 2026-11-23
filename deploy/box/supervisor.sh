@@ -3,7 +3,8 @@
 # Every loop: install docker/cloudflared if the box wiped /usr, then start dockerd / the compose stack /
 # the edge forwarder / cloudflared ONLY if missing, take an hourly DB dump (db-backup.sh, keeps 48),
 # recover a running-but-dead quick tunnel (recover-stale-tunnel.sh), and run the read-only tunnel
-# watchdog every 5 minutes.
+# watchdog every 5 minutes. Once per start it also sweeps test leftovers from crashed test runs
+# (sweep_test_leftovers, deploy/testclean/testclean.py sweep).
 # It never kills or restarts the api/worker/db containers or the edge forwarder.
 # A running cloudflared is restarted only when ALL of: local /api/health is 200, public tunnel
 # health has failed for 2+ consecutive checks or about 10 minutes, and recent tunnel.log lines
@@ -60,6 +61,14 @@ ensure_cloudflared() {
   "$OPS/recover-stale-tunnel.sh" start
 }
 
+sweep_test_leftovers() {
+  # Once per supervisor start (box replacement / manual restart): finish every test-run registry whose owner
+  # process is gone (a crashed or SIGKILLed test run), and remove @example.com accounts on the live api that are
+  # older than 12 h and claimed by no running test (admin API; real accounts, user 4, party 3 and stack
+  # fc32ed885bdb are refused in code). Never stops, restarts or rebuilds api/worker/db. See deploy/testclean/CLEANUP.md.
+  timeout 900 python3 "$REPO/deploy/testclean/testclean.py" sweep >> "$ASTRO/testclean.log" 2>&1 || log "test-leftover sweep exited $?"
+}
+
 recover_stale_tunnel() {
   # May restart a running cloudflared only under the conditions in recover-stale-tunnel.sh.
   # Never touches api/worker/db or the edge forwarder. DRY_RUN=1 is a no-op restart-wise.
@@ -73,9 +82,11 @@ case "${1:-loop}" in
   loop)
     echo $$ > "$ASTRO/supervisor.pid"
     log "supervisor started pid $$"
+    swept=0
     while true; do
       ensure_packages
       ensure_docker && ensure_stack && ensure_backup
+      if [ "$swept" = 0 ] && sudo -n docker info >/dev/null 2>&1; then sweep_test_leftovers; swept=1; fi
       ensure_forwarder
       ensure_cloudflared
       recover_stale_tunnel
