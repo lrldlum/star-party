@@ -24,6 +24,24 @@ export const nodeSink: FileSink = {
       await h.close();
     }
   },
+  // QA 263bb4b P3: the native sink (rn/storage.ts) has readRange, so a spilled light stream and calibration go over the
+  // resumable stream protocol from the phone's copy. Without it here, Node e2e runs silently took the multipart
+  // fallback and never exercised that path.
+  async readRange(p, offset, n) {
+    const h = await fsp.open(p, "r");
+    try {
+      const b = Buffer.alloc(n);
+      let got = 0;
+      while (got < n) {
+        const { bytesRead } = await h.read(b, got, n - got, offset + got);
+        if (!bytesRead) break;
+        got += bytesRead;
+      }
+      return new Uint8Array(b.buffer, b.byteOffset, got);
+    } finally {
+      await h.close();
+    }
+  },
   async remove(p) {
     await fsp.rm(p, { force: true });
   },
