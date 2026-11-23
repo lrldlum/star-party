@@ -106,3 +106,104 @@ def test_late_quick_look_before_any_light_is_the_first_look(client, tmp_path):  
     r = client.post(f"/api/stacks/{sid}/quick_preview?late=1&filename=x.fit", content=red.read_bytes(),
                     headers={**H("justin"), "Content-Type": "application/fits"})
     assert r.status_code == 200 and r.json()["used"] is True and "quick_preview" in r.json()
+
+
+# ---------------------------------------------------------------- P2-2a: saved masters from an earlier stack
+def _cal_stack(client, tmp_path, rig, user="justin", n=3):  # noqa: F811
+    from engine_helpers import write_calibration
+    cal = write_calibration(tmp_path / f"cal_{user}", rig, n=n)
+    sid = client.post("/api/stacks", json={}, headers=H(user)).json()["id"]
+    for kind, key in (("bias", "bias"), ("dark", "darks"), ("flat", "flats")):
+        files = [("files", (p.name, open(p, "rb"), "application/fits")) for p in cal[key]]
+        r = client.post(f"/api/stacks/{sid}/calibration", data={"kind": kind, "rig": "asiair"}, files=files, headers=H(user))
+        assert r.status_code == 200, r.text
+    return sid
+
+
+def _header(path, **cards):
+    from astropy.io import fits
+    if cards:
+        with fits.open(path, mode="update") as h:
+            for k, v in cards.items():
+                h[0].header[k] = v
+    with fits.open(path) as h:
+        return h[0].header.tostring()
+
+
+def _reuse(client, sid, header, user="justin", kinds=("bias", "dark", "flat")):  # noqa: F811
+    r = client.post(f"/api/stacks/{sid}/calibration/reuse", json={"rig": "asiair", "header": header, "kinds": list(kinds)},
+                    headers=H(user))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_matching_saved_masters_calibrate_the_first_light(client, tmp_path):  # noqa: F811
+    rig = justin_rig()
+    _cal_stack(client, tmp_path, rig)
+    sid = _stack(client)
+    light = write_lights(tmp_path / "l", rig, 1)[0]
+    got = _reuse(client, sid, _header(light))
+    assert got["reused"] == ["bias", "dark", "flat"], got
+    assert got["from"]["dark"]["temp"] == -10.0 and got["from"]["dark"]["frames"] == 3
+    from test_ingest_async import _post
+    assert _post(client, sid, light).status_code in (200, 202)
+    engine_routes.wait_ingest()
+    (rec,) = engine_routes._open(sid).m["subs"].values()
+    assert rec["status"] == "accepted" and rec["calibrated"] == ["bias", "dark", "flat"]  # from the very first light
+    notes = engine_routes._open(sid).calibration_state()["masters"]["justin"]["asiair"]["notes"]
+    assert any(n.startswith("saved master dark (3 frames, -10 C, 60s)") for n in notes), notes
+
+
+def test_saved_masters_need_a_close_match(client, tmp_path):  # noqa: F811
+    rig = justin_rig()
+    _cal_stack(client, tmp_path, rig)
+    sid = _stack(client)
+    warm = write_lights(tmp_path / "w", rig, 1)[0]
+    got = _reuse(client, sid, _header(warm, **{"CCD-TEMP": -7.5}))  # 2.5 C warmer: no darks, no bias
+    assert got["reused"] == ["flat"] and got["no_match"] == {"bias": "sensor -10 C vs -7.5 C", "dark": "sensor -10 C vs -7.5 C"}
+    sid2 = _stack(client)
+    ok = _reuse(client, sid2, _header(write_lights(tmp_path / "t", rig, 1)[0], **{"CCD-TEMP": -8.2}))
+    assert "dark" in ok["reused"]  # within 2 C
+    sid3 = _stack(client)
+    other = _reuse(client, sid3, _header(write_lights(tmp_path / "n", rig, 1)[0], **{"DATE-OBS": "2026-11-16T02:00:00.000",
+                                                                                      "GAIN": 0, "EXPTIME": 120.0}))
+    assert other["reused"] == [] and other["no_match"] == {
+        "bias": "different gain", "dark": "different gain", "flat": "flats from another night"}, other
+    sid4 = _stack(client)
+    filt = _reuse(client, sid4, _header(write_lights(tmp_path / "f", rig, 1)[0], FILTER="L-eXtreme"))
+    assert filt["reused"] == ["bias", "dark"] and filt["no_match"]["flat"] == "different filter"
+
+
+def test_saved_masters_are_only_the_members_own(client, tmp_path):  # noqa: F811
+    rig = justin_rig()
+    _cal_stack(client, tmp_path, rig, user="justin")
+    sid = client.post("/api/stacks", json={}, headers=H("amy")).json()["id"]
+    got = _reuse(client, sid, _header(write_lights(tmp_path / "a", rig, 1)[0]), user="amy")
+    assert got["reused"] == []
+
+
+def test_reused_bias_stays_when_this_nights_flats_arrive(client, tmp_path):  # noqa: F811
+    from engine_helpers import write_calibration
+    rig = justin_rig()
+    _cal_stack(client, tmp_path, rig)
+    sid = _stack(client)
+    light = write_lights(tmp_path / "l", rig, 1)[0]
+    assert _reuse(client, sid, _header(light, FILTER="L-eXtreme"))["reused"] == ["bias", "dark"]
+    flats = write_calibration(tmp_path / "tonight", rig, n=2)["flats"]
+    files = [("files", (p.name, open(p, "rb"), "application/fits")) for p in flats]
+    info = client.post(f"/api/stacks/{sid}/calibration", data={"kind": "flat", "rig": "asiair"}, files=files,
+                       headers=H("justin")).json()
+    assert info["bias"] and info["dark"] and info["flat"], info
+    assert "flat bias-subtracted" in info["notes"] and any(n.startswith("saved master bias") for n in info["notes"])
+    assert sorted(info["reused"]) == ["bias", "dark"]
+    from app.engine.master_library import provenance
+    prov = provenance(engine_routes._open(sid).root / "calib" / "justin" / "asiair")
+    assert prov["flat"]["frames"] == 2 and prov["dark"]["frames"] == 3  # tonight's flats; the saved darks' record kept
+
+
+def test_old_stacks_without_provenance_are_read_from_their_first_frame(client, tmp_path):  # noqa: F811
+    rig = justin_rig()
+    old = _cal_stack(client, tmp_path, rig)
+    (engine_routes._open(old).root / "calib" / "justin" / "asiair" / "provenance.json").unlink()
+    sid = _stack(client)
+    assert _reuse(client, sid, _header(write_lights(tmp_path / "l", rig, 1)[0]))["reused"] == ["bias", "dark", "flat"]

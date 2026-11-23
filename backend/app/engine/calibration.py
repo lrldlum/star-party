@@ -113,12 +113,15 @@ class CalibrationSet:
         dark_flats=None,
         bayer: bool = True,
         hot_sigma: float = 8.0,
+        bias_master: np.ndarray | None = None,
     ) -> "CalibrationSet":
         cal = cls()
         if bias:
             images, _ = _load_all(bias)
             cal.bias = combine(images)
             cal.notes.append(f"master bias from {len(images)} frames")
+        elif bias_master is not None:  # a saved master bias (QA 263bb4b P2-2a): darks' hot pixels and flats use it
+            cal.bias = np.asarray(bias_master, dtype=np.float32)
         if darks:
             images, exps = _load_all(darks)
             cal.dark = combine(images)

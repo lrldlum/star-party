@@ -77,6 +77,9 @@ export type QueueOptions = {
   /** QA e8cd59c P2-A: a light is streaming (uploading while it is read): hold every other upload so it gets the
    * whole uplink (parallel uploads split it and made the first real light 4x slower). */
   holdUploads?: () => boolean;
+  /** QA 263bb4b P2-2: while interleaving on a slow ASIAIR link a light stream uses only the SMB read rate (0.5-1 MB/s)
+   * of the uplink: calibration may go beside it instead of waiting for a gap that never comes. */
+  calibrationBesideStream?: () => boolean;
   /** cancelJob() dropped a streaming item: stop its stream. */
   onCancelStream?: (item: UploadItem) => void;
   /** QA 263bb4b P2-3: after the server failed (5xx/429/408 or online-but-no-answer), a cheap check (GET /api/health)
@@ -335,8 +338,9 @@ export class UploadQueue {
       let waiting = 0;
       const holdCal = this.o.holdCalibration?.() ?? false;
       const holdAll = this.o.holdUploads?.() ?? false;
+      const calBeside = holdAll && (this.o.calibrationBesideStream?.() ?? false);
       for (const i of this.items) {
-        if (holdAll && i.state === "queued") { waiting++; continue; }
+        if (holdAll && i.state === "queued" && !(calBeside && frameRankOf(i) > 0)) { waiting++; continue; }
         if (i.state !== "queued" || tried.has(i.id)) continue;
         if (i.nextAt > this.now()) { waiting++; continue; }
         if (holdCal && frameRankOf(i) > 0) { waiting++; continue; } // lights first: calibration waits

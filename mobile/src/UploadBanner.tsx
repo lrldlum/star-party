@@ -21,6 +21,7 @@ export function UploadBanner() {
         <Pressable style={{ flex: 1 }} onPress={() => router.push("/asiair/transfer")}>
           <Text style={styles.title} numberOfLines={1}>{p.done ? (s.watch?.status === "watching" ? "Watching for new subs" : "Upload finished") : job.phase === "paused" ? "Upload paused" : "Uploading to the party"} · {p.percent}%</Text>
           <Text style={styles.sub} numberOfLines={1}>{p.label}</Text>
+          {p.calibration ? <Text style={styles.sub} numberOfLines={1} testID="calibration-status">{p.calibration}</Text> : null}
           {!p.done ? activityLines(s.transfer, s.upload).map((l) => <Text key={l.slice(0, 9)} style={styles.sub} numberOfLines={1} testID="upload-activity">{l}</Text>) : null}
           <View style={styles.bar}><View style={[styles.fill, { width: `${p.percent}%`, backgroundColor: tone }]} /></View>
         </Pressable>

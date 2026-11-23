@@ -12,12 +12,13 @@ import { groupSubs, lightSources, LightSource, listCalibration, listLights, read
 import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
 import { diag } from "../../diag";
 import { calibrationPlan } from "../wizard";
-import { copyCalibrationYielding, runLightsFirst } from "../pipeline";
+import { copyCalibrationYielding, runAdaptive, shouldInterleave } from "../pipeline";
 import { reducedFits, retryingReader } from "../quickPreview";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
+import { FITS_BLOCK, parseFitsHeader } from "../fits";
 import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
 import { LightStream, resumableSend, StreamHttp, StreamRegistry } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
@@ -162,8 +163,9 @@ async function getQueue(): Promise<UploadQueue> {
     },
     verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),
     // Lights first: calibration waits while a light is being read or streamed, and while the job copies lights.
-    holdCalibration: () => jobPhase === "lights" || [...streams.values()].some((s) => !s.stream.broken),
+    holdCalibration: () => !interleaving && (jobPhase === "lights" || [...streams.values()].some((s) => !s.stream.broken)),
     holdUploads: () => activeStreams() >= MAX_STREAMS,
+    calibrationBesideStream: () => interleaving,
     onCancelStream: (item) => { streams.get(item.sourceKey)?.stream.abort("cancelled"); streams.delete(item.sourceKey); },
     onVerifyFail: async (item, reason) => {
       diag("error", { jobId: item.jobId, file: item.filename, where: "verify", error: reason });
@@ -227,12 +229,14 @@ const streamHttp: StreamHttp = async (method, path, init) => {
 // 1/8 of the file read, ~0.8 MB sent for a 2600MC frame) so a slow ASIAIR link shows something in seconds instead of
 // minutes. Best effort, capped at 90 s (a dropped session is reopened and only the failed rows re-read); the server shows it only until the first real Live view.
 const quickSent = new Set<string>();
-async function sendQuickPreview(sub: { share: string; path: string; name: string } | undefined, stackId: string) {
-  if (!sub || !conn || quickSent.has(stackId)) return;
-  quickSent.add(stackId);
+async function sendQuickPreview(sub: { share: string; path: string; name: string } | undefined, stackId: string,
+                                o: { late?: boolean; capMs?: number } = {}) {
+  const key = o.late && sub ? `late|${stackId}|${sub.share}/${sub.path}` : stackId;
+  if (!sub || !conn || quickSent.has(key)) return;
+  quickSent.add(key);
   const t0 = Date.now();
   let stop = false;
-  const timer = setTimeout(() => { stop = true; }, 90000);
+  const timer = setTimeout(() => { stop = true; }, o.capMs ?? 90000);
   const rr = retryingReader(async () => (await conn!.tree(sub.share)).openRead(sub.path), () => stop || abort.aborted || !conn);
   try {
     let bytes: Uint8Array | null;
@@ -242,10 +246,12 @@ async function sendQuickPreview(sub: { share: string; path: string; name: string
       await rr.close();
     }
     if (!bytes) return;
-    const r = await streamHttp("POST", `/api/stacks/${stackId}/quick_preview`, { body: bytes, headers: { "Content-Type": "application/fits" }, timeoutMs: 30000 });
-    diag("quick_preview", { stackId, file: sub.name, bytes: bytes.length, ms: Date.now() - t0, retries: rr.retries(), status: r.status, used: r.body?.used ?? null });
+    const q = o.late ? `?late=1&filename=${encodeURIComponent(sub.name)}` : "";
+    const r = await streamHttp("POST", `/api/stacks/${stackId}/quick_preview${q}`, { body: bytes, headers: { "Content-Type": "application/fits" }, timeoutMs: 30000 });
+    diag("quick_preview", { stackId, file: sub.name, late: !!o.late, bytes: bytes.length, ms: Date.now() - t0, retries: rr.retries(), status: r.status,
+      used: r.body?.used ?? null, version: r.body?.late_quick_look?.version ?? r.body?.quick_preview?.version ?? null });
   } catch (e) {
-    diag("quick_preview", { stackId, file: sub.name, ms: Date.now() - t0, retries: rr.retries(), error: (e as Error).message });
+    diag("quick_preview", { stackId, file: sub.name, late: !!o.late, ms: Date.now() - t0, retries: rr.retries(), error: (e as Error).message });
   } finally {
     clearTimeout(timer);
   }
@@ -272,6 +278,55 @@ async function cancelJobOnServer(stackId: string | null | undefined, jobId: stri
   }
 }
 
+/** The first header of a light (FITS cards as text, a few KB), read-only. */
+async function readHeaderText(sub: RemoteSub): Promise<string | null> {
+  if (!conn) return null;
+  try {
+    return await conn.withTree(sub.share, async (tree) => {
+      const f = await tree.openRead(sub.path);
+      try {
+        let buf = new Uint8Array(0);
+        for (let b = 0; b < 8; b++) {
+          const chunk = await f.read(b * FITS_BLOCK, FITS_BLOCK);
+          if (!chunk.length) return null;
+          const next = new Uint8Array(buf.length + chunk.length);
+          next.set(buf);
+          next.set(chunk, buf.length);
+          buf = next;
+          const h = parseFitsHeader(buf);
+          if (h.complete) {
+            let text = "";
+            for (let i = 0; i < h.headerBytes; i += 2880) text += String.fromCharCode(...buf.subarray(i, Math.min(h.headerBytes, i + 2880)));
+            return text;
+          }
+        }
+        return null;
+      } finally {
+        await f.close().catch(() => {});
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Ask the server to calibrate with this member's matching saved masters (QA 263bb4b P2-2a). Returns the kinds it took. */
+async function reuseSavedMasters(stackId: string, light: RemoteSub, o: { flats: boolean; darks: boolean }): Promise<string[]> {
+  const t0 = Date.now();
+  const header = await readHeaderText(light);
+  if (!header) return [];
+  const kinds = [...(o.darks ? ["dark", "bias"] : []), ...(o.flats ? ["flat"] : [])];
+  try {
+    const r = await streamHttp("POST", `/api/stacks/${stackId}/calibration/reuse`, { json: { rig: "asiair", header, kinds }, timeoutMs: 20000 });
+    const reused: string[] = r.status === 200 && Array.isArray(r.body?.reused) ? r.body.reused.filter((k: string) => kinds.includes(k)) : [];
+    diag("calibration_reused", { stackId, file: light.name, reused, from: r.body?.from ?? null, status: r.status, ms: Date.now() - t0 });
+    return reused;
+  } catch (e) {
+    diag("calibration_reused", { stackId, file: light.name, error: (e as Error).message, ms: Date.now() - t0 });
+    return [];
+  }
+}
+
 let readStart: { name: string; at: number; from: number } | null = null;
 const recopies = new Map<string, number>(); // re-copies after a failed pre-upload check, per file
 let copyJobId: string | null = null;
@@ -279,6 +334,17 @@ let lastReadMark = 0;
 let lastUpMark = 0;
 let jobPhase: "lights" | "calibration" | null = null;
 let calYield = false;
+/** QA 263bb4b P2-2: this job copies calibration between lights (slow link), see runAdaptive. */
+let interleaving = false;
+/** MB/s of the last whole file read off the ASIAIR (read_file_mbps), null until one finished. */
+let lastReadMbps: number | null = null;
+/** Below this the ASIAIR link is "slow": a late light gets a quick look first, calibration is interleaved (P2-1/P2-2). */
+export const SLOW_READ_MBPS = 2.0;
+const slowLink = () => lastReadMbps !== null && lastReadMbps < SLOW_READ_MBPS;
+/** Second SMB connection the live watch lists on while calibration is read on `conn` (QA 263bb4b P2-1). */
+let watchConn: AsiairConnection | null = null;
+/** QA 263bb4b P2-1: how often the Light folder is re-listed while calibration is being copied. */
+const CAL_WATCH_MS = 10000;
 let currentCopy: Promise<any> | null = null;
 /** MB/s (10^6 bytes) over a span, or null when too short to mean anything. */
 function rate(bytes: number, ms: number) {
@@ -298,7 +364,10 @@ function getSync(): AsiairSync {
       // Up to 4 x 1 MB READs in flight; steps down to 256 KB x2 then 64 KB x1 after a timeout, back up after
       // reads succeed again (readTuner.ts). Still read-only.
       window: 4,
-      onEvent: (stage, fields) => diag(stage, { jobId: state.job?.id, ...fields }),
+      onEvent: (stage, fields) => {
+        if (stage === "read_file_mbps" && typeof fields.mbps === "number") lastReadMbps = fields.mbps;
+        diag(stage, { jobId: state.job?.id, ...fields });
+      },
       onFileStart: (sub, from) => {
         readStart = { name: sub.name, at: Date.now(), from };
         const key = subKey(sub);
@@ -311,7 +380,7 @@ function getSync(): AsiairSync {
             { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair", jobId: state.job?.id },
             { onSent: (sent, total) => set({ upload: { name: sub.name, frameType: "light", sent, total, mbps: null, startedAt: readStart?.at ?? Date.now() } }) }) });
           diag("stream_start", { jobId: state.job?.id, file: sub.name, total: sub.size });
-          const stopped = queue?.preemptCalibration() ?? 0;
+          const stopped = interleaving ? 0 : queue?.preemptCalibration() ?? 0; // interleaved: calibration shares the uplink
           if (stopped) diag("calibration_upload_preempted", { jobId: state.job?.id, file: sub.name, stopped });
         }
         lastReadMark = from;
@@ -353,7 +422,7 @@ function getSync(): AsiairSync {
           });
         } else {
           if ((sub.frameType ?? "light") === "light") {
-            const stopped = q.preemptCalibration();
+            const stopped = interleaving ? 0 : q.preemptCalibration();
             if (stopped) diag("calibration_upload_preempted", { jobId: job?.id, file: sub.name, stopped });
           }
           untrack();
@@ -581,12 +650,18 @@ export const asiair = {
     await api(`/api/parties/${encodeURIComponent(o.partyId)}/join`, { method: "POST" });
     const stack = await this.usePartyStack(o.partyId, o.partyName, o.rigId ?? null);
     // Exactly the subs ticked in the picker, plus a capped, matching set of the chosen calibration.
-    const cal = calibrationPlan(state.calibration, o.lights, { flats: o.flats, darks: o.darks }).files;
+    let cal = calibrationPlan(state.calibration, o.lights, { flats: o.flats, darks: o.darks }).files;
+    // QA 263bb4b P2-2a: masters this member already has from an earlier party that match these lights (camera, gain,
+    // binning, dark exposure, sensor temperature within 2 C; flats: same night and filter) calibrate from the first
+    // light, and those frames are not copied again (0 s of ASIAIR reading).
+    const reusedCalibration = (o.flats || o.darks) && o.lights.length ? await reuseSavedMasters(stack.id, o.lights[0], { flats: o.flats, darks: o.darks }) : [];
+    if (reusedCalibration.length) cal = cal.filter((f) => !reusedCalibration.includes(f.frameType ?? ""));
     const subs = uploadOrder([...cal, ...o.lights]);
     const job: UploadJob = {
       id: `job-${Date.now().toString(36)}`, partyId: o.partyId, stackId: stack.id, stackName: stack.name ?? null,
       files: subs.map((s) => ({ key: subKey(s), name: s.name, frameType: s.frameType ?? "light" })),
       copied: [], copyFailed: [], phase: "copying", startedAt: Date.now(), pausedReason: null,
+      ...(reusedCalibration.length ? { reusedCalibration } : {}),
     };
     jobSubs = subs;
     const old = state.job;
@@ -654,6 +729,8 @@ export const asiair = {
   async disconnect() {
     await this.stopLive();
     if (conn) await conn.close().catch(() => {});
+    if (watchConn) await watchConn.close().catch(() => {});
+    watchConn = null;
     conn = null;
     sync = null;
     set({ phase: "idle", host: null, via: null, shares: [], groups: [], sources: [], calibration: { flat: [], dark: [], bias: [] } });
@@ -677,7 +754,8 @@ function scheduleWatch(ms: number) {
 function tickWatch(): Promise<void> {
   if (!watchBusy) watchBusy = tickWatchOnce().finally(() => {
     watchBusy = null;
-    if (state.watch?.status === "watching" && state.appState === "active") scheduleWatch(state.watch.intervalSec * 1000);
+    // While calibration is being copied, look every 10 s: a new light stops it (QA 263bb4b P2-1, 50 s detection before).
+    if (state.watch?.status === "watching" && state.appState === "active") scheduleWatch(running && jobPhase === "calibration" ? Math.min(CAL_WATCH_MS, state.watch.intervalSec * 1000) : state.watch.intervalSec * 1000);
   });
   return watchBusy;
 }
@@ -698,13 +776,38 @@ async function tickWatchOnce() {
     // (calYield; its .part is kept and resumes right after this light), instead of the light waiting for it.
     const shares = [...new Set((w.sources.length ? w.sources.map((k) => k.split("|")[0]) : state.shares))];
     const roots = [...new Set(w.sources.map((k) => k.split("|")[1]).filter(Boolean))];
-    const listed: RemoteSub[] = [];
-    for (const share of shares) listed.push(...(await listLights(conn, share, roots.length ? { roots } : {})));
+    // QA 263bb4b P2-1: while calibration is read on `conn`, list on a second connection: on the same one the listing
+    // queued behind up to 4 MB of READ answers (and every stall), so a new light was noticed ~50 s late.
+    const calCopying = !!(running && jobPhase === "calibration" && currentCopy);
+    const listOn = async (c: AsiairConnection) => {
+      const out: RemoteSub[] = [];
+      for (const share of shares) out.push(...(await listLights(c, share, roots.length ? { roots } : {})));
+      return out;
+    };
+    const tl = Date.now();
+    let listed: RemoteSub[];
+    if (calCopying) {
+      try {
+        watchConn ??= conn.sibling();
+        listed = await listOn(watchConn);
+      } catch (e) {
+        diag("watch_list_sibling_failed", { error: (e as Error).message });
+        watchConn?.drop();
+        watchConn = null;
+        listed = await listOn(conn);
+      }
+    } else listed = await listOn(conn);
     const fresh = newSubs(listed, state.watch!);
     if (fresh.length && running && jobPhase === "calibration" && currentCopy) {
       calYield = true;
-      diag("watch_preempt_calibration", { jobId: state.job?.id, lights: fresh.length });
+      diag("watch_preempt_calibration", { jobId: state.job?.id, lights: fresh.length, listMs: Date.now() - tl, sibling: calCopying });
+      // Stop the calibration read at once: drop its connection, so the READ answers already queued on it (up to 4 MB,
+      // 4-8 s at 0.5 MB/s, longer in a stall) are not waited for. Its .part is kept and it resumes after the light.
+      conn.drop();
       try { await currentCopy.catch(() => {}); } finally { calYield = false; }
+      // Slow link: the light's full read takes ~2 min; first its reduced frame (~1/8 of the bytes), so the Live
+      // view moves within about half a minute (provisional; the full light replaces it).
+      if (slowLink() && w.stackId) for (const f of fresh.slice(0, 1)) await sendQuickPreview(f, w.stackId, { late: true, capMs: 45000 });
     }
     let added: RemoteSub[] = [];
     if (fresh.length) {
@@ -778,7 +881,16 @@ async function runJobOnce() {
     return;
   }
   // Lights first (pipelined read + upload), then calibration in the background: see pipeline.ts.
-  const ok = await runLightsFirst(left(), {
+  interleaving = false;
+  const ok = await runAdaptive(left(), {
+    decide: (rest) => {
+      const lightBytesLeft = rest.lights.reduce((n, x) => n + (x.size ?? 0), 0);
+      const yes = shouldInterleave({ readMbps: lastReadMbps, lightBytesLeft, calFiles: rest.cal.length, slowMbps: SLOW_READ_MBPS });
+      diag("calibration_plan", { jobId: job.id, mode: yes ? "interleave" : "lights_first", readMbps: lastReadMbps, lights: rest.lights.length,
+        calibration: rest.cal.length, lightsFirstSeconds: lastReadMbps ? Math.round(lightBytesLeft / (lastReadMbps * 1e6)) : null });
+      return yes;
+    },
+    onInterleave: (plan) => { interleaving = true; diag("calibration_interleave", { jobId: job.id, batches: plan.map((b) => `${b.phase[0]}${b.files.length}`).join(",") }); },
     copy: async (remaining, phase) => {
       if (!mine()) return false;
       if (!conn) {
@@ -856,6 +968,7 @@ async function runJobOnce() {
     },
   });
   jobPhase = null;
+  interleaving = false;
   if (!ok) return;
   if (state.job && state.job.phase === "copying") set({ job: { ...state.job, phase: "uploading" } });
   await q.pump();

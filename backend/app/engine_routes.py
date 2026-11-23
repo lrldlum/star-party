@@ -1294,6 +1294,45 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     return {**info, "kind": kind, "rig": rig, "added": added, "frames": counts}
 
 
+class ReuseBody(BaseModel):
+    rig: str = "default"
+    header: str
+    kinds: list[str] = ["bias", "dark", "flat"]
+
+
+@router.post("/{stack_id}/calibration/reuse")
+def reuse_calibration(stack_id: str, body: ReuseBody, who: dict = Depends(current_member)):
+    """QA 263bb4b P2-2a: calibrate this stack from the first light with masters this member built for an earlier
+    stack, when they match the light (camera, gain, binning, dark exposure, temperature within 2 C; flats from the
+    same night and filter). ``header`` is the FITS header of the first light. Returns the kinds taken, so the phone
+    does not copy those frames off the ASIAIR again."""
+    from .engine.master_library import KINDS, find_masters, frame_meta, header_from_text
+    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", body.rig or ""):
+        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    if len(body.header) > 2880 * 36:
+        raise HTTPException(413, "header too long")
+    kinds = [k for k in body.kinds if k in KINDS]
+    s = _open(stack_id)
+    _member_of(s, who)
+    try:
+        light = frame_meta(header_from_text(body.header))
+    except Exception:
+        raise HTTPException(422, "not a FITS header")
+    found, why = find_masters(stacks_root(), who["id"], light, kinds, exclude_stack=stack_id)
+    taken = {}
+    if found:
+        with _cal_index_lock(stack_id, who["id"], body.rig), _lock(stack_id):
+            try:
+                taken = _open(stack_id).adopt_masters(who["id"], body.rig, found)
+            except SessionError as exc:
+                raise HTTPException(exc.code, str(exc))
+        if taken and _open(stack_id).accepted_ids():
+            _schedule_recalibrate(stack_id, who["id"], body.rig)
+    log.info("calibration reuse %s: took %s (no match: %s)", stack_id, sorted(taken), why)
+    return {"reused": sorted(taken), "from": {k: {kk: v for kk, v in t.items() if kk != "note"} for k, t in taken.items()},
+            "no_match": why}
+
+
 @router.post("/{stack_id}/integrate")
 def integrate_now(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)

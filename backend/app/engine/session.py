@@ -263,24 +263,87 @@ class StackSession:
     # ------------------------------------------------------------ calibration
     def set_calibration(self, member_id: str, rig: str = "default", bias=None, darks=None, flats=None,
                         dark_flats=None, bayer: bool = True) -> dict:
+        from .master_library import provenance, write_provenance
         member_id = str(member_id)
         if member_id not in self.m["members"]:
             raise SessionError("join the stack first", 403)
-        cal = CalibrationSet.build(bias=bias, darks=darks, flats=flats, dark_flats=dark_flats, bayer=bayer)
         folder = self.root / "calib" / member_id / rig
         folder.mkdir(parents=True, exist_ok=True)
-        if cal.bias is not None:
+        before = self.m["calibration"].get(member_id, {}).get(rig) or {}
+        # Saved masters taken from an earlier stack (adopt_masters) stay until frames of that kind arrive here.
+        reused = {k: v for k, v in (before.get("reused") or {}).items()
+                  if not {"bias": bias, "dark": darks, "flat": flats}.get(k) and (folder / f"master_{k}.fits").exists()}
+        bias_master = fits.getdata(folder / "master_bias.fits").astype(np.float32) if "bias" in reused else None
+        cal = CalibrationSet.build(bias=bias, darks=darks, flats=flats, dark_flats=dark_flats, bayer=bayer,
+                                   bias_master=bias_master)
+        if bias and cal.bias is not None:
             save_master(folder / "master_bias.fits", cal.bias, "Bias")
         if cal.dark is not None:
             save_master(folder / "master_dark.fits", cal.dark, "Dark", cal.dark_exptime)
         if cal.flat is not None:
             save_master(folder / "master_flat.fits", cal.flat, "Flat")
+        old_prov = provenance(folder)
+        write_provenance(folder, {"bias": bias, "dark": darks, "flat": flats},
+                         keep={k: old_prov[k] for k in reused if k in old_prov})
+        desc = cal.describe()
+        dark_exptime = cal.dark_exptime
+        for k, r in reused.items():
+            desc[k] = True
+            desc["notes"].append(r.get("note") or f"saved master {k}")
+            if k == "dark" and cal.dark is None:
+                dark_exptime = float(before.get("dark_exptime") or 0)
+        desc["dark_exptime"] = dark_exptime
         with self._locked():
             gen = int((self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation") or 0) + 1
             self.m["calibration"].setdefault(member_id, {})[rig] = {
-                **cal.describe(), "dark_exptime": cal.dark_exptime, "bayer": bayer, "updated_at": _now(),
+                **desc, "dark_exptime": dark_exptime, "bayer": bayer, "updated_at": _now(),
+                **({"reused": reused} if reused else {}),
                 "generation": gen}  # bumps on every master rebuild: recalibrate() redoes lights built on older masters
         return self.m["calibration"][member_id][rig]
+
+    def adopt_masters(self, member_id: str, rig: str, found: dict) -> dict:
+        """QA 263bb4b P2-2a: take matching masters from this member's earlier stack (master_library.find_masters).
+        Kinds that already have frames in this stack are left alone. Returns kind -> where it came from."""
+        from .master_library import copy_master, provenance, write_provenance
+        member_id = str(member_id)
+        if member_id not in self.m["members"]:
+            raise SessionError("join the stack first", 403)
+        folder = self.root / "calib" / member_id / rig
+        folder.mkdir(parents=True, exist_ok=True)
+        taken = {}
+        for kind, f in found.items():
+            raw = folder / "raw" / kind
+            if raw.exists() and any(raw.glob("*.fits")):
+                continue
+            if copy_master(Path(f["folder"]) / f"master_{kind}.fits", folder / f"master_{kind}.fits"):
+                meta = f.get("meta") or {}
+                bits = [f"{f.get('frames')} frames" if f.get("frames") else None,
+                        f"{meta['temp']:g} C" if meta.get("temp") is not None else None,
+                        f"{meta['exptime']:g}s" if kind == "dark" and meta.get("exptime") else None]
+                taken[kind] = {"stack": f["stack"], "frames": f.get("frames"), "temp": meta.get("temp"),
+                               "exptime": meta.get("exptime") if kind == "dark" else None,
+                               "filter": meta.get("filter") if kind == "flat" else None, "at": _now(),
+                               "note": f"saved master {kind} ({', '.join(b for b in bits if b)}) from an earlier stack"}
+        if not taken:
+            return {}
+        old_prov = provenance(folder)
+        write_provenance(folder, {}, keep={**old_prov, **{k: {"meta": found[k].get("meta"), "frames": found[k].get("frames")}
+                                                          for k in taken}})
+        with self._locked():
+            info = dict(self.m["calibration"].get(member_id, {}).get(rig) or {})
+            reused = {**(info.get("reused") or {}), **taken}
+            notes = [n for n in (info.get("notes") or []) if not any(n.startswith(f"saved master {k}") for k in taken)]
+            info.update({k: True for k in taken})
+            for k in ("bias", "dark", "flat"):
+                info.setdefault(k, (folder / f"master_{k}.fits").exists())
+            if "dark" in taken:
+                info["dark_exptime"] = float(taken["dark"]["exptime"] or 0)
+            info.update({"notes": notes + [t["note"] for t in taken.values()], "reused": reused, "bayer": info.get("bayer", True),
+                         "hot_pixels": info.get("hot_pixels", 0), "updated_at": _now(),
+                         "generation": int(info.get("generation") or 0) + 1})
+            info.setdefault("dark_exptime", 0.0)
+            self.m["calibration"].setdefault(member_id, {})[rig] = info
+        return taken
 
     def _load_calibration(self, member_id: str, rig: str) -> CalibrationSet:
         info = self.m["calibration"].get(member_id, {}).get(rig)
