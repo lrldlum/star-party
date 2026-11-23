@@ -82,7 +82,7 @@ export async function searchTargets(q: string, limit = 12): Promise<TargetCard[]
 }
 
 export async function createParty(target: TargetPick | null, voting = false, name?: string): Promise<PartySummary> {
-  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, ...(name !== undefined ? { name } : {}) }) });
+  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, tz_offset_min: new Date().getTimezoneOffset(), ...(name !== undefined ? { name } : {}) }) });
 }
 
 export async function changePartyTarget(id: number | string, target: TargetPick): Promise<PartySummary & { change?: { message: string } }> {

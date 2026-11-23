@@ -119,7 +119,7 @@ def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -
 
 
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
-                 vote_hours: float = 3.0, name: str | None = None) -> Party:
+                 vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None) -> Party:
     """A new party, alongside any others. With a target and no vote it goes live on that field at once;
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
@@ -142,7 +142,7 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
         _seed_suggestions(db, party, target)
         db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
                             body="Voting is open. One vote each. The winner is tonight's field."))
-    party.name = clean_party_name(name) or default_party_name(db, party)
+    party.name = clean_party_name(name) or default_party_name(db, party, tz_offset_min)
     db.commit()
     db.refresh(party)
     return party
@@ -707,7 +707,7 @@ def clean_party_name(raw: str | None) -> str | None:
     return name[:NAME_MAX].rstrip() or None
 
 
-def default_party_name(db: Session, party: Party) -> str:
+def default_party_name(db: Session, party: Party, tz_offset_min: int | None = None) -> str:
     import os
     from zoneinfo import ZoneInfo
 
@@ -715,7 +715,12 @@ def default_party_name(db: Session, party: Party) -> str:
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
     try:
-        when = when.astimezone(ZoneInfo(os.environ.get("PARTY_TZ", "America/New_York")))
+        if tz_offset_min is not None and -840 <= int(tz_offset_min) <= 840:
+            # QA e8cd59c P3: the device's local date (JS getTimezoneOffset: minutes west of UTC), as the app prefills it
+            from datetime import timedelta
+            when = when.astimezone(timezone(timedelta(minutes=-int(tz_offset_min))))
+        else:
+            when = when.astimezone(ZoneInfo(os.environ.get("PARTY_TZ", "America/New_York")))
     except Exception:
         pass
     label = party_target_label(db, party) or "Star party"

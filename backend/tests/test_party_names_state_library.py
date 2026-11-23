@@ -130,3 +130,17 @@ def test_library_lists_my_stacks_and_calibration_masters(env, monkeypatch):
                                "notes": ["master flat from 5 frames"]}]
     assert client.get("/api/library", headers=auth["Amy"]).json()["stacks"] == []  # not hers
     assert client.get("/api/library").status_code == 401
+
+
+def test_default_name_uses_the_device_local_date(env):
+    """QA e8cd59c P3: the default name used the server's New York date; the app prefills the device's date."""
+    from datetime import datetime, timezone
+
+    client, _old, auth, Session, _ = env
+    now = datetime.now(timezone.utc)
+    for off in (-840, 720):  # UTC+14 and UTC-12: at least one differs from New York on most days
+        want = now - timedelta(minutes=off)
+        p = _create(client, auth, tz_offset_min=off)
+        day = p["name"].split(" · ")[-1]
+        assert day in (f"{want.day} {want.strftime('%b')}",
+                       f"{(want - timedelta(minutes=1)).day} {(want - timedelta(minutes=1)).strftime('%b')}"), p["name"]
