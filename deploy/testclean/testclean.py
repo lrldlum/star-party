@@ -841,6 +841,74 @@ def clean_compose(it: dict, res: Result, ctx: dict | None = None) -> None:
         res.left(f"compose {proj}: containers/volumes/networks {left}")
 
 
+def _postmaster_pids(root: str, depth: int = 2) -> list[tuple[str, Path]]:
+    """(pgdata dir, postmaster.pid) pairs at root or up to `depth` levels below it."""
+    out = []
+    base = Path(root)
+    if not base.is_dir():
+        return out
+    for d, dirs, files in os.walk(base):
+        rel = Path(d).relative_to(base).parts
+        if len(rel) >= depth:
+            dirs[:] = []
+        if "postmaster.pid" in files:
+            out.append((d, Path(d) / "postmaster.pid"))
+    return out
+
+
+def stop_postmasters(root: str, res: Result, pg_ctl: str | None = None) -> bool:
+    """Before a pgdata dir is deleted: a running postmaster that verifiably serves it is stopped
+    (pg_ctl -D <dir> stop -m fast, else SIGTERM to that pid). False = a live postmaster remains: do not delete."""
+    ok = True
+    for pgdata, pidfile in _postmaster_pids(root):
+        try:
+            lines = pidfile.read_text().splitlines()
+            pid, served = int(lines[0]), lines[1].strip()
+        except Exception:
+            lines = (_sudo_read(str(pidfile)) or b"").decode("utf8", "replace").splitlines()
+            try:
+                pid, served = int(lines[0]), lines[1].strip()
+            except Exception:
+                continue  # unreadable/empty pid file: no postmaster can be confirmed; treated as stale
+        cmd = proc_cmd(pid) or (_sudo_read(f"/proc/{pid}/cmdline") or b"").replace(b"\0", b" ").decode("utf8", "replace")
+        if not cmd or not re.search(r"(^|/)(postgres|postmaster)\b", cmd):
+            res.act(f"pgdata {pgdata}: stale postmaster.pid (pid {pid} is not a running postgres)")
+            continue
+        cwd = os.path.realpath(f"/proc/{pid}/cwd") if os.access(f"/proc/{pid}/cwd", os.R_OK) else \
+            sh(["sudo", "-n", "readlink", "-f", f"/proc/{pid}/cwd"], 10).stdout.strip()
+        mine = os.path.realpath(pgdata)
+        if os.path.realpath(served) != mine or cwd != mine:
+            res.left(f"pgdata {pgdata}: LIVE postmaster pid {pid} not verifiably serving this dir (serves {served}); "
+                     "stop it (or its container) first; not deleted")
+            ok = False
+            continue
+        exe_dir = os.path.dirname(os.path.realpath(f"/proc/{pid}/exe")) if os.access(f"/proc/{pid}/exe", os.R_OK) else ""
+        cands = [c for c in (pg_ctl, os.path.join(exe_dir, "pg_ctl") if exe_dir else None, shutil.which("pg_ctl")) if c and os.access(c, os.X_OK)]
+        stopped = False
+        if cands:
+            r = sh([cands[0], "-D", pgdata, "stop", "-m", "fast", "-w", "-t", "30"], 60)
+            stopped = r.returncode == 0
+            res.act(f"pgdata {pgdata}: pg_ctl stop -m fast (rc {r.returncode})")
+        if not stopped and proc_start(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except PermissionError:
+                sh(["sudo", "-n", "kill", "-TERM", str(pid)], 10)
+            except ProcessLookupError:
+                pass
+            res.act(f"pgdata {pgdata}: SIGTERM to verified postmaster pid {pid}")
+        for _ in range(300):
+            if not proc_cmd(pid) and not os.path.exists(f"/proc/{pid}"):
+                break
+            time.sleep(0.1)
+        if os.path.exists(f"/proc/{pid}") and proc_cmd(pid):
+            res.left(f"pgdata {pgdata}: postmaster pid {pid} still running; not deleted")
+            ok = False
+        else:
+            res.act(f"pgdata {pgdata}: postmaster pid {pid} stopped")
+    return ok
+
+
 def clean_path(it: dict, res: Result, ctx: dict | None = None) -> None:
     p = it.get("path", "")
     contents = bool(it.get("contents_only"))
@@ -856,6 +924,8 @@ def clean_path(it: dict, res: Result, ctx: dict | None = None) -> None:
     if not path_leftover(p, contents):
         res.act(f"path {p}: already clean")
         return
+    if not stop_postmasters(p, res, it.get("pg_ctl")):
+        return  # never delete a pgdata dir under a running postmaster
     rm_path(p, contents)
     if path_leftover(p, contents):
         res.left(f"path {p}{' (contents)' if contents else ''}")

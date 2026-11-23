@@ -275,6 +275,51 @@ class Guards(unittest.TestCase):
         import shutil
         shutil.rmtree(lane, ignore_errors=True)
 
+    def test_running_host_postgres_is_stopped_before_its_pgdata_is_removed(self):
+        import glob
+        bins = [os.environ.get("TC_PGBIN", "")] + glob.glob("/usr/lib/postgresql/*/bin") + \
+            ["/workspace/reviewer/starparty/venv/lib/python3.12/site-packages/pgserver/pginstall/bin"]
+        pgbin = next((b for b in bins if b and os.access(os.path.join(b, "initdb"), os.X_OK)), None)
+        if not pgbin:
+            self.skipTest("no initdb/pg_ctl on this box")
+        run = tempfile.mkdtemp(prefix="sp-test.pg-")
+        pgdata, port = os.path.join(run, "pgdata"), _free_port()
+        subprocess.run([f"{pgbin}/initdb", "-D", pgdata, "-U", "stack", "--auth=trust"], check=True, capture_output=True)
+        subprocess.run([f"{pgbin}/pg_ctl", "-D", pgdata, "-l", os.path.join(run, "pg.log"), "-w", "start", "-o",
+                        f"-p {port} -k {run} -c listen_addresses=127.0.0.1"], check=True, capture_output=True)
+        pid = int(Path(pgdata, "postmaster.pid").read_text().split()[0])
+        reg = tc.new_registry("pg", os.getpid())
+        tc.add_item(reg, "path", {"path": run})
+        out = tc.finish(reg)
+        self.assertTrue(out["ok"], out)
+        self.assertFalse(os.path.exists(run))
+        self.assertFalse(os.path.exists(f"/proc/{pid}") and tc.proc_cmd(pid), "postmaster still running")
+        self.assertTrue(any("postmaster pid" in a and "stopped" in a for a in out["actions"]), out["actions"])
+
+    def test_pgdata_under_a_postmaster_that_is_not_verifiably_ours_is_never_deleted(self):
+        run = tempfile.mkdtemp(prefix="sp-test.pg2-")
+        pgdata = os.path.join(run, "pgdata")
+        os.makedirs(pgdata)
+        # a live process named 'postgres' whose pid file says it serves another dir (like a container's postmaster)
+        fake = subprocess.Popen(["bash", "-c", "exec -a postgres sleep 60"])
+        time.sleep(0.2)
+        Path(pgdata, "postmaster.pid").write_text(f"{fake.pid}\n/var/lib/postgresql/data\n")
+        try:
+            reg = tc.new_registry("pg2", os.getpid())
+            tc.add_item(reg, "path", {"path": run})
+            out = tc.finish(reg)
+            self.assertFalse(out["ok"])
+            self.assertTrue(os.path.exists(pgdata))
+            self.assertIsNone(fake.poll(), "the unverified postmaster must not be signalled")
+            reg.unlink()
+        finally:
+            fake.kill(); fake.wait()
+        # once that process is gone the pid file is stale and the dir is removed
+        reg = tc.new_registry("pg2b", os.getpid())
+        tc.add_item(reg, "path", {"path": run})
+        self.assertTrue(tc.finish(reg)["ok"])
+        self.assertFalse(os.path.exists(run))
+
 
 def tearDownModule():
     import shutil
