@@ -980,18 +980,66 @@ def _light_pending(stack_id: str) -> bool:
 
 def _wait_no_lights(stack_id: str, timeout: float = 3600.0) -> None:
     end = _time.monotonic() + timeout
-    while _light_pending(stack_id) and _time.monotonic() < end:
+    while _light_pending(stack_id) and _time.monotonic() < end and not stopping(stack_id):
         _time.sleep(0.2)
 
 
+# ---- stopping a stack's background work (QA mem-fixes P3-6): an admin delete marks the stack stopping, which
+# preempts its running job between strips (the same preempt.check() points a waiting light uses), makes the workers
+# exit instead of retrying, cancels its debounced master rebuild and refuses new background jobs for it. The delete
+# then gets the stack lock within one strip instead of waiting out a whole recalibration (~170 s at QA).
+_stopping: dict[str, float] = {}
+_stopping_lock = threading.Lock()
+
+
+def stopping(stack_id: str) -> bool:
+    return stack_id in _stopping
+
+
+def stop_stack(stack_id: str) -> dict:
+    """Stop and drop this stack's background jobs (master rebuild, recalibration, integration, enhance).
+    Returns what was cancelled. The stack stays 'stopping' for the life of the process (its directory is deleted)."""
+    with _stopping_lock:
+        _stopping[stack_id] = _time.time()
+    out = {"rebuilds_cancelled": 0, "recal_dropped": 0, "integrate_dropped": 0}
+    with _cal_pending_lock:
+        for key in [k for k in _cal_pending if k[0] == stack_id]:
+            _cal_pending.pop(key).cancel()
+            out["rebuilds_cancelled"] += 1
+    with _recal_lock:
+        for key, st in _recal_state.items():
+            if key[0] == stack_id and st["pending"]:
+                st["pending"] = False
+                out["recal_dropped"] += 1
+    with _integrate_state_lock:
+        st = _integrate_state.get(stack_id)
+        if st and st["pending"]:
+            st["pending"] = None
+            out["integrate_dropped"] += 1
+    log.info("stack %s stopping: %s", stack_id, out)
+    return out
+
+
+def resume_stack(stack_id: str) -> None:
+    """Undo stop_stack (tests; a delete that was refused after stopping)."""
+    with _stopping_lock:
+        _stopping.pop(stack_id, None)
+
+
+def _should_yield(stack_id: str) -> bool:
+    return stack_id in _stopping or _light_pending(stack_id)
+
+
 def _background(stack_id: str):
-    return preempt.preemptible(lambda: _light_pending(stack_id))
+    return preempt.preemptible(lambda: _should_yield(stack_id))
 
 
 def _wait_quiet(stack_id: str) -> None:
     """No light pending, and none landed for REFINE_DELAY_S (lights at a party come every exposure)."""
     while True:
         _wait_no_lights(stack_id)
+        if stopping(stack_id):
+            return
         left = REFINE_DELAY_S - (_time.monotonic() - _last_light_at.get(stack_id, 0.0))
         if left <= 0 or _refine_kick.is_set():
             if not _light_pending(stack_id):
@@ -1008,6 +1056,9 @@ def _integrate_worker(stack_id: str) -> None:
                 st["running"] = False
                 return
             sid = st["pending"]
+            if stopping(stack_id):
+                st["pending"], st["running"] = None, False
+                return
         _wait_quiet(stack_id)
         with _integrate_state_lock:
             sid, st["pending"] = st["pending"] or sid, None
@@ -1022,7 +1073,7 @@ def _integrate_worker(stack_id: str) -> None:
             _notify_party(stack_id, "stack")
         except preempt.Preempted:
             with _integrate_state_lock:  # a light came in: restack after it (it set pending itself)
-                st["pending"] = st["pending"] or sid
+                st["pending"] = None if stopping(stack_id) else (st["pending"] or sid)
         except Exception as exc:  # keep the worker alive; the next sub integrates again
             log.warning("background integrate failed for %s: %s", stack_id, exc)
 
@@ -1032,6 +1083,8 @@ def _schedule_integrate(stack_id: str, sid: str) -> None:
     (every pass restacks or rebuilds the running mean from all accepted subs)."""
     with _integrate_state_lock:
         st = _integrate_state.setdefault(stack_id, {"pending": None, "running": False})
+        if stopping(stack_id):
+            return
         st["pending"] = sid
         if st["running"]:
             return
@@ -1096,15 +1149,15 @@ def _recalibrate_worker(key: tuple) -> None:
     while True:
         with _recal_lock:
             st = _recal_state[key]
-            if not st["pending"]:
-                st["running"] = False
+            if not st["pending"] or stopping(stack_id):
+                st["pending"] = st["running"] = False
                 return
             st["pending"] = False
         try:
             if not RECALIBRATE_SYNC:
                 wait_ingest_stack(stack_id)
                 # more frames still coming (a rebuild is pending): wait and recalibrate once, on the final masters
-                while True:
+                while not stopping(stack_id):
                     with _cal_pending_lock:
                         if key not in _cal_pending:
                             break
@@ -1116,8 +1169,8 @@ def _recalibrate_worker(key: tuple) -> None:
                         preempt.check()
                         res = _open(stack_id).recalibrate(member_id, rig)
             except preempt.Preempted:
-                with _recal_lock:  # a light came in: finish recalibrating after it
-                    _recal_state[key]["pending"] = True
+                with _recal_lock:  # a light came in: finish recalibrating after it (not if the stack is stopping)
+                    _recal_state[key]["pending"] = not stopping(stack_id)
                 continue
             if res.get("recalibrated"):
                 log.info("recalibrated %d light(s) in %s with %s", len(res["recalibrated"]), stack_id, res["calibrated_with"])
@@ -1128,7 +1181,7 @@ def _recalibrate_worker(key: tuple) -> None:
 
 def _schedule_recalibrate(stack_id: str, member_id: str, rig: str) -> None:
     """After a master rebuild: re-apply calibration to lights that were stacked before the masters existed."""
-    if not RECALIBRATE:
+    if not RECALIBRATE or stopping(stack_id):
         return
     key = (stack_id, str(member_id), rig)
     with _recal_lock:
@@ -1147,7 +1200,7 @@ def wait_ingest_stack(stack_id: str, timeout: float = 600.0) -> None:
     """Let lights already stored for this stack be processed first (they are recalibrated in the same pass)."""
     import time as _t
     end = _t.time() + timeout
-    while _t.time() < end:
+    while _t.time() < end and not stopping(stack_id):
         with _ingest_lock:
             if stack_id not in _ingest_running and not _inflight.get(stack_id) and stack_id not in _live_running:
                 return
@@ -1175,6 +1228,8 @@ def _fire_calibration(key: tuple) -> None:
             return  # already flushed by a light
     stack_id, member_id, rig = key
     while True:
+        if stopping(stack_id):
+            return
         try:
             with _background(stack_id):  # lights first: wait for them, and stop between strips if one arrives
                 _wait_no_lights(stack_id)
@@ -1192,6 +1247,8 @@ def _fire_calibration(key: tuple) -> None:
 
 def _schedule_calibration(stack_id: str, member_id: str, rig: str) -> None:
     key = (stack_id, str(member_id), rig)
+    if stopping(stack_id):
+        return
     with _cal_pending_lock:
         old = _cal_pending.pop(key, None)
         if old:

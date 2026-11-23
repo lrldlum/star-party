@@ -134,3 +134,105 @@ def test_admin_party_delete_refuses_real_people_and_protected(env, monkeypatch):
     monkeypatch.setattr(admin_routes, "PROTECTED_PARTIES", {mixed})
     r = c.delete(f"/api/admin/parties/{mixed}?confirm_host_email=qa-1@example.com", headers=A(u["boss"]))
     assert r.status_code == 409 and "protected" in r.text
+
+
+def test_party_delete_stops_running_recalibration_first(env, monkeypatch, tmp_path):
+    """QA mem-fixes P3-6: deleting a party whose stack is mid-recalibration used to wait for the whole
+    recalibration (~170 s at QA) behind the stack lock. Now the delete stops the stack's background jobs first:
+    the job gives way at its next preempt.check() (between strips), the worker does not retry, the debounced
+    master rebuild is cancelled, and the delete returns within a couple of seconds."""
+    import threading
+    import time
+
+    from app.engine import heavy, preempt
+    from app.engine.session import StackSession
+
+    c, S, u = env
+    pid = _test_party(S, u["qa"])
+    sid = "cdef01234567"
+    StackSession.create(tmp_path / "stacks" / sid, party_id=pid)
+    monkeypatch.setattr(heavy, "MIN_AVAIL_MB", 0)
+    calls, steps = [], []
+
+    def slow_recalibrate(self, member_id, rig):  # a 60 s recalibration that checks for preemption like the real one
+        calls.append(time.monotonic())
+        for _ in range(600):
+            preempt.check()
+            (self.root / "tmp").mkdir(exist_ok=True)
+            (self.root / "tmp" / "band.npy").write_bytes(b"x" * 1024)
+            steps.append(1)
+            time.sleep(0.1)
+        return {"recalibrated": []}
+
+    monkeypatch.setattr(StackSession, "recalibrate", slow_recalibrate)
+    engine_routes._schedule_recalibrate(sid, "7", "default")
+    monkeypatch.setattr(engine_routes, "CAL_DEBOUNCE_S", 30.0)
+    engine_routes._schedule_calibration(sid, "7", "other-rig")  # a pending debounced rebuild must be cancelled
+    t_end = time.monotonic() + 10
+    while not steps and time.monotonic() < t_end:
+        time.sleep(0.05)
+    assert steps, "recalibration did not start"
+    assert engine_routes._lock(sid).locked()  # it holds the stack lock, like the real one
+    try:
+        t0 = time.monotonic()
+        r = c.delete(f"/api/admin/parties/{pid}?confirm_host_email=qa-1@example.com", headers=A(u["boss"]))
+        took = time.monotonic() - t0
+        assert r.status_code == 200, r.text
+        assert took < 3.0, took
+        st = r.json()["stopped"][0]
+        assert st["stack"] == sid and not st["lock_timeout"]
+        assert st["cancelled"]["rebuilds_cancelled"] == 1
+        assert not (tmp_path / "stacks" / sid).exists()
+        engine_routes.wait_recalibrations(timeout=5)
+        n = len(steps)
+        time.sleep(0.5)
+        assert len(steps) == n and len(calls) == 1  # stopped for good: no retry after the preemption
+        assert not (tmp_path / "stacks" / sid).exists()  # nothing recreated the directory
+        with engine_routes._cal_pending_lock:
+            assert not [k for k in engine_routes._cal_pending if k[0] == sid]
+        engine_routes._schedule_recalibrate(sid, "7", "default")  # new background work for a deleted stack: refused
+        assert not engine_routes._recal_state[(sid, "7", "default")]["running"]
+    finally:
+        engine_routes.stop_stack(sid)
+        engine_routes.wait_recalibrations(timeout=5)
+        engine_routes.resume_stack(sid)
+
+
+def test_stop_stack_preempts_a_job_waiting_for_the_heavy_slot(monkeypatch):
+    """A job queued behind another stack's heavy job gives up its slot wait as soon as its stack is stopped."""
+    import threading
+    import time
+
+    from app.engine import heavy, preempt
+
+    sid = "0123456789ab"
+    result = {}
+    holder_go = threading.Event()
+
+    def holder():
+        with heavy.slot("other stack"):
+            holder_go.wait(10)
+
+    th = threading.Thread(target=holder)
+    th.start()
+    time.sleep(0.2)
+
+    def waiter():
+        t0 = time.monotonic()
+        try:
+            with engine_routes._background(sid), heavy.slot(f"recalibrate {sid}", key=("recalibrate", sid)):
+                result["ran"] = True
+        except preempt.Preempted:
+            result["preempted_after"] = time.monotonic() - t0
+
+    tw = threading.Thread(target=waiter)
+    tw.start()
+    time.sleep(0.5)
+    try:
+        engine_routes.stop_stack(sid)
+        tw.join(5)
+        assert "ran" not in result and result["preempted_after"] < 3.0
+    finally:
+        holder_go.set()
+        th.join(5)
+        engine_routes.resume_stack(sid)

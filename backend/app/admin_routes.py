@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import delete, select, update
@@ -93,7 +95,7 @@ def delete_user(user_id: int, request: Request, confirm_email: str = "", allow_r
 @router.delete("/api/admin/stacks/{stack_id}")
 def delete_stack(stack_id: str, request: Request, refuse_party: int = 1):
     actor = require_admin(request)
-    from .engine_routes import _ID, _lock, stacks_root
+    from .engine_routes import _ID, stacks_root
     from .engine.session import StackSession
 
     if not _ID.match(stack_id):
@@ -109,8 +111,7 @@ def delete_stack(stack_id: str, request: Request, refuse_party: int = 1):
         raise HTTPException(409, f"stack belongs to party {party_id}; refusing (refuse_party=0 to override)")
     files = sum(1 for p in root.rglob("*") if p.is_file())
     nbytes = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
-    with _lock(stack_id):
-        shutil.rmtree(root)
+    stopped = _stop_and_remove(stack_id, root)
     removed_objects = 0
     try:  # any object-store copies keyed by this stack id
         from .config import get_settings
@@ -124,7 +125,29 @@ def delete_stack(stack_id: str, request: Request, refuse_party: int = 1):
                 removed_objects += 1
     except Exception:
         pass
-    return {"deleted_stack": stack_id, "files": files, "bytes": nbytes, "objects": removed_objects, "by": actor}
+    return {"deleted_stack": stack_id, "files": files, "bytes": nbytes, "objects": removed_objects, "by": actor,
+            "stopped": stopped}
+
+
+STOP_LOCK_TIMEOUT_S = float(os.environ.get("ADMIN_STOP_LOCK_TIMEOUT_S", "60"))
+
+
+def _stop_and_remove(stack_id: str, root: Path) -> dict:
+    """QA mem-fixes P3-6: stop the stack's background jobs first (they give way at their next strip), then take the
+    stack lock (bounded wait) and remove the directory, so a delete no longer blocks behind a whole recalibration."""
+    from .engine_routes import _lock, stop_stack
+
+    t0 = time.monotonic()
+    cancelled = stop_stack(stack_id)
+    lk = _lock(stack_id)
+    got = lk.acquire(timeout=STOP_LOCK_TIMEOUT_S)
+    try:
+        shutil.rmtree(root, ignore_errors=not got)  # if a job still held it, remove what we can (it is stopping)
+    finally:
+        if got:
+            lk.release()
+    return {"stack": stack_id, "cancelled": cancelled, "lock_wait_s": round(time.monotonic() - t0, 2),
+            "lock_timeout": not got}
 
 
 PROTECTED_PARTIES = {int(x) for x in os.environ.get("ADMIN_PROTECTED_PARTIES", "3").split(",") if x.strip().isdigit()}
@@ -140,7 +163,7 @@ def delete_party(party_id: int, request: Request, confirm_host_email: str = ""):
     afterwards with DELETE /api/admin/users/{id}.
     """
     actor = require_admin(request)
-    from .engine_routes import _lock, stacks_root
+    from .engine_routes import stacks_root
     from .engine.session import StackSession
     from .models import Nomination, Party, PartyMember, PartyMessage, PartyMute, PartyReport, User, Vote
 
@@ -168,7 +191,7 @@ def delete_party(party_id: int, request: Request, confirm_host_email: str = ""):
         db.commit()
     finally:
         db.close()
-    stacks, files, nbytes = [], 0, 0
+    stacks, files, nbytes, stopped = [], 0, 0, []
     root = stacks_root()
     for d in (root.glob("*") if root.exists() else []):
         try:
@@ -178,11 +201,10 @@ def delete_party(party_id: int, request: Request, confirm_host_email: str = ""):
             continue
         files += sum(1 for p in d.rglob("*") if p.is_file())
         nbytes += sum(p.stat().st_size for p in d.rglob("*") if p.is_file())
-        with _lock(d.name):
-            shutil.rmtree(d)
+        stopped.append(_stop_and_remove(d.name, d))
         stacks.append(d.name)
     return {"deleted_party": party_id, "host_email": host_email, "rows": counts, "stacks": stacks, "files": files,
-            "bytes": nbytes, "by": actor}
+            "bytes": nbytes, "by": actor, "stopped": stopped}
 
 
 @router.post("/api/admin/parties/{party_id}/state")
