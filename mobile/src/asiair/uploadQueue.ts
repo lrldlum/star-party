@@ -33,6 +33,9 @@ export type UploadItem = {
   bytes?: number;
   /** Being uploaded by a stream while it is read off the ASIAIR (streamUpload.ts); the queue does not send it. */
   streaming?: boolean;
+  /** QA 44e5528 bug 4: its light stream broke with bytes possibly on the server under this upload id; the sender
+   * resumes from the server's offset (resumableSend) instead of sending the whole file again by multipart. */
+  resumeUploadId?: string;
 };
 
 export interface QueueStore {
@@ -143,10 +146,11 @@ export class UploadQueue {
   }
 
   /** The stream finished: done with the server's answer, or (res null) back in line for a normal upload. */
-  async streamDone(id: string, res: SendResult | null) {
+  async streamDone(id: string, res: SendResult | null, resumeUploadId?: string) {
     const item = this.items.find((i) => i.id === id);
     if (!item || !item.streaming) return;
     delete item.streaming;
+    if (resumeUploadId && !(res && res.status >= 200 && res.status < 300)) item.resumeUploadId = resumeUploadId;
     if (res && res.status >= 200 && res.status < 300) {
       item.state = "done";
       item.error = undefined;
@@ -165,7 +169,7 @@ export class UploadQueue {
     this.o.onChange?.(this.items.map((i) => ({ ...i })));
   }
 
-  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number }) {
+  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number; resumeUploadId?: string }) {
     const dup = this.items.find((i) => i.sourceKey === x.sourceKey && i.stackId === x.stackId && i.state !== "failed");
     if (dup) return dup;
     const item: UploadItem = {
@@ -178,6 +182,7 @@ export class UploadQueue {
       ...(x.frameType && x.frameType !== "light" ? { frameType: x.frameType } : {}),
       ...(x.jobId ? { jobId: x.jobId } : {}),
       ...(x.bytes ? { bytes: x.bytes } : {}),
+      ...(x.resumeUploadId ? { resumeUploadId: x.resumeUploadId } : {}),
       state: "queued",
       attempts: 0,
       nextAt: 0,

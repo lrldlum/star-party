@@ -20,7 +20,7 @@ import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
 import { FITS_BLOCK, parseFitsHeader } from "../fits";
 import { frameRankOf, httpSender, parseRetryAfter, UploadItem, UploadQueue } from "../uploadQueue";
-import { LightStream, resumableSend, StreamHttp, StreamRegistry } from "../streamUpload";
+import { LightStream, resumableSend, StreamHttp, StreamRegistry, withStreamResume } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
 import { rnConnector } from "./transport";
@@ -128,13 +128,21 @@ async function getQueue(): Promise<UploadQueue> {
   });
   // Calibration frames go over the resumable protocol from the phone's copy: a light found by the watch can stop one
   // mid-way (preemptCalibration) and it continues from the server's offset afterwards (QA e8cd59c P2-C).
-  const sender: typeof plainSender = async (item, signal) => {
-    if ((item.frameType ?? "light") === "light" || !item.bytes || !expoSink.readRange) return plainSender(item, signal);
-    const r = await resumableSend(streamHttp, (p, o, n) => expoSink.readRange!(p, o, n), item as any, signal, (sent, total) => {
-      const u = state.upload;
-      const startedAt = u && u.name === item.filename ? u.startedAt : Date.now();
-      set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent, total, mbps: rate(sent, Date.now() - startedAt), startedAt } });
+  const showProgress = (item: UploadItem, sent: number, total: number) => {
+    const u = state.upload;
+    const startedAt = u && u.name === item.filename ? u.startedAt : Date.now();
+    set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent, total, mbps: rate(sent, Date.now() - startedAt), startedAt } });
+  };
+  // QA 44e5528 bug 4: a light whose stream broke continues from the server's offset (not a whole multipart re-send).
+  const lightSender = withStreamResume<UploadItem & { rig: string }>(plainSender as any, streamHttp,
+    expoSink.readRange ? (p, o, n) => expoSink.readRange!(p, o, n) : undefined, {
+      onProgress: showProgress,
+      onResumed: (item, at) => diag("upload_resumed", { jobId: item.jobId, file: item.filename, bytes: at, total: item.bytes, via: "stream_resume" }),
+      onGone: (item, status) => diag("stream_resume_gone", { jobId: item.jobId, file: item.filename, status }),
     });
+  const sender: typeof plainSender = async (item, signal) => {
+    if ((item.frameType ?? "light") === "light" || !item.bytes || !expoSink.readRange) return lightSender(item as any, signal);
+    const r = await resumableSend(streamHttp, (p, o, n) => expoSink.readRange!(p, o, n), item as any, signal, (sent, total) => showProgress(item, sent, total));
     if (r.resumedAt) diag("upload_resumed", { jobId: item.jobId, file: item.filename, bytes: r.resumedAt, total: item.bytes });
     return r;
   };
@@ -420,7 +428,7 @@ function getSync(): AsiairSync {
               broken: st.stream.broken, subStatus: res?.body?.sub?.status });
             if (res?.body?.sub) diag("sub_accepted", { jobId: job?.id, file: sub.name, frameType: "light", subStatus: res.body.sub.status, version: res.body.version, via: "stream" });
             if (state.upload?.name === sub.name) set({ upload: null });
-            await q.streamDone(item.id, res);
+            await q.streamDone(item.id, res, st.stream.uploadId); // broke: resume from the server's offset (bug 4)
           });
         } else {
           if ((sub.frameType ?? "light") === "light") {
@@ -429,7 +437,8 @@ function getSync(): AsiairSync {
           }
           untrack();
           if (st) diag("stream_end", { jobId: job?.id, file: sub.name, ms: Date.now() - st.at, status: null, broken: st.stream.broken });
-          await q.enqueue(x);
+          // A light stream that broke during the read: the server may hold part of it under the stream's id (bug 4).
+          await q.enqueue(st && !st.stream.cancelled && st.stream.bytesSent > 0 ? { ...x, resumeUploadId: st.stream.uploadId } : x);
         }
         if (job) {
           set({ job: { ...state.job!, copied: [...new Set([...state.job!.copied, entry.key])] } });

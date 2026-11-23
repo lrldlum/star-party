@@ -291,3 +291,30 @@ export function resumableSend(http: StreamHttp, readRange: (path: string, offset
     return { ...done, resumedAt };
   })();
 }
+
+/** QA 44e5528 bug 4: a light whose stream broke (5 failed resume checks, a busy server past its budget, a dropped
+ * read) used to be re-sent whole by multipart, wasting what the server already had (15.7 MB in QA's run). Now the
+ * queue's sender resumes it from the server's offset over the stream protocol, under the broken stream's upload id.
+ * Only when the server says that upload is gone (404/410) does it fall back to `plain` (whole file). A server that has
+ * no bytes under that id simply answers offset 0 and the file goes whole over the stream protocol. */
+export function withStreamResume<I extends { id: string; resumeUploadId?: string; localPath: string; filename: string; bytes?: number;
+                                             rig: string; frameType?: string; jobId?: string; stackId: string }>(
+  plain: (item: I, signal?: AbortSignal) => Promise<StreamResult>, http: StreamHttp,
+  readRange: ((path: string, offset: number, n: number) => Promise<Uint8Array>) | undefined,
+  hooks: { onProgress?: (item: I, sent: number, total: number) => void; onResumed?: (item: I, at: number) => void; onGone?: (item: I, status: number) => void } = {},
+) {
+  return async (item: I, signal?: AbortSignal): Promise<StreamResult> => {
+    if (!item.resumeUploadId || !item.bytes || !readRange) return plain(item, signal);
+    const r = await resumableSend(http, readRange, { ...item, uploadId: item.resumeUploadId }, signal, (sent, total) => hooks.onProgress?.(item, sent, total));
+    if (r.status === 404 || r.status === 410) {
+      hooks.onGone?.(item, r.status);
+      delete item.resumeUploadId;
+      return plain(item, signal);
+    }
+    if (r.status >= 200 && r.status < 300) {
+      delete item.resumeUploadId;
+      if (r.resumedAt) hooks.onResumed?.(item, r.resumedAt);
+    }
+    return r;
+  };
+}
