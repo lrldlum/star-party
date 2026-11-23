@@ -160,28 +160,6 @@ def _write_cache_banded(dst: Path, src: np.ndarray, fn, tmp_files: list, rows: i
         tmp_files.remove(tmp)
 
 
-def _cache_tmp(dst: Path, shape: tuple, tmp_files: list) -> tuple[Path, np.ndarray]:
-    """A memory-mapped .npy temp file next to ``dst`` that a step writes straight into (no intermediate copy)."""
-    tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp.npy")
-    return tmp, _tmp_memmap(tmp, shape, tmp_files)
-
-
-def _finish_cache(tmp: Path, out: np.ndarray, dst: Path, fn, tmp_files: list, rows: int = BAND_ROWS) -> None:
-    """Apply ``fn`` (normalization) in place, band by band, then replace ``dst`` in one step (as _write_cache_banded,
-    but without writing the frame a second time: QA mem-fixes P3-3)."""
-    if fn is not None:
-        for y0 in range(0, out.shape[0], rows):
-            out[y0:y0 + rows] = fn(np.asarray(out[y0:y0 + rows], dtype=np.float32))
-            if (y0 // rows) % 8 == 7:
-                _release(out)
-    out.flush()
-    _release(out)
-    _drop_file_cache(tmp)
-    os.replace(tmp, dst)
-    if tmp in tmp_files:
-        tmp_files.remove(tmp)
-
-
 def preview_source(image: np.ndarray, max_edge: int = 1600) -> np.ndarray:
     """Block-average a master down to at least ``max_edge`` px on its long side, for fast previews."""
     a = np.asarray(image)
@@ -740,11 +718,9 @@ class StackSession:
                 # Give way within a light too (each step is seconds at 26 MP): a waiting light waited up to a whole
                 # light's recalibration (~10-35 s). Nothing is written before the steps below are all done.
                 # Bounded memory (QA 44e5528 P3-6, ~2.8 GB over the process for one 26 MP light before): the mosaic
-                # is calibrated in place and the frames are memory-mapped and processed in row bands. Disk writes
-                # (QA mem-fixes P3-3, 3 x 313 MB per 26 MP light before): the colour frame of a non-reference light
-                # is scratch in an unlinked file (usually never written), the registered frame is warped straight
-                # into the new cache file and normalized there in place; the reference light is debayered straight
-                # into it. The cache file replaces the old one only when the light is finished.
+                # is calibrated in place, the colour frame and the registered frame are memory-mapped scratch in
+                # UNLINKED files (row bands; QA mem-fixes P3-2: nothing in tmp/, freed on drop, usually never
+                # written back), and the cache file replaces the old one only when the light is finished.
                 preempt_check()
                 is_cfa = bool(info.bayerpat)
                 data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
@@ -753,15 +729,8 @@ class StackSession:
                     data, _fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
                     preempt_check()
                 bin_factor = int(self.m["live"].get("bin_factor", 1))
-                cache_dst = self.root / "cache" / f"{sid}.npy"
-                is_ref = bool(ref) and ref.get("sub") == sid
-                cache_tmp = cache_out = None
                 if is_cfa and bin_factor <= 1:
-                    if is_ref:
-                        cache_tmp, cache_out = _cache_tmp(cache_dst, data.shape + (3,), tmp_files)
-                        rgb = cache_out
-                    else:
-                        rgb = _anon_memmap(self._tmp_dir(), data.shape + (3,))
+                    rgb = _anon_memmap(self._tmp_dir(), data.shape + (3,))
                     debayer(data, info.bayerpat, out=rgb)
                     _release(rgb)
                 else:
@@ -772,12 +741,12 @@ class StackSession:
                 stars = detect_stars(_luminance_banded(rgb))
                 preempt_check()
                 tr = Transform.from_dict(rec["transform"])
+                is_ref = bool(ref) and ref.get("sub") == sid
                 if is_ref:
                     aligned = rgb
                 else:
                     shape = tuple(ref["shape"])
-                    cache_tmp, cache_out = _cache_tmp(cache_dst, shape + rgb.shape[2:], tmp_files)
-                    aligned = cache_out
+                    aligned = _anon_memmap(self._tmp_dir(), shape + rgb.shape[2:])
                     warp(rgb, tr, shape, out=aligned)
                     _release(aligned)
                     del rgb  # an unlinked scratch file: freed here
@@ -804,13 +773,10 @@ class StackSession:
                 elif params.weighting == "exposure":
                     weight = max(info.exptime, 1e-3)
                 preempt_check()
-                if cache_out is not None:
-                    _finish_cache(cache_tmp, cache_out, cache_dst, norm.apply if params.normalize else None, tmp_files)
-                    del cache_out
-                else:  # an in-memory frame (binned or mono): one banded write
-                    _write_cache_banded(cache_dst, aligned, norm.apply if params.normalize else None, tmp_files)
+                _write_cache_banded(self.root / "cache" / f"{sid}.npy", aligned,
+                                    norm.apply if params.normalize else None, tmp_files)
                 del aligned
-                rgb = None  # the reference light's colour frame was the cache map itself
+                rgb = None
             except (CalibrationError, OSError, ValueError, KeyError) as exc:
                 out["skipped"].append(sid)
                 with self._locked():

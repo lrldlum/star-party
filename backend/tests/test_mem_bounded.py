@@ -453,9 +453,9 @@ def test_available_mb_reads_meminfo():
 
 # ------------------------------------------------------------ QA mem-fixes P3-2/P3-3: fewer writes, no tmp files
 def test_recalibration_writes_each_frame_once_and_leaves_no_tmp_files(tmp_path, monkeypatch):
-    """Each light's registered frame is written once, straight into its new cache file (4e49d0f+mem-fixes wrote
-    3 frame-sized files per light: tmp rgb, tmp aligned, cache). The colour scratch frame is an unlinked file, so
-    tmp/ never holds a file, even while a light is being processed. The reference light's cache is unchanged."""
+    """Each light writes one named frame-sized file, its new cache file (mem-fixes wrote 3 per light: tmp rgb,
+    tmp aligned, cache); the colour and registered scratch frames are unlinked files that are usually dropped before
+    writeback. The reference light's cache still matches the whole-frame pipeline."""
     import app.engine.session as sess
     from app.engine.integrate import Normalization
 
@@ -490,9 +490,9 @@ def test_recalibration_writes_each_frame_once_and_leaves_no_tmp_files(tmp_path, 
     monkeypatch.setattr(sess, "_write_cache_banded", copy)
     res = s.recalibrate("justin", integrate_now=False)
     assert len(res["recalibrated"]) == 3
-    assert counts["named"] == 3 and counts["copy"] == 0  # one frame-sized write per light
-    assert counts["anon"] == 2  # the two non-reference lights' colour frames
-    assert counts["tmp_seen"] == [[], []]  # unlinked: nothing visible in tmp/ while in use
+    assert counts["named"] == 3 and counts["copy"] == 3  # one frame-sized named file per light: its cache
+    assert counts["anon"] == 5  # 3 colour + 2 registered scratch frames
+    assert all(x == [] for x in counts["tmp_seen"])  # unlinked: nothing visible in tmp/ while in use
     assert not list((s.root / "tmp").glob("*")) and not list((s.root / "cache").glob(".*"))
     # the reference light (debayered straight into its cache file) matches the whole-frame pipeline
     s = StackSession(s.root)
@@ -541,5 +541,5 @@ def test_recalibration_scratch_frames_never_appear_in_tmp(tmp_path, monkeypatch)
 
     monkeypatch.setattr(sess, "_anon_memmap", anon)
     assert len(s.recalibrate("justin", integrate_now=False)["recalibrated"]) == 3
-    assert len(seen) == 2 and all(x == [] for x in seen)  # the 2 non-reference colour frames, none visible
+    assert len(seen) == 5 and all(x == [] for x in seen)  # 3 colour + 2 registered scratch frames, none visible
     assert not list((s.root / "tmp").glob("*")) and not list((s.root / "cache").glob(".*"))
