@@ -276,7 +276,10 @@ def proc_children(pid: int) -> list[int]:
 
 def owner_alive(head: dict) -> bool:
     pid = head.get("owner_pid")
-    return bool(pid) and proc_start(int(pid)) == head.get("owner_start")
+    start = head.get("owner_start")
+    # a missing start time is dead: proc_start(exited) is also None, so a None==None match
+    # would otherwise keep the registry "alive" forever and shield other runs' dirs
+    return bool(pid) and start is not None and proc_start(int(pid)) == start
 
 
 def api_local(api: str | None) -> str:
@@ -584,6 +587,9 @@ def reclaim_for(dirs: list[str], names: list[str] = ()) -> list[dict]:
 def new_registry(label: str, owner: int, dirs: list[str] = (), names: list[str] = (), allow_roots: list[str] = ()) -> Path:
     RUNS.mkdir(parents=True, exist_ok=True)
     dirs = [os.path.abspath(d) for d in dirs]
+    start = proc_start(owner)
+    if start is None:
+        raise SystemExit(f"testclean: refusing to register owner pid {owner}: not running (no start time)")
     for r in allow_roots:
         why = root_refusal(r)
         if why:
@@ -592,7 +598,7 @@ def new_registry(label: str, owner: int, dirs: list[str] = (), names: list[str] 
         reclaim_for(dirs, list(names))
     rid = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{re.sub(r'[^A-Za-z0-9_.-]', '_', label)[:40]}-{uuid.uuid4().hex[:6]}"
     reg = RUNS / f"{rid}.jsonl"
-    head = {"kind": "run", "id": rid, "label": label, "owner_pid": owner, "owner_start": proc_start(owner),
+    head = {"kind": "run", "id": rid, "label": label, "owner_pid": owner, "owner_start": start,
             "owner_cmd": proc_cmd(owner)[:200], "started": time.time(), "dirs": dirs,
             "allow_roots": [os.path.normpath(r) for r in allow_roots]}
     reg.write_text(json.dumps(head) + "\n")
@@ -859,6 +865,8 @@ def clean_container(name: str, res: Result, ctx: dict | None = None) -> None:
     claim = other_run_claim(ctx, "container", name)
     if claim:
         res.act(f"container {name}: left alone, {claim}")
+        if container_labels(name) is not None:
+            res.left(f"container {name}: left alone, {claim}")
         return
     labels = container_labels(name)
     if labels is None:
@@ -879,6 +887,12 @@ def clean_compose(it: dict, res: Result, ctx: dict | None = None) -> None:
     claim = other_run_claim(ctx, "compose", proj)
     if claim:
         res.act(f"compose {proj}: left alone, {claim}")
+        lab = f"label=com.docker.compose.project={proj}"
+        still = (docker("ps", "-aq", "--filter", lab, timeout=30).stdout.split()
+                 or docker("volume", "ls", "-q", "--filter", lab, timeout=30).stdout.split()
+                 or docker("network", "ls", "-q", "--filter", lab, timeout=30).stdout.split())
+        if still:
+            res.left(f"compose {proj}: left alone, {claim}")
         return
     why = project_refusal(proj)
     if why:
@@ -983,6 +997,8 @@ def clean_path(it: dict, res: Result, ctx: dict | None = None) -> None:
     claim = other_run_claim(ctx, "path", p)
     if claim:
         res.act(f"path {p}: left alone, {claim}")
+        if path_leftover(p, contents):
+            res.left(f"path {p}: left alone, {claim}")
         return
     # contents_only (e.g. a bind-mounted data dir that must stay as a mount point): every child must pass the guard
     roots = (ctx or {}).get("head", {}).get("allow_roots") or []

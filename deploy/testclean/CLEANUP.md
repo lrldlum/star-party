@@ -11,7 +11,8 @@ by hand.** Every harness in this box uses this library.
    exactly the registered items, verifies each is gone, and writes `/workspace/astro/testruns/done/<id>.json`.
 4. If the run is SIGKILLed or the box freezes/restarts, the registry stays. `testclean.py sweep` (run once at every
    supervisor start, or by hand) finishes every registry whose owner process is gone. Registries of runs that are
-   still alive are never touched.
+   still alive are never touched. A missing owner start time counts as dead (`proc_start` of an exited pid is also
+   None, which must not match). `new` refuses an owner pid that is not running.
 
 ## What gets removed and how it is matched (allowlist only)
 
@@ -54,7 +55,8 @@ dir and the api port is closed, the leftover is re-checked and recorded as gone.
   that claims paths inside those dirs, so stale state is cleared first.
 - Each registered path gets a `.tc-owner` marker (`{"id","started"}`). When a registry is finished, it skips any
   item that a still-running or later-started registry also claims, or whose marker names a newer run. A stale
-  registry can't delete a newer run's data.
+  registry can't delete a newer run's data. A path, container or compose project left alone because of such a claim
+  is counted as a leftover if it still exists, so the registry stays open instead of reporting ok with 0 leftovers.
 
 ## Host-run Postgres
 

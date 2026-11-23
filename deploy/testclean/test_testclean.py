@@ -312,9 +312,11 @@ class Guards(unittest.TestCase):
         tc.add_item(new, "path", {"path": data})
         Path(data, "new.fits").write_text("new")
         out = tc.finish(old, "sweep")
-        self.assertTrue(out["ok"], out)
+        self.assertFalse(out["ok"], out)
+        self.assertTrue(old.exists())  # leftovers keep the registry open
         self.assertTrue(Path(data, "new.fits").exists(), out)
         self.assertTrue(any("left alone, claimed by live run" in a for a in out["actions"]), out["actions"])
+        self.assertTrue(any("left alone" in x for x in out["leftovers"]), out["leftovers"])
         # the new run's registry vanished (say, deleted by hand); the marker still protects its dir
         p = self._dead_owner()
         old2 = tc.new_registry("old-run", p.pid)
@@ -323,8 +325,12 @@ class Guards(unittest.TestCase):
         Path(data, tc.MARKER).write_text(json.dumps({"id": "future-run", "started": time.time() + 60}))
         new.unlink()
         out = tc.finish(old2, "sweep")
+        self.assertFalse(out["ok"], out)
         self.assertTrue(Path(data, "new.fits").exists(), out)
         self.assertTrue(any("ownership marker" in a for a in out["actions"]), out["actions"])
+        self.assertTrue(any("left alone" in x for x in out["leftovers"]), out["leftovers"])
+        old.unlink(missing_ok=True)
+        old2.unlink(missing_ok=True)
         import shutil
         shutil.rmtree(lane, ignore_errors=True)
 
@@ -417,6 +423,63 @@ class Guards(unittest.TestCase):
         child = subprocess.Popen(["sleep", "30"])
         tc.kill_tree(child.pid, "sleep", tc.Result(), start=tc.proc_start(child.pid))
         self.assertIsNotNone(child.wait(timeout=10))
+
+
+    def test_missing_owner_start_is_dead_new_refuses_exited_pid(self):
+        # QA T7: owner_start None must not match proc_start(dead)==None; new refuses a non-running owner.
+        self.assertFalse(tc.owner_alive({"owner_pid": os.getpid(), "owner_start": None}))
+        self.assertTrue(tc.owner_alive({"owner_pid": os.getpid(), "owner_start": tc.proc_start(os.getpid())}))
+        p = subprocess.Popen(["sleep", "60"])
+        pid = p.pid
+        p.kill(); p.wait()
+        self.assertIsNone(tc.proc_start(pid))
+        with self.assertRaises(SystemExit) as cm:
+            tc.new_registry("zombie", pid)
+        self.assertIn("not running", str(cm.exception))
+        refused = tempfile.mkdtemp(prefix="sp-test.refusepath-")
+        try:
+            r = subprocess.run([sys.executable, tc.__file__, "new", "--label", "zombie", "--owner", str(pid),
+                                "--dirs", refused],
+                               capture_output=True, text=True, env={**os.environ})
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not running", (r.stderr or "") + (r.stdout or ""))
+        finally:
+            import shutil
+            shutil.rmtree(refused, ignore_errors=True)
+
+        # a hand-written registry with a missing start is reclaimed by tc_begin (new --dirs)
+        d = tempfile.mkdtemp(prefix="sp-test.nullstart-")
+        Path(d, "x").write_text("x")
+        zid = "unit-nullstart-aaaaaa"
+        zreg = Path(tc.RUNS, f"{zid}.jsonl")
+        zreg.write_text(json.dumps({"kind": "run", "id": zid, "label": "zombie", "owner_pid": pid,
+                                    "owner_start": None, "started": time.time() - 5, "dirs": [d]}) + "\n")
+        tc.add_item(zreg, "path", {"path": d})
+        self.assertFalse(tc.owner_alive(json.loads(zreg.read_text().splitlines()[0])))
+        nxt = tc.new_registry("next", os.getpid(), dirs=[d])
+        self.assertFalse(zreg.exists(), "dead (null start) registry must be reclaimed, not treated as live")
+        self.assertFalse(os.path.exists(d))
+        self.assertTrue(tc.finish(nxt)["ok"])
+
+        # if a truly live run claims the dir, left-alone is a leftover (not ok / 0 leftovers)
+        d = tempfile.mkdtemp(prefix="sp-test.leftbehind-")
+        Path(d, "x").write_text("x")
+        p2 = self._dead_owner()
+        old = tc.new_registry("old", p2.pid)
+        tc.add_item(old, "path", {"path": d})
+        p2.kill(); p2.wait()
+        live = tc.new_registry("live", os.getpid())
+        tc.add_item(live, "path", {"path": d})
+        out = tc.finish(old, "sweep")
+        self.assertFalse(out["ok"], out)
+        self.assertTrue(any("left alone" in x for x in out["leftovers"]), out)
+        self.assertTrue(os.path.exists(d))
+        self.assertTrue(tc.finish(live)["ok"])
+        self.assertFalse(os.path.exists(d))
+        # retry: the path is already gone, so left-alone is not a leftover
+        out = tc.finish(old, "sweep")
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["leftovers"], [])
 
 
 def tearDownModule():
