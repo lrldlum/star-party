@@ -340,7 +340,10 @@ export class AsiairSync {
       this.remember(sub, { state: got > 0 ? "partial" : "seen", bytes: Math.max(0, got) });
       await this.store.flush();
       const link = e instanceof SmbTimeoutError ? "timeout" as const : e instanceof SmbLinkError ? "drop" as const : undefined;
-      return { sub, outcome: msg === "aborted" ? "aborted" : "error", detail: msg, entry: this.store.get(key), link };
+      // A stop asked for while the read was in flight (QA 263bb4b P2-1: the connection is dropped to stop a calibration
+      // read at once) is an abort, not a link problem: the .part is kept and resumes later.
+      const stopped = msg === "aborted" || !!this.o.signal?.aborted;
+      return { sub, outcome: stopped ? "aborted" : "error", detail: msg, entry: this.store.get(key), link: stopped ? undefined : link };
     }
   }
 }

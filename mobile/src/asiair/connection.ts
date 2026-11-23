@@ -69,6 +69,12 @@ export class AsiairConnection {
     return found;
   }
 
+  /** A second, independent SMB connection to the same ASIAIR (QA 263bb4b P2-1: the live watch lists the Light folder on
+   * it while calibration is being read on this one, so the listing is not queued behind megabytes of READ answers). */
+  sibling(): AsiairConnection {
+    return new AsiairConnection(this.connector, this.host, this.port, this.opts);
+  }
+
   drop() {
     this.client?.close();
     this.client = null;
