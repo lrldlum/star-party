@@ -105,6 +105,19 @@ class _StackLock:
     def locked(self) -> bool:
         return self._writer
 
+    def try_shared(self, timeout: float) -> bool:
+        """Take a shared hold within ``timeout`` s (release with release_shared); False when a writer keeps it."""
+        with self._c:
+            if not self._c.wait_for(lambda: not self._writer, timeout):
+                return False
+            self._readers += 1
+            return True
+
+    def release_shared(self) -> None:
+        with self._c:
+            self._readers -= 1
+            self._c.notify_all()
+
     @contextmanager
     def shared(self):
         with self._c:
@@ -310,7 +323,8 @@ def _reject_truncated(path: Path, filename: str | None):
 
 
 @router.post("/{stack_id}/quick_preview")
-async def quick_preview(stack_id: str, request: Request, who: dict = Depends(current_member)):
+async def quick_preview(stack_id: str, request: Request, late: bool = False, filename: str | None = None,
+                        who: dict = Depends(current_member)):
     """QA ec77050 P2-1: a reduced first preview from the phone while the first full light is still crossing a slow
     ASIAIR link. The body is a small FITS (raw bytes, application/fits; a few hundred KB to a few MB). Shown until the
     first real Live view; never stacked."""
@@ -319,7 +333,34 @@ async def quick_preview(stack_id: str, request: Request, who: dict = Depends(cur
         body += chunk
         if len(body) > QUICK_PREVIEW_MAX:
             raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MB)")
+    if late:
+        return await run_in_threadpool(_late_quick_look, stack_id, body, who, (filename or "")[:200] or None)
     return await run_in_threadpool(_quick_preview, stack_id, body, who)
+
+
+def _late_quick_look(stack_id: str, body: bytes, who: dict, filename: str | None) -> dict:
+    """QA 263bb4b P2-1: the reduced frame of a light found while calibration is copied on a slow link: folded into the
+    Live view provisionally (see StackSession.late_quick_look). Before any light is stacked it is a normal first look."""
+    s = _open(stack_id)
+    if _member_of(s, who)["status"] != ACTIVE:
+        raise HTTPException(409, "you left this party; rejoin to add subs")
+    _reject_not_fits(body[:2880], "quick preview")
+    if not s.accepted_ids():
+        return _quick_preview(stack_id, body, who)
+    lock = _lock(stack_id)
+    if not lock.try_shared(20.0):  # a master rebuild / recalibration holds the stack: the real light is what counts
+        return {"used": False, "reason": "busy"}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "late.fits"
+            path.write_bytes(body)
+            try:
+                info = _open(stack_id).late_quick_look(path, who["id"], filename)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                raise HTTPException(422, f"quick look unreadable: {exc}")
+    finally:
+        lock.release_shared()
+    return {"used": bool(info and info.get("used")), "late_quick_look": info}
 
 
 def _quick_preview(stack_id: str, body: bytes, who: dict) -> dict:

@@ -993,6 +993,57 @@ class StackSession:
         self.write_preview(data.astype(np.float32))
         return self.m["quick_preview"]
 
+    def late_quick_look(self, path: str | Path, member_id: str | None = None, filename: str | None = None) -> dict | None:
+        """QA 263bb4b P2-1: a light saved while calibration is being copied over a slow ASIAIR link needs ~2 min of SMB
+        read before it can be stacked. The phone first sends its reduced quick-preview frame (every 8th Bayer block):
+        it is registered onto the current Live stack (translation by phase correlation at preview size), folded in
+        with one sub's weight, and the Live view is re-rendered at once. It is provisional: never stored as a sub; the
+        next real Live view (this light's full frame, seconds to minutes later) is built from real subs only.
+        Returns None when there is nothing to add it to (then the first-look quick preview applies)."""
+        from scipy.ndimage import zoom as _zoom
+        primary = self.primary_channel()
+        ids = self.accepted_ids(primary) if primary else []
+        if not ids:
+            return None
+        if filename and any(s.get("filename") == filename for s in self.m["subs"].values()):
+            return {"used": False, "reason": "already here"}
+        version0 = self.m["version"]
+        data, _, info = load_fits(path)
+        if data.ndim == 2 and info.bayerpat:
+            data = debayer(data, info.bayerpat)
+        elif data.ndim == 2:
+            data = np.repeat(data[..., None], 3, axis=2)
+        st, _have, _mode = self._live_running(primary, ids)
+        mean = st.mean()
+        sh = mean.shape[:2]
+        frame = _zoom(np.asarray(data, np.float32), (sh[0] / data.shape[0], sh[1] / data.shape[1], 1), order=1)
+        fr = np.zeros(mean.shape, np.float32)
+        fr[: min(sh[0], frame.shape[0]), : min(sh[1], frame.shape[1])] = frame[: sh[0], : sh[1]]
+        # same level and contrast as the stack, per channel (the reduced frame is raw, the stack calibrated/normalized)
+        for c in range(3):
+            m_ok, f_ok = np.isfinite(mean[..., c]), np.isfinite(fr[..., c])
+            mm, fm = float(np.median(mean[..., c][m_ok])), float(np.median(fr[..., c][f_ok]))
+            ms = float(np.percentile(mean[..., c][m_ok], 99.5)) - mm
+            fs = float(np.percentile(fr[..., c][f_ok], 99.5)) - fm
+            fr[..., c] = (fr[..., c] - fm) * (ms / fs if fs > 0 and ms > 0 else 1.0) + mm
+        try:
+            t = phase_correlate(luminance(fr), luminance(np.nan_to_num(mean, nan=0.0)))
+        except AlignmentError as exc:
+            return {"used": False, "reason": f"could not register it: {exc}"}
+        aligned = warp(fr, t, sh, order=1)
+        w = float(np.median([self.m["subs"][i]["weight"] for i in ids]) or 1.0)
+        ok = np.isfinite(aligned)
+        with np.errstate(all="ignore"):
+            image = ((st.sum_wx + np.where(ok, aligned, 0) * w) / (st.sum_w + np.where(ok, w, 0))).astype(np.float32)
+        with self._locked():
+            if self.m["version"] != version0:  # a real Live view landed meanwhile: it wins
+                return {"used": False, "reason": "superseded"}
+            self.m["version"] += 1
+            self.m["late_quick_look"] = {"at": _now(), "version": self.m["version"], "member": member_id, "file": filename,
+                                         "subs": len(ids) + 1, "shift": [round(float(t.matrix[0, 2]), 1), round(float(t.matrix[1, 2]), 1)]}
+        self.write_preview(image)
+        return {"used": True, **self.m["late_quick_look"]}
+
     def live_update(self, sid: str) -> dict:
         """Cheap incremental update: add one frame to a running clipped mean (primary channel only)."""
         channel = self._channel(self.m["subs"][sid])
