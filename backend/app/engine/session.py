@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -82,19 +83,44 @@ def _tmp_memmap(path: Path, shape: tuple, tmp_files: list) -> np.ndarray:
     return np.lib.format.open_memmap(path, mode="w+", dtype=np.float32, shape=tuple(int(x) for x in shape))
 
 
-def _unlink_tmp(path: Path, tmp_files: list) -> None:
-    path.unlink(missing_ok=True)
-    if path in tmp_files:
-        tmp_files.remove(path)
+def _anon_memmap(dirpath: Path, shape: tuple) -> np.memmap:
+    """A float32 scratch array in an UNLINKED file (O_TMPFILE where supported) in ``dirpath`` (QA mem-fixes P3-2/3).
+
+    Nothing ever appears in tmp/ (no stale files after a crash), the space is freed the moment the array is dropped,
+    and its pages are usually discarded before writeback, so the scratch colour frame costs ~no disk writes; under
+    memory pressure the kernel can still write it out instead of holding it in RAM."""
+    dirpath.mkdir(parents=True, exist_ok=True)
+    shape = tuple(int(x) for x in shape)
+    with tempfile.TemporaryFile(dir=dirpath) as f:
+        f.truncate(int(np.prod(shape)) * 4)
+        return np.memmap(f, dtype=np.float32, mode="r+", shape=shape)  # mmap keeps its own fd; f may close
+
+
+def _drop_file_cache(path: Path) -> None:
+    """Tell the kernel this file's (clean) pages are not needed again, so a recalibration does not fill the
+    container's page cache (QA mem-fixes P3-2: 33k memory.max reclaim events at 2.7 GB anon under the 6 GB cap)."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except (OSError, AttributeError):
+        pass
+    finally:
+        os.close(fd)
 
 
 def _release(arr) -> None:
-    """Write a memory map's dirty pages back and drop them from this process (the data stays in the file)."""
+    """Drop a memory map's pages from this process (the data stays in the file). Named files are written back
+    first (their pages become clean, so the kernel can reclaim them cheaply); unlinked scratch maps are not
+    (writing them back would only add disk writes: they are dropped soon)."""
     mm = getattr(arr, "_mmap", None)
     if mm is None:
         return
     try:
-        arr.flush()
+        if getattr(arr, "filename", None) is not None:
+            arr.flush()
         import mmap as _mmap_mod
         mm.madvise(_mmap_mod.MADV_DONTNEED)
     except (AttributeError, OSError, ValueError):
@@ -128,6 +154,7 @@ def _write_cache_banded(dst: Path, src: np.ndarray, fn, tmp_files: list, rows: i
     _release(out)
     _release(src)
     del out
+    _drop_file_cache(tmp)
     os.replace(tmp, dst)
     if tmp in tmp_files:
         tmp_files.remove(tmp)
@@ -684,14 +711,16 @@ class StackSession:
             tmp_files: list[Path] = []
             try:
                 data, _, info = load_fits(self._raw_path(sid))
+                _drop_file_cache(self._raw_path(sid))  # read once per pass: do not keep it in the page cache
                 if data.ndim != 2:
                     out["skipped"].append(sid)
                     continue
                 # Give way within a light too (each step is seconds at 26 MP): a waiting light waited up to a whole
                 # light's recalibration (~10-35 s). Nothing is written before the steps below are all done.
                 # Bounded memory (QA 44e5528 P3-6, ~2.8 GB over the process for one 26 MP light before): the mosaic
-                # is calibrated in place, the colour frame and the registered frame go to memory-mapped files in
-                # tmp/ (row bands), and the cache file replaces the old one only when the light is finished.
+                # is calibrated in place, the colour frame and the registered frame are memory-mapped scratch in
+                # UNLINKED files (row bands; QA mem-fixes P3-2: nothing in tmp/, freed on drop, usually never
+                # written back), and the cache file replaces the old one only when the light is finished.
                 preempt_check()
                 is_cfa = bool(info.bayerpat)
                 data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
@@ -701,7 +730,7 @@ class StackSession:
                     preempt_check()
                 bin_factor = int(self.m["live"].get("bin_factor", 1))
                 if is_cfa and bin_factor <= 1:
-                    rgb = _tmp_memmap(self._tmp_dir() / f"{sid}.rgb.npy", data.shape + (3,), tmp_files)
+                    rgb = _anon_memmap(self._tmp_dir(), data.shape + (3,))
                     debayer(data, info.bayerpat, out=rgb)
                     _release(rgb)
                 else:
@@ -717,11 +746,10 @@ class StackSession:
                     aligned = rgb
                 else:
                     shape = tuple(ref["shape"])
-                    aligned = _tmp_memmap(self._tmp_dir() / f"{sid}.aligned.npy", shape + rgb.shape[2:], tmp_files)
+                    aligned = _anon_memmap(self._tmp_dir(), shape + rgb.shape[2:])
                     warp(rgb, tr, shape, out=aligned)
                     _release(aligned)
-                    del rgb
-                    _unlink_tmp(self._tmp_dir() / f"{sid}.rgb.npy", tmp_files)
+                    del rgb  # an unlinked scratch file: freed here
                 preempt_check()
                 channel = self._channel(rec)
                 norm_ref = ref
@@ -748,6 +776,7 @@ class StackSession:
                 _write_cache_banded(self.root / "cache" / f"{sid}.npy", aligned,
                                     norm.apply if params.normalize else None, tmp_files)
                 del aligned
+                rgb = None
             except (CalibrationError, OSError, ValueError, KeyError) as exc:
                 out["skipped"].append(sid)
                 with self._locked():

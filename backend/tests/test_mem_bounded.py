@@ -449,3 +449,41 @@ def test_heavy_steps_defer_while_memory_is_short(monkeypatch):
 def test_available_mb_reads_meminfo():
     v = heavy.available_mb()
     assert v > 0
+
+
+# ------------------------------------------------------------ QA mem-fixes P3-2/P3-3: fewer writes, no tmp files
+def test_anon_memmap_is_unlinked_and_freed(tmp_path):
+    from app.engine.session import _anon_memmap
+    a = _anon_memmap(tmp_path / "t", (64, 32, 3))
+    a[:] = 1.5
+    assert float(a.sum()) == 64 * 32 * 3 * 1.5
+    assert not list((tmp_path / "t").iterdir())
+    fds = [os.readlink(f"/proc/self/fd/{f}") for f in os.listdir("/proc/self/fd") if os.path.exists(f"/proc/self/fd/{f}")]
+    del a
+    assert not any(str(tmp_path / "t") in d and "(deleted)" not in d for d in fds)
+
+
+def test_recalibration_scratch_frames_never_appear_in_tmp(tmp_path, monkeypatch):
+    """QA mem-fixes P3-2: the colour and registered scratch frames are unlinked files: tmp/ stays empty even while
+    a light is being processed, and their pages go with them."""
+    import app.engine.session as sess
+
+    rig = justin_rig(width=320, height=240)
+    calf = write_calibration(tmp_path / "cal", rig, 60.0, n=3)
+    lights = write_lights(tmp_path / "l", rig, 3)
+    s = StackSession.create(tmp_path / "s", live={"write_outputs": False})
+    s.join("justin", "Justin", host=True)
+    for p in lights:
+        s.add_sub("justin", p, integrate_now=False)
+    s.set_calibration("justin", bias=calf["bias"], darks=calf["darks"], flats=calf["flats"])
+    seen, real = [], sess._anon_memmap
+
+    def anon(dirpath, shape):
+        a = real(dirpath, shape)
+        seen.append(sorted(p.name for p in dirpath.iterdir()))
+        return a
+
+    monkeypatch.setattr(sess, "_anon_memmap", anon)
+    assert len(s.recalibrate("justin", integrate_now=False)["recalibrated"]) == 3
+    assert len(seen) == 5 and all(x == [] for x in seen)  # 3 colour + 2 registered scratch frames, none visible
+    assert not list((s.root / "tmp").glob("*")) and not list((s.root / "cache").glob(".*"))
