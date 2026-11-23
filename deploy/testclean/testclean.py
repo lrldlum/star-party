@@ -776,7 +776,23 @@ def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str], 
                         res.left(f"spool file {f}")
 
 
+def _self_and_ancestors() -> set[int]:
+    out, p = set(), os.getpid()
+    while p > 1 and p not in out:
+        out.add(p)
+        try:
+            p = int(Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    out.add(1)
+    return out
+
+
 def kill_tree(pid: int, match: str, res: Result, start: str | None = None) -> None:
+    protected = _self_and_ancestors()  # never signal the cleaner itself or whatever is running it (e.g. the trap's shell)
+    if pid in protected:
+        res.act(f"pid {pid}: is the cleaner or one of its ancestors (left alone)")
+        return
     cmd = proc_cmd(pid)
     if not cmd:
         res.act(f"pid {pid}: already gone")
@@ -795,7 +811,7 @@ def kill_tree(pid: int, match: str, res: Result, start: str | None = None) -> No
         stack += proc_children(p)
     for p in reversed(tree):
         c = proc_cmd(p)
-        if p != pid and proc_refusal(c, "") is not None:
+        if p in protected or (p != pid and proc_refusal(c, "") is not None):
             continue
         try:
             os.kill(p, signal.SIGTERM)

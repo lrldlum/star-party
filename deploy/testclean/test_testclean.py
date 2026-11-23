@@ -354,6 +354,17 @@ class Guards(unittest.TestCase):
             import shutil
             shutil.rmtree(root, ignore_errors=True)
 
+    def test_kill_tree_never_signals_the_cleaner_or_its_ancestors(self):
+        res = tc.Result()
+        for p in [os.getpid(), os.getppid()]:
+            tc.kill_tree(p, "", res, start=tc.proc_start(p))
+        self.assertEqual(res.leftovers, [], res.leftovers)
+        self.assertEqual(res.refused, []); self.assertTrue(all("ancestors (left alone)" in a for a in res.actions), res.actions)
+        # a registered parent whose child runs the cleaner: the parent may be killed only if it isn't our ancestor
+        child = subprocess.Popen(["sleep", "30"])
+        tc.kill_tree(child.pid, "sleep", tc.Result(), start=tc.proc_start(child.pid))
+        self.assertIsNotNone(child.wait(timeout=10))
+
 
 def tearDownModule():
     import shutil
