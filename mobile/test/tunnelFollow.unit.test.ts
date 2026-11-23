@@ -2,7 +2,7 @@
 // with no typing. Same call as app/_layout.tsx on launch (checkCurrent, minGapMs 0, sustainMs 0).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { _resetRecover, recoverServer } from "../src/serverConfig";
+import { _resetRecover, launchServerCheck, recoverServer } from "../src/serverConfig";
 
 const DEAD = "https://trains-represents-steering-occasionally.trycloudflare.com"; // the QA build's baked URL (DNS gone)
 const LIVE = "https://deluxe-interval-convertible-stopped.trycloudflare.com";
@@ -45,4 +45,38 @@ test("running app: Cloudflare 530 (tunnel gone) switches at once; a refused conn
   _resetRecover();
   assert.equal(await recoverServer(DEAD, async (u) => { saved.push(u); }, { f: f as any, configUrl: CFG }), null);
   assert.deepEqual(saved, [LIVE]);
+});
+
+test("launch (QA e8cd59c P3): one blip keeps the server; a sustained outage follows the config; 530 at once", async () => {
+  const OURS = "https://ours.trycloudflare.com";
+  let clock = 0;
+  const sleep = async (ms: number) => { clock += ms; };
+  const health = (ok: boolean, status = 200) => ({ ok, status, text: async () => JSON.stringify({ ok: true, service: "stacktogether" }) });
+  const mk = (answers: (number | "refused")[]) => {
+    const calls: string[] = [];
+    const f = async (url: string) => {
+      calls.push(url);
+      if (url.startsWith(CFG)) return { ok: true, status: 200, text: async () => JSON.stringify({ api: LIVE }) };
+      if (url === `${LIVE}/api/health`) return health(true);
+      const a = answers.length > 1 ? answers.shift()! : answers[0];
+      if (a === "refused") throw new TypeError("Network request failed");
+      return a === 200 ? health(true) : { ok: false, status: a, text: async () => "" };
+    };
+    return { f, calls };
+  };
+  // one refused probe, then back: stays
+  _resetRecover(); clock = 0;
+  let net1 = mk(["refused", 200]);
+  assert.equal(await launchServerCheck(OURS, async () => assert.fail("must not move on a blip"), { f: net1.f as any, configUrl: CFG, now: () => clock, sleep }), null);
+  // refused for good: moves only after the sustained 45 s
+  _resetRecover(); clock = 0;
+  const saved: string[] = [];
+  net1 = mk(["refused"]);
+  assert.equal(await launchServerCheck(OURS, async (u) => { saved.push(u); }, { f: net1.f as any, configUrl: CFG, now: () => clock, sleep }), LIVE);
+  assert.ok(clock >= 45000, `moved after ${clock} ms`);
+  // 530 (tunnel gone): at once
+  _resetRecover(); clock = 0;
+  net1 = mk([530]);
+  assert.equal(await launchServerCheck(OURS, async (u) => { saved.push(u); }, { f: net1.f as any, configUrl: CFG, now: () => clock, sleep }), LIVE);
+  assert.equal(clock, 0);
 });

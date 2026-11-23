@@ -113,5 +113,38 @@ export function recoverServer(current: string, save: (url: string) => Promise<vo
   return inflight;
 }
 
+/** QA e8cd59c P3: the launch check used sustainMs 0 and hopped on a single blip. Now: 530 (the tunnel itself is gone)
+ * follows the config at once; any other failure is re-checked every `probeMs` and the app moves only once the server
+ * has been down for the usual HOP_AFTER_MS (a restart or a Wi-Fi blip at launch keeps the server). */
+export async function launchServerCheck(current: string, save: (url: string) => Promise<void>,
+  opts: { f?: FetchLike; configUrl?: string; probeMs?: number; sustainMs?: number; now?: () => number;
+          sleep?: (ms: number) => Promise<void>; onEvent?: (stage: string, fields: Record<string, unknown>) => void } = {}): Promise<string | null> {
+  const f = opts.f ?? (fetch as any);
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)));
+  const sustain = opts.sustainMs ?? HOP_AFTER_MS;
+  const t0 = now();
+  for (;;) {
+    let status = 0;
+    try {
+      const r: { ok: boolean; status: number; text: () => Promise<string> } = await withTimeout((signal) => f(`${current.replace(/\/$/, "")}/api/health`, { signal }), 6000);
+      status = r.status;
+      if (r.ok) {
+        const d = JSON.parse(await r.text());
+        if (d?.ok === true && d?.service === APP_SIGNATURE) { markServerUp(current); return null; }
+      }
+    } catch { /* no answer */ }
+    const dead = status === 530;
+    markServerDown(current, now());
+    if (dead || now() - t0 >= sustain) {
+      lastTry = 0;
+      return recoverServer(current, save, { f, configUrl: opts.configUrl, minGapMs: 0, now, reason: dead ? "dead_tunnel" : "unreachable",
+        sustainMs: Math.min(sustain, now() - t0), onEvent: opts.onEvent });
+    }
+    opts.onEvent?.("server_hop_wait", { server: current, down_ms: now() - t0, at: "launch" });
+    await sleep(opts.probeMs ?? 10000);
+  }
+}
+
 /** Tests. */
 export function _resetRecover() { lastTry = 0; inflight = null; downSince.clear(); }
