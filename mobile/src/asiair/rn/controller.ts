@@ -247,7 +247,10 @@ async function sendQuickPreview(sub: { share: string; path: string; name: string
   const t0 = Date.now();
   let stop = false;
   const timer = setTimeout(() => { stop = true; }, o.capMs ?? 90000);
-  const rr = retryingReader(async () => (await conn!.tree(sub.share)).openRead(sub.path), () => stop || abort.aborted || !conn);
+  // QA 44e5528 bug 3: after a drop, wait for the connection to come back (smb() reconnects) before re-opening the file;
+  // reads resume at the failed offset. Read-only.
+  const rr = retryingReader(async () => (await conn!.tree(sub.share)).openRead(sub.path), () => stop || abort.aborted || !conn, 6, 1000,
+    { reconnect: async () => { await conn?.smb(); } });
   try {
     let bytes: Uint8Array | null;
     try {
@@ -258,10 +261,10 @@ async function sendQuickPreview(sub: { share: string; path: string; name: string
     if (!bytes) return;
     const q = o.late ? `?late=1&filename=${encodeURIComponent(sub.name)}` : "";
     const r = await streamHttp("POST", `/api/stacks/${stackId}/quick_preview${q}`, { body: bytes, headers: { "Content-Type": "application/fits" }, timeoutMs: 30000 });
-    diag("quick_preview", { stackId, file: sub.name, late: !!o.late, bytes: bytes.length, ms: Date.now() - t0, retries: rr.retries(), status: r.status,
+    diag("quick_preview", { stackId, file: sub.name, late: !!o.late, bytes: bytes.length, ms: Date.now() - t0, retries: rr.retries(), opens: rr.opens(), status: r.status,
       used: r.body?.used ?? null, version: r.body?.late_quick_look?.version ?? r.body?.quick_preview?.version ?? null });
   } catch (e) {
-    diag("quick_preview", { stackId, file: sub.name, late: !!o.late, ms: Date.now() - t0, retries: rr.retries(), error: (e as Error).message });
+    diag("quick_preview", { stackId, file: sub.name, late: !!o.late, ms: Date.now() - t0, retries: rr.retries(), opens: rr.opens(), error: (e as Error).message });
   } finally {
     clearTimeout(timer);
   }
