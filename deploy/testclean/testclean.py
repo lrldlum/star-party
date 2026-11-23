@@ -467,13 +467,91 @@ def path_leftover(p: str, contents_only: bool) -> bool:
 
 
 # ---------------------------------------------------------------- registry
-def new_registry(label: str, owner: int) -> Path:
+MARKER = ".tc-owner"  # ownership marker a run drops in the dirs it registers: {"id", "started"}
+
+
+def _overlap(a: str, b: str) -> bool:
+    ra, rb = Path(os.path.realpath(a)), Path(os.path.realpath(b))
+    return ra == rb or _under(ra, rb) or _under(rb, ra)
+
+
+def open_registries(exclude: Path | None = None) -> list[tuple[Path, dict, list[dict]]]:
+    out = []
+    for r in sorted(RUNS.glob("*.jsonl")):
+        if exclude is not None and r.resolve() == exclude.resolve():
+            continue
+        try:
+            head, items = load(r)
+        except Exception:
+            continue
+        out.append((r, head, items))
+    return out
+
+
+def _claims(head: dict, items: list[dict]) -> tuple[list[str], set[str], set[str]]:
+    paths = list(head.get("dirs") or []) + [it.get("path", "") for it in items if it["kind"] == "path"]
+    return ([p for p in paths if p], {it.get("name") for it in items if it["kind"] == "container"},
+            {it.get("project") for it in items if it["kind"] == "compose"})
+
+
+def write_marker(path: str, head: dict) -> None:
+    try:
+        if os.path.isdir(path) and os.access(path, os.W_OK):
+            Path(path, MARKER).write_text(json.dumps({"id": head.get("id"), "started": head.get("started")}))
+    except OSError:
+        pass
+
+
+def other_run_claim(ctx: dict | None, kind: str, value: str) -> str | None:
+    """A reason to leave an item alone: a LIVE run, or a run that started AFTER this one, claims it (or a path
+    overlapping it), or the dir's ownership marker names a newer run. That run cleans it itself."""
+    if not ctx:
+        return None
+    me, started = ctx["reg"], ctx["head"].get("started", 0)
+    for r, head, items in open_registries(me):
+        alive = owner_alive(head)
+        if not (alive or head.get("started", 0) > started):
+            continue
+        paths, names, projects = _claims(head, items)
+        hit = (kind == "path" and any(_overlap(value, p) for p in paths)) or (kind == "container" and value in names) \
+            or (kind == "compose" and value in projects)
+        if hit:
+            return f"claimed by {'live' if alive else 'newer'} run {head.get('id')}"
+    if kind == "path":
+        try:
+            m = json.loads(Path(value, MARKER).read_text())
+            if m.get("id") != ctx["head"].get("id") and float(m.get("started") or 0) > started:
+                return f"ownership marker says it belongs to newer run {m.get('id')}"
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def reclaim_for(dirs: list[str], names: list[str] = ()) -> list[dict]:
+    """Before a new run starts: finish every DEAD-owner registry that claims a path overlapping the new run's dirs
+    (or one of its container names), so a stale registry can never later wipe the new run's data."""
+    done = []
+    for r, head, items in open_registries():
+        if owner_alive(head):
+            continue
+        paths, cnames, _ = _claims(head, items)
+        if any(_overlap(d, p) for d in dirs for p in paths) or (set(names) & cnames):
+            done.append(finish(r, "reclaim-before-new-run", note="dead run's registry shared dirs/containers with a new run"))
+    return done
+
+
+def new_registry(label: str, owner: int, dirs: list[str] = (), names: list[str] = ()) -> Path:
     RUNS.mkdir(parents=True, exist_ok=True)
+    dirs = [os.path.abspath(d) for d in dirs]
+    if dirs or names:
+        reclaim_for(dirs, list(names))
     rid = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{re.sub(r'[^A-Za-z0-9_.-]', '_', label)[:40]}-{uuid.uuid4().hex[:6]}"
     reg = RUNS / f"{rid}.jsonl"
     head = {"kind": "run", "id": rid, "label": label, "owner_pid": owner, "owner_start": proc_start(owner),
-            "owner_cmd": proc_cmd(owner)[:200], "started": time.time()}
+            "owner_cmd": proc_cmd(owner)[:200], "started": time.time(), "dirs": dirs}
     reg.write_text(json.dumps(head) + "\n")
+    for d in dirs:
+        write_marker(d, head)
     return reg
 
 
@@ -481,6 +559,11 @@ def add_item(reg: Path, kind: str, item: dict) -> None:
     item = {"kind": kind, **item, "t": time.time()}
     with open(reg, "a") as f:
         f.write(json.dumps(item) + "\n")
+    if kind == "path" and item.get("path") and path_refusal(item["path"]) is None:
+        try:
+            write_marker(item["path"], load(reg)[0])
+        except Exception:
+            pass
 
 
 def load(reg: Path) -> tuple[dict, list[dict]]:
@@ -704,7 +787,11 @@ def container_labels(name: str) -> dict | None:
         return {}
 
 
-def clean_container(name: str, res: Result) -> None:
+def clean_container(name: str, res: Result, ctx: dict | None = None) -> None:
+    claim = other_run_claim(ctx, "container", name)
+    if claim:
+        res.act(f"container {name}: left alone, {claim}")
+        return
     labels = container_labels(name)
     if labels is None:
         res.act(f"container {name}: not present")
@@ -719,8 +806,12 @@ def clean_container(name: str, res: Result) -> None:
         res.left(f"container {name}")
 
 
-def clean_compose(it: dict, res: Result) -> None:
+def clean_compose(it: dict, res: Result, ctx: dict | None = None) -> None:
     proj = it.get("project", "")
+    claim = other_run_claim(ctx, "compose", proj)
+    if claim:
+        res.act(f"compose {proj}: left alone, {claim}")
+        return
     why = project_refusal(proj)
     if why:
         res.refuse(f"compose {proj!r}: {why}")
@@ -750,9 +841,13 @@ def clean_compose(it: dict, res: Result) -> None:
         res.left(f"compose {proj}: containers/volumes/networks {left}")
 
 
-def clean_path(it: dict, res: Result) -> None:
+def clean_path(it: dict, res: Result, ctx: dict | None = None) -> None:
     p = it.get("path", "")
     contents = bool(it.get("contents_only"))
+    claim = other_run_claim(ctx, "path", p)
+    if claim:
+        res.act(f"path {p}: left alone, {claim}")
+        return
     # contents_only (e.g. a bind-mounted data dir that must stay as a mount point): every child must pass the guard
     why = path_refusal(os.path.join(p, "x")) if contents else path_refusal(p)
     if why:
@@ -775,6 +870,7 @@ def finish(reg: Path, reason: str = "finish", note: str | None = None) -> dict:
         except BlockingIOError:
             return {"id": reg.stem, "ok": False, "skipped": "another cleaner holds the lock"}
         head, items = load(reg)
+        ctx = {"reg": reg, "head": head}
         res = Result()
         t0 = time.time()
         projects = {it.get("project") for it in items if it["kind"] == "compose"}
@@ -785,13 +881,13 @@ def finish(reg: Path, reason: str = "finish", note: str | None = None) -> dict:
                 kill_tree(int(it["pid"]), it.get("match", ""), res, it.get("start"))
         for it in items:
             if it["kind"] == "container":
-                clean_container(it.get("name", ""), res)
+                clean_container(it.get("name", ""), res, ctx)
         for it in items:
             if it["kind"] == "compose":
-                clean_compose(it, res)
+                clean_compose(it, res, ctx)
         for it in items:
             if it["kind"] == "path":
-                clean_path(it, res)
+                clean_path(it, res, ctx)
         unknown = [it["kind"] for it in items if it["kind"] not in {"account", "pid", "container", "compose", "path"}]
         for k in unknown:
             res.refuse(f"unknown item kind {k!r}")
@@ -907,6 +1003,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("new"); a.add_argument("--label", default="run"); a.add_argument("--owner", type=int, default=os.getppid())
+    a.add_argument("--dirs", nargs="*", default=[]); a.add_argument("--names", nargs="*", default=[])
     a = sub.add_parser("add"); a.add_argument("reg"); a.add_argument("kind"); a.add_argument("kv", nargs="*"); a.add_argument("--json")
     a = sub.add_parser("finish"); a.add_argument("reg"); a.add_argument("--quiet", action="store_true"); a.add_argument("--note")
     a = sub.add_parser("sweep"); a.add_argument("--dry-run", action="store_true"); a.add_argument("--stale-live-hours", type=float, default=12.0)
@@ -914,7 +1011,7 @@ def main() -> int:
     a = sub.add_parser("check"); a.add_argument("what", choices=["path", "email", "project", "container", "stack", "api", "db"]); a.add_argument("value")
     ns = ap.parse_args()
     if ns.cmd == "new":
-        print(new_registry(ns.label, ns.owner))
+        print(new_registry(ns.label, ns.owner, ns.dirs, ns.names))
     elif ns.cmd == "add":
         item = json.loads(ns.json) if ns.json else {}
         for kv in ns.kv:

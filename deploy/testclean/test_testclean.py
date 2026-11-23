@@ -227,6 +227,54 @@ class Guards(unittest.TestCase):
         finally:
             p.kill(); p.wait()
 
+    def _dead_owner(self):
+        p = subprocess.Popen(["sleep", "60"])
+        return p
+
+    def test_stale_registry_cannot_wipe_a_newer_runs_data(self):
+        lane = tempfile.mkdtemp(prefix="sp-test.lane-")
+        data = os.path.join(lane, "data")
+        os.makedirs(data)
+        Path(data, "old.fits").write_text("old")
+        # an old run registers the lane's data dir, then dies without finishing
+        p = self._dead_owner()
+        old = tc.new_registry("old-run", p.pid)
+        tc.add_item(old, "path", {"path": data})
+        tc.add_item(old, "container", {"name": "sp-test-lane-container"})
+        p.kill(); p.wait()
+        # case A: the new run declares its dirs in tc_begin -> the dead registry is finished BEFORE the run starts
+        new = tc.new_registry("new-run", os.getpid(), dirs=[data])
+        self.assertFalse(old.exists())
+        self.assertFalse(os.path.exists(data))
+        tc.finish(new)
+        # case B: the new run only registers the dir later (no dirs in tc_begin); a sweep of the old registry must
+        # leave the new run's data alone, both while the new run is alive and via the ownership marker afterwards
+        os.makedirs(data)
+        p = self._dead_owner()
+        old = tc.new_registry("old-run", p.pid)
+        tc.add_item(old, "path", {"path": data})
+        p.kill(); p.wait()
+        time.sleep(0.01)
+        new = tc.new_registry("new-run", os.getpid())
+        tc.add_item(new, "path", {"path": data})
+        Path(data, "new.fits").write_text("new")
+        out = tc.finish(old, "sweep")
+        self.assertTrue(out["ok"], out)
+        self.assertTrue(Path(data, "new.fits").exists(), out)
+        self.assertTrue(any("left alone, claimed by live run" in a for a in out["actions"]), out["actions"])
+        # the new run's registry vanished (say, deleted by hand); the marker still protects its dir
+        p = self._dead_owner()
+        old2 = tc.new_registry("old-run", p.pid)
+        tc.add_item(old2, "path", {"path": data})
+        p.kill(); p.wait()
+        Path(data, tc.MARKER).write_text(json.dumps({"id": "future-run", "started": time.time() + 60}))
+        new.unlink()
+        out = tc.finish(old2, "sweep")
+        self.assertTrue(Path(data, "new.fits").exists(), out)
+        self.assertTrue(any("ownership marker" in a for a in out["actions"]), out["actions"])
+        import shutil
+        shutil.rmtree(lane, ignore_errors=True)
+
 
 def tearDownModule():
     import shutil

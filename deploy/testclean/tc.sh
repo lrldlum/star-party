@@ -1,6 +1,7 @@
 # Star Party test cleanup, bash side. Usage in any test script:
 #   source /workspace/astro/repo/deploy/testclean/tc.sh
-#   tc_begin my-label              # registry + trap EXIT/INT/TERM -> cleanup runs on pass, fail, Ctrl-C, kill
+#   tc_begin my-label [DIR...]     # registry + trap EXIT/INT/TERM -> cleanup runs on pass, fail, Ctrl-C, kill;
+#                                  # dead runs' registries claiming DIRs are finished first
 #   tc_account upx@example.com [api]  # api defaults to the live box-local api; use http://127.0.0.1:8751 for sptest
 #   tc_compose sptest /workspace/astro/qa/compose.testapi.yml [more -f files]   (env TC_COMPOSE_ENV="TEST_SHA=x")
 #   tc_container NAME   tc_pid PID [cmdline-substring]   tc_path PATH   tc_contents DIR   d=$(tc_mktemp)
@@ -19,7 +20,10 @@ tc__finish() {
 }
 tc_begin() {
   export TC_REG
-  TC_REG=$(python3 "$TC_PY" new --label "${1:-run}" --owner $$) || { echo "testclean: cannot create registry" >&2; exit 2; }
+  # tc_begin LABEL [DIR...]: DIRs are the dirs this run will use; a DEAD run's registry claiming any of them is
+  # finished first, so it can never later wipe this run's data
+  local label=${1:-run}; shift || true
+  TC_REG=$(python3 "$TC_PY" new --label "$label" --owner $$ ${1:+--dirs "$@"}) || { echo "testclean: cannot create registry" >&2; exit 2; }
   trap tc__finish EXIT
   # every child's tempfile/mkdtemp/Playwright profile lands in one registered dir that the cleanup removes
   export TC_TMP; TC_TMP=$(tc_mktemp) && export TMPDIR="$TC_TMP"
