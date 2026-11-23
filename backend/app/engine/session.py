@@ -154,7 +154,8 @@ def _write_cache_banded(dst: Path, src: np.ndarray, fn, tmp_files: list, rows: i
     _release(out)
     _release(src)
     del out
-    _drop_file_cache(tmp)
+    # Not dropped from the page cache: the restack right after reads every cache file (dropping them made the
+    # 3-member sptest's integration re-read them from disk, 258 -> 421 s). Clean pages are cheap to reclaim.
     os.replace(tmp, dst)
     if tmp in tmp_files:
         tmp_files.remove(tmp)
