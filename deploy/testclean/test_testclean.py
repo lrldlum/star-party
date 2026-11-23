@@ -204,6 +204,29 @@ class Guards(unittest.TestCase):
         tc.clean_accounts([{"email": "u99@example.com", "user_id": 99, "party_ids": [3], "api": DEAD, "db": "pg:127.0.0.1:5433"}], r, set())
         self.assertTrue(any("party 3: protected" in x for x in r.refused), r.refused)
 
+    def test_vanished_throwaway_target_counts_as_gone_but_live_never_does(self):
+        port, pgport = _free_port(), _free_port()
+        api = f"http://127.0.0.1:{port}"
+        gone_dir = os.path.join(_T, "no-such-data")
+        self.assertIsNotNone(tc.target_gone(api, f"pg:127.0.0.1:{pgport}", gone_dir, []))
+        self.assertIsNotNone(tc.target_gone(api, "docker:sp-test-no-such-container", None, []))
+        reg = tc.new_registry("gone", os.getpid())
+        tc.add_item(reg, "account", {"email": "lost@example.com", "user_id": 1, "api": api, "db": f"pg:127.0.0.1:{pgport}", "data_dir": gone_dir})
+        out = tc.finish(reg)
+        self.assertTrue(out["ok"], out)
+        self.assertFalse(reg.exists())
+        # never 'gone': the live api / db, a data dir that still exists, a db port that still answers, no db at all
+        self.assertIsNone(tc.target_gone("http://127.0.0.1:8741", "docker:sp-test-no-such-container", None, []))
+        self.assertIsNone(tc.target_gone(api, None, None, []))
+        self.assertIsNone(tc.target_gone(api, f"pg:127.0.0.1:{pgport}", _T, []))
+        p, other, _ = _start_fake_api({"DATA_DIR": _T})
+        try:
+            busy = int(other.rsplit(":", 1)[1])
+            self.assertIsNone(tc.target_gone(api, f"pg:127.0.0.1:{busy}", None, []))
+            self.assertIsNone(tc.target_gone(other, f"pg:127.0.0.1:{pgport}", None, []))
+        finally:
+            p.kill(); p.wait()
+
 
 def tearDownModule():
     import shutil

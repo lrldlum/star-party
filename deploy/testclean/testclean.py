@@ -507,7 +507,40 @@ class Result:
         self.leftovers.append(s)
 
 
-def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str]) -> None:
+def target_gone(api: str, db: str | None, data_dir: str | None, registered_paths: list[str]) -> str | None:
+    """A verified description when a NON-live account target no longer exists at all (api port closed, db container
+    or port gone, data dir gone or about to be removed by this registry); None otherwise."""
+    u = urllib.parse.urlparse(api_local(api))
+    if u.hostname not in LOOPBACK or not u.port or u.port == 8741 or _port_listening(u.port) is not False:
+        return None
+    if not db:
+        return None
+    if db.startswith("docker:"):
+        if container_labels(db[7:]) is not None or docker("info", timeout=20).returncode != 0:
+            return None
+        db_note = f"container {db[7:]} does not exist"
+    elif db.startswith("pg:"):
+        try:
+            port = int(db.split(":", 2)[2])
+        except ValueError:
+            return None
+        if _port_listening(port) is not False:
+            return None
+        db_note = f"nothing listens on db port {port}"
+    else:
+        return None
+    if data_dir:
+        dd = os.path.realpath(data_dir)
+        covered = any(dd == os.path.realpath(p) or _under(Path(dd), Path(os.path.realpath(p))) for p in registered_paths)
+        if os.path.exists(dd) and not covered:
+            return None
+        dd_note = f"data dir {'gone' if not os.path.exists(dd) else 'removed by this registry'}"
+    else:
+        dd_note = "no data dir registered"
+    return f"api port {u.port} closed, {db_note}, {dd_note}"
+
+
+def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str], registered_paths: list[str] | None = None) -> None:
     by_api: dict[str, list[dict]] = {}
     for it in items:
         by_api.setdefault(api_local(it.get("api")), []).append(it)
@@ -520,6 +553,12 @@ def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str]) 
         live = live_why is not None
         res.act(f"{api}: {'LIVE or not provably throwaway (' + live_why + '): user 4 / party 3 / fc32ed885bdb guards on' if live else 'throwaway target (api, db, data dir positively not live): id guards off, @example.com rule still on'}")
         health = http("GET", api + "/api/health", 10)[0]
+        if health == -1 and not live:
+            gone = target_gone(api, db, data_dir, registered_paths or [])
+            if gone:
+                for it in its:
+                    res.act(f"account {(it.get('email') or '').lower()}: target gone ({gone}); nothing left to delete")
+                continue
         if health != 200 and isolated and ("sptest" in isolated_projects or its[0].get("project") in isolated_projects):
             res.act(f"{api} is down; its accounts live in a disposable DB that compose down -v removes")
             continue
@@ -729,7 +768,7 @@ def clean_path(it: dict, res: Result) -> None:
         res.act(f"path {p}{' contents' if contents else ''} removed")
 
 
-def finish(reg: Path, reason: str = "finish") -> dict:
+def finish(reg: Path, reason: str = "finish", note: str | None = None) -> dict:
     with open(reg, "a+") as lockf:
         try:
             fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -739,7 +778,8 @@ def finish(reg: Path, reason: str = "finish") -> dict:
         res = Result()
         t0 = time.time()
         projects = {it.get("project") for it in items if it["kind"] == "compose"}
-        clean_accounts([it for it in items if it["kind"] == "account"], res, projects)
+        paths = [it.get("path", "") for it in items if it["kind"] == "path" and path_refusal(it.get("path", "")) is None]
+        clean_accounts([it for it in items if it["kind"] == "account"], res, projects, paths)
         for it in items:
             if it["kind"] == "pid":
                 kill_tree(int(it["pid"]), it.get("match", ""), res, it.get("start"))
@@ -758,6 +798,8 @@ def finish(reg: Path, reason: str = "finish") -> dict:
         out = {"id": head.get("id", reg.stem), "label": head.get("label"), "reason": reason, "items": len(items),
                "ok": not res.leftovers, "actions": res.actions, "refused": res.refused, "leftovers": res.leftovers,
                "seconds": round(time.time() - t0, 1), "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        if note:
+            out["note"] = note
         DONE.mkdir(parents=True, exist_ok=True)
         (DONE / f"{out['id']}.json").write_text(json.dumps(out, indent=1))
         for old in sorted(DONE.glob("*.json"))[:-200]:  # keep the last 200 small result files
@@ -866,7 +908,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("new"); a.add_argument("--label", default="run"); a.add_argument("--owner", type=int, default=os.getppid())
     a = sub.add_parser("add"); a.add_argument("reg"); a.add_argument("kind"); a.add_argument("kv", nargs="*"); a.add_argument("--json")
-    a = sub.add_parser("finish"); a.add_argument("reg"); a.add_argument("--quiet", action="store_true")
+    a = sub.add_parser("finish"); a.add_argument("reg"); a.add_argument("--quiet", action="store_true"); a.add_argument("--note")
     a = sub.add_parser("sweep"); a.add_argument("--dry-run", action="store_true"); a.add_argument("--stale-live-hours", type=float, default=12.0)
     sub.add_parser("measure")
     a = sub.add_parser("check"); a.add_argument("what", choices=["path", "email", "project", "container", "stack", "api", "db"]); a.add_argument("value")
@@ -888,7 +930,7 @@ def main() -> int:
         if not reg.exists():
             print(json.dumps({"id": reg.stem, "ok": True, "note": "registry already finished"}))
             return 0
-        out = finish(reg)
+        out = finish(reg, note=ns.note)
         if not ns.quiet:
             print(json.dumps(out, indent=1))
         return 0 if out.get("ok") else 3
