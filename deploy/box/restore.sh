@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command recovery for the Star Party backend on this box (e.g. after a box move wiped /var/lib, /usr/local, /tmp).
 # Idempotent: safe to run on a healthy box; it only installs/starts what is missing and only restores the DB if it is EMPTY.
-#   1. installs docker (engine + compose plugin, Debian apt) and cloudflared (Cloudflare's free GitHub .deb) if missing
+#   1. installs docker (engine + compose plugin) and cloudflared if missing (ensure-packages.sh; persisted debs in $ASTRO/deploy/packages)
 #   2. starts dockerd (no systemd here) and brings the compose stack up from the bind mounts in $ASTRO/data/{pg,minio,spool}
 #   3. restores the newest dump (backups/auto/*.sql.gz, backups/*.sql.gz, backups/*.dump) if the DB has no tables
 #   4. installs + starts the edge forwarder, the quick tunnel and the supervisor (which does hourly dumps)
@@ -17,16 +17,8 @@ DATA=${ASTRO_DATA:-$ASTRO/data}
 say() { echo "[restore $(date -u +%H:%M:%SZ)] $*"; }
 dc() { (cd "$REPO" && sudo -n docker compose "$@"); }
 
-# 1. packages
-if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
-  say "installing docker.io + docker-compose (apt)"
-  sudo -n apt-get update -qq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose >/dev/null
-fi
-if ! command -v cloudflared >/dev/null; then
-  say "installing cloudflared (github.com/cloudflare/cloudflared release .deb)"
-  curl -fsSL -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
-    && sudo -n dpkg -i /tmp/cloudflared.deb >/dev/null
-fi
+# 1. packages (persisted debs in $ASTRO/deploy/packages; no-op if already installed)
+"$OPS/ensure-packages.sh" || { say "ensure-packages failed"; exit 1; }
 say "docker: $(docker --version 2>/dev/null) / $(docker compose version 2>/dev/null) / $(cloudflared --version 2>/dev/null)"
 
 # 2. dockerd + data dirs + stack
@@ -38,8 +30,31 @@ sudo -n docker info >/dev/null 2>&1 || { say "dockerd failed to start; see $ASTR
 mkdir -p "$DATA/pg" "$DATA/minio" "$DATA/spool"
 [ -n "$(ls -A "$DATA/pg" 2>/dev/null)" ] || { sudo -n chown 70:70 "$DATA/pg"; sudo -n chmod 700 "$DATA/pg"; }   # postgres:16-alpine uid
 sudo -n chown 65532:65532 "$DATA/minio"                                                                      # chainguard minio nonroot
+# If a persisted PG data dir lost its empty runtime folders (common after a box copy) or a stale
+# postmaster.pid (PID 1 from the previous container), fix those only. Never drop or restore data here.
+if [ -f "$DATA/pg/PG_VERSION" ]; then
+  if [ -f "$DATA/pg/postmaster.pid" ] && ! dc ps --status running --services 2>/dev/null | grep -qx db; then
+    say "removing stale postmaster.pid"
+    sudo -n rm -f "$DATA/pg/postmaster.pid"
+  fi
+  sudo -n chown -R 70:70 "$DATA/pg"
+  sudo -n chmod 700 "$DATA/pg"
+  for d in pg_commit_ts pg_dynshmem pg_notify pg_replslot pg_serial pg_snapshots pg_stat pg_stat_tmp pg_tblspc pg_twophase pg_logical/snapshots pg_logical/mappings; do
+    if [ ! -d "$DATA/pg/$d" ]; then
+      say "creating missing empty PG dir $d"
+      sudo -n mkdir -p -m 700 "$DATA/pg/$d"
+      sudo -n chown 70:70 "$DATA/pg/$d"
+    fi
+  done
+fi
 say "compose up (bind mounts in $DATA)"
-dc up -d >> "$ASTRO/restore-compose.log" 2>&1 || { say "compose up failed; see $ASTRO/restore-compose.log"; exit 1; }
+# Never --build from $REPO (main may be ahead of the live engine). Images must already exist
+# (build them from the commit in $ASTRO/live_commit.txt if a box wipe dropped /var/lib/docker).
+if ! sudo -n docker image inspect repo-api repo-worker >/dev/null 2>&1; then
+  say "repo-api/repo-worker images missing; build them from $(cat "$ASTRO/live_commit.txt" 2>/dev/null || echo 'the live commit'), not from a newer main, then re-run"
+  exit 1
+fi
+dc up -d --no-build >> "$ASTRO/restore-compose.log" 2>&1 || { say "compose up failed; see $ASTRO/restore-compose.log"; exit 1; }
 for _ in $(seq 1 60); do dc exec -T db pg_isready -U stack -d stacktogether >/dev/null 2>&1 && break; sleep 1; done
 
 # 3. restore if empty (the api's startup create_all makes tables, so "empty" = no users rows AND no dump restored)

@@ -19,9 +19,13 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
 - All persistent data is in bind mounts: `/workspace/astro/data/{pg,minio,spool}` (docker-compose.yml, override with `ASTRO_DATA`).
   pg is owned by uid 70 (postgres:16-alpine), minio by uid 65532 (chainguard nonroot), spool by root (api/worker run as root).
 - `db-backup.sh` runs every supervisor loop and dumps hourly to `/workspace/astro/backups/auto/` (keeps 48). `db-backup.sh now` forces one.
-- `restore.sh` (copy at `/workspace/astro/deploy/restore.sh`): one command, idempotent. Installs docker/compose/cloudflared if missing,
-  brings the stack up from the bind mounts, restores the newest dump only if the DB has no users, starts forwarder + tunnel + supervisor,
-  prints local/tunnel health and the tunnel URL. A new quick-tunnel URL means mobile/eas.json must be updated before the next build.
+- `restore.sh` (copy at `/workspace/astro/deploy/restore.sh`): one command, idempotent. Installs docker/compose/cloudflared if missing
+  (`ensure-packages.sh`, using persisted debs under `/workspace/astro/deploy/packages` when present),
+  brings the stack up from the bind mounts, recreates any missing empty Postgres runtime dirs, restores the newest dump only if the DB has no users, starts forwarder + tunnel + supervisor,
+  prints local/tunnel health and the tunnel URL. A new quick-tunnel URL means mobile/eas.json must be updated before the next build
+  (installed builds also follow `starparty-config` `server.json`).
+  `docker compose up` is run without `--build`. If images were wiped, build them from the live commit (see `/workspace/astro/live_commit.txt`), not from a newer main, then `up -d --no-build`.
+- `ensure-packages.sh`: idempotent install of docker.io, the compose plugin, and cloudflared. Prefers `/workspace/astro/deploy/packages/*.deb` (outside the repo, not in dist/build/.cache); otherwise Debian apt + the official Cloudflare GitHub .deb, and saves a copy there. Called by `start-supervisor.sh`, every supervisor loop, and `restore.sh`.
 - `cf-edge-forward.py` is committed here and installed to /usr/local/bin by restore.sh / supervisor.sh; cloudflared runs with
   `--edge 127.0.0.1:7844 --protocol http2` so its edge connection goes through the forwarder (CONNECT via the egress proxy).
 
