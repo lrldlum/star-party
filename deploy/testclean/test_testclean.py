@@ -320,6 +320,40 @@ class Guards(unittest.TestCase):
         self.assertTrue(tc.finish(reg)["ok"])
         self.assertFalse(os.path.exists(run))
 
+    def test_declared_allowlist_roots_are_restricted(self):
+        for r in ["/workspace/reviewer/starparty", "/workspace/reviewer", "/workspace/astro", "/workspace/astro/qa",
+                  "/workspace/astro/repo/deploy", "/workspace/astro/data/spool", "/workspace/astro/backups/x", "/tmp",
+                  "/home/box/.secrets/x", "/workspace/foo", "relative", "/workspace/astro/testruns"]:
+            self.assertIsNotNone(tc.root_refusal(r), r)
+        link = os.path.join(_T, "rootlink")
+        os.symlink("/workspace/astro/qa", link)
+        self.assertIsNotNone(tc.root_refusal(link))
+        self.assertIsNone(tc.root_refusal("/workspace/reviewer/starparty/run-lane9"))
+        with self.assertRaises(SystemExit):
+            tc.new_registry("badroot", os.getpid(), allow_roots=["/workspace/astro/qa"])
+
+    def test_declared_root_lets_a_run_remove_its_own_temp_files_only(self):
+        root = tempfile.mkdtemp(prefix="sp-test.rigroot-")
+        os.rmdir(root)
+        root = root.replace("/tmp/", "/workspace/astro/")  # a fresh dir outside every default root
+        try:
+            reg = tc.new_registry("rooted", os.getpid(), allow_roots=[root])
+            os.makedirs(os.path.join(root, "members"))
+            Path(root, "accounts-1.json").write_text("{}")
+            Path(root, "members", "a.fits").write_text("x")
+            self.assertIsNotNone(tc.path_refusal(os.path.join(root, "accounts-1.json")))  # not without the root
+            tc.add_item(reg, "path", {"path": os.path.join(root, "accounts-1.json")})
+            tc.add_item(reg, "path", {"path": os.path.join(root, "members")})
+            tc.add_item(reg, "path", {"path": "/workspace/astro/qa/STATE.md"})  # outside the root: still refused
+            out = tc.finish(reg)
+            self.assertTrue(out["ok"], out)
+            self.assertEqual(len(out["refused"]), 1, out["refused"])
+            self.assertFalse(os.path.exists(os.path.join(root, "members")))
+            self.assertTrue(os.path.exists("/workspace/astro/qa/STATE.md"))
+        finally:
+            import shutil
+            shutil.rmtree(root, ignore_errors=True)
+
 
 def tearDownModule():
     import shutil

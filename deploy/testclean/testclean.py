@@ -68,6 +68,7 @@ REPO_NAME_RE = re.compile(r"^repo(-[A-Za-z0-9_.-]+)?$")  # /workspace/astro/repo
 QA_RUN_RE = re.compile(r"^/workspace/reviewer/starparty/run-[A-Za-z0-9_.-]+(/(data|pgdata)(/.*)?)?$")
 ALLOW_ROOTS = [ASTRO / "testapi-data", RUNS, ASTRO / "tc-tmp", Path("/tmp"), Path("/var/tmp")]  # depth >= 1
 ALLOW_DEEP_ROOTS = [ASTRO / "bigsim", ASTRO / "qa", ASTRO / "qa3", ASTRO / "qa4", ASTRO / "mem"]  # depth >= 2
+MARKER = ".tc-owner"  # ownership marker a run drops in the dirs it registers: {"id", "started"}
 TMP_DENY_NAMES = {".X11-unix", ".ICE-unix", ".font-unix", ".XIM-unix", ".Test-unix"}
 
 
@@ -98,18 +99,57 @@ def _in_git_tree(p: Path) -> bool:
     return False
 
 
-def path_refusal(raw: str) -> str | None:
-    """None if a registered path may be deleted, else why not. Uses the resolved location (symlinks followed for the
-    check; the link itself is what gets removed)."""
+QA_RUN_DIR_RE = re.compile(r"^/workspace/reviewer/starparty/run-[A-Za-z0-9_.-]+$")
+
+
+def root_refusal(raw: str, declaring: bool = True) -> str | None:
+    """None if a rig may declare `raw` as an extra allowlist root for its own run (tc_begin, TC_ALLOW_ROOTS).
+    Restricted: a QA run-* dir, or a dir 2+ levels under /workspace or 1+ under /tmp that holds no protected path,
+    is not inside one, is no repo/worktree/git tree and is not reached through a symlink."""
     if not raw or not raw.startswith("/"):
         return "not an absolute path"
+    lex = Path(os.path.normpath(raw))
+    rp = Path(os.path.realpath(raw))
+    if rp != lex:
+        return "symlinked root"
+    if "secrets" in rp.parts or ".secrets" in rp.parts:
+        return "secrets"
+    if _in_git_tree(rp) or (rp / ".git").exists():
+        return "git tree"
+    if QA_RUN_DIR_RE.match(str(rp)):
+        return None
+    if not ((_under(rp, Path("/workspace")) and len(rp.parts) >= 4) or (_under(rp, Path("/tmp")) and len(rp.parts) >= 3)):
+        return "roots must be 2+ levels under /workspace or 1+ under /tmp"
+    for d in DENY_PATHS + [ASTRO, RUNS, Path("/home/box")]:
+        if rp == d or _under(rp, d) and d != ASTRO or _under(d, rp):
+            return f"overlaps protected path {d}"
+    if _under(rp, ASTRO) and REPO_NAME_RE.match(rp.relative_to(ASTRO).parts[0]):
+        return "repo/worktree"
+    if _under(rp, Path("/tmp")) or not declaring:
+        return None
+    # outside /tmp and QA run dirs: only a FRESH dir (missing or empty when the run declares it), so a root can never
+    # expose files that existed before the run (logs, reports, fixtures, someone else's project)
+    try:
+        if rp.exists() and (not rp.is_dir() or any(x.name != MARKER for x in rp.iterdir())):
+            return "an existing non-empty dir can't be a root (declare a fresh dir, e.g. <lane>/tmp)"
+    except OSError as e:
+        return f"cannot inspect root: {e}"
+    return None
+
+
+def path_refusal(raw: str, extra_roots: list[str] = ()) -> str | None:
+    """None if a registered path may be deleted, else why not. Uses the resolved location (symlinks followed for the
+    check; the link itself is what gets removed). extra_roots: the run's own declared roots (validated again here)."""
+    if not raw or not raw.startswith("/"):
+        return "not an absolute path"
+    roots = [Path(r) for r in extra_roots if root_refusal(r, declaring=False) is None]
     p = Path(os.path.realpath(raw))
     lex = Path(os.path.normpath(raw))
     for cand in {p, lex}:
         s = str(cand)
         if ".secrets" in cand.parts or "secrets" in cand.parts:
             return "secrets"
-        if QA_RUN_RE.match(s):
+        if QA_RUN_RE.match(s) or any(_under(cand, r) and cand != r for r in roots):
             continue
         for d in DENY_PATHS:
             if cand == d or _under(cand, d):
@@ -122,6 +162,8 @@ def path_refusal(raw: str) -> str | None:
         return "inside a git work tree"
     s = str(p)
     if QA_RUN_RE.match(s):
+        return None
+    if any(_under(p, r) and p != r and _under(lex, r) for r in roots):
         return None
     for r in ALLOW_ROOTS:
         if _under(p, r) and p != r:
@@ -467,7 +509,6 @@ def path_leftover(p: str, contents_only: bool) -> bool:
 
 
 # ---------------------------------------------------------------- registry
-MARKER = ".tc-owner"  # ownership marker a run drops in the dirs it registers: {"id", "started"}
 
 
 def _overlap(a: str, b: str) -> bool:
@@ -540,15 +581,20 @@ def reclaim_for(dirs: list[str], names: list[str] = ()) -> list[dict]:
     return done
 
 
-def new_registry(label: str, owner: int, dirs: list[str] = (), names: list[str] = ()) -> Path:
+def new_registry(label: str, owner: int, dirs: list[str] = (), names: list[str] = (), allow_roots: list[str] = ()) -> Path:
     RUNS.mkdir(parents=True, exist_ok=True)
     dirs = [os.path.abspath(d) for d in dirs]
+    for r in allow_roots:
+        why = root_refusal(r)
+        if why:
+            raise SystemExit(f"testclean: refusing allowlist root {r!r}: {why}")
     if dirs or names:
         reclaim_for(dirs, list(names))
     rid = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{re.sub(r'[^A-Za-z0-9_.-]', '_', label)[:40]}-{uuid.uuid4().hex[:6]}"
     reg = RUNS / f"{rid}.jsonl"
     head = {"kind": "run", "id": rid, "label": label, "owner_pid": owner, "owner_start": proc_start(owner),
-            "owner_cmd": proc_cmd(owner)[:200], "started": time.time(), "dirs": dirs}
+            "owner_cmd": proc_cmd(owner)[:200], "started": time.time(), "dirs": dirs,
+            "allow_roots": [os.path.normpath(r) for r in allow_roots]}
     reg.write_text(json.dumps(head) + "\n")
     for d in dirs:
         write_marker(d, head)
@@ -559,9 +605,11 @@ def add_item(reg: Path, kind: str, item: dict) -> None:
     item = {"kind": kind, **item, "t": time.time()}
     with open(reg, "a") as f:
         f.write(json.dumps(item) + "\n")
-    if kind == "path" and item.get("path") and path_refusal(item["path"]) is None:
+    if kind == "path" and item.get("path"):
         try:
-            write_marker(item["path"], load(reg)[0])
+            head = load(reg)[0]
+            if path_refusal(item["path"], head.get("allow_roots") or []) is None:
+                write_marker(item["path"], head)
         except Exception:
             pass
 
@@ -917,7 +965,8 @@ def clean_path(it: dict, res: Result, ctx: dict | None = None) -> None:
         res.act(f"path {p}: left alone, {claim}")
         return
     # contents_only (e.g. a bind-mounted data dir that must stay as a mount point): every child must pass the guard
-    why = path_refusal(os.path.join(p, "x")) if contents else path_refusal(p)
+    roots = (ctx or {}).get("head", {}).get("allow_roots") or []
+    why = path_refusal(os.path.join(p, "x"), roots) if contents else path_refusal(p, roots)
     if why:
         res.refuse(f"path {p!r}: {why}")
         return
@@ -944,7 +993,7 @@ def finish(reg: Path, reason: str = "finish", note: str | None = None) -> dict:
         res = Result()
         t0 = time.time()
         projects = {it.get("project") for it in items if it["kind"] == "compose"}
-        paths = [it.get("path", "") for it in items if it["kind"] == "path" and path_refusal(it.get("path", "")) is None]
+        paths = [it.get("path", "") for it in items if it["kind"] == "path" and path_refusal(it.get("path", ""), head.get("allow_roots") or []) is None]
         clean_accounts([it for it in items if it["kind"] == "account"], res, projects, paths)
         for it in items:
             if it["kind"] == "pid":
@@ -1074,14 +1123,15 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("new"); a.add_argument("--label", default="run"); a.add_argument("--owner", type=int, default=os.getppid())
     a.add_argument("--dirs", nargs="*", default=[]); a.add_argument("--names", nargs="*", default=[])
+    a.add_argument("--allow-root", action="append", default=[], help="extra allowlist root for this run only (restricted)")
     a = sub.add_parser("add"); a.add_argument("reg"); a.add_argument("kind"); a.add_argument("kv", nargs="*"); a.add_argument("--json")
     a = sub.add_parser("finish"); a.add_argument("reg"); a.add_argument("--quiet", action="store_true"); a.add_argument("--note")
     a = sub.add_parser("sweep"); a.add_argument("--dry-run", action="store_true"); a.add_argument("--stale-live-hours", type=float, default=12.0)
     sub.add_parser("measure")
-    a = sub.add_parser("check"); a.add_argument("what", choices=["path", "email", "project", "container", "stack", "api", "db"]); a.add_argument("value")
+    a = sub.add_parser("check"); a.add_argument("what", choices=["path", "email", "project", "container", "stack", "api", "db", "root"]); a.add_argument("value")
     ns = ap.parse_args()
     if ns.cmd == "new":
-        print(new_registry(ns.label, ns.owner, ns.dirs, ns.names))
+        print(new_registry(ns.label, ns.owner, ns.dirs, ns.names, ns.allow_root))
     elif ns.cmd == "add":
         item = json.loads(ns.json) if ns.json else {}
         for kv in ns.kv:
@@ -1108,7 +1158,7 @@ def main() -> int:
     elif ns.cmd == "check":
         fn = {"path": path_refusal, "email": email_refusal, "project": project_refusal,
               "container": lambda v: container_refusal(v, container_labels(v)), "stack": lambda v: stack_refusal(v, None),
-              "api": api_live_reason, "db": db_live_reason}[ns.what]
+              "api": api_live_reason, "db": db_live_reason, "root": root_refusal}[ns.what]
         why = fn(ns.value)
         print("REFUSE: " + why if why else "allowed")
         return 1 if why else 0

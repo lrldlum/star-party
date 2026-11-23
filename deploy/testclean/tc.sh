@@ -23,7 +23,9 @@ tc_begin() {
   # tc_begin LABEL [DIR...]: DIRs are the dirs this run will use; a DEAD run's registry claiming any of them is
   # finished first, so it can never later wipe this run's data
   local label=${1:-run}; shift || true
-  TC_REG=$(python3 "$TC_PY" new --label "$label" --owner $$ ${1:+--dirs "$@"}) || { echo "testclean: cannot create registry" >&2; exit 2; }
+  # TC_ALLOW_ROOTS="dir ..." (optional): extra allowlist roots for this run's own temp files (restricted, see CLEANUP.md)
+  local ar=() r; for r in ${TC_ALLOW_ROOTS:-}; do ar+=(--allow-root "$r"); done
+  TC_REG=$(python3 "$TC_PY" new --label "$label" --owner $$ "${ar[@]}" ${1:+--dirs "$@"}) || { echo "testclean: cannot create registry" >&2; exit 2; }
   trap tc__finish EXIT
   # every child's tempfile/mkdtemp/Playwright profile lands in one registered dir that the cleanup removes
   export TC_TMP; TC_TMP=$(tc_mktemp) && export TMPDIR="$TC_TMP"
