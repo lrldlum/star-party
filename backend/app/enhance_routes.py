@@ -110,7 +110,7 @@ def _run(stack_id: str, size: str, job: dict) -> None:
             m = json.loads((root / "manifest.json").read_text())
             image, version = _input(root, m, size)
             with preempt.preemptible(lambda: _light_pending(stack_id)), \
-                    (heavy.slot(f"enhance full {stack_id}") if size == "full" else nullcontext()), lock:
+                    (heavy.slot(f"enhance full {stack_id}", key=("enhance", stack_id)) if size == "full" else nullcontext()), lock:
                 display, report = enhance(image, size=size)
             del image
             out = root / "outputs" / "enhanced" / f"v{version}"
