@@ -54,6 +54,7 @@ class TargetBody(BaseModel):
 class CreatePartyBody(BaseModel):
     target: TargetBody | None = None
     name: str | None = Field(default=None, max_length=400)  # trimmed to 60; empty -> "<target> · <date>"
+    tz_offset_min: int | None = None  # the device's Date.getTimezoneOffset(): the default name uses its local date
     voting: bool = False  # True: open a vote (the host's pick, if any, is on the ballot with suggestions)
     vote_hours: float = 3.0
 
@@ -155,7 +156,8 @@ def create_new_party(body: CreatePartyBody, request: Request):
         spec = _target_spec(body.target)
         if spec is None and not body.voting:
             raise HTTPException(status_code=400, detail="Pick a target, or start a vote.")
-        party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name)
+        party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name,
+                             tz_offset_min=body.tz_offset_min)
         return {**party_payload(db, party, viewer), "is_member": True}
     finally:
         db.close()
@@ -413,6 +415,9 @@ def _chat_lock(user_id: int) -> _threading.Lock:
         return _chat_locks.setdefault(user_id, _threading.Lock())
 
 
+LEGACY_SAME_TEXT_S = 15
+
+
 def _send_chat(db, party: Party, viewer: User, body: str, client_id: str | None = None) -> dict:
     with _chat_lock(viewer.id):  # serialises a person's own sends, so a double tap is caught below
         return _send_chat_locked(db, party, viewer, body, client_id)
@@ -440,7 +445,9 @@ def _send_chat_locked(db, party: Party, viewer: User, body: str, client_id: str 
     recent = db.scalar(select(PartyMessage).where(PartyMessage.party_id == party.id, PartyMessage.user_id == viewer.id,
                                                   PartyMessage.kind == "chat", PartyMessage.deleted_at.is_(None))
                        .order_by(PartyMessage.id.desc()).limit(1))
-    if recent is not None and recent.body == text and _age_seconds(recent.created_at) < 5:
+    # QA e8cd59c P3: only for a message WITHOUT a client_id (a distinct client_id is a new message even with the same
+    # text), and a little longer than a double tap (a legacy retap after a reconnect came at ~6 s).
+    if client_id is None and recent is not None and recent.body == text and _age_seconds(recent.created_at) < LEGACY_SAME_TEXT_S:
         return message_payload(db, recent)
     if not allow_chat(viewer.id):
         raise HTTPException(status_code=429, detail="Slow down a little. Five messages every twenty seconds.")

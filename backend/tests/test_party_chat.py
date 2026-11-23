@@ -194,3 +194,15 @@ def test_ws_rejects_non_member_auth(env):
             ws.send_json({"type": "auth", "token": token})
             ws.receive_json()
     assert exc.value.code == 4403
+
+
+def test_same_words_with_new_client_ids_seconds_apart_both_post(env):
+    """QA e8cd59c P3: the legacy same-text window swallowed a second 'Clear skies' typed on purpose (new client id)."""
+    client, pid, auth = env
+    a = client.post(f"/api/parties/{pid}/chat", json={"body": "Again", "client_id": "k-1"}, headers=auth["Host"])
+    b = client.post(f"/api/parties/{pid}/chat", json={"body": "Again", "client_id": "k-2"}, headers=auth["Host"])
+    assert a.json()["id"] != b.json()["id"]
+    # a legacy client (no id) double tap is still one message
+    c = client.post(f"/api/parties/{pid}/chat", json={"body": "Legacy"}, headers=auth["Host"])
+    d = client.post(f"/api/parties/{pid}/chat", json={"body": "Legacy"}, headers=auth["Host"])
+    assert c.json()["id"] == d.json()["id"]
