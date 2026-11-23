@@ -27,7 +27,8 @@ POLL_S = 0.2
 
 _slot = threading.Lock()
 _holder: dict = {}
-stats = {"deferred": 0, "deferred_s": 0.0, "waited_slot_s": 0.0, "runs": 0}
+stats = {"deferred": 0, "deferred_s": 0.0, "waited_slot_s": 0.0, "runs": 0, "ran_anyway": 0, "deferred_by_kind": {},
+         "last_deferral": None}
 
 
 def _read(path: str) -> str | None:

@@ -107,3 +107,43 @@ def test_no_cgroup_falls_back_to_meminfo(tmp_path, monkeypatch):
     monkeypatch.setattr(heavy, "cgroup_headroom_mb", lambda *a, **k: None)
     v = heavy.available_mb()
     assert 0 < v < float("inf")  # MemAvailable
+
+
+# ------------------------------------------------------------ P3-4: logging + box-local counters
+def test_deferral_is_logged_and_counted(short_memory, capfd):
+    import logging
+
+    from app.log_redact import configure_app_logging
+
+    configure_app_logging()
+    configure_app_logging()  # idempotent: one handler
+    lg = logging.getLogger("stacktogether")
+    assert sum(1 for h in lg.handlers if getattr(h, "_stacktogether", False)) == 1
+    before = heavy.stats["deferred_by_kind"].get("recalibrate", 0)
+    with heavy.slot("recalibrate s9", key=("recalibrate", "s9")):
+        pass
+    err = capfd.readouterr().err
+    assert "recalibrate s9 deferred: 100 MB available" in err
+    assert "running anyway" in err
+    assert heavy.stats["deferred_by_kind"]["recalibrate"] == before + 1
+    assert heavy.stats["last_deferral"]["what"] == "recalibrate s9"
+    logging.getLogger("stacktogether.engine").info("fetch /x?token=%s", "abc.def-SECRET")
+    assert "SECRET" not in capfd.readouterr().err  # the app handler redacts too
+
+
+def test_heavy_diag_endpoint_box_only(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import diag_routes
+
+    monkeypatch.delenv("DIAG_ADMIN_KEY", raising=False)
+    app = FastAPI()
+    app.include_router(diag_routes.router)
+    c = TestClient(app)
+    r = c.get("/api/diag/heavy")
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert {"stats", "busy", "available_mb", "cgroup_headroom_mb", "min_avail_mb", "defer_max_s"} <= set(j)
+    assert "deferred_by_kind" in j["stats"]
+    assert c.get("/api/diag/heavy", headers={"cf-connecting-ip": "1.2.3.4"}).status_code == 403

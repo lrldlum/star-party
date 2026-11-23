@@ -184,3 +184,24 @@ def get_events(request: Request, since: str | None = None, install_id: str | Non
                     continue
                 out.append(e)
     return {"events": out[-max(1, min(limit, 20000)):], "count": len(out)}
+
+
+@router.get("/api/diag/heavy")
+def get_heavy(request: Request):
+    """Box-local view of the heavy-job slot and memory deferrals (QA mem-fixes P3-4)."""
+    _box_only(request)
+    from .engine import heavy
+
+    st = dict(heavy.stats)
+    st["deferred_by_kind"] = dict(st.get("deferred_by_kind", {}))
+    avail = heavy.available_mb()
+    cg = heavy.cgroup_headroom_mb()
+    return {
+        "stats": st,
+        "busy": heavy.busy(),
+        "available_mb": None if avail == float("inf") else round(avail),
+        "cgroup_headroom_mb": None if cg is None else round(cg),
+        "min_avail_mb": heavy.MIN_AVAIL_MB,
+        "defer_max_s": heavy.DEFER_MAX_S,
+        "jobs_deferring": len(heavy._first_wait),
+    }
