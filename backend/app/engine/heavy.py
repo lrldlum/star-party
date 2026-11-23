@@ -38,8 +38,79 @@ def _read(path: str) -> str | None:
         return None
 
 
+def _int(text: str | None) -> int | None:
+    try:
+        return int((text or "").strip())
+    except ValueError:
+        return None
+
+
+def _stat_reclaimable(text: str | None, keys: tuple) -> int:
+    n = 0
+    for line in (text or "").splitlines():
+        k, _, v = line.partition(" ")
+        if k in keys:
+            n += _int(v) or 0
+    return n
+
+
+def cgroup_headroom_mb(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> float | None:
+    """Free memory under this process's own cgroup limits (MB), or None when no limit applies.
+
+    QA mem-fixes P3-5: the process's cgroup is resolved from /proc/self/cgroup (not assumed to be the namespace
+    root), and every ancestor with a limit counts (a systemd slice or a docker parent can hold the cap):
+      * v2: ``0::/path`` -> <root>/<path>/memory.max, memory.current, memory.stat (active_file + inactive_file are
+        page cache the kernel reclaims before OOM, so they count as free);
+      * v1: ``N:...memory...:/path`` -> <root>/memory/<path>/memory.limit_in_bytes, memory.usage_in_bytes,
+        memory.stat (total_active_file + total_inactive_file).
+    The tightest headroom over the path wins."""
+    text = _read(proc_cgroup)
+    if not text:
+        return None
+    best = None
+    for line in text.splitlines():
+        parts = line.strip().split(":", 2)
+        if len(parts) != 3:
+            continue
+        hid, controllers, path = parts
+        if hid == "0" and controllers == "":
+            base, v2 = root, True
+        elif "memory" in controllers.split(","):
+            base, v2 = os.path.join(root, "memory"), False
+            if not os.path.isdir(base):
+                base = root  # some hosts mount the v1 memory controller at the root
+        else:
+            continue
+        rel = path.strip("/")
+        chain = [rel]
+        while rel:
+            rel = os.path.dirname(rel)
+            chain.append(rel)
+        for c in chain:
+            d = os.path.join(base, c) if c else base
+            if v2:
+                limit = (_read(os.path.join(d, "memory.max")) or "").strip()
+                if not limit or limit == "max":
+                    continue
+                lim, cur = _int(limit), _int(_read(os.path.join(d, "memory.current")))
+                rec = _stat_reclaimable(_read(os.path.join(d, "memory.stat")), ("active_file", "inactive_file"))
+            else:
+                lim = _int(_read(os.path.join(d, "memory.limit_in_bytes")))
+                if lim is None or lim >= (1 << 60):  # v1 "unlimited" is a huge number
+                    continue
+                cur = _int(_read(os.path.join(d, "memory.usage_in_bytes")))
+                rec = _stat_reclaimable(_read(os.path.join(d, "memory.stat")),
+                                        ("total_active_file", "total_inactive_file"))
+            if lim is None or cur is None:
+                continue
+            free = (lim - cur + rec) / (1024.0 * 1024.0)
+            best = free if best is None else min(best, free)
+    return best
+
+
 def available_mb() -> float:
-    """Memory a heavy step can use now (MB): min(host MemAvailable, cgroup v2 headroom). inf if unknown."""
+    """Memory a heavy step can use now (MB): min(host MemAvailable from /proc/meminfo, this process's cgroup
+    headroom). inf if neither is known."""
     best = float("inf")
     info = _read("/proc/meminfo")
     if info:
@@ -47,18 +118,9 @@ def available_mb() -> float:
             if line.startswith("MemAvailable:"):
                 best = min(best, int(line.split()[1]) / 1024.0)
                 break
-    limit = (_read("/sys/fs/cgroup/memory.max") or "").strip()
-    if limit and limit != "max":
-        try:
-            cur = int((_read("/sys/fs/cgroup/memory.current") or "0").strip())
-            reclaimable = 0
-            for line in (_read("/sys/fs/cgroup/memory.stat") or "").splitlines():
-                k, _, v = line.partition(" ")
-                if k in ("inactive_file", "active_file"):
-                    reclaimable += int(v)  # page cache (memory maps, read files) the kernel drops before OOM
-            best = min(best, (int(limit) - cur + reclaimable) / (1024.0 * 1024.0))
-        except ValueError:
-            pass
+    cg = cgroup_headroom_mb()
+    if cg is not None:
+        best = min(best, cg)
     return best
 
 

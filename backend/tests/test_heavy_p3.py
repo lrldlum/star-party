@@ -58,3 +58,52 @@ def test_per_light_waits_share_the_job_clock(short_memory):
         t = time.monotonic()
         heavy.wait_memory("recalibrate a light")
         assert time.monotonic() - t < 0.5  # the slot's own wait already used the job's 1 s
+
+
+# ------------------------------------------------------------ P3-5: the process's own cgroup
+MB = 1024 * 1024
+
+
+def _w(p, text):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+
+
+def test_cgroup_v2_resolved_from_proc_self(tmp_path):
+    root = tmp_path / "cg"
+    _w(tmp_path / "self", "0::/system.slice/stacktogether-api.service\n")
+    svc = root / "system.slice" / "stacktogether-api.service"
+    _w(svc / "memory.max", f"{6144 * MB}\n")
+    _w(svc / "memory.current", f"{5000 * MB}\n")
+    _w(svc / "memory.stat", f"anon {4000 * MB}\nactive_file {300 * MB}\ninactive_file {200 * MB}\n")
+    _w(root / "memory.max", "max\n")  # the namespace root has no limit: the old check saw nothing
+    got = heavy.cgroup_headroom_mb(str(tmp_path / "self"), str(root))
+    assert got == pytest.approx(6144 - 5000 + 500)
+
+
+def test_cgroup_v2_parent_limit_counts(tmp_path):
+    root = tmp_path / "cg"
+    _w(tmp_path / "self", "0::/a.slice/b.service\n")
+    _w(root / "a.slice" / "memory.max", f"{2000 * MB}\n")
+    _w(root / "a.slice" / "memory.current", f"{1900 * MB}\n")
+    _w(root / "a.slice" / "memory.stat", "inactive_file 0\n")
+    _w(root / "a.slice" / "b.service" / "memory.max", "max\n")
+    assert heavy.cgroup_headroom_mb(str(tmp_path / "self"), str(root)) == pytest.approx(100)
+
+
+def test_cgroup_v1(tmp_path):
+    root = tmp_path / "cg"
+    _w(tmp_path / "self", "12:cpu,cpuacct:/x\n9:memory:/docker/abc\n0::/\n")
+    d = root / "memory" / "docker" / "abc"
+    _w(d / "memory.limit_in_bytes", f"{3072 * MB}\n")
+    _w(d / "memory.usage_in_bytes", f"{3000 * MB}\n")
+    _w(d / "memory.stat", f"total_inactive_file {100 * MB}\ntotal_active_file {28 * MB}\n")
+    _w(root / "memory" / "memory.limit_in_bytes", f"{(1 << 63) - 4096}\n")  # unlimited root
+    assert heavy.cgroup_headroom_mb(str(tmp_path / "self"), str(root)) == pytest.approx(200)
+
+
+def test_no_cgroup_falls_back_to_meminfo(tmp_path, monkeypatch):
+    assert heavy.cgroup_headroom_mb(str(tmp_path / "missing"), str(tmp_path)) is None
+    monkeypatch.setattr(heavy, "cgroup_headroom_mb", lambda *a, **k: None)
+    v = heavy.available_mb()
+    assert 0 < v < float("inf")  # MemAvailable
