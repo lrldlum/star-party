@@ -19,7 +19,7 @@ import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath } from "../names";
 import { FITS_BLOCK, parseFitsHeader } from "../fits";
-import { frameRankOf, httpSender, UploadItem, UploadQueue } from "../uploadQueue";
+import { frameRankOf, httpSender, parseRetryAfter, UploadItem, UploadQueue } from "../uploadQueue";
 import { LightStream, resumableSend, StreamHttp, StreamRegistry } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
@@ -221,7 +221,8 @@ const streamHttp: StreamHttp = async (method, path, init) => {
     const text = await r.text();
     let parsed: any = {};
     try { parsed = text ? JSON.parse(text) : {}; } catch { /* not JSON */ }
-    return { status: r.status, body: parsed };
+    // QA 44e5528 bug 2: the stream's resume path needs the server's Retry-After (429/503).
+    return { status: r.status, body: parsed, retryAfterMs: parseRetryAfter(r.headers?.get?.("Retry-After")) };
   } finally {
     clearTimeout(timer);
   }
