@@ -27,6 +27,59 @@ The sweep also removes **@example.com accounts on the live api older than 12 h t
 (admin API, same guards). It only *reports* (never deletes) unclaimed look-alikes such as a running `sptest` project
 or a non-empty `testapi-data` with no registry.
 
+## Live vs throwaway targets (QA feedback round, 2026-11-23 15:05 UTC)
+
+The id guards (user 4, party 3, stack `fc32ed885bdb`, any stack with member 4) apply when the account's target is
+**LIVE**. Live is decided positively, and any doubt counts as live:
+
+- api: port 8741, a tunnel URL, or a listener whose process/container belongs to the live stack (a `repo-*` container,
+  a cmdline that mentions 8741, a `DATABASE_URL` on :5433/`repo-db`/`@db:`, a DATA_DIR under live data, or a process
+  that can see `fc32ed885bdb`). A port nobody listens on isn't live, but a listener that can't be identified is.
+- db: no `db` given (so the default lookup is the live DB), `repo-db-1`, port 5433, or any container/process that
+  fails the checks above.
+- A throwaway rig (your own api + your own Postgres, e.g. 28741/28432) **may** clean its own users/parties 3/4.
+  `justin.l.belanger@gmail.com` and every non-@example.com email stay refused everywhere, live or not.
+- Check: `testclean.py check api URL`, `check db pg:127.0.0.1:PORT`.
+
+**Gone means done.** If an account's api is unreachable and its target is verifiably gone (api port closed, db
+container absent or pg port closed, and its data dir gone or covered by a path in the same registry), it is recorded
+as cleaned rather than as a leftover, so `sweep` stops retrying. 8741 and a missing db are never "gone".
+`testclean.py finish REG --note "..."` archives a registry by hand with a note.
+
+## Two runs in the same dirs
+
+- `tc_begin LABEL [DIR...]` (`new --dirs`): before the new run starts it finishes every **dead-owner** registry
+  that claims paths inside those dirs, so stale state is cleared first.
+- Each registered path gets a `.tc-owner` marker (`{"id","started"}`). When a registry is finished, it skips any
+  item that a still-running or later-started registry also claims, or whose marker names a newer run. A stale
+  registry can't delete a newer run's data.
+
+## Host-run Postgres
+
+Before deleting a registered path, the cleaner looks for `postmaster.pid` up to 2 levels deep. If that postgres is
+running and is verified as that dir (the pid file's data dir and the process cwd both equal the dir), it runs
+`pg_ctl -D <dir> stop -m fast` (pg_ctl from the running binary's dir), falls back to SIGTERM to that verified pid,
+and waits up to 30 s. A pid that isn't a running postgres is treated as stale. An unverified or still-running
+postmaster leaves its dir in place and is reported as a leftover. A live pgdata dir is never deleted. So QA can go
+back to host Postgres: just register `$RUN/pgdata`.
+
+## Declared allowlist roots (`TC_ALLOW_ROOTS`)
+
+`TC_ALLOW_ROOTS="/abs/dir ..." tc_begin LABEL` (`new --allow-root DIR`, repeatable) lets a run register any path
+**strictly inside** those dirs. The rules:
+
+- The root must be absolute, not a symlink, and not inside a git tree.
+- It can't be or hold anything on the never-touch list, and it can't be `/workspace/astro`, `/workspace/reviewer`,
+  `/home/box`, `testruns/`, a worktree, or `/tmp` itself.
+- It must be a QA `run-*` dir, a dir under `/tmp`, or a **fresh** dir (missing or empty when the run is declared)
+  at least 2 levels under `/workspace`. You can't declare an existing dir that has content, such as
+  `/workspace/astro/qa`.
+- Each path's realpath and lexical path must both be inside the root, so symlink escapes are refused.
+- Roots are stored in the registry header and re-checked at cleanup.
+- Check: `testclean.py check root DIR`.
+
+The cleaner also never signals itself or its own ancestors (QA T0).
+
 ## Never touched (refused in code; `python3 -m unittest -v test_testclean` proves each refusal)
 
 user 4 / `justin.l.belanger@gmail.com` and any non-@example.com account; party 3; stack `fc32ed885bdb` and any stack
@@ -73,10 +126,11 @@ In `run_all.sh` (or each `misc*.sh`), right after `set`:
 
 ```bash
 source /workspace/astro/repo/deploy/testclean/tc.sh
-tc_begin qa-$SHA
-tc_add path path=$RUN/data ; tc_add path path=$RUN/pgdata      # your throwaway api data (allowed: run-*/data, run-*/pgdata)
+TC_ALLOW_ROOTS="$RUN" tc_begin qa-$SHA "$RUN"   # reclaims a dead earlier run in $RUN first; anything under $RUN may be registered
+tc_path $RUN/data ; tc_path $RUN/pgdata          # host pg on pgdata is stopped (pg_ctl -D ... stop -m fast) before removal
 tc_container qa-mem-api-$(basename $RUN) ; tc_container qa-sp-asiair-<x>
-# for host-run apis/proxies/bridges: tc_pid <pid>   (stop pg first or register the pg pid: pg_ctl -D $RUN/pgdata stop)
+# for host-run apis/proxies/bridges: tc_pid <pid>
+# you can drop your own same-dir reclaim/pkill logic: tc_begin does it, and kill_tree never signals the cleaner's ancestors
 ```
 
 and in `api_e2e.ts` after signup: append `{"kind":"account","email":E,"api":API,"db":"pg:127.0.0.1:<pgport>"}` to
