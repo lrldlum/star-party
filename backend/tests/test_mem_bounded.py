@@ -452,6 +452,62 @@ def test_available_mb_reads_meminfo():
 
 
 # ------------------------------------------------------------ QA mem-fixes P3-2/P3-3: fewer writes, no tmp files
+def test_recalibration_writes_each_frame_once_and_leaves_no_tmp_files(tmp_path, monkeypatch):
+    """Each light's registered frame is written once, straight into its new cache file (4e49d0f+mem-fixes wrote
+    3 frame-sized files per light: tmp rgb, tmp aligned, cache). The colour scratch frame is an unlinked file, so
+    tmp/ never holds a file, even while a light is being processed. The reference light's cache is unchanged."""
+    import app.engine.session as sess
+    from app.engine.integrate import Normalization
+
+    rig = justin_rig(vignetting=0.3, width=640, height=480)
+    calf = write_calibration(tmp_path / "cal", rig, 60.0, n=3)
+    lights = write_lights(tmp_path / "l", rig, 3)
+    s = StackSession.create(tmp_path / "s", live={"write_outputs": False})
+    s.join("justin", "Justin", host=True)
+    for p in lights:
+        s.add_sub("justin", p, integrate_now=False)
+    s.set_calibration("justin", bias=calf["bias"], darks=calf["darks"], flats=calf["flats"])
+    counts = {"named": 0, "anon": 0, "copy": 0, "tmp_seen": []}
+    real_named, real_anon, real_copy = sess._tmp_memmap, sess._anon_memmap, sess._write_cache_banded
+
+    def named(path, shape, tmp_files):
+        counts["named"] += 1
+        assert path.parent.name == "cache"  # only cache temp files are named
+        return real_named(path, shape, tmp_files)
+
+    def anon(dirpath, shape):
+        counts["anon"] += 1
+        a = real_anon(dirpath, shape)
+        counts["tmp_seen"].append(sorted(p.name for p in dirpath.iterdir()))
+        return a
+
+    def copy(*a, **k):
+        counts["copy"] += 1
+        return real_copy(*a, **k)
+
+    monkeypatch.setattr(sess, "_tmp_memmap", named)
+    monkeypatch.setattr(sess, "_anon_memmap", anon)
+    monkeypatch.setattr(sess, "_write_cache_banded", copy)
+    res = s.recalibrate("justin", integrate_now=False)
+    assert len(res["recalibrated"]) == 3
+    assert counts["named"] == 3 and counts["copy"] == 0  # one frame-sized write per light
+    assert counts["anon"] == 2  # the two non-reference lights' colour frames
+    assert counts["tmp_seen"] == [[], []]  # unlinked: nothing visible in tmp/ while in use
+    assert not list((s.root / "tmp").glob("*")) and not list((s.root / "cache").glob(".*"))
+    # the reference light (debayered straight into its cache file) matches the whole-frame pipeline
+    s = StackSession(s.root)
+    ref_sid = s.m["reference"]["sub"]
+    cal = s._load_calibration("justin", "default")
+    data, _, info = load_fits(s._raw_path(ref_sid))
+    data = old_apply(cal, data, info.exptime)
+    data, _ = old_cosmetic(data, cfa=True)
+    want = Normalization.from_dict(s.m["subs"][ref_sid]["normalization"]).apply(old_debayer(data, info.bayerpat))
+    got = np.load(s.root / "cache" / f"{ref_sid}.npy")
+    ok = np.isfinite(want)
+    err = np.abs(got[ok] - want[ok]) / float(np.nanmedian(np.abs(want)))
+    assert err.max() < 1e-4, err.max()
+
+
 def test_anon_memmap_is_unlinked_and_freed(tmp_path):
     from app.engine.session import _anon_memmap
     a = _anon_memmap(tmp_path / "t", (64, 32, 3))
@@ -485,5 +541,5 @@ def test_recalibration_scratch_frames_never_appear_in_tmp(tmp_path, monkeypatch)
 
     monkeypatch.setattr(sess, "_anon_memmap", anon)
     assert len(s.recalibrate("justin", integrate_now=False)["recalibrated"]) == 3
-    assert len(seen) == 5 and all(x == [] for x in seen)  # 3 colour + 2 registered scratch frames, none visible
+    assert len(seen) == 2 and all(x == [] for x in seen)  # the 2 non-reference colour frames, none visible
     assert not list((s.root / "tmp").glob("*")) and not list((s.root / "cache").glob(".*"))
