@@ -158,7 +158,10 @@ def container_refusal(name: str, labels: dict | None = None) -> str | None:
     return None
 
 
-def stack_refusal(stack_id: str, manifest: dict | None) -> str | None:
+def stack_refusal(stack_id: str, manifest: dict | None, live: bool = True) -> str | None:
+    """The id rules protect Justin's data on the LIVE stack; live=False only for a positively throwaway target."""
+    if not live:
+        return None
     if stack_id in PROTECTED_STACK_IDS:
         return "protected stack"
     if manifest is not None:
@@ -251,6 +254,153 @@ def api_defaults(api: str) -> dict:
     if api == SPTEST_API:
         return {"db": "docker:sptest-db-test-1", "data_dir": str(ASTRO / "testapi-data"), "isolated": True}
     return {"db": None, "data_dir": None, "isolated": False}
+
+
+LIVE_DB_HOST_PORTS = {5433}  # repo-db-1 publishes 5433 on the host
+LIVE_PROC_RE = re.compile(r"(?<!\d)8741(?!\d)")
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def _listener_pid(port: int) -> int | None:
+    r = sh(["sudo", "-n", "ss", "-ltnpH", f"sport = :{int(port)}"], 15)
+    m = re.search(r"pid=(\d+)", r.stdout or "")
+    return int(m.group(1)) if m else None
+
+
+def _port_listening(port: int) -> bool | None:
+    r = sh(["ss", "-ltnH", f"sport = :{int(port)}"], 15)
+    if r.returncode != 0:
+        return None
+    return bool(r.stdout.strip())
+
+
+def _sudo_read(path: str) -> bytes | None:
+    r = subprocess.run(["sudo", "-n", "cat", path], capture_output=True, timeout=15)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _container_by_ip(ip: str) -> str | None:
+    ids = docker("ps", "-q", timeout=30).stdout.split()
+    if not ids:
+        return None
+    r = docker("inspect", "-f", "{{.Name}} {{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", *ids, timeout=30)
+    for line in r.stdout.splitlines():
+        parts = line.split()
+        if ip in parts[1:]:
+            return parts[0].lstrip("/")
+    return None
+
+
+def _container_is_live(name: str) -> str | None:
+    """Why a container is (or may be) live; None only when positively not part of the live stack."""
+    if not name:
+        return "unknown container"
+    if PROTECTED_CONTAINER_RE.match(name):
+        return f"live container {name}"
+    labels = container_labels(name)
+    if labels is None:
+        return f"cannot inspect container {name}"
+    if labels.get("com.docker.compose.project") == LIVE_PROJECT and labels.get("com.docker.compose.service") in {"api", "worker", "db", "minio"}:
+        return f"live compose service container {name}"
+    r = docker("inspect", "-f", "{{json .HostConfig.PortBindings}}|{{range .Mounts}}{{.Source}} {{end}}", name, timeout=20)
+    binds, _, mounts = r.stdout.partition("|")
+    if any(f'"HostPort":"{p}"' in binds for p in LIVE_DB_HOST_PORTS) or '"HostPort":"8741"' in binds:
+        return f"container {name} publishes a live port"
+    for m in mounts.split():
+        if os.path.realpath(m) == str(ASTRO / "data") or _under(Path(os.path.realpath(m)), ASTRO / "data"):
+            return f"container {name} mounts live data"
+    return None
+
+
+def _process_is_live(pid: int) -> str | None:
+    """Why the process serving a port is (or may be) live; None only when positively a throwaway server."""
+    cmd = proc_cmd(pid) or (_sudo_read(f"/proc/{pid}/cmdline") or b"").replace(b"\0", b" ").decode("utf8", "replace")
+    if not cmd:
+        return f"cannot read pid {pid}"
+    if "docker-proxy" in cmd:
+        m = re.search(r"-container-ip\s+(\S+)", cmd)
+        name = _container_by_ip(m.group(1)) if m else None
+        return _container_is_live(name) if name else "docker-proxy for an unknown container"
+    if LIVE_PROC_RE.search(cmd):
+        return f"process {pid} mentions port 8741 ({cmd[:60]})"
+    env = _sudo_read(f"/proc/{pid}/environ")
+    if env is None:
+        return f"cannot read the environment of pid {pid}"
+    envd = dict(x.split("=", 1) for x in env.decode("utf8", "replace").split("\0") if "=" in x)
+    dburl = envd.get("DATABASE_URL", "")
+    if any(f":{p}/" in dburl for p in LIVE_DB_HOST_PORTS) or "repo-db" in dburl or "@db:" in dburl:
+        return f"pid {pid} uses the live database"
+    data = envd.get("DATA_DIR", "/tmp/stacktogether")
+    # the process's own view of its data dir (works for host and --network host container processes)
+    for sid in PROTECTED_STACK_IDS:
+        if sh(["sudo", "-n", "test", "-e", f"/proc/{pid}/root{data}/stacks/{sid}"], 10).returncode == 0:
+            return f"pid {pid} serves Justin's stack {sid}"
+    if _under(Path(os.path.realpath(data)), ASTRO / "data"):
+        return f"pid {pid} DATA_DIR is the live data dir"
+    return None
+
+
+def api_live_reason(api: str) -> str | None:
+    a = api_local(api)
+    if a == LIVE_API:
+        return "live api (8741 / tunnel)"
+    u = urllib.parse.urlparse(a)
+    if u.hostname not in LOOPBACK or not u.port:
+        return f"non-loopback api {a}"
+    if u.port == 8741:
+        return "live api port"
+    pid = _listener_pid(u.port)
+    if pid is None:
+        return None if _port_listening(u.port) is False else f"cannot identify the server on port {u.port}"
+    return _process_is_live(pid)
+
+
+def db_live_reason(db: str | None) -> str | None:
+    if not db:
+        return "no db registered"
+    if db.startswith("docker:"):
+        name = db[7:]
+        if name == LIVE_DB:
+            return "live db container"
+        if container_labels(name) is None:  # container gone -> nothing live behind it
+            return None if docker("info", timeout=20).returncode == 0 else "docker unavailable"
+        return _container_is_live(name)
+    if db.startswith("pg:"):
+        try:
+            _, host, port = db.split(":", 2)
+            port_i = int(port)
+        except ValueError:
+            return f"unparsable db {db}"
+        if host not in LOOPBACK:
+            return f"non-loopback db {db}"
+        if port_i in LIVE_DB_HOST_PORTS:
+            return "live db port"
+        pid = _listener_pid(port_i)
+        if pid is None:
+            return None if _port_listening(port_i) is False else f"cannot identify the server on port {port_i}"
+        cmd = proc_cmd(pid) or (_sudo_read(f"/proc/{pid}/cmdline") or b"").replace(b"\0", b" ").decode("utf8", "replace")
+        if "docker-proxy" in cmd:
+            return _process_is_live(pid)
+        m = re.search(r"-D\s+(\S+)", cmd)
+        if not m:
+            return f"cannot see the data dir of the postgres on port {port_i}"
+        dd = Path(os.path.realpath(m.group(1)))
+        if _under(dd, ASTRO / "data") or dd == ASTRO / "data":
+            return "postgres serving the live data dir"
+        return None
+    return f"unknown db spec {db}"
+
+
+def target_live_reason(api: str, db: str | None, data_dir: str | None) -> str | None:
+    """None only when api, db and data dir are all positively NOT live. Any doubt -> a reason (treated as live)."""
+    if data_dir:
+        dd = Path(os.path.realpath(data_dir))
+        if dd == ASTRO / "data" or _under(dd, ASTRO / "data"):
+            return "live data dir"
+        for sid in PROTECTED_STACK_IDS:
+            if (dd / "stacks" / sid).exists():
+                return f"data dir holds Justin's stack {sid}"
+    return api_live_reason(api) or db_live_reason(db)
 
 
 def psql(db: str | None, sql: str) -> list[str] | None:
@@ -366,6 +516,9 @@ def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str]) 
         db = its[0].get("db") or d["db"]
         data_dir = its[0].get("data_dir") or d["data_dir"]
         isolated = bool(its[0].get("isolated", d["isolated"]))
+        live_why = target_live_reason(api, db, data_dir)
+        live = live_why is not None
+        res.act(f"{api}: {'LIVE or not provably throwaway (' + live_why + '): user 4 / party 3 / fc32ed885bdb guards on' if live else 'throwaway target (api, db, data dir positively not live): id guards off, @example.com rule still on'}")
         health = http("GET", api + "/api/health", 10)[0]
         if health != 200 and isolated and ("sptest" in isolated_projects or its[0].get("project") in isolated_projects):
             res.act(f"{api} is down; its accounts live in a disposable DB that compose down -v removes")
@@ -387,13 +540,13 @@ def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str]) 
             if uid is None:
                 res.left(f"account {email}: no user id and DB {db} unreachable")
                 continue
-            if int(uid) in PROTECTED_USER_IDS:
+            if live and int(uid) in PROTECTED_USER_IDS:
                 res.refuse(f"account {email}: user id {uid} is protected")
                 continue
             parties = {int(x) for x in it.get("party_ids") or []}
             parties |= {int(x) for x in (psql(db, f"select id from parties where host_user_id={int(uid)}") or [])}
             for pid in sorted(parties):
-                if pid in PROTECTED_PARTY_IDS:
+                if live and pid in PROTECTED_PARTY_IDS:
                     res.refuse(f"party {pid}: protected")
                     continue
                 st, body = http("DELETE", f"{api}/api/admin/parties/{pid}?confirm_host_email={urllib.parse.quote(email)}")
@@ -432,7 +585,7 @@ def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str]) 
                 mine = (pid is not None and pid in deleted_parties) or (pid is None and members and members <= deleted_users)
                 if not mine:
                     continue
-                why = stack_refusal(sd.name, man)
+                why = stack_refusal(sd.name, man, live)
                 if why:
                     res.refuse(f"stack {sd.name}: {why}")
                     continue
@@ -716,7 +869,7 @@ def main() -> int:
     a = sub.add_parser("finish"); a.add_argument("reg"); a.add_argument("--quiet", action="store_true")
     a = sub.add_parser("sweep"); a.add_argument("--dry-run", action="store_true"); a.add_argument("--stale-live-hours", type=float, default=12.0)
     sub.add_parser("measure")
-    a = sub.add_parser("check"); a.add_argument("what", choices=["path", "email", "project", "container", "stack"]); a.add_argument("value")
+    a = sub.add_parser("check"); a.add_argument("what", choices=["path", "email", "project", "container", "stack", "api", "db"]); a.add_argument("value")
     ns = ap.parse_args()
     if ns.cmd == "new":
         print(new_registry(ns.label, ns.owner))
@@ -745,7 +898,8 @@ def main() -> int:
         print(json.dumps(measure(), indent=1))
     elif ns.cmd == "check":
         fn = {"path": path_refusal, "email": email_refusal, "project": project_refusal,
-              "container": lambda v: container_refusal(v, container_labels(v)), "stack": lambda v: stack_refusal(v, None)}[ns.what]
+              "container": lambda v: container_refusal(v, container_labels(v)), "stack": lambda v: stack_refusal(v, None),
+              "api": api_live_reason, "db": db_live_reason}[ns.what]
         why = fn(ns.value)
         print("REFUSE: " + why if why else "allowed")
         return 1 if why else 0

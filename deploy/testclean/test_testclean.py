@@ -18,6 +18,45 @@ import testclean as tc  # noqa: E402
 DEAD = "http://127.0.0.1:9"
 
 
+FAKE_API = r"""
+import http.server, json, os, shutil, sys
+DATA = os.environ.get("DATA_DIR", "")
+LOG = os.environ["FAKE_LOG"]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _ok(self, body):
+        b = json.dumps(body).encode(); self.send_response(200); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self): self._ok({"ok": True, "service": "stacktogether"})
+    def do_DELETE(self):
+        open(LOG, "a").write(self.path + "\n")
+        if "/api/admin/stacks/" in self.path:
+            sid = self.path.split("/api/admin/stacks/")[1].split("?")[0]
+            shutil.rmtree(os.path.join(DATA, "stacks", sid), ignore_errors=True)
+        self._ok({"deleted": self.path})
+s = http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H)
+s.serve_forever()
+"""
+
+
+def _free_port():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+def _start_fake_api(env_extra, argv_extra=()):
+    port = _free_port()
+    log = os.path.join(_T, f"fake-{port}.log")
+    env = {"PATH": os.environ["PATH"], "FAKE_LOG": log, **env_extra}
+    p = subprocess.Popen([sys.executable, "-c", FAKE_API, str(port), *argv_extra], env=env)
+    for _ in range(50):
+        if tc._port_listening(port):
+            break
+        time.sleep(0.1)
+    return p, f"http://127.0.0.1:{port}", log
+
+
 class Guards(unittest.TestCase):
     def test_protected_accounts(self):
         self.assertIsNotNone(tc.email_refusal("justin.l.belanger@gmail.com"))
@@ -111,6 +150,59 @@ class Guards(unittest.TestCase):
         tc.sweep(dry=False, stale_hours=0)
         self.assertFalse(os.path.exists(d))
         self.assertFalse(reg.exists())
+
+    def test_live_targets_are_detected_positively(self):
+        self.assertIsNotNone(tc.api_live_reason("http://127.0.0.1:8741"))
+        self.assertIsNotNone(tc.api_live_reason("https://whatever.trycloudflare.com"))
+        self.assertIsNotNone(tc.api_live_reason("http://10.1.2.3:28741"))
+        self.assertIsNotNone(tc.db_live_reason("docker:repo-db-1"))
+        self.assertIsNotNone(tc.db_live_reason("pg:127.0.0.1:5433"))
+        self.assertIsNotNone(tc.db_live_reason(None))  # doubt -> live
+        self.assertIsNotNone(tc.target_live_reason(DEAD, "pg:127.0.0.1:28999", "/workspace/astro/data/spool"))
+        # a local server that proxies to 8741, uses the live DB port, or serves the live data dir is live
+        for env, argv in (({"DATA_DIR": _T}, ("--target", "http://127.0.0.1:8741")),
+                          ({"DATA_DIR": _T, "DATABASE_URL": "postgresql+psycopg://stack@host.docker.internal:5433/x"}, ()),
+                          ({"DATA_DIR": "/workspace/astro/data/spool", "DATABASE_URL": "sqlite://"}, ())):
+            p, api, _ = _start_fake_api(env, argv)
+            try:
+                self.assertIsNotNone(tc.api_live_reason(api), (env, argv))
+            finally:
+                p.kill(); p.wait()
+
+    def test_throwaway_target_is_allowed_and_ids_3_4_are_cleaned(self):
+        data = tempfile.mkdtemp(prefix="sp-test.rigdata-")
+        sd = Path(data, "stacks", "aaaabbbbcccc")
+        sd.mkdir(parents=True)
+        (sd / "manifest.json").write_text(json.dumps({"party_id": 3, "members": {"4": {}}}))
+        p, api, log = _start_fake_api({"DATA_DIR": data, "DATABASE_URL": "postgresql+psycopg://stack@127.0.0.1:28999/x"})
+        try:
+            self.assertIsNone(tc.api_live_reason(api))
+            item = {"email": "guest4@example.com", "user_id": 4, "party_ids": [3], "api": api,
+                    "db": "docker:sp-test-no-such-container", "data_dir": data}
+            self.assertIsNone(tc.target_live_reason(api, item["db"], data))
+            r = tc.Result()
+            tc.clean_accounts([item], r, set())
+            self.assertEqual(r.refused, [])
+            calls = Path(log).read_text()
+            self.assertIn("/api/admin/parties/3?", calls)
+            self.assertIn("/api/admin/users/4?", calls)
+            self.assertIn("/api/admin/stacks/aaaabbbbcccc", calls)
+            self.assertFalse(sd.exists())
+            # the same ids against a live db spec are still refused, before any delete
+            Path(log).write_text("")
+            r = tc.Result()
+            tc.clean_accounts([{**item, "db": "pg:127.0.0.1:5433"}], r, set())
+            self.assertTrue(any("user id 4 is protected" in x for x in r.refused), r.refused)
+            self.assertEqual(Path(log).read_text(), "")
+        finally:
+            p.kill(); p.wait()
+            import shutil
+            shutil.rmtree(data, ignore_errors=True)
+
+    def test_party_3_refused_when_db_is_live(self):
+        r = tc.Result()
+        tc.clean_accounts([{"email": "u99@example.com", "user_id": 99, "party_ids": [3], "api": DEAD, "db": "pg:127.0.0.1:5433"}], r, set())
+        self.assertTrue(any("party 3: protected" in x for x in r.refused), r.refused)
 
 
 def tearDownModule():
