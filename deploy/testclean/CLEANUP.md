@@ -135,3 +135,8 @@ tc_container qa-mem-api-$(basename $RUN) ; tc_container qa-sp-asiair-<x>
 
 and in `api_e2e.ts` after signup: append `{"kind":"account","email":E,"api":API,"db":"pg:127.0.0.1:<pgport>"}` to
 `$TC_REG` (the `db` lets the cleanup look up user/party ids in your own Postgres). Reports and evidence stay.
+
+Throwaway and rig APIs must start with `ADMIN_PROTECTED_PARTIES=` (empty). The live server leaves this unset, so it
+defaults to protecting party 3. That same default applies in every database, including a fresh rig DB, and then a
+rig party that happens to get id 3 cannot be deleted (409) until the rig is down. `rig/local_backend.sh` and
+`/workspace/astro/qa/compose.testapi.yml` set the empty value. Do not add it to the live `docker-compose.yml`.

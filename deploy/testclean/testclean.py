@@ -724,7 +724,11 @@ def clean_accounts(items: list[dict], res: Result, isolated_projects: set[str], 
                     deleted_parties.add(pid)
                     res.act(f"party {pid} ({email}) -> {st} {body[:120]}")
                 else:
-                    res.left(f"party {pid} ({email}): {st} {body[:160]}")
+                    hint = ""
+                    if not live and st == 409 and "is protected" in (body or ""):
+                        hint = (" (throwaway target: start the api with ADMIN_PROTECTED_PARTIES= "
+                                "so party ids in a fresh DB are not protected)")
+                    res.left(f"party {pid} ({email}): {st} {body[:160]}{hint}")
             for x in psql(db, f"select id from uploads where user_id={int(uid)}") or []:
                 spool_files.append(f"upload-{int(x)}.part")
             for x in psql(db, f"select id from subs where user_id={int(uid)}") or []:

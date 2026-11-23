@@ -29,6 +29,10 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self): self._ok({"ok": True, "service": "stacktogether"})
     def do_DELETE(self):
         open(LOG, "a").write(self.path + "\n")
+        if os.environ.get("FAKE_PARTY_409") and "/api/admin/parties/" in self.path:
+            b = json.dumps({"detail": "party 3 is protected; refusing"}).encode()
+            self.send_response(409); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            return
         if "/api/admin/stacks/" in self.path:
             sid = self.path.split("/api/admin/stacks/")[1].split("?")[0]
             shutil.rmtree(os.path.join(DATA, "stacks", sid), ignore_errors=True)
@@ -194,6 +198,21 @@ class Guards(unittest.TestCase):
             tc.clean_accounts([{**item, "db": "pg:127.0.0.1:5433"}], r, set())
             self.assertTrue(any("user id 4 is protected" in x for x in r.refused), r.refused)
             self.assertEqual(Path(log).read_text(), "")
+        finally:
+            p.kill(); p.wait()
+            import shutil
+            shutil.rmtree(data, ignore_errors=True)
+
+    def test_throwaway_protected_party_409_hints_at_empty_env(self):
+        data = tempfile.mkdtemp(prefix="sp-test.hint409-")
+        p, api, _ = _start_fake_api({"DATA_DIR": data, "DATABASE_URL": "postgresql+psycopg://stack@127.0.0.1:28999/x",
+                                     "FAKE_PARTY_409": "1"})
+        try:
+            r = tc.Result()
+            tc.clean_accounts([{"email": "p3@example.com", "user_id": 9, "party_ids": [3], "api": api,
+                                "db": "docker:sp-test-no-such-container", "data_dir": data}], r, set())
+            self.assertTrue(any("is protected" in x and "ADMIN_PROTECTED_PARTIES=" in x for x in r.leftovers), r.leftovers)
+            self.assertEqual(r.refused, [])
         finally:
             p.kill(); p.wait()
             import shutil
