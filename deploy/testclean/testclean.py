@@ -661,14 +661,18 @@ def sweep(dry: bool, stale_hours: float) -> dict:
                 add_item(tmp, "account", {"email": e, "api": LIVE_API})
             report["finished"].append(finish(tmp, "sweep-stale-live"))
     # report only: things that look like test leftovers but no registry owns them (never deleted automatically)
-    claimed_projects = set()
+    claimed_projects, claimed_containers = set(), set()
     for reg in RUNS.glob("*.jsonl"):
         try:
-            claimed_projects |= {it.get("project") for it in load(reg)[1] if it["kind"] == "compose"}
+            its = load(reg)[1]
         except Exception:
-            pass
+            continue
+        claimed_projects |= {it.get("project") for it in its if it["kind"] == "compose"}
+        claimed_containers |= {it.get("name") for it in its if it["kind"] == "container"}
     for name in docker("ps", "-a", "--format", "{{.Names}}", timeout=30).stdout.split():
-        if (name.startswith("sptest-") and "sptest" not in claimed_projects) or name.startswith("sp-pytest-") or name.startswith("tc-"):
+        if name in claimed_containers:
+            continue
+        if (name.startswith("sptest-") and "sptest" not in claimed_projects) or name.startswith(("sp-pytest-", "sp-probe-", "tc-")):
             report["unclaimed_report_only"].append(f"container {name}")
     try:
         if any(os.scandir(ASTRO / "testapi-data")) and "sptest" not in claimed_projects:
