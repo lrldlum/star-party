@@ -44,6 +44,8 @@ The id guards (user 4, party 3, stack `fc32ed885bdb`, any stack with member 4) a
 **Gone means done.** If an account's api is unreachable and its target is verifiably gone (api port closed, db
 container absent or pg port closed, and its data dir gone or covered by a path in the same registry), it is recorded
 as cleaned rather than as a leftover, so `sweep` stops retrying. 8741 and a missing db are never "gone".
+If a party or user could not be deleted (timeout or refusal) but the same finish then removes that target's db/data
+dir and the api port is closed, the leftover is re-checked and recorded as gone.
 `testclean.py finish REG --note "..."` archives a registry by hand with a note.
 
 ## Two runs in the same dirs

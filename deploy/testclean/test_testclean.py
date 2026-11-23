@@ -218,6 +218,40 @@ class Guards(unittest.TestCase):
             import shutil
             shutil.rmtree(data, ignore_errors=True)
 
+    def test_unresolved_account_is_rechecked_after_dirs_are_removed(self):
+        # QA T6: a party the api could not delete stays a leftover until the same finish
+        # removes the db/data dir and the api is down; then it is gone, no retry needed.
+        data = tempfile.mkdtemp(prefix="sp-test.recheck-")
+        Path(data, "keep.txt").write_text("x")
+        pgport = _free_port()
+        p, api, _ = _start_fake_api({"DATA_DIR": data, "DATABASE_URL": f"postgresql+psycopg://stack@127.0.0.1:{pgport}/x",
+                                     "FAKE_PARTY_409": "1"})
+        try:
+            # without path removal / api down, the 409 is a leftover
+            r = tc.Result()
+            item = {"email": "late@example.com", "user_id": 9, "party_ids": [3], "api": api,
+                    "db": f"pg:127.0.0.1:{pgport}", "data_dir": data}
+            tc.clean_accounts([item], r, set())
+            self.assertTrue(any("party 3" in x for x in r.leftovers), r.leftovers)
+            tc.resolve_gone_accounts([item], r, [data])
+            self.assertTrue(any("party 3" in x for x in r.leftovers), "api still up, must not count as gone")
+            # same finish: kill the api, remove the data dir, then re-check
+            reg = tc.new_registry("recheck", os.getpid())
+            tc.add_item(reg, "account", item)
+            tc.add_item(reg, "pid", {"pid": p.pid, "start": tc.proc_start(p.pid)})
+            tc.add_item(reg, "path", {"path": data})
+            out = tc.finish(reg)
+            self.assertTrue(out["ok"], out)
+            self.assertFalse(any("party 3" in x for x in out["leftovers"]), out)
+            self.assertTrue(any("target now gone" in a for a in out["actions"]), out["actions"])
+            self.assertFalse(os.path.exists(data))
+            self.assertIsNotNone(p.wait(timeout=5))
+        finally:
+            if p.poll() is None:
+                p.kill(); p.wait()
+            import shutil
+            shutil.rmtree(data, ignore_errors=True)
+
     def test_party_3_refused_when_db_is_live(self):
         r = tc.Result()
         tc.clean_accounts([{"email": "u99@example.com", "user_id": 99, "party_ids": [3], "api": DEAD, "db": "pg:127.0.0.1:5433"}], r, set())

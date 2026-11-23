@@ -1002,6 +1002,36 @@ def clean_path(it: dict, res: Result, ctx: dict | None = None) -> None:
         res.act(f"path {p}{' contents' if contents else ''} removed")
 
 
+
+def resolve_gone_accounts(items: list[dict], res: Result, registered_paths: list[str] | None = None) -> None:
+    """After path removal in the same finish: a throwaway target that is now fully gone is no longer a leftover
+    (a party the api could not delete is gone with its db/data dir). Live targets are never 'gone'."""
+    if not items or not res.leftovers:
+        return
+    by_api: dict[str, list[dict]] = {}
+    for it in items:
+        by_api.setdefault(api_local(it.get("api")), []).append(it)
+    for api, its in by_api.items():
+        d = api_defaults(api)
+        db = its[0].get("db") or d["db"]
+        data_dir = its[0].get("data_dir") or d["data_dir"]
+        if target_live_reason(api, db, data_dir) is not None:
+            continue
+        gone = target_gone(api, db, data_dir, registered_paths or [])
+        if not gone:
+            continue
+        emails = {(it.get("email") or "").lower() for it in its if (it.get("email") or "").strip()}
+        data_real = os.path.realpath(data_dir) if data_dir else None
+        kept = []
+        for left in res.leftovers:
+            drop = any(e in left.lower() for e in emails) or (data_real is not None and data_real in left)
+            if drop:
+                res.act(f"{left}: target now gone ({gone})")
+            else:
+                kept.append(left)
+        res.leftovers[:] = kept
+
+
 def finish(reg: Path, reason: str = "finish", note: str | None = None) -> dict:
     with open(reg, "a+") as lockf:
         try:
@@ -1027,6 +1057,7 @@ def finish(reg: Path, reason: str = "finish", note: str | None = None) -> dict:
         for it in items:
             if it["kind"] == "path":
                 clean_path(it, res, ctx)
+        resolve_gone_accounts([it for it in items if it["kind"] == "account"], res, paths)
         unknown = [it["kind"] for it in items if it["kind"] not in {"account", "pid", "container", "compose", "path"}]
         for k in unknown:
             res.refuse(f"unknown item kind {k!r}")
