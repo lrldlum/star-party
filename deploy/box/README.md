@@ -5,12 +5,21 @@ enabled in /etc/systemd/system for a systemd host but never run here. What actua
 
 - `supervisor.sh loop` (started by `start-supervisor.sh`, pid in /workspace/astro/supervisor.pid,
   log /workspace/astro/supervisor.log). Every 5 minutes it starts dockerd, the compose stack,
-  the edge forwarder (cf-edge-forward.py) and cloudflared only if they are missing, then runs the
-  watchdog. It never kills or restarts a running process. A freshly started quick tunnel gets a NEW URL.
+  the edge forwarder (cf-edge-forward.py) and cloudflared only if they are missing, then runs
+  `recover-stale-tunnel.sh` and the watchdog. It never kills or restarts the api/worker/db
+  containers or the edge forwarder. A running cloudflared is restarted only when local
+  `/api/health` is 200, public tunnel health has failed for 2+ consecutive checks or about
+  10 minutes, and recent `tunnel.log` lines show `Tunnel not found` or no
+  `Registered tunnel connection` has appeared since the last start (at most once per 15
+  minutes; logged as `TUNNEL_RESTART old=... new=...`). A freshly started quick tunnel gets a NEW URL.
+- `recover-stale-tunnel.sh`: the helper the supervisor calls each loop. `DRY_RUN=1` evaluates
+  the decision and changes nothing; `selftest` runs stubbed decision tests and never touches
+  the live tunnel; `start` is the shared quick-tunnel start command used by `ensure_cloudflared`.
 - `tunnel-watchdog.sh` (read-only): newest trycloudflare URL in /workspace/astro/tunnel.log plus
   /api/health through it, compared with /workspace/astro/tunnel_url.txt. Changes and failures go to
   /workspace/astro/tunnel_alerts.log; current state in /workspace/astro/tunnel_status.json
-  ({url, healthy, changed_at, checked_at}).
+  ({url, healthy, changed_at, checked_at}). After a tunnel restart the recover helper also
+  runs the watchdog and `publish-server-config.sh` (server.json only).
 
 After a box restart nothing starts automatically: run `deploy/box/start-supervisor.sh` (idempotent).
 Containers also have `restart: unless-stopped`, so they come back whenever dockerd starts.

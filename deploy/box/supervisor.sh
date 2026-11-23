@@ -2,7 +2,13 @@
 # Box supervisor for Star Party (this box's PID 1 is tini, not systemd, and there is no cron).
 # Every loop: install docker/cloudflared if the box wiped /usr, then start dockerd / the compose stack /
 # the edge forwarder / cloudflared ONLY if missing, take an hourly DB dump (db-backup.sh, keeps 48),
-# and run the read-only tunnel watchdog every 5 minutes. It never kills or restarts a running process.
+# recover a running-but-dead quick tunnel (recover-stale-tunnel.sh), and run the read-only tunnel
+# watchdog every 5 minutes.
+# It never kills or restarts the api/worker/db containers or the edge forwarder.
+# A running cloudflared is restarted only when ALL of: local /api/health is 200, public tunnel
+# health has failed for 2+ consecutive checks or about 10 minutes, and recent tunnel.log lines
+# show 'Tunnel not found' or no 'Registered tunnel connection' has appeared since the last start.
+# Restarts are at most once per 15 minutes; each is logged as TUNNEL_RESTART old=... new=....
 set -u
 ASTRO=${ASTRO:-/workspace/astro}
 REPO=$ASTRO/repo
@@ -50,13 +56,20 @@ ensure_forwarder() {
 ensure_cloudflared() {
   pgrep -f 'cloudflared tunnel --url http://127.0.0.1:8741' >/dev/null && return 0
   log "cloudflared not running; starting a quick tunnel (the URL WILL change; the watchdog will alert)"
-  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --url http://127.0.0.1:8741 --edge 127.0.0.1:7844 --protocol http2 --no-autoupdate --no-prechecks >> "$ASTRO/tunnel.log" 2>&1 &)
+  # Same start command lives in recover-stale-tunnel.sh start_quick_tunnel; keep them in lockstep.
+  "$OPS/recover-stale-tunnel.sh" start
+}
+
+recover_stale_tunnel() {
+  # May restart a running cloudflared only under the conditions in recover-stale-tunnel.sh.
+  # Never touches api/worker/db or the edge forwarder. DRY_RUN=1 is a no-op restart-wise.
+  "$OPS/recover-stale-tunnel.sh" run || log "recover-stale-tunnel exited $?"
 }
 
 case "${1:-loop}" in
   once)
     ensure_packages
-    ensure_docker && ensure_stack; ensure_forwarder; ensure_cloudflared; sleep 20; "$OPS/tunnel-watchdog.sh" ;;
+    ensure_docker && ensure_stack; ensure_forwarder; ensure_cloudflared; sleep 20; recover_stale_tunnel; "$OPS/tunnel-watchdog.sh" ;;
   loop)
     echo $$ > "$ASTRO/supervisor.pid"
     log "supervisor started pid $$"
@@ -65,6 +78,7 @@ case "${1:-loop}" in
       ensure_docker && ensure_stack && ensure_backup
       ensure_forwarder
       ensure_cloudflared
+      recover_stale_tunnel
       "$OPS/tunnel-watchdog.sh" || log "watchdog exited $?"
       sleep "$INTERVAL"
     done ;;
