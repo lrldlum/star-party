@@ -37,8 +37,8 @@ def test_full_jpg_has_no_zeroed_channels_at_1to1_and_a_neutral_black(client, tmp
     # The display itself has no channel below the floor; what is left after JPEG is ringing next to stars
     # (synthetic field: 0.079 % without the floor, 0.039 % with it).
     assert zero <= 0.0005, f"{zero:.4%} of 1:1 pixels have a channel at 0"
-    lows = [np.percentile(a[..., c], 0.1) for c in range(3)]
-    assert max(lows) - min(lows) <= 3, lows  # the same black level in R, G and B
+    sky = [float(np.median(a[..., c])) for c in range(3)]
+    assert max(sky) - min(sky) <= 3, sky  # neutral sky at 1:1 (QA saw a cast of 5)
 
 
 def test_black_floor_is_common_and_small():
