@@ -27,7 +27,7 @@
         "enterpriseProvisioning": "adhoc"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://deluxe-interval-convertible-stopped.trycloudflare.com",
+        "EXPO_PUBLIC_API_URL": "https://rental-value-cherry-yourself.trycloudflare.com",
         "EXPO_PUBLIC_CONFIG_URL": "https://raw.githubusercontent.com/lrldlum/starparty-config/main/server.json"
       }
     },
