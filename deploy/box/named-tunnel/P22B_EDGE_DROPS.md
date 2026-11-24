@@ -1,7 +1,7 @@
 # P2-2b: named-tunnel edge drops (~2 min public outages)
 
 **Date:** 2026-11-24 22:52 UTC  
-**Branch:** `tunnel-edge-resilience` off main `0ad4ead`, worktree `/workspace/astro/repo-p22b`  
+**Branch:** `tunnel-edge-resilience` `2300708` (`2300708a760f5abe20c8d1614a7a1dad492df519`) off main `0ad4ead`, worktree `/workspace/astro/repo-p22b`  
 **Status:** root cause found (read-only on live). Fix built and tested off-live. **Not deployed.** Live deploy needs Justin's own OK.  
 **Never printed:** tunnel credentials, tokens, or secrets.
 
