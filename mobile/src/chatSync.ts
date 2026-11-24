@@ -53,12 +53,16 @@ export function applyDelete(prev: ChatMessage[], id: number): ChatMessage[] {
 /**
  * Authoritative tail (the newest N messages from the server, ascending): every local message with an id inside the
  * tail window is replaced by the server's copy; local ids in the window the server no longer has are dropped.
- * Older messages (before the window) are kept as they are.
+ * Older messages (before the window) and newer ones (after it: arrived while the tail was in flight) are kept as they are.
  */
 export function reconcileTail(prev: ChatMessage[], tail: ChatMessage[], deletedIds: Iterable<number> = []): ChatMessage[] {
   if (!tail.length) return mergeMessages(prev, [], deletedIds);
   const lo = Math.min(...tail.map((m) => m.id));
-  const keep = prev.filter((m) => m.id < lo);
+  const hi = Math.max(...tail.map((m) => m.id));
+  // QA d8683d1 P2-1: a tail only speaks for ids in [lo, hi]. Anything newer arrived (WS / POST reply) after the tail
+  // was read on the server and must be kept, or a slow tail response deletes fresh messages that the after_id
+  // catch-up never refetches (Host missed 3/30 chat messages for up to 30 s under load).
+  const keep = prev.filter((m) => m.id < lo || m.id > hi);
   // Deletes are never undone on the server: a delete we already applied stays applied even if this tail was
   // fetched a moment before the delete landed (stale response race).
   const known = new Set(tail.map((m) => m.id));
