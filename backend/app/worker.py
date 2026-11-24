@@ -36,6 +36,14 @@ def main() -> None:
                 removed = retain_old_subs(db)
                 if removed:
                     log.info("retention removed %s raw subs", removed)
+                try:  # raw light subs of party stacks: deleted 1 day after the party ends (plan step 12)
+                    from .engine.raw_retention import sweep
+                    from .engine_routes import stacks_root
+                    for r in sweep(db, stacks_root()):
+                        log.info("raw retention: stack %s (party %s) removed %s raw lights, %.1f MB",
+                                 r["stack"], r["party_id"], r["files"], r["bytes"] / 1e6)
+                except Exception:
+                    log.exception("raw retention sweep failed")
                 last_retain = now
         finally:
             db.close()

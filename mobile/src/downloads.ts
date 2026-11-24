@@ -86,3 +86,32 @@ export function zipContents(items: DownloadItem[]): { files: number; text: strin
   if (prods) parts.push(`${prods} saved product${prods === 1 ? "" : "s"}`);
   return { files: ready.length, text: `${parts.join(" + ")} · ${ready.length} file${ready.length === 1 ? "" : "s"} + README` };
 }
+
+/** GET /api/stacks/{id} → raw (plan step 12): raw light subs are kept until 1 day after the party ends. */
+export type RawSummary = {
+  state: "kept" | "partial" | "deleted" | "none"; accepted: number; kept: number; skipped_disk_low: number;
+  purge_at: string | null; purged_at: string | null; disk_low: boolean; keep_after_end_hours?: number;
+};
+
+const shortDate = (iso: string) => {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+};
+
+/** The Download sheet's raw-subs line (null when there is nothing to say). Masters are never deleted. */
+export function rawLine(r: RawSummary | null | undefined): { text: string; tone: "muted" | "warn" } | null {
+  if (!r) return null;
+  if (r.state === "deleted") {
+    return { text: `Raw subs were deleted${r.purged_at ? ` on ${shortDate(r.purged_at)}` : ""}, 1 day after the party ended. Masters are kept.`, tone: "muted" };
+  }
+  const until = r.purge_at ? `until ${shortDate(r.purge_at)}` : "until 1 day after the party ends";
+  if (r.state === "partial") {
+    const now = r.disk_low ? " New raw subs aren't being saved right now." : "";
+    return {
+      text: `Raw subs are partial: ${r.skipped_disk_low} of ${r.accepted} weren't saved because the server disk was nearly full.${now} Masters include every sub.`,
+      tone: "warn",
+    };
+  }
+  if (r.state === "kept") return { text: `Raw subs: ${r.kept} kept ${until}, then deleted. Masters are kept.`, tone: "muted" };
+  return null;
+}

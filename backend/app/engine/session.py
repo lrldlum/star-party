@@ -779,9 +779,21 @@ class StackSession:
             return self._store_sub(rec)
         finally:
             rec["process_s"] = round(time.time() - t0, 3)
+        guard = None
+        if rec["status"] == "accepted":
+            # Raw retention (plan step 12): every accepted light's raw is kept until 1 day after the party ends
+            # (raw_retention.sweep), unless the disk is nearly full: then no raw is saved (the light still counts).
+            from .raw_retention import disk_state
+            guard = disk_state(self.root)
+            rec["raw"] = "skipped_disk_low" if guard["low"] else "kept"
         self._store_sub(rec)
-        if FULL_CAL - set(rec.get("calibrated") or []):
-            self._keep_raw(sid, path)  # masters still incomplete: keep the light so recalibrate() can redo it later
+        if rec.get("raw") == "kept" or (rec["status"] != "accepted" and FULL_CAL - set(rec.get("calibrated") or [])):
+            self._keep_raw(sid, path)  # also lets recalibrate() redo a light whose masters were incomplete
+        if guard is not None and bool((self.m.get("raw_guard") or {}).get("low")) != guard["low"]:
+            with self._locked():
+                self.m["raw_guard"] = {"low": guard["low"], "since": _now(), "free_bytes": guard["free_bytes"],
+                                       "min_free_bytes": guard["min_free_bytes"]}
+                self._event("disk_low" if guard["low"] else "disk_ok", free_bytes=guard["free_bytes"])
         if self.m["subs"][sid]["status"] == "accepted" and \
                 self._frame_key(member_id, self.m["subs"][sid].get("rig_profile")) not in (self.m.get("solves") or {}):
             self._first_frame(self.m["subs"][sid])  # Sky view: this member's first frame on the sky
@@ -838,6 +850,9 @@ class StackSession:
                 and (set(r.get("calibrated") or []) != have or r.get("masters_at") != masters_at)
                 # already redone on these masters by a pass that a light preempted before the restack
                 and not (r.get("recal_gen") == masters_at and set(r.get("calibrated") or []) == have)
+                # Raws are now kept for every light (step 12). A light calibrated with all of bias, dark and flat
+                # had no kept raw before, so it was never redone; keep it that way (no full re-run per rebuild).
+                and not (FULL_CAL <= set(r.get("calibrated") or []) and r.get("raw") is not None)
                 and self._raw_path(sid).exists()]
         # lights redone by an earlier (preempted) pass still need the restack below before they count as done
         done_before = [sid for sid, r in self.m["subs"].items()
@@ -1844,7 +1859,13 @@ class StackSession:
             "blends": self.m.get("blends") or {}, "combine": self.m.get("combine"),
             "auto": {k: v for k, v in (self.m.get("auto") or {}).items() if k != "candidates"} or None,
             "calibration_state": self.calibration_state(),
+            "raw": self.raw_summary(),
         }
+
+    def raw_summary(self, closed_at=None, party_closed: bool = False) -> dict:
+        """Raw light retention for the app (plan step 12): kept / partial (disk guard) / deleted, and when."""
+        from .raw_retention import summary
+        return summary(self.m, closed_at, party_closed)
 
     def calibration_state(self) -> dict:
         """How calibrated the accepted lights are: {'accepted': n, 'by_kinds': {'bias,dark,flat': k, '': m}, ...}."""

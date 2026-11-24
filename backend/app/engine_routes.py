@@ -258,9 +258,28 @@ def list_stacks(party_id: int | None = None, who: dict = Depends(current_member)
     return {"stacks": out}
 
 
+def _party_end(party_id) -> tuple[bool, datetime | None]:
+    """(ended, closed_at) of a stack's party; (False, None) without a party or a database."""
+    if not party_id:
+        return False, None
+    try:
+        from .db import session
+        from .models import Party
+        with session() as db:
+            p = db.get(Party, int(party_id))
+            return (p is not None and p.status == "closed"), (p.closed_at if p is not None else None)
+    except Exception:
+        return False, None
+
+
 @router.get("/{stack_id}")
 def get_stack(stack_id: str, who: dict = Depends(current_member)):
-    return _public(_open(stack_id).status())
+    s = _open(stack_id)
+    out = s.status()
+    ended, closed_at = _party_end(s.m.get("party_id"))
+    if ended:
+        out["raw"] = s.raw_summary(closed_at, True)
+    return _public(out)
 
 
 class JoinBody(BaseModel):

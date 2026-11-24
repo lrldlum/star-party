@@ -8,7 +8,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { type AsiairStorage, STORAGE_LABEL } from "./asiair/sendToAsiair";
 import {
-  asiairFilterName, DOWNLOAD_FORMATS, type DownloadFormat, type DownloadItem, downloadAllName, downloadAllUrl, downloadFileName, downloadUrl, zipContents,
+  asiairFilterName, DOWNLOAD_FORMATS, type DownloadFormat, type DownloadItem, downloadAllName, downloadAllUrl, downloadFileName, downloadUrl, rawLine, type RawSummary, zipContents,
 } from "./downloads";
 import { colors, font } from "./theme";
 
@@ -23,9 +23,11 @@ type Props = {
   targetName: string;
   headers: Record<string, string>;
   items: DownloadItem[];
+  /** Raw light retention for this stack (plan step 12): shown on Download all. */
+  raw?: RawSummary | null;
 };
 
-export function DownloadSheet({ target, onClose, server, partyId, partyName, targetName, headers, items }: Props) {
+export function DownloadSheet({ target, onClose, server, partyId, partyName, targetName, headers, items, raw }: Props) {
   const [format, setFormat] = useState<DownloadFormat>("fits");
   const [storage, setStorage] = useState<AsiairStorage>("emmc");
   const [busy, setBusy] = useState<string | null>(null);
@@ -89,6 +91,9 @@ export function DownloadSheet({ target, onClose, server, partyId, partyName, tar
         <View style={s.grab} />
         <Text style={s.title}>{title}</Text>
         <Text style={s.muted}>{all ? `${zipContents(items).text} · one zip; saved products included` : `${targetName} · ${partyName}`}</Text>
+        {all && rawLine(raw) ? (
+          <Text testID="raw-line" style={[s.rawLine, rawLine(raw)!.tone === "warn" && s.rawWarn]}>{rawLine(raw)!.text}</Text>
+        ) : null}
         <Text style={s.label}>Format</Text>
         {DOWNLOAD_FORMATS.map((f) => (
           <Pressable key={f.key} style={[s.opt, format === f.key && s.optOn]} onPress={() => setFormat(f.key)}
@@ -136,6 +141,8 @@ const s = StyleSheet.create({
   title: { color: colors.ink, fontSize: 20, fontFamily: font.b },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
   label: { color: colors.muted, fontFamily: font.b, marginTop: 14, marginBottom: 6 },
+  rawLine: { fontFamily: font.r, color: colors.muted, fontSize: 12, marginTop: 8 },
+  rawWarn: { color: colors.amber },
   opt: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.line, marginBottom: 6 },
   optOn: { borderColor: colors.amber },
   radio: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: colors.muted },

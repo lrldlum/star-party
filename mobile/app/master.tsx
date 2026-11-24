@@ -17,7 +17,7 @@ import {
 } from "../src/masters";
 import { colors, font } from "../src/theme";
 import { DownloadSheet, type SheetTarget } from "../src/DownloadSheet";
-import { type DownloadItem, downloadButton, downloadItemFor } from "../src/downloads";
+import { type DownloadItem, downloadButton, downloadItemFor, type RawSummary } from "../src/downloads";
 import { withV5 } from "../src/v5/withV5";
 
 type Source = { kind: "stack"; id: string } | { kind: "target"; id: number } | null;
@@ -44,6 +44,7 @@ function MasterScreen() {
   const [error, setError] = useState("");
   const [busyFile, setBusyFile] = useState(false);
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [raw, setRaw] = useState<RawSummary | null>(null);
   const [targetName, setTargetName] = useState("");
   const [sheet, setSheet] = useState<SheetTarget | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -63,6 +64,8 @@ function MasterScreen() {
         // Every party member can download every master, composite and saved product.
         const dl = await api(`/api/parties/${encodeURIComponent(String(party))}/masters/downloads`).catch(() => null);
         setDownloads(dl?.items || []);
+        // Raw light retention (kept until 1 day after the party ends; partial when the disk guard skipped some).
+        api(`/api/stacks/${stack.id}`).then((st) => setRaw(st?.raw ?? null)).catch(() => setRaw(null));
         setTargetName(dl?.target || stack.name);
       } else {
         const data = await api(`/api/parties/${party}`);
@@ -536,7 +539,7 @@ function MasterScreen() {
       {active === "blend" ? renderBlend() : active === "rgb" ? renderRgb() : renderChannel()}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <DownloadSheet target={sheet} onClose={() => setSheet(null)} server={server} partyId={String(party)} partyName={`Star Party ${party}`}
-        targetName={targetName || name} headers={auth ?? {}} items={downloads} />
+        targetName={targetName || name} headers={auth ?? {}} items={downloads} raw={raw} />
     </ScrollView>
   );
 }
