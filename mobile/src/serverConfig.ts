@@ -5,6 +5,24 @@
 // signature. The baked-in URL stays the last fallback.
 
 export const CONFIG_URL = (process.env.EXPO_PUBLIC_CONFIG_URL ?? "").trim();
+
+/**
+ * Unified web (Nov 23 2026): when the Star Party backend itself serves the v5 web app, its index.html carries
+ * `window.__STARPARTY_SAME_ORIGIN__ = true` (or <meta name="starparty-api" content="same-origin">). Then the API is
+ * this page's own origin: no server field, no tunnel hopping, cookies + ?profile= tabs just work. The Mac launcher
+ * (which serves the same app from 127.0.0.1 and bridges /smb-bridge + /local-smb) has no marker and keeps its
+ * configured server.
+ */
+export function sameOriginServer(g: any = globalThis): string | null {
+  const w = g?.window;
+  const loc = w?.location;
+  if (!loc || typeof loc.origin !== "string" || !/^https?:\/\//.test(loc.origin)) return null;
+  let marked = w.__STARPARTY_SAME_ORIGIN__ === true;
+  if (!marked) {
+    try { marked = w.document?.querySelector?.('meta[name="starparty-api"]')?.getAttribute?.("content") === "same-origin"; } catch { marked = false; }
+  }
+  return marked ? loc.origin.replace(/\/+$/, "") : null;
+}
 export const APP_SIGNATURE = "stacktogether";
 
 type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; text: () => Promise<string>; headers?: { get?: (n: string) => string | null } }>;

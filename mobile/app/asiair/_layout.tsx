@@ -1,6 +1,7 @@
 import { Stack } from "expo-router";
 import { BackButton, backFallback } from "../../src/BackButton";
-import { colors } from "../../src/theme";
+import { ReconnectChip } from "../../src/ReconnectBanner";
+import { colors, font } from "../../src/theme";
 
 // Nested ASIAIR stack. Its header Back uses the shared helper: it pops when there is history (also out of
 // the flow to the screen that opened it) and otherwise replaces to a parent. Uploads keep running either way.
@@ -10,6 +11,8 @@ export default function AsiairLayout() {
       screenOptions={({ route }) => ({
         headerStyle: { backgroundColor: colors.bg },
         headerTintColor: colors.ink,
+        headerTitleStyle: { fontFamily: font.b, fontSize: 17 },
+        headerRight: () => <ReconnectChip />,
         headerShadowVisible: false,
         contentStyle: { backgroundColor: colors.bg },
         gestureEnabled: true,

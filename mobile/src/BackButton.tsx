@@ -2,7 +2,8 @@
 // opened by deep link or after a replace, with nothing to pop, it replaces to a sensible parent.
 import { useRouter, type Href } from "expo-router";
 import { Pressable, Text } from "react-native";
-import { colors } from "./theme";
+import { colors, font, glassPill } from "./theme";
+import { Icon } from "./v5/ui";
 
 type Params = Record<string, unknown> | undefined;
 const partyOf = (params: Params): Href | null => {
@@ -42,18 +43,23 @@ export function backFallback(routeName: string, params?: Params): Href {
   return f ?? "/";
 }
 
-export function BackButton({ fallback }: { fallback: Href }) {
+/** v5 Back: header form (icon + "Back"), or the 36 pt glass pill used over the Live View image. */
+export function BackButton({ fallback, variant = "header" }: { fallback: Href; variant?: "header" | "pill" }) {
   const router = useRouter();
+  const pill = variant === "pill";
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Back"
-      hitSlop={12}
+      hitSlop={pill ? 4 : 12}
       testID="header-back"
       onPress={() => (router.canGoBack() ? router.back() : router.replace(fallback))}
-      style={{ paddingRight: 12, paddingVertical: 4 }}
+      style={pill
+        ? [glassPill, { height: 36, paddingLeft: 6, paddingRight: 12, flexDirection: "row", alignItems: "center", gap: 2 }]
+        : { paddingRight: 12, paddingVertical: 4, flexDirection: "row", alignItems: "center", gap: 2 }}
     >
-      <Text style={{ color: colors.ink, fontSize: 17 }}>‹ Back</Text>
+      <Icon name="back" size={20} color={colors.ink} />
+      <Text style={{ color: colors.ink, fontSize: pill ? 15 : 17, fontFamily: font.sb }}>Back</Text>
     </Pressable>
   );
 }

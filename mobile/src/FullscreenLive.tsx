@@ -4,7 +4,10 @@
 // Gesture maths is in zoom.ts (unit-tested); this file only wires it to the screen. Minimal UI on purpose.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Image, Modal, PanResponder, PixelRatio, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
-import { clampPan, doubleTap, fitSize, pinch, shouldClose, wantsFullRes, zoomLabel, type View2D } from "./zoom";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { colors, font } from "./theme";
+import { Icon } from "./v5/ui";
+import { clampPan, doubleTap, fitSize, pinch, shouldClose, shouldLoadFull, wantsFullRes, zoomLabel, type View2D } from "./zoom";
 
 type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number; fullCurrent?: boolean };
 
@@ -16,7 +19,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
   const [view, setView] = useState<View2D>({ scale: 1, x: 0, y: 0 });
   const [shown, setShown] = useState<string | null>(uri);
   const [fullShown, setFullShown] = useState<string | null>(null);
-  const [fullWanted, setFullWanted] = useState(false);
+  const ins = useSafeAreaInsets();
   const drag = useRef(new Animated.Value(0)).current; // swipe-down offset at fit
   const fit = fitSize(win.width, win.height, aspect);
   const ref = useRef({ view, fit, win });
@@ -24,7 +27,6 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
 
   useEffect(() => { if (uri) Image.getSize(uri, (w, h) => h && setAspect(w / h), () => {}); }, [uri]);
   useEffect(() => { if (!visible) { setView({ scale: 1, x: 0, y: 0 }); drag.setValue(0); } }, [visible]);
-  useEffect(() => { if (wantsFullRes(view.scale, fit.w, PREVIEW_PX, PixelRatio.get())) setFullWanted(true); }, [view.scale, fit.w]);
 
   const g = useRef({ start: view, d0: 0, lastTap: 0, moved: false, touches: 0 });
   const responder = useMemo(() => PanResponder.create({
@@ -70,7 +72,8 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
     <Image key={u} source={{ uri: u }} onLoad={onLoad} resizeMode="contain"
       style={{ position: "absolute", width: fit.w, height: fit.h, opacity: hidden ? 0 : 1 }} />
   );
-  const fullSrc = fullWanted && fullUri && fullCurrent ? fullUri : null;
+  // QA P3(a): only while zoomed (> 1.5x) past the preview's pixels, never latched.
+  const fullSrc = shouldLoadFull(view.scale, fit.w, PREVIEW_PX, PixelRatio.get()) && fullUri && fullCurrent ? fullUri : null;
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <View style={{ flex: 1, backgroundColor: "#000" }} {...responder.panHandlers} testID="fullscreen-live">
@@ -81,16 +84,16 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
           {fullShown && fullCurrent ? img(fullShown) : null}
           {fullSrc && fullSrc !== fullShown ? img(fullSrc, () => setFullShown(fullSrc), true) : null}
         </Animated.View>
-        <Pressable onPress={onClose} style={{ position: "absolute", top: 48, left: 12, width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+        <Pressable onPress={onClose} style={{ position: "absolute", top: ins.top + 4, left: Math.max(12, ins.left), width: 48, height: 48, borderRadius: 24, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center" }}
           accessibilityRole="button" accessibilityLabel="Close fullscreen" testID="fullscreen-close" hitSlop={8}>
-          <Text style={{ color: "#fff", fontSize: 26 }}>✕</Text>
+          <Icon name="x" size={22} color={colors.ink} />
         </Pressable>
-        <View pointerEvents="none" style={{ position: "absolute", top: 56, left: 64, right: 64, alignItems: "center" }}>
-          <Text style={{ color: "#fff", fontWeight: "700" }} numberOfLines={1} testID="fullscreen-title">{title}</Text>
-          <Text style={{ color: "#bbb", fontSize: 12 }}>{subs} {subs === 1 ? "sub" : "subs"}</Text>
+        <View pointerEvents="none" style={{ position: "absolute", top: ins.top + 10, left: 72 + ins.left, right: 72 + ins.right, alignItems: "center" }}>
+          <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 15 }} numberOfLines={1} testID="fullscreen-title">{title}</Text>
+          <Text style={{ color: colors.ink2, fontSize: 12, fontFamily: font.m }}>{subs} {subs === 1 ? "sub" : "subs"}</Text>
         </View>
-        <View pointerEvents="none" style={{ position: "absolute", bottom: 40, left: 0, right: 0, alignItems: "center" }}>
-          <Text style={{ color: "#ddd", fontSize: 13 }} testID="fullscreen-zoom">{zoomLabel(view.scale)}{fullShown && fullCurrent && wantsFullRes(view.scale, fit.w, PREVIEW_PX, PixelRatio.get()) ? " · full res" : ""}</Text>
+        <View pointerEvents="none" style={{ position: "absolute", bottom: ins.bottom + 20, left: 0, right: 0, alignItems: "center" }}>
+          <Text style={{ color: colors.ink, fontSize: 12, fontFamily: font.sb, backgroundColor: colors.hud, borderRadius: 14, overflow: "hidden", paddingHorizontal: 12, paddingVertical: 6 }} testID="fullscreen-zoom">{zoomLabel(view.scale)}{fullShown && fullCurrent && wantsFullRes(view.scale, fit.w, PREVIEW_PX, PixelRatio.get()) ? " · full res" : ""}</Text>
         </View>
       </View>
     </Modal>

@@ -15,14 +15,15 @@ import {
   blendTargetText, buildTabs, chipText, clampStrength, combineBody, defaultBlend, defaultCombine, defaultTab,
   formatIntegration, masterFileName, paletteBody, scoreBand, tweakFromAuto,
 } from "../src/masters";
-import { colors } from "../src/theme";
+import { colors, font } from "../src/theme";
 import { DownloadSheet, type SheetTarget } from "../src/DownloadSheet";
 import { type DownloadItem, downloadButton, downloadItemFor } from "../src/downloads";
+import { withV5 } from "../src/v5/withV5";
 
 type Source = { kind: "stack"; id: string } | { kind: "target"; id: number } | null;
 type ExportKey = TabKey | "auto" | "palette";
 
-export default function MasterScreen() {
+function MasterScreen() {
   const { party } = useLocalSearchParams<{ party: string }>();
   const [server, setServerUrl] = useState("");
   const [token, setTokenValue] = useState<string | null>(null);
@@ -563,65 +564,67 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
-  title: { color: colors.ink, fontSize: 28, fontWeight: "700", marginBottom: 8 },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
+  title: { color: colors.ink, fontSize: 28, fontFamily: font.b, marginBottom: 8 },
   tabs: { flexGrow: 0, marginBottom: 12 },
   chip: { minHeight: 48, minWidth: 56, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.line,
     backgroundColor: "transparent" /* only the active tab is filled */, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   chipOn: { backgroundColor: colors.amber, borderColor: colors.amber },
   chipEmpty: { backgroundColor: "transparent", borderStyle: "dashed" },
-  chipText: { color: colors.ink, fontWeight: "600", fontSize: 15 },
-  chipTextOn: { color: colors.amberInk },
+  chipText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
+  chipTextOn: { fontFamily: font.r, color: colors.amberInk },
   dot: { width: 8, height: 8, borderRadius: 4 },
   frame: { height: 220, backgroundColor: "#05080d", borderRadius: 14, overflow: "hidden" },
   preview: { width: "100%", height: 220 },
   before: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden", borderRightWidth: 2, borderRightColor: colors.ink },
   badge: { position: "absolute", top: 8, color: colors.ink, backgroundColor: "rgba(7,16,24,.72)", paddingHorizontal: 8, paddingVertical: 2,
-    borderRadius: 999, fontSize: 12, fontWeight: "700", overflow: "hidden" },
+    borderRadius: 999, fontSize: 12, fontFamily: font.b, overflow: "hidden" },
   stats: { flexDirection: "row", gap: 8, marginTop: 12 },
-  stat: { flex: 1, backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 12, padding: 12 },
-  statValue: { color: colors.ink, fontSize: 20, fontWeight: "700" },
-  statLabel: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  stat: { flex: 1, backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 12 },
+  statValue: { color: colors.ink, fontSize: 20, fontFamily: font.b },
+  statLabel: { fontFamily: font.r, color: colors.muted, fontSize: 12, marginTop: 2 },
   empty: { borderWidth: 1, borderStyle: "dashed", borderColor: colors.line, borderRadius: 14, padding: 20, minHeight: 220, justifyContent: "center" },
-  emptyTitle: { color: colors.ink, fontSize: 18, fontWeight: "700" },
-  muted: { color: colors.muted, marginTop: 8, lineHeight: 20 },
-  label: { color: colors.muted, fontWeight: "600", marginTop: 14 },
-  seg: { flexDirection: "row", backgroundColor: "#0b141e", borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 4, marginVertical: 8 },
+  emptyTitle: { color: colors.ink, fontSize: 18, fontFamily: font.b },
+  muted: { fontFamily: font.r, color: colors.muted, marginTop: 8, lineHeight: 20 },
+  label: { color: colors.muted, fontFamily: font.sb, marginTop: 14 },
+  seg: { flexDirection: "row", backgroundColor: colors.field, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, padding: 4, marginVertical: 8 , fontSize: 16},
   segBtn: { flex: 1, flexBasis: 0, minHeight: 48, paddingHorizontal: 6, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   actions: { flexDirection: "row", gap: 10, marginTop: 14 },
   primaryBtn: { flex: 1, minHeight: 56, borderRadius: 28, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
-  primaryText: { color: colors.amberInk, fontWeight: "700", fontSize: 16 },
+  primaryText: { color: colors.amberInk, fontFamily: font.b, fontSize: 16 },
   shareBtn: { minHeight: 56, borderRadius: 28, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
-  shareText: { color: colors.teal, fontWeight: "600", fontSize: 16 },
+  shareText: { color: colors.teal, fontFamily: font.sb, fontSize: 16 },
   segOn: { backgroundColor: colors.amber },
-  segText: { color: colors.muted, fontWeight: "600" },
-  segTextOn: { color: colors.amberInk },
+  segText: { color: colors.muted, fontFamily: font.sb },
+  segTextOn: { fontFamily: font.r, color: colors.amberInk },
   stepper: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 6 },
-  stepBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  stepText: { color: colors.ink, fontSize: 22, fontWeight: "700" },
+  stepBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  stepText: { color: colors.ink, fontSize: 22, fontFamily: font.b },
   track: { flex: 1, height: 8, borderRadius: 4, backgroundColor: colors.line, overflow: "hidden" },
   fill: { height: 8, backgroundColor: colors.amber },
   row: { flexDirection: "row", gap: 16, marginTop: 8, flexWrap: "wrap" },
-  link: { color: colors.teal, fontWeight: "600", paddingVertical: 8 },
-  error: { color: colors.rose, marginTop: 10 },
-  hint: { color: colors.muted, fontSize: 13, marginTop: 4 },
-  offText: { color: colors.muted, opacity: 0.6 },
+  link: { color: colors.teal, fontFamily: font.sb, paddingVertical: 8 },
+  error: { fontFamily: font.r, color: colors.rose, marginTop: 10 },
+  hint: { fontFamily: font.r, color: colors.muted, fontSize: 13, marginTop: 4 },
+  offText: { fontFamily: font.r, color: colors.muted, opacity: 0.6 },
   labelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 },
-  bandPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, fontWeight: "700", fontSize: 14, overflow: "hidden" },
+  bandPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, fontFamily: font.b, fontSize: 14, overflow: "hidden" },
   mockLine: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, marginTop: 10 },
   cands: { flexDirection: "row", gap: 8, marginVertical: 10 },
-  cand: { flex: 1, flexBasis: 0, height: 52, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card,
+  cand: { flex: 1, flexBasis: 0, height: 52, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2,
     alignItems: "center", justifyContent: "center" },
   candOn: { borderColor: colors.amber, backgroundColor: "#2a1f12" },
-  candText: { color: colors.ink, fontWeight: "600", fontSize: 15 },
-  candBand: { fontWeight: "700", fontSize: 13 },
+  candText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
+  candBand: { fontFamily: font.b, fontSize: 13 },
   weightRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
-  weightLabel: { color: colors.ink, flex: 1, fontWeight: "600" },
-  card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 12 },
-  cardTitle: { color: colors.ink, fontSize: 20, fontWeight: "700", marginTop: 4 },
+  weightLabel: { color: colors.ink, flex: 1, fontFamily: font.sb },
+  card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 12 },
+  cardTitle: { color: colors.ink, fontSize: 20, fontFamily: font.b, marginTop: 4 },
   dlRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
   dlBtn: { minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
   dlLink: { marginTop: 6 },
   allBtn: { minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
 });
+
+export default withV5(MasterScreen, { art: "app" });

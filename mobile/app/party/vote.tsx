@@ -4,10 +4,11 @@ import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
-import { colors } from "../../src/theme";
+import { colors, font } from "../../src/theme";
 import { parseRaDec } from "../../src/coords";
+import { withV5 } from "../../src/v5/withV5";
 
-export default function PartyVote() {
+function PartyVote() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const [party, setParty] = useState<any>(null);
@@ -126,20 +127,22 @@ export default function PartyVote() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
-  title: { color: colors.ink, fontSize: 32, fontWeight: "700" },
-  muted: { color: colors.muted },
-  label: { color: colors.muted, marginTop: 12, marginBottom: 6 },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
+  title: { color: colors.ink, fontSize: 32, fontFamily: font.b },
+  muted: { fontFamily: font.r, color: colors.muted },
+  label: { fontFamily: font.r, color: colors.muted, marginTop: 12, marginBottom: 6 },
   row: { flexDirection: "row", gap: 8 },
-  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
-  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginTop: 10, borderWidth: 1, borderColor: colors.line },
+  input: { fontFamily: font.r, backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 8 , fontSize: 16},
+  card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginTop: 10, borderWidth: 1, borderColor: colors.line },
   lead: { borderColor: colors.amber },
-  cardTitle: { color: colors.ink, fontWeight: "700", fontSize: 16 },
-  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 8 },
-  buttonText: { color: colors.amberInk, fontWeight: "700" },
+  cardTitle: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
+  button: { backgroundColor: colors.amber, borderRadius: 26, paddingHorizontal: 18, alignItems: "center", marginTop: 8 , minHeight: 52, justifyContent: "center", shadowColor: colors.pri, shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }},
+  buttonText: { color: colors.amberInk, fontFamily: font.b },
   ghost: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 8 },
-  ghostText: { color: colors.ink },
-  error: { color: colors.rose, marginTop: 8 },
-  link: { color: colors.teal, marginTop: 12 },
+  ghostText: { fontFamily: font.r, color: colors.ink },
+  error: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
+  link: { fontFamily: font.r, color: colors.teal, marginTop: 12 },
 });
+
+export default withV5(PartyVote, { art: "app" });

@@ -2,36 +2,67 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { computeLiveStageLayout, formatLiveMeta, pinchCenterInBox } from "../src/liveLayout";
+import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
 
 const ROOT = path.resolve(__dirname, "..");
 
-test("portrait layout puts target image on top and chat underneath", () => {
-  // iPhone 15/16 Pro portrait stage (~393 x 740)
-  const p = computeLiveStageLayout(393, 740);
+test("portrait layout puts target image on top and chat underneath (390x844 and SE 375x667)", () => {
+  const p = computeLiveStageLayout(390, 844, { top: 47, bottom: 34, left: 0, right: 0 });
   assert.equal(p.isLandscape, false);
   assert.equal(p.direction, "column");
-  assert.equal(p.imageWidth, 393);
-  assert.equal(p.chatWidth, 393);
-  assert.ok(p.imageHeight >= 200 && p.imageHeight <= 740 * 0.5, `portrait imageHeight=${p.imageHeight}`);
-  assert.ok(740 - p.imageHeight >= 350, "portrait leaves ample vertical room for live chat");
+  assert.equal(p.imageWidth, 390);
+  assert.equal(p.chatWidth, 390);
+  assert.equal(p.imageHeight, 456, "54 % of the window on tall phones");
+  assert.equal(p.bottomPad, 34);
+  const se = computeLiveStageLayout(375, 667);
+  assert.equal(se.imageHeight, 317, "47.5 % on short phones so chat keeps room");
+  assert.ok(667 - se.imageHeight >= 340);
 });
 
-test("landscape layout puts target image on left and live chat panel on right", () => {
-  // iPhone 15/16 Pro landscape stage (~750 x 350 after safe-area & slim bar)
-  const l = computeLiveStageLayout(750, 350);
+test("landscape layout puts target image on left and live chat panel on right, inside the safe area", () => {
+  const l = computeLiveStageLayout(844, 390, { top: 0, bottom: 21, left: 59, right: 59 });
   assert.equal(l.isLandscape, true);
   assert.equal(l.direction, "row");
-  assert.equal(l.imageHeight, 350);
-  assert.equal(l.imageWidth + l.chatWidth, 750);
-  assert.ok(l.imageWidth >= 750 * 0.6, `landscape image should dominate width: ${l.imageWidth}/750`);
-  assert.ok(l.chatWidth >= 240 && l.chatWidth <= 360, `landscape chat panel width=${l.chatWidth}`);
-
-  // iPad landscape (~1180 x 760) caps chat panel at 360px
+  assert.equal(l.imageHeight, 390);
+  assert.equal(l.imageWidth + l.chatWidth, 844);
+  assert.equal(l.chatWidth, 320);
+  assert.equal(l.chatPadR, 59, "chat content clears the right notch inset");
+  assert.equal(l.hudPadL, 59, "HUD clears the left notch inset");
   const pad = computeLiveStageLayout(1180, 760);
-  assert.equal(pad.isLandscape, true);
-  assert.equal(pad.chatWidth, 360);
-  assert.equal(pad.imageWidth, 820);
+  assert.equal(pad.chatWidth, 380, "iPad caps the sidebar");
+  assert.equal(pad.imageWidth, 800);
+  const collapsed = computeLiveStageLayout(844, 390, NO_INSETS, { chatCollapsed: true });
+  assert.equal(collapsed.chatWidth, 0);
+  assert.equal(collapsed.imageWidth, 844);
+});
+
+test("P2-M1: orientation comes from the window, never the stage", () => {
+  // the stage (image box) is wider than tall in portrait; only the window decides
+  assert.equal(resolveIsLandscape(390, 844), false);
+  assert.equal(resolveIsLandscape(844, 390), true);
+  assert.equal(resolveIsLandscape(375, 667), false);
+});
+
+for (const [W, H, kb] of [[390, 844, 336], [375, 667, 260]] as const) {
+  test(`P2-M1: ${W}x${H} portrait stays portrait with the keyboard open (iOS overlay and resize-style keyboards)`, () => {
+    const prev = { isLandscape: false, width: W };
+    // iOS: window unchanged, keyboard overlays
+    assert.equal(resolveIsLandscape(W, H, true, prev), false);
+    // Android adjustResize / mobile web: visible height shrinks, even below the width
+    assert.equal(resolveIsLandscape(W, H - kb, true, prev), false);
+    assert.equal(resolveIsLandscape(W, Math.round(W * 0.7), true, prev), false, "a very short visible area must not flip to side-by-side");
+    const lay = computeLiveStageLayout(W, H, NO_INSETS, { keyboardOpen: true, keyboardHeight: kb, isLandscape: false });
+    assert.equal(lay.isLandscape, false);
+    assert.equal(lay.direction, "column");
+    assert.ok(lay.imageHeight >= 80, "image stays visible");
+    assert.ok(H - kb - lay.imageHeight >= CHAT_MIN_WITH_KEYBOARD, `chat + composer + Send stay visible: ${H - kb - lay.imageHeight}`);
+    // keyboard closed again -> normal portrait
+    assert.equal(resolveIsLandscape(W, H, false, prev), false);
+  });
+}
+
+test("P2-M1: a real rotation (width changes) is honoured even while the keyboard is open", () => {
+  assert.equal(resolveIsLandscape(844, 390, true, { isLandscape: false, width: 390 }), true);
 });
 
 test("pinchCenterInBox maps page coordinates relative to the image container center", () => {
@@ -42,15 +73,13 @@ test("pinchCenterInBox maps page coordinates relative to the image container cen
   assert.deepEqual(pinchCenterInBox(294, 212, 44, 42, 500, 340), { cx: 0, cy: 0 });
 });
 
-test("formatLiveMeta produces compact livestream header status", () => {
-  assert.equal(
-    formatLiveMeta({ status: "live", accepted: 15, totalExposureSec: 3600, memberCount: 1 }),
-    "LIVE · 15 subs · 1.00 h · 1 viewer",
-  );
-  assert.equal(
-    formatLiveMeta({ status: "live", accepted: 1, totalExposureSec: 240, memberCount: 3 }),
-    "LIVE · 1 sub · 4m · 3 viewers",
-  );
+test("formatLiveMeta produces the compact v5 title-pill status (members live in the chat header, not here)", () => {
+  assert.equal(formatLiveMeta({ status: "live", accepted: 15, totalExposureSec: 3600, memberCount: 1 }), "LIVE · 15 subs · 1.0 h");
+  assert.equal(formatLiveMeta({ status: "live", accepted: 1, totalExposureSec: 240, memberCount: 3 }), "LIVE · 1 sub · 4 min");
+  assert.equal(formatLiveMeta({ status: "ended", accepted: 97, totalExposureSec: 388 * 60 }), "97 subs · 6.5 h");
+  assert.deepEqual(liveMetaParts({ accepted: 0 }), ["0 subs"]);
+  assert.equal(membersLabel(1), "1 member");
+  assert.equal(membersLabel(4), "4 members");
 });
 
 test("app.json unlocks portrait + landscape rotation and party/[id] renders zoomable stream + chat simultaneously", () => {

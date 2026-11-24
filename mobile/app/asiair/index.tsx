@@ -12,11 +12,12 @@ import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, groups
 import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
-import { colors } from "../../src/theme";
+import { colors, font } from "../../src/theme";
+import { withV5 } from "../../src/v5/withV5";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
 
-export default function UploadWizard() {
+function UploadWizard() {
   const router = useRouter();
   const { party, name, host, rig } = useLocalSearchParams<{ party?: string; name?: string; host?: string; rig?: string }>();
   const s = useAsiair();
@@ -60,7 +61,7 @@ export default function UploadWizard() {
       headerLeft: () => (stepIndex === 0
         ? <BackButton fallback={party ? (`/party/${party}` as any) : "/(tabs)/tonight"} />
         : <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={12} testID="header-back" onPress={() => back()} style={{ paddingRight: 12, paddingVertical: 4 }}>
-            <Text style={{ color: colors.ink, fontSize: 17 }}>‹ Back</Text>
+            <Text style={{ fontFamily: font.r, color: colors.ink, fontSize: 17 }}>‹ Back</Text>
           </Pressable>),
     });
   }, [navigation, stepIndex, party]);
@@ -92,7 +93,7 @@ export default function UploadWizard() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <View style={{ flex: 1 }}>
       <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 160 }} keyboardShouldPersistTaps="handled">
         <Dots index={stepIndex} />
         <Text style={styles.kicker}>STEP {stepIndex + 1} OF {WIZARD_STEPS.length}</Text>
@@ -273,13 +274,13 @@ function SubPicker({ subs, chosen, onChange }: { subs: RemoteSub[]; chosen: Remo
             onPress={() => onChange(sel ? [...on].filter((y) => y !== k) : [...on, k])}
             style={[styles.card, { flexDirection: "row", alignItems: "center", gap: 12 }, sel && { borderColor: colors.amber }]}>
             <View style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: "#13202c", alignItems: "center", justifyContent: "center" }}>
-              <Text style={{ color: colors.muted, fontSize: 20 }}>✦</Text>
+              <Text style={{ fontFamily: font.r, color: colors.muted, fontSize: 20 }}>✦</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.stepTitle} numberOfLines={1}>{x.target} · {when(x)}</Text>
               <Text style={styles.mutedSmall}>{x.meta.exptime != null ? `${x.meta.exptime}s` : "? s"}{x.meta.filter ? ` · ${x.meta.filter}` : " · no filter"}{x.meta.gain != null ? ` · gain ${x.meta.gain}` : ""} · {x.name}</Text>
             </View>
-            <Text style={{ color: sel ? colors.amber : colors.muted, fontSize: 20 }}>{sel ? "☑" : "☐"}</Text>
+            <Text style={{ fontFamily: font.r, color: sel ? colors.amber : colors.muted, fontSize: 20 }}>{sel ? "☑" : "☐"}</Text>
           </Pressable>
         );
       })}
@@ -303,7 +304,7 @@ function YesNo({ value, onChange }: { value: boolean | null; onChange: (v: boole
       {[true, false].map((v) => (
         <Pressable key={String(v)} onPress={() => onChange(v)} accessibilityRole="radio" accessibilityState={{ checked: value === v }}
           style={[styles.ghost, { flex: 1, marginTop: 0 }, value === v && { backgroundColor: colors.amber, borderColor: colors.amber }]}>
-          <Text style={[styles.ghostText, value === v && { color: colors.amberInk, fontWeight: "700" }]}>{v ? "Yes" : "No"}</Text>
+          <Text style={[styles.ghostText, value === v && { color: colors.amberInk, fontFamily: font.b }]}>{v ? "Yes" : "No"}</Text>
         </Pressable>
       ))}
     </View>
@@ -315,7 +316,7 @@ function Choice({ on, onPress, title, body }: { on: boolean; onPress: () => void
     <Pressable onPress={onPress} accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={[styles.card, on && { borderColor: colors.amber }]}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         <Text style={styles.stepTitle}>{title}</Text>
-        <Text style={{ color: on ? colors.amber : colors.muted }}>{on ? "Selected" : "Tap to select"}</Text>
+        <Text style={{ fontFamily: font.r, color: on ? colors.amber : colors.muted }}>{on ? "Selected" : "Tap to select"}</Text>
       </View>
       <Text style={styles.mutedSmall}>{body}</Text>
     </Pressable>
@@ -326,3 +327,5 @@ const nav = {
   bar: { flexDirection: "row" as const, gap: 12, padding: 16, paddingBottom: 28, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.bg },
   btn: { flex: 1, marginTop: 0 },
 };
+
+export default withV5(UploadWizard, { art: "wizard" });

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { searchTargets, type TargetCard, type TargetPick } from "./parties";
-import { colors } from "./theme";
+import { colors, font } from "./theme";
 import { parseRaDec } from "./coords";
 
 export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target" }: {
@@ -86,15 +86,15 @@ export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target"
 }
 
 const s = StyleSheet.create({
-  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
-  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
+  input: { fontFamily: font.r, backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 8 , fontSize: 16},
+  card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
   suggest: { borderColor: colors.amber },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 11, fontWeight: "700" },
-  title: { color: colors.ink, fontWeight: "700", fontSize: 16 },
-  muted: { color: colors.muted },
-  link: { color: colors.amber, marginVertical: 8 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 11, fontFamily: font.b },
+  title: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
+  muted: { fontFamily: font.r, color: colors.muted },
+  link: { fontFamily: font.r, color: colors.amber, marginVertical: 8 },
   row: { flexDirection: "row", gap: 8 },
-  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 4 },
-  buttonText: { color: colors.amberInk, fontWeight: "800" },
-  error: { color: "#ff8a80", marginTop: 6 },
+  button: { backgroundColor: colors.amber, borderRadius: 26, paddingHorizontal: 18, alignItems: "center", marginTop: 4 , minHeight: 52, justifyContent: "center", shadowColor: colors.pri, shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }},
+  buttonText: { color: colors.amberInk, fontFamily: font.xb },
+  error: { fontFamily: font.r, color: "#ff8a80", marginTop: 6 },
 });

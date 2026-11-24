@@ -3,12 +3,16 @@ import { sha256Hex } from "./sha256";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
-import { type DownReason, markServerUp, mayLeaveServer, recoverServer } from "./serverConfig";
+import { type DownReason, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
 
 export function defaultServer() {
+  if (Platform.OS === "web") {
+    const same = sameOriginServer();
+    if (same) return same;
+  }
   const fromEnv = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "");
   if (fromEnv) return fromEnv;
   return Platform.OS === "android" ? "http://10.0.2.2:8741" : "http://127.0.0.1:8741";
@@ -61,7 +65,16 @@ async function getInstallId() {
 }
 configureDiag({ server: () => getServer(), token: () => read(TOKEN_KEY), installId: getInstallId });
 export async function getServer() {
+  // Served by the Star Party backend itself: the API is always this page's origin (a saved tunnel URL is ignored).
+  if (Platform.OS === "web") {
+    const same = sameOriginServer();
+    if (same) return same;
+  }
   return (await read(SERVER_KEY)) || defaultServer();
+}
+/** True when the web app is served by the Star Party backend (no server field needed). */
+export function isSameOriginWeb() {
+  return Platform.OS === "web" && !!sameOriginServer();
 }
 export async function setServer(url: string) {
   await write(SERVER_KEY, url.replace(/\/$/, ""));

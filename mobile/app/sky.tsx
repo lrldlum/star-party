@@ -7,12 +7,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dimensions, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../src/api";
 import { coverageText, edges, fitView, fovLabel, frameAt, frameKey, frameTag, frameTitle, memberColors, solvedText, type SkyData, type SkyFrame, sourceText, starRadius, toScreen } from "../src/sky";
-import { colors } from "../src/theme";
+import { colors, font } from "../src/theme";
+import { withV5 } from "../src/v5/withV5";
 
 const W = Dimensions.get("window").width - 32;
 const H = Math.round(W * 0.92);
 
-export default function SkyScreen() {
+function SkyScreen() {
   const { party } = useLocalSearchParams<{ party: string }>();
   const [data, setData] = useState<SkyData | null>(null);
   const [sel, setSel] = useState<string | null>(null);
@@ -122,22 +123,24 @@ export default function SkyScreen() {
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  title: { color: colors.ink, fontSize: 26, fontWeight: "700" },
-  muted: { color: colors.muted, marginTop: 4 },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
+  title: { color: colors.ink, fontSize: 26, fontFamily: font.b },
+  muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
   map: { width: W, height: H, backgroundColor: "#03060b", borderRadius: 14, overflow: "hidden", marginTop: 12, borderColor: colors.line, borderWidth: 1 },
-  tag: { position: "absolute", fontSize: 12, fontWeight: "700", backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" },
-  starName: { position: "absolute", left: 8, top: -4, width: 60, color: "#8aa0b8", fontSize: 10 },
+  tag: { position: "absolute", fontSize: 12, fontFamily: font.b, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" },
+  starName: { fontFamily: font.r, position: "absolute", left: 8, top: -4, width: 60, color: "#8aa0b8", fontSize: 10 },
   crossH: { position: "absolute", width: 16, height: 1, backgroundColor: "rgba(255,255,255,.35)" },
   crossV: { position: "absolute", width: 1, height: 16, backgroundColor: "rgba(255,255,255,.35)" },
-  compass: { position: "absolute", color: colors.muted, fontSize: 11 },
-  card: { backgroundColor: colors.card, borderWidth: 2, borderRadius: 14, padding: 14, marginTop: 12 },
-  name: { color: colors.ink, fontWeight: "700", fontSize: 16 },
-  body: { color: colors.ink, marginTop: 4 },
-  small: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  h: { color: colors.ink, fontSize: 18, fontWeight: "700", marginTop: 18 },
+  compass: { fontFamily: font.r, position: "absolute", color: colors.muted, fontSize: 11 },
+  card: { backgroundColor: colors.glass2, borderWidth: 2, borderRadius: 16, padding: 14, marginTop: 12 },
+  name: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
+  body: { fontFamily: font.r, color: colors.ink, marginTop: 4 },
+  small: { fontFamily: font.r, color: colors.muted, fontSize: 12, marginTop: 2 },
+  h: { color: colors.ink, fontSize: 18, fontFamily: font.b, marginTop: 18 },
   row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 10, marginTop: 8 },
   swatch: { width: 14, height: 14, borderRadius: 3 },
-  credit: { color: colors.muted, fontSize: 11, marginTop: 18 },
-  err: { color: colors.rose, marginTop: 10 },
+  credit: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 18 },
+  err: { fontFamily: font.r, color: colors.rose, marginTop: 10 },
 });
+
+export default withV5(SkyScreen, { art: "app" });

@@ -1,23 +1,46 @@
-// Root stack: real headers with Back on every screen, and the upload bar docked below the stack
+// Root stack: real headers with Back on every screen, and the upload strip docked below the stack
 // so an upload keeps showing (and keeps running in the ASIAIR controller) without overlapping screen content.
+// v5: Inter (static, OFL 1.1) loaded with expo-font; GestureHandlerRootView for the UI-thread Live View gestures.
+// Native waits for the fonts (max 2.5 s, never on an error) so there is no flash; web never blocks on them.
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
-import { View } from "react-native";
+import { useEffect, useState } from "react";
+import { Platform, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { BackButton, ROOT_ROUTES, backFallback } from "../src/BackButton";
-import { UploadBanner } from "../src/UploadBanner";
-import { ReconnectBanner } from "../src/ReconnectBanner";
-import { colors } from "../src/theme";
-import { useEffect } from "react";
 import { getServer, setServer } from "../src/api";
+import { BackButton, ROOT_ROUTES, backFallback } from "../src/BackButton";
 import { diag } from "../src/diag";
+import { ReconnectChip } from "../src/ReconnectBanner";
 import { launchServerCheck } from "../src/serverConfig";
+import { colors, font } from "../src/theme";
+import { UploadBanner } from "../src/UploadBanner";
+
+const INTER_FONTS = {
+  "Inter-Regular": require("../assets/fonts/Inter-Regular.ttf"),
+  "Inter-Medium": require("../assets/fonts/Inter-Medium.ttf"),
+  "Inter-SemiBold": require("../assets/fonts/Inter-SemiBold.ttf"),
+  "Inter-Bold": require("../assets/fonts/Inter-Bold.ttf"),
+  "Inter-ExtraBold": require("../assets/fonts/Inter-ExtraBold.ttf"),
+};
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts(INTER_FONTS);
+  const [fontWaitOver, setFontWaitOver] = useState(Platform.OS === "web");
+  useEffect(() => {
+    const t = setTimeout(() => setFontWaitOver(true), 2500);
+    return () => clearTimeout(t);
+  }, []);
   useEffect(() => {
     // On launch: if the saved server no longer answers, switch to the one the stable config file names.
     void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
+    if (Platform.OS === "web") {
+      try { (globalThis as any).document.body.style.backgroundColor = colors.bg; (globalThis as any).document.body.style.fontFamily = "Inter-Regular, Inter, -apple-system, system-ui, sans-serif"; } catch { /* no DOM */ }
+    }
   }, []);
+  if (!fontsLoaded && !fontError && !fontWaitOver) return null;
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <View style={{ flex: 1, overflow: "hidden" }}>
@@ -25,19 +48,22 @@ export default function RootLayout() {
           screenOptions={({ route }) => ({
             headerStyle: { backgroundColor: colors.bg },
             headerTintColor: colors.ink,
+            headerTitleStyle: { fontFamily: font.b, fontSize: 17, color: colors.ink },
             headerShadowVisible: false,
             contentStyle: { backgroundColor: colors.bg },
             // Every non-root screen: a Back that works even without history, plus iOS swipe-back.
             gestureEnabled: !ROOT_ROUTES.has(route.name),
             headerBackVisible: false,
             headerLeft: ROOT_ROUTES.has(route.name) ? () => null : () => <BackButton fallback={backFallback(route.name, route.params as Record<string, unknown> | undefined)} />,
+            // "Reconnecting…" sits on the right of the header: it can never touch Back (QA: it used to collide).
+            headerRight: () => <ReconnectChip />,
           })}
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight" }} />
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
           <Stack.Screen name="signup" options={{ title: "Create account" }} />
-          <Stack.Screen name="login" options={{ title: "Log in" }} />
+          <Stack.Screen name="login" options={{ title: "Sign in" }} />
           <Stack.Screen name="party/index" options={{ title: "Star Parties" }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote" }} />
           <Stack.Screen name="party/[id]" options={{ headerShown: false }} />
@@ -52,8 +78,8 @@ export default function RootLayout() {
         </Stack>
         </View>
         <UploadBanner />
-        <ReconnectBanner />
       </View>
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

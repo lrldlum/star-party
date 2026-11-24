@@ -4,13 +4,14 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { colors } from "../../src/theme";
 import { styles } from "../../src/asiair/rn/styles";
+import { withV5 } from "../../src/v5/withV5";
 
 const LABEL: Record<string, string> = {
   downloaded: "Copied", resumed: "Copied (resumed)", already: "Already on phone", growing: "Still being written, will retry",
   error: "Failed, will retry", aborted: "Stopped",
 };
 
-export default function AsiairTransfer() {
+function AsiairTransfer() {
   const s = useAsiair();
   const router = useRouter();
   const t = s.transfer;
@@ -85,3 +86,5 @@ export default function AsiairTransfer() {
     </ScrollView>
   );
 }
+
+export default withV5(AsiairTransfer, { art: "app" });

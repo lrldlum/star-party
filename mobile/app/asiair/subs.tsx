@@ -3,12 +3,13 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
-import { colors } from "../../src/theme";
+import { colors, font } from "../../src/theme";
 import { styles } from "../../src/asiair/rn/styles";
+import { withV5 } from "../../src/v5/withV5";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
 
-export default function AsiairSubs() {
+function AsiairSubs() {
   const router = useRouter();
   const s = useAsiair();
   const [picked, setPicked] = useState<string[]>([]);
@@ -40,13 +41,13 @@ export default function AsiairSubs() {
           <Pressable key={g.key} onPress={() => toggle(g.key)} style={[styles.card, on && { borderColor: colors.amber }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
               <Text style={styles.stepTitle}>{g.target}</Text>
-              <Text style={{ color: on ? colors.amber : colors.muted }}>{on ? "Selected" : "Tap to select"}</Text>
+              <Text style={{ fontFamily: font.r, color: on ? colors.amber : colors.muted }}>{on ? "Selected" : "Tap to select"}</Text>
             </View>
             <Text style={styles.mutedSmall}>Night of {g.night} · {g.count} subs · {mb(g.bytes)} MB · {(g.exposureSec / 60).toFixed(0)} min</Text>
             <Text style={styles.mutedSmall}>Newest {new Date(g.newest).toLocaleTimeString()}{meta ? ` · ${meta}` : ""} · {g.shares.join(", ")}</Text>
             <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
-              <Pressable onPress={() => download([g.key])}><Text style={{ color: colors.teal }}>Copy these</Text></Pressable>
-              <Pressable onPress={() => goLive(g.shares[0], g.target)}><Text style={{ color: colors.teal }}>Live: copy new subs as they land</Text></Pressable>
+              <Pressable onPress={() => download([g.key])}><Text style={{ fontFamily: font.r, color: colors.teal }}>Copy these</Text></Pressable>
+              <Pressable onPress={() => goLive(g.shares[0], g.target)}><Text style={{ fontFamily: font.r, color: colors.teal }}>Live: copy new subs as they land</Text></Pressable>
             </View>
           </Pressable>
         );
@@ -58,3 +59,5 @@ export default function AsiairSubs() {
     </ScrollView>
   );
 }
+
+export default withV5(AsiairSubs, { art: "app" });

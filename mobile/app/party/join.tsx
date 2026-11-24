@@ -4,10 +4,11 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { listJoinable, partyTitle, type PartySummary } from "../../src/parties";
-import { colors } from "../../src/theme";
+import { colors, font } from "../../src/theme";
 import { partyNumber } from "../../src/partyName";
+import { withV5 } from "../../src/v5/withV5";
 
-export default function JoinParty() {
+function JoinParty() {
   const router = useRouter();
   const [list, setList] = useState<PartySummary[] | null>(null);
   const [code, setCode] = useState("");
@@ -40,15 +41,17 @@ export default function JoinParty() {
 }
 
 const st = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg },
-  kicker: { color: colors.amber, letterSpacing: 1.4, fontSize: 12, fontWeight: "800" },
-  title: { color: colors.ink, fontSize: 30, fontWeight: "800", marginBottom: 14 },
-  label: { color: colors.muted, fontWeight: "600", marginBottom: 6 },
-  input: { backgroundColor: colors.card, color: colors.ink, borderColor: colors.line, borderWidth: 1.5, borderRadius: 14, padding: 14, fontSize: 16 },
+  screen: { flex: 1, backgroundColor: "transparent" },
+  kicker: { color: colors.amber, letterSpacing: 1.4, fontSize: 12, fontFamily: font.xb },
+  title: { color: colors.ink, fontSize: 30, fontFamily: font.xb, marginBottom: 14 },
+  label: { color: colors.muted, fontFamily: font.sb, marginBottom: 6 },
+  input: { fontFamily: font.r, backgroundColor: colors.glass2, color: colors.ink, borderColor: colors.line, borderWidth: 1.5, borderRadius: 16, padding: 14, fontSize: 16 },
   go: { minWidth: 80, borderRadius: 14, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center" },
-  goText: { color: colors.amberInk, fontWeight: "800" },
-  card: { backgroundColor: colors.card, borderRadius: 14, padding: 14, marginTop: 10, borderWidth: 1, borderColor: colors.line },
-  cardTitle: { color: colors.ink, fontWeight: "700", fontSize: 17 },
-  muted: { color: colors.muted, marginTop: 2 },
-  err: { color: colors.rose, marginTop: 8 },
+  goText: { color: colors.amberInk, fontFamily: font.xb },
+  card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 14, marginTop: 10, borderWidth: 1, borderColor: colors.line },
+  cardTitle: { color: colors.ink, fontFamily: font.b, fontSize: 17 },
+  muted: { fontFamily: font.r, color: colors.muted, marginTop: 2 },
+  err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
 });
+
+export default withV5(JoinParty, { art: "app" });

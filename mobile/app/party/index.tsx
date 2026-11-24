@@ -1,45 +1,60 @@
-// Star Party home: my ACTIVE parties (ended ones and their stacks are in the Library), and Create party on any
-// target with an optional name (prefilled "<target> · <date>"). Join finds other open parties.
-// Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec.
-// Voting is optional ("Let everyone vote instead").
-import { Link, useFocusEffect, useRouter } from "expo-router";
+// v5 Parties (03a): my ACTIVE parties as 176 pt art cards, then every other open live party (discovery), a plain
+// "No active parties" empty state, a Masters & Library row and a sticky Create party / Join dock.
+// Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec; optional name;
+// voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
+import { Image as ExpoImage } from "expo-image";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { getToken } from "../../src/api";
 import { useAsiair } from "../../src/asiair/rn/controller";
-import { createParty, listJoinable, listMyParties, partyTitle, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
-import { colors } from "../../src/theme";
+import { colors, font, type } from "../../src/theme";
+import { bg } from "../../src/v5/art";
+import { PartyCard } from "../../src/v5/PartyCard";
+import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 
 export default function PartyList() {
   const router = useRouter();
   const s = useAsiair();
+  const ins = useSafeAreaInsets();
+  const pad = useScreenPadding({ bottom: false });
   const [parties, setParties] = useState<PartySummary[] | null>(null);
   const [openParties, setOpenParties] = useState<PartySummary[]>([]);
+  const [signedIn, setSignedIn] = useState(true);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [suggestion, setSuggestion] = useState<TargetCard | null>(null);
   const [picked, setPicked] = useState<{ t: TargetPick; label: string } | null>(null);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
 
   const load = useCallback(async () => {
+    const token = await getToken();
+    setSignedIn(!!token);
     try {
-      const [mine, joinable] = await Promise.all([
-        listMyParties(),
-        listJoinable().catch(() => [] as PartySummary[]),
-      ]);
-      setParties(mine);
-      setOpenParties(joinable);
+      if (!token) {
+        setParties([]);
+        setOpenParties(await listOpenParties());
+      } else {
+        const [mine, joinable] = await Promise.all([listMyParties(), listJoinable().catch(() => [] as PartySummary[])]);
+        setParties(mine);
+        setOpenParties(joinable);
+      }
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load parties.");
     }
   }, []);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => { void load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]));
 
   async function openCreate() {
+    if (!signedIn) { router.push("/login"); return; }
     setCreating(true);
     setPicked(null);
     setName("");
@@ -65,99 +80,97 @@ export default function PartyList() {
     }
   }
 
+  const empty = parties !== null && !parties.length && !openParties.length;
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 140 }} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>Star Parties</Text>
-      <Text style={styles.muted}>Your active parties. Ended ones and their stacks are in the Library.</Text>
-      {creating ? (
-        <View style={styles.panel} testID="create-panel">
-          <Text style={styles.h}>New party · pick the target</Text>
-          {picked ? (
-            <>
-              <Text style={styles.muted} testID="picked-target">Target: {picked.label} · <Text style={styles.link} onPress={() => setPicked(null)}>change</Text></Text>
-              <Text style={[styles.muted, { marginTop: 8 }]}>Party name (optional)</Text>
-              <TextInput style={styles.input} value={name} maxLength={NAME_MAX} testID="party-name-input" accessibilityLabel="Party name"
-                onChangeText={(v) => { setNameTouched(true); setName(v); }} placeholder="Give your party a name" placeholderTextColor={colors.muted} />
-              <Pressable style={styles.button} onPress={() => create(picked.t)} disabled={busy} testID="create-submit"><Text style={styles.buttonText}>{busy ? "Starting…" : "Start party"}</Text></Pressable>
-            </>
-          ) : (
-            <TargetSearch suggestion={suggestion} busy={busy} cta="Use this target"
-              onPick={(t, label) => { setPicked({ t, label }); if (!nameTouched) setName(defaultPartyName(label)); }} />
-          )}
-          <Pressable onPress={() => create(null, true)} disabled={busy} testID="create-vote"><Text style={styles.link}>Let everyone vote on the target instead</Text></Pressable>
-          <Pressable onPress={() => setCreating(false)}><Text style={styles.link}>Cancel</Text></Pressable>
-        </View>
-      ) : (
-        <>
-          <Pressable style={styles.button} onPress={openCreate} testID="create-party"><Text style={styles.buttonText}>Create party</Text></Pressable>
-          <View style={styles.row}>
-            <Pressable style={styles.ghost} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button"><Text style={styles.ghostText}>Join a party</Text></Pressable>
-            <Pressable style={styles.ghost} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button"
-              accessibilityLabel="Library: saved masters and finished stacks"><Text style={styles.ghostText}>Library</Text></Pressable>
+    <View style={styles.screen} testID="parties">
+      <ExpoImage source={bg.app} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={[pad, { paddingTop: 12, paddingBottom: 24 }, styles.column]}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.ink2} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
+      >
+        {creating ? (
+          <GlassCard testID="create-panel" style={{ gap: 4 }}>
+            <Text style={styles.h2}>New party</Text>
+            <Text style={styles.sub}>Pick the target everyone will shoot.</Text>
+            {picked ? (
+              <>
+                <View style={styles.picked} testID="picked-target">
+                  <Icon name="target" size={18} color={colors.acc} />
+                  <Text style={styles.pickedText} numberOfLines={1}>{picked.label}</Text>
+                  <Pressable onPress={() => setPicked(null)} hitSlop={8}><Text style={styles.link}>Change</Text></Pressable>
+                </View>
+                <Field label="Party name (optional)" value={name} maxLength={NAME_MAX} testID="party-name-input" accessibilityLabel="Party name"
+                  onChangeText={(v) => { setNameTouched(true); setName(v); }} placeholder="Give your party a name" />
+                <PrimaryButton title={busy ? "Starting…" : "Start party"} onPress={() => create(picked.t)} busy={busy} testID="create-submit" />
+              </>
+            ) : (
+              <TargetSearch suggestion={suggestion} busy={busy} cta="Use this target"
+                onPick={(t, label) => { setPicked({ t, label }); if (!nameTouched) setName(defaultPartyName(label)); }} />
+            )}
+            <GhostButton title="Let everyone vote instead" onPress={() => create(null, true)} disabled={busy} testID="create-vote" style={{ marginTop: 10 }} />
+            <Pressable onPress={() => setCreating(false)} style={{ alignItems: "center", paddingVertical: 10 }}><Text style={styles.link}>Cancel</Text></Pressable>
+          </GlassCard>
+        ) : null}
+
+        {error ? <ErrorRow text={error} /> : null}
+        {parties === null && !error ? <Text style={styles.sub}>Loading parties…</Text> : null}
+
+        {(parties || []).length ? <Label style={{ marginTop: 8 }}>YOUR PARTIES</Label> : null}
+        {(parties || []).map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} testID={`party-${p.id}`} />)}
+
+        {openParties.length ? (
+          <View testID="open-parties-section">
+            <Label>{signedIn ? "OPEN LIVE PARTIES · JOIN ONE" : "LIVE NOW"}</Label>
+            {openParties.map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} testID={`open-party-${p.id}`} />)}
           </View>
-        </>
-      )}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      {parties === null && !error ? <Text style={styles.muted}>Loading parties…</Text> : null}
-      {parties && !parties.length && !openParties.length ? <Text style={styles.muted} testID="parties-empty">No active parties. Create one, or join one.</Text> : null}
-      {(parties || []).map((p) => {
-        const vis = p.target?.visibility;
-        const names = p.members?.length ? ` (${p.members.slice(0, 4).map((m) => m.display_name).join(", ")}${p.members.length > 4 ? "…" : ""})` : "";
-        return (
-          <Pressable key={p.id} style={[styles.card, p.is_member && styles.mine]} onPress={() => open(p)} testID={`party-${p.id}`} accessibilityRole="button">
-            <Text style={styles.kicker}>{p.status === "voting" ? "VOTING" : "LIVE"}{p.is_member ? " · YOU'RE IN" : ""}</Text>
-            <Text style={styles.cardTitle} testID={`party-name-${p.id}`}>{partyTitle(p)}</Text>
-            {p.name && p.target?.name ? <Text style={styles.muted}>{p.target.name}</Text> : null}
-            <Text style={styles.muted}>
-              Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} {(p.member_count ?? 1) === 1 ? "member" : "members"}{names}
-              {p.stack?.accepted_count ? ` · ${p.stack.accepted_count} subs` : ""}
-            </Text>
-            {vis ? <Text style={styles.muted}>{vis.altitude}° up now · {vis.hours_above_30} h above 30° tonight</Text> : null}
-          </Pressable>
-        );
-      })}
-      {openParties.length ? (
-        <View style={{ marginTop: 20 }} testID="open-parties-section">
-          <Text style={styles.h}>Open live parties</Text>
-          {openParties.map((p) => {
-            const vis = p.target?.visibility;
-            const names = p.members?.length ? ` (${p.members.slice(0, 4).map((m) => m.display_name).join(", ")}${p.members.length > 4 ? "…" : ""})` : "";
-            return (
-              <Pressable key={p.id} style={styles.card} onPress={() => open(p)} testID={`open-party-${p.id}`} accessibilityRole="button">
-                <Text style={styles.kicker}>{p.status === "voting" ? "VOTING" : "LIVE"} · OPEN TO JOIN</Text>
-                <Text style={styles.cardTitle}>{partyTitle(p)}</Text>
-                {p.name && p.target?.name ? <Text style={styles.muted}>{p.target.name}</Text> : null}
-                <Text style={styles.muted}>
-                  Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} {(p.member_count ?? 1) === 1 ? "member" : "members"}{names}
-                  {p.stack?.accepted_count ? ` · ${p.stack.accepted_count} subs` : ""}
-                </Text>
-                {vis ? <Text style={styles.muted}>{vis.altitude}° up now · {vis.hours_above_30} h above 30° tonight</Text> : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-      {!parties && error ? <Link href="/login"><Text style={styles.link}>Log in</Text></Link> : null}
-    </ScrollView>
+        ) : null}
+
+        {empty ? (
+          <View style={styles.empty} testID="parties-empty">
+            <Icon name="star" size={40} color={colors.ink3} />
+            <Text style={styles.h2}>No active parties</Text>
+            <Text style={styles.sub}>Create one, or join one.</Text>
+          </View>
+        ) : null}
+
+        {!signedIn ? (
+          <GlassCard style={{ marginTop: 8, gap: 10 }}>
+            <Text style={styles.sub}>Sign in to join a party, chat and upload from your ASIAIR.</Text>
+            <PrimaryButton title="Sign in" height={50} onPress={() => router.push("/login")} testID="parties-signin" />
+          </GlassCard>
+        ) : null}
+      </ScrollView>
+
+      <View style={[styles.dock, { paddingBottom: ins.bottom + 8, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
+        <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
+          <Icon name="layers" size={18} color={colors.acc} />
+          <Text style={styles.libText}>Masters & Library</Text>
+          <Icon name="chev" size={16} color={colors.ink3} />
+        </Pressable>
+        {!creating ? (
+          <View style={[styles.dockRow, styles.column]}>
+            <PrimaryButton title="Create party" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
+            <GhostButton title="Join" height={56} tone={colors.ink} onPress={() => router.push("/party/join")} style={{ flex: 1 }} testID="join-party" />
+          </View>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 11, fontWeight: "700" },
-  title: { color: colors.ink, fontSize: 32, fontWeight: "700" },
-  h: { color: colors.ink, fontSize: 18, fontWeight: "700", marginBottom: 8 },
-  muted: { color: colors.muted },
-  panel: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginTop: 12, borderWidth: 1, borderColor: colors.amber },
-  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginTop: 10, borderWidth: 1, borderColor: colors.line },
-  mine: { borderColor: colors.amber },
-  cardTitle: { color: colors.ink, fontWeight: "700", fontSize: 17, marginVertical: 2 },
-  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 14, alignItems: "center", marginTop: 12 },
-  buttonText: { color: colors.amberInk, fontWeight: "800", fontSize: 16 },
-  link: { color: colors.amber, marginTop: 10 },
-  error: { color: "#ff8a80", marginTop: 8 },
-  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginTop: 6 },
-  row: { flexDirection: "row", gap: 10, marginTop: 10 },
-  ghost: { flex: 1, borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", minHeight: 48, justifyContent: "center" },
-  ghostText: { color: colors.teal, fontWeight: "600" },
+  screen: { flex: 1, backgroundColor: colors.bg },
+  column: { width: "100%", maxWidth: 720, alignSelf: "center" },
+  h2: { ...type.h2, color: colors.ink },
+  sub: { color: colors.ink2, fontSize: 14, lineHeight: 19, fontFamily: font.r },
+  link: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
+  picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(98,214,190,0.4)", paddingHorizontal: 14, marginVertical: 10 },
+  pickedText: { color: colors.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
+  empty: { alignItems: "center", gap: 8, paddingVertical: 48 },
+  dock: { backgroundColor: colors.composer, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 10 },
+  dockRow: { flexDirection: "row", gap: 10 },
+  libRow: { height: 48, borderRadius: 16, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, width: "100%", maxWidth: 720, alignSelf: "center" },
+  libText: { color: colors.ink, fontSize: 15, fontFamily: font.sb, flex: 1 },
 });

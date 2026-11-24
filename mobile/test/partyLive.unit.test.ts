@@ -50,7 +50,7 @@ test("zoom: pinch 1x-8x about the fingers, clamped pan, double-tap fit <-> 2x", 
   assert.ok(Math.abs(z.x - (50 - 50 * 2.4)) < 1e-9); // the point under the fingers stays put
   const c = clampPan({ scale: 2, x: 9999, y: -9999 }, 390, 844, 390, 260);
   assert.deepEqual(c, { scale: 2, x: 195, y: 0 }); // image is 780x520 on an 390x844 screen: x room 195, y none
-  assert.deepEqual(doubleTap({ scale: 1, x: 0, y: 0 }, 40, -20), { scale: 2, x: -40, y: 20 });
+  assert.deepEqual(doubleTap({ scale: 1, x: 0, y: 0 }, 40, -20), { scale: 2.5, x: -60, y: 30 });
   assert.deepEqual(doubleTap({ scale: 3.1, x: 10, y: 5 }, 0, 0), { scale: 1, x: 0, y: 0 });
 });
 

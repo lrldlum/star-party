@@ -31,3 +31,12 @@ test("uploadBannerDockPaddingBottom respects bottom safe-area inset", () => {
   assert.equal(fn(4), 10);
   assert.equal(fn(34), 40);
 });
+
+test("v5 UploadStrip: root dock hides on its own party route, pads all safe-area insets, no redundant Live view link", () => {
+  const banner = fs.readFileSync(path.join(ROOT, "src/UploadBanner.tsx"), "utf8").replace(/\/\/.*$/gm, "");
+  assert.match(banner, /rootStripHidden\(path, job\.partyId\)/);
+  assert.match(banner, /paddingLeft:\s*insets\.left,\s*paddingRight:\s*insets\.right/);
+  assert.doesNotMatch(banner, />\s*Live view\s*</);
+  const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
+  assert.match(room, /<UploadStrip\b/, "the party screen renders the strip in its chat pane");
+});
