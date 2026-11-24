@@ -40,7 +40,7 @@ export default function RootLayout() {
           <Stack.Screen name="login" options={{ title: "Log in" }} />
           <Stack.Screen name="party/index" options={{ title: "Star Parties" }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote" }} />
-          <Stack.Screen name="party/[id]" options={{ title: "Party" }} />
+          <Stack.Screen name="party/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="profile/index" options={{ title: "Profile" }} />
           <Stack.Screen name="profile/rig" options={{ title: "Rig" }} />
           <Stack.Screen name="asiair" options={{ headerShown: false }} />

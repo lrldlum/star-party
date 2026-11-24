@@ -1,30 +1,66 @@
+// Party Live View: clean livestream layout — just the zoomable stacked target image and live user chat.
+// Portrait puts the target image on top and live chat underneath; landscape puts the target image on the
+// left and the live chat panel on the right. Secondary controls (ASIAIR watch, invite, rename, change target,
+// master tabs, sky view, rig picker, leaderboard) live cleanly in the Tools sheet so the stream stays uncluttered.
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Dimensions, Image, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, getServer, getToken } from "../../src/api";
-import { colors } from "../../src/theme";
-import { joinRig, type Rig } from "../../src/rigs";
-import { PartyChat } from "../../src/PartyChat";
-import { LivePreview, WatchCard } from "../../src/LivePreview";
+import { useAsiair } from "../../src/asiair/rn/controller";
+import { BackButton } from "../../src/BackButton";
+import { WatchCard } from "../../src/LivePreview";
+import { computeLiveStageLayout, formatLiveMeta } from "../../src/liveLayout";
 import { changePartyTarget, renameParty } from "../../src/parties";
+import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
-import { TargetSearch } from "../../src/TargetSearch";
 import { subscribeParty } from "../../src/partySocket";
+import { joinRig, type Rig } from "../../src/rigs";
+import { TargetSearch } from "../../src/TargetSearch";
+import { colors } from "../../src/theme";
+import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 
 export default function PartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const win = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const asiairState = useAsiair();
+
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
-  const [split, setSplit] = useState(50);
   const [server, setServerUrl] = useState("");
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
-  const [tab, setTab] = useState<"room" | "chat">("room");
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [changing, setChanging] = useState(false);
   const [changeBusy, setChangeBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [renaming, setRenaming] = useState<string | null>(null); // the draft while the host edits the name
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null);
+
+  const watchActive =
+    asiairState.watch?.status === "watching" && asiairState.watch.partyId === String(id);
+
+  // Keep the screen awake while watching for new ASIAIR subs even when WatchCard is inside the Tools sheet.
+  useEffect(() => {
+    if (!watchActive) return;
+    try { activateKeepAwakeAsync("star-party-watch").catch(() => {}); } catch { /* unavailable */ }
+    return () => { try { deactivateKeepAwake("star-party-watch").catch?.(() => {}); } catch { /* unavailable */ } };
+  }, [watchActive]);
 
   const load = useCallback(async () => {
     try {
@@ -39,25 +75,17 @@ export default function PartyRoom() {
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 3000); // live view: every new sub bumps the stack version
-    // The server pushes each new live preview, target change and chat here (one shared socket per party: two
-    // mounted rooms used to open two and load everything twice); it reconnects after the tunnel or Wi-Fi drops.
-    const unsubscribe = subscribeParty(String(id), { onMessage: () => load(), onOpen: () => load() },
-      { url: getServer, token: getToken });
+    const timer = setInterval(load, 3000);
+    const unsubscribe = subscribeParty(
+      String(id),
+      { onMessage: () => load(), onOpen: () => load() },
+      { url: getServer, token: getToken },
+    );
     return () => {
       clearInterval(timer);
       unsubscribe();
     };
   }, [id, load]);
-
-  async function act(path: string, method = "POST") {
-    try {
-      await api(path, { method });
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That did not stick.");
-    }
-  }
 
   async function changeTarget(t: { name?: string; ra?: number; dec?: number }) {
     setChangeBusy(true);
@@ -88,162 +116,376 @@ export default function PartyRoom() {
     }
   }
 
-  if (!data) return <View style={styles.screen}><Text style={styles.muted}>{error || "Opening the room…"}</Text></View>;
+  const headerPadTop = insets.top + 4;
+  const sidePadL = Math.max(10, insets.left);
+  const sidePadR = Math.max(10, insets.right);
+
+  if (!data) {
+    return (
+      <View style={[styles.screen, { paddingTop: headerPadTop, paddingLeft: sidePadL, paddingRight: sidePadR }]}>
+        <View style={styles.topBar}>
+          <BackButton fallback="/party" />
+          <Text style={styles.muted}>{error || "Opening the room…"}</Text>
+        </View>
+      </View>
+    );
+  }
+
   const party = data.party;
   const stack = party.stack;
   const hours = stack ? (stack.total_exposure / 3600).toFixed(2) : "0.00";
-  const frameWidth = Dimensions.get("window").width - 32;
+  const stageW = stageSize?.w ?? Math.max(1, win.width - insets.left - insets.right);
+  const stageH = stageSize?.h ?? Math.max(1, win.height - headerPadTop - 48);
+  const layout = computeLiveStageLayout(stageW, stageH);
+  const metaLine = formatLiveMeta({
+    status: party.status,
+    accepted: stack?.accepted_count ?? 0,
+    totalExposureSec: stack?.total_exposure ?? 0,
+    memberCount: party.member_count ?? 0,
+  });
+
+  const openWizard = () => {
+    setToolsOpen(false);
+    router.push({
+      pathname: "/asiair",
+      params: {
+        party: String(id),
+        name: stack ? stack.name : "Star Party stack",
+        rig: String(joinRig(rigs, rigId) ?? ""),
+      },
+    });
+  };
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 48 }}>
-      <Text style={styles.kicker}>{party.night_label.toUpperCase()} · {party.status.toUpperCase()}</Text>
-      {renaming !== null ? (
-        <View testID="rename-panel">
-          <TextInput style={styles.input} value={renaming} onChangeText={setRenaming} maxLength={NAME_MAX} autoFocus testID="rename-input"
-            placeholder="Give your party a name" placeholderTextColor={colors.muted} accessibilityLabel="Party name" />
-          {nameError(renaming) ? <Text style={styles.error}>{nameError(renaming)}</Text> : null}
-          <View style={styles.row}>
-            <Pressable onPress={saveName} disabled={changeBusy || !!nameError(renaming)} testID="rename-save"><Text style={styles.link}>Save name</Text></Pressable>
-            <Pressable onPress={() => setRenaming(null)}><Text style={styles.link}>Cancel</Text></Pressable>
+    <View style={[styles.screen, { paddingTop: headerPadTop }]}>
+      {/* Compact single-row livestream header */}
+      <View style={[styles.topBar, { paddingLeft: sidePadL, paddingRight: sidePadR }]}>
+        <BackButton fallback="/party" />
+        <View style={styles.titleBlock}>
+          <Text style={styles.topTitle} numberOfLines={1} testID="party-name">{displayName(party)}</Text>
+          <View style={styles.metaRow}>
+            <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{metaLine}</Text>
+            {watchActive ? (
+              <Pressable onPress={() => setToolsOpen(true)} style={styles.watchBadge} hitSlop={6}>
+                <Text style={styles.watchBadgeText}>● Watching</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
-      ) : (
-        <View style={styles.row}>
-          <Text style={[styles.title, { flexShrink: 1 }]} testID="party-name">{displayName(party)}</Text>
-          {party.is_host ? (
-            <Pressable onPress={() => setRenaming(displayName(party))} hitSlop={10} testID="rename-party" accessibilityRole="button" accessibilityLabel="Rename party">
-              <Text style={[styles.link, { fontSize: 20, marginTop: 6 }]}>✎</Text>
+        <View style={styles.topActions}>
+          {party.status !== "closed" ? (
+            <Pressable style={styles.asiairPill} onPress={openWizard} testID="open-wizard" hitSlop={6}>
+              <Text style={styles.asiairPillText}>ASIAIR</Text>
             </Pressable>
           ) : null}
-        </View>
-      )}
-      {party.name && party.target?.name ? <Text style={styles.body} testID="party-target">{party.target.name}</Text> : null}
-      {party.host?.display_name ? <Text style={styles.muted}>Host {party.host.display_name}{party.member_count ? ` · ${party.member_count} ${party.member_count === 1 ? "member" : "members"}` : ""}</Text> : null}
-      {party.is_host && party.status !== "closed" ? (
-        changing ? (
-          <View style={{ marginTop: 8 }} testID="change-target-panel">
-            <Text style={styles.muted}>Pick the new target. Subs already stacked stay in their own stack (still downloadable); new subs start a fresh stack.</Text>
-            <TargetSearch busy={changeBusy} cta="Change target" onPick={(t) => changeTarget(t)} />
-            <Pressable onPress={() => setChanging(false)}><Text style={styles.link}>Cancel</Text></Pressable>
-          </View>
-        ) : (
-          <Pressable onPress={() => { setNotice(""); setChanging(true); }} testID="change-target" accessibilityRole="button"><Text style={styles.link}>Change target</Text></Pressable>
-        )
-      ) : null}
-      <Pressable onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} testID="invite" accessibilityRole="button">
-        <Text style={styles.link}>Invite · party #{party.id}</Text>
-      </Pressable>
-      {notice ? <Text style={styles.muted} testID="change-notice">{notice}</Text> : null}
-      {error && data ? <Text style={{ color: "#ff8a80" }}>{error}</Text> : null}
-      {party.previous_stacks?.length ? (
-        <Text style={styles.muted}>Earlier target: {party.previous_stacks.map((p: any) => `${p.accepted} sub(s) kept in “${p.name}”`).join(", ")}</Text>
-      ) : null}
-      <View style={styles.tabs}>
-        {(["room", "chat"] as const).map((t) => (
-          <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} testID={`tab-${t}`}>
-            <Text style={[styles.tabText, tab === t && styles.tabTextOn]}>{t === "room" ? "Live view" : "Chat"}</Text>
-            {t === "chat" && tab !== "chat" && (data.chat_unread || 0) > 0 ? (
-              <View style={styles.badge} testID="chat-badge"><Text style={styles.badgeText}>{data.chat_unread > 99 ? "99+" : data.chat_unread}</Text></View>
-            ) : null}
+          <Pressable
+            style={styles.moreBtn}
+            onPress={() => setToolsOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Party tools and details"
+            testID="party-tools-btn"
+            hitSlop={8}
+          >
+            <Text style={styles.moreText}>⋯</Text>
           </Pressable>
-        ))}
+        </View>
       </View>
-      {tab === "chat" ? (
-        <PartyChat partyId={String(id)} isHost={!!party.is_host} isMember={!!party.is_member}
-          onJoin={async () => { await api(`/api/parties/${id}/join`, { method: "POST" }); await load(); }}
-          onRead={() => setData((d: any) => (d && d.chat_unread ? { ...d, chat_unread: 0 } : d))} />
-      ) : (
-        <>
-      {stack?.before_url ? (
-        <View style={styles.frame}>
-          <Image source={{ uri: server + stack.preview_url }} style={styles.preview} />
-          <View style={[styles.before, { width: frameWidth * split / 100 }]}>
-            <Image source={{ uri: server + stack.before_url }} style={{ width: frameWidth, height: 220 }} />
+
+      {error ? (
+        <Text style={styles.inlineError} numberOfLines={1}>{error}</Text>
+      ) : null}
+
+      {/* Main Livestream Stage: Portrait (image top + chat bottom) | Landscape (image left + chat right) */}
+      <KeyboardAvoidingView
+        style={styles.flex1}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={0}
+      >
+        <View
+          style={[
+            styles.stage,
+            {
+              flexDirection: layout.direction,
+              paddingLeft: layout.isLandscape ? insets.left : 0,
+              paddingRight: layout.isLandscape ? insets.right : 0,
+            },
+          ]}
+          onLayout={(e) => {
+            const { width, height } = e.nativeEvent.layout;
+            const innerW = width > height ? width - insets.left - insets.right : width;
+            if (innerW > 0 && height > 0) setStageSize({ w: innerW, h: height });
+          }}
+          testID={layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"}
+        >
+          <ZoomableLiveImage
+            stack={stack}
+            server={server}
+            partyId={String(id)}
+            width={layout.imageWidth}
+            height={layout.imageHeight}
+            title={displayName(party)}
+          />
+          <View
+            style={[
+              styles.chatPane,
+              layout.isLandscape
+                ? { width: layout.chatWidth, borderLeftWidth: 1, borderLeftColor: colors.line }
+                : { flex: 1, borderTopWidth: 1, borderTopColor: colors.line },
+            ]}
+          >
+            <PartyChat
+              partyId={String(id)}
+              isHost={!!party.is_host}
+              isMember={!!party.is_member}
+              variant="stream"
+              onJoin={async () => {
+                await api(`/api/parties/${id}/join`, { method: "POST" });
+                await load();
+              }}
+              onRead={() => setData((d: any) => (d && d.chat_unread ? { ...d, chat_unread: 0 } : d))}
+            />
           </View>
         </View>
-      ) : (
-        <LivePreview stack={stack} server={server} partyId={String(id)} width={frameWidth} title={displayName(party)} />
-      )}
-      <WatchCard partyId={String(id)} />
-      <Text style={styles.muted}>{hours} h · {stack ? stack.accepted_count : 0} subs · all filters{stack?.before_url ? " · drag the split between the last two masters" : ""}</Text>
-      {stack?.before_url ? (
-        <View style={styles.row}>
-          <Pressable onPress={() => setSplit(Math.max(0, split - 10))}><Text style={styles.link}>Before</Text></Pressable>
-          <Pressable onPress={() => setSplit(Math.min(100, split + 10))}><Text style={styles.link}>After</Text></Pressable>
-        </View>
-      ) : null}
-      <Pressable style={styles.ghostButton} onPress={() => router.push({ pathname: "/master", params: { party: String(id) } })}
-        accessibilityLabel="Open master tabs: Color, L, R, G, B, Ha, OIII, SII and Blend">
-        <Text style={styles.ghostText}>Master tabs · Color, mono filters, Ha blend</Text>
-      </Pressable>
-      <Pressable style={styles.ghostButton} onPress={() => router.push({ pathname: "/sky", params: { party: String(id) } })}
-        accessibilityLabel="Sky view: everyone's field of view on the target">
-        <Text style={styles.ghostText}>Sky view · everyone's frames</Text>
-      </Pressable>
-      {party.status === "live" ? (
-        <>
-          <Text style={styles.h}>Shooting with</Text>
-          {rigs.length ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {rigs.map((r) => {
-                const on = r.id === joinRig(rigs, rigId);
-                return (
-                  <Pressable key={r.id} onPress={() => setRigId(r.id)} accessibilityRole="radio" accessibilityState={{ checked: on }}
-                    style={[styles.rigChip, on && styles.rigChipOn]}>
-                    <Text style={[styles.body, on && { color: colors.amberInk, fontWeight: "700" }]}>{r.name}</Text>
-                    <Text style={[styles.rigSub, on && { color: colors.amberInk }]}>{r.computed.label}</Text>
+      </KeyboardAvoidingView>
+
+      {/* Secondary party controls tucked cleanly out of the livestream */}
+      <Modal
+        visible={toolsOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setToolsOpen(false)}
+        supportedOrientations={["portrait", "landscape"]}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={styles.sheetScrim} onPress={() => setToolsOpen(false)} />
+          <View style={[styles.sheet, { paddingBottom: Math.max(20, insets.bottom + 12) }]} testID="party-tools-sheet">
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>{displayName(party)}</Text>
+              <Pressable onPress={() => setToolsOpen(false)} hitSlop={10} testID="party-tools-close">
+                <Text style={styles.link}>Done</Text>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+              <Text style={styles.muted}>
+                {party.night_label.toUpperCase()} · {party.status.toUpperCase()} · {hours} h · {stack ? stack.accepted_count : 0} subs
+                {party.host?.display_name ? ` · Host ${party.host.display_name}` : ""}
+              </Text>
+              {party.name && party.target?.name ? (
+                <Text style={styles.body} testID="party-target">Target: {party.target.name}</Text>
+              ) : null}
+
+              <WatchCard partyId={String(id)} />
+
+              <View style={styles.sheetLinks}>
+                <Pressable onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} testID="invite" accessibilityRole="button">
+                  <Text style={styles.link}>Invite · party #{party.id}</Text>
+                </Pressable>
+                {party.is_host ? (
+                  <Pressable onPress={() => setRenaming(displayName(party))} testID="rename-party" accessibilityRole="button">
+                    <Text style={styles.link}>Rename party</Text>
                   </Pressable>
-                );
-              })}
+                ) : null}
+                {party.is_host && party.status !== "closed" ? (
+                  <Pressable onPress={() => { setNotice(""); setChanging((c) => !c); }} testID="change-target" accessibilityRole="button">
+                    <Text style={styles.link}>{changing ? "Cancel target change" : "Change target"}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {renaming !== null ? (
+                <View testID="rename-panel" style={{ marginTop: 8 }}>
+                  <TextInput
+                    style={styles.input}
+                    value={renaming}
+                    onChangeText={setRenaming}
+                    maxLength={NAME_MAX}
+                    autoFocus
+                    testID="rename-input"
+                    placeholder="Give your party a name"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Party name"
+                  />
+                  {nameError(renaming) ? <Text style={styles.error}>{nameError(renaming)}</Text> : null}
+                  <View style={styles.row}>
+                    <Pressable onPress={saveName} disabled={changeBusy || !!nameError(renaming)} testID="rename-save">
+                      <Text style={styles.link}>Save name</Text>
+                    </Pressable>
+                    <Pressable onPress={() => setRenaming(null)}>
+                      <Text style={styles.link}>Cancel</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+
+              {changing ? (
+                <View style={{ marginTop: 8 }} testID="change-target-panel">
+                  <Text style={styles.muted}>Pick the new target. Subs already stacked stay in their own stack; new subs start a fresh stack.</Text>
+                  <TargetSearch busy={changeBusy} cta="Change target" onPick={(t) => changeTarget(t)} />
+                </View>
+              ) : null}
+
+              {notice ? <Text style={styles.muted} testID="change-notice">{notice}</Text> : null}
+              {party.previous_stacks?.length ? (
+                <Text style={styles.muted}>
+                  Earlier target: {party.previous_stacks.map((p: any) => `${p.accepted} sub(s) kept in “${p.name}”`).join(", ")}
+                </Text>
+              ) : null}
+
+              <Pressable
+                style={styles.ghostButton}
+                onPress={() => { setToolsOpen(false); router.push({ pathname: "/master", params: { party: String(id) } }); }}
+                accessibilityLabel="Open master tabs: Color, L, R, G, B, Ha, OIII, SII and Blend"
+              >
+                <Text style={styles.ghostText}>Master tabs · Color, mono filters, Ha blend</Text>
+              </Pressable>
+              <Pressable
+                style={styles.ghostButton}
+                onPress={() => { setToolsOpen(false); router.push({ pathname: "/sky", params: { party: String(id) } }); }}
+                accessibilityLabel="Sky view: everyone's field of view on the target"
+              >
+                <Text style={styles.ghostText}>Sky view · everyone's frames</Text>
+              </Pressable>
+
+              {party.status === "live" ? (
+                <>
+                  <Text style={styles.h}>Shooting with</Text>
+                  {rigs.length ? (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                      {rigs.map((r) => {
+                        const on = r.id === joinRig(rigs, rigId);
+                        return (
+                          <Pressable
+                            key={r.id}
+                            onPress={() => setRigId(r.id)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: on }}
+                            style={[styles.rigChip, on && styles.rigChipOn]}
+                          >
+                            <Text style={[styles.body, on && { color: colors.amberInk, fontWeight: "700" }]}>{r.name}</Text>
+                            <Text style={[styles.rigSub, on && { color: colors.amberInk }]}>{r.computed.label}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  ) : (
+                    <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }}>
+                      <Text style={styles.link}>Add your rig (camera + scope) ›</Text>
+                    </Pressable>
+                  )}
+                </>
+              ) : null}
+
+              {party.status !== "closed" ? (
+                <Pressable style={styles.button} onPress={openWizard}>
+                  <Text style={styles.buttonText}>Upload from ASIAIR</Text>
+                </Pressable>
+              ) : null}
+
+              {data.leaderboard?.length ? (
+                <>
+                  <Text style={styles.h}>Leaderboard</Text>
+                  {data.leaderboard.map((row: any, index: number) => (
+                    <Text key={row.display_name} style={styles.body}>
+                      {index + 1}. {row.display_name} · {row.minutes} min · {row.sub_count} subs
+                    </Text>
+                  ))}
+                </>
+              ) : null}
             </ScrollView>
-          ) : (
-            <Pressable onPress={() => router.push("/profile/rig")}><Text style={styles.link}>Add your rig (camera + scope) so frames get the right scale ›</Text></Pressable>
-          )}
-        </>
-      ) : null}
-      {party.status !== "closed" ? (
-        <Pressable style={styles.button} testID="open-wizard" onPress={() => router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? "") } })}>
-          <Text style={styles.buttonText}>Upload from ASIAIR</Text>
-        </Pressable>
-      ) : null}
-      <Text style={styles.h}>Leaderboard</Text>
-      {data.leaderboard.map((row: any, index: number) => (
-        <Text key={row.display_name} style={styles.body}>{index + 1}. {row.display_name} · {row.minutes} min · {row.sub_count} subs</Text>
-      ))}
-        </>
-      )}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-    </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  rigChip: { minHeight: 56, borderRadius: 14, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 8, justifyContent: "center" },
+  screen: { flex: 1, backgroundColor: colors.bg },
+  flex1: { flex: 1 },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 42,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+    gap: 8,
+  },
+  titleBlock: { flex: 1, minWidth: 0 },
+  topTitle: { color: colors.ink, fontSize: 16, fontWeight: "700" },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 1 },
+  metaText: { color: colors.muted, fontSize: 11 },
+  watchBadge: {
+    backgroundColor: "rgba(91, 212, 198, 0.14)",
+    borderColor: colors.teal,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+  },
+  watchBadgeText: { color: colors.teal, fontSize: 10, fontWeight: "700" },
+  topActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  asiairPill: {
+    backgroundColor: colors.amber,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  asiairPillText: { color: colors.amberInk, fontSize: 12, fontWeight: "700" },
+  moreBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.line,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  moreText: { color: colors.ink, fontSize: 18, fontWeight: "700", lineHeight: 20 },
+  inlineError: {
+    color: "#ff8a80",
+    fontSize: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    backgroundColor: "rgba(255, 138, 128, 0.1)",
+  },
+  stage: { flex: 1, overflow: "hidden" },
+  chatPane: { backgroundColor: colors.bg, overflow: "hidden" },
+  sheetBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.55)" },
+  sheetScrim: { flex: 1 },
+  sheet: {
+    maxHeight: "82%",
+    backgroundColor: "#091420",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderTopWidth: 1,
+    borderColor: colors.line,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+    marginBottom: 8,
+  },
+  sheetTitle: { color: colors.ink, fontSize: 18, fontWeight: "700", flex: 1, marginRight: 12 },
+  sheetLinks: { flexDirection: "row", flexWrap: "wrap", gap: 16, marginTop: 12 },
+  rigChip: { minHeight: 54, borderRadius: 14, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 8, justifyContent: "center" },
   rigChipOn: { backgroundColor: colors.amber, borderColor: colors.amber },
   rigSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
-  title: { color: colors.ink, fontSize: 30, fontWeight: "700", marginBottom: 8 },
-  frame: { height: 220, backgroundColor: "#05080d", borderRadius: 12, overflow: "hidden" },
-  preview: { width: "100%", height: 220 },
-  before: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden" },
-  muted: { color: colors.muted, marginTop: 6 },
-  h: { color: colors.ink, fontSize: 18, marginTop: 16, marginBottom: 6 },
-  body: { color: colors.ink },
-  system: { color: colors.teal },
-  card: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line },
-  row: { flexDirection: "row", gap: 16, marginTop: 4 },
-  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginTop: 10 },
-  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginVertical: 10 },
+  muted: { color: colors.muted, marginTop: 6, fontSize: 13 },
+  h: { color: colors.ink, fontSize: 16, fontWeight: "700", marginTop: 16, marginBottom: 6 },
+  body: { color: colors.ink, marginTop: 4 },
+  row: { flexDirection: "row", gap: 16, marginTop: 8 },
+  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginTop: 8 },
+  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 14 },
   buttonText: { color: colors.amberInk, fontWeight: "700" },
-  ghostButton: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 10, minHeight: 48, justifyContent: "center" },
+  ghostButton: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 10, minHeight: 46, justifyContent: "center" },
   ghostText: { color: colors.teal, fontWeight: "600" },
-  link: { color: colors.teal },
-  error: { color: colors.rose },
-  tabs: { flexDirection: "row", gap: 8, marginBottom: 12 },
-  tab: { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingVertical: 10 },
-  tabOn: { backgroundColor: colors.amber, borderColor: colors.amber },
-  tabText: { color: colors.ink, fontWeight: "600" },
-  tabTextOn: { color: colors.amberInk },
-  badge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.rose, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
-  badgeText: { color: "#1b0808", fontSize: 12, fontWeight: "800" },
+  link: { color: colors.teal, fontWeight: "600" },
+  error: { color: colors.rose, marginTop: 6 },
 });

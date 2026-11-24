@@ -1,7 +1,8 @@
-// Party chat tab: members-only feed polled every 3 s (?after=<last id>), a send box with the server's
-// length limit, and read receipts so the Chat tab badge clears. Host moderation stays on each message.
+// Party chat: members-only feed polled every 3 s (?after=<last id>), a send box with the server's
+// length limit, and read receipts. In "stream" mode (default for Live View), messages render like a
+// clean livestream feed (name + message text) with moderation revealed only when a message is tapped.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "./api";
 import { colors } from "./theme";
 import { chatDraftId } from "./chatDraft";
@@ -9,13 +10,24 @@ import { chatDraftId } from "./chatDraft";
 export type ChatMessage = { id: number; kind: string; body: string; display_name: string; user_id: number | null; created_at: string; deleted: boolean };
 const POLL_MS = 3000;
 
-export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { partyId: string; isHost: boolean; isMember: boolean; onJoin: () => Promise<void>; onRead: () => void }) {
+type Props = {
+  partyId: string;
+  isHost: boolean;
+  isMember: boolean;
+  onJoin: () => Promise<void>;
+  onRead: () => void;
+  variant?: "stream" | "full";
+};
+
+export function PartyChat({ partyId, isHost, isMember, onJoin, onRead, variant = "stream" }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [max, setMax] = useState(500);
   const [canPost, setCanPost] = useState(true);
   const [error, setError] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const last = useRef(0);
+  const listRef = useRef<FlatList<ChatMessage> | null>(null);
 
   const poll = useCallback(async () => {
     if (!isMember) return;
@@ -43,6 +55,7 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
   useEffect(() => {
     last.current = 0;
     setMessages([]);
+    setSelectedId(null);
     poll();
     const t = setInterval(poll, POLL_MS);
     return () => clearInterval(t);
@@ -75,6 +88,7 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
   async function act(path: string, method = "POST") {
     try {
       await api(path, { method });
+      setSelectedId(null);
       last.current = 0;
       setMessages([]);
       await poll();
@@ -85,14 +99,93 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
 
   if (!isMember) {
     return (
-      <View style={s.empty}>
-        <Text style={s.muted}>The chat is for party members. Join to read and post.</Text>
-        <Pressable style={s.button} onPress={() => onJoin().catch((e) => setError(e.message))} testID="chat-join"><Text style={s.buttonText}>Join the party</Text></Pressable>
+      <View style={s.empty} testID="party-chat">
+        <Text style={s.muted}>Join the party to chat live.</Text>
+        <Pressable style={s.joinBtn} onPress={() => onJoin().catch((e) => setError(e.message))} testID="chat-join">
+          <Text style={s.buttonText}>Join the party</Text>
+        </Pressable>
         {error ? <Text style={s.error}>{error}</Text> : null}
       </View>
     );
   }
+
   const over = text.length > max;
+
+  if (variant === "stream") {
+    return (
+      <View style={s.streamWrap} testID="party-chat">
+        <FlatList
+          ref={listRef}
+          data={messages}
+          keyExtractor={(m) => String(m.id)}
+          style={s.streamList}
+          contentContainerStyle={messages.length === 0 ? s.streamEmptyContent : s.streamContent}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+          ListEmptyComponent={<Text style={s.streamEmpty}>Live chat · say hello.</Text>}
+          renderItem={({ item: m }) => {
+            const canAct = m.kind === "chat" && !m.deleted;
+            const showActions = canAct && selectedId === m.id;
+            const stamp = new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+            return (
+              <Pressable
+                onPress={() => canAct && setSelectedId((cur) => (cur === m.id ? null : m.id))}
+                style={s.streamRow}
+              >
+                {m.kind === "system" ? (
+                  <Text style={s.streamSystem}>{m.body}</Text>
+                ) : (
+                  <Text style={s.streamLine}>
+                    <Text style={s.streamName}>{m.display_name} </Text>
+                    <Text style={m.deleted ? s.streamDeleted : s.streamBody}>
+                      {m.deleted ? "Removed by host." : m.body}
+                    </Text>
+                    <Text style={s.streamTime}>  {stamp}</Text>
+                  </Text>
+                )}
+                {showActions ? (
+                  <View style={s.modRow}>
+                    {isHost ? <Pressable onPress={() => act(`/api/parties/${partyId}/messages/${m.id}`, "DELETE")} hitSlop={6}><Text style={s.modLink}>Delete</Text></Pressable> : null}
+                    {isHost && m.user_id ? <Pressable onPress={() => act(`/api/parties/${partyId}/mute/${m.user_id}`)} hitSlop={6}><Text style={s.modLink}>Mute</Text></Pressable> : null}
+                    {m.user_id ? <Pressable onPress={() => act(`/api/parties/${partyId}/messages/${m.id}/report`)} hitSlop={6}><Text style={s.modLink}>Report</Text></Pressable> : null}
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          }}
+        />
+        {error ? <Text style={s.streamError}>{error}</Text> : null}
+        {canPost ? (
+          <View style={s.composer}>
+            <TextInput
+              style={[s.streamInput, over && { borderColor: colors.rose }]}
+              value={text}
+              onChangeText={setText}
+              placeholder="Message the party…"
+              placeholderTextColor={colors.muted}
+              returnKeyType="send"
+              onSubmitEditing={send}
+              maxLength={max + 20}
+              testID="chat-input"
+            />
+            <Pressable
+              style={[s.sendPill, (over || !text.trim() || sending) && { opacity: 0.4 }]}
+              disabled={over || !text.trim() || sending}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: over || !text.trim() || sending }}
+              onPress={send}
+              testID="chat-send"
+            >
+              <Text style={s.sendText}>Send</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Text style={s.streamClosed}>Chat is closed for you here.</Text>
+        )}
+      </View>
+    );
+  }
+
   return (
     <View testID="party-chat">
       {messages.length === 0 ? <Text style={s.muted}>No messages yet. Say hello.</Text> : null}
@@ -127,7 +220,55 @@ export function PartyChat({ partyId, isHost, isMember, onJoin, onRead }: { party
 }
 
 const s = StyleSheet.create({
-  empty: { paddingVertical: 12 },
+  empty: { flex: 1, padding: 16, justifyContent: "center", alignItems: "center", gap: 10 },
+  joinBtn: { backgroundColor: colors.amber, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10 },
+  streamWrap: { flex: 1, backgroundColor: colors.bg },
+  streamList: { flex: 1 },
+  streamContent: { paddingHorizontal: 12, paddingVertical: 8, gap: 6 },
+  streamEmptyContent: { flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 16 },
+  streamEmpty: { color: colors.muted, fontSize: 13 },
+  streamRow: { paddingVertical: 2 },
+  streamLine: { fontSize: 14, lineHeight: 19 },
+  streamName: { color: colors.teal, fontWeight: "700" },
+  streamBody: { color: colors.ink },
+  streamDeleted: { color: colors.muted, fontStyle: "italic" },
+  streamTime: { color: colors.muted, fontSize: 11 },
+  streamSystem: { color: colors.muted, fontSize: 12, fontStyle: "italic" },
+  modRow: { flexDirection: "row", gap: 14, marginTop: 4 },
+  modLink: { color: colors.teal, fontSize: 12, fontWeight: "600" },
+  streamError: { color: colors.rose, fontSize: 12, paddingHorizontal: 12, paddingBottom: 4 },
+  streamClosed: { color: colors.muted, fontSize: 12, padding: 10, textAlign: "center" },
+  composer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+    backgroundColor: colors.bg,
+  },
+  streamInput: {
+    flex: 1,
+    backgroundColor: "#0b141e",
+    color: colors.ink,
+    borderColor: colors.line,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    fontSize: 14,
+    minHeight: 38,
+  },
+  sendPill: {
+    backgroundColor: colors.amber,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  sendText: { color: colors.amberInk, fontWeight: "700", fontSize: 13 },
   msg: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line },
   meta: { color: colors.muted, fontSize: 12 },
   body: { color: colors.ink, marginTop: 2 },
