@@ -101,3 +101,6 @@ Raw subs, previews, and masters are in object storage. Users, scores, and the jo
 
 ## Core requirement: direct ASIAIR connection
 See [docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md](docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md).
+
+## For coding agents
+Read [AGENTS.md](AGENTS.md) (workflow rules) and [PROGRESS.md](PROGRESS.md) (current state) before changing anything.
