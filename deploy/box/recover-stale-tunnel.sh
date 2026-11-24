@@ -15,6 +15,13 @@
 # Then: pkill only that cloudflared process, start it with the exact command
 # ensure_cloudflared uses, wait for a new trycloudflare URL and a 200 health check through
 # it, run tunnel-watchdog.sh, and run publish-server-config.sh (server.json only, no secrets).
+# FAST PATH (Nov 24 2026): if the newest connection event in tunnel.log is 'Tunnel not found' (Cloudflare has
+# deleted the quick tunnel; it never comes back) and it is recent, conditions 2-3 are already proven: restart on
+# the FIRST failed check instead of waiting a second loop. This box gets frozen for hours at a time; on resume the
+# quick tunnel is gone and the box may be frozen again before a second loop runs (18:27 UTC incident).
+# RECHECK (same incident): the 18:27:32 check ran 1 s BEFORE Cloudflare's 'Tunnel not found' (18:27:33), so a
+# first failure now waits RECHECK_SEC (30 s; cloudflared re-registers a live tunnel within ~2-8 s) and checks
+# public health + the log once more in the same run, counting a second failure. Log evidence is still required.
 # Restarts are rate-limited to at most one per 15 minutes. Each one is logged to
 # supervisor.log and tunnel_alerts.log as: TUNNEL_RESTART old=... new=...
 #
@@ -53,6 +60,7 @@ RATE_LIMIT_SEC=${RATE_LIMIT_SEC:-900}
 LOG_LOOKBACK_SEC=${LOG_LOOKBACK_SEC:-900}
 WAIT_URL_SEC=${WAIT_URL_SEC:-90}
 DRY_RUN=${DRY_RUN:-0}
+RECHECK_SEC=${RECHECK_SEC:-30}
 
 log() { echo "$(date -Iseconds) $*" >> "$SLOG"; }
 
@@ -149,7 +157,8 @@ process_start_epoch() {
   date -d "$(ps -o lstart= -p "$pid")" +%s 2>/dev/null || echo 0
 }
 
-# Prints: found_not_found={0|1} registered={0|1}
+# Prints: found_not_found={0|1} registered={0|1} terminal={0|1}
+# terminal=1: the last 'Tunnel not found' (>= $2) is newer than the last 'Registered tunnel connection'.
 # 'Tunnel not found' is counted in lines with timestamp >= $2 (recent lookback).
 # 'Registered tunnel connection' is counted in lines with timestamp >= $1 (process start).
 log_evidence() {
@@ -161,21 +170,28 @@ path, since, recent = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 pat = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z")
 found = 0
 registered = 0
+last_reg = -1
+last_nf = -1
 try:
     fh = open(path, errors="replace")
 except OSError:
-    print("found_not_found=0 registered=0")
+    print("found_not_found=0 registered=0 terminal=0")
     raise SystemExit
 for line in fh:
     m = pat.match(line)
     if not m:
         continue
     epoch = int(datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
-    if epoch >= since and "Registered tunnel connection" in line:
-        registered = 1
-    if epoch >= recent and "Tunnel not found" in line:
-        found = 1
-print(f"found_not_found={found} registered={registered}")
+    if "Registered tunnel connection" in line:
+        last_reg = epoch
+        if epoch >= since:
+            registered = 1
+    if "Tunnel not found" in line:
+        last_nf = epoch
+        if epoch >= recent:
+            found = 1
+terminal = 1 if (found and last_nf >= recent and last_nf >= last_reg) else 0
+print(f"found_not_found={found} registered={registered} terminal={terminal}")
 PY
 }
 
@@ -205,9 +221,9 @@ save_state() {
 # Stub-friendly decision. Prints: "<verb> <reason>" where verb is
 # restart | rate_limited | skip. Arguments:
 #   local_code public_code fail_count first_fail_at now last_restart_at \
-#   has_not_found has_registered
+#   has_not_found has_registered [terminal]
 decide() {
-  local local_code=$1 public_code=$2 count=$3 first=$4 now=$5 last_restart=$6 has_not_found=$7 has_registered=$8
+  local local_code=$1 public_code=$2 count=$3 first=$4 now=$5 last_restart=$6 has_not_found=$7 has_registered=$8 terminal=${9:-0}
   if [ "$local_code" != 200 ]; then
     echo "skip local_unhealthy code=$local_code"
     return
@@ -222,6 +238,8 @@ decide() {
   if [ "$count" -ge "$MIN_FAILS" ] || [ "$elapsed" -ge "$FAIL_WINDOW_SEC" ]; then
     sustained=1
   fi
+  # Fast path: Cloudflare rejected the tunnel after its last registration; waiting another loop cannot help.
+  [ "$terminal" = 1 ] && sustained=1
   if [ "$sustained" -ne 1 ]; then
     echo "skip not_sustained fails=$count elapsed=${elapsed}s"
     return
@@ -234,7 +252,7 @@ decide() {
     echo "rate_limited last_restart_ago=$((now - last_restart))s"
     return
   fi
-  echo "restart fails=$count elapsed=${elapsed}s not_found=$has_not_found registered=$has_registered"
+  echo "restart fails=$count elapsed=${elapsed}s not_found=$has_not_found registered=$has_registered terminal=$terminal"
 }
 
 wait_for_new_tunnel() {
@@ -303,7 +321,7 @@ do_restart() {
 
 run() {
   load_state
-  local now pid local_code public_code url start_ep recent_ep ev has_not_found=0 has_registered=1 decision
+  local now pid local_code public_code url start_ep recent_ep ev has_not_found=0 has_registered=1 terminal=0 decision
   now=$(date +%s)
   pid=$(cf_pid)
   if [ -z "$pid" ]; then
@@ -331,10 +349,37 @@ run() {
   ev=$(log_evidence "$start_ep" "$recent_ep")
   case "$ev" in *found_not_found=1*) has_not_found=1 ;; esac
   case "$ev" in *registered=0*) has_registered=0 ;; esac
+  case "$ev" in *terminal=1*) terminal=1 ;; esac
   # Named tunnel: Cloudflare answers 530 (error 1033) for a hostname whose tunnel has no live connection.
   [ "$(tunnel_mode)" = named ] && [ "$public_code" = 530 ] && has_not_found=1
 
-  decision=$(decide "$local_code" "$public_code" "$fail_count" "$first_fail_at" "$now" "$last_restart_at" "$has_not_found" "$has_registered")
+  decision=$(decide "$local_code" "$public_code" "$fail_count" "$first_fail_at" "$now" "$last_restart_at" "$has_not_found" "$has_registered" "$terminal")
+  case "$decision" in
+    skip\ not_sustained*)
+      if [ "$RECHECK_SEC" -gt 0 ] 2>/dev/null; then
+        sleep "$RECHECK_SEC"
+        now=$(date +%s)
+        local_code=$(http_code "$LOCAL_HEALTH_URL")
+        public_code=$(http_code "$url/api/health")
+        if [ "$local_code" = 200 ] && [ "$public_code" != 200 ]; then
+          fail_count=$((fail_count + 1))
+        elif [ "$public_code" = 200 ]; then
+          fail_count=0
+          first_fail_at=0
+        fi
+        recent_ep=$((now - LOG_LOOKBACK_SEC))
+        [ "$recent_ep" -lt "$start_ep" ] && recent_ep=$start_ep
+        ev=$(log_evidence "$start_ep" "$recent_ep")
+        has_not_found=0; has_registered=1; terminal=0
+        case "$ev" in *found_not_found=1*) has_not_found=1 ;; esac
+        case "$ev" in *registered=0*) has_registered=0 ;; esac
+        case "$ev" in *terminal=1*) terminal=1 ;; esac
+        [ "$(tunnel_mode)" = named ] && [ "$public_code" = 530 ] && has_not_found=1
+        decision=$(decide "$local_code" "$public_code" "$fail_count" "$first_fail_at" "$now" "$last_restart_at" "$has_not_found" "$has_registered" "$terminal")
+        decision="$decision (recheck after ${RECHECK_SEC}s)"
+      fi
+      ;;
+  esac
   if [ "$DRY_RUN" = 1 ]; then
     log "TUNNEL_RECOVER dry_run decision=$decision local=$local_code public=$public_code url=${url:-none} pid=$pid"
     echo "$decision"
@@ -401,10 +446,20 @@ selftest() {
   check three_fails restart 200 000 3 100 1000 0 1 0
   # 13. Public 000, registered since start, 'Tunnel not found' recent: restart (the actual incident).
   check expired_tunnel_incident restart 200 000 2 400 1000 0 1 1
+  # 14. Nov 24 18:27 incident: FIRST failed check, 'Tunnel not found' is the newest event -> restart now.
+  check terminal_first_fail restart 200 000 1 1000 1000 0 1 1 1
+  # 15. Terminal, but local API down -> still skip.
+  check terminal_local_down skip 000 000 1 1000 1000 0 1 1 1
+  # 16. Terminal, but public healthy -> skip.
+  check terminal_public_ok skip 200 200 1 1000 1000 0 1 1 1
+  # 17. Terminal still honours the 15-minute rate limit.
+  check terminal_rate_limited rate_limited 200 000 1 1000 1000 700 1 1 1
+  # 18. First failure, NOT terminal (a transient edge drop while reconnecting) -> still wait a loop.
+  check transient_first_fail skip 200 000 1 1000 1000 0 0 1 0
 
   ev=$(log_evidence 0 0)
   case "$ev" in
-    found_not_found=0\ registered=0) echo "PASS log_evidence empty: $ev" ;;
+    found_not_found=0\ registered=0\ terminal=0) echo "PASS log_evidence empty: $ev" ;;
     *) echo "FAIL log_evidence empty: $ev"; fails=$((fails + 1)) ;;
   esac
 
@@ -414,7 +469,7 @@ selftest() {
 EOF
   ev=$(log_evidence 0 0)
   case "$ev" in
-    found_not_found=0\ registered=1) echo "PASS log_evidence healthy: $ev" ;;
+    found_not_found=0\ registered=1\ terminal=0) echo "PASS log_evidence healthy: $ev" ;;
     *) echo "FAIL log_evidence healthy: $ev"; fails=$((fails + 1)) ;;
   esac
 
@@ -425,13 +480,13 @@ EOF
 EOF
   ev=$(log_evidence 0 0)
   case "$ev" in
-    found_not_found=1\ registered=0) echo "PASS log_evidence expired: $ev" ;;
+    found_not_found=1\ registered=0\ terminal=1) echo "PASS log_evidence expired: $ev" ;;
     *) echo "FAIL log_evidence expired: $ev"; fails=$((fails + 1)) ;;
   esac
 
   ev=$(log_evidence "$(date -u -d '2026-11-23T08:00:00Z' +%s)" "$(date -u -d '2026-11-23T08:00:00Z' +%s)")
   case "$ev" in
-    found_not_found=0\ registered=0) echo "PASS log_evidence lookback excludes old: $ev" ;;
+    found_not_found=0\ registered=0\ terminal=0) echo "PASS log_evidence lookback excludes old: $ev" ;;
     *) echo "FAIL log_evidence lookback excludes old: $ev"; fails=$((fails + 1)) ;;
   esac
 
@@ -441,8 +496,28 @@ EOF
 EOF
   ev=$(log_evidence "$(date -u -d '2026-11-23T08:04:33Z' +%s)" "$(date -u -d '2026-11-23T08:04:33Z' +%s)")
   case "$ev" in
-    found_not_found=0\ registered=1) echo "PASS log_evidence since start: $ev" ;;
+    found_not_found=0\ registered=1\ terminal=0) echo "PASS log_evidence since start: $ev" ;;
     *) echo "FAIL log_evidence since start: $ev"; fails=$((fails + 1)) ;;
+  esac
+
+  # The 18:27 incident log: registered 17:35, edge lost 18:27:31, then only 'Tunnel not found'.
+  cat > "$LOG" <<'EOF'
+2026-11-24T17:35:35Z INF Registered tunnel connection connIndex=0 connection=73fca260 event=0 ip=127.0.0.1 location=ewr14 protocol=http2
+2026-11-24T18:27:31Z INF Lost connection with the edge connIndex=0
+2026-11-24T18:27:33Z ERR Register tunnel error from server side error="Unauthorized: Tunnel not found" connIndex=0
+2026-11-24T18:27:35Z ERR Connection terminated error="Unauthorized: Tunnel not found" connIndex=0
+EOF
+  ev=$(log_evidence "$(date -u -d '2026-11-24T17:04:31Z' +%s)" "$(date -u -d '2026-11-24T18:15:00Z' +%s)")
+  case "$ev" in
+    found_not_found=1\ registered=1\ terminal=1) echo "PASS log_evidence incident_terminal: $ev" ;;
+    *) echo "FAIL log_evidence incident_terminal: $ev"; fails=$((fails + 1)) ;;
+  esac
+  # A later successful re-registration clears terminal (Cloudflare accepted the tunnel again).
+  echo '2026-11-24T18:28:10Z INF Registered tunnel connection connIndex=0 connection=abc' >> "$LOG"
+  ev=$(log_evidence "$(date -u -d '2026-11-24T17:04:31Z' +%s)" "$(date -u -d '2026-11-24T18:15:00Z' +%s)")
+  case "$ev" in
+    *terminal=0) echo "PASS log_evidence reregistered_not_terminal: $ev" ;;
+    *) echo "FAIL log_evidence reregistered_not_terminal: $ev"; fails=$((fails + 1)) ;;
   esac
 
   # Full run() in DRY_RUN against a temp ASTRO, with pkill/cloudflared stubbed so a
@@ -612,6 +687,103 @@ SH
     *) echo "FAIL named_healthy: $got"; fails=$((fails + 1)) ;;
   esac
   if [ -s "$td/pkill.log" ]; then echo "FAIL named_pkill_not_called"; fails=$((fails + 1)); else echo "PASS named_pkill_not_called"; fi
+
+  # Full DRY_RUN run of the incident: state has 0 fails (previous check healthy), public 000, newest log event is
+  # 'Tunnel not found' -> must decide restart on this first failure (old code said 'skip not_sustained').
+  now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  printf '%s INF Registered tunnel connection connIndex=0\n%s ERR Register tunnel error from server side error="Unauthorized: Tunnel not found" connIndex=0\n' \
+    "$(date -u -d '-20 min' +%Y-%m-%dT%H:%M:%SZ)" "$now_iso" > "$td/tunnel.log"
+  rm -f "$td/tunnel.env"
+  printf 'fail_count=0\nfirst_fail_at=0\nlast_restart_at=0\n' > "$td/tunnel_recover.state"
+  cat > "$td/bin/curl" <<'SH'
+#!/bin/sh
+url=""
+for a in "$@"; do case "$a" in http*|https*) url=$a ;; esac; done
+case "$url" in *127.0.0.1*) printf %s 200 ;; *) printf %s 000 ;; esac
+exit 0
+SH
+  cat > "$td/bin/ps" <<'SH'
+#!/bin/sh
+date -u -d '-30 min' '+%a %b %e %H:%M:%S %Y'
+SH
+  chmod +x "$td/bin/curl" "$td/bin/ps"
+  : > "$td/pkill.log"
+  got=$(
+    PATH="$td/bin:$PATH" TZ=UTC \
+    ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
+    TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
+    URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
+    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    "$OPS/recover-stale-tunnel.sh" run
+  )
+  case "$got" in
+    restart*terminal=1*) echo "PASS dry_run_incident_first_fail_restarts: $got" ;;
+    *) echo "FAIL dry_run_incident_first_fail_restarts: $got"; fails=$((fails + 1)) ;;
+  esac
+  [ -s "$td/pkill.log" ] && { echo "FAIL incident_pkill_not_called"; fails=$((fails + 1)); } || echo "PASS incident_pkill_not_called"
+
+  # Exact 18:27 replay: at the first check the log only shows 'Lost connection'; Cloudflare's 'Tunnel not found'
+  # lands 1 s later (written by the curl stub on its 2nd public call). The recheck must catch it and restart.
+  printf '%s INF Registered tunnel connection connIndex=0\n%s INF Lost connection with the edge connIndex=0\n' \
+    "$(date -u -d '-20 min' +%Y-%m-%dT%H:%M:%SZ)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$td/tunnel.log"
+  printf 'fail_count=0\nfirst_fail_at=0\nlast_restart_at=0\n' > "$td/tunnel_recover.state"
+  : > "$td/pubcalls"
+  cat > "$td/bin/curl" <<SH
+#!/bin/sh
+url=""
+for a in "\$@"; do case "\$a" in http*|https*) url=\$a ;; esac; done
+case "\$url" in
+  *127.0.0.1*) printf %s 200 ;;
+  *) echo x >> "$td/pubcalls"
+     if [ "\$(wc -l < "$td/pubcalls")" -ge 2 ]; then
+       echo "\$(date -u +%Y-%m-%dT%H:%M:%SZ) ERR Register tunnel error from server side error=\"Unauthorized: Tunnel not found\" connIndex=0" >> "$td/tunnel.log"
+     fi
+     printf %s 000 ;;
+esac
+exit 0
+SH
+  chmod +x "$td/bin/curl"
+  : > "$td/pkill.log"
+  got=$(
+    PATH="$td/bin:$PATH" TZ=UTC RECHECK_SEC=1 \
+    ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
+    TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
+    URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
+    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    "$OPS/recover-stale-tunnel.sh" run
+  )
+  case "$got" in
+    restart*terminal=1*recheck*) echo "PASS dry_run_incident_replay_recheck_restarts: $got" ;;
+    *) echo "FAIL dry_run_incident_replay_recheck_restarts: $got"; fails=$((fails + 1)) ;;
+  esac
+  # Transient edge drop: public is back (200) on the recheck -> no restart.
+  printf '%s INF Lost connection with the edge connIndex=0\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$td/tunnel.log"
+  printf 'fail_count=0\nfirst_fail_at=0\nlast_restart_at=0\n' > "$td/tunnel_recover.state"
+  : > "$td/pubcalls"
+  cat > "$td/bin/curl" <<SH
+#!/bin/sh
+url=""
+for a in "\$@"; do case "\$a" in http*|https*) url=\$a ;; esac; done
+case "\$url" in
+  *127.0.0.1*) printf %s 200 ;;
+  *) echo x >> "$td/pubcalls"; [ "\$(wc -l < "$td/pubcalls")" -ge 2 ] && printf %s 200 || printf %s 000 ;;
+esac
+exit 0
+SH
+  chmod +x "$td/bin/curl"
+  got=$(
+    PATH="$td/bin:$PATH" TZ=UTC RECHECK_SEC=1 \
+    ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
+    TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
+    URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
+    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    "$OPS/recover-stale-tunnel.sh" run
+  )
+  case "$got" in
+    skip\ public_healthy*recheck*) echo "PASS dry_run_transient_drop_no_restart: $got" ;;
+    *) echo "FAIL dry_run_transient_drop_no_restart: $got"; fails=$((fails + 1)) ;;
+  esac
+  [ -s "$td/pkill.log" ] && { echo "FAIL replay_pkill_not_called"; fails=$((fails + 1)); } || echo "PASS replay_pkill_not_called"
 
   rm -rf "$td"
   if [ "$fails" -ne 0 ]; then
