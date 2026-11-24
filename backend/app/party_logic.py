@@ -420,8 +420,135 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     }
 
 
+SHOOTING_WINDOW_MIN = 30  # "N rigs shooting now": present members with a sub received in the last 30 min
+_member_activity_cache: dict[str, tuple[int, dict]] = {}
+
+
+def _parse_ts(v) -> datetime | None:
+    if not v:
+        return None
+    try:
+        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def engine_member_activity(party_id: int) -> dict[str, dict]:
+    """member id (str) -> {last_sub_at, calibration: {flat, dark, bias, darkflat}} over the party's engine stacks.
+
+    Read from each stack's manifest (cached by mtime, like stack_activity). A light counts from when it was received,
+    whatever happened to it after. Calibration is the union over the member's rigs in the stack."""
+    import json as _json
+    out: dict[str, dict] = {}
+    try:
+        from .engine_routes import _ID, stacks_root
+        root = stacks_root()
+        if not root.exists():
+            return out
+        for d in root.iterdir():
+            mf = d / "manifest.json"
+            if not _ID.match(d.name) or not mf.exists():
+                continue
+            mtime = mf.stat().st_mtime_ns
+            cached = _member_activity_cache.get(d.name)
+            if cached and cached[0] == mtime:
+                summary = cached[1]
+            else:
+                try:
+                    m = _json.loads(mf.read_text())
+                except Exception:
+                    continue
+                per: dict[str, dict] = {}
+                for sub in (m.get("subs") or {}).values():
+                    mid = str(sub.get("member"))
+                    t = _parse_ts(sub.get("received_at"))
+                    e = per.setdefault(mid, {"last_sub_at": None, "calibration": {}})
+                    if t and (e["last_sub_at"] is None or t > e["last_sub_at"]):
+                        e["last_sub_at"] = t
+                for mid, rigs in (m.get("calibration") or {}).items():
+                    e = per.setdefault(str(mid), {"last_sub_at": None, "calibration": {}})
+                    for rig, info in (rigs or {}).items():
+                        for k in ("flat", "dark", "bias"):
+                            e["calibration"][k] = bool(e["calibration"].get(k) or (info or {}).get(k))
+                        raw_df = d / "calib" / str(mid) / str(rig) / "raw" / "darkflat"
+                        e["calibration"]["darkflat"] = bool(e["calibration"].get("darkflat")
+                                                            or (raw_df.exists() and any(raw_df.glob("*.fits"))))
+                summary = {"party_id": m.get("party_id"), "members": per}
+                _member_activity_cache[d.name] = (mtime, summary)
+            if summary.get("party_id") != party_id:
+                continue
+            for mid, e in summary["members"].items():
+                cur = out.setdefault(mid, {"last_sub_at": None, "calibration": {}})
+                if e["last_sub_at"] and (cur["last_sub_at"] is None or e["last_sub_at"] > cur["last_sub_at"]):
+                    cur["last_sub_at"] = e["last_sub_at"]
+                for k, v in e["calibration"].items():
+                    cur["calibration"][k] = bool(cur["calibration"].get(k) or v)
+    except Exception:
+        return out
+    return out
+
+
+def _decorate_members(db: Session, party: Party, members: list[dict], now: datetime | None = None) -> list[dict]:
+    """rig-avatars SPEC 1.5: each member's active rig (with photo) and calibration; plus last_sub_at / shooting.
+    The avatar stack order is host first, then most recent sub, then join order."""
+    from .rigs_routes import active_rigs, public_rig
+    now = now or utcnow()
+    rigs = active_rigs(db, [m["id"] for m in members])
+    act = engine_member_activity(party.id)
+    for m in members:
+        a = act.get(str(m["id"])) or {}
+        cal = a.get("calibration") or {}
+        last = a.get("last_sub_at")
+        m["rig"] = public_rig(rigs.get(m["id"]))
+        m["calibration"] = {k: bool(cal.get(k)) for k in ("flat", "dark", "bias", "darkflat")}
+        m["last_sub_at"] = last.isoformat() if last else None
+        m["shooting"] = bool(last and now - last <= timedelta(minutes=SHOOTING_WINDOW_MIN))
+    host = [m for m in members if m.get("is_host")]
+    rest = [m for m in members if not m.get("is_host")]
+    order = {id(m): i for i, m in enumerate(rest)}
+    rest.sort(key=lambda m: (m["last_sub_at"] is None, -(_parse_ts(m["last_sub_at"]).timestamp()) if m["last_sub_at"] else 0,
+                             order[id(m)]))
+    return host + rest
+
+
+def engine_member_stats(party_id: int, user_id: int) -> dict:
+    """This member's subs in the party's engine stacks: accepted count and minutes (points come with the leaderboard)."""
+    import json as _json
+    subs = minutes = 0
+    try:
+        from .engine_routes import _ID, stacks_root
+        root = stacks_root()
+        for d in (root.iterdir() if root.exists() else []):
+            mf = d / "manifest.json"
+            if not _ID.match(d.name) or not mf.exists():
+                continue
+            try:
+                m = _json.loads(mf.read_text())
+            except Exception:
+                continue
+            if m.get("party_id") != party_id:
+                continue
+            for sub in (m.get("subs") or {}).values():
+                if str(sub.get("member")) == str(user_id) and sub.get("status") == "accepted":
+                    subs += 1
+                    minutes += float(((sub.get("header") or {}).get("exptime")) or 0) / 60.0
+    except Exception:
+        pass
+    return {"subs": subs, "minutes": round(minutes, 2)}
+
+
+def rigs_shooting(members: list[dict]) -> int:
+    return sum(1 for m in members if m.get("shooting"))
+
+
 def party_members(db: Session, party: Party) -> list[dict]:
-    """Active participants in the party (host first, then active members by join order)."""
+    """Active participants in the party (host first, then by most recent sub, then join order), each with their
+    active rig, calibration and whether they are shooting now (rig-avatars SPEC 1.5)."""
+    return _decorate_members(db, party, _party_members_basic(db, party))
+
+
+def _party_members_basic(db: Session, party: Party) -> list[dict]:
     from .models import PartyMember
 
     rows = db.execute(

@@ -69,7 +69,7 @@ def library_for(db, viewer) -> dict:
         cal = (m.get("calibration") or {}).get(me) or {}
         counts = _frames_by_kind(d, me)
         for rig, info in cal.items():
-            for kind in ("flat", "dark", "bias"):
+            for kind in ("flat", "darkflat", "dark", "bias"):
                 if not info.get(kind):
                     continue
                 masters.append({
@@ -77,7 +77,8 @@ def library_for(db, viewer) -> dict:
                     "date": info.get("updated_at") or m.get("created_at"),
                     "frames": (counts.get(kind) or {}).get(rig),
                     "exptime_s": info.get("dark_exptime") if kind == "dark" else None,
-                    "notes": [n for n in (info.get("notes") or []) if kind in n],
+                    "notes": [n for n in (info.get("notes") or [])
+                              if (("flat dark" in n) if kind == "darkflat" else (kind in n and "flat dark" not in n))],
                 })
     target_masters = []
     if target_ids:

@@ -8,7 +8,10 @@
     PUT    /api/me/rigs/{id}                     replace
     DELETE /api/me/rigs/{id}                     (the next rig becomes default if this was it)
     POST   /api/me/rigs/{id}/duplicate           "Copy of <name>"
-    POST   /api/me/rigs/{id}/default
+    POST   /api/me/rigs/{id}/default             also "Use as my avatar" (the default rig is the active rig)
+    POST   /api/me/rigs/{id}/photo               multipart ``file``: the member's own rig photo (rig-avatars SPEC 1.3)
+    DELETE /api/me/rigs/{id}/photo
+    GET    /api/rig-photos/{user}/{rig}/{hash}_{512|192|96}.jpg   immutable photo bytes
 
 Rigs are private: another member's rig id answers 404. Other members only see the snapshot stored with
 a sub (rig name, camera, telescope, binning, image scale, FOV) on the stack and the Sky view.
@@ -18,9 +21,10 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from sqlalchemy import select
 
+from . import rig_photos as P
 from . import rigs as R
 from .models import Rig, utcnow
 
@@ -46,8 +50,35 @@ def current_user_id(request: Request, db=Depends(get_db)) -> int:
 
 def _out(r: Rig) -> dict:
     spec = json.loads(r.spec)
+    spec.setdefault("filter", None)  # rigs saved before the filter field
     return {"id": r.id, **spec, "is_default": r.is_default, "computed": R.computed(spec),
-            "updated_at": r.updated_at.isoformat() if r.updated_at else None}
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            "photo": P.urls(r.user_id, r.id, r.photo_hash), "blurhash": r.photo_blurhash}
+
+
+def public_rig(r: Rig | None) -> dict | None:
+    """What other members see of a member's active rig (SPEC 1.5): gear, optics and the photo, never the rig id."""
+    if r is None:
+        return None
+    spec = json.loads(r.spec)
+    c = R.computed(spec)
+    return {"name": spec["name"], "camera": spec["camera"]["model"], "telescope": spec["telescope"]["model"],
+            "mount": (spec.get("mount") or {}).get("model") or "",
+            "filter": (spec.get("filter") or {}).get("model") if spec.get("filter") else None,
+            "color": spec["camera"]["color"], "image_scale": c["image_scale_arcsec_px"], "fov_deg": c["fov_deg"],
+            "photo": P.urls(r.user_id, r.id, r.photo_hash), "blurhash": r.photo_blurhash}
+
+
+def active_rigs(db, user_ids) -> dict[int, Rig]:
+    """user id -> active (default) rig, one query."""
+    ids = sorted({int(u) for u in user_ids})
+    if not ids:
+        return {}
+    rows = db.scalars(select(Rig).where(Rig.user_id.in_(ids), Rig.is_default.is_(True)).order_by(Rig.id)).all()
+    out: dict[int, Rig] = {}
+    for r in rows:
+        out.setdefault(r.user_id, r)
+    return out
 
 
 def _mine(db, uid: int, rig_id: int) -> Rig:
@@ -129,6 +160,7 @@ def update_rig(rig_id: int, body: dict, uid: int = Depends(current_user_id), db=
 def delete_rig(rig_id: int, uid: int = Depends(current_user_id), db=Depends(get_db)):
     r = _mine(db, uid, rig_id)
     was_default = r.is_default
+    P.delete(r.photo_key)
     db.delete(r)
     db.commit()
     rest = _rigs(db, uid)
@@ -145,7 +177,7 @@ def duplicate_rig(rig_id: int, uid: int = Depends(current_user_id), db=Depends(g
         raise HTTPException(409, f"Up to {MAX_RIGS} rigs")
     spec = json.loads(src.spec)
     spec["name"] = f"Copy of {spec['name']}"[:80]
-    r = Rig(user_id=uid, name=spec["name"], spec=json.dumps(spec), is_default=False)
+    r = Rig(user_id=uid, name=spec["name"], spec=json.dumps(spec), is_default=False)  # the photo is not copied
     db.add(r)
     db.commit()
     return _out(r)
@@ -158,3 +190,49 @@ def make_default(rig_id: int, uid: int = Depends(current_user_id), db=Depends(ge
         x.is_default = x.id == r.id
     db.commit()
     return _out(r)
+
+
+@router.post("/api/me/rigs/{rig_id}/photo")
+def upload_photo(rig_id: int, file: UploadFile = File(...), uid: int = Depends(current_user_id), db=Depends(get_db)):
+    """The member's own rig photo becomes this rig's avatar. EXIF/GPS stripped; 512/192/96 thumbnails; blurhash."""
+    r = _mine(db, uid, rig_id)
+    data = file.file.read(P.MAX_BYTES + 1)
+    try:
+        P.check_rate(uid)
+        processed = P.process(data)
+    except P.PhotoError as exc:
+        raise HTTPException(exc.code, str(exc))
+    old = r.photo_key
+    prefix = P.save(uid, r.id, processed)
+    r.photo_key, r.photo_hash, r.photo_blurhash, r.photo_updated_at = prefix, processed["hash"], processed["blurhash"], utcnow()
+    db.commit()
+    if old and old != prefix:
+        P.delete(old)
+    return _out(r)
+
+
+@router.delete("/api/me/rigs/{rig_id}/photo")
+def delete_photo(rig_id: int, uid: int = Depends(current_user_id), db=Depends(get_db)):
+    r = _mine(db, uid, rig_id)
+    old = r.photo_key
+    r.photo_key = r.photo_hash = r.photo_blurhash = None
+    r.photo_updated_at = utcnow()
+    db.commit()
+    P.delete(old)
+    return _out(r)
+
+
+@router.get("/api/rig-photos/{user_id}/{rig_id}/{name}")
+def get_photo(user_id: int, rig_id: int, name: str, db=Depends(get_db)):
+    m = P.KEY_RE.match(name)
+    if not m:
+        raise HTTPException(404, "No such photo")
+    r = db.get(Rig, rig_id)
+    if r is None or r.user_id != user_id or r.photo_hash != m.group("hash"):
+        raise HTTPException(404, "No such photo")  # replaced or deleted photos are gone, not stale
+    try:
+        data = P.STORE.get(P.object_key(r.photo_key, int(m.group("size"))))
+    except Exception:
+        raise HTTPException(404, "No such photo")
+    return Response(data, media_type="image/jpeg",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable", "ETag": f'"{m.group("hash")}"'})

@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-24 19:40 UTC
+Last updated: 2026-11-24 21:55 UTC (rig-features branch)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -46,6 +46,27 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - **Rollback:** deploy/box/NAMED_TUNNEL.md "Rollback" (tunnel) and
   /workspace/astro/backups/predeploy-v5-20261124_125520/README.txt (v5 engine).
 
+- **Branch `rig-features` (worktree /workspace/astro/repo-features, off main `c22db1f`): NOT deployed.** The plan is
+  /workspace/astro/plans/FEATURE_PLAN_2026-11-24.md.
+  - Done with tests: rig photo columns and filter (plan step 1); rig-photo upload, resize, EXIF strip, blurhash and
+    routes, `/api/me.avatar`, and the members payload with rig, calibration and shooting (3); engine rig key
+    `rig<id>` (5); event `seq` + `GET /stacks/{id}/jobs` (6); `measure_psf` v2 (7).
+  - PSF real-frame gate vs Siril (qa/psf_gate, 10 ASI2600MC M20 lights): median drift < 1 %, max 3.5 %, so it is
+    within ±10 %.
+  - **Flat darks + light offset (step 10a, added Nov 24):**
+    - mobile: `darkflat` FrameType, and ASIAIR flat-dark detection. The ASIAIR has no Dark Flat type, so these are
+      Bias_/Dark_ frames at the flats' exposure, plus DarkFlat_/FlatDark_ names and folders;
+    - backend: `darkflat` library kind matched to the flats, and the light offset removed when there are flats but
+      no bias and no dark (docs/calibration_offset.md);
+    - rationale for sign-off: /workspace/astro/plans/DARKFLAT_OFFSET_RATIONALE.md.
+  - Tests on the branch:
+    - backend: full suite green except `test_webapp_unified::test_real_app_serves_the_export_when_present`, which
+      needs the web export that only the live checkout has;
+    - mobile: 227/228. The failure is "FITS header parse on the public sample", because
+      backend/tests/data/public is gitignored data that exists only in the live checkout.
+  - The worktree's mobile/node_modules is a symlink to the live checkout's (read-only use). Delete the symlink,
+    never the target.
+
 ## Next
 1. **IPA rebuild with the new eas.json, via Chief Of Staff.**
    - Justin runs `eas login` (polaroytech) on his Mac.
@@ -56,7 +77,10 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 3. **Stop the quick tunnel around 2:35 PM ET on Nov 25** (2026-11-25 19:35 UTC). First check /api/diag/events for
    clients still on the quick URL, then `pkill -f 'cloudflared tunnel --url http://127.0.0.1:8741'`. That pattern
    never matches the OTA tunnel.
-4. Chief Of Staff updates the tunnel-watch routine prompt for named mode (NAMED_TUNNEL.md, "Tunnel-watch routine
+4. rig-features: step 12, raw retention. Keep raw lights until 1 day after the party ends, then purge them; masters
+   are kept; keep the disk guard and show it in the UI. Unblocked by Justin on Nov 24, not started. Then mobile
+   avatar UI (step 4). Backup-script change waits for deploy time. Nothing on the branch deploys without Justin's OK.
+5. Chief Of Staff updates the tunnel-watch routine prompt for named mode (NAMED_TUNNEL.md, "Tunnel-watch routine
    prompt").
 
 ## Never-touch

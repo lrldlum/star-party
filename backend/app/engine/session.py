@@ -179,6 +179,40 @@ class SessionError(Exception):
         self.code = code
 
 
+def _light_meta(path) -> dict | None:
+    """master_library.frame_meta() of a light file's header (None if it cannot be read)."""
+    from .master_library import frame_meta
+    try:
+        return frame_meta(fits.getheader(path))
+    except Exception:
+        return None
+
+
+_LIB_BIAS_TTL_S = 300.0
+_lib_bias_cache: dict[tuple, tuple[float, dict | None]] = {}
+
+
+def library_bias_for(stacks_root: Path, member_id: str, light_meta: dict) -> dict | None:
+    """This member's saved master bias (any earlier stack) that matches the light: same camera, gain, offset,
+    binning, size and Bayer pattern (master_library.match "bias"). {path, stack} or None. Cached for a few minutes
+    per light setup, so a night of lights scans the library once, not once per light."""
+    from .master_library import find_masters
+    key = (str(stacks_root), str(member_id), light_meta.get("camera"), light_meta.get("gain"), light_meta.get("offset"),
+           light_meta.get("xbin"), tuple(light_meta.get("shape") or ()), light_meta.get("bayer"),
+           None if light_meta.get("temp") is None else round(float(light_meta["temp"])))
+    hit = _lib_bias_cache.get(key)
+    if hit and time.time() - hit[0] < _LIB_BIAS_TTL_S:
+        return hit[1]
+    try:
+        found, _ = find_masters(Path(stacks_root), str(member_id), light_meta, ["bias"])
+    except Exception:
+        found = {}
+    f = found.get("bias")
+    out = {"path": Path(f["folder"]) / "master_bias.fits", "stack": f["stack"]} if f else None
+    _lib_bias_cache[key] = (time.time(), out)
+    return out
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -277,6 +311,56 @@ class StackSession:
         tmp.write_text(json.dumps(self.m, indent=2, default=float))
         tmp.replace(self.root / "manifest.json")
 
+    # ------------------------------------------------------------ rig identity (plan F2) and event order (plan F6)
+    def rig_key(self, member_id: str, rig: str | None, rig_id: int | None) -> str:
+        """The engine rig key (calib/<member>/<key>/, sub["rig"]) for a light or calibration frame.
+
+        Without a database rig id: the phone's free-string ``rig`` as before ("asiair", "default"...). With one, the
+        same key every time for that member + rig in this stack, so a rig's calibration always meets its lights:
+        ``rig<id>``, except in a stack where this member already used the free-string key before rig ids arrived
+        (a stack that was live at the deploy keeps its existing calibration). Kept in manifest ``rig_keys``."""
+        rig = (rig or "default").strip() or "default"
+        if not rig_id:
+            return rig
+        member_id, rid = str(member_id), str(int(rig_id))
+        known = ((self.m.get("rig_keys") or {}).get(member_id) or {}).get(rid)
+        if known:
+            return known
+        with self._locked():
+            keys = self.m.setdefault("rig_keys", {}).setdefault(member_id, {})
+            if rid not in keys:
+                legacy = rig not in ("default", "") and rig not in keys.values() and (
+                    rig in ((self.m.get("calibration") or {}).get(member_id) or {})
+                    or any(str(x.get("member")) == member_id and x.get("rig") == rig
+                           and not (x.get("rig_profile") or {}).get("rig_id") for x in self.m["subs"].values()))
+                keys[rid] = rig if legacy else f"rig{rid}"
+            return keys[rid]
+
+    def next_event_seq(self) -> int:
+        """Strictly increasing per stack, across processes and restarts. Kept in its own small file with its own
+        lock (``event_seq``), never the manifest lock: events are sent from inside manifest-locked sections, and a
+        second flock on the manifest lock from the same process would deadlock."""
+        path = self.root / "event_seq"
+        with open(self.root / ".seq.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                try:
+                    cur = int(path.read_text().strip() or 0)
+                except (OSError, ValueError):
+                    cur = 0
+                tmp = self.root / "event_seq.tmp"
+                tmp.write_text(str(cur + 1))
+                tmp.replace(path)
+                return cur + 1
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def event_seq(self) -> int:
+        try:
+            return int((self.root / "event_seq").read_text().strip() or 0)
+        except (OSError, ValueError):
+            return 0
+
     def _event(self, kind: str, **data) -> None:
         self.m["events"].append({"at": _now(), "kind": kind, **data})
         self.m["events"] = self.m["events"][-500:]
@@ -354,7 +438,7 @@ class StackSession:
     # ------------------------------------------------------------ calibration
     def set_calibration(self, member_id: str, rig: str = "default", bias=None, darks=None, flats=None,
                         dark_flats=None, bayer: bool = True) -> dict:
-        from .master_library import provenance, write_provenance
+        from .master_library import find_masters, frame_meta, provenance, write_provenance, copy_master
         member_id = str(member_id)
         if member_id not in self.m["members"]:
             raise SessionError("join the stack first", 403)
@@ -363,19 +447,40 @@ class StackSession:
         before = self.m["calibration"].get(member_id, {}).get(rig) or {}
         # Saved masters taken from an earlier stack (adopt_masters) stay until frames of that kind arrive here.
         reused = {k: v for k, v in (before.get("reused") or {}).items()
-                  if not {"bias": bias, "dark": darks, "flat": flats}.get(k) and (folder / f"master_{k}.fits").exists()}
+                  if not {"bias": bias, "dark": darks, "flat": flats, "darkflat": dark_flats}.get(k)
+                  and (folder / f"master_{k}.fits").exists()}
         bias_master = load_master(folder / "master_bias.fits") if "bias" in reused else None
+        library_prov = {}
+        if flats and not dark_flats and "darkflat" not in reused:
+            # Flats with no flat darks in this stack: this member's saved master flat dark that matches the FLATS
+            # (exposure, gain, offset, temperature; master_library.match) from an earlier stack.
+            try:
+                flat_meta = frame_meta(fits.getheader(flats[0]))
+                found, _why = find_masters(self.root.parent, member_id, flat_meta, ["darkflat"], exclude_stack=self.root.name)
+            except Exception:
+                found = {}
+            f = found.get("darkflat")
+            if f and copy_master(Path(f["folder"]) / "master_darkflat.fits", folder / "master_darkflat.fits"):
+                meta = f.get("meta") or {}
+                reused["darkflat"] = {"stack": f["stack"], "frames": f.get("frames"), "temp": meta.get("temp"),
+                                      "exptime": meta.get("exptime"), "at": _now(),
+                                      "note": f"saved master flat dark ({f.get('frames') or '?'} frames, "
+                                              f"{meta.get('exptime') or 0:g}s) from an earlier stack"}
+                library_prov["darkflat"] = {"meta": meta, "frames": f.get("frames")}
+        darkflat_master = load_master(folder / "master_darkflat.fits") if "darkflat" in reused else None
         cal = CalibrationSet.build(bias=bias, darks=darks, flats=flats, dark_flats=dark_flats, bayer=bayer,
-                                   bias_master=bias_master)
+                                   bias_master=bias_master, darkflat_master=darkflat_master)
         if bias and cal.bias is not None:
             save_master(folder / "master_bias.fits", cal.bias, "Bias")
         if cal.dark is not None:
             save_master(folder / "master_dark.fits", cal.dark, "Dark", cal.dark_exptime)
         if cal.flat is not None:
             save_master(folder / "master_flat.fits", cal.flat, "Flat")
+        if dark_flats and cal.darkflat is not None:
+            save_master(folder / "master_darkflat.fits", cal.darkflat, "DarkFlat")
         old_prov = provenance(folder)
-        write_provenance(folder, {"bias": bias, "dark": darks, "flat": flats},
-                         keep={k: old_prov[k] for k in reused if k in old_prov})
+        write_provenance(folder, {"bias": bias, "dark": darks, "flat": flats, "darkflat": dark_flats},
+                         keep={**{k: old_prov[k] for k in reused if k in old_prov}, **library_prov})
         desc = cal.describe()
         dark_exptime = cal.dark_exptime
         for k, r in reused.items():
@@ -425,7 +530,7 @@ class StackSession:
             reused = {**(info.get("reused") or {}), **taken}
             notes = [n for n in (info.get("notes") or []) if not any(n.startswith(f"saved master {k}") for k in taken)]
             info.update({k: True for k in taken})
-            for k in ("bias", "dark", "flat"):
+            for k in ("bias", "dark", "flat", "darkflat"):
                 info.setdefault(k, (folder / f"master_{k}.fits").exists())
             if "dark" in taken:
                 info["dark_exptime"] = float(taken["dark"]["exptime"] or 0)
@@ -436,9 +541,15 @@ class StackSession:
             self.m["calibration"].setdefault(member_id, {})[rig] = info
         return taken
 
-    def _load_calibration(self, member_id: str, rig: str) -> CalibrationSet:
+    def _load_calibration(self, member_id: str, rig: str, light_meta: dict | None = None) -> CalibrationSet:
         """This member/rig's masters as read-only float32 memory maps (shared page cache, not 3 x 104 MB of private
-        memory per light; the hot pixel map is cached next to them)."""
+        memory per light; the hot pixel map is cached next to them).
+
+        Flats but no bias and no dark (e.g. lights + flats + flat darks): the lights still hold the sensor offset,
+        and dividing that by the flat skews flat correction. ``light_meta`` (master_library.frame_meta of the light)
+        picks what removes it, in this order (docs/calibration_offset.md): a master bias from this member's library
+        that matches the light; this rig's master flat dark when it matches the light's camera/gain/offset; else a
+        pedestal fitted per light from the flat's vignetting (estimate_pedestal)."""
         info = self.m["calibration"].get(member_id, {}).get(rig)
         cal = CalibrationSet()
         if not info:
@@ -454,7 +565,37 @@ class StackSession:
                                              cal.dark, cal.bias)
         if (folder / "master_flat.fits").exists():
             cal.flat = load_master(folder / "master_flat.fits")
+        if cal.needs_offset:
+            self._choose_offset(cal, member_id, folder, light_meta)
         return cal
+
+    def _choose_offset(self, cal: CalibrationSet, member_id: str, folder: Path, light_meta: dict | None) -> None:
+        from .master_library import match, provenance
+        shape = tuple(cal.flat.shape)
+        if light_meta:
+            lib = library_bias_for(self.root.parent, member_id, light_meta)
+            if lib is not None:
+                try:
+                    frame = load_master(lib["path"])
+                    if tuple(frame.shape) == shape:
+                        cal.offset_frame, cal.offset_source = frame, f"library master bias ({lib['stack']})"
+                        return
+                except Exception:
+                    pass
+            df = folder / "master_darkflat.fits"
+            if df.exists():
+                meta = (provenance(folder).get("darkflat") or {}).get("meta") or {}
+                # A flat dark is a bias plus a few ms-s of dark current: it holds the light's offset when it was
+                # taken at the light's camera, gain, offset, binning and size (bias rule; temperature within 2 C).
+                if meta and match("bias", meta, light_meta) is None:
+                    try:
+                        frame = load_master(df)
+                        if tuple(frame.shape) == shape:
+                            cal.offset_frame, cal.offset_source = frame, "master flat dark (same gain and offset)"
+                            return
+                    except Exception:
+                        pass
+        cal.fit_pedestal = True
 
     # ------------------------------------------------------------ subs
     def accepted_ids(self, channel: str | None = None) -> list[str]:
@@ -509,13 +650,15 @@ class StackSession:
             if info.imagetyp != "light":
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
                 return self._store_sub(rec)
-            cal = self._load_calibration(member_id, rig)
+            cal = self._load_calibration(member_id, rig, _light_meta(path))
             is_cfa = data.ndim == 2 and bool(info.bayerpat)
             channel = classify_sub(info.filter_name, is_cfa=is_cfa, is_rgb=data.ndim == 3)
             rec["channel"] = channel
             if data.ndim == 2 and not cal.empty:
                 data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
                 rec["calibrated"] = [k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None]
+                if cal.last_offset:
+                    rec["offset"] = cal.last_offset
             if data.ndim == 2 and LiveParams.from_dict(self.m["live"]).cosmetic:
                 data, fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
                 rec["cosmetic_pixels"] = fixed
@@ -681,6 +824,7 @@ class StackSession:
         member_id = str(member_id)
         cal = self._load_calibration(member_id, rig)
         have = {k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None}
+        offset_cals: dict = {}  # light setup -> CalibrationSet with the offset chosen for it
         out = {"recalibrated": [], "skipped": [], "calibrated_with": sorted(have)}
         if not have:
             return out
@@ -725,7 +869,15 @@ class StackSession:
                 # written back), and the cache file replaces the old one only when the light is finished.
                 preempt_check()
                 is_cfa = bool(info.bayerpat)
-                data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
+                use = cal
+                if cal.needs_offset:
+                    lm = _light_meta(self._raw_path(sid)) or {}
+                    k = (lm.get("camera"), lm.get("gain"), lm.get("offset"), lm.get("xbin"), lm.get("temp"))
+                    if k not in offset_cals:
+                        offset_cals[k] = self._load_calibration(member_id, rig, lm or None)
+                    use = offset_cals[k]
+                data = use.apply(data, info.exptime, bayer=is_cfa, inplace=True)
+                rec["offset"] = use.last_offset
                 preempt_check()
                 if live.cosmetic:
                     data, _fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
@@ -792,6 +944,10 @@ class StackSession:
                 r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
                          star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,
                          noise_ref_units=float(sigma_eq), recalibrated_at=_now(), recal_gen=masters_at)
+                if rec.get("offset"):
+                    r["offset"] = rec["offset"]
+                else:
+                    r.pop("offset", None)
                 r.pop("recalibrate_error", None)
                 self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(have))
             channels.add(channel)

@@ -12,7 +12,7 @@ import { colors, font } from "../src/theme";
 import { withV5 } from "../src/v5/withV5";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
-const KIND = { flat: "Master flat", dark: "Master dark", bias: "Master bias" } as const;
+const KIND = { flat: "Master flat", dark: "Master dark", bias: "Master bias", darkflat: "Master flat dark" } as const;
 
 function Library() {
   const router = useRouter();
@@ -85,7 +85,7 @@ function Library() {
             <View key={g.day}>
               <Text style={st.day}>{g.day}</Text>
               {g.rows.map((m: LibraryMaster, i: number) => (
-                <Row key={`${m.stack_id}-${m.rig}-${m.kind}-${i}`} icon={m.kind[0].toUpperCase()} testID={`lib-master-${m.kind}`}
+                <Row key={`${m.stack_id}-${m.rig}-${m.kind}-${i}`} icon={m.kind === "darkflat" ? "FD" : m.kind[0].toUpperCase()} testID={`lib-master-${m.kind}`}
                   title={KIND[m.kind]} sub={`${m.rig} · ${m.party_name}`}
                   meta={m.frames ? `${m.frames} frames${m.exptime_s ? ` · ${m.exptime_s}s` : ""}` : m.exptime_s ? `${m.exptime_s}s` : "built"}
                   onOpen={m.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(m.party_id) } }) : undefined} />

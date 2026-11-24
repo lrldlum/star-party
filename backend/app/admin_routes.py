@@ -78,6 +78,14 @@ def delete_user(user_id: int, request: Request, confirm_email: str = "", allow_r
                 removed_objects += 1
             except Exception:
                 pass
+        # Rig photos (avatars): every object under rig_photos/{user}/, then the rows go with the rigs below.
+        from . import rig_photos as RP
+        for rig in db.scalars(select(Rig).where(Rig.user_id == user_id)).all():
+            RP.delete(rig.photo_key)
+        try:
+            removed_objects += RP.STORE.delete_prefix(f"rig_photos/{int(user_id)}/")
+        except Exception:
+            pass
         counts = {}
         for model in (Sub, Upload, Device, PairCode, Follow, PushToken, Vote, PartyMute, PartyReport, Notification,
                       PartyMember, Rig):

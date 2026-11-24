@@ -17,7 +17,10 @@ import { reducedFits, retryingReader } from "../quickPreview";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
-import { frameTypeOfPath } from "../names";
+import { frameTypeOfPath, tagFlatDarks } from "../names";
+
+/** Paths of Bias_/Dark_ frames on this ASIAIR that are flat darks (tagFlatDarks at the last listing). */
+let flatDarkPaths: Set<string> = new Set();
 import { FITS_BLOCK, parseFitsHeader } from "../fits";
 import { frameRankOf, httpSender, parseRetryAfter, UploadItem, UploadQueue } from "../uploadQueue";
 import { LightStream, resumableSend, StreamHttp, StreamRegistry, withStreamResume } from "../streamUpload";
@@ -46,7 +49,7 @@ export type AsiairState = {
   send: { active: boolean; progress: SendProgress | null; sent: SentFile[]; error: string | null; errorKind: string | null };
   /** Light folders found (share + Autorun/Plan root) and calibration frames, for the wizard. */
   sources: LightSource[];
-  calibration: { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[] };
+  calibration: { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[]; darkflat: RemoteSub[] };
   /** The background upload the wizard started. Screens only read this; nothing waits on it. */
   job: UploadJob | null;
   progress: JobProgress | null;
@@ -67,7 +70,7 @@ const initial: AsiairState = {
   pairedHost: null,
   send: { active: false, progress: null, sent: [], error: null, errorKind: null },
   sources: [],
-  calibration: { flat: [], dark: [], bias: [] },
+  calibration: { flat: [], dark: [], bias: [], darkflat: [] },
   job: null,
   progress: null,
   appState: "active",
@@ -328,7 +331,10 @@ async function reuseSavedMasters(stackId: string, light: RemoteSub, o: { flats: 
   const t0 = Date.now();
   const header = await readHeaderText(light);
   if (!header) return [];
-  const kinds = [...(o.darks ? ["dark", "bias"] : []), ...(o.flats ? ["flat"] : [])];
+  // With flats, a saved master bias that matches the lights also removes their sensor offset when there are no
+  // darks (flats + flat darks only): the server prefers it (docs/calibration_offset.md). Flat darks are matched to
+  // the flats on the server, not to this light.
+  const kinds = [...new Set([...(o.darks ? ["dark", "bias"] : []), ...(o.flats ? ["flat", "bias"] : [])])];
   try {
     const r = await streamHttp("POST", `/api/stacks/${stackId}/calibration/reuse`, { json: { rig: "asiair", header, kinds }, timeoutMs: 20000 });
     const reused: string[] = r.status === 200 && Array.isArray(r.body?.reused) ? r.body.reused.filter((k: string) => kinds.includes(k)) : [];
@@ -521,11 +527,16 @@ export const asiair = {
     set({ listing: true, error: null });
     try {
       const all: RemoteSub[] = [];
-      const cal = { flat: [] as RemoteSub[], dark: [] as RemoteSub[], bias: [] as RemoteSub[] };
+      const cal = { flat: [] as RemoteSub[], dark: [] as RemoteSub[], bias: [] as RemoteSub[], darkflat: [] as RemoteSub[] };
+      const found: RemoteSub[] = [];
       for (const share of state.shares) {
         all.push(...(await listLights(conn, share)));
-        for (const f of await listCalibration(conn, share, ["flat", "dark", "bias"])) cal[f.frameType as "flat" | "dark" | "bias"].push(f);
+        found.push(...(await listCalibration(conn, share, ["flat", "dark", "bias", "darkflat"])));
       }
+      // ASIAIR flat darks are Bias_/Dark_ frames at the flats' exposure: file them as darkflat.
+      const tagged = tagFlatDarks(found, [...new Set(all.map((l) => l.meta.exptime).filter((e): e is number => !!e))]);
+      flatDarkPaths = tagged.flatDarks;
+      for (const f of tagged.files) cal[f.frameType as "flat" | "dark" | "bias" | "darkflat"].push(f);
       if (withHeaders) await readHeaders(conn, all.slice(-50));
       set({ groups: groupSubs(all), sources: lightSources(all), calibration: cal, listedAt: Date.now() });
     } catch (e) {
@@ -612,7 +623,7 @@ export const asiair = {
     for (const e of sync?.store.entries() ?? []) {
       if (e.state !== "done" || !e.localPath) continue;
       // Keep the frame type: a calibration frame queued as a light would go to /subs (and be rejected there).
-      const frameType = frameTypeOfPath(e.path);
+      const frameType = frameTypeOfPath(e.path, flatDarkPaths);
       if (!frameType) continue;
       await q.enqueue({ sourceKey: e.key, localPath: e.localPath, filename: e.path.split("/").pop()!, stackId: stack.id, rig: "asiair",
         frameType, jobId: state.job && state.job.stackId === stack.id && state.job.files.some((f) => f.key === e.key) ? state.job.id : undefined,
@@ -753,7 +764,7 @@ export const asiair = {
     watchConn = null;
     conn = null;
     sync = null;
-    set({ phase: "idle", host: null, via: null, shares: [], groups: [], sources: [], calibration: { flat: [], dark: [], bias: [] } });
+    set({ phase: "idle", host: null, via: null, shares: [], groups: [], sources: [], calibration: { flat: [], dark: [], bias: [], darkflat: [] } });
   },
 };
 

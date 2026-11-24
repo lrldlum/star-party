@@ -6,7 +6,10 @@ in. When this member already built masters that fit tonight's lights, the new st
 * dark: same camera, gain, offset, binning, frame size and Bayer pattern; exposure within 0.5 %; sensor temperature
   within 2 C (both temperatures must be known);
 * bias: same camera, gain, offset, binning and size (temperature within 2 C when both are known);
-* flat: same camera, binning and size, same filter, and taken the same night (within 18 h of the light).
+* flat: same camera, binning and size, same filter, and taken the same night (within 18 h of the light);
+* darkflat (flat darks): matched to the FLATS the way a dark is matched to lights: same camera, gain, offset,
+  binning, size and Bayer pattern; exposure within 0.5 % of the flats'; sensor temperature within 2 C (both known).
+  ``light`` is then the first flat's frame_meta(), not a light's.
 
 Masters are found only in this member's own folders (calib/<member>/<rig>) of their other stacks. What a master was
 built from is recorded in provenance.json beside it (the header of its first raw frame); for stacks built before that
@@ -21,7 +24,7 @@ from pathlib import Path
 
 from astropy.io import fits
 
-KINDS = ("bias", "dark", "flat")
+KINDS = ("bias", "dark", "flat", "darkflat")
 TEMP_TOL_C = 2.0
 EXPTIME_TOL = 0.005
 SAME_NIGHT_H = 18.0
@@ -81,15 +84,16 @@ def match(kind: str, master: dict, light: dict) -> str | None:
         return "different frame size"
     if master.get("bayer") != light.get("bayer"):
         return "different Bayer pattern"
-    if kind in ("bias", "dark"):
+    if kind in ("bias", "dark", "darkflat"):
         if master.get("gain") != light.get("gain"):
             return "different gain"
         if master.get("offset") is not None and light.get("offset") is not None and master["offset"] != light["offset"]:
             return "different offset"
     mt, lt = master.get("temp"), light.get("temp")
-    if kind == "dark":
+    if kind in ("dark", "darkflat"):
         me, le = master.get("exptime"), light.get("exptime")
-        if not me or not le or abs(me - le) > max(0.01, EXPTIME_TOL * le):
+        floor = 0.01 if kind == "dark" else 0.0005  # flats are often tens of ms (ASIAIR auto flats): 0.5 ms floor
+        if not me or not le or abs(me - le) > max(floor, EXPTIME_TOL * le):
             return "different exposure"
         if mt is None or lt is None:
             return "sensor temperature unknown"

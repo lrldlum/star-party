@@ -110,7 +110,10 @@ def _members_event(db, party: Party) -> dict:
     from .party_logic import party_members
 
     members = party_members(db, party)
-    return {"type": "members", "party_id": party.id, "members": members, "member_count": len(members)}
+    from .party_logic import rigs_shooting
+
+    return {"type": "members", "party_id": party.id, "members": members, "member_count": len(members),
+            "rigs_shooting": rigs_shooting(members)}
 
 
 def _publish_since(db, party: Party, since_id: int) -> None:
@@ -272,7 +275,8 @@ def list_parties(request: Request, status: str = "active"):
                 if auto_end_if_idle(db, row, activity):
                     continue
                 members = party_members(db, row)
-                out.append({**party_payload(db, row, viewer), "is_member": True, "members": members, "member_count": len(members)})
+                out.append({**party_payload(db, row, viewer), "is_member": True, "members": members, "member_count": len(members),
+                            "rigs_shooting": sum(1 for m in members if m.get("shooting"))})
             return {"parties": out}
         query = select(Party).order_by(Party.id.desc())
         if status == "open":
@@ -291,6 +295,7 @@ def list_parties(request: Request, status: str = "active"):
             payload["is_member"] = bool(viewer and (row.id in mine or row.host_user_id == viewer.id))
             payload["members"] = members
             payload["member_count"] = len(members)
+            payload["rigs_shooting"] = sum(1 for m in members if m.get("shooting"))
             out.append(payload)
         return {"parties": out}
     finally:
@@ -319,6 +324,7 @@ def get_party(party_id: int, request: Request):
                 "viewer_signed_in": viewer is not None,
                 "members": members,
                 "member_count": len(members),
+                "rigs_shooting": sum(1 for m in members if m.get("shooting")),
             },
             "members": members,
             "leaderboard": leaderboard(db, party),
@@ -703,6 +709,26 @@ def mute_user(party_id: int, user_id: int, request: Request):
             _publish_since(db, party, since)
             hub.publish(party.id, {"type": "muted", "party_id": party.id, "user_id": user_id})
         return {"ok": True}
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/members/{user_id}/rig")
+def member_rig_sheet(party_id: int, user_id: int, request: Request):
+    """Member rig sheet (rig-avatars screen 02 / 10): their active rig (photo, gear, image scale + FOV), calibration
+    badges and this party's subs / minutes. Party members only; the rig id is never exposed."""
+    from .party_logic import engine_member_stats, party_members
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None and viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Join the party to see its members' rigs.")
+        entry = next((m for m in party_members(db, party) if m["id"] == user_id), None)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Not a member of this party.")
+        return {**entry, "is_you": viewer.id == user_id, "party": engine_member_stats(party.id, user_id)}
     finally:
         db.close()
 

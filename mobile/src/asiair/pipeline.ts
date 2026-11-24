@@ -83,12 +83,14 @@ export type Batch<S> = { phase: Phase; files: S[] };
  */
 export function interleavePlan<S extends { frameType?: string }>(lights: S[], cal: S[], every = 3): Batch<S>[] {
   const of = (t: string) => cal.filter((c) => (c.frameType ?? "") === t);
-  const darks = of("dark"), flats = of("flat"), bias = of("bias");
-  const other = cal.filter((c) => !["dark", "flat", "bias"].includes(c.frameType ?? ""));
+  const darks = of("dark"), flats = of("flat"), bias = of("bias"), flatDarks = of("darkflat");
+  const other = cal.filter((c) => !["dark", "flat", "bias", "darkflat"].includes(c.frameType ?? ""));
   const calOrder: S[] = [];
-  for (let i = 0; i < Math.max(darks.length, flats.length); i++) {
+  // A flat dark follows each flat: a master flat with its offset removed is ready as early as possible.
+  for (let i = 0; i < Math.max(darks.length, flats.length, flatDarks.length); i++) {
     if (darks[i]) calOrder.push(darks[i]);
     if (flats[i]) calOrder.push(flats[i]);
+    if (flatDarks[i]) calOrder.push(flatDarks[i]);
   }
   calOrder.push(...other, ...bias);
   const out: Batch<S>[] = [];

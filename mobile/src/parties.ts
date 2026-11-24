@@ -78,7 +78,7 @@ export async function renameParty(id: number | string, name: string): Promise<Pa
 
 export type LibraryStack = { stack_id: string; party_id: number | null; party_name: string; party_state: string; target: string; date: string | null;
   subs: number; integration_s: number; rigs: number; thumb_url: string | null; share_url: string | null };
-export type LibraryMaster = { kind: "flat" | "dark" | "bias"; rig: string; stack_id: string; party_id?: number | null; party_name: string; date: string | null;
+export type LibraryMaster = { kind: "flat" | "dark" | "bias" | "darkflat"; rig: string; stack_id: string; party_id?: number | null; party_name: string; date: string | null;
   frames: number | null; exptime_s: number | null; notes: string[] };
 export type TargetMasterRow = { target_id: number; target: string | null; channel: string; subs: number; integration_s: number; date: string | null; thumb_url: string | null; fits_url?: string };
 export async function getLibrary(): Promise<{ stacks: LibraryStack[]; masters: LibraryMaster[]; target_masters: TargetMasterRow[] }> {

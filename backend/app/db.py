@@ -43,6 +43,10 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS name VARCHAR(80)"))
         # Chat: client message id, so a resend after a reconnect is stored once (Nov 22 2026).
         conn.execute(text("ALTER TABLE party_messages ADD COLUMN IF NOT EXISTS client_id VARCHAR(64)"))
+        # Rig photos as avatars (rig-avatars SPEC 1.5, Nov 24 2026). Nullable: rigs without a photo show the badge.
+        for col, typ in (("photo_key", "VARCHAR(240)"), ("photo_hash", "VARCHAR(64)"), ("photo_blurhash", "VARCHAR(64)"),
+                         ("photo_updated_at", "TIMESTAMP WITH TIME ZONE")):
+            conn.execute(text(f"ALTER TABLE rigs ADD COLUMN IF NOT EXISTS {col} {typ}"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
     try:
         from .party_logic import backfill_party_names

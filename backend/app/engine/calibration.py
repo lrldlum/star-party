@@ -158,10 +158,24 @@ class CalibrationSet:
     flat: np.ndarray | None = None  # normalized to median 1 (per CFA cell if cfa_equalize)
     hot_pixels: np.ndarray | None = None
     notes: list[str] = field(default_factory=list)
+    # Master flat dark (flat darks / dark flats): taken at the flats' exposure, it is subtracted from the flats. It is
+    # kept so it can be saved, reused from the library, and stand in for a bias on lights (see light_offset()).
+    darkflat: np.ndarray | None = None
+    # How the lights' sensor offset is removed when there is no bias and no dark but there is a flat
+    # (docs/calibration_offset.md): a frame (a matching master bias or flat dark) or a pedestal fitted per light.
+    offset_frame: np.ndarray | None = None
+    offset_source: str | None = None
+    fit_pedestal: bool = False
+    last_offset: dict | None = None  # what apply() did about the offset for the last light
 
     @property
     def empty(self) -> bool:
         return self.bias is None and self.dark is None and self.flat is None
+
+    @property
+    def needs_offset(self) -> bool:
+        """A flat is about to divide a light that nothing has taken the sensor offset out of."""
+        return self.flat is not None and self.bias is None and self.dark is None
 
     def describe(self) -> dict:
         return {
@@ -169,6 +183,7 @@ class CalibrationSet:
             "dark": self.dark is not None,
             "dark_exptime": self.dark_exptime,
             "flat": self.flat is not None,
+            "darkflat": self.darkflat is not None,
             "hot_pixels": int(self.hot_pixels.sum()) if self.hot_pixels is not None else 0,
             "notes": list(self.notes),
         }
@@ -184,6 +199,7 @@ class CalibrationSet:
         bayer: bool = True,
         hot_sigma: float = 8.0,
         bias_master: np.ndarray | None = None,
+        darkflat_master: np.ndarray | None = None,
     ) -> "CalibrationSet":
         cal = cls()
         if bias:
@@ -203,8 +219,13 @@ class CalibrationSet:
             flat = combine(images)
             if dark_flats:
                 df, _ = _load_all(dark_flats)
-                flat = flat - combine(df)
-                cal.notes.append("flat dark-subtracted with flat-darks")
+                cal.darkflat = combine(df)
+                flat = flat - cal.darkflat
+                cal.notes.append(f"flat dark-subtracted with {len(df)} flat darks")
+            elif darkflat_master is not None:  # a saved master flat dark (this rig's, or the library's)
+                cal.darkflat = np.asarray(darkflat_master, dtype=np.float32)
+                flat = flat - cal.darkflat
+                cal.notes.append("flat dark-subtracted with a saved master flat dark")
             elif cal.bias is not None:
                 flat = flat - cal.bias
                 cal.notes.append("flat bias-subtracted")
@@ -224,6 +245,20 @@ class CalibrationSet:
         for name, master in (("bias", self.bias), ("dark", self.dark), ("flat", self.flat)):
             if master is not None and master.shape != data.shape:
                 raise CalibrationError(f"master {name} is {master.shape}, light is {data.shape}")
+        if self.offset_frame is not None and self.offset_frame.shape != data.shape:
+            raise CalibrationError(f"offset frame is {self.offset_frame.shape}, light is {data.shape}")
+        pedestal = 0.0
+        self.last_offset = None
+        if self.needs_offset:
+            if self.offset_frame is not None:
+                self.last_offset = {"source": self.offset_source or "frame",
+                                    "adu": round(float(np.median(self.offset_frame[::7, ::7])), 1)}
+            elif self.fit_pedestal:
+                est = estimate_pedestal(data, self.flat, bayer=bayer)
+                pedestal = est["adu"] if est["ok"] else 0.0
+                self.last_offset = {"source": "fitted" if est["ok"] else "none", **est}
+            else:
+                self.last_offset = {"source": "none"}
         scale = None
         if self.dark is not None and self.bias is not None and self.dark_exptime > 0 and exptime > 0 \
                 and abs(exptime - self.dark_exptime) > 1e-3:
@@ -241,11 +276,77 @@ class CalibrationSet:
                     band -= self.dark[y0:y1]
             elif self.bias is not None:
                 band -= self.bias[y0:y1]
+            elif self.offset_frame is not None and self.flat is not None:
+                band -= self.offset_frame[y0:y1]
+            elif pedestal:
+                band -= np.float32(pedestal)
             if self.flat is not None:
                 band /= np.maximum(self.flat[y0:y1], 1e-3)
         if self.hot_pixels is not None and self.hot_pixels.any():
             data = fix_pixels(data, self.hot_pixels, step=2 if bayer else 1, inplace=True)
         return data
+
+
+PEDESTAL_MIN_SPREAD = 0.04  # flat must vary >= 4 % (p5..p95) across the frame to fit an offset from it
+PEDESTAL_BINS = 24
+
+
+def estimate_pedestal(light: np.ndarray, flat: np.ndarray, bayer: bool = True, stride: int = 4) -> dict:
+    """The sensor offset (ADU) still in a light, fitted from the vignetting in its flat (docs/calibration_offset.md).
+
+    Away from stars, a raw light is  L = P + S * F  (P the offset, S the sky, F the normalized master flat).
+    Binning the pixels by F and taking the median of L in each bin (stars and hot pixels drop out of a median)
+    gives points on that line; a least-squares fit with one sky slope per CFA cell and one shared intercept gives P.
+    Camera independent: no ADU scale or header card is needed. When the flat barely varies, the offset hardly
+    matters (the error it leaves is P * (1/F - 1)) and is not fitted. The result is clamped to [0, darkest bin]."""
+    data = np.asarray(light)
+    fl = np.asarray(flat)
+    cells = [(r, c) for r in range(2) for c in range(2)] if bayer else [(0, 0)]
+    step = 2 * stride if bayer else stride
+    xs, ys, cell_idx = [], [], []
+    spread = 0.0
+    floor = np.inf
+    for i, (r, c) in enumerate(cells):
+        L = np.asarray(data[r::step, c::step], dtype=np.float32).ravel() if bayer else np.asarray(data[::step, ::step], dtype=np.float32).ravel()
+        F = np.asarray(fl[r::step, c::step], dtype=np.float32).ravel() if bayer else np.asarray(fl[::step, ::step], dtype=np.float32).ravel()
+        ok = np.isfinite(L) & np.isfinite(F) & (F > 0.05)
+        L, F = L[ok], F[ok]
+        if L.size < PEDESTAL_BINS * 50:
+            return {"ok": False, "adu": 0.0, "why": "frame too small"}
+        lo, hi = np.percentile(F, [5, 95])
+        spread = max(spread, float(hi - lo))
+        edges = np.quantile(F, np.linspace(0.02, 0.98, PEDESTAL_BINS + 1))
+        idx = np.clip(np.searchsorted(edges, F, side="right") - 1, 0, PEDESTAL_BINS - 1)
+        for b in range(PEDESTAL_BINS):
+            m = idx == b
+            if m.sum() < 30:
+                continue
+            xs.append(float(np.median(F[m])))
+            ys.append(float(np.median(L[m])))
+            cell_idx.append(i)
+            floor = min(floor, ys[-1])
+    if spread < PEDESTAL_MIN_SPREAD or len(xs) < 8:
+        return {"ok": False, "adu": 0.0, "why": "flat too even to fit an offset", "spread": round(spread, 4)}
+    x = np.array(xs)
+    y = np.array(ys)
+    ci = np.array(cell_idx)
+    keep = np.ones(len(x), bool)
+    coef = None
+    for _ in range(3):  # least squares, then drop outlying bins (a gradient, a nebula) and refit
+        A = np.zeros((len(x), 1 + len(cells)))
+        A[:, 0] = 1.0
+        A[np.arange(len(x)), 1 + ci] = x
+        coef, *_ = np.linalg.lstsq(A[keep], y[keep], rcond=None)
+        res = y - A @ coef
+        mad = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep])))) or 1e-6
+        new = np.abs(res) < 3.5 * mad
+        if new.sum() < 8 or (new == keep).all():
+            break
+        keep = new
+    p = float(coef[0])
+    clamped = min(max(p, 0.0), float(floor))
+    return {"ok": True, "adu": round(clamped, 2), "raw_fit": round(p, 2), "spread": round(spread, 4),
+            "bins": int(keep.sum())}
 
 
 def normalize_flat(flat: np.ndarray, bayer: bool = True) -> np.ndarray:

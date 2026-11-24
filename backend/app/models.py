@@ -289,6 +289,11 @@ class Rig(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     name: Mapped[str] = mapped_column(String(80))
     spec: Mapped[str] = mapped_column(Text)  # JSON: camera, telescope, mount, reducer, binning
-    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)  # also "active rig" = the member's avatar
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Rig photo = the member's avatar (rig-avatars SPEC 1.3/1.5): object keys rig_photos/{user}/{rig}/{hash}_{size}.jpg
+    photo_key: Mapped[str | None] = mapped_column(String(240), nullable=True)  # key prefix (without _{size}.jpg)
+    photo_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    photo_blurhash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    photo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -84,7 +84,20 @@ def validate(spec: dict) -> dict:
         "reducer": {"model": _text(red_in, "model", "Reducer model") or ("None" if factor == 1.0 else f"{factor:g}x"),
                     "factor": factor},
         "binning": binning,
+        # Optional imaging filter (rig-avatars SPEC 1.5): {"model": "L-Pro"} or None. Flats are matched per filter.
+        "filter": _filter(spec.get("filter")),
     }
+
+
+def _filter(f) -> dict | None:
+    if f is None or f == "":
+        return None
+    if isinstance(f, str):
+        f = {"model": f}
+    if not isinstance(f, dict):
+        raise RigError("filter must be an object like {\"model\": \"L-Pro\"}")
+    model = _text(f, "model", "Filter model")
+    return {"model": model} if model else None
 
 
 def computed(spec: dict) -> dict:

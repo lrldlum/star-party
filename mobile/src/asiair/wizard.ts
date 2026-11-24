@@ -1,5 +1,6 @@
 // The ASIAIR upload wizard's steps and summary, kept pure so the order and skip rules are testable.
 import type { LightSource, RemoteSub, SubGroup } from "./listing";
+import { sameExposure } from "./names";
 
 export type WizardStep = "connect" | "location" | "area" | "subs" | "flats" | "darks" | "confirm" | "join";
 export const WIZARD_STEPS: WizardStep[] = ["connect", "location", "area", "subs", "flats", "darks", "confirm", "join"];
@@ -48,7 +49,9 @@ export function pickedSubs(groups: SubGroup[], c: WizardChoices): RemoteSub[] {
  * Calibration to send with these lights, capped per type and newest first. Darks prefer the lights'
  * exposure (a dark only calibrates lights of the same length), flats the lights' filter.
  */
-export function pickCalibration(cal: { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[] }, lights: RemoteSub[], perKind = CALIBRATION_PER_KIND) {
+export type CalibrationLists = { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[]; darkflat?: RemoteSub[] };
+
+export function pickCalibration(cal: CalibrationLists, lights: RemoteSub[], perKind = CALIBRATION_PER_KIND) {
   const newest = (xs: RemoteSub[]) => [...xs].sort((a, b) => Math.max(b.mtime, b.capturedAt) - Math.max(a.mtime, a.capturedAt));
   const mode = <T,>(xs: (T | undefined)[]) => {
     const n = new Map<T, number>();
@@ -62,10 +65,17 @@ export function pickCalibration(cal: { flat: RemoteSub[]; dark: RemoteSub[]; bia
     const hit = sorted.filter(match);
     return (hit.length ? hit : sorted).slice(0, perKind);
   };
+  const flat = prefer(cal.flat, (f) => filter === undefined || f.meta.filter === filter);
+  // Flat darks go with the flats they calibrate: the picked flats' exposure (and gain) first.
+  const flatExp = mode(flat.map((f) => f.meta.exptime));
+  const flatGain = mode(flat.map((f) => f.meta.gain));
+  const darkflat = prefer(cal.darkflat ?? [], (d) => (flatExp === undefined || sameExposure(d.meta.exptime, flatExp))
+    && (flatGain === undefined || d.meta.gain === undefined || d.meta.gain === flatGain));
   return {
-    flat: prefer(cal.flat, (f) => filter === undefined || f.meta.filter === filter),
+    flat,
     dark: prefer(cal.dark, (d) => exp === undefined || d.meta.exptime === exp),
     bias: newest(cal.bias).slice(0, perKind),
+    darkflat,
   };
 }
 
@@ -103,15 +113,17 @@ export function groupsInSources(groups: SubGroup[], sourceKeys: string[]): SubGr
  * Exactly the calibration frames a job uploads. The wizard's counts and startUploadJob both use this, so the
  * numbers on screen always equal what goes up (CALIBRATION_PER_KIND of each type at most).
  */
-export function calibrationPlan(cal: { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[] }, lights: RemoteSub[], o: { flats: boolean; darks: boolean }) {
+export function calibrationPlan(cal: CalibrationLists, lights: RemoteSub[], o: { flats: boolean; darks: boolean }) {
   const capped = pickCalibration(cal, lights);
   const flat = o.flats ? capped.flat : [];
+  const darkflat = o.flats ? capped.darkflat : []; // flat darks belong to the flats ("Upload flats?")
   const dark = o.darks ? capped.dark : [];
   const bias = o.darks ? capped.bias : [];
-  return { flat, dark, bias, files: [...flat, ...dark, ...bias], counts: { flatCount: capped.flat.length, darkCount: capped.dark.length, biasCount: capped.bias.length } };
+  return { flat, darkflat, dark, bias, files: [...flat, ...darkflat, ...dark, ...bias],
+    counts: { flatCount: capped.flat.length, darkFlatCount: capped.darkflat.length, darkCount: capped.dark.length, biasCount: capped.bias.length } };
 }
 
-export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; flatCount: number; darkCount: number; biasCount: number; pickedCount?: number; offeredCount?: number }): string[] {
+export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; flatCount: number; darkFlatCount?: number; darkCount: number; biasCount: number; pickedCount?: number; offeredCount?: number }): string[] {
   const where = !ctx.sources.length
     ? "No light folders found yet"
     : c.sourceKeys.length
@@ -120,7 +132,7 @@ export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; fl
   return [
     `Location: ${where}`,
     ...(ctx.pickedCount !== undefined ? [`Existing subs: ${ctx.pickedCount} of ${ctx.offeredCount ?? ctx.pickedCount} picked`] : []),
-    `Flats: ${c.flats ? `yes (${ctx.flatCount})` : "no"}`,
+    `Flats: ${c.flats ? `yes (${ctx.flatCount}${ctx.darkFlatCount ? ` + ${ctx.darkFlatCount} flat dark${ctx.darkFlatCount === 1 ? "" : "s"}` : ""})` : "no"}`,
     `Darks and biases: ${c.darks ? `yes (${ctx.darkCount} darks, ${ctx.biasCount} biases)` : "no"}`,
     "After joining: new subs the ASIAIR saves are uploaded as they appear.",
   ];

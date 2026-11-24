@@ -17,7 +17,7 @@ export type UploadItem = {
   stackId: string;
   rig: string;
   /** light (default) or a calibration type; sent as frame_type so the server files it correctly. */
-  frameType?: "light" | "flat" | "dark" | "bias";
+  frameType?: "light" | "flat" | "dark" | "bias" | "darkflat";
   /** The wizard upload this item belongs to (for the progress banner). */
   jobId?: string;
   state: UploadState;

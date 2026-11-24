@@ -143,11 +143,16 @@ export async function readHeaders(conn: AsiairConnection, subs: RemoteSub[], max
 }
 
 
-/** Calibration frames (flat/dark/bias) in the ASIAIR calibration folders of one share. Read-only listing. */
+/**
+ * Calibration frames (flat/dark/bias/darkflat) in the ASIAIR calibration folders of one share. Read-only listing.
+ * A file named or filed as a flat dark (DarkFlat_…, a DarkFlats folder) is a darkflat wherever it sits; Bias_/Dark_
+ * frames at a flat's exposure become darkflats in tagFlatDarks (the ASIAIR has no flat-dark frame type).
+ */
 export async function listCalibration(conn: AsiairConnection, share: string, kinds: CalibrationKind[], maxDepth = 2): Promise<RemoteSub[]> {
   if (!kinds.length) return [];
   return conn.withTree(share, async (tree) => {
     const out: RemoteSub[] = [];
+    const seen = new Set<string>();
     const walk = async (root: string, rel: string, depth: number, kind: CalibrationKind) => {
       for (const e of await listOrEmpty(tree, joinPath(root, rel))) {
         const relPath = rel ? `${rel}/${e.name}` : e.name;
@@ -156,11 +161,14 @@ export async function listCalibration(conn: AsiairConnection, share: string, kin
           if (depth < maxDepth) await walk(root, relPath, depth + 1, kind);
           continue;
         }
-        if (calibrationKindOf(full) !== kind) continue;
+        const found = calibrationKindOf(full);
+        const as = found === "darkflat" && kinds.includes("darkflat") ? "darkflat" : found === kind ? kind : null;
+        if (!as || seen.has(full)) continue;
+        seen.add(full);
         const meta = parseAsiairName(e.name);
         const capturedAt = meta.capturedAt ?? e.mtime;
-        out.push({ share, path: full, name: e.name, root, target: `Calibration ${kind}`, size: e.size, mtime: e.mtime,
-          capturedAt, night: nightOf(capturedAt), meta, frameType: kind });
+        out.push({ share, path: full, name: e.name, root, target: `Calibration ${as}`, size: e.size, mtime: e.mtime,
+          capturedAt, night: nightOf(capturedAt), meta, frameType: as });
       }
     };
     for (const kind of kinds) for (const root of CALIBRATION_ROOTS[kind]) await walk(root, "", 0, kind);

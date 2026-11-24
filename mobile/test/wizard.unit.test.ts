@@ -18,7 +18,7 @@ test("calibration frames are recognised by name or folder, and never as lights",
   assert.equal(calibrationKindOf("Autorun/Bias/Bias_0.0s_Bin1_gain100_0001.fit"), "bias");
   assert.equal(calibrationKindOf("Plan/Flats/frame_0001.fits"), "flat");
   assert.equal(calibrationKindOf("Autorun/Dark/notes.txt"), null);
-  assert.equal(calibrationKindOf("Autorun/DarkFlat/DarkFlat_0001.fit"), null);
+  assert.equal(calibrationKindOf("Autorun/DarkFlat/DarkFlat_0001.fit"), "darkflat"); // was null: flat darks were dropped
   assert.equal(isLightPath("Autorun/Flat/Flat_0001.fit"), false);
 });
 
@@ -173,14 +173,14 @@ test("wizard calibration counts equal what the job uploads (5 per type at most)"
   const all = { flat: cal("flat", 12), dark: cal("dark", 9), bias: cal("bias", 7) };
   const lights = [sub("ASI", "Autorun/Light", "M42", 1), sub("ASI", "Autorun/Light", "M42", 2)];
   const shown = calibrationPlan(all, lights, { flats: true, darks: true });
-  assert.deepEqual(shown.counts, { flatCount: CALIBRATION_PER_KIND, darkCount: CALIBRATION_PER_KIND, biasCount: CALIBRATION_PER_KIND });
+  assert.deepEqual(shown.counts, { flatCount: CALIBRATION_PER_KIND, darkFlatCount: 0, darkCount: CALIBRATION_PER_KIND, biasCount: CALIBRATION_PER_KIND });
   assert.equal(CALIBRATION_PER_KIND, 5);
   assert.equal(shown.files.length, shown.counts.flatCount + shown.counts.darkCount + shown.counts.biasCount);
   const noFlats = calibrationPlan(all, lights, { flats: false, darks: true });
   assert.equal(noFlats.files.length, 10);
   assert.equal(noFlats.files.filter((f) => f.frameType === "flat").length, 0);
   const few = calibrationPlan({ flat: cal("flat", 2), dark: [], bias: cal("bias", 3) }, lights, { flats: true, darks: true });
-  assert.deepEqual(few.counts, { flatCount: 2, darkCount: 0, biasCount: 3 });
+  assert.deepEqual(few.counts, { flatCount: 2, darkFlatCount: 0, darkCount: 0, biasCount: 3 });
   assert.equal(few.files.length, 5);
 });
 
@@ -189,5 +189,5 @@ test("frame type of an already-copied file comes from its path (usePartyStack re
   assert.equal(frameTypeOfPath("Autorun/Flat/Flat_1.0s_0001.fit"), "flat");
   assert.equal(frameTypeOfPath("Autorun/Dark/Dark_60.0s_0001.fit"), "dark");
   assert.equal(frameTypeOfPath("Autorun/Bias/Bias_0001.fit"), "bias");
-  assert.equal(frameTypeOfPath("Autorun/DarkFlat/DarkFlat_0001.fit"), null);
+  assert.equal(frameTypeOfPath("Autorun/DarkFlat/DarkFlat_0001.fit"), "darkflat"); // was null: never uploaded
 });

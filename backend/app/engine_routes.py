@@ -189,7 +189,7 @@ def _push_preview(s: StackSession) -> None:
         pid = s.m.get("party_id")
         if pid is not None:
             hub.publish(int(pid), {"type": "stack", "party_id": int(pid), "stack_id": s.root.name,
-                                   "version": s.m.get("version"), "preview": True})
+                                   "version": s.m.get("version"), "preview": True, "seq": s.next_event_seq()})
     except Exception:
         pass
 
@@ -395,7 +395,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     if ftype in CAL_KINDS:
         # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
         # rebuilt once, CAL_DEBOUNCE_S after the last frame (or right before the next light), not per file.
-        info = upload_calibration(stack_id, ftype, [file], rig, who, defer=True)
+        info = upload_calibration(stack_id, ftype, [file], rig, who, defer=True, rig_id=rig_id)
         return {"sub": {"id": f"cal-{ftype}-{info['frames'][ftype]}", "status": "calibration", "frame_type": ftype,
                         "filename": file.filename}, "calibration": info}
     if ftype != "light":
@@ -406,7 +406,8 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
         raise HTTPException(409, "you left this party; rejoin to add subs")
     if ASYNC_INGEST:
         return _ingest_async(stack_id, file, rig, rig_id, who, upload_id)
-    if flush_calibration(stack_id, who["id"], rig):  # frames still waiting for a master rebuild calibrate this light
+    key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
+    if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
         s = _open(stack_id)  # re-read the manifest the rebuild just updated
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "sub.fits"
@@ -418,7 +419,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
             s = _open(stack_id)  # inside the lock: a retry's sha256 duplicate check sees the first copy
             try:
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
-                rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
+                rec = s.add_sub(who["id"], path, rig=s.rig_key(who["id"], rig, (profile or {}).get("rig_id")),
                                 filename=file.filename or "sub.fits", rig_profile=profile,
                                 integrate_now=None if not background else False, upload_id=upload_id)
             except SessionError as exc:
@@ -710,7 +711,7 @@ def _ingest_one(stack_id: str, digest: str) -> dict | None:
             profile = rig_snapshot_for(who, rig_id) if rig_id else None
         except Exception:
             profile = None
-        rec = s.add_sub(who["id"], path, rig=rig if rig != "default" or not profile else f"rig{profile['rig_id']}",
+        rec = s.add_sub(who["id"], path, rig=s.rig_key(who["id"], rig, (profile or {}).get("rig_id")),
                         filename=meta.get("filename") or "sub.fits", rig_profile=profile,
                         integrate_now=None if not background else False, upload_id=meta.get("upload_id"))
     _notify_party(stack_id, "sub", status=rec.get("status"))
@@ -1137,7 +1138,7 @@ def _notify_party(stack_id: str, kind: str = "stack", **extra) -> None:
         if pid is None:
             return
         hub.publish(int(pid), {"type": kind, "party_id": int(pid), "stack_id": stack_id,
-                               "version": s.m.get("version"), **extra})
+                               "version": s.m.get("version"), **extra, "seq": s.next_event_seq()})
     except Exception:
         pass
 
@@ -1291,7 +1292,8 @@ def _cal_index_lock(stack_id: str, member_id: str, rig: str) -> threading.Lock:
 
 @router.post("/{stack_id}/calibration")
 def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadFile] = File(...),
-                       rig: str = Form("default"), who: dict = Depends(current_member), defer: bool = False):
+                       rig: str = Form("default"), who: dict = Depends(current_member), defer: bool = False,
+                       rig_id: int | None = Form(None)):
     """Add calibration frames of one type (bias/dark/flat/darkflat) and rebuild that rig's masters.
 
     Frames accumulate across requests (the phone sends one file per request), each stored with its
@@ -1304,6 +1306,8 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
         raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
     s = _open(stack_id)
     _member_of(s, who)
+    if rig_id:  # the member's database rig (404 if it isn't theirs): the same key its lights get (plan F2)
+        rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id"))
     raw = s.root / "calib" / who["id"] / rig / "raw"
     folder = raw / kind
     # Only this member/rig's calibration index is touched here, so do not wait for the stack lock (held for tens of
@@ -1356,6 +1360,7 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
 
 class ReuseBody(BaseModel):
     rig: str = "default"
+    rig_id: int | None = None
     header: str
     kinds: list[str] = ["bias", "dark", "flat"]
 
@@ -1371,9 +1376,11 @@ def reuse_calibration(stack_id: str, body: ReuseBody, who: dict = Depends(curren
         raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
     if len(body.header) > 2880 * 36:
         raise HTTPException(413, "header too long")
-    kinds = [k for k in body.kinds if k in KINDS]
+    kinds = [k for k in body.kinds if k in KINDS and k != "darkflat"]  # flat darks match flats, not lights: set_calibration
     s = _open(stack_id)
     _member_of(s, who)
+    if body.rig_id:
+        body.rig = s.rig_key(who["id"], body.rig, (rig_snapshot_for(who, body.rig_id) or {}).get("rig_id"))
     try:
         light = frame_meta(header_from_text(body.header))
     except Exception:
@@ -1391,6 +1398,40 @@ def reuse_calibration(stack_id: str, body: ReuseBody, who: dict = Depends(curren
     log.info("calibration reuse %s: took %s (no match: %s)", stack_id, sorted(taken), why)
     return {"reused": sorted(taken), "from": {k: {kk: v for kk, v in t.items() if kk != "note"} for k, t in taken.items()},
             "no_match": why}
+
+
+def stack_jobs(stack_id: str) -> dict:
+    """What background work this stack has right now (plan F6), from the workers' own state: a client that missed a
+    WebSocket frame (or reconnects) re-reads this instead of waiting on a progress bar that will never move.
+    ``seq`` is the stack's last event number: frames with a lower seq are stale."""
+    s = _open(stack_id)
+    jobs = []
+    with _ingest_lock:
+        lights = len(_inflight.get(stack_id, {}))
+    if lights:
+        jobs.append({"kind": "ingest", "phase": "upload", "pending": processing_count(stack_id), "in_flight": lights})
+    with _cal_pending_lock:
+        for (sid_, member, rig) in list(_cal_pending):
+            if sid_ == stack_id:
+                jobs.append({"kind": "calibration", "phase": "master", "state": "debounced", "member": member, "rig": rig})
+    with _recal_lock:
+        for (sid_, member, rig), st in _recal_state.items():
+            if sid_ == stack_id and (st.get("running") or st.get("pending")):
+                jobs.append({"kind": "calibration", "phase": "recalibrate", "member": member, "rig": rig,
+                             "state": "running" if st.get("running") else "queued"})
+    with _integrate_state_lock:
+        st = _integrate_state.get(stack_id)
+        if st and (st.get("running") or st.get("pending")):
+            jobs.append({"kind": "restack", "phase": "restack", "state": "running" if st.get("running") else "queued"})
+    return {"stack_id": stack_id, "version": s.m.get("version"), "seq": s.event_seq(), "stopping": stopping(stack_id),
+            "jobs": jobs}
+
+
+@router.get("/{stack_id}/jobs")
+def get_jobs(stack_id: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _member_of(s, who)
+    return stack_jobs(stack_id)
 
 
 @router.post("/{stack_id}/integrate")

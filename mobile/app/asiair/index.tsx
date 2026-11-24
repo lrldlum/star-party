@@ -47,10 +47,10 @@ function UploadWizard() {
   // Same function and same lights as startUploadJob, so these counts are exactly what gets uploaded.
   const plan = useMemo(() => calibrationPlan(s.calibration, chosen, { flats: true, darks: true }), [s.calibration, chosen]);
   const counts = plan.counts;
-  const found = { flat: s.calibration.flat.length, dark: s.calibration.dark.length, bias: s.calibration.bias.length };
+  const found = { flat: s.calibration.flat.length, dark: s.calibration.dark.length, bias: s.calibration.bias.length, darkflat: s.calibration.darkflat?.length ?? 0 };
   const ok = canAdvance(step, c, { connected: s.phase === "connected" && !s.listing, sources: s.sources });
   const lightCount = chosen.length;
-  const calCount = (c.flats ? counts.flatCount : 0) + (c.darks ? counts.darkCount + counts.biasCount : 0);
+  const calCount = (c.flats ? counts.flatCount + counts.darkFlatCount : 0) + (c.darks ? counts.darkCount + counts.biasCount : 0);
 
   // Header Back walks back through the steps like the bottom Back; only step 1 leaves the wizard.
   // Swipe-back would skip out of the wizard, so it is on only at step 1.
@@ -126,7 +126,7 @@ function UploadWizard() {
 
         {step === "flats" ? (
           <>
-            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.{found.darkflat ? ` ${counts.darkFlatCount} flat dark${counts.darkFlatCount === 1 ? "" : "s"} (bias or dark frames at your flats' exposure) go up with them.` : ""}</Text>
             <YesNo value={c.flats} onChange={(v) => setC({ ...c, flats: v })} />
           </>
         ) : null}
@@ -219,7 +219,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       <View style={styles.card}>
         <Text style={styles.okLine}>✓ Connected to {s.host} (found by {s.via})</Text>
         <Text style={styles.mutedSmall}>Storage: {s.shares.join(", ")}</Text>
-        <Text style={styles.mutedSmall}>{s.listing ? "Looking for subs…" : `${s.groups.reduce((n, g) => n + g.count, 0)} light subs · ${s.calibration.flat.length} flats · ${s.calibration.dark.length} darks · ${s.calibration.bias.length} biases`}</Text>
+        <Text style={styles.mutedSmall}>{s.listing ? "Looking for subs…" : `${s.groups.reduce((n, g) => n + g.count, 0)} light subs · ${s.calibration.flat.length} flats · ${s.calibration.darkflat?.length ?? 0} flat darks · ${s.calibration.dark.length} darks · ${s.calibration.bias.length} biases`}</Text>
         <Pressable style={styles.ghost} onPress={() => asiair.disconnect()}><Text style={styles.ghostText}>Choose another ASIAIR</Text></Pressable>
       </View>
     );

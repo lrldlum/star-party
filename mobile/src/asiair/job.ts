@@ -110,11 +110,12 @@ export function activityLines(
 
 /** The banner's calibration line: what the stack is being calibrated with so far (QA 263bb4b P2-2). */
 export function calibrationLine(o: { planned: Record<string, number>; done: Record<string, number>; reused?: string[] }): string | null {
-  const kinds = ["dark", "flat", "bias"] as const;
-  const plural = (n: number, k: string) => `${n} ${k}${n === 1 ? "" : k === "bias" ? "es" : "s"}`;
+  const kinds = ["dark", "flat", "darkflat", "bias"] as const;
+  const label = (k: string) => (k === "darkflat" ? "flat dark" : k);
+  const plural = (n: number, k: string) => `${n} ${label(k)}${n === 1 ? "" : k === "bias" ? "es" : "s"}`;
   const reused = (o.reused ?? []).filter((k) => kinds.includes(k as any));
   const parts = kinds.filter((k) => (o.done[k] ?? 0) > 0 && !reused.includes(k)).map((k) => plural(o.done[k], k));
-  const savedMasters = reused.length ? `your saved master ${reused.join(" + ")}` : "";
+  const savedMasters = reused.length ? `your saved master ${reused.map(label).join(" + ")}` : "";
   const more = kinds.some((k) => !reused.includes(k) && (o.planned[k] ?? 0) > (o.done[k] ?? 0));
   const what = [savedMasters, ...parts].filter(Boolean).join(" + ");
   if (!what) return Object.values(o.planned).some((n) => n > 0) ? "Not calibrated yet (calibration frames coming)" : null;
