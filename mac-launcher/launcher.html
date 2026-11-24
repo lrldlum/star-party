@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Star Party — Mac Multi-User Hub</title>
+  <style>
+    :root {
+      --bg: #04080E; --surf: rgba(13, 24, 35, 0.84); --line: rgba(255, 255, 255, 0.10);
+      --ink: #EEF3F8; --muted: #A3B4C5; --pri: #F2A65E; --pri-ink: #1A1007;
+      --acc: #62D6BE; --live: #FF5D6C;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, sans-serif;
+      background: radial-gradient(120% 70% at 80% -10%, rgba(60, 90, 160, .24), transparent 60%),
+                  radial-gradient(90% 50% at -10% 10%, rgba(98, 214, 190, .10), transparent 60%), var(--bg);
+      color: var(--ink); min-height: 100vh; padding: 32px 20px 60px;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    .kick { color: var(--pri); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 6px 0 8px; font-size: 32px; letter-spacing: -.02em; }
+    p.sub { color: var(--muted); margin: 0 0 24px; line-height: 1.5; }
+    .card {
+      background: var(--surf); border: 1px solid var(--line); border-radius: 18px;
+      padding: 20px; margin-bottom: 16px; backdrop-filter: blur(16px);
+    }
+    .card h2 { margin: 0 0 8px; font-size: 18px; }
+    .card p { margin: 0 0 14px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      height: 46px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.05); color: var(--ink); font-size: 15px; font-weight: 650;
+      text-decoration: none; cursor: pointer; transition: transform .08s ease, border-color .15s ease;
+    }
+    .btn:hover { border-color: var(--acc); transform: translateY(-1px); }
+    .btn.pri { background: var(--pri); color: var(--pri-ink); border-color: transparent; }
+    .btn.pri:hover { background: #ffc184; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    input {
+      flex: 1; min-width: 180px; height: 44px; border-radius: 12px; border: 1px solid var(--line);
+      background: rgba(4, 8, 14, 0.65); color: var(--ink); padding: 0 14px; font-size: 15px;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; background: rgba(98, 214, 190, .14); color: var(--acc);
+      border: 1px solid rgba(98, 214, 190, .35);
+    }
+    .host-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 10px 12px; border-radius: 12px; background: rgba(4, 8, 14, 0.55);
+      border: 1px solid var(--line); margin-top: 8px; font-size: 14px;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--acc); }
+    .note { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="kick">Star Party · Apple Silicon / macOS</div>
+    <h1>Mac Multi-User Launcher</h1>
+    <p class="sub">
+      Each user button opens Star Party in a separate tab with its own completely isolated login,
+      party session, chat identity, and ASIAIR connection — all routed through your Mac's local SMB bridge.
+    </p>
+
+    <div class="card">
+      <h2>1. Open Multiple Users Side-by-Side</h2>
+      <p>Click any number of users below. Sign into different accounts in each tab (e.g., host + guests) and arrange windows side-by-side to test live stacking, landscape/portrait Live View, pinch-zoom, and chat simultaneously.</p>
+      <div class="grid">
+        <a class="btn pri" href="/?profile=user1" target="sp_user1">Open User 1</a>
+        <a class="btn" href="/?profile=user2" target="sp_user2">Open User 2</a>
+        <a class="btn" href="/?profile=user3" target="sp_user3">Open User 3</a>
+        <a class="btn" href="/?profile=user4" target="sp_user4">Open User 4</a>
+      </div>
+      <div class="row">
+        <input id="customProfile" placeholder="Custom profile name (e.g. scope2)" />
+        <button class="btn" onclick="openCustom()">Open Custom Tab</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. Real ASIAIR Connection (LAN / Hotspot)</h2>
+      <p>
+        Your Mac's local SMB bridge is active at <code id="bridgeUrl">ws://127.0.0.1/smb-bridge</code>.
+        Inside any Star Party tab, tap <b>ASIAIR</b> → <b>Find ASIAIR</b> (or type your ASIAIR IP directly, e.g. <code>10.0.0.1</code> or your home Wi-Fi IP).
+      </p>
+      <div class="row">
+        <button class="btn" id="scanBtn" onclick="scanAsiair()">Scan LAN for ASIAIR</button>
+        <span class="pill" id="statusPill">Local SMB Bridge Ready</span>
+      </div>
+      <div id="hosts"></div>
+      <div class="note">Star Party server: <code id="serverUrl">…</code></div>
+      <div class="note">Tip: Keep the Terminal window open while using Star Party on your Mac. The app automatically follows the live Star Party server URL.</div>
+    </div>
+  </div>
+  <script>
+    // Bonjour names come from the network: never inject them as HTML.
+    function esc(v) { return String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+    document.getElementById("bridgeUrl").textContent = "ws://" + location.host + "/smb-bridge";
+    fetch("/api/mac-config").then((r) => r.json()).then((c) => {
+      const el = document.getElementById("serverUrl");
+      if (el) el.textContent = c.defaultServerUrl ? c.defaultServerUrl + " (" + c.serverSource + ")" : "not set: each tab asks (or start with --server https://…)";
+    }).catch(() => {});
+    function openCustom() {
+      const raw = document.getElementById("customProfile").value.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+      if (!raw) return;
+      window.open("/?profile=" + encodeURIComponent(raw), "sp_" + raw);
+    }
+    async function scanAsiair() {
+      const btn = document.getElementById("scanBtn");
+      const box = document.getElementById("hosts");
+      btn.disabled = true; btn.textContent = "Scanning LAN…";
+      box.innerHTML = "";
+      try {
+        const r = await fetch("/api/mac-discover");
+        const d = await r.json();
+        if (!d.hosts || !d.hosts.length) {
+          box.innerHTML = '<div class="note">No ASIAIR answered Bonjour or 10.0.0.1 yet. Make sure your Mac is on the same Wi-Fi as your ASIAIR (or its ASIAIR_ hotspot), or enter the ASIAIR IP manually inside Star Party.</div>';
+        } else {
+          box.innerHTML = d.hosts.map((h) =>
+            '<div class="host-item"><span><b>' + esc(h.name || "SMB Host") + '</b> — <code>' + esc(h.host + ':' + h.port) + '</code></span>' +
+            '<a class="btn" style="height:34px;font-size:13px" href="/asiair?host=' + encodeURIComponent(h.host) + '" target="sp_user1">Use in User 1</a></div>'
+          ).join("");
+        }
+      } catch (e) {
+        box.innerHTML = '<div class="note">Scan failed: ' + esc(e.message) + '</div>';
+      } finally {
+        btn.disabled = false; btn.textContent = "Scan LAN for ASIAIR";
+      }
+    }
+  </script>
+</body>
+</html>

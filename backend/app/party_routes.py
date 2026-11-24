@@ -203,7 +203,6 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
             db.commit()
             db.refresh(party)
             try:
-                from .party_hub import hub
                 hub.publish(party.id, {"type": "party", "event": "renamed", "party_id": party.id, "name": party.name})
             except Exception:
                 pass
@@ -216,14 +215,18 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
             result = change_target(db, party, viewer, spec)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        payload = party_payload(db, party, viewer)
         try:  # every member's room reloads now (the app reloads on any message), not on its next poll
-            from .party_hub import hub
+            # QA B4: the event carries the new (usually empty) stack, so a guest can drop the old preview at once.
             hub.publish(party.id, {"type": "party", "event": "target", "party_id": party.id,
+                                   "target_id": party.target_id,
                                    "target": {"name": spec["name"], "ra": spec["ra"], "dec": spec["dec"]},
+                                   "stack": payload.get("stack"),
+                                   "retired_stacks": [r.get("engine_stack_id") for r in result.get("retired_stacks") or []],
                                    "message": result.get("message")})
         except Exception:
             pass
-        return {**party_payload(db, party, viewer), "is_member": True, "change": result}
+        return {**payload, "is_member": True, "change": result}
     finally:
         db.close()
 
@@ -723,6 +726,9 @@ async def party_socket(websocket: WebSocket, party_id: int):
     # Live chat pushes are members-only, like the chat endpoints.
     # Auth is the first {type:"auth", token} frame, else the session cookie — never a ?token= query.
     viewer, pending = await _socket_viewer(websocket)
+    if viewer is AUTH_REJECTED:
+        await websocket.close(code=4401)
+        return
     db = session()
     try:
         party = db.get(Party, party_id)
@@ -781,11 +787,13 @@ def _fake_request(websocket: WebSocket, token: str | None, cookie: bool = True) 
 # sends the auth frame right after open; the per-tab `?profile=` web app must win over the browser's shared cookie
 # (several people signed in in one browser), so the frame takes precedence over the cookie.
 AUTH_FRAME_WAIT_COOKIE_S = 1.0
+AUTH_REJECTED = object()  # an auth frame whose token did not resolve: close 4401
 AUTH_FRAME_WAIT_S = 5.0
 
 
 async def _socket_viewer(websocket: WebSocket):
-    """Identify the caller: a valid first auth frame wins; otherwise the st_session cookie.
+    """Identify the caller: a first auth frame decides (valid token -> that user; anything else -> AUTH_REJECTED);
+    only a socket that sends no auth frame at all (legacy cookie pages) is identified by the st_session cookie.
 
     Returns (viewer, pending_frame): a first frame that is not an auth frame is handed back for normal handling.
     """
@@ -803,15 +811,19 @@ async def _socket_viewer(websocket: WebSocket):
         return cookie_viewer, None
     if not isinstance(incoming, dict) or incoming.get("type") != "auth":
         return cookie_viewer, incoming
+    # QA B3: an auth frame was sent, so the caller chose token auth. A missing, empty, invalid or revoked token is
+    # REJECTED (4401): never fall back to the st_session cookie, which a browser shares across ?profile= tabs.
     token = incoming.get("token")
     if not isinstance(token, str) or not token:
-        return cookie_viewer, None
+        return AUTH_REJECTED, None
     db = session()
     try:
         token_viewer = resolve_user(db, _fake_request(websocket, token, cookie=False), required=False)
     finally:
         db.close()
-    return (token_viewer or cookie_viewer), None
+    if token_viewer is None:
+        return AUTH_REJECTED, None
+    return token_viewer, None
 
 
 def _headers(websocket: WebSocket, token: str | None, cookie_ok: bool = True) -> list[tuple[bytes, bytes]]:

@@ -97,3 +97,47 @@ def test_sweep_stale_tmp_previews(tmp_path):
     assert fresh.exists(), "a write in flight is never touched"
     assert keep.exists()
     assert sweep_stale_tmp(tmp_path / "nope") == []
+
+
+def test_unknown_browser_paths_get_the_app_but_api_keeps_json_404(tmp_path, monkeypatch):
+    """QA B5 (ff06f8f): /no-such-page answered a raw JSON 404 and /room/abc a 422."""
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(webapp, "WEBAPP_DIR", _fake_export(tmp_path))
+    webapp._cache.clear()
+    app = FastAPI()
+
+    @app.get("/api/parties/{party_id}")
+    def party(party_id: int):
+        raise HTTPException(status_code=404, detail="No such party.")
+
+    @app.get("/download/{name}")
+    def download(name: str):  # a real non-API route that 404s on purpose keeps its answer
+        raise HTTPException(status_code=404, detail="No such file.")
+
+    assert webapp.register_spa(app) is True
+    c = TestClient(app)
+    for path in ["/no-such-page", "/deep/link/that/does/not/exist", "/party/45/extra", "/no-such-page?profile=carol"]:
+        r = c.get(path)
+        assert r.status_code == 200, path
+        assert "text/html" in r.headers["content-type"], path
+        assert '<meta name="starparty-api" content="same-origin">' in r.text, path
+    # /room/abc: no 422, lands on the party list (query kept); numeric ids still go to the room
+    r = c.get("/room/abc?profile=bob", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/party?profile=bob"
+    assert c.get("/room/abc").status_code == 200 and "starparty-api" in c.get("/room/abc").text
+    assert c.get("/room/12", follow_redirects=False).headers["location"] == "/party/12"
+    # the API keeps JSON 404s: unknown routes and the endpoint's own 404
+    for path in ["/api/no-such-endpoint", "/api/v2/whatever", "/api"]:
+        r = c.get(path)
+        assert r.status_code == 404 and r.headers["content-type"].startswith("application/json"), path
+        assert r.json() == {"detail": "Not Found"}
+    r = c.get("/api/parties/999")
+    assert r.status_code == 404 and r.json() == {"detail": "No such party."}
+    # a real route's own 404 is not swallowed by the app
+    r = c.get("/download/x")
+    assert r.status_code == 404 and r.json() == {"detail": "No such file."}
+    # missing static files and file-like paths stay real 404s; non-GET unknown paths are not the app
+    assert c.get("/_expo/static/js/web/missing.js").status_code == 404
+    assert c.get("/robots.txt").status_code == 404
+    assert c.post("/no-such-page").status_code in (404, 405)

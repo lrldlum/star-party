@@ -1,6 +1,6 @@
 // One websocket per party room for the whole app, however many screens or effects subscribe (the room page was
 // opening two: every live preview was then loaded twice). Reconnects with backoff after the tunnel or Wi-Fi drops,
-// stops on 4403 (not a member: left / never joined), closes when the last subscriber leaves.
+// stops on 4403 (not a member: left / never joined) or 4401 (token rejected), never opens without a token (QA B3), closes when the last subscriber leaves.
 // Zero-desync (Nov 23 2026): every (re)open fires onOpen so screens re-fetch the authoritative party + chat tail;
 // a dead (4403) room is replaced by the next subscribe (e.g. after re-joining); reconnectNow() skips the backoff when
 // the app comes back to the foreground / the tab becomes visible.
@@ -68,12 +68,19 @@ async function connect(id: string, room: Room, deps: SocketDeps) {
     const base = await deps.url();
     const token = await deps.token();
     if (room.closed || room.dead) return;
+    // QA B3: never open a socket without this profile's own token. In a browser the socket would otherwise be
+    // identified by the shared st_session cookie of another ?profile= tab. A later subscribe (after sign-in) retries.
+    if (!token) {
+      room.dead = true;
+      for (const l of room.listeners) l.onClose?.(4401);
+      return;
+    }
     const WS = deps.WebSocketImpl ?? WebSocket;
     const ws = new WS(`${base.replace(/^http/, "ws").replace(/\/$/, "")}/ws/parties/${id}`);
     room.ws = ws;
     ws.onopen = () => {
       room.tries = 0;
-      if (token) ws.send(JSON.stringify({ type: "auth", token }));
+      ws.send(JSON.stringify({ type: "auth", token }));
       for (const l of room.listeners) l.onOpen?.();
     };
     ws.onmessage = (e: any) => {
@@ -86,7 +93,8 @@ async function connect(id: string, room: Room, deps: SocketDeps) {
       if (room.ws === ws) room.ws = null;
       if (room.closed) return;
       for (const l of room.listeners) l.onClose?.(e?.code);
-      if (e?.code === 4403) { room.dead = true; return; }
+      // 4403 not a member; 4401 the token was rejected (signed out / revoked): stop until a new subscribe.
+      if (e?.code === 4403 || e?.code === 4401) { room.dead = true; return; }
       later();
     };
   } catch {

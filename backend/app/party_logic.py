@@ -585,6 +585,7 @@ def _stack_payload(target: Target | None) -> dict | None:
     version = target.stack_version or 0
     return {
         "name": target.name,
+        "target_id": target.id,  # the shared stack's identity (an engine stack carries engine_stack_id): QA B4
         "accepted_count": target.accepted_count,
         "total_exposure": target.total_exposure,
         "stack_version": version,

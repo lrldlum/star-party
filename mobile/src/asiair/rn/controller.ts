@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { api, getPairedAsiair, getServer, getToken, setPairedAsiair, setServer } from "../../api";
+import { api, FETCH_CREDENTIALS, getPairedAsiair, getServer, getToken, setPairedAsiair, setServer } from "../../api";
 import { probeServer, recoverServer } from "../../serverConfig";
 import type { AsiairConnection } from "../connection";
 import { discoverAsiair, DiscoveryStep, isAsiairSsid, asiairNetworkProblem } from "../discovery";
@@ -23,7 +23,7 @@ import { frameRankOf, httpSender, parseRetryAfter, UploadItem, UploadQueue } fro
 import { LightStream, resumableSend, StreamHttp, StreamRegistry, withStreamResume } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
-import { rnConnector } from "./transport";
+import { directSmbUnavailable, rnConnector } from "./transport";
 
 export type AsiairState = {
   phase: "idle" | "discovering" | "connected" | "error";
@@ -225,7 +225,7 @@ const streamHttp: StreamHttp = async (method, path, init) => {
   const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 60000);
   init.signal?.addEventListener?.("abort", () => ctrl.abort());
   try {
-    const r = await fetch(server.replace(/\/$/, "") + path, { method, headers, body, signal: ctrl.signal });
+    const r = await fetch(server.replace(/\/$/, "") + path, { ...FETCH_CREDENTIALS, method, headers, body, signal: ctrl.signal });
     const text = await r.text();
     let parsed: any = {};
     try { parsed = text ? JSON.parse(text) : {}; } catch { /* not JSON */ }
@@ -470,6 +470,12 @@ export const asiair = {
   async discover(manualHost?: string) {
     await this.disconnect();
     set({ phase: "discovering", steps: [], error: null });
+    // QA B1: the FastAPI-hosted web app cannot open SMB sockets: say why, instead of a misleading "nothing on port 445".
+    const noDirect = directSmbUnavailable();
+    if (noDirect) {
+      set({ phase: "error", steps: [], error: noDirect });
+      return false;
+    }
     const wifi = await this.refreshWifi();
     const problem = asiairNetworkProblem(wifi, manualHost || null);
     // No Wi-Fi at all: say so at once. A typed address outside this Wi-Fi's subnet may still be routed (mesh,

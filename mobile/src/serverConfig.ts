@@ -23,6 +23,40 @@ export function sameOriginServer(g: any = globalThis): string | null {
   }
   return marked ? loc.origin.replace(/\/+$/, "") : null;
 }
+
+/**
+ * QA B1 (ff06f8f): the Mac launcher (mac-launcher/server.mjs) serves the same web app from 127.0.0.1 and injects
+ * `window.__STARPARTY_MAC_LAUNCHER__ = { smbBridge: "same-origin", defaultServerUrl }` (+ a
+ * <meta name="starparty-smb-bridge" content="same-origin">). Then ASIAIR -> Find uses the launcher's /smb-bridge and
+ * a fresh profile starts on the launcher's server. The FastAPI-hosted web app has neither (no local SMB there).
+ */
+export type LauncherConfig = { smbBridge: "same-origin" | null; defaultServerUrl: string | null };
+export function launcherConfig(g: any = globalThis): LauncherConfig | null {
+  const w = g?.window;
+  if (!w) return null;
+  const raw = w.__STARPARTY_MAC_LAUNCHER__;
+  let smb: "same-origin" | null = null;
+  let def: string | null = null;
+  if (raw && typeof raw === "object") {
+    if (raw.smbBridge === "same-origin" || raw.smbBridge === true) smb = "same-origin";
+    def = cleanHttpUrl(raw.defaultServerUrl);
+  }
+  if (!smb) {
+    try {
+      if (w.document?.querySelector?.('meta[name="starparty-smb-bridge"]')?.getAttribute?.("content") === "same-origin") smb = "same-origin";
+    } catch { /* no DOM */ }
+  }
+  return smb || def ? { smbBridge: smb, defaultServerUrl: def } : null;
+}
+
+function cleanHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 200) return null;
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { return null; }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || !u.hostname || u.username || u.password) return null;
+  return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "")}`;
+}
+
 export const APP_SIGNATURE = "stacktogether";
 
 type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; text: () => Promise<string>; headers?: { get?: (n: string) => string | null } }>;

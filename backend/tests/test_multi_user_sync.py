@@ -383,3 +383,99 @@ def test_messages_endpoint_catch_up_and_tail(env):
     assert len(lim["messages"]) == 2
     room = client.get(f"/api/parties/{pid}", headers=h).json()
     assert room["viewer_id"] == ids["Host"] and room["sync"]["last_message_id"] == sent[-1]
+
+
+def _ws_close_code(client, pid, frame, cookies=None):
+    cm = client.websocket_connect(f"/ws/parties/{pid}", cookies=cookies or {})
+    ws = cm.__enter__()
+    _OPEN.append(cm)
+    try:
+        if frame is not None:
+            ws.send_json(frame)
+        try:
+            got = ws.receive_json()
+        except WebSocketDisconnect as exc:
+            return exc.code, None
+        return None, got
+    finally:
+        _OPEN.remove(cm)
+        try:
+            cm.__exit__(None, None, None)
+        except Exception:
+            pass
+
+
+def test_invalid_auth_frame_never_falls_back_to_the_cookie(env):
+    """QA B3 (ff06f8f): cookie=bob + {type:auth, token:"garbage"} was served as bob. It must close 4401."""
+    client, tokens, ids, _hub = env
+    host_h = {"Authorization": f"Bearer {tokens['Host']}"}
+    pid = client.post("/api/parties", json={"target": {"name": "M31", "ra": 10.68, "dec": 41.27}}, headers=host_h).json()["id"]
+    client.post(f"/api/parties/{pid}/join", headers={"Authorization": f"Bearer {tokens['Guest1']}"})
+    bob = {"st_session": tokens["Guest1"]}  # a valid member cookie from another ?profile= tab
+    for frame in ({"type": "auth", "token": "garbage"}, {"type": "auth", "token": ""}, {"type": "auth"},
+                  {"type": "auth", "token": tokens["Host"] + "x"}):
+        code, hello = _ws_close_code(client, pid, frame, cookies=bob)
+        assert code == 4401, (frame, code, hello)
+    # without any cookie an invalid frame is 4401 too
+    code, _ = _ws_close_code(client, pid, {"type": "auth", "token": "garbage"})
+    assert code == 4401
+    # a valid frame still wins over the cookie, and a cookie-only legacy socket (no frame) still works
+    code, hello = _ws_close_code(client, pid, {"type": "auth", "token": tokens["Host"]}, cookies=bob)
+    assert code is None and hello["viewer_id"] == ids["Host"]
+    code, hello = _ws_close_code(client, pid, None, cookies=bob)
+    assert code is None and hello["viewer_id"] == ids["Guest1"]
+    # REST: an invalid bearer is never upgraded by the cookie either
+    r = client.get(f"/api/parties/{pid}", headers={"Authorization": "Bearer garbage"}, cookies=bob)
+    assert r.status_code == 200 and r.json()["viewer_id"] is None and r.json()["party"]["is_member"] is False
+
+
+def test_target_change_clears_the_stack_for_host_and_guest(env):
+    """QA B4 (ff06f8f): after the host changes the target, Host and Guest must see the old v4 stack go away
+    (WS event + REST), and a new engine stack starting at v1 must be a different stack (new engine_stack_id)."""
+    import os
+    from pathlib import Path
+
+    from app.engine.session import StackSession
+
+    client, tokens, ids, hub = env
+    host_h = {"Authorization": f"Bearer {tokens['Host']}"}
+    pid = client.post("/api/parties", json={"target": {"name": "M42", "ra": 83.82, "dec": -5.39}}, headers=host_h).json()["id"]
+    guest = Peer(client, "Guest1", tokens["Guest1"], pid)
+    client.post(f"/api/parties/{pid}/join", headers=guest.h)
+    host = Peer(client, "Host", tokens["Host"], pid)
+    host.connect()
+    guest.connect()
+
+    stacks = Path(os.environ["STACKS_DIR"])
+    old = StackSession.create(stacks / "aaaaaaaaaaaa", name="M42", session_id="aaaaaaaaaaaa", party_id=pid)
+    with old._locked():
+        old.m["version"] = 4
+    for p in (host, guest):
+        st = client.get(f"/api/parties/{pid}", headers=p.h).json()["party"]["stack"]
+        assert st["engine_stack_id"] == "aaaaaaaaaaaa" and st["stack_version"] == 4
+
+    mark(host, guest)
+    r = client.patch(f"/api/parties/{pid}", json={"target": {"name": "M13", "ra": 250.42, "dec": 36.46}}, headers=host_h)
+    assert r.status_code == 200, r.text
+    new_target = r.json()["target_id"]
+    assert r.json()["change"]["retired_stacks"][0]["engine_stack_id"] == "aaaaaaaaaaaa"
+    for p in (host, guest):
+        evt = p.expect(lambda e: e.get("type") == "party" and e.get("event") == "target")
+        assert evt["target_id"] == new_target
+        assert evt["retired_stacks"] == ["aaaaaaaaaaaa"]
+        st = evt["stack"]
+        assert st is None or (st.get("engine_stack_id") is None and not st.get("preview_url") and st.get("target_id") == new_target)
+        rest = client.get(f"/api/parties/{pid}", headers=p.h).json()["party"]
+        assert rest["target_id"] == new_target
+        assert rest["stack"] is None or (rest["stack"].get("engine_stack_id") is None and not rest["stack"].get("preview_url"))
+        assert "aaaaaaaaaaaa" in [s.get("engine_stack_id") for s in rest["previous_stacks"]]
+
+    # the next upload starts a fresh engine stack at v1: a different identity, so clients take it (lower version)
+    new = StackSession.create(stacks / "bbbbbbbbbbbb", name="M13", session_id="bbbbbbbbbbbb", party_id=pid)
+    with new._locked():
+        new.m["version"] = 1
+    for p in (host, guest):
+        st = client.get(f"/api/parties/{pid}", headers=p.h).json()["party"]["stack"]
+        assert st["engine_stack_id"] == "bbbbbbbbbbbb" and st["stack_version"] == 1
+    for p in (host, guest):
+        p.drop()

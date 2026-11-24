@@ -32,7 +32,7 @@ export async function browseSmb(timeoutMs: number): Promise<{ host: string; port
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
   const timer = setTimeout(() => ctrl?.abort(), Math.max(1500, timeoutMs));
   try {
-    const r = await fetch("/api/mac-discover", { signal: ctrl?.signal });
+    const r = await fetch("/api/mac-discover", { credentials: "omit", signal: ctrl?.signal });
     if (!r.ok) return [];
     const d = await r.json();
     if (!Array.isArray(d?.hosts)) return [];

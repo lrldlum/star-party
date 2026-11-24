@@ -26,7 +26,7 @@ import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMember
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { reconnectNow, subscribeParty } from "../../src/partySocket";
-import { applyMembersEvent, applyPartyResponse, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
+import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
 import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
 import { joinRig, type Rig } from "../../src/rigs";
 import { TargetSearch } from "../../src/TargetSearch";
@@ -134,6 +134,11 @@ export default function PartyRoom() {
           return;
         }
         if (d?.type === "chat" || d?.type === "delete") return; // PartyChat merges these itself
+        if (d?.type === "party" && d?.event === "target") {
+          // QA B4: drop the old stack on screen now (and any in-flight GET from before the change), then re-read.
+          roomRef.current = applyTargetEvent(roomRef.current, d);
+          setRoom(roomRef.current);
+        }
         void load(); // stack / master / party / vote events: re-read the authoritative party (new preview URL)
       },
       onOpen: () => void load(),

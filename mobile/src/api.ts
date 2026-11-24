@@ -3,7 +3,7 @@ import { sha256Hex } from "./sha256";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
-import { type DownReason, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
+import { type DownReason, launcherConfig, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
@@ -12,6 +12,9 @@ export function defaultServer() {
   if (Platform.OS === "web") {
     const same = sameOriginServer();
     if (same) return same;
+    // QA B1: served by the Mac launcher: its configured / discovered Star Party server (never 127.0.0.1:8741)
+    const fromLauncher = launcherConfig()?.defaultServerUrl;
+    if (fromLauncher) return fromLauncher;
   }
   const fromEnv = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "");
   if (fromEnv) return fromEnv;
@@ -80,6 +83,11 @@ export async function setServer(url: string) {
   await write(SERVER_KEY, url.replace(/\/$/, ""));
 }
 
+/** QA B3: the web app authenticates ONLY with `Authorization: Bearer` (per-tab `?profile=` tokens). Browsers share one
+ * cookie jar across tabs, so a same-origin request would also carry another profile's `st_session` cookie and a
+ * signed-out `?profile=carol` tab would be served as bob. Every web fetch omits cookies (and ignores Set-Cookie). */
+export const FETCH_CREDENTIALS: { credentials?: RequestCredentials } = Platform.OS === "web" ? { credentials: "omit" } : {};
+
 export class ApiError extends Error {
   status: number;
   /** The bearer token this request carried (null if none): lets a 401 handler tell a rejected token from a race. */
@@ -109,7 +117,7 @@ export async function api(path: string, options: RequestInit = {}) {
   let response: Response | null = null;
   let firstErr: unknown = null;
   try {
-    response = await fetch(server + path, { ...options, headers });
+    response = await fetch(server + path, { ...options, ...FETCH_CREDENTIALS, headers });
   } catch (err) {
     firstErr = err;
   }
@@ -129,7 +137,7 @@ export async function api(path: string, options: RequestInit = {}) {
     const alt = next ?? (server !== fallback && mayLeaveServer(server, reason) ? fallback : null);
     if (alt) {
       try {
-        const r2 = await fetch(alt + path, { ...options, headers });
+        const r2 = await fetch(alt + path, { ...options, ...FETCH_CREDENTIALS, headers });
         if (!isDeadTunnel(r2)) {
           if (!next) await setServer(alt);
           response = r2;
@@ -174,6 +182,7 @@ export async function uploadFits(filename: string, bytes: Uint8Array) {
     const server = await getServer();
     const token = await getToken();
     const response = await fetch(`${server}/api/uploads/${started.id}`, {
+      ...FETCH_CREDENTIALS,
       method: "PUT",
       headers: { Authorization: `Bearer ${token}`, "Upload-Offset": String(offset) },
       body: chunk,

@@ -115,9 +115,9 @@ test("party sync: the live preview never goes backwards within a stack", () => {
   let st = initialRoom();
   let a: number, b: number;
   [st, a] = beginFetch(st);
-  st = applyPartyResponse(st, a, { party: { id: 1, stack: { stack_id: 9, stack_version: 5, preview_version: 5 } } });
+  st = applyPartyResponse(st, a, { party: { id: 1, stack: { engine_stack_id: "s9", stack_version: 5, preview_version: 5 } } });
   [st, b] = beginFetch(st);
-  st = applyPartyResponse(st, b, { party: { id: 1, stack: { stack_id: 9, stack_version: 4, preview_version: 4 } } });
+  st = applyPartyResponse(st, b, { party: { id: 1, stack: { engine_stack_id: "s9", stack_version: 4, preview_version: 4 } } });
   assert.equal(st.data.party.stack.stack_version, 5);
   assert.equal(stackEventIsNewer(st, { version: 6 }), true);
   assert.equal(stackEventIsNewer(st, { version: 5 }), false);

@@ -19,6 +19,29 @@ export function stackVersion(stack: any): number {
   return Number(stack.preview_version ?? stack.stack_version ?? 0) || 0;
 }
 
+/** Which stack a payload shows. The API sends `engine_stack_id` for a party engine stack and `target_id` for the
+ * shared target stack (there is no `stack_id`). null = unknown, which is never "the same stack" as anything. */
+export function stackIdentity(stack: any): string | null {
+  if (!stack) return null;
+  if (stack.engine_stack_id) return `engine:${stack.engine_stack_id}`;
+  if (stack.target_id != null) return `target:${stack.target_id}`;
+  return null;
+}
+
+/** QA B4: keep the on-screen stack only when the reply shows the SAME stack (same known identity, same party target)
+ * at an older rendered version (an out-of-order reply). A cleared stack (null), a target change, a different or
+ * unknown stack id is a new stack: take it, even when its version is lower (old v9 -> new v1). */
+export function keepPreviousStack(prevParty: any, nextParty: any): boolean {
+  const a = prevParty?.stack;
+  const b = nextParty?.stack;
+  if (!a || !b) return false;
+  if ((prevParty?.target_id ?? null) !== (nextParty?.target_id ?? null)) return false;
+  const ia = stackIdentity(a);
+  const ib = stackIdentity(b);
+  if (ia == null || ib == null || ia !== ib) return false;
+  return stackVersion(b) < stackVersion(a);
+}
+
 export function applyPartyResponse(st: RoomState, tick: number, payload: any): RoomState {
   if (!payload || tick <= st.appliedFetch) return st;
   let data = payload;
@@ -28,8 +51,7 @@ export function applyPartyResponse(st: RoomState, tick: number, payload: any): R
     const members = prev.members ?? prev.party?.members ?? [];
     data = { ...data, members, party: { ...data.party, members, member_count: members.length } };
   }
-  if (prev?.party?.stack && data.party?.stack && prev.party.stack.stack_id === data.party.stack.stack_id
-      && stackVersion(data.party.stack) < stackVersion(prev.party.stack)) {
+  if (keepPreviousStack(prev?.party, data.party)) {
     data = { ...data, party: { ...data.party, stack: prev.party.stack } };
   }
   return { ...st, data, appliedFetch: tick };
@@ -56,4 +78,14 @@ export function stackEventIsNewer(st: RoomState, evt: { version?: number | null;
   const cur = st.data?.party?.stack ? Number(st.data.party.stack.stack_version ?? 0) : 0;
   const v = Number(evt?.version ?? evt?.preview_version ?? 0);
   return !st.data || !v || v > cur || stackVersion(st.data.party?.stack) < v;
+}
+
+/** QA B4: the host changed the target (WS `{type:"party", event:"target", target_id, stack}`). Show the new (usually
+ * empty) stack at once, and drop any party GET that left before this event (it would still carry the old stack). */
+export function applyTargetEvent(st: RoomState, evt: { target_id?: number | null; stack?: any; target?: any }): RoomState {
+  const tick = st.clock + 1;
+  if (!st.data || !evt) return { ...st, clock: tick };
+  const party = { ...st.data.party, stack: evt.stack ?? null };
+  if (evt.target_id !== undefined) party.target_id = evt.target_id;
+  return { ...st, data: { ...st.data, party }, clock: tick, appliedFetch: tick };
 }

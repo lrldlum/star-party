@@ -5,7 +5,8 @@ app route answers with its index.html, with a same-origin marker injected so the
 server field, cookies and per-tab ``?profile=`` sessions just work). The Mac launcher serves the same bundle without
 the marker and keeps its configured server and SMB bridge.
 
-Legacy Jinja party pages (/room/{id}, /history, /parties) redirect into the app. When no export is present (a dev
+Legacy Jinja party pages (/room/{id}, /history, /parties) redirect into the app, and any other unknown browser path
+gets the app too (its not-found screen); /api/* keeps its JSON 404. When no export is present (a dev
 checkout), the old templates still render so nothing 404s.
 """
 
@@ -14,8 +15,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 WEBAPP_DIR = Path(__file__).resolve().parent / "static" / "webapp"
 MARKER = '<meta name="starparty-api" content="same-origin"><script>window.__STARPARTY_SAME_ORIGIN__=true</script>'
@@ -26,7 +29,17 @@ SPA_ROUTES = [
     "/library", "/asiair", "/asiair/{rest:path}", "/profile", "/profile/{rest:path}", "/tonight", "/capture",
 ]
 
+# Never answered with the app: the API, sockets, static files and the engine keep their JSON / plain 404s.
+NON_SPA_PREFIXES = ("/api/", "/ws/", "/_expo/", "/assets/", "/static/", "/guide-media/", "/engine/", "/smb-bridge")
+
 _cache: dict[str, tuple[float, str]] = {}
+
+
+def is_spa_path(path: str) -> bool:
+    if path == "/api" or path.startswith(NON_SPA_PREFIXES):
+        return False
+    last = path.rsplit("/", 1)[-1]
+    return "." not in last  # /no-such-page -> app; /missing.js, /robots.txt -> a real 404
 
 
 def available() -> bool:
@@ -79,10 +92,21 @@ def register_spa(app: FastAPI) -> bool:
             return Response(icon.read_bytes(), media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
         return Response(status_code=404)
 
-    # Legacy web room / history links (shared before the unified app) land in the same app.
+    # Legacy web room / history links (shared before the unified app) land in the same app. QA B5: a non-numeric
+    # id (/room/abc) used to answer a raw 422; it now lands on the party list.
     @app.get("/room/{party_id}", include_in_schema=False)
-    def legacy_room(party_id: int, request: Request):
-        return RedirectResponse(_with_query(f"/party/{party_id}", request), status_code=302)
+    def legacy_room(party_id: str, request: Request):
+        dest = f"/party/{party_id}" if party_id.isdigit() else "/party"
+        return RedirectResponse(_with_query(dest, request), status_code=302)
+
+    # QA B5: an unknown browser path (/no-such-page) gets the app (its not-found screen), never FastAPI's JSON 404.
+    # Only GET/HEAD for paths no route matched; /api/* and static files keep their JSON / plain 404.
+    @app.exception_handler(StarletteHTTPException)
+    async def spa_not_found(request: Request, exc: StarletteHTTPException):
+        if (exc.status_code == 404 and request.method in ("GET", "HEAD") and "endpoint" not in request.scope
+                and is_spa_path(request.url.path)):
+            return spa_response()
+        return await http_exception_handler(request, exc)
 
     @app.get("/history", include_in_schema=False)
     def legacy_history(request: Request):

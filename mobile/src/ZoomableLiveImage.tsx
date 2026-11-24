@@ -7,6 +7,7 @@
 //  - web: mouse wheel / trackpad zoom about the cursor, drag to pan, double-click, Reset button
 // No React render per gesture frame: the transform is driven by shared values; JS only hears threshold crossings.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stackIdentity } from "./partySync";
 import { Image, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -65,6 +66,16 @@ export function ZoomableLiveImage({
   const [aspect, setAspect] = useState(1.5);
   const [shown, setShown] = useState<string | null>(null);
   const [fullShown, setFullShown] = useState<string | null>(null);
+  // QA B4: a cleared stack or a different stack (target change) drops the image on screen now; only a newer
+  // render of the SAME stack cross-fades over the old one.
+  const identity = stackIdentity(stack);
+  useEffect(() => {
+    setShown(null);
+    setFullShown(null);
+  }, [identity]);
+  useEffect(() => {
+    if (!uri) { setShown(null); setFullShown(null); }
+  }, [uri]);
   const [committed, setCommitted] = useState(1); // scale as of the last gesture end (labels, full-res)
   const [fullscreen, setFullscreen] = useState(false);
 
