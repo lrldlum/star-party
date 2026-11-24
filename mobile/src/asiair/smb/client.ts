@@ -620,7 +620,11 @@ export class SmbFile {
     const fill = () => {
       while (inflight.length < window && next < end) {
         const at = next;
-        inflight.push({ at, p: this.read(at, Math.min(step, end - at)) });
+        const p = this.read(at, Math.min(step, end - at));
+        // QA d8683d1 P3-3: handled below (await / allSettled). Without this no-op catch, a drop while onChunk is
+        // awaited rejects these in-flight READs with no handler yet -> unhandled rejections (Node crash, RN LogBox).
+        p.catch(() => {});
+        inflight.push({ at, p });
         next += step;
       }
     };
