@@ -8,7 +8,7 @@ import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { isAsiairSsid } from "../../src/asiair/discovery";
 import { styles } from "../../src/asiair/rn/styles";
-import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, groupsInSources, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
+import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, flatDarkLines, groupsInSources, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
 import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
@@ -126,7 +126,13 @@ function UploadWizard() {
 
         {step === "flats" ? (
           <>
-            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.{found.darkflat ? ` ${counts.darkFlatCount} flat dark${counts.darkFlatCount === 1 ? "" : "s"} (bias or dark frames at your flats' exposure) go up with them.` : ""}</Text>
+            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            {flatDarkLines(counts.darkFlatCount) ? (
+              <View style={styles.fdBlock} testID="wizard-flat-darks">
+                <Text style={styles.fdMain} numberOfLines={1}>{flatDarkLines(counts.darkFlatCount)!.main}</Text>
+                <Text style={styles.mutedSmall}>{flatDarkLines(counts.darkFlatCount)!.secondary}</Text>
+              </View>
+            ) : null}
             <YesNo value={c.flats} onChange={(v) => setC({ ...c, flats: v })} />
           </>
         ) : null}

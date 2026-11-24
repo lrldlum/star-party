@@ -502,6 +502,8 @@ def _decorate_members(db: Session, party: Party, members: list[dict], now: datet
         last = a.get("last_sub_at")
         m["rig"] = public_rig(rigs.get(m["id"]))
         m["calibration"] = {k: bool(cal.get(k)) for k in ("flat", "dark", "bias", "darkflat")}
+        from .calibration_status import calibration_status
+        m["calibration_status"] = calibration_status(m["calibration"])  # only a missing flat warns (CDS)
         m["last_sub_at"] = last.isoformat() if last else None
         m["shooting"] = bool(last and now - last <= timedelta(minutes=SHOOTING_WINDOW_MIN))
     host = [m for m in members if m.get("is_host")]

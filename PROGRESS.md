@@ -123,3 +123,6 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - **App Store / TestFlight:** no submissions, uploads or agreement acceptance.
 - **Justin's Mac:** never delete anything on it. Add files only (for example under ~/starparty-build/).
 - User 4 (justin.l.belanger@gmail.com), party 3, stack fc32ed885bdb.
+- 22:00 UTC: 46115e3 step 12 raw retention (raw lights kept until 1 day after party end, worker sweep, masters kept, disk guard 15 GB with raw_guard + disk_low/disk_ok events, Download sheet raw line). backend test_raw_retention 13 pass (keep test fails on main: KeyError 'raw'); mobile rawRetention 4 pass.
+- 22:06 UTC: CDS tweaks (darkflat order approved): wizard flatDarkLines (one line at SE), Library sortMasters Flats · Flat darks · Darks · Bias + "Master flat dark", calibration_status (only a missing flat warns; flats+flat darks = calibrated) backend + mobile, SubDetails quiet offset row. backend 39 pass (cal status/darkflat/raw), mobile 243/243, tsc clean.
+

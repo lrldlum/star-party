@@ -137,3 +137,12 @@ export function summaryLines(c: WizardChoices, ctx: { sources: LightSource[]; fl
     "After joining: new subs the ASIAIR saves are uploaded as they appear.",
   ];
 }
+
+/**
+ * The flats step's flat-dark lines (CDS, Nov 24 2026). The main line stays on one line at iPhone SE width (at most
+ * CALIBRATION_PER_KIND flat darks go up, so it is never longer than "5 flat darks go up with them").
+ */
+export function flatDarkLines(count: number): { main: string; secondary: string } | null {
+  if (count <= 0) return null;
+  return { main: `${count} flat dark${count === 1 ? " goes" : "s go"} up with them`, secondary: "Bias frames shot at your flats' exposure" };
+}

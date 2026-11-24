@@ -8,11 +8,11 @@ import { Image, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View }
 import { getServer, getToken } from "../src/api";
 import { getLibrary, type LibraryMaster, type LibraryStack, type TargetMasterRow } from "../src/parties";
 import { duration, groupByDay } from "../src/libraryUtils";
+import { MASTER_KIND_CHIP, MASTER_KIND_LABEL, sortMasters } from "../src/calibrationStatus";
 import { colors, font } from "../src/theme";
 import { withV5 } from "../src/v5/withV5";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
-const KIND = { flat: "Master flat", dark: "Master dark", bias: "Master bias", darkflat: "Master flat dark" } as const;
 
 function Library() {
   const router = useRouter();
@@ -84,9 +84,9 @@ function Library() {
           {groupByDay(lib.masters).map((g) => (
             <View key={g.day}>
               <Text style={st.day}>{g.day}</Text>
-              {g.rows.map((m: LibraryMaster, i: number) => (
-                <Row key={`${m.stack_id}-${m.rig}-${m.kind}-${i}`} icon={m.kind === "darkflat" ? "FD" : m.kind[0].toUpperCase()} testID={`lib-master-${m.kind}`}
-                  title={KIND[m.kind]} sub={`${m.rig} · ${m.party_name}`}
+              {sortMasters(g.rows).map((m: LibraryMaster, i: number) => (
+                <Row key={`${m.stack_id}-${m.rig}-${m.kind}-${i}`} icon={MASTER_KIND_CHIP[m.kind]} testID={`lib-master-${m.kind}`}
+                  title={MASTER_KIND_LABEL[m.kind]} sub={`${m.rig} · ${m.party_name}`}
                   meta={m.frames ? `${m.frames} frames${m.exptime_s ? ` · ${m.exptime_s}s` : ""}` : m.exptime_s ? `${m.exptime_s}s` : "built"}
                   onOpen={m.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(m.party_id) } }) : undefined} />
               ))}

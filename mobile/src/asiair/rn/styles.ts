@@ -8,6 +8,9 @@ export const styles = StyleSheet.create({
   muted: { color: colors.muted, marginBottom: 12 },
   mutedSmall: { color: colors.muted, fontSize: 13 },
   okLine: { color: colors.teal, fontSize: 13 },
+  // Wizard flats step: flat-dark lines (CDS). The main line never wraps at iPhone SE width (375 - 2 x 16 padding).
+  fdBlock: { marginTop: -4, marginBottom: 12 },
+  fdMain: { color: colors.ink, fontSize: 15, fontWeight: "600" },
   label: { color: colors.muted, marginTop: 12, marginBottom: 6 },
   input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12 },
   card: { backgroundColor: colors.card, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.line, marginTop: 8 },
