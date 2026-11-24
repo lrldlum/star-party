@@ -2000,6 +2000,17 @@ def post_solve(stack_id: str, body: SolveBody, who: dict = Depends(current_membe
             raise HTTPException(exc.code, str(exc))
 
 
+@router.get("/{stack_id}/subs/{sub_id}/thumb.jpg")
+def sub_thumb(stack_id: str, sub_id: str, who: dict = Depends(current_member)):
+    """One sub's thumbnail with its stars shown by the app (leaderboard member detail, member master)."""
+    s = _open(stack_id)
+    _can_download(s, who)
+    p = s.sub_thumb(sub_id)
+    if p is None:
+        raise HTTPException(404, "no thumbnail for this sub")
+    return Response(content=p.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/{stack_id}/sky")
 def get_sky(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)

@@ -403,7 +403,10 @@ def end_now(party_id: int, request: Request):
         party = _party_or_404(db, party_id)
         if viewer.id != party.host_user_id:
             raise HTTPException(status_code=403, detail="Only the host can end the party.")
+        was_closed = party.status == "closed"
         end_party(db, party)
+        if not was_closed:
+            _finalize_leaderboard(db, party)
         return party_payload(db, party, viewer)
     finally:
         db.close()
@@ -709,6 +712,69 @@ def mute_user(party_id: int, user_id: int, request: Request):
             _publish_since(db, party, since)
             hub.publish(party.id, {"type": "muted", "party_id": party.id, "user_id": user_id})
         return {"ok": True}
+    finally:
+        db.close()
+
+
+def _finalize_leaderboard(db, party) -> None:
+    """Party end (step 8): ratings re-computed once against the whole night, marked final, podium in the chat."""
+    from .leaderboard import final_rerate_party, podium_line
+    try:
+        if final_rerate_party(party.id):
+            line = podium_line(db, party)
+            if line:
+                db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=line))
+                db.commit()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("final leaderboard for party %s failed", party.id)
+
+
+def _board_party(db, request, party_id):
+    viewer = _viewer(db, request, required=True)
+    party = _party_or_404(db, party_id)
+    return viewer, party
+
+
+@router.get("/api/parties/{party_id}/leaderboard")
+def party_leaderboard(party_id: int, request: Request):
+    """Tonight's ranking (screen 22): points = minutes x stars, one ranking."""
+    from .leaderboard import party_board
+    db = session()
+    try:
+        viewer, party = _board_party(db, request, party_id)
+        board = party_board(db, party)
+        for r in board["rows"]:
+            r["is_you"] = r["member"] == str(viewer.id)
+        return board
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/leaderboard/{member_id}/subs")
+def party_leaderboard_subs(party_id: int, member_id: int, request: Request, sort: str = "newest"):
+    """One member's score and every sub with its stars and points (screen 23)."""
+    from .leaderboard import member_subs
+    db = session()
+    try:
+        viewer, party = _board_party(db, request, party_id)
+        if sort not in ("newest", "best"):
+            raise HTTPException(status_code=422, detail="sort must be newest or best")
+        out = member_subs(db, party, member_id, sort)
+        out["is_you"] = viewer.id == member_id
+        return out
+    finally:
+        db.close()
+
+
+@router.get("/api/leaderboard/alltime")
+def leaderboard_alltime(request: Request):
+    """All-time (screen 25): members of your parties, every party summed, in hours."""
+    from .leaderboard import alltime
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        return alltime(db, viewer)
     finally:
         db.close()
 

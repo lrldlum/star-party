@@ -537,7 +537,16 @@ def engine_member_stats(party_id: int, user_id: int) -> dict:
                     minutes += float(((sub.get("header") or {}).get("exptime")) or 0) / 60.0
     except Exception:
         pass
-    return {"subs": subs, "minutes": round(minutes, 2)}
+    out = {"subs": subs, "minutes": round(minutes, 2), "points": None}
+    try:  # points = minutes x stars (step 8), same numbers as the leaderboard
+        from .engine.quality import standings
+        from .leaderboard import party_manifests
+        row = next((r for r in standings([m for _s, m in party_manifests(party_id)]) if r["member"] == str(user_id)), None)
+        if row:
+            out.update(points=row["points"], avg_stars=row["avg_stars"], rank=row["rank"])
+    except Exception:
+        pass
+    return out
 
 
 def rigs_shooting(members: list[dict]) -> int:

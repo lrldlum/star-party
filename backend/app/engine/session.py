@@ -29,10 +29,12 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
 import uuid
+import logging
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -56,6 +58,8 @@ from .integrate import (IntegrationParams, RunningStack, compute_normalization, 
 from .outputs import sweep_stale_tmp, write_jpeg, write_master_fits, write_png16, write_preview_png, write_tiff16
 from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
+
+log = logging.getLogger(__name__)
 
 FULL_CAL = {"bias", "dark", "flat"}  # a light calibrated on arrival with all three needs no kept raw
 
@@ -251,6 +255,18 @@ def _sha256(path: Path) -> str:
             h.update(block)
     return h.hexdigest()
 
+
+
+def _measure_psf(data, is_cfa: bool, info) -> dict | None:
+    """Star size of one calibrated light (stars.measure_psf, native pixels) for the leaderboard rating."""
+    try:
+        from .stars import measure_psf, saturation_level
+        if data.ndim != 2:
+            return None
+        return measure_psf(data, cfa=is_cfa, saturation=saturation_level(info)).to_dict()
+    except Exception:
+        log.exception("PSF measurement failed")
+        return None
 
 
 IN_STACK_FLAT_DARK_TEMP_C = 5.0  # = the phone's FLAT_DARK_TEMP_TOL_C (mobile/src/asiair/names.ts)
@@ -722,6 +738,7 @@ class StackSession:
             if data.ndim == 2 and LiveParams.from_dict(self.m["live"]).cosmetic:
                 data, fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
                 rec["cosmetic_pixels"] = fixed
+            rec["psf"] = _measure_psf(data, is_cfa, info)  # leaderboard stars (plan F5 / step 8); None if it fails
             if is_cfa:
                 rgb = debayer(data, info.bayerpat)
             elif data.ndim == 2:
@@ -862,6 +879,42 @@ class StackSession:
         if integrate_now:
             self.integrate_after(sid)
         return self.m["subs"][sid]
+
+    # ------------------------------------------------------------ leaderboard
+    SUB_THUMB_EDGE = 192
+
+    def sub_thumb(self, sid: str) -> Path | None:
+        """A small stretched JPEG of one accepted sub (leaderboard 23, member master 17). Kept in outputs/thumbs, so it
+        survives raw retention; made from the Live preview cache the first time, None when that is gone too."""
+        rec = self.m["subs"].get(sid)
+        if rec is None or rec.get("status") != "accepted" or not re.fullmatch(r"[0-9a-f]{12}", sid):
+            return None
+        out = self.root / "outputs" / "thumbs" / f"{sid}.jpg"
+        if out.exists():
+            return out
+        try:
+            small = np.asarray(self._small_cache(sid), dtype=np.float32)
+        except (FileNotFoundError, OSError, ValueError):
+            return None
+        img, _ = live_autostretch(small)
+        from PIL import Image
+        a = np.clip(np.nan_to_num(img) * 255.0, 0, 255).astype(np.uint8)
+        im = Image.fromarray(a if a.ndim == 3 else np.repeat(a[..., None], 3, axis=2))
+        im.thumbnail((self.SUB_THUMB_EDGE, self.SUB_THUMB_EDGE))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f".{sid}.{os.getpid()}.tmp.jpg")
+        im.save(tmp, "JPEG", quality=82)
+        os.replace(tmp, out)
+        return out
+
+    def final_rerate(self) -> int:
+        """Party end (step 8): re-rate every accepted sub against the whole night and mark the ratings final."""
+        from .quality import rerate_all
+        with self._locked():
+            n = rerate_all(self.m["subs"], final=True)
+            self.m["leaderboard_final_at"] = _now()
+            self._event("leaderboard", final=True, rated=n)
+        return n
 
     # ------------------------------------------------------------ late calibration
     from .raw_retention import FRAMES_CLEARED as FRAMES_CLEARED_MESSAGE
@@ -1245,6 +1298,13 @@ class StackSession:
 
     def _store_sub(self, rec: dict) -> dict:
         with self._locked():
+            if rec.get("status") == "accepted" and "stars" not in rec:
+                # Leaderboard (step 8): frozen at acceptance against the subs stored so far (stored PSFs, no pixels)
+                from .quality import rate_sub
+                try:
+                    rate_sub(rec, self.m["subs"])
+                except Exception:
+                    log.exception("rating sub %s failed", rec.get("id"))
             self.m["subs"][rec["id"]] = rec
             self._event("sub", member=rec["member"], sub=rec["id"], status=rec["status"], reason=rec["reason"])
         return rec

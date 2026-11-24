@@ -313,7 +313,8 @@ def test_party_members_payload(client, monkeypatch, tmp_path):
     assert by["Marco"]["calibration"] == {"flat": False, "dark": False, "bias": False, "darkflat": False}
     assert by["Justin"]["shooting"] and by["Marco"]["shooting"] and not by["Amy"]["shooting"]  # 30 min window
     assert party_logic.rigs_shooting(members) == 2
-    assert party_logic.engine_member_stats(pid, 2) == {"subs": 1, "minutes": 0.0}
+    st = party_logic.engine_member_stats(pid, 2)
+    assert (st["subs"], st["minutes"]) == (1, 0.0)
 
 
 def test_no_design_placeholder_is_a_default():
