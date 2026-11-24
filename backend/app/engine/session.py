@@ -257,6 +257,25 @@ def _sha256(path: Path) -> str:
 
 
 
+def master_metrics(image: np.ndarray) -> dict:
+    """Compare-table numbers of a master (SPEC 3.2 screen 18): corner falloff (median of the four corner patches vs
+    the centre, -0.31 = corners 31 % darker) and background noise (robust pixel-to-pixel scatter; the app shows it
+    relative to the group's)."""
+    a = np.asarray(preview_source(np.asarray(image), 800), dtype=np.float32)
+    lum = a.mean(axis=2) if a.ndim == 3 else a
+    h, w = lum.shape
+    ph, pw = max(4, h // 10), max(4, w // 10)
+    centre = float(np.nanmedian(lum[h // 2 - ph // 2:h // 2 + ph // 2, w // 2 - pw // 2:w // 2 + pw // 2]))
+    corners = [lum[:ph, :pw], lum[:ph, -pw:], lum[-ph:, :pw], lum[-ph:, -pw:]]
+    corner = float(np.nanmedian([np.nanmedian(c) for c in corners]))
+    d = np.diff(lum, axis=1)
+    noise = float(1.4826 * np.nanmedian(np.abs(d - np.nanmedian(d))) / np.sqrt(2))
+    falloff = (corner / centre - 1.0) if centre and np.isfinite(centre) and centre > 0 else None
+    level = centre if centre and centre > 0 else None
+    return {"corner_falloff": round(falloff, 4) if falloff is not None else None,
+            "noise": round(noise / level, 6) if level else round(noise, 6)}
+
+
 def _measure_psf(data, is_cfa: bool, info) -> dict | None:
     """Star size of one calibrated light (stars.measure_psf, native pixels) for the leaderboard rating."""
     try:
@@ -669,9 +688,12 @@ class StackSession:
         cal.fit_pedestal = True
 
     # ------------------------------------------------------------ subs
-    def accepted_ids(self, channel: str | None = None) -> list[str]:
+    def accepted_ids(self, channel: str | None = None, include_excluded: bool = False) -> list[str]:
+        """Accepted subs in the GROUP master: a member the host left out (exclude_members, SPEC 3.3) is not in it,
+        unless ``include_excluded`` (their own master, points and Download all still count them)."""
+        out = set(self.m.get("exclude_members") or []) if not include_excluded else set()
         return [sid for sid, s in self.m["subs"].items()
-                if s["status"] == "accepted" and (channel is None or self._channel(s) == channel)]
+                if s["status"] == "accepted" and s["member"] not in out and (channel is None or self._channel(s) == channel)]
 
     @staticmethod
     def _channel(rec: dict) -> str:
@@ -1092,11 +1114,27 @@ class StackSession:
                     r.pop("offset", None)
                 r.pop("recalibrate_error", None)
                 self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(have))
+                self._event("calib_progress", member=member_id, rig=rig, phase="recalibrate",
+                            done=len(out["recalibrated"]) + 1, total=len(todo))
             channels.add(channel)
             out["recalibrated"].append(sid)
         if integrate_now and channels and self.m["live"].get("write_outputs", True):
+            before = self.root / "outputs" / "preview.png"
+            if before.exists():  # screen 15: the live view's before/after slider (before = the last uncalibrated render)
+                shutil.copyfile(before, self.root / "outputs" / "before_recal.png")
+            with self._locked():
+                if before.exists():
+                    self.m["before_recal"] = {"version": self.m.get("version"), "member": member_id, "rig": rig, "at": _now(),
+                                              "kinds": sorted(k for k in ("flat", "dark", "bias", "darkflat")
+                                                              if ((self.m["calibration"].get(member_id) or {}).get(rig) or {}).get(k))}
+                self._event("calib_progress", member=member_id, rig=rig, phase="restack", done=0, total=len(channels),
+                            version=self.m.get("version"))
             for ch in sorted(channels):
                 self.integrate(channel=ch)
+        if out["recalibrated"]:
+            with self._locked():
+                self._event("calib_progress", member=member_id, rig=rig, phase="done", done=len(out["recalibrated"]),
+                            total=len(todo), version=self.m.get("version"))
         # Marked done only once the stack is rebuilt, so calibration_state.stale == 0 means the master is calibrated.
         with self._locked():
             for sid in out["recalibrated"] + done_before:
@@ -1137,6 +1175,8 @@ class StackSession:
         """Fold an accepted sub into the live stack (full restack while small, else the running mean)."""
         sub = self.m["subs"].get(sid)
         if not sub or sub["status"] != "accepted":
+            return None
+        if sub["member"] in (self.m.get("exclude_members") or []):  # host left this member out of the group master
             return None
         channel = self._channel(sub)
         n = len(self.accepted_ids(channel))
@@ -1952,6 +1992,156 @@ class StackSession:
         return result
 
     # ------------------------------------------------------------ reporting
+    # ------------------------------------------------------------ calibration plan (SPEC 2.1, screen 13)
+    def calibration_plan(self, member_id: str, rig: str, kind: str, metas: list[dict]) -> dict:
+        """Before anything uploads: which of this member's subs on ``rig`` the new ``kind`` frames would
+        re-calibrate, which are skipped and why, and the header checks shown on screen 13. ``metas`` are
+        master_library.frame_meta of the calibration frames. Only subs whose raw frame is still on the server
+        can be redone ("raw frame no longer available" otherwise)."""
+        member_id = str(member_id)
+        subs = [(sid, r) for sid, r in self.m["subs"].items()
+                if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"]
+        f = metas[0] if metas else {}
+        def light_shape(h):
+            return [int(h.get("width") or 0), int(h.get("height") or 0)]
+        checks, skipped, matches = [], [], []
+        heads = [r.get("header") or {} for _sid, r in subs]
+        if heads and f:
+            shapes = {tuple(light_shape(h)) for h in heads}
+            ok = shapes == {tuple(f.get("shape") or [])}
+            checks.append({"field": "Sensor size", "ok": ok, "detail": "×".join(str(x) for x in (f.get("shape") or []))})
+            bins = {int(h.get("binning") or 1) for h in heads}
+            gains = {h.get("gain") for h in heads}
+            bg_ok = bins == {int(f.get("xbin") or 1)} and (kind == "flat" or f.get("gain") is None or gains <= {f.get("gain"), None})
+            checks.append({"field": "Binning · gain", "ok": bg_ok,
+                           "detail": f"{int(f.get('xbin') or 1)}×{int(f.get('xbin') or 1)} · {f.get('gain') if f.get('gain') is not None else '?'}"})
+            if kind == "flat":
+                filters = {}
+                for h in heads:
+                    filters[h.get("filter_name")] = filters.get(h.get("filter_name"), 0) + 1
+                ok = set(filters) <= {f.get("filter")}
+                detail = " · ".join(f"{k or 'no filter'} on {v}" for k, v in sorted(filters.items(), key=lambda kv: -kv[1]))
+                checks.append({"field": "Filter", "ok": ok, "detail": detail})
+            if kind in ("dark", "bias", "darkflat"):
+                checks.append({"field": "Exposure · temp", "ok": True,
+                               "detail": f"{f.get('exptime') or 0:g}s · {f.get('temp') if f.get('temp') is not None else '?'} C"})
+        cleared = self.frames_cleared()
+        for sid, r in subs:
+            h = r.get("header") or {}
+            why = None
+            if f:
+                if light_shape(h) != list(f.get("shape") or []):
+                    why = "different sensor size"
+                elif int(h.get("binning") or 1) != int(f.get("xbin") or 1):
+                    why = "different binning"
+                elif kind == "flat" and h.get("filter_name") != f.get("filter"):
+                    why = f"different filter ({h.get('filter_name') or 'none'})"
+                elif kind == "dark" and f.get("exptime") and h.get("exptime") and \
+                        abs(float(h["exptime"]) - float(f["exptime"])) > max(0.01, 0.005 * float(h["exptime"])) and \
+                        not (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("bias"):
+                    why = "different exposure (and no bias to scale the dark)"
+            if why is None and (cleared or not self._raw_path(sid).exists()):
+                why = "raw frame no longer available" if r.get("raw") != "skipped_disk_low" else \
+                    "raw frame not saved (server disk was nearly full)"
+            if why:
+                skipped.append({"sub": sid, "reason": why})
+            else:
+                matches.append(sid)
+        reasons: dict = {}
+        for sk in skipped:
+            reasons[sk["reason"]] = reasons.get(sk["reason"], 0) + 1
+        return {"kind": kind, "rig": rig, "subs": len(subs), "matches": len(matches), "match_ids": matches,
+                "skipped": skipped, "skipped_by_reason": reasons, "checks": checks, "frames": len(metas),
+                "frames_cleared": cleared, "can_recalibrate": bool(matches)}
+
+    # ------------------------------------------------------------ per-member masters + exclude (SPEC 3)
+    def group_preview(self, exclude: list[str] | None = None) -> dict:
+        """What the group master holds with ``exclude`` left out: subs, minutes, rigs."""
+        ex = set(exclude if exclude is not None else (self.m.get("exclude_members") or []))
+        acc = [r for r in self.m["subs"].values() if r["status"] == "accepted" and r["member"] not in ex]
+        mins = sum(float((r.get("header") or {}).get("exptime") or 0) for r in acc) / 60.0
+        return {"subs": len(acc), "minutes": round(mins, 2), "rigs": len({r["member"] for r in acc})}
+
+    def set_excluded(self, member_id: str, excluded: bool, by: str | None = None) -> dict:
+        """Host leaves a member's subs out of the group master (or back in). Their own master, Download all and
+        points are unchanged (CDS: an excluded member keeps their points). The caller restacks."""
+        member_id = str(member_id)
+        if member_id not in self.m["members"]:
+            raise SessionError("not a member of this stack", 404)
+        self._refuse_if_cleared()
+        with self._locked():
+            ex = [m for m in (self.m.get("exclude_members") or []) if m != member_id]
+            if excluded:
+                ex.append(member_id)
+            before = self.m.get("exclude_members") or []
+            self.m["exclude_members"] = ex
+            changed = set(before) != set(ex)
+            if changed:
+                self.m["version"] += 1
+                self._event("group_exclude", member=member_id, excluded=bool(excluded), by=by)
+        return {"member": member_id, "excluded": bool(excluded), "changed": changed, "exclude_members": ex,
+                "preview": self.group_preview(ex)}
+
+    def _member_dir(self, member_id: str, channel: str) -> Path:
+        return self.root / "masters" / "member" / str(member_id) / channel
+
+    def member_masters(self, build: bool = True) -> dict:
+        """SPEC 3.1: each member's own master from only their accepted subs (built here from the registered subs,
+        i.e. in the shared frame; the native-frame variant needs the raws and is a later step). Rebuilt when the
+        member's set of subs changed. Returns member -> channel -> {subs, minutes, metrics, has_master}."""
+        built = self.m.get("member_masters") or {}
+        out: dict = {}
+        params = IntegrationParams.from_dict(self.m["integration"])
+        for mid in self.m["members"]:
+            ids = self.accepted_ids(include_excluded=True)
+            mine = [i for i in ids if self.m["subs"][i]["member"] == mid]
+            by_ch: dict = {}
+            for i in mine:
+                by_ch.setdefault(self._channel(self.m["subs"][i]), []).append(i)
+            for ch, cids in by_ch.items():
+                sig = ",".join(sorted(cids)) + f"|{self.m.get('version')}"
+                info = (built.get(mid) or {}).get(ch) or {}
+                folder = self._member_dir(mid, ch)
+                fresh = info.get("sig") == sig and (folder / "master_linear.npy").exists()
+                if build and not fresh and not self.frames_cleared():
+                    try:
+                        res = integrate(self._frames(cids), [self.m["subs"][i]["weight"] for i in cids], params)
+                    except (OSError, ValueError) as exc:
+                        log.warning("member master %s/%s failed: %s", mid, ch, exc)
+                        continue
+                    image = res.image
+                    if ch != COLOR and ch != OTHER and image.ndim == 3:
+                        image = np.ascontiguousarray(image[..., 0])
+                    folder.mkdir(parents=True, exist_ok=True)
+                    np.save(folder / "master_linear.npy", image)
+                    display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+                    write_jpeg(folder / "preview.jpg", display, max_edge=1200)
+                    info = {"sig": sig, "at": _now(), "subs": len(cids), "metrics": master_metrics(image)}
+                    with self._locked():
+                        self.m.setdefault("member_masters", {}).setdefault(mid, {})[ch] = info
+                exp = sum(float((self.m["subs"][i].get("header") or {}).get("exptime") or 0) for i in cids)
+                fw = [((self.m["subs"][i].get("rating") or {}).get("fwhm_as")) for i in cids]
+                fw = sorted(x for x in fw if x)
+                out.setdefault(mid, {})[ch] = {
+                    "subs": len(cids), "minutes": round(exp / 60.0, 2), "has_master": (folder / "master_linear.npy").exists(),
+                    "metrics": {**(info.get("metrics") or {}), "fwhm_as": round(fw[len(fw) // 2], 2) if fw else None},
+                    "built_at": info.get("at")}
+        return out
+
+    def group_metrics(self) -> dict:
+        primary = self.primary_channel()
+        p = self._channel_dir(primary) / "master_linear.npy" if primary else None
+        m = master_metrics(np.load(p, mmap_mode="r")) if p is not None and p.exists() else {}
+        fw = sorted(x for x in (((self.m["subs"][i].get("rating") or {}).get("fwhm_as")) for i in self.accepted_ids()) if x)
+        return {**m, "fwhm_as": round(fw[len(fw) // 2], 2) if fw else None, **self.group_preview(),
+                "bytes": p.stat().st_size if p is not None and p.exists() else None}
+
+    def member_master_image(self, member_id: str, channel: str) -> np.ndarray:
+        p = self._member_dir(member_id, channel) / "master_linear.npy"
+        if not p.exists():
+            raise SessionError("no master for this member and filter yet", 404)
+        return np.load(p)
+
     def contributions(self) -> list[dict]:
         subs = self.m["subs"]
         total_w = sum(s["weight"] for s in subs.values() if s["status"] == "accepted") or 1.0
@@ -1964,6 +2154,9 @@ class StackSession:
             exp = sum((s["header"] or {}).get("exptime", 0) for s in acc)
             fracs = [s["rejected_pixel_fraction"] for s in acc if s.get("rejected_pixel_fraction") is not None]
             rows.append({
+                "excluded": mid in (self.m.get("exclude_members") or []),
+                "calibration": {k: bool(v.get(k)) for v in (self.m["calibration"].get(mid) or {}).values()
+                                for k in ("flat", "dark", "bias", "darkflat") if v.get(k)},
                 "member": mid, "name": mem["name"], "status": mem["status"], "subs_on_leave": mem["subs_on_leave"],
                 "submitted": len(mine), "subs_in_stack": len(acc), "rejected": len(rej), "withdrawn": len(wd),
                 "exposure_s": float(exp), "minutes": round(exp / 60.0, 2),
@@ -1973,6 +2166,14 @@ class StackSession:
             })
         rows.sort(key=lambda r: -r["exposure_s"])
         return rows
+
+    def _last_calib_progress(self) -> dict:
+        """Screen 14: the newest calib_progress event per member (the phone draws the 4 steps from it)."""
+        out: dict = {}
+        for e in reversed(self.m.get("events") or []):
+            if e.get("kind") == "calib_progress" and str(e.get("member")) not in out:
+                out[str(e.get("member"))] = {k: e.get(k) for k in ("phase", "done", "total", "rig", "version", "at")}
+        return out
 
     def status(self) -> dict:
         subs = self.m["subs"].values()
@@ -1993,6 +2194,7 @@ class StackSession:
             "last_integration": self.m["last_integration"], "last_render": self.m.get("last_render"),
             "members": list(self.m["members"].values()), "contributions": self.contributions(),
             "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
+            "calib_progress": self._last_calib_progress(), "exclude_members": self.m.get("exclude_members") or [],
             "blends": self.m.get("blends") or {}, "combine": self.m.get("combine"),
             "auto": {k: v for k, v in (self.m.get("auto") or {}).items() if k != "candidates"} or None,
             "calibration_state": self.calibration_state(),

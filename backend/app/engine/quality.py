@@ -253,4 +253,9 @@ def sub_row(sid: str, r: dict) -> dict:
             "hfr_px": psf.get("hfr_px"), "round_pct": psf.get("round_pct"), "ecc": rt.get("ecc"),
             "scale": rt.get("scale"), "floor_as": rt.get("floor_as"), "mode": rt.get("mode"), "r": rt.get("r"),
             "capped_by": rt.get("capped_by"), "flags": rt.get("flags") or [], "final": bool(rt.get("final")),
-            "why": rt.get("why")}
+            "why": rt.get("why"),
+            # the Details list under a sub (SubDetails, screens 17 / 23)
+            "exptime_s": (r.get("header") or {}).get("exptime"), "filter": (r.get("header") or {}).get("filter_name"),
+            "gain": (r.get("header") or {}).get("gain"), "temp_c": (r.get("header") or {}).get("ccd_temp"),
+            "star_count": (r.get("quality") or {}).get("star_count"),
+            "calibrated": r.get("calibrated") or [], "offset": r.get("offset")}

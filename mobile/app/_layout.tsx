@@ -76,6 +76,10 @@ export default function RootLayout() {
           <Stack.Screen name="sky" options={{ title: "Sky view" }} />
           <Stack.Screen name="library" options={{ title: "Library" }} />
           <Stack.Screen name="party/join" options={{ title: "Join a party" }} />
+          <Stack.Screen name="party/masters" options={{ title: "Masters" }} />
+          <Stack.Screen name="party/compare" options={{ title: "Compare masters" }} />
+          <Stack.Screen name="party/leaderboard" options={{ title: "Leaderboard" }} />
+          <Stack.Screen name="party/score" options={{ title: "Score" }} />
         </Stack>
         </View>
         <UploadBanner />

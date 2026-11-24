@@ -83,6 +83,33 @@ def _product_label(s, item: str) -> str:
     return (s.m.get("auto") or {}).get("recipe", "Auto")
 
 
+_MEMBER = re.compile(r"^member-([A-Za-z0-9_-]{1,40})-([A-Za-z0-9]{1,12})$")
+
+
+def night_date(s) -> str:
+    dates = sorted(str((r.get("header") or {}).get("date_obs") or "")[:10] for r in s.m["subs"].values()
+                   if (r.get("header") or {}).get("date_obs"))
+    return dates[0] if dates else str(s.m.get("created_at") or "")[:10] or "undated"
+
+
+def member_items(s) -> list[dict]:
+    """SPEC 3.4 / CDS Q6: one own master per member per filter (from SessionStack.member_masters)."""
+    out = []
+    for mid, chans in (s.m.get("member_masters") or {}).items():
+        mem = s.m["members"].get(mid) or {}
+        cal = (s.m["calibration"].get(mid) or {})
+        flats = any(v.get("flat") for v in cal.values())
+        for ch, info in sorted(chans.items()):
+            have = (s._member_dir(mid, ch) / "master_linear.npy").exists()
+            out.append({"id": f"member-{mid}-{ch}", "label": f"{mem.get('name') or mid} {LABELS.get(ch, ch)}",
+                        "kind": "member", "member": mid, "member_name": mem.get("name"), "channel": ch,
+                        "available": have, "linear": True, "subs": info.get("subs", 0), "calibrated": flats,
+                        "excluded": mid in (s.m.get("exclude_members") or []),
+                        "bytes": (s._member_dir(mid, ch) / "master_linear.npy").stat().st_size if have else None,
+                        "reason": None if have else "Not built yet"})
+    return out
+
+
 def items(s) -> list[dict]:
     """What can be downloaded, in tab order; unavailable composites say why (the UI greys them out)."""
     out = []
@@ -112,6 +139,23 @@ def items(s) -> list[dict]:
 
 
 def _payload(s, item: str) -> Payload:
+    mm = _MEMBER.match(item)
+    if mm:
+        mid, ch = mm.groups()
+        p = s._member_dir(mid, ch) / "master_linear.npy"
+        if not p.exists():
+            raise DownloadError("That member has no master for this filter yet", 404)
+        meta = dict(s._meta(ch))
+        acc = [i for i in s.accepted_ids(ch, include_excluded=True) if s.m["subs"][i]["member"] == mid]
+        meta["ncombine"] = len(acc)
+        meta["exptime"] = float(sum((s.m["subs"][i]["header"] or {}).get("exptime", 0) for i in acc))
+        meta["contributors"] = [c for c in meta.get("contributors") or [] if c.get("member") == mid]
+        cal = s.m["calibration"].get(mid) or {}
+        kinds = sorted({k for v in cal.values() for k in ("flat", "dark", "bias", "darkflat") if v.get(k)})
+        meta["extra"] = {"SP_MEMBR": (s.m["members"].get(mid) or {}).get("name") or mid,
+                         "SP_CALIB": ",".join(kinds) or "none"}
+        name = (s.m["members"].get(mid) or {}).get("name") or mid
+        return Payload(np.load(p), meta, None, True, f"{name} {ch}")
     if item in CHANNELS:
         if not s._has_master(item):
             raise DownloadError(f"No {LABELS[item]} master yet: no subs with that filter", 404)
@@ -206,10 +250,23 @@ def render(s, item: str, fmt: str = "fits", party: str | None = None) -> tuple[b
     return buf.getvalue(), filename(s, p.label, fmt), FORMATS[fmt][1]
 
 
-def zip_all(s, fmt: str = "fits", party: str | None = None) -> tuple[bytes, str]:
-    """Every available master, composite and saved product in one zip, plus a README of what is missing."""
+def q6_name(s, it: dict, fmt: str) -> str:
+    """CDS Q6: <target>_<date>_group_<filter>.fits and <target>_<date>_<member>_<filter>.fits."""
+    base = f"{_safe(target_name(s))}_{night_date(s)}"
+    if it["kind"] == "member":
+        return f"{base}_{_safe(it['member_name'] or it['member'])}_{_safe(it['channel'])}.{FORMATS[fmt][0]}"
+    return f"{base}_group_{_safe(it['id'])}.{FORMATS[fmt][0]}"
+
+
+def zip_all(s, fmt: str = "fits", party: str | None = None, include: set | None = None,
+            members: set | None = None) -> tuple[bytes, str]:
+    """Every available master, composite and saved product in one zip, plus a README of what is missing.
+    With ``include`` (SPEC 3.4 Download all): "group" = the group channel masters, "members" = each member's own
+    master per filter (``members`` narrows to some), named per CDS Q6."""
     if fmt not in FORMATS:
         raise DownloadError(f"format must be one of {', '.join(FORMATS)}", 400)
+    if include is not None:
+        return _zip_selected(s, fmt, party, include, members)
     buf = io.BytesIO()
     lines = [f"Star Party masters: {s.m['name']} (target {target_name(s)})",
              f"Downloaded {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} as {fmt.upper()}.", ""]
@@ -227,3 +284,28 @@ def zip_all(s, fmt: str = "fits", party: str | None = None) -> tuple[bytes, str]
     if n == 0:
         raise DownloadError("No masters yet: nothing to download", 404)
     return buf.getvalue(), f"{_safe(target_name(s))}_masters_{fmt}.zip"
+
+
+def _zip_selected(s, fmt, party, include, members):
+    chosen = []
+    if "group" in include:
+        chosen += [it for it in items(s) if it["kind"] == "master"]
+    if "members" in include:
+        chosen += [it for it in member_items(s) if members is None or it["member"] in members]
+    buf = io.BytesIO()
+    lines = [f"Star Party masters: {s.m['name']} (target {target_name(s)}, {night_date(s)})", ""]
+    n = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for it in chosen:
+            if not it["available"]:
+                continue
+            data, _name, _ = render(s, it["id"], fmt, party)
+            name = q6_name(s, it, fmt)
+            z.writestr(name, data)
+            note = "" if it["kind"] != "member" or it.get("calibrated") else " (no flats)"
+            lines.append(f"+ {name}{note}")
+            n += 1
+        z.writestr("README.txt", "\n".join(lines) + "\n")
+    if n == 0:
+        raise DownloadError("No masters yet: nothing to download", 404)
+    return buf.getvalue(), f"{_safe(target_name(s))}_{night_date(s)}_masters_{fmt}.zip"

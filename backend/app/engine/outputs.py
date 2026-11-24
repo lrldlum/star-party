@@ -40,6 +40,8 @@ def write_master_fits(path, image: np.ndarray, *, meta: dict) -> Path:
         hdr["NCONTRIB"] = len(contributors)
         for i, c in enumerate(contributors[:99], start=1):
             hdr[f"CONTR{i:02d}"] = _ascii(f"{c['name']}: {c['subs']} subs, {c['exposure_s']:.0f}s, {c['weight_pct']:.1f}%")
+    for key, v in (meta.get("extra") or {}).items():  # e.g. SP_MEMBR / SP_CALIB on a member master
+        hdr[str(key)[:8]] = _ascii(v) if isinstance(v, str) else v
     for line in meta.get("history", []):
         hdr.add_history(_ascii(line, 70))
     fits.writeto(path, payload, hdr, overwrite=True)

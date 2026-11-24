@@ -637,7 +637,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
     engine re-renders after every accepted sub (the URL carries the stack version, so it refreshes)."""
     try:
         from .engine.session import StackSession
-        from .engine_routes import _ID, live_full_url, live_preview_url, stacks_root
+        from .engine_routes import _ID, live_before_url, live_full_url, live_preview_url, stacks_root
 
         root = stacks_root()
         if not root.exists():
@@ -674,8 +674,9 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     # full-res zoom layer only when it is not behind the Live view.
                     full_subs = (_m.get("last_integration") or {}).get("subs")
                     preview_subs = (_m.get("live_preview") or {}).get("subs")
+                    before = _m.get("before_recal") if (d / "outputs" / "before_recal.png").exists() else None
                 except Exception:
-                    rendered, quick, full_subs, preview_subs = 0, False, None, None
+                    rendered, quick, full_subs, preview_subs, before = 0, False, None, None, None
                 has_preview = (d / "outputs" / "preview.png").exists() and (accepted > 0 or quick) and rendered > 0
                 calib = _calibration_counts(d)
                 best = {
@@ -696,7 +697,10 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "preview_version": rendered if has_preview else None,
                     "full_subs": full_subs,
                     "preview_subs": preview_subs,
-                    "before_url": None,
+                    "before_url": live_before_url(st["id"], before["version"]) if before else None,
+                    "before_version": before["version"] if before else None,
+                    "before_member": before["member"] if before else None,
+                    "before_kinds": before.get("kinds") if before else None,
                     "master_url": None,
                 }
         return best

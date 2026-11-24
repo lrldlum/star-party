@@ -1106,9 +1106,13 @@ def _integrate_worker(stack_id: str) -> None:
                 with heavy.slot(f"integrate {stack_id}", key=("integrate", stack_id)), _lock(stack_id):
                     preempt.check()
                     s = _open(stack_id)
-                    sub = s.m["subs"].get(sid)
-                    if sub and sub["status"] == "accepted":
-                        s.integrate(channel=s._channel(sub))
+                    if sid == "*":  # every channel (group exclude / include)
+                        if s.accepted_ids():
+                            s.integrate()
+                    else:
+                        sub = s.m["subs"].get(sid)
+                        if sub and sub["status"] == "accepted":
+                            s.integrate(channel=s._channel(sub))
             _notify_party(stack_id, "stack")
         except preempt.Preempted:
             with _integrate_state_lock:  # a light came in: restack after it (it set pending itself)
@@ -1124,7 +1128,7 @@ def _schedule_integrate(stack_id: str, sid: str) -> None:
         st = _integrate_state.setdefault(stack_id, {"pending": None, "running": False})
         if stopping(stack_id):
             return
-        st["pending"] = sid
+        st["pending"] = "*" if st["pending"] == "*" else sid  # a full restack is not narrowed to one channel
         if st["running"]:
             return
         st["running"] = True
@@ -1221,6 +1225,11 @@ def _recalibrate_worker(key: tuple) -> None:
 def _schedule_recalibrate(stack_id: str, member_id: str, rig: str) -> None:
     """After a master rebuild: re-apply calibration to lights that were stacked before the masters existed."""
     if not RECALIBRATE or stopping(stack_id):
+        return
+    try:  # "From now on" (apply_to=future): the new masters calibrate new lights only
+        if ((_open(stack_id).m.get("calibration_apply") or {}).get(str(member_id)) or {}).get(rig) == "future":
+            return
+    except HTTPException:
         return
     key = (stack_id, str(member_id), rig)
     with _recal_lock:
@@ -1328,7 +1337,7 @@ def _cal_index_lock(stack_id: str, member_id: str, rig: str) -> threading.Lock:
 @router.post("/{stack_id}/calibration")
 def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadFile] = File(...),
                        rig: str = Form("default"), who: dict = Depends(current_member), defer: bool = False,
-                       rig_id: int | None = Form(None)):
+                       rig_id: int | None = Form(None), apply_to: str | None = Form(None)):
     """Add calibration frames of one type (bias/dark/flat/darkflat) and rebuild that rig's masters.
 
     Frames accumulate across requests (the phone sends one file per request), each stored with its
@@ -1345,6 +1354,13 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
         rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id"))
     if s.frames_cleared():  # raw retention: the old frames are gone, a rebuild would drop them from the master
         raise HTTPException(409, s.FRAMES_CLEARED_MESSAGE)
+    if not isinstance(apply_to, str):  # called in-process from the /subs route (no form field)
+        apply_to = None
+    if apply_to is not None:  # SPEC 2.1: "existing" re-calibrates my subs here, "future" only applies from now on
+        if apply_to not in ("existing", "future"):
+            raise HTTPException(422, "apply_to must be existing or future")
+        with s._locked():
+            s.m.setdefault("calibration_apply", {}).setdefault(who["id"], {})[rig] = apply_to
     raw = s.root / "calib" / who["id"] / rig / "raw"
     folder = raw / kind
     # Only this member/rig's calibration index is touched here, so do not wait for the stack lock (held for tens of
@@ -1690,6 +1706,28 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
     return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
+@router.get("/{stack_id}/live/before.jpg")
+def live_before(stack_id: str, t: str = "", v: int = 0):
+    """Screen 15: the Live view as it was before the last re-calibration (the slider's "Before · vN" side)."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    src = stacks_root() / stack_id / "outputs" / "before_recal.png"
+    if not src.exists():
+        raise HTTPException(404, "no earlier render")
+    from PIL import Image
+    buf = io.BytesIO()
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+        im.thumbnail((1200, 1200))
+        im.save(buf, "JPEG", quality=85)
+    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+def live_before_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/before.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
 @router.get("/{stack_id}/outputs/{kind}")
 def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if kind not in OUTPUT_FILES:
@@ -1903,11 +1941,17 @@ def _download(s: StackSession, item: str, format: str) -> Response:
     return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-def _download_all(s: StackSession, format: str) -> Response:
+def _download_all(s: StackSession, format: str, include: str | None = None, members: str | None = None) -> Response:
     from .engine import downloads
 
+    inc = None
+    if include:
+        inc = {x for x in include.split(",") if x}
+        if not inc <= {"group", "members"}:
+            raise HTTPException(422, "include is group and/or members")
     try:
-        data, name = downloads.zip_all(s, _fmt(format))
+        data, name = downloads.zip_all(s, _fmt(format), include=inc,
+                                       members={m for m in members.split(",") if m} if members else None)
     except downloads.DownloadError as exc:
         raise HTTPException(exc.code, str(exc))
     return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -1917,7 +1961,8 @@ def _list_downloads(s: StackSession) -> dict:
     from .engine import downloads
 
     return {"stack": s.m["id"], "target": downloads.target_name(s), "formats": list(downloads.FORMATS),
-            "default_format": "fits", "items": downloads.items(s)}
+            "default_format": "fits", "items": downloads.items(s), "member_items": downloads.member_items(s),
+            "date": downloads.night_date(s)}
 
 
 @router.get("/{stack_id}/downloads")
@@ -1928,10 +1973,14 @@ def list_downloads(stack_id: str, who: dict = Depends(current_member)):
 
 
 @router.get("/{stack_id}/download-all")
-def download_all(stack_id: str, format: str = "fits", who: dict = Depends(current_member)):
+def download_all(stack_id: str, format: str = "fits", include: str | None = None, members: str | None = None,
+                 who: dict = Depends(current_member)):
     s = _open(stack_id)
     _can_download(s, who)
-    return _download_all(s, format)
+    if include and "members" in include and s.m.get("share_member_masters") is False and \
+            not (s.m["members"].get(who["id"]) or {}).get("host"):
+        members = who["id"]
+    return _download_all(s, format, include, members)
 
 
 @router.get("/{stack_id}/download/{item}")
@@ -1966,8 +2015,13 @@ def party_downloads(party_id: int, who: dict = Depends(current_member)):
 
 
 @party_router.get("/{party_id}/masters/download-all")
-def party_download_all(party_id: int, format: str = "fits", who: dict = Depends(current_member)):
-    return _download_all(_party_stack(party_id, who), format)
+def party_download_all(party_id: int, format: str = "fits", include: str | None = None, members: str | None = None,
+                       who: dict = Depends(current_member)):
+    s = _party_stack(party_id, who)
+    if include and "members" in include and s.m.get("share_member_masters") is False and \
+            not (s.m["members"].get(who["id"]) or {}).get("host"):
+        members = who["id"]
+    return _download_all(s, format, include, members)
 
 
 @party_router.get("/{party_id}/masters/{item}/download")
@@ -1998,6 +2052,142 @@ def post_solve(stack_id: str, body: SolveBody, who: dict = Depends(current_membe
                                 body.height_px, body.via[:40], rig_id=body.rig_id)
         except SessionError as exc:
             raise HTTPException(exc.code, str(exc))
+
+
+class PlanBody(BaseModel):
+    kind: str
+    rig: str = "default"
+    rig_id: int | None = None
+    headers: list[str] = []
+
+
+@router.post("/{stack_id}/calibration/plan")
+def calibration_plan(stack_id: str, body: PlanBody, who: dict = Depends(current_member)):
+    """SPEC 2.1 / screen 13: what these calibration frames would re-calibrate, before anything uploads."""
+    from .engine.master_library import frame_meta, header_from_text
+    kind = (body.kind or "").strip().lower()
+    if kind not in CAL_KINDS:
+        raise HTTPException(422, f"kind must be one of {sorted(CAL_KINDS)}")
+    if len(body.headers) > 64 or any(len(h) > 2880 * 36 for h in body.headers):
+        raise HTTPException(413, "too many or too long headers")
+    s = _open(stack_id)
+    _member_of(s, who)
+    rig = body.rig
+    if body.rig_id:
+        rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, body.rig_id) or {}).get("rig_id"))
+    try:
+        metas = [frame_meta(header_from_text(h)) for h in body.headers]
+    except Exception:
+        raise HTTPException(422, "could not read a FITS header")
+    return s.calibration_plan(who["id"], rig, kind, metas)
+
+
+class ApplyToBody(BaseModel):
+    apply_to: str
+    rig: str = "default"
+    rig_id: int | None = None
+
+
+@router.post("/{stack_id}/calibration/apply_to")
+def calibration_apply_to(stack_id: str, body: ApplyToBody, who: dict = Depends(current_member)):
+    """SPEC 2.1 step 2 before the phone sends the frames through the ASIAIR pipeline (one /subs request per frame):
+    "existing" re-calibrates my subs here once the masters are rebuilt, "future" applies only from now on."""
+    if body.apply_to not in ("existing", "future"):
+        raise HTTPException(422, "apply_to must be existing or future")
+    s = _open(stack_id)
+    _member_of(s, who)
+    rig = body.rig
+    if body.rig_id:
+        rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, body.rig_id) or {}).get("rig_id"))
+    with s._locked():
+        s.m.setdefault("calibration_apply", {}).setdefault(who["id"], {})[rig] = body.apply_to
+    return {"rig": rig, "apply_to": body.apply_to}
+
+
+class ExcludeBody(BaseModel):
+    member: str
+    excluded: bool = True
+
+
+def _party_system_line(party_id, text: str) -> None:
+    try:
+        from .db import session
+        from .models import PartyMessage
+        with session() as db:
+            db.add(PartyMessage(party_id=int(party_id), user_id=None, kind="system", body=text))
+            db.commit()
+    except Exception:
+        pass
+
+
+@router.post("/{stack_id}/group/exclude")
+def group_exclude(stack_id: str, body: ExcludeBody, who: dict = Depends(current_member)):
+    """SPEC 3.3: host only. Leave a member's subs out of the group master (or back in) and restack. Their own
+    master, Download all and points are unchanged."""
+    s = _open(stack_id)
+    _host(s, who)
+    try:
+        out = s.set_excluded(body.member, body.excluded, by=who["id"])
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc))
+    if out["changed"]:
+        name = (s.m["members"].get(str(body.member)) or {}).get("name") or "a member"
+        host = (s.m["members"].get(who["id"]) or {}).get("name") or "The host"
+        if s.m.get("party_id"):
+            _party_system_line(s.m["party_id"], f"{host} left {name}'s subs out of the group master; their own master is unchanged."
+                               if body.excluded else f"{host} put {name}'s subs back in the group master.")
+        _schedule_integrate(stack_id, "*")
+        _notify_party(stack_id, "stack")
+    return {**out, "job": "restack" if out["changed"] else None}
+
+
+def _member_masters_access(s: StackSession, who: dict, member: str) -> None:
+    _can_download(s, who)
+    if str(member) != who["id"] and s.m.get("share_member_masters") is False and \
+            not (s.m["members"].get(who["id"]) or {}).get("host"):
+        raise HTTPException(403, "The host turned off downloading other members' masters")
+
+
+@router.get("/{stack_id}/masters/members")
+def member_masters(stack_id: str, who: dict = Depends(current_member)):
+    """SPEC 3.1/3.2: the group master's numbers plus every member's own master (built if stale)."""
+    s = _open(stack_id)
+    _can_download(s, who)
+    with _lock(stack_id):
+        built = s.member_masters(build=True)
+    contrib = {c["member"]: c for c in s.contributions()}
+    rows = []
+    for mid, mem in s.m["members"].items():
+        chans = built.get(mid) or {}
+        c = contrib.get(mid) or {}
+        rows.append({"member": mid, "name": mem.get("name"), "excluded": bool(c.get("excluded")),
+                     "calibration": c.get("calibration") or {}, "subs": c.get("subs_in_stack", 0), "minutes": c.get("minutes", 0),
+                     "channels": chans, "rig": mem.get("rig")})
+    rows.sort(key=lambda r: -r["minutes"])
+    return {"group": s.group_metrics(), "members": rows, "exclude_members": s.m.get("exclude_members") or [],
+            "share_member_masters": s.m.get("share_member_masters") is not False}
+
+
+@router.get("/{stack_id}/masters/member/{member}/{channel}/{kind}")
+def member_master_file(stack_id: str, member: str, channel: str, kind: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _member_masters_access(s, who, member)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", member) or channel not in set(CHANNELS) | {OTHER}:
+        raise HTTPException(404, "not found")
+    folder = s._member_dir(member, channel)
+    if kind == "preview":
+        p = folder / "preview.jpg"
+        if not p.exists():
+            raise HTTPException(404, "no master yet")
+        return Response(content=p.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
+    if kind == "fits":
+        from .engine import downloads
+        try:
+            data, name, media = downloads.render(s, f"member-{member}-{channel}", "fits")
+        except downloads.DownloadError as exc:
+            raise HTTPException(exc.code, str(exc))
+        return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    raise HTTPException(404, "kind must be preview or fits")
 
 
 @router.get("/{stack_id}/subs/{sub_id}/thumb.jpg")

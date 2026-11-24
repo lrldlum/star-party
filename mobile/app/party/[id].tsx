@@ -36,6 +36,11 @@ import { colors, font, glassCard, glassPill, motion, type } from "../../src/them
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton } from "../../src/v5/ui";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
+import { CalibrationProgress } from "../../src/CalibrationProgress";
+import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
+import { calibrationBadges, recalibrationOffer, skippedCalibrationLines } from "../../src/calibrationStatus";
+import { CompareSlider } from "../../src/CompareSlider";
+import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
 
 const POLL_MS = 3000;
 
@@ -79,6 +84,12 @@ export default function PartyRoom() {
   const [chromeHidden, setChromeHidden] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const kbH = useKeyboard();
+  // Live calibration (SPEC §2.1, screens 11-15)
+  const [calOpen, setCalOpen] = useState(false);
+  const [calRun, setCalRun] = useState<null | (CalStart & { version: number | null; at: number })>(null);
+  const [myStack, setMyStack] = useState<any>(null);
+  const [compareOn, setCompareOn] = useState(false);
+  const [myBoard, setMyBoard] = useState<{ rank: number; points: number } | null>(null);
 
   const zoomScale = useSharedValue(1);
   const chromeSV = useSharedValue(1);
@@ -149,6 +160,21 @@ export default function PartyRoom() {
     }, { url: getServer, token: getToken });
     return unsubscribe;
   }, [id, isMember, load]);
+
+  // The engine stack's status for my calibration state (skipped flat darks, raw availability, calib_progress).
+  const engineId: string | null = data?.party?.stack?.engine_stack_id ?? null;
+  const stackVersion = data?.party?.stack?.stack_version ?? null;
+  useEffect(() => {
+    if (!engineId || !isMember) return;
+    api(`/api/stacks/${engineId}`).then(setMyStack).catch(() => {});
+  }, [engineId, isMember, stackVersion, toolsOpen, calRun?.at]);
+  useEffect(() => {
+    if (!toolsOpen || !isMember) return;
+    api(`/api/parties/${id}/leaderboard`).then((b) => {
+      const me = (b?.rows ?? []).find((r: any) => r.is_you);
+      setMyBoard(me ? { rank: me.rank, points: me.points } : null);
+    }).catch(() => {});
+  }, [toolsOpen, isMember, id]);
 
   const onZoomedChange = useCallback((z: boolean) => {
     // iOS edge swipe-back is blocked while zoomed (the pan owns the gesture), restored at 1x.
@@ -246,6 +272,32 @@ export default function PartyRoom() {
   const progress = job ? asiairState.progress : null;
   const shortName = displayName(party);
 
+  const me = members.find((m: any) => String(m.id) === String(data.viewer_id));
+  const myRig = me?.rig ?? null;
+  const rigFilter = myRig?.filter ?? null;
+  const myCal = me?.calibration ?? null;
+  const progressEv = myStack?.calib_progress?.[String(data.viewer_id)] ?? null;
+  const calEvents = calRun && progressEv && (progressEv.version == null || calRun.version == null || progressEv.version >= calRun.version)
+    ? [{ kind: "calib_progress", ...progressEv }] : [];
+  if (calEvents.length && progressEv?.phase === "restack") calEvents.unshift({ kind: "calib_progress", phase: "recalibrate", done: progressEv.total, total: progressEv.total });
+  const calDone = !!stack?.before_url && (!calRun || progressEv?.phase === "done");
+  const calUploaded = calRun ? Math.min(calRun.frames, job && progress ? progress.uploaded : (stack?.calibration_frames?.[calRun.kind] ?? calRun.frames)) : 0;
+  const calBarText = job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : `${myRig?.name ?? "Your rig"} · ${calibrationBadges(myCal).map((b) => b.label).join(" · ")}`;
+  const skippedLines = skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null);
+  const offer = recalibrationOffer(myStack?.calibration_state, data.viewer_id ?? null);
+  const calList = (asiairState as any).calibration ?? {};
+  const foundCal: Partial<Record<CalKind, { count: number; exposure?: number; filter?: string | null }>> = {
+    flat: { count: calList.flat?.length ?? 0, filter: rigFilter }, dark: { count: calList.dark?.length ?? 0 },
+    bias: { count: calList.bias?.length ?? 0 }, darkflat: { count: calList.darkflat?.length ?? 0 },
+  };
+  async function startCalibration(c: CalStart) {
+    setCalOpen(false);
+    try { await api(`/api/stacks/${engineId}/calibration/apply_to`, { method: "POST", body: JSON.stringify({ apply_to: c.applyTo, rig: "asiair" }) }); } catch { /* the default re-calibrates */ }
+    setCalRun({ ...c, version: stack?.stack_version ?? null, at: Date.now() });
+    setCompareOn(false);
+    if (Platform.OS !== "web") router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? ""), cal: c.kind } });
+  }
+
   const openWizard = () => {
     setToolsOpen(false);
     router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? "") } });
@@ -311,6 +363,26 @@ export default function PartyRoom() {
         onZoomedChange={onZoomedChange}
         emptyAction={emptyAction}
       />
+      {calDone && stack?.before_url ? (
+        <>
+          {compareOn ? (
+            <View style={StyleSheet.absoluteFill} testID="live-compare">
+              <CompareSlider left={server + stack.before_url} right={stack.preview_url ? server + stack.preview_url : null} width={layout.imageWidth} height={layout.imageHeight}
+                leftLabel={`Before · v${stack.before_version ?? "?"}`} rightLabel={<Text style={{ color: colors.acc }}>After · v{stack.stack_version ?? "?"}</Text>} labelsTop={false} start={0.5} />
+            </View>
+          ) : null}
+          <View style={[styles.calChips, { left: layout.hudPadL }]} pointerEvents="box-none">
+            <View style={styles.calChip} testID="live-calibrated-chip">
+              <Icon name="check" size={12} color={colors.acc} />
+              <Text style={[styles.calChipText, { color: colors.acc }]}>Calibrated: {(stack.before_kinds ?? []).map((k: string) => KIND_PLURAL[k as CalKind] ?? k).join(" · ") || "yes"}</Text>
+            </View>
+            <Pressable style={[styles.calChip, compareOn && { borderColor: colors.acc }]} onPress={() => setCompareOn((c) => !c)} testID="live-compare-toggle" accessibilityRole="switch" accessibilityState={{ checked: compareOn }}>
+              <Icon name="tabs" size={12} color={compareOn ? colors.acc : colors.ink} />
+              <Text style={[styles.calChipText, compareOn && { color: colors.acc }]}>{compareOn ? "Compare on" : "Compare"}</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : null}
     </Animated.View>
   );
 
@@ -338,7 +410,27 @@ export default function PartyRoom() {
         bottomPad={keyboardOpen ? 0 : layout.bottomPad}
         onMore={openTools}
         onComposerFocus={setComposerFocused}
-        topSlot={<UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />}
+        topSlot={(
+          <View>
+            {calRun && !calDone ? (
+              <CalibrationProgress kind={calRun.kind} uploaded={calUploaded} total={calRun.frames} applyTo={calRun.applyTo}
+                events={calEvents} version={calRun.version} filter={rigFilter} count={calRun.matches} onCancel={() => { setCalRun(null); asiair.cancelJob?.(); }} />
+            ) : (
+              <>
+                <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />
+                {isMember && party.status === "live" && engineId ? (
+                  <View style={styles.calBar} testID="live-cal-bar">
+                    <View style={styles.calBarDot} />
+                    <Text style={styles.calBarText} numberOfLines={1}>{calBarText}</Text>
+                    <Pressable style={styles.calBtn} onPress={() => setCalOpen(true)} testID="live-cal-btn" accessibilityRole="button" accessibilityLabel="Add calibration frames">
+                      <Icon name="plus" size={13} color={colors.acc} /><Text style={styles.calBtnText}>Calibration</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+        )}
         onJoin={handleJoin}
         onRead={() => setRoom((r) => (r.data && r.data.chat_unread ? { ...r, data: { ...r.data, chat_unread: 0 } } : r))}
       />
@@ -352,6 +444,8 @@ export default function PartyRoom() {
       {stage}
       {chat}
       {topBar}
+      <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
+        rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
 
       <Modal visible={toolsOpen} animationType="slide" transparent onRequestClose={() => setToolsOpen(false)} supportedOrientations={["portrait", "landscape"]}>
         <View style={styles.sheetBackdrop}>
@@ -446,6 +540,26 @@ export default function PartyRoom() {
 
                   {isMember && !closed ? <PrimaryButton title="Upload from ASIAIR" height={50} onPress={openWizard} testID="sheet-upload" /> : null}
 
+                  {isMember && engineId ? (
+                    <View testID="sheet-calibration">
+                      <Text style={styles.label}>CALIBRATION · YOUR RIG</Text>
+                      <Pressable style={[glassCard, styles.card, { gap: 8 }]} onPress={() => { setToolsOpen(false); setCalOpen(true); }} testID="sheet-add-calibration" accessibilityRole="button">
+                        <View style={styles.cardRow}>
+                          <View style={styles.calIco}><Icon name="layers" size={15} color={colors.acc} /></View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.cardTitle}>Add calibration frames</Text>
+                            <View style={{ flexDirection: "row", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                              {calibrationBadges(myCal).map((b) => <Text key={b.label} style={[styles.calBadge, b.tone === "ok" ? styles.calOk : b.tone === "warn" ? styles.calWarn : styles.calMuted]}>{b.tone === "warn" ? "⚠ " : ""}{b.label}</Text>)}
+                            </View>
+                          </View>
+                          <Icon name="chev" size={16} color={colors.ink3} />
+                        </View>
+                        <Text style={styles.sub}>{offer.text ?? (offer.canRecalibrate ? `Flats fix dust donuts and dark corners. Adding them now re-calibrates the ${offer.count} subs you already sent.` : "Flats fix dust donuts and dark corners. New frames apply to your next subs.")}</Text>
+                        {skippedLines.map((t) => <Text key={t} style={[styles.sub, { color: colors.warn }]} testID="cal-skipped">{t}</Text>)}
+                      </Pressable>
+                    </View>
+                  ) : null}
+
                   <View style={[glassCard, { borderRadius: 16, padding: 0, overflow: "hidden" }]}>
                     <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
                     {party.is_host ? (
@@ -459,8 +573,10 @@ export default function PartyRoom() {
                         <Text style={styles.lockedText}>Only the host can rename the party or change the target{party.target?.name ? ` (${party.target.name})` : ""}.</Text>
                       </View>
                     )}
-                    <ListRow icon="trophy" label="Leaderboard" last value={data.leaderboard?.length ? `${data.leaderboard[0].display_name} · ${data.leaderboard[0].minutes} min` : "No subs yet"}
-                      onPress={() => setBoardOpen((o) => !o)} testID="leaderboard" />
+                    <ListRow icon="layers" label="Masters" value="group + every rig" testID="open-masters"
+                      onPress={() => { setToolsOpen(false); router.push({ pathname: "/party/masters", params: { party: String(id) } }); }} />
+                    <ListRow icon="trophy" label="Leaderboard" last value={myBoard ? `You're #${myBoard.rank} · ${Math.round(myBoard.points)} pts` : data.leaderboard?.length ? `${data.leaderboard[0].display_name} · ${data.leaderboard[0].minutes} min` : "No subs yet"}
+                      onPress={() => { setToolsOpen(false); router.push({ pathname: "/party/leaderboard", params: { party: String(id) } }); }} testID="leaderboard" />
                     {boardOpen && data.leaderboard?.length ? (
                       <View style={{ paddingHorizontal: 14, paddingBottom: 10, gap: 4 }} testID="leaderboard-rows">
                         {data.leaderboard.map((row: any, i: number) => (
@@ -509,6 +625,19 @@ export default function PartyRoom() {
 }
 
 const styles = StyleSheet.create({
+  calChips: { position: "absolute", right: 12, bottom: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  calChip: { flexDirection: "row", alignItems: "center", gap: 5, height: 28, borderRadius: 14, paddingHorizontal: 10, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair },
+  calChipText: { color: colors.ink, fontFamily: font.b, fontSize: 12 },
+  calBar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surf },
+  calBarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.acc },
+  calBarText: { color: colors.ink, fontFamily: font.sb, fontSize: 13.5, flex: 1 },
+  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, height: 30, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(98,214,190,0.5)", backgroundColor: colors.accBg },
+  calBtnText: { color: colors.acc, fontFamily: font.b, fontSize: 13 },
+  calIco: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" },
+  calBadge: { fontFamily: font.b, fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
+  calOk: { color: colors.acc, backgroundColor: colors.accBg },
+  calWarn: { color: colors.warn, backgroundColor: colors.warnBg },
+  calMuted: { color: colors.ink3, backgroundColor: colors.surf2 },
   screen: { flex: 1, backgroundColor: colors.bg },
   loadingBar: { flexDirection: "row", alignItems: "center", gap: 10, height: 44 },
   loadingText: { color: colors.ink2, fontSize: 14, fontFamily: font.m, flex: 1 },
