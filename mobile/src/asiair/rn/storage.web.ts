@@ -1,5 +1,6 @@
 // Web build only (Playwright QA in a browser): copied subs live in memory, since a browser has no app
 // documents folder. Same exports as storage.ts. The iPhone app uses storage.ts (expo-file-system).
+import { webStorageKey } from "../../storage/webProfile";
 import type { FileSink, SyncEntry, SyncStore } from "../sync";
 import type { NativeUpload, QueueStore, UploadItem } from "../uploadQueue";
 
@@ -73,16 +74,16 @@ export function filePartFor(item: UploadItem): any {
 /** Web QA build: the watch state lives in localStorage (the phone keeps it in a file). */
 export const watchStore = {
   load(): any | null {
-    try { const v = globalThis.localStorage?.getItem("st_watch_state"); return v ? JSON.parse(v) : null; } catch { return null; }
+    try { const v = globalThis.localStorage?.getItem(webStorageKey("st_watch_state")); return v ? JSON.parse(v) : null; } catch { return null; }
   },
-  save(v: unknown) { try { globalThis.localStorage?.setItem("st_watch_state", JSON.stringify(v)); } catch { /* private mode */ } },
+  save(v: unknown) { try { globalThis.localStorage?.setItem(webStorageKey("st_watch_state"), JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
 export const jobStore = {
   load(): any | null {
-    try { const v = globalThis.localStorage?.getItem("st_job_state"); return v ? JSON.parse(v) : null; } catch { return null; }
+    try { const v = globalThis.localStorage?.getItem(webStorageKey("st_job_state")); return v ? JSON.parse(v) : null; } catch { return null; }
   },
-  save(v: unknown) { try { globalThis.localStorage?.setItem("st_job_state", JSON.stringify(v)); } catch { /* private mode */ } },
+  save(v: unknown) { try { globalThis.localStorage?.setItem(webStorageKey("st_job_state"), JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
 /** Web QA build: files are Blobs in memory (sent with fetch + FormData); no native uploader. */

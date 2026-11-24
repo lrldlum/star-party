@@ -1,16 +1,31 @@
-// Web build only: browsers cannot open TCP sockets, so QA builds reach an SMB server through a local
-// WebSocket-to-TCP bridge (mobile/tools/smb-ws-bridge.mjs) named by EXPO_PUBLIC_SMB_BRIDGE. Without it the
-// web app simply cannot reach an ASIAIR. The iPhone app uses transport.ts (react-native-tcp-socket).
+// Web / Mac Launcher build: browsers cannot open raw TCP sockets, so the local
+// Mac launcher (or QA smb-ws-bridge.mjs) exposes a localhost WebSocket-to-TCP
+// bridge configured via EXPO_PUBLIC_SMB_BRIDGE ("same-origin" or ws://127.0.0.1:<port>).
+// The iPhone app uses transport.ts (react-native-tcp-socket).
 import type { Connector, Transport } from "../smb/transport";
+
+export function resolveSmbBridgeUrl(
+  envBridge: string | undefined = process.env.EXPO_PUBLIC_SMB_BRIDGE,
+  loc: { protocol?: string; host?: string } | undefined = (globalThis as any).window?.location,
+): string | null {
+  const b = (envBridge ?? "").trim();
+  if (!b) return null;
+  if (b === "same-origin") {
+    if (!loc?.host) return null;
+    const proto = loc.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${loc.host}/smb-bridge`;
+  }
+  return b.replace(/\/$/, "");
+}
 
 export const rnConnector: Connector = (host, port, timeoutMs) =>
   new Promise((resolve, reject) => {
-    const bridge = process.env.EXPO_PUBLIC_SMB_BRIDGE;
+    const bridge = resolveSmbBridgeUrl();
     if (!bridge) {
-      reject(new Error("The ASIAIR connection needs the Star Party iPhone app"));
+      reject(new Error("The ASIAIR connection needs the Star Party Mac Launcher or iPhone app"));
       return;
     }
-    const ws = new WebSocket(`${bridge.replace(/\/$/, "")}/?host=${encodeURIComponent(host)}&port=${port}`);
+    const ws = new WebSocket(`${bridge}/?host=${encodeURIComponent(host)}&port=${port}`);
     ws.binaryType = "arraybuffer";
     let settled = false;
     const timer = setTimeout(() => {
