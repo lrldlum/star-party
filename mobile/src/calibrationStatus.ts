@@ -69,3 +69,15 @@ export function skippedCalibrationLines(state: { masters?: Record<string, Record
   }
   return out;
 }
+
+/** Badges on the rig sheets and room rows (design 02/07/10, CDS rule): a missing flat is the only warning. */
+export function calibrationBadges(c: CalFlags): { label: string; tone: "ok" | "warn" | "muted" }[] {
+  const f = c ?? {};
+  const st = calibrationStatus(f);
+  if (st === "uncalibrated") return [{ label: "Uncalibrated", tone: "warn" }];
+  const out: { label: string; tone: "ok" | "warn" | "muted" }[] = [f.flat ? { label: "Flats ✓", tone: "ok" } : { label: "No flats", tone: "warn" }];
+  if (f.dark) out.push({ label: "Darks ✓", tone: "ok" });
+  else if (f.flat && f.darkflat) out.push({ label: "Flat darks ✓", tone: "ok" });
+  else out.push({ label: "Darks —", tone: "muted" });
+  return out;
+}

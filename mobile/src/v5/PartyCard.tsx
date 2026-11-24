@@ -2,7 +2,8 @@
 // bottom-left, avatar stack bottom-right. `compact` = the 120 pt version used on Join / Vote.
 import { Image as ExpoImage } from "expo-image";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import type { PartySummary } from "../parties";
+import type { PartyMemberInfo, PartySummary } from "../parties";
+import { AvatarStack } from "../AvatarStack";
 import { partyTitle } from "../parties";
 import { colors, font } from "../theme";
 import { cardArt, cardArtKey } from "./art";
@@ -12,12 +13,14 @@ function hours(sec?: number) {
   return h >= 0.05 ? `${h.toFixed(1)} h` : null;
 }
 
-export function PartyCard({ p, onPress, compact, cta, testID }: { p: PartySummary; onPress: () => void; compact?: boolean; cta?: string; testID?: string }) {
+export function PartyCard({ p, onPress, compact, cta, onMember, testID }: { p: PartySummary; onPress: () => void; compact?: boolean; cta?: string; onMember?: (m: PartyMemberInfo) => void; testID?: string }) {
   const art = cardArt[cardArtKey(p.target?.name, p.name, (p as any).nominations?.[0]?.name)];
   const subs = p.stack?.accepted_count ?? 0;
   const h = hours(p.stack?.total_exposure);
   const members = p.members ?? [];
-  const height = compact ? 120 : 176;
+  // SPEC 1.2: the member row is its own line under the meta (full cards with members), so the card grows by 44 pt
+  const row = !compact && !cta && members.length > 0;
+  const height = compact ? 120 : row ? 206 : 176;
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.card, { height }, pressed && { transform: [{ scale: 0.985 }] }]} testID={testID} accessibilityRole="button"
       accessibilityLabel={`${partyTitle(p)}, ${p.status === "live" ? "live" : p.status}, host ${p.host?.display_name ?? "unknown"}`}>
@@ -36,17 +39,10 @@ export function PartyCard({ p, onPress, compact, cta, testID }: { p: PartySummar
           <Text style={s.meta} numberOfLines={1}>
             {p.name && p.target?.name ? `${p.target.name} · ` : ""}Host {p.host?.display_name ?? "?"} · {p.member_count ?? members.length ?? 1} {(p.member_count ?? 1) === 1 ? "member" : "members"}
           </Text>
+          {row ? <AvatarStack members={members} onMember={onMember} testID={`${testID ?? "party"}-members`} /> : null}
         </View>
         {cta ? (
           <View style={s.cta}><Text style={s.ctaText}>{cta}</Text></View>
-        ) : members.length ? (
-          <View style={s.avatars}>
-            {members.slice(0, 4).map((m, i) => (
-              <View key={m.id} style={[s.avatar, { marginLeft: i ? -8 : 0, backgroundColor: m.is_host ? colors.pri : colors.surf3 }]}>
-                <Text style={[s.avatarText, m.is_host && { color: colors.priInk }]}>{(m.display_name || "?").slice(0, 1).toUpperCase()}</Text>
-              </View>
-            ))}
-          </View>
         ) : null}
       </View>
     </Pressable>
@@ -62,9 +58,6 @@ const s = StyleSheet.create({
   bottom: { position: "absolute", left: 16, right: 14, bottom: 14, flexDirection: "row", alignItems: "flex-end", gap: 10 },
   name: { color: "#fff", fontSize: 20, fontFamily: font.b },
   meta: { color: colors.ink2, fontSize: 13, fontFamily: font.r, marginTop: 2 },
-  avatars: { flexDirection: "row" },
-  avatar: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: colors.surf2, alignItems: "center", justifyContent: "center" },
-  avatarText: { color: colors.ink, fontSize: 11, fontFamily: font.b },
   cta: { height: 32, borderRadius: 16, backgroundColor: colors.pri, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
   ctaText: { color: colors.priInk, fontSize: 13, fontFamily: font.b },
 });

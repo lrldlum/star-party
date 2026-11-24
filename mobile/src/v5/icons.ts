@@ -2,6 +2,7 @@
 export const icons = {
   alertc: require("../../assets/v5/icons/ic_alertc.png"),
   back: require("../../assets/v5/icons/ic_back.png"),
+  camera: require("../../assets/v5/icons/ic_camera.png"),
   check: require("../../assets/v5/icons/ic_check.png"),
   chev: require("../../assets/v5/icons/ic_chev.png"),
   chevu: require("../../assets/v5/icons/ic_chevu.png"),
@@ -12,6 +13,7 @@ export const icons = {
   pause: require("../../assets/v5/icons/ic_pause.png"),
   pencil: require("../../assets/v5/icons/ic_pencil.png"),
   pinch: require("../../assets/v5/icons/ic_pinch.png"),
+  plus: require("../../assets/v5/icons/ic_plus.png"),
   retry: require("../../assets/v5/icons/ic_retry.png"),
   send: require("../../assets/v5/icons/ic_send.png"),
   share: require("../../assets/v5/icons/ic_share.png"),
@@ -20,6 +22,7 @@ export const icons = {
   star: require("../../assets/v5/icons/ic_star.png"),
   tabs: require("../../assets/v5/icons/ic_tabs.png"),
   target: require("../../assets/v5/icons/ic_target.png"),
+  telescope: require("../../assets/v5/icons/ic_telescope.png"),
   trophy: require("../../assets/v5/icons/ic_trophy.png"),
   up: require("../../assets/v5/icons/ic_up.png"),
   upload: require("../../assets/v5/icons/ic_upload.png"),

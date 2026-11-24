@@ -695,6 +695,10 @@ class StackSession:
             if data.ndim == 2 and not cal.empty:
                 data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
                 rec["calibrated"] = [k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None]
+                # which masters it was calibrated with: a light calibrated on arrival is not "stale" (step 12 keeps raws)
+                rec["masters_at"] = (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation")
+                if FULL_CAL <= set(rec["calibrated"]):
+                    rec["full_on_arrival"] = True  # had no kept raw before step 12: never redone on a later rebuild
                 if cal.last_offset:
                     rec["offset"] = cal.last_offset
             if data.ndim == 2 and LiveParams.from_dict(self.m["live"]).cosmetic:
@@ -888,9 +892,10 @@ class StackSession:
                 and (set(r.get("calibrated") or []) != have or r.get("masters_at") != masters_at)
                 # already redone on these masters by a pass that a light preempted before the restack
                 and not (r.get("recal_gen") == masters_at and set(r.get("calibrated") or []) == have)
-                # Raws are now kept for every light (step 12). A light calibrated with all of bias, dark and flat
-                # had no kept raw before, so it was never redone; keep it that way (no full re-run per rebuild).
-                and not (FULL_CAL <= set(r.get("calibrated") or []) and r.get("raw") is not None)
+                # Raws are now kept for every light (step 12). A light that ARRIVED calibrated with all of bias, dark
+                # and flat had no kept raw before, so it was never redone; keep it that way (no full re-run per
+                # rebuild). Lights redone later (they arrived before the masters) still follow master changes.
+                and not r.get("full_on_arrival")
                 and self._raw_path(sid).exists()]
         # lights redone by an earlier (preempted) pass still need the restack below before they count as done
         done_before = [sid for sid, r in self.m["subs"].items()
@@ -1916,6 +1921,8 @@ class StackSession:
 
         def stale(s):  # a kept-raw light not yet redone with its member/rig's current masters
             info = (cal.get(s["member"]) or {}).get(s.get("rig")) or {}
+            if s.get("full_on_arrival"):
+                return False  # never redone on a rebuild (same rule as recalibrate's todo)
             return bool(info) and self._raw_path(s["id"]).exists() and s.get("masters_at") != info.get("generation")
         return {"accepted": len(acc), "by_kinds": by,
                 "fully_calibrated": sum(1 for s in acc if FULL_CAL <= set(s.get("calibrated") or [])),

@@ -64,6 +64,7 @@ def public_rig(r: Rig | None) -> dict | None:
     c = R.computed(spec)
     return {"name": spec["name"], "camera": spec["camera"]["model"], "telescope": spec["telescope"]["model"],
             "mount": (spec.get("mount") or {}).get("model") or "",
+            "aperture_mm": spec["telescope"].get("aperture_mm"), "focal_mm": c.get("effective_focal_mm"),
             "filter": (spec.get("filter") or {}).get("model") if spec.get("filter") else None,
             "color": spec["camera"]["color"], "image_scale": c["image_scale_arcsec_px"], "fov_deg": c["fov_deg"],
             "photo": P.urls(r.user_id, r.id, r.photo_hash), "blurhash": r.photo_blurhash}

@@ -64,3 +64,13 @@ test("QA P2-B: flat darks the server left out are shown, only for the caller", a
   assert.deepEqual(skippedCalibrationLines({ masters: { "4": { r1: {} } } }, "4"), []);
   assert.deepEqual(skippedCalibrationLines(null, "4"), []);
 });
+
+test("rig-sheet badges: Justin's flats + flat darks read as calibrated; only a missing flat warns", async () => {
+  const { calibrationBadges } = await import("../src/calibrationStatus");
+  assert.deepEqual(calibrationBadges({ flat: true, darkflat: true }), [{ label: "Flats ✓", tone: "ok" }, { label: "Flat darks ✓", tone: "ok" }]);
+  assert.deepEqual(calibrationBadges({ flat: true, dark: true, bias: true }), [{ label: "Flats ✓", tone: "ok" }, { label: "Darks ✓", tone: "ok" }]);
+  assert.deepEqual(calibrationBadges({ flat: true }), [{ label: "Flats ✓", tone: "ok" }, { label: "Darks —", tone: "muted" }]);
+  assert.deepEqual(calibrationBadges({ dark: true }), [{ label: "No flats", tone: "warn" }, { label: "Darks ✓", tone: "ok" }]);
+  assert.deepEqual(calibrationBadges({}), [{ label: "Uncalibrated", tone: "warn" }]);
+  assert.ok(calibrationBadges({ flat: true, darkflat: true }).every((b) => b.tone !== "warn"));
+});

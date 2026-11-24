@@ -27,6 +27,12 @@ export type PartyMemberInfo = {
   display_name: string;
   is_host: boolean;
   joined_at?: string | null;
+  // rig-avatars SPEC 1.5 (party_members payload): active rig with photo, calibration, last sub / shooting now
+  rig?: import("./avatar").PublicRig;
+  calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean } | null;
+  calibration_status?: string;
+  last_sub_at?: string | null;
+  shooting?: boolean;
 };
 
 export type PartySummary = {

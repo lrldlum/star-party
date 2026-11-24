@@ -3,11 +3,15 @@
 // Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec; optional name;
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Image as ExpoImage } from "expo-image";
-import { useFocusEffect, useRouter } from "expo-router";
+import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getToken } from "../../src/api";
+import { api, getToken } from "../../src/api";
+import { HeaderAvatar } from "../../src/HeaderAvatar";
+import { ReconnectChip } from "../../src/ReconnectBanner";
+import { RigSheet, type RigSheetData } from "../../src/RigSheet";
+import type { PartyMemberInfo } from "../../src/parties";
 import { useAsiair } from "../../src/asiair/rn/controller";
 import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
@@ -33,6 +37,13 @@ export default function PartyList() {
   const [picked, setPicked] = useState<{ t: TargetPick; label: string } | null>(null);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
+  const [rigSheet, setRigSheet] = useState<RigSheetData | null>(null);
+
+  // 02: tap a member on a party card -> their rig sheet (party members only; others see the card row only)
+  async function openMember(p: PartySummary, m: PartyMemberInfo) {
+    setRigSheet({ ...m });
+    try { setRigSheet(await api(`/api/parties/${p.id}/members/${m.id}/rig`)); } catch { /* keep the card's data */ }
+  }
 
   const load = useCallback(async () => {
     const token = await getToken();
@@ -83,6 +94,9 @@ export default function PartyList() {
   const empty = parties !== null && !parties.length && !openParties.length;
   return (
     <View style={styles.screen} testID="parties">
+      {signedIn ? <Stack.Screen options={{ headerRight: () => (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
+      ) }} /> : null}
       <ExpoImage source={bg.app} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />
       <ScrollView
         style={{ flex: 1 }}
@@ -118,12 +132,12 @@ export default function PartyList() {
         {parties === null && !error ? <Text style={styles.sub}>Loading parties…</Text> : null}
 
         {(parties || []).length ? <Label style={{ marginTop: 8 }}>YOUR PARTIES</Label> : null}
-        {(parties || []).map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} testID={`party-${p.id}`} />)}
+        {(parties || []).map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} onMember={(m) => openMember(p, m)} testID={`party-${p.id}`} />)}
 
         {openParties.length ? (
           <View testID="open-parties-section">
             <Label>{signedIn ? "OPEN LIVE PARTIES · JOIN ONE" : "LIVE NOW"}</Label>
-            {openParties.map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} testID={`open-party-${p.id}`} />)}
+            {openParties.map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} onMember={p.is_member ? (m) => openMember(p, m) : undefined} testID={`open-party-${p.id}`} />)}
           </View>
         ) : null}
 
@@ -143,6 +157,7 @@ export default function PartyList() {
         ) : null}
       </ScrollView>
 
+      <RigSheet data={rigSheet} onClose={() => setRigSheet(null)} testID="member-rig-sheet" />
       <View style={[styles.dock, { paddingBottom: ins.bottom + 8, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
         <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
           <Icon name="layers" size={18} color={colors.acc} />
