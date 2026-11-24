@@ -201,7 +201,7 @@ export default function PartyRoom() {
     }
   }
 
-  const signIn = () => router.push("/login");
+  const signIn = () => router.push({ pathname: "/login", params: { next: `/party/${id}` } });
 
   // ---- layout (window-based, keyboard-latched)
   const keyboardOpen = kbH > 0 || (Platform.OS === "web" && composerFocused);

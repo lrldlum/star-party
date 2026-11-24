@@ -3,7 +3,7 @@ import { sha256Hex } from "./sha256";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
-import { type DownReason, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
+import { type DownReason, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
@@ -113,7 +113,11 @@ export async function api(path: string, options: RequestInit = {}) {
   } catch (err) {
     firstErr = err;
   }
-  if (!response || isDeadTunnel(response)) {
+  if ((!response || isDeadTunnel(response)) && isSameOriginWeb()) {
+    // Served by this backend: there is no other server to move to. Show "Reconnecting…" and let the caller retry.
+    markServerDown(server);
+    if (!response) throw firstErr ?? new TypeError("server unreachable");
+  } else if (!response || isDeadTunnel(response)) {
     // The server is gone (usually a quick tunnel that was recreated under a new URL). First the stable config file
     // (serverConfig.ts: validated https URL whose /api/health answers our signature), then this build's default.
     // 530 = Cloudflare says this tunnel no longer exists (it moved): look elsewhere now. Anything else (refused,

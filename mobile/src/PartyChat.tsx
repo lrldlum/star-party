@@ -12,7 +12,7 @@ import {
   ActionSheetIOS, AppState, FlatList, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
   type NativeScrollEvent, type NativeSyntheticEvent,
 } from "react-native";
-import { api, getServer, getToken } from "./api";
+import { api, ApiError, getServer, getToken } from "./api";
 import { chatDraftId } from "./chatDraft";
 import {
   addedSince, applyDelete, isNearBottom, lastId, mergeMessages, nameColor, newMessagesLabel, onNewMessages,
@@ -84,7 +84,13 @@ export function PartyChat({
     const added = addedSince(prev, merged);
     msgsRef.current = merged;
     setMessages(merged);
-    if (initial.current) { initial.current = false; wantScroll.current = true; return; }
+    if (initial.current) {
+      initial.current = false;
+      wantScroll.current = true;
+      // rows measure after the first content-size event on web: settle at the newest message once laid out
+      setTimeout(() => { if (nearBottom.current) listRef.current?.scrollToEnd({ animated: false }); }, 120);
+      return;
+    }
     const d = onNewMessages({ nearBottom: nearBottom.current, justSent: justSent.current, unseen: unseenRef.current }, added, myUserId);
     justSent.current = false;
     if (d.scroll) wantScroll.current = true;
@@ -122,7 +128,8 @@ export function PartyChat({
       setError("");
       void markRead();
     } catch (e) {
-      setError((e as Error).message);
+      // a network failure shows as "Reconnecting…" in the top bar; only server answers are shown here
+      setError(e instanceof ApiError ? e.message : "");
     }
   }, [partyId, isMember, apply, markRead]);
 
@@ -292,8 +299,16 @@ export function PartyChat({
           onScroll={onScroll}
           scrollEventThrottle={32}
           maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          initialNumToRender={40}
+          onLayout={() => { if (nearBottom.current) listRef.current?.scrollToEnd({ animated: false }); }}
           onContentSizeChange={() => {
-            if (wantScroll.current) { wantScroll.current = false; listRef.current?.scrollToEnd({ animated: !initial.current }); }
+            // Stick to the newest message while the reader is at the bottom (the list also grows in render batches
+            // and as rows measure), or right after a send / the first load. Scrolled up: keep the position (P2-M2).
+            if (wantScroll.current || nearBottom.current) {
+              const animated = !wantScroll.current && !initial.current;
+              wantScroll.current = false;
+              listRef.current?.scrollToEnd({ animated });
+            }
           }}
           ListEmptyComponent={<Text style={s.emptyText}>Live chat · say hello.</Text>}
           renderItem={({ item: m }) => <Row m={m} hostUserId={hostUserId} onLongPress={() => openActions(m)} />}

@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { getServer, setServer } from "../src/api";
+import { getServer, setServer, isSameOriginWeb } from "../src/api";
 import { BackButton, ROOT_ROUTES, backFallback } from "../src/BackButton";
 import { diag } from "../src/diag";
 import { ReconnectChip } from "../src/ReconnectBanner";
@@ -33,7 +33,8 @@ export default function RootLayout() {
   }, []);
   useEffect(() => {
     // On launch: if the saved server no longer answers, switch to the one the stable config file names.
-    void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
+    // Served by the backend itself (unified web): nothing to hop to.
+    if (!isSameOriginWeb()) void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
     if (Platform.OS === "web") {
       try { (globalThis as any).document.body.style.backgroundColor = colors.bg; (globalThis as any).document.body.style.fontFamily = "Inter-Regular, Inter, -apple-system, system-ui, sans-serif"; } catch { /* no DOM */ }
     }
