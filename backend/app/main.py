@@ -42,6 +42,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
+# Unified web: the v5 Expo app (same as the phones) for /, /login, /signup, /party..., when the export is present.
+from .webapp import register_spa  # noqa: E402
+
+SPA_SERVED = register_spa(app)
 _GUIDE_MEDIA = Path(__file__).resolve().parents[2] / "docs" / "images"
 _GUIDE_MEDIA.mkdir(parents=True, exist_ok=True)
 app.mount("/guide-media", StaticFiles(directory=str(_GUIDE_MEDIA)), name="guide-media")
@@ -658,4 +662,5 @@ def _guide(request: Request, filename: str, title: str):
     )
 
 
-register_pages(app, templates)
+if not SPA_SERVED:
+    register_pages(app, templates)

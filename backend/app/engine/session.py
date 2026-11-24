@@ -53,7 +53,7 @@ from .debayer import debayer
 from .fitsio import load_fits
 from .integrate import (IntegrationParams, RunningStack, compute_normalization, integrate, robust_stats,
                         robust_stats_banded)
-from .outputs import write_jpeg, write_master_fits, write_png16, write_preview_png, write_tiff16
+from .outputs import sweep_stale_tmp, write_jpeg, write_master_fits, write_png16, write_preview_png, write_tiff16
 from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
@@ -1565,12 +1565,30 @@ class StackSession:
         self.write_preview(np.asarray(image, dtype=np.float32))
         return self.m["live_look_refreshed"]
 
+    _last_sweep: dict = {}
+
+    def _sweep_tmp(self) -> None:
+        """QA P3a: clear stale temp previews a killed writer left in outputs/ (at most every 5 minutes per session)."""
+        now = time.time()
+        key = str(self.root)
+        if now - StackSession._last_sweep.get(key, 0.0) < 300:
+            return
+        StackSession._last_sweep[key] = now
+        try:
+            sweep_stale_tmp(self.root / "outputs")
+            stale = self.root / "manifest.json.tmp"
+            if stale.exists() and now - stale.stat().st_mtime > 900:
+                stale.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def write_preview(self, image: np.ndarray) -> str:
         """The live preview (preview.png, max 1600 px), stretched from a block-averaged copy of the master."""
         # The Live view is ALWAYS auto-stretched (live_autostretch: joint-masked flatten + gentle STF, sky at 0.14), with or
         # without darks/flats/bias, on every refresh. The user's stretch settings apply to the master downloads.
         display, live = live_autostretch(preview_source(image))
         models = live.pop("_models", None)
+        self._sweep_tmp()
         path = str(write_preview_png(self.root / "outputs" / "preview.png", display))
         self._save_stf(live, models)
         report = {"params": StretchParams.from_dict(self.m["stretch"]).to_dict(), "live": live}

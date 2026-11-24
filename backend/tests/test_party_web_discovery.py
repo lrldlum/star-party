@@ -69,7 +69,11 @@ def test_room_members_and_join_leave_unlock_chat(env, monkeypatch):
     # Join party: publishes realtime members event, exposes both users, unlocks chat.
     rj = client.post(f"/api/parties/{pid}/join", headers=auth["Amy"])
     assert rj.status_code == 200
-    assert (pid, {"type": "members", "party_id": pid}) in events
+    joined = [e for p_, e in events if p_ == pid and e.get("type") == "members"]
+    assert joined and joined[-1]["member_count"] == 2
+    assert [m["display_name"] for m in joined[-1]["members"]] == ["Justin", "Amy"]
+    rows = client.get(f"/api/parties/{pid}/messages", headers=auth["Amy"]).json()["messages"]
+    assert any(m["kind"] == "system" and "Amy joined" in m["body"] for m in rows)
 
     r_in = client.get(f"/api/parties/{pid}", headers=auth["Amy"])
     d_in = r_in.json()
@@ -95,30 +99,36 @@ def test_room_members_and_join_leave_unlock_chat(env, monkeypatch):
     assert client.post(f"/api/parties/{pid}/messages", json={"body": "still here?"}, headers=auth["Amy"]).status_code == 403
 
 
-def test_web_templates_open_discovery_join_leave_and_preview_url_safety():
-    tdir = Path(__file__).resolve().parents[1] / "app" / "templates"
-    history = (tdir / "history.html").read_text()
-    party = (tdir / "party.html").read_text()
-    room = (tdir / "room.html").read_text()
-    landing = (tdir / "landing.html").read_text()
-    auth_html = (tdir / "auth.html").read_text()
+def test_web_is_the_unified_v5_app_with_open_discovery_and_preview_url_safety():
+    """Nov 23 2026: the Jinja party pages were replaced by the same Expo app the phones run (served by FastAPI from
+    app/static/webapp). Checked in the app source when the repo is mounted, else in the exported bundle."""
+    root = Path(__file__).resolve().parents[2]
+    mobile = root / "mobile"
+    webapp_js = Path(__file__).resolve().parents[1] / "app" / "static" / "webapp" / "_expo"
+    if (mobile / "app" / "party" / "index.tsx").is_file():
+        parties = (mobile / "src" / "parties.ts").read_text()
+        index = (mobile / "app" / "party" / "index.tsx").read_text()
+        room = (mobile / "app" / "party" / "[id].tsx").read_text()
+        login = (mobile / "app" / "login.tsx").read_text()
+        zoom = (mobile / "src" / "ZoomableLiveImage.tsx").read_text()
+        assert "listOpenParties" in index and "handleJoin" in room and "handleLeave" in room
+        assert 'pathname: "/login"' in room and "next" in room and "safeNext" in login
+    else:
+        bundle = "\n".join(f.read_text(errors="ignore") for f in webapp_js.rglob("*.js"))
+        assert bundle, "no exported web app"
+        parties = index = room = login = zoom = bundle
 
-    # Discovery pages fetch open/all parties rather than default caller-only active list.
-    assert 'fetch("/api/parties?status=all")' in history
-    assert 'fetch("/api/parties")' not in history
-    assert 'fetch("/api/parties?status=open")' in party
-    assert 'fetch("/api/parties?status=open")' in landing
+    # Discovery: open parties for everyone (signed out too), not just the caller's own active list.
+    assert "status=open" in parties
+    assert "open-parties-section" in index and "No active parties" in index
+    # Room: Join / Leave controls and the member list.
+    assert "sheet-join" in room and "leave-party" in room and "party-members" in room
+    # preview_url carries its own HMAC token: the app never appends &t= to it.
+    for src in (room, zoom):
+        assert '+ "&t="' not in src and '+"&t="' not in src
 
-    # Room template has Join/Leave/Sign-in controls and participant list.
-    assert "/join" in room and 'id="join"' in room
-    assert "/leave" in room and 'id="leave"' in room
-    assert "/login?next=" in room
-    assert 'id="members"' in room and "In this room" in room
+    # The backend serves the export with the same-origin marker; legacy room/history links redirect into it.
+    from app import webapp
 
-    # Regression guard: room.html must never append &t= to preview_url (which overwrites the HMAC auth token).
-    assert '+ "&t="' not in room
-    assert '+"&t="' not in room
-    assert "previewUrlFor(stack)" in room
-
-    # Login/signup honors safe same-origin ?next= redirect.
-    assert 'new URLSearchParams(location.search).get("next")' in auth_html
+    assert "/party/{party_id}" in webapp.SPA_ROUTES and "/" in webapp.SPA_ROUTES
+    assert 'content="same-origin"' in webapp.MARKER
