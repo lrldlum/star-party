@@ -24,6 +24,10 @@ NAMED_TUNNEL_CONFIG=${NAMED_TUNNEL_CONFIG:-$NAMED_TUNNEL_DIR/config.yml}
 QUICK_CF_PATTERN='cloudflared tunnel --url http://127.0.0.1:8741'
 NAMED_CF_PATTERN="cloudflared tunnel --config $NAMED_TUNNEL_CONFIG"
 TUNNEL_LOG_FILE=${TUNNEL_LOG:-$ASTRO/tunnel.log}
+# P2-2 (QA d8683d1): the named cloudflared's pid (rewritten on every start/restart, synced by tunnel-ready-watch.sh)
+# and the lock that serialises every named-tunnel start/restart (supervisor, recover-stale-tunnel, ready-watch).
+NAMED_TUNNEL_PIDFILE=${NAMED_TUNNEL_PIDFILE:-$NAMED_TUNNEL_DIR/cloudflared-named.pid}
+TUNNEL_LOCK=${TUNNEL_LOCK:-$ASTRO/tunnel-restart.lock}
 
 tunnel_mode() { [ "$TUNNEL_MODE" = named ] && echo named || echo quick; }
 
@@ -61,4 +65,10 @@ named_tunnel_ready() {
   [ -n "$cred" ] && [ -f "$cred" ] || { echo "missing credentials-file ($cred)"; return 1; }
   case "$TUNNEL_PUBLIC_URL" in https://*) ;; *) echo "TUNNEL_PUBLIC_URL must be https://..."; return 1 ;; esac
   return 0
+}
+
+# host:port of the named cloudflared's metrics server (`metrics:` in config.yml; serves /ready). Empty = not set.
+named_metrics_addr() {
+  [ -f "$NAMED_TUNNEL_CONFIG" ] || return 0
+  sed -n 's/^metrics:[[:space:]]*//p' "$NAMED_TUNNEL_CONFIG" | head -1 | sed 's/[[:space:]]*#.*$//' | tr -d '"'"'"' '
 }

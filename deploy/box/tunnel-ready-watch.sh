@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# P2-2 (QA d8683d1, 2026-11-24): fast health loop for the NAMED tunnel, started and kept alive by supervisor.sh.
+# QA saw all 4 edge connections drop at once (cloudflared: "no free edge addresses left to resolve to"); the public
+# URL answered 530/1033 for 2 min 14 s until the 5-minute supervisor loop restarted it. This loop instead polls
+# cloudflared's own readiness endpoint (http://<metrics>/ready: 200 while >= 1 edge connection is registered,
+# 503 otherwise; `metrics:` in config.yml) every READY_INTERVAL s (15) and:
+#   - /ready not 200 for READY_FAILS (2) polls in a row  -> recover-stale-tunnel.sh restart-ready
+#     (same kill/start/wait/log path as every other restart; at most one per READY_MIN_GAP s, 90);
+#   - named cloudflared missing                          -> recover-stale-tunnel.sh start (under the tunnel lock)
+#   - pidfile differs from the running pid               -> rewrite it.
+# Box freezes: if a poll comes more than READY_FREEZE_SEC (60) after the previous one, the failure count resets and the
+# loop gives cloudflared one more interval to reconnect by itself (it does, within ~2-16 s, after a resume).
+# Quick mode or no `metrics:` in config.yml: no /ready checks (missing-process restarts and pidfile sync still run in
+# named mode). Exits when the supervisor whose pid is in $ASTRO/supervisor.pid is gone, so stopping the supervisor
+# also stops this loop (within READY_INTERVAL s). Never touches api/worker/db, the edge forwarder, the quick tunnel,
+# the OTA tunnel, tunnel.env or server.json. Never prints secrets.
+# Usage: tunnel-ready-watch.sh loop | once | decide <fails> <code> <gap_s> <since_restart_s> | selftest
+set -u
+ASTRO=${ASTRO:-/workspace/astro}
+OPS=${OPS:-$(cd "$(dirname "$0")" && pwd)}
+SLOG=${SLOG:-$ASTRO/supervisor.log}
+READY_INTERVAL=${READY_INTERVAL:-15}
+READY_FAILS=${READY_FAILS:-2}
+READY_MIN_GAP=${READY_MIN_GAP:-90}
+READY_FREEZE_SEC=${READY_FREEZE_SEC:-60}
+READY_TIMEOUT=${READY_TIMEOUT:-5}
+SUPERVISOR_PIDFILE=${SUPERVISOR_PIDFILE:-$ASTRO/supervisor.pid}
+WATCH_PIDFILE=${WATCH_PIDFILE:-$ASTRO/tunnel-ready-watch.pid}
+RECOVER=${RECOVER:-$OPS/recover-stale-tunnel.sh}
+# shellcheck source=tunnel-mode.sh
+. "$OPS/tunnel-mode.sh"
+log() { echo "$(date -Iseconds) READY_WATCH $*" >> "$SLOG"; }
+
+# Pure decision. Args: consecutive_fails_before_this_poll code gap_since_last_poll_s since_last_restart_s
+# Prints "<fails_after> <action>"; action: ok | wait | freeze_grace | restart | gap_hold
+decide() {
+  local fails=$1 code=$2 gap=$3 since=$4
+  if [ "$code" = 200 ]; then echo "0 ok"; return; fi
+  if [ "$gap" -gt "$READY_FREEZE_SEC" ]; then echo "1 freeze_grace"; return; fi
+  fails=$((fails + 1))
+  if [ "$fails" -lt "$READY_FAILS" ]; then echo "$fails wait"; return; fi
+  if [ "$since" -lt "$READY_MIN_GAP" ]; then echo "$fails gap_hold"; return; fi
+  echo "0 restart"
+}
+
+ready_code() {
+  local addr=$1 code
+  code=$(curl -s -o /dev/null -m "$READY_TIMEOUT" -w '%{http_code}' "http://$addr/ready" 2>/dev/null || true)
+  echo "${code:-000}"
+}
+
+sync_pidfile() {
+  local pid=$1 have tmp
+  have=$(cat "$NAMED_TUNNEL_PIDFILE" 2>/dev/null | tr -d '[:space:]')
+  [ "$have" = "$pid" ] && return 0
+  mkdir -p "$(dirname "$NAMED_TUNNEL_PIDFILE")"
+  tmp=$(mktemp "$(dirname "$NAMED_TUNNEL_PIDFILE")/.cloudflared-named.pid.XXXX")
+  echo "$pid" > "$tmp" && mv "$tmp" "$NAMED_TUNNEL_PIDFILE"
+  log "pidfile ${have:-empty} -> $pid"
+}
+
+# State across polls (globals): fails last_poll last_restart
+fails=0; last_poll=0; last_restart=0
+poll() {
+  local now pid addr code gap since out action
+  now=$(date +%s)
+  gap=0; [ "$last_poll" -gt 0 ] && gap=$((now - last_poll))
+  last_poll=$now
+  # tunnel.env is re-read every poll (cutover / rollback need no restart of this loop)
+  TUNNEL_MODE=; TUNNEL_PUBLIC_URL=
+  # shellcheck disable=SC1090
+  [ -f "$TUNNEL_ENV" ] && . "$TUNNEL_ENV"
+  TUNNEL_MODE=${TUNNEL_MODE:-quick}
+  [ "$(tunnel_mode)" = named ] || { fails=0; return 0; }
+  pid=$(pgrep -f "$NAMED_CF_PATTERN" | head -1)
+  if [ -z "$pid" ]; then
+    fails=0
+    log "named cloudflared not running; starting it"
+    "$RECOVER" start >/dev/null 2>&1 || log "start exited $?"
+    last_restart=$(date +%s)
+    return 0
+  fi
+  sync_pidfile "$pid"
+  addr=$(named_metrics_addr)
+  [ -n "$addr" ] || return 0
+  code=$(ready_code "$addr")
+  since=$((now - last_restart))
+  out=$(decide "$fails" "$code" "$gap" "$since")
+  fails=${out%% *}; action=${out#* }
+  case "$action" in
+    ok) ;;
+    wait) log "/ready=$code pid=$pid fail $fails/$READY_FAILS" ;;
+    freeze_grace) log "/ready=$code pid=$pid after a ${gap}s gap (box freeze?); grace one more poll" ;;
+    gap_hold) log "/ready=$code pid=$pid fail $fails; last restart ${since}s ago (< ${READY_MIN_GAP}s), holding" ;;
+    restart)
+      log "/ready=$code pid=$pid failed >= $READY_FAILS polls in a row; restarting the named tunnel"
+      "$RECOVER" restart-ready "ready_fail(/ready=$code)" >/dev/null 2>&1 || log "restart-ready exited $?"
+      last_restart=$(date +%s)
+      log "restarted: pid $(pgrep -f "$NAMED_CF_PATTERN" | head -1) /ready=$(ready_code "$addr")"
+      ;;
+  esac
+}
+
+supervisor_alive() {
+  local sp
+  sp=$(cat "$SUPERVISOR_PIDFILE" 2>/dev/null | tr -d '[:space:]')
+  [ -n "$sp" ] && kill -0 "$sp" 2>/dev/null
+}
+
+loop() {
+  echo $$ > "$WATCH_PIDFILE"
+  log "started pid $$ (interval ${READY_INTERVAL}s, fails ${READY_FAILS}, min gap ${READY_MIN_GAP}s, metrics $(named_metrics_addr || true))"
+  while supervisor_alive; do
+    poll
+    sleep "$READY_INTERVAL"
+  done
+  log "supervisor gone; exiting pid $$"
+  [ "$(cat "$WATCH_PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$WATCH_PIDFILE"
+}
+
+# ---------------------------------------------------------------- selftest (never touches the live tunnel)
+selftest() {
+  local td f=0 me
+  me="$OPS/tunnel-ready-watch.sh"
+  td=$(mktemp -d /tmp/ready-watch-test.XXXX)
+  pass() { echo "PASS $1"; }
+  fail() { echo "FAIL $1"; f=$((f + 1)); }
+  # 1. decision table
+  while read -r a b c d want; do
+    [ -z "$a" ] && continue
+    got=$(READY_FAILS=2 READY_MIN_GAP=90 READY_FREEZE_SEC=60 decide "$a" "$b" "$c" "$d")
+    want=${want/_/ }
+    [ "$got" = "$want" ] && pass "decide $a $b $c $d -> $got" || fail "decide $a $b $c $d -> $got (want $want)"
+  done <<'T'
+0 200 15 999 0_ok
+1 200 15 999 0_ok
+0 503 15 999 1_wait
+1 503 15 999 0_restart
+1 000 15 999 0_restart
+1 503 15 30 2_gap_hold
+1 503 300 999 1_freeze_grace
+0 503 3600 999 1_freeze_grace
+T
+  # ^ table uses _ for the space in the expected output
+  # 2. integration with a fake cloudflared (python; serves /ready from a control file; matches only $td's config path)
+  local port
+  port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+  mkdir -p "$td/bin" "$td/nt" "$td/repo"
+  printf '{"AccountTag":"x","TunnelSecret":"eA==","TunnelID":"00000000-0000-0000-0000-000000000000"}\n' > "$td/nt/credentials.json"
+  chmod 600 "$td/nt/credentials.json"
+  cat > "$td/nt/config.yml" <<Y
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: $td/nt/credentials.json
+metrics: 127.0.0.1:$port   # selftest
+ingress:
+  - service: http_status:404
+Y
+  printf 'TUNNEL_MODE=named\nTUNNEL_PUBLIC_URL=https://ready-watch-selftest.invalid\n' > "$td/tunnel.env"
+  echo 200 > "$td/ready_code"
+  cat > "$td/bin/cloudflared" <<PY
+#!/usr/bin/env python3
+import http.server, os, sys, time, datetime
+def ready():
+    try:
+        if open("$td/bad_pid").read().strip() == str(os.getpid()): return 503
+    except OSError: pass
+    return int(open("$td/ready_code").read().strip() or 503)
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        code = ready() if self.path == "/ready" else 404
+        self.send_response(code); self.end_headers(); self.wfile.write(b"{}")
+    def log_message(self, *a): pass
+print(datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ") + " INF Registered tunnel connection (fake)", flush=True)
+http.server.HTTPServer(("127.0.0.1", $port), H).serve_forever()
+PY
+  chmod +x "$td/bin/cloudflared"
+  # curl stub: the fake public URL answers 200; everything else goes to the real curl
+  local realcurl; realcurl=$(command -v curl)
+  cat > "$td/bin/curl" <<SH
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *ready-watch-selftest.invalid*) printf 200; exit 0 ;; esac; done
+exec $realcurl "\$@"
+SH
+  chmod +x "$td/bin/curl"
+  sleep 300 & local fake_sup=$!
+  echo "$fake_sup" > "$td/supervisor.pid"
+  local envs=(PATH="$td/bin:$PATH" ASTRO="$td" REPO="$td/repo" OPS="$OPS" TUNNEL_ENV="$td/tunnel.env"
+    NAMED_TUNNEL_DIR="$td/nt" NAMED_TUNNEL_CONFIG="$td/nt/config.yml" TUNNEL_LOCK="$td/lock"
+    SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/state"
+    URL_FILE="$td/url" CF_EDGE_PORTS=1 CF_EDGE_FORCE_ALL=1 WAIT_URL_SEC=15 LOCAL_HEALTH_URL=https://ready-watch-selftest.invalid/
+    TUNNEL_WATCHDOG_CMD=true TUNNEL_PUBLISH_CMD=true SUPERVISOR_PIDFILE="$td/supervisor.pid" WATCH_PIDFILE="$td/watch.pid"
+    READY_INTERVAL=2 READY_FAILS=2 READY_MIN_GAP=3 READY_FREEZE_SEC=60)
+  local pat="cloudflared tunnel --config $td/nt/config.yml"
+  count() { pgrep -f "$pat" | wc -l; }
+  pidf() { cat "$td/nt/cloudflared-named.pid" 2>/dev/null; }
+  # 2a. missing process -> started under the lock, pidfile written; a stale pidfile is replaced
+  echo 1 > "$td/nt/cloudflared-named.pid"
+  env "${envs[@]}" "$me" loop & local w=$!
+  local i; for i in $(seq 1 20); do [ "$(count)" = 1 ] && [ "$(pidf)" = "$(pgrep -f "$pat" | head -1)" ] && break; sleep 0.5; done
+  local p1; p1=$(pgrep -f "$pat" | head -1)
+  [ "$(count)" = 1 ] && [ "$(pidf)" = "$p1" ] && pass "missing -> started once, pidfile=$p1" || fail "missing start (count=$(count) pidfile=$(pidf) pid=$p1)"
+  # 2b. healthy for 4 polls -> no restart
+  sleep 6
+  [ "$(pgrep -f "$pat" | head -1)" = "$p1" ] && pass "healthy /ready: no restart" || fail "healthy /ready restarted"
+  # 2c. one 503 blip -> no restart
+  echo 503 > "$td/ready_code"; sleep 1; echo 200 > "$td/ready_code"; sleep 5
+  [ "$(pgrep -f "$pat" | head -1)" = "$p1" ] && pass "single /ready blip: no restart" || fail "single blip restarted"
+  # 2d. /ready 503 sustained -> restart after 2 polls; new pid in the pidfile; exactly one process; same-URL alert line
+  echo "$p1" > "$td/bad_pid"; local t0; t0=$(date +%s)   # only this process's /ready fails (its replacement is fine)
+  for i in $(seq 1 120); do p2=$(pgrep -f "$pat" | head -1); [ -n "$p2" ] && [ "$p2" != "$p1" ] && break; sleep 0.25; done
+  for i in $(seq 1 30); do [ "$(pidf)" = "$p2" ] && grep -q TUNNEL_RESTART "$td/alerts.log" 2>/dev/null && break; sleep 0.5; done
+  local dt=$(( $(date +%s) - t0 ))
+  [ -n "$p2" ] && [ "$p2" != "$p1" ] && [ "$(count)" = 1 ] && [ "$(pidf)" = "$p2" ] \
+    && pass "sustained /ready 503 -> restarted in ${dt}s ($p1 -> $p2), 1 process, pidfile=$p2" \
+    || fail "sustained 503 (p1=$p1 p2=${p2:-} count=$(count) pidfile=$(pidf))"
+  grep -q "TUNNEL_RESTART old=https://ready-watch-selftest.invalid new=https://ready-watch-selftest.invalid reason=ready_fail" "$td/alerts.log" \
+    && pass "alert: same URL, reason=ready_fail" || fail "alert line: $(cat "$td/alerts.log" 2>/dev/null)"
+  # 2e. kill -> restarted by the watch within a few polls; pidfile follows
+  sleep 3; kill "$p2"; t0=$(date +%s)
+  for i in $(seq 1 120); do p3=$(pgrep -f "$pat" | head -1); [ -n "$p3" ] && [ "$p3" != "$p2" ] && [ "$(pidf)" = "$p3" ] && break; sleep 0.25; done
+  dt=$(( $(date +%s) - t0 ))
+  [ -n "$p3" ] && [ "$p3" != "$p2" ] && [ "$(count)" = 1 ] && [ "$(pidf)" = "$p3" ] \
+    && pass "killed -> restarted in ${dt}s ($p2 -> $p3), pidfile=$p3" || fail "kill restart (p3=${p3:-} count=$(count) pidfile=$(pidf))"
+  # 2f. a concurrent supervisor-style start while the watch runs never makes a second process
+  env "${envs[@]}" "$RECOVER" start; env "${envs[@]}" "$RECOVER" start
+  [ "$(count)" = 1 ] && pass "concurrent start: still 1 process" || fail "concurrent start made $(count)"
+  # 2g. lock held by someone else -> the watch's start waits instead of racing (kill + hold lock 3 s)
+  p3=$(pgrep -f "$pat" | head -1)
+  ( exec 9>>"$td/lock"; flock 9; kill "$p3"; sleep 3; env "${envs[@]}" HAVE_TUNNEL_LOCK=1 "$RECOVER" start ) &
+  local holder=$!
+  wait "$holder"; sleep 3
+  [ "$(count)" = 1 ] && pass "start under someone else's lock: 1 process" || fail "lock race made $(count)"
+  # 2h. supervisor gone -> watch exits
+  kill "$fake_sup" 2>/dev/null; wait "$fake_sup" 2>/dev/null
+  for i in $(seq 1 10); do kill -0 "$w" 2>/dev/null || break; sleep 0.5; done
+  kill -0 "$w" 2>/dev/null && { fail "watch still running after supervisor exit"; kill "$w"; } || pass "watch exits when the supervisor is gone"
+  # 2i. no metrics line -> no /ready restarts (only missing-process starts)
+  sed -i '/^metrics:/d' "$td/nt/config.yml"
+  local p4; p4=$(pgrep -f "$pat" | head -1)
+  sleep 300 & fake_sup=$!; echo "$fake_sup" > "$td/supervisor.pid"
+  echo 503 > "$td/ready_code"
+  env "${envs[@]}" "$me" loop & w=$!
+  sleep 5
+  [ "$(pgrep -f "$pat" | head -1)" = "$p4" ] && pass "no metrics configured: /ready not used, no restart" || fail "restarted without metrics"
+  kill "$fake_sup"; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  # 2j. quick mode -> nothing at all
+  printf 'TUNNEL_MODE=quick\n' > "$td/tunnel.env"; pkill -f "$pat"; sleep 1
+  sleep 300 & fake_sup=$!; echo "$fake_sup" > "$td/supervisor.pid"
+  env "${envs[@]}" "$me" loop & w=$!
+  sleep 3
+  [ "$(count)" = 0 ] && pass "quick mode: named tunnel not started" || fail "quick mode started $(count)"
+  kill "$fake_sup"; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  pkill -f "$pat" 2>/dev/null
+  grep -c READY_WATCH "$td/supervisor.log" | sed 's/^/info: READY_WATCH log lines: /'
+  [ -n "${SELFTEST_KEEP_LOG:-}" ] && cp "$td/supervisor.log" "$SELFTEST_KEEP_LOG"
+  rm -rf "$td"
+  [ "$f" = 0 ] && { echo "selftest: all passed"; return 0; } || { echo "selftest: $f failure(s)"; return 1; }
+}
+
+case "${1:-loop}" in
+  loop) loop ;;
+  once) poll ;;
+  decide) shift; decide "$@" ;;
+  selftest) selftest ;;
+  *) echo "usage: $0 loop|once|decide <fails> <code> <gap_s> <since_restart_s>|selftest" >&2; exit 2 ;;
+esac

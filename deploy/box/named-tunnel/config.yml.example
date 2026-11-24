@@ -4,6 +4,15 @@ tunnel: da58b7bf-65bd-443c-a8f7-32c912a535e1          # starparty-box (Polaroy C
 credentials-file: /workspace/astro/named-tunnel/credentials.json
 protocol: http2                                       # box is outbound-only via cf-edge-forward (TCP); no QUIC/UDP
 no-autoupdate: true
+# P2-2 (QA d8683d1): readiness endpoint for tunnel-ready-watch.sh (GET /ready: 200 while >= 1 edge connection is
+# registered). Localhost only; 20241-20243 are taken by the quick and OTA tunnels' default metrics servers.
+metrics: 127.0.0.1:20290
+# Keep retrying the edge instead of giving up after the default 5 ("no free edge addresses left to resolve to").
+retries: 10
+# SIGTERM waits at most this long for in-flight requests before exiting, so a restart is a few seconds, not 30 (the
+# restart path SIGKILLs after 10 s anyway). Edge spread: cf-edge-forward.py already alternates ports 7844-7847 between
+# region1 and region2 (with fallback), and ha-connections defaults to 4, i.e. 2 connections per region.
+grace-period: 5s
 ingress:
   - hostname: app.polaroystarparty.com
     service: http://127.0.0.1:8741
