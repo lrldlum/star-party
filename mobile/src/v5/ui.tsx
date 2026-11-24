@@ -163,7 +163,7 @@ export function ListRow({ icon, label, value, onPress, testID, last }: { icon: I
   return (
     <Pressable onPress={onPress} testID={testID} accessibilityRole="button" style={({ pressed }) => [s.listRow, !last && s.listSep, pressed && { opacity: 0.7 }]}>
       <View style={s.tile}><Icon name={icon} size={16} color={colors.ink} /></View>
-      <Text style={s.listLabel} numberOfLines={1}>{label}</Text>
+      <Text style={[s.listLabel, !value && s.listLabelFill]} numberOfLines={1}>{label}</Text>
       {value ? <Text style={s.listValue} numberOfLines={1}>{value}</Text> : null}
       <Icon name="chev" size={16} color={colors.ink3} />
     </Pressable>
@@ -192,5 +192,6 @@ const s = StyleSheet.create({
   listSep: { borderBottomWidth: 1, borderBottomColor: colors.line },
   tile: { width: 28, height: 28, borderRadius: 8, backgroundColor: colors.surf3, alignItems: "center", justifyContent: "center" },
   listLabel: { color: colors.ink, fontSize: 15, fontFamily: font.sb, flexShrink: 1 },
+  listLabelFill: { flex: 1 },
   listValue: { color: colors.ink3, fontSize: 13, fontFamily: font.r, flex: 1, textAlign: "right" },
 });

@@ -21,13 +21,13 @@ import { api, getServer, getToken } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, liveMetaParts, membersLabel, resolveIsLandscape } from "../../src/liveLayout";
+import { computeLiveStageLayout, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { reconnectNow, subscribeParty } from "../../src/partySocket";
 import { applyMembersEvent, applyPartyResponse, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
-import { RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
+import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
 import { joinRig, type Rig } from "../../src/rigs";
 import { TargetSearch } from "../../src/TargetSearch";
 import { colors, font, glassCard, glassPill, motion, type } from "../../src/theme";
@@ -249,9 +249,9 @@ export default function PartyRoom() {
 
   const meta = (
     reconnecting ? (
-      <View style={styles.metaRow} testID="party-reconnecting">
+      <View style={styles.metaRow} testID="party-reconnecting" accessibilityRole="alert" accessibilityLabel={RECONNECTING_TEXT}>
         <Icon name="retry" size={11} color={colors.warn} />
-        <Text style={[styles.metaText, { color: colors.warn }]} numberOfLines={1}>{RECONNECTING_TEXT}</Text>
+        <Text style={[styles.metaText, { color: colors.warn }]} numberOfLines={1}>{RECONNECTING_SHORT}</Text>
       </View>
     ) : error ? (
       <View style={styles.metaRow}><Text style={[styles.metaText, { color: colors.err }]} numberOfLines={1} testID="party-error">{error}</Text></View>
@@ -356,7 +356,7 @@ export default function PartyRoom() {
                   <View style={[styles.metaRow, { marginTop: 4 }]}>
                     {party.status === "live" ? <LiveBadge /> : null}
                     <Text style={styles.sheetMeta} numberOfLines={1}>
-                      {party.night_label}{party.host?.display_name ? ` · Host ${party.host.display_name}` : ""} · {membersLabel(memberCount)}
+                      {shortNightLabel(party.night_label)}{party.host?.display_name ? ` · Host ${party.host.display_name}` : ""} · {membersLabel(memberCount)}
                     </Text>
                   </View>
                 </View>

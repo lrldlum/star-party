@@ -87,4 +87,10 @@ export function formatLiveMeta(opts: { status?: string | null; accepted?: number
   return [...(opts.status === "live" ? ["LIVE"] : []), ...liveMetaParts(opts)].join(" · ");
 }
 
+/** "Tuesday 24 November" -> "Tue 24 Nov" (Tools sheet header, matches Library): keeps "4 members" on one 390 pt line. */
+export function shortNightLabel(label: string | null | undefined): string {
+  return (label ?? "").replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*day\b/g, "$1")
+    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]+\b/g, "$1").trim();
+}
+
 export const membersLabel = (n: number | null | undefined) => `${n ?? 0} ${(n ?? 0) === 1 ? "member" : "members"}`;

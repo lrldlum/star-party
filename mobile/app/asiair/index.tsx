@@ -328,4 +328,4 @@ const nav = {
   btn: { flex: 1, marginTop: 0 },
 };
 
-export default withV5(UploadWizard, { art: "wizard" });
+export default withV5(UploadWizard, { art: "app" });

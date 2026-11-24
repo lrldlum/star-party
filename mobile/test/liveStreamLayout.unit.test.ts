@@ -92,3 +92,16 @@ test("app.json unlocks portrait + landscape rotation and party/[id] renders zoom
   assert.match(room, /computeLiveStageLayout\(/);
   assert.doesNotMatch(room, /testID="tab-chat"/, "chat must sit alongside/below live image, not hidden behind a separate tab");
 });
+
+test("v5 polish: Tools sheet date is short (Tue 24 Nov) and the docked reconnect pill copy is short", async () => {
+  const { shortNightLabel } = await import("../src/liveLayout");
+  assert.equal(shortNightLabel("Tuesday 24 November"), "Tue 24 Nov");
+  assert.equal(shortNightLabel("Saturday 21 November"), "Sat 21 Nov");
+  assert.equal(shortNightLabel("Wednesday 3 May"), "Wed 3 May");
+  assert.equal(shortNightLabel(null), "");
+  const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
+  assert.match(room, /numberOfLines=\{1\}>\{RECONNECTING_SHORT\}</);
+  assert.match(room, /shortNightLabel\(party\.night_label\)/);
+  const banner = fs.readFileSync(path.join(ROOT, "src/ReconnectBanner.tsx"), "utf8");
+  assert.match(banner, /RECONNECTING_SHORT = "Reconnecting…"/);
+});

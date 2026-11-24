@@ -11,6 +11,8 @@ import { colors, font } from "./theme";
 import { Icon } from "./v5/ui";
 
 export const RECONNECTING_TEXT = "Reconnecting to the party server…";
+/** Docked Live View top-bar pill: short so it never clips, even on a 375 pt iPhone SE (full text stays the a11y label). */
+export const RECONNECTING_SHORT = "Reconnecting…";
 
 export function useReconnecting(): boolean {
   return useSyncExternalStore(onServerStatus, serverStatus, serverStatus).reconnecting;
