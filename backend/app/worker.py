@@ -40,7 +40,7 @@ def main() -> None:
                     from .engine.raw_retention import sweep
                     from .engine_routes import stacks_root
                     for r in sweep(db, stacks_root()):
-                        log.info("raw retention: stack %s (party %s) removed %s raw lights, %.1f MB",
+                        log.info("raw retention: stack %s (party %s) cleared %s files (raw lights, calibration frames, caches), %.1f MB",
                                  r["stack"], r["party_id"], r["files"], r["bytes"] / 1e6)
                 except Exception:
                     log.exception("raw retention sweep failed")

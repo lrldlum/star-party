@@ -91,6 +91,8 @@ export function zipContents(items: DownloadItem[]): { files: number; text: strin
 export type RawSummary = {
   state: "kept" | "partial" | "deleted" | "none"; accepted: number; kept: number; skipped_disk_low: number;
   purge_at: string | null; purged_at: string | null; disk_low: boolean; keep_after_end_hours?: number;
+  /** a stack without a party: kept until 1 day after its last upload */
+  solo?: boolean; frames_cleared?: boolean; can_recalibrate?: boolean;
 };
 
 const shortDate = (iso: string) => {
@@ -101,10 +103,11 @@ const shortDate = (iso: string) => {
 /** The Download sheet's raw-subs line (null when there is nothing to say). Masters are never deleted. */
 export function rawLine(r: RawSummary | null | undefined): { text: string; tone: "muted" | "warn" } | null {
   if (!r) return null;
+  const ended = r.solo ? "the session ended" : "the party ended";
   if (r.state === "deleted") {
-    return { text: `Raw subs were deleted${r.purged_at ? ` on ${shortDate(r.purged_at)}` : ""}, 1 day after the party ended. Masters are kept.`, tone: "muted" };
+    return { text: `Raw subs and calibration frames were deleted${r.purged_at ? ` on ${shortDate(r.purged_at)}` : ""}, 1 day after ${ended}. Masters are kept.`, tone: "muted" };
   }
-  const until = r.purge_at ? `until ${shortDate(r.purge_at)}` : "until 1 day after the party ends";
+  const until = r.purge_at ? `until ${shortDate(r.purge_at)}` : r.solo ? "until 1 day after your last upload" : "until 1 day after the party ends";
   if (r.state === "partial") {
     const now = r.disk_low ? " New raw subs aren't being saved right now." : "";
     return {

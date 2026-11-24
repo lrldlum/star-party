@@ -479,6 +479,7 @@ class StackSession:
         member_id = str(member_id)
         if member_id not in self.m["members"]:
             raise SessionError("join the stack first", 403)
+        self._refuse_if_cleared()
         folder = self.root / "calib" / member_id / rig
         folder.mkdir(parents=True, exist_ok=True)
         before = self.m["calibration"].get(member_id, {}).get(rig) or {}
@@ -684,6 +685,7 @@ class StackSession:
             raise SessionError("join the stack first", 403)
         if mem["status"] != ACTIVE:
             raise SessionError("you left this party; rejoin to add subs", 409)
+        self._refuse_if_cleared()
         digest = _sha256(path)
         for sid, s in self.m["subs"].items():
             if s["sha256"] == digest:
@@ -862,6 +864,17 @@ class StackSession:
         return self.m["subs"][sid]
 
     # ------------------------------------------------------------ late calibration
+    from .raw_retention import FRAMES_CLEARED as FRAMES_CLEARED_MESSAGE
+
+    def frames_cleared(self) -> bool:
+        """True once raw_retention purged this stack's raw frames and caches (masters kept)."""
+        from .raw_retention import frames_cleared
+        return frames_cleared(self.m)
+
+    def _refuse_if_cleared(self) -> None:
+        if self.frames_cleared():
+            raise SessionError(self.FRAMES_CLEARED_MESSAGE, 409)
+
     def _raw_path(self, sid: str) -> Path:
         return self.root / "raw" / f"{sid}.fits"
 
@@ -892,6 +905,8 @@ class StackSession:
         reference, then restacks the affected channels so the final image is calibrated.
         """
         member_id = str(member_id)
+        if self.frames_cleared():  # raw lights and caches are gone: nothing can be redone (masters are kept)
+            return {"recalibrated": [], "skipped": [], "calibrated_with": [], "frames_cleared": True}
         cal = self._load_calibration(member_id, rig)
         have = {k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None}
         offset_cals: dict = {}  # light setup -> CalibrationSet with the offset chosen for it
@@ -1272,6 +1287,7 @@ class StackSession:
 
     def integrate(self, channel: str | None = None) -> dict:
         """Full rejection integration. ``channel=None`` restacks every filter's master."""
+        self._refuse_if_cleared()
         ids = self.accepted_ids()
         if not ids:
             raise SessionError("no accepted subs to integrate", 409)
@@ -1380,6 +1396,8 @@ class StackSession:
         exact rejection while there are few, then the running clipped mean (new lights folded in, constant cost);
         bump the version and write + push preview.png. The full-resolution master and downloads are refreshed later
         by integrate(), when no light is waiting."""
+        if self.frames_cleared():
+            return None
         primary = self.primary_channel()
         ids = self.accepted_ids(primary) if primary else []
         if not ids:
@@ -1940,7 +1958,19 @@ class StackSession:
             if s.get("full_on_arrival"):
                 return False  # never redone on a rebuild (same rule as recalibrate's todo)
             return bool(info) and self._raw_path(s["id"]).exists() and s.get("masters_at") != info.get("generation")
-        return {"accepted": len(acc), "by_kinds": by,
+        # which accepted lights still have a raw frame to re-calibrate from (the app offers re-calibration only for
+        # those; the rest say "raw frames no longer available")
+        raws: dict = {}
+        cleared = self.frames_cleared()
+        for s in acc:
+            r = raws.setdefault(s["member"], {"available": 0, "deleted": 0, "disk_low": 0})
+            if not cleared and self._raw_path(s["id"]).exists():
+                r["available"] += 1
+            elif s.get("raw") == "skipped_disk_low":
+                r["disk_low"] += 1
+            else:
+                r["deleted"] += 1
+        return {"accepted": len(acc), "by_kinds": by, "raw": raws, "frames_cleared": cleared,
                 "fully_calibrated": sum(1 for s in acc if FULL_CAL <= set(s.get("calibrated") or [])),
                 "recalibrated": sum(1 for s in acc if s.get("recalibrated_at")),
                 "stale": sum(1 for s in acc if stale(s)),

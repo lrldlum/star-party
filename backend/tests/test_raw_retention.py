@@ -126,8 +126,9 @@ def _party_stack_with_masters(tmp_path, name="s1", party_id=7):
 
 
 def _masters(s):
+    # masters and their records; calibration raw frames and the hidden .npy caches next to the masters are not kept
     return sorted(p.relative_to(s.root) for p in list((s.root / "outputs").rglob("*")) + list((s.root / "calib").rglob("*"))
-                  if p.is_file())
+                  if p.is_file() and "raw" not in p.relative_to(s.root).parts and not p.name.startswith("."))
 
 
 def test_nothing_deleted_before_one_day_after_party_end(tmp_path):
@@ -150,9 +151,9 @@ def test_raws_deleted_one_day_after_end_masters_survive(tmp_path):
     assert any(str(p).startswith("outputs") for p in keep) and any(p.name == "master_flat.fits" for p in keep)
     n_raw = len(list((s.root / "raw").glob("*.fits")))
     out = RR.sweep(FakeDB({7: _party()}), tmp_path / "stacks", T_END + timedelta(hours=24))
-    assert out == [{"stack": "s1", "party_id": 7, "files": n_raw, "bytes": out[0]["bytes"]}] and out[0]["bytes"] > 0
+    assert [(o["stack"], o["party_id"], o["lights"]) for o in out] == [("s1", 7, n_raw)] and out[0]["bytes"] > 0
     assert list((s.root / "raw").glob("*.fits")) == []
-    assert _masters(s) == keep  # group/per-filter masters, master calibration frames and calibration raws all stay
+    assert _masters(s) == keep  # group/per-filter masters and master calibration frames stay
     s = StackSession(s.root)
     assert all(sub.get("raw") == "purged" for sub in s.m["subs"].values() if sub["status"] == "accepted")
     st = s.raw_summary(T_END, True)
@@ -166,6 +167,9 @@ def test_sweep_only_touches_due_parties(tmp_path):
     b, _ = _party_stack_with_masters(tmp_path, "sb", 8)
     solo = _stack(tmp_path / "stacks", "solo", None)
     _lights(solo, tmp_path / "solo", 1)
+    with solo._locked():  # solo session still going (last upload just now): not due yet
+        for sub in solo.m["subs"].values():
+            sub["received_at"] = (T_END + timedelta(hours=20)).isoformat()
     db = FakeDB({7: _party(closed_at=T_END), 8: _party(closed_at=T_END + timedelta(hours=12))})
     out = RR.sweep(db, tmp_path / "stacks", T_END + timedelta(hours=25))
     assert [o["stack"] for o in out] == ["sa"]
@@ -194,3 +198,139 @@ def test_kept_raws_do_not_rerun_fully_calibrated_lights(tmp_path):
     cal = write_calibration(tmp_path / "cal2", justin_rig(), n=4)
     s.set_calibration("justin", "asiair", bias=cal["bias"], darks=cal["darks"], flats=cal["flats"])
     assert s.recalibrate("justin", "asiair", integrate_now=False)["recalibrated"] == []
+
+
+# ---------------------------------------------------------------- gaps closed (Justin, Nov 24 22:44 UTC)
+# Calibration raws and caches follow party end + 1 day too (masters kept); solo stacks get the same rule from the
+# solo session end (last upload); once cleared, nothing offers or runs a re-calibration / re-stack.
+# On 40dad11 these fail: calibration raws, cache/*.npy and solo raws all stayed on disk forever.
+
+import json
+import os
+import shutil
+
+from astropy.io import fits
+
+from app.engine import master_library as ML
+from app.engine.session import SessionError
+
+
+def _with_calib_raws(s, tmp_path, name="s1"):
+    """Calibration frames stored the way POST /calibration stores them (calib/<m>/<rig>/raw/<kind>/NNNN.fits)."""
+    cal = write_calibration(tmp_path / f"calraw{name}", justin_rig(), n=3)
+    raw = s.root / "calib" / "justin" / "asiair" / "raw"
+    for kind, key in (("dark", "darks"), ("flat", "flats"), ("bias", "bias")):
+        (raw / kind).mkdir(parents=True, exist_ok=True)
+        for i, p in enumerate(cal[key]):
+            shutil.copy(p, raw / kind / f"{i:04d}.fits")
+    (raw / "frames.json").write_text("[]")
+    return raw
+
+
+def _files(root, pattern):
+    return sorted(p for p in root.rglob(pattern) if p.is_file())
+
+
+def test_calibration_raws_and_caches_go_with_the_lights_masters_stay(tmp_path):
+    s, _ = _party_stack_with_masters(tmp_path)
+    raw = _with_calib_raws(s, tmp_path)
+    s = StackSession(s.root)
+    keep = sorted(p.relative_to(s.root) for p in _files(s.root / "outputs", "*")) + \
+        sorted(p.relative_to(s.root) for p in _files(s.root / "calib", "master_*.fits"))
+    assert _files(raw, "*.fits") and _files(s.root / "cache", "*.npy")
+    db = FakeDB({7: _party()})
+    assert RR.sweep(db, tmp_path / "stacks", T_END + timedelta(hours=23)) == []
+    assert _files(raw, "*.fits") and _files(s.root / "cache", "*.npy"), "nothing goes before end + 1 day"
+    out = RR.sweep(db, tmp_path / "stacks", T_END + timedelta(hours=24))
+    assert len(out) == 1 and out[0]["calib_frames"] >= 9 and out[0]["cache_files"] > 0 and out[0]["lights"] > 0
+    assert _files(raw, "*.fits") == []
+    assert _files(s.root / "cache", "*.npy") == [] and _files(s.root / "cache", "*.npz") == []
+    assert list(s.root.glob("calib/*/*/.*.npy")) == []  # hidden master / hot-pixel caches
+    after = sorted(p.relative_to(s.root) for p in _files(s.root / "outputs", "*")) + \
+        sorted(p.relative_to(s.root) for p in _files(s.root / "calib", "master_*.fits"))
+    assert after == keep, "group/per-filter masters and master calibration frames are kept"
+    s = StackSession(s.root)
+    assert any(e["kind"] == "frames_cleared" for e in s.m["events"])
+    st = s.raw_summary(T_END, True)
+    assert st["state"] == "deleted" and st["frames_cleared"] is True and st["can_recalibrate"] is False
+
+
+def test_cleared_masters_are_still_found_by_the_library(tmp_path):
+    """Calibration frames gone must not hide the masters from later stacks (provenance is written first)."""
+    s, recs = _party_stack_with_masters(tmp_path)
+    _with_calib_raws(s, tmp_path)
+    folder = s.root / "calib" / "justin" / "asiair"
+    (folder / "provenance.json").unlink()  # an older stack: provenance only derivable from the raw frames
+    RR.sweep(FakeDB({7: _party()}), tmp_path / "stacks", T_END + timedelta(days=2))
+    assert json.loads((folder / "provenance.json").read_text())["dark"]["frames"] == 3
+    light = ML.frame_meta(fits.getheader(write_lights(tmp_path / "probe", justin_rig(), 1, start=40)[0]))
+    found, why = ML.find_masters(tmp_path / "stacks", "justin", light, ["dark"])
+    assert "dark" in found, why
+
+
+def test_cleared_stack_refuses_restack_recalibration_and_new_frames(tmp_path):
+    s, _ = _party_stack_with_masters(tmp_path)
+    RR.sweep(FakeDB({7: _party()}), tmp_path / "stacks", T_END + timedelta(days=2))
+    s = StackSession(s.root)
+    for call in (lambda: s.integrate(),
+                 lambda: s.add_sub("justin", write_lights(tmp_path / "late", justin_rig(), 1, start=50)[0], rig="asiair"),
+                 lambda: s.set_calibration("justin", "asiair", darks=write_calibration(tmp_path / "c3", justin_rig(), n=2)["darks"])):
+        with pytest.raises(SessionError) as e:
+            call()
+        assert e.value.code == 409 and "raw frames were deleted" in str(e.value)
+    assert s.recalibrate("justin", "asiair")["frames_cleared"] is True
+    assert s.live_preview() is None
+    cs = s.calibration_state()
+    assert cs["frames_cleared"] is True and cs["stale"] == 0
+    assert cs["raw"]["justin"]["available"] == 0 and cs["raw"]["justin"]["deleted"] == cs["accepted"]
+
+
+def test_calibration_state_counts_raws_left_to_recalibrate_from(monkeypatch, tmp_path):
+    s = _stack(tmp_path / "stacks")
+    _lights(s, tmp_path, 2)
+    monkeypatch.setattr(RR, "_disk_usage", lambda p: Usage(100 * GB, 0, 3 * GB))
+    _lights(s, tmp_path, 2, start=2)
+    raw = StackSession(s.root).calibration_state()["raw"]["justin"]
+    assert raw == {"available": 2, "deleted": 0, "disk_low": 2}
+
+
+def _solo(tmp_path, name="solo"):
+    s = _stack(tmp_path / "stacks", name, None)
+    _lights(s, tmp_path / name, 2)
+    return StackSession(s.root)
+
+
+def _set_received(s, when):
+    with s._locked():
+        for sub in s.m["subs"].values():
+            sub["received_at"] = when.isoformat()
+        for rigs in s.m["calibration"].values():
+            for info in rigs.values():
+                info["updated_at"] = when.isoformat()
+
+
+def test_solo_stack_cleared_one_day_after_its_last_upload(tmp_path):
+    s = _solo(tmp_path)
+    _set_received(s, T_END)
+    assert RR.solo_end(StackSession(s.root).m) == T_END
+    db = FakeDB({})
+    assert RR.sweep(db, tmp_path / "stacks", T_END + timedelta(hours=23, minutes=59)) == []
+    assert list((s.root / "raw").glob("*.fits")) and _files(s.root / "cache", "*.npy")
+    st = StackSession(s.root).raw_summary()
+    assert st["solo"] is True and st["purge_at"] == (T_END + timedelta(hours=24)).isoformat()
+    out = RR.sweep(db, tmp_path / "stacks", T_END + timedelta(hours=24))
+    assert [o["stack"] for o in out] == ["solo"] and out[0]["party_id"] is None
+    assert list((s.root / "raw").glob("*.fits")) == [] and _files(s.root / "cache", "*.npy") == []
+    assert StackSession(s.root).raw_summary()["state"] == "deleted"
+
+
+def test_solo_session_end_moves_with_each_upload(tmp_path):
+    s = _solo(tmp_path)
+    _set_received(s, T_END)
+    late = _lights(s, tmp_path / "solo2", 1, start=9)[0]
+    with s._locked():
+        s.m["subs"][late["id"]]["received_at"] = (T_END + timedelta(hours=20)).isoformat()
+    assert RR.solo_end(StackSession(s.root).m) == T_END + timedelta(hours=20)
+    assert RR.sweep(FakeDB({}), tmp_path / "stacks", T_END + timedelta(hours=25)) == []
+    out = RR.sweep(FakeDB({}), tmp_path / "stacks", T_END + timedelta(hours=44))
+    assert [o["stack"] for o in out] == ["solo"]

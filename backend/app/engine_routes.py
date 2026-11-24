@@ -1343,6 +1343,8 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     _member_of(s, who)
     if rig_id:  # the member's database rig (404 if it isn't theirs): the same key its lights get (plan F2)
         rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id"))
+    if s.frames_cleared():  # raw retention: the old frames are gone, a rebuild would drop them from the master
+        raise HTTPException(409, s.FRAMES_CLEARED_MESSAGE)
     raw = s.root / "calib" / who["id"] / rig / "raw"
     folder = raw / kind
     # Only this member/rig's calibration index is touched here, so do not wait for the stack lock (held for tens of

@@ -81,3 +81,29 @@ export function calibrationBadges(c: CalFlags): { label: string; tone: "ok" | "w
   else out.push({ label: "Darks —", tone: "muted" });
   return out;
 }
+
+/** GET /api/stacks/{id} → calibration_state.raw / frames_cleared (raw retention, Nov 24 22:44 UTC). */
+export type RawAvailability = { available: number; deleted: number; disk_low: number };
+export type RecalOffer = { canRecalibrate: boolean; count: number; unavailable: number; text: string | null };
+
+/**
+ * Whether the app may offer to re-calibrate this member's existing subs ("All my subs here · N", "Upload &
+ * re-calibrate N subs"). Only subs whose raw frame is still on the server can be redone. When none are left the
+ * offer is replaced by "Raw frames no longer available" (never a button that can't work).
+ */
+export function recalibrationOffer(state: { raw?: Record<string, RawAvailability>; frames_cleared?: boolean } | null | undefined,
+  member?: string | number | null): RecalOffer {
+  if (state?.frames_cleared) {
+    return { canRecalibrate: false, count: 0, unavailable: 0,
+      text: "Raw frames no longer available: they were deleted 1 day after this session ended. Masters are kept; new calibration can't be applied to these subs." };
+  }
+  const r = member != null ? state?.raw?.[String(member)] : undefined;
+  if (!r) return { canRecalibrate: false, count: 0, unavailable: 0, text: null };
+  const gone = r.deleted + r.disk_low;
+  if (!r.available && gone) {
+    return { canRecalibrate: false, count: 0, unavailable: gone,
+      text: `Raw frames no longer available for your ${gone} sub${gone === 1 ? "" : "s"}${r.disk_low && !r.deleted ? " (not saved while the server disk was nearly full)" : ""}, so they can't be re-calibrated. New calibration applies from now on.` };
+  }
+  return { canRecalibrate: r.available > 0, count: r.available, unavailable: gone,
+    text: gone ? `${gone} of your subs can't be re-calibrated: raw frames no longer available.` : null };
+}
