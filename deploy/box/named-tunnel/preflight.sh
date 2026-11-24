@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Read-only named-tunnel preflight. Starts, stops and writes NOTHING (safe while the quick tunnel is live).
-# Usage: preflight.sh [hostname=starparty.polaroytech.com]
+# Usage: preflight.sh [hostname=app.polaroystarparty.com]
 set -u
 ASTRO=${ASTRO:-/workspace/astro}
-HOST=${1:-starparty.polaroytech.com}
+HOST=${1:-app.polaroystarparty.com}
 DIR=${NAMED_TUNNEL_DIR:-$ASTRO/named-tunnel}
 CFG=$DIR/config.yml
 ok=0; bad=0

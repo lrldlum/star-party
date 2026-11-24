@@ -6,7 +6,7 @@
 #       cloudflared tunnel --url http://127.0.0.1:8741 --edge ... --protocol http2
 #       public URL = newest https://<words>.trycloudflare.com in tunnel.log (changes on every restart).
 #
-#   TUNNEL_MODE=named  (permanent address, e.g. https://starparty.polaroytech.com)
+#   TUNNEL_MODE=named  (permanent address, e.g. https://app.polaroystarparty.com)
 #       cloudflared tunnel --config $NAMED_TUNNEL_CONFIG --edge ... --protocol http2 --no-autoupdate run
 #       config.yml holds the tunnel UUID, the credentials-file path and the ingress (-> 127.0.0.1:8741).
 #       public URL = $TUNNEL_PUBLIC_URL (fixed). Same cf-edge-forward ports 7844-7847 (the box is outbound-only;

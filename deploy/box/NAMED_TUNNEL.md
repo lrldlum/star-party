@@ -1,8 +1,101 @@
 # Permanent Star Party address (named Cloudflare Tunnel): plan, cutover, rollback, QA
 
-Status: **PREPARED, NOT LIVE.** Branch `named-tunnel` in /workspace/astro/repo-tc. Nothing here has touched DNS,
-Cloudflare, payments, or the live tunnel, supervisor, cloudflared or forwarder. Every step marked **[APPROVAL]**
-needs Justin's explicit OK, relayed by Chief Of Staff.
+Status: **STAGED, NOT CUT OVER.** The named tunnel has been running in parallel since Nov 24 19:01 UTC (see below).
+Branch `named-tunnel` in /workspace/astro/repo-tc. Live main, tunnel.env, the supervisor, the live quick tunnel
+and server.json are unchanged. Every step marked **[APPROVAL]** needs Justin's explicit OK, relayed by Chief Of
+Staff.
+
+## STAGED Nov 24 2026 (option E chosen): https://app.polaroystarparty.com
+- **Domain and account:** Justin bought polaroystarparty.com in the Polaroy Cloudflare account
+  (68491234e97a542136fed9baf8c95f7c). Origin cert: ~/.cloudflared/cert.pem (`cloudflared tunnel login`, 19:00 UTC).
+- **Tunnel:** `starparty-box`, id **da58b7bf-65bd-443c-a8f7-32c912a535e1** (locally managed).
+  - Credentials: /workspace/astro/named-tunnel/credentials.json (0600, never printed or committed).
+  - DNS: `cloudflared tunnel route dns starparty-box app.polaroystarparty.com` (proxied CNAME to the tunnel; no
+    other zone touched).
+- **Config:** /workspace/astro/named-tunnel/config.yml (from config.yml.example; ingress app.polaroystarparty.com
+  -> http://127.0.0.1:8741, then http_status:404). preflight.sh: 12 pass, 0 fail.
+- **Staged process, running in parallel with the live quick tunnel** (started with setsid nohup, not by the supervisor):
+  - command: `cloudflared tunnel --config /workspace/astro/named-tunnel/config.yml --edge 127.0.0.1:7844..7847 --protocol http2 --no-autoupdate run`
+  - log: /workspace/astro/named-tunnel/cloudflared-named.log
+  - pidfile: /workspace/astro/named-tunnel/cloudflared-named.pid
+  - 4 HA connections registered (bos03, ewr07 ×2, bos03).
+- **Isolation (quick mode, no tunnel.env):**
+  - supervisor.sh, recover-stale-tunnel.sh and restore.sh only pgrep/pkill
+    `cloudflared tunnel --url http://127.0.0.1:8741`, so they can't match or kill the staged process.
+  - The watchdog, recovery and publisher read only /workspace/astro/tunnel.log; the staged process logs elsewhere.
+- **Staging QA (all pass):**
+  - /api/health 200 (note: `/health` is not an API route; it returns the SPA's index.html with 200)
+  - web v5 at /
+  - signup, discovery, join, WS hello over wss, chat both ways, WS bad token 4401, SPA catch-all
+  - `?profile=` isolation
+  - cleanup removed party 48 and users 77/78
+  - quick tunnel still 200 afterwards
+
+### Cutover checklist for this setup **[APPROVAL: Justin, relayed]**
+Live main is `35fc9f0` (v5 + recovery hotfix). Branch `named-tunnel` already contains main (merged), so step 2
+is a fast-forward.
+1. **Pre-checks**
+   - `deploy/box/named-tunnel/preflight.sh app.polaroystarparty.com` (in repo-tc) shows 0 fail.
+   - `curl https://app.polaroystarparty.com/api/health` returns 200.
+   - Record the quick tunnel PID (`pgrep -f 'cloudflared tunnel --url http://127.0.0.1:8741'`), the supervisor
+     PID (/workspace/astro/supervisor.pid), the forwarder PID, and the OTA PIDs. Never touch the OTA ones.
+   - Record `OLD_MAIN=$(git -C /workspace/astro/repo rev-parse HEAD)`.
+   - Take a DB dump with deploy/box/db-backup.sh.
+2. **Stop the supervisor loop BEFORE changing any script.** Bash reads a running script from disk as it goes, so
+   merging over a running supervisor.sh can corrupt that loop.
+   - `kill $(cat /workspace/astro/supervisor.pid)` stops the loop. Its `sleep` child just exits.
+   - The quick cloudflared, forwarder and containers keep running; nothing watches them for these few minutes.
+   **Then merge the scripts:**
+   - `git -C /workspace/astro/repo merge --ff-only <named-tunnel sha>` (fetch from repo-tc first).
+   - Scripts and eas.json only. api/worker images are NOT rebuilt or restarted.
+   - Run `deploy/box/recover-stale-tunnel.sh selftest`; all must pass.
+3. **Mode switch, with server.json held**
+   - `cp deploy/box/named-tunnel/tunnel.env.example /workspace/astro/tunnel.env`. It sets TUNNEL_MODE=named,
+     TUNNEL_PUBLIC_URL=https://app.polaroystarparty.com and TUNNEL_PUBLISH_HOLD=1.
+   - Check that `deploy/box/recover-stale-tunnel.sh mode` prints mode=named and the config pattern.
+4. **Hand the named process to the supervisor's log**
+   - The staged process logs to named-tunnel/cloudflared-named.log, but recovery evidence comes from tunnel.log.
+   - Run `pkill -f 'cloudflared tunnel --config /workspace/astro/named-tunnel/config.yml'`, then
+     `deploy/box/recover-stale-tunnel.sh start`. It starts the same command with output to tunnel.log.
+   - Wait for 4× "Registered tunnel connection" in tunnel.log, then check /api/health returns 200.
+   - Only the named URL blips for a few seconds. Nobody uses it yet; server.json still points at the quick URL.
+5. **Start the supervisor again** with the new scripts: `deploy/box/start-supervisor.sh`.
+   - Check supervisor.log says "supervisor started". The next loop must NOT start a second named cloudflared
+     (pgrep matches the existing one), and the quick cloudflared keeps running untouched.
+6. **QA gate (held)**
+   - Run the QA checklist below against https://app.polaroystarparty.com: `qa/smoke.mjs`, then `qa/profile.cjs`,
+     then `qa/cleanup.sh`.
+   - Run the resilience test: kill the named cloudflared. Within one loop the supervisor restarts it, with the same
+     URL and no URL_CHANGED alert.
+   - On any failure, go to Rollback.
+7. **Publish server.json**
+   - Delete the `TUNNEL_PUBLISH_HOLD=1` line from tunnel.env, then run `deploy/box/tunnel-watchdog.sh`.
+   - Check that server-config.log says "published https://app.polaroystarparty.com", and that raw GitHub
+     `starparty-config/main/server.json` has `"api": "https://app.polaroystarparty.com"`.
+   - Installed apps and the Mac launcher switch on their next recovery check.
+8. **Watch routine.** Update the tunnel-watch routine prompt (see the "Tunnel-watch routine prompt" section) to
+   named mode: fixed URL, `--config` pattern, and any URL change counts as an alert.
+9. **IPA rebuild** (needs Justin's Expo login on his Mac)
+   - eas.json preview EXPO_PUBLIC_API_URL is already https://app.polaroystarparty.com on this branch.
+   - Run `git archive HEAD:mobile` from main, unpack on the Mac, then
+     `eas build --platform ios --profile preview --local`, then `deploy/ota/ota-publish.sh <ipa>`.
+   - Submit nothing to the App Store or TestFlight.
+10. **24 h later**
+    - Check /api/diag/events for clients still on the quick URL. If none (or only stale), run
+      `pkill -f 'cloudflared tunnel --url http://127.0.0.1:8741'`. That pattern never matches the OTA tunnel on :8892.
+    - In named mode the supervisor won't restart the quick tunnel.
+11. **Record:** update /workspace/astro/live_commit.txt and memory.
+
+### Rollback (any step)
+1. `rm /workspace/astro/tunnel.env`. The supervisor returns to quick mode on its next loop. If the quick tunnel
+   is gone, it starts a new one, the watchdog republishes server.json, and the app follows it.
+2. `pkill -f 'cloudflared tunnel --config /workspace/astro/named-tunnel/config.yml'` (or leave it running; harmless).
+3. If the merged scripts misbehave: stop the supervisor first (`kill $(cat /workspace/astro/supervisor.pid)`), then
+   `git -C /workspace/astro/repo reset --hard $OLD_MAIN`, then `deploy/box/start-supervisor.sh`.
+4. If server.json was already published with the named URL and it fails, step 1 republishes a quick URL
+   automatically. To force it: `deploy/box/tunnel-watchdog.sh`.
+5. The DNS record and tunnel on polaroystarparty.com can stay. Deleting them (`cloudflared tunnel delete
+   starparty-box`) is only needed to retire the setup.
 
 ## Why
 Quick tunnels (`*.trycloudflare.com`) get a new random URL on every restart. A brief Cloudflare edge drop at
