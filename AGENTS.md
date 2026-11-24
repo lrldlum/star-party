@@ -22,6 +22,12 @@ deploy/box/NAMED_TUNNEL.md.
 - **Before every IPA/APK, run `npm run test:release-bundle`.** It exports the iOS and Android release bundles and
   fails on `127.0.0.1:8741`, `10.0.2.2:8741` or `trycloudflare`. Run the regular `npm test` too.
 
+- **Android: react-native-wifi-reborn is patched by patch-package.** v4.13.6 calls `safeExtGet(compileSdkVersion, …)`
+  with unquoted keys, which breaks `gradlew` on Gradle 9 / AGP 9 ("does not specify compileSdk").
+  `mobile/patches/react-native-wifi-reborn+4.13.6.patch` quotes the keys; `postinstall: patch-package` applies it on
+  every `npm ci`/`npm install`. `test/wifiRebornGradlePatch.unit.test.ts` fails if it wasn't applied. When you
+  upgrade wifi-reborn, drop the patch if upstream fixed it, or regenerate it with `npx patch-package react-native-wifi-reborn`.
+
 ## Standing constraints (from earlier briefs; still in force)
 - Live server is /workspace/astro/repo with compose services repo-api-1, repo-worker-1 and repo-db-1, plus the
   tunnel. Change it only with Justin's explicit approval, relayed by Chief Of Staff.
