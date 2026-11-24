@@ -1,7 +1,12 @@
-// Create / edit one rig: searchable presets for camera and telescope, or type your own; live optics.
-import { router, useLocalSearchParams } from "expo-router";
+// Create / edit one rig: the rig photo (= your avatar, rig-avatars 04: crop to a circle, 36/22 pt previews),
+// searchable presets for camera and telescope, or type your own; filter; live optics; "Use as my avatar".
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { CropHint, CropPreviews, PhotoCropper, pickRigPhoto, renderCrop, uploadRigPhoto, type PickedPhoto } from "../../src/PhotoCropper";
+import { RigAvatar } from "../../src/RigAvatar";
+import type { CropState } from "../../src/rigPhoto";
+import { Icon } from "../../src/v5/ui";
 import { api } from "../../src/api";
 import { blankRig, fovText, rigErrors, rigOptics, type RigSpec, withCamera, withTelescope } from "../../src/rigs";
 import { colors, font } from "../../src/theme";
@@ -10,16 +15,34 @@ import { withV5 } from "../../src/v5/withV5";
 type Kind = "camera" | "telescope" | "mount" | "reducer";
 
 function RigEditor() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, photo: photoParam } = useLocalSearchParams<{ id?: string; photo?: string }>();
   const [spec, setSpec] = useState<RigSpec>(blankRig());
+  const [saved, setSaved] = useState<{ photo?: any; blurhash?: string | null; is_default?: boolean } | null>(null);
+  const [picked, setPicked] = useState<PickedPhoto | null>(null);
+  const [crop, setCrop] = useState<CropState>({ scale: 1, tx: 0, ty: 0 });
+  const [avatar, setAvatar] = useState(true);
+  const win = useWindowDimensions();
+  const cropSize = Math.min(240, win.width - 120);
   const [search, setSearch] = useState<{ kind: Kind; q: string } | null>(null);
   const [hits, setHits] = useState<any[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (id) api(`/api/me/rigs/${id}`).then((r) => setSpec(r)).catch((e) => setError(e.message));
+    if (id) api(`/api/me/rigs/${id}`).then((r) => { setSpec(r); setSaved({ photo: r.photo, blurhash: r.blurhash, is_default: r.is_default }); setAvatar(!!r.is_default); }).catch((e) => setError(e.message));
   }, [id]);
+  useEffect(() => {
+    if (photoParam === "camera" || photoParam === "library") void choose(photoParam);
+  }, [photoParam]);
+
+  async function choose(src: "camera" | "library") {
+    try {
+      const p = await pickRigPhoto(src);
+      if (p) { setPicked(p); setCrop({ scale: 1, tx: 0, ty: 0 }); }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open the photo.");
+    }
+  }
   useEffect(() => {
     if (!search) return;
     const t = setTimeout(() => {
@@ -44,7 +67,10 @@ function RigEditor() {
   async function save() {
     setSaving(true);
     try {
-      await api(id ? `/api/me/rigs/${id}` : "/api/me/rigs", { method: id ? "PUT" : "POST", body: JSON.stringify(spec) });
+      const rig = await api(id ? `/api/me/rigs/${id}` : "/api/me/rigs", { method: id ? "PUT" : "POST", body: JSON.stringify(spec) });
+      const rid = Number(id ?? rig?.id);
+      if (picked && rid) await uploadRigPhoto(rid, await renderCrop(picked, cropSize, crop));
+      if (avatar && rid && !saved?.is_default) await api(`/api/me/rigs/${rid}/default`, { method: "POST" });
       router.back();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the rig.");
@@ -90,8 +116,39 @@ function RigEditor() {
   }
 
   return (
-    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
-      <Text style={s.title}>{id ? "Edit rig" : "New rig"}</Text>
+    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled" scrollEnabled={!picked}>
+      <Stack.Screen options={{ title: id ? "Edit rig" : "New rig", headerRight: () => (
+        <Pressable onPress={save} disabled={Object.keys(errs).length > 0 || saving} hitSlop={10} accessibilityRole="button" testID="rig-save-header">
+          <Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 17, opacity: Object.keys(errs).length > 0 || saving ? 0.4 : 1 }}>Save</Text>
+        </Pressable>
+      ) }} />
+      <View style={s.photoBox} testID="rig-photo">
+        {picked ? (
+          <>
+            <PhotoCropper photo={picked} size={cropSize} value={crop} onChange={setCrop} />
+            <CropPreviews photo={picked} value={crop} view={cropSize} />
+            <View style={s.photoBar}>
+              <CropHint />
+              <Pressable style={s.retake} onPress={() => choose("camera")} accessibilityRole="button" testID="rig-photo-retake">
+                <Icon name="retry" size={14} color={colors.acc} /><Text style={s.retakeText}>Retake</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <View style={{ alignItems: "center", gap: 12 }}>
+            <RigAvatar name={spec.name || "Rig"} photo={saved?.photo} blurhash={saved?.blurhash} size={cropSize * 0.6} ring={colors.line2} ringGap={3} />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <Pressable style={s.photoBtn} onPress={() => choose("camera")} accessibilityRole="button" testID="rig-photo-take">
+                <Icon name="camera" size={16} color={colors.acc} /><Text style={[s.photoBtnText, { color: colors.acc }]}>Take photo</Text>
+              </Pressable>
+              <Pressable style={s.photoBtn} onPress={() => choose("library")} accessibilityRole="button" testID="rig-photo-choose">
+                <Icon name="layers" size={16} color={colors.ink} /><Text style={s.photoBtnText}>Choose photo</Text>
+              </Pressable>
+            </View>
+            <Text style={s.hint}>{saved?.photo ? "This photo is your rig's avatar." : "No photo? We'll use a badge like the one above."}</Text>
+          </View>
+        )}
+      </View>
       <Field label="Rig name" keyboard="default" value={spec.name} onChange={(v) => setSpec({ ...spec, name: v })} err={spec.name ? errs.name : undefined} />
       <Text style={s.section}>Camera</Text>
       <Picker kind="camera" title="Camera" value={spec.camera.model} />
@@ -114,6 +171,9 @@ function RigEditor() {
         <Field label="Focal length" unit="mm" value={spec.telescope.focal_mm ? String(spec.telescope.focal_mm) : ""} onChange={(v) => setSpec({ ...spec, telescope: { ...spec.telescope, focal_mm: num(v) } })} err={spec.telescope.focal_mm ? errs.focal : undefined} />
       </View>
       <Picker kind="mount" title="Mount" value={spec.mount.model} />
+      <Text style={s.label}>Filter</Text>
+      <TextInput style={s.input} value={spec.filter?.model ?? ""} placeholder="Add filter (optional)" placeholderTextColor={colors.muted}
+        onChangeText={(v) => setSpec({ ...spec, filter: v.trim() ? { model: v } : null })} accessibilityLabel="Filter" testID="rig-filter" />
       <Picker kind="reducer" title="Reducer / flattener" value={`${spec.reducer.model || "None"}${spec.reducer.factor !== 1 ? ` · ${spec.reducer.factor}×` : ""}`} />
       <Text style={s.label}>Binning</Text>
       <View style={s.seg}>
@@ -133,6 +193,13 @@ function RigEditor() {
             <Stat v={fovText(optics)} l="Field of view" />
           </View>
         ) : <Text style={s.hint}>Fill in the camera and telescope to see focal length, f-ratio, arcsec per pixel and field of view.</Text>}
+      </View>
+      <View style={s.avatarRow} testID="rig-use-avatar">
+        <View style={{ flex: 1 }}>
+          <Text style={s.avatarTitle}>Use as my avatar</Text>
+          <Text style={s.hint}>Shown on party cards, chat and the header</Text>
+        </View>
+        <Switch value={avatar} onValueChange={setAvatar} trackColor={{ true: colors.acc, false: colors.surf3 }} accessibilityLabel="Use as my avatar" />
       </View>
       <Pressable style={[s.primary, (Object.keys(errs).length > 0 || saving) && { opacity: 0.5 }]} disabled={Object.keys(errs).length > 0 || saving} onPress={save} accessibilityRole="button">
         <Text style={s.primaryText}>{saving ? "Saving…" : id ? "Save rig" : "Add rig"}</Text>
@@ -175,6 +242,14 @@ const s = StyleSheet.create({
   stat: { flex: 1, backgroundColor: colors.field, borderRadius: 14, padding: 8 , fontSize: 16},
   statV: { color: colors.ink, fontFamily: font.b, fontSize: 14 },
   statL: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 2 },
+  photoBox: { marginHorizontal: -16, marginTop: -16, paddingVertical: 18, backgroundColor: "rgba(4,8,14,0.4)", marginBottom: 6 },
+  photoBar: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, marginTop: 10 },
+  retake: { flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingHorizontal: 12, borderRadius: 17, borderWidth: 1, borderColor: colors.hair, backgroundColor: colors.glass },
+  retakeText: { color: colors.acc, fontFamily: font.sb, fontSize: 14 },
+  photoBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: 16, borderRadius: 22, borderWidth: 1, borderColor: colors.line2, backgroundColor: colors.glass },
+  photoBtnText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
+  avatarRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 18, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2 },
+  avatarTitle: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
   primary: { minHeight: 56, borderRadius: 28, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", marginTop: 18 },
   primaryText: { color: colors.amberInk, fontFamily: font.b, fontSize: 16 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 4, fontSize: 12 },

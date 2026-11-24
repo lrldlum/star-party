@@ -613,3 +613,14 @@ export function httpSender(opts: {
     }
   };
 }
+
+/**
+ * Web only: POST one file as multipart "file" (the rig photo). Native never comes here: a native file goes through
+ * expo-file-system's multipart upload (storage.ts nativeUpload), never fetch with a FormData {uri} part.
+ */
+export async function postFileWeb(url: string, file: Blob, filename: string, headers: Record<string, string>, fetchImpl: typeof fetch = fetch) {
+  const form = new FormData();
+  form.append("file", file, filename);
+  const r = await fetchImpl(url, { method: "POST", body: form, headers, credentials: "omit" });
+  return { status: r.status, body: await r.text() };
+}

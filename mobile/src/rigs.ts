@@ -8,6 +8,7 @@ export type RigSpec = {
   mount: { model: string };
   reducer: { model: string; factor: number };
   binning: number;
+  filter?: { model: string } | null; // rig-avatars SPEC 1.5 (optional; flats are matched per filter)
 };
 export type Rig = RigSpec & { id: number; is_default: boolean; computed: RigOptics };
 export type RigOptics = {

@@ -30,6 +30,8 @@ import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, in
 import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
 import { joinRig, type Rig } from "../../src/rigs";
 import { TargetSearch } from "../../src/TargetSearch";
+import { RoomList } from "../../src/RoomList";
+import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font, glassCard, glassPill, motion, type } from "../../src/theme";
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton } from "../../src/v5/ui";
@@ -70,6 +72,8 @@ export default function PartyRoom() {
   const [notice, setNotice] = useState("");
   const [renaming, setRenaming] = useState("");
   const [membershipBusy, setMembershipBusy] = useState(false);
+  const [meId, setMeId] = useState<number | null>(null);
+  useEffect(() => { api("/api/me").then((m) => setMeId(m?.user?.id ?? null)).catch(() => {}); }, []);
   const [boardOpen, setBoardOpen] = useState(false);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
@@ -424,9 +428,12 @@ export default function PartyRoom() {
                           {rigs.map((r) => {
                             const on = r.id === joinRig(rigs, rigId);
                             return (
-                              <Pressable key={r.id} onPress={() => setRigId(r.id)} accessibilityRole="radio" accessibilityState={{ checked: on }} style={[styles.rigChip, on && styles.rigChipOn]}>
-                                <Text style={[styles.rigName, on && { color: colors.acc }]}>{r.name}</Text>
-                                <Text style={styles.rigSub}>{r.computed.label}</Text>
+                              <Pressable key={r.id} onPress={() => setRigId(r.id)} accessibilityRole="radio" accessibilityState={{ checked: on }} style={[styles.rigChip, on && styles.rigChipOn, { flexDirection: "row", alignItems: "center", gap: 10 }]}>
+                                <RigAvatar name={r.name} photo={(r as any).photo} blurhash={(r as any).blurhash} size={36} />
+                                <View>
+                                  <Text style={[styles.rigName, on && { color: colors.acc }]}>{r.name}</Text>
+                                  <Text style={styles.rigSub}>{r.camera.model}{r.telescope.model ? ` · ${r.telescope.model}` : ""}</Text>
+                                </View>
                               </Pressable>
                             );
                           })}
@@ -482,14 +489,7 @@ export default function PartyRoom() {
 
                   {members.length ? (
                     <View testID="party-members">
-                      <Text style={styles.label}>IN THIS ROOM ({members.length})</Text>
-                      <View style={styles.memberChips}>
-                        {members.map((m) => (
-                          <View key={m.id} style={[styles.memberChip, m.is_host && styles.memberChipHost]}>
-                            <Text style={styles.memberChipText}>{m.display_name}{m.is_host ? " · Host" : ""}</Text>
-                          </View>
-                        ))}
-                      </View>
+                      <RoomList members={members} partyId={String(id)} meId={meId} />
                     </View>
                   ) : null}
 

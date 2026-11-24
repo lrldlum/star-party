@@ -1,21 +1,28 @@
-// Profile: Rigs (create, edit, duplicate, delete, default) and the paired ASIAIR.
-import { router, useFocusEffect } from "expo-router";
+// Profile: your avatar (= the active rig's photo, rig-avatars 03/06), Rigs (create, edit, duplicate, delete,
+// make active) and the paired ASIAIR.
+import { router, Stack, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../../src/api";
+import { HeaderAvatar } from "../../src/HeaderAvatar";
+import { ReconnectChip } from "../../src/ReconnectBanner";
+import { RigAvatar } from "../../src/RigAvatar";
+import { Icon } from "../../src/v5/ui";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 
 function Profile() {
-  const [rigs, setRigs] = useState<Rig[]>([]);
+  const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
+  const [me, setMe] = useState<{ name: string } | null>(null);
   const [error, setError] = useState("");
   const a = useAsiair();
 
   const load = useCallback(async () => {
     try {
       setRigs((await api("/api/me/rigs")).rigs || []);
+      api("/api/me").then((m) => setMe({ name: m?.user?.display_name || "You" })).catch(() => {});
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load your rigs.");
@@ -32,6 +39,17 @@ function Profile() {
     }
   }
 
+  function more(r: Rig) {
+    const opts = [...(!r.is_default ? ["Make active"] : []), "Duplicate", "Delete", "Cancel"];
+    const run = (label: string) => {
+      if (label === "Make active") void act(`/api/me/rigs/${r.id}/default`);
+      if (label === "Duplicate") void act(`/api/me/rigs/${r.id}/duplicate`);
+      if (label === "Delete") remove(r);
+    };
+    if (Platform.OS === "ios") ActionSheetIOS.showActionSheetWithOptions({ options: opts, cancelButtonIndex: opts.length - 1, destructiveButtonIndex: opts.indexOf("Delete") }, (i) => run(opts[i]));
+    else Alert.alert(r.name, undefined, opts.map((o) => ({ text: o, style: o === "Cancel" ? "cancel" : o === "Delete" ? "destructive" : "default", onPress: () => run(o) })) as any);
+  }
+
   function remove(r: Rig) {
     Alert.alert(`Delete ${r.name}?`, "Subs and masters you already shot keep their rig details.", [
       { text: "Cancel", style: "cancel" },
@@ -39,42 +57,74 @@ function Profile() {
     ]);
   }
 
+  const active = rigs.find((r) => r.is_default) ?? null;
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
+      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><ReconnectChip /><HeaderAvatar /></View> }} />
       <Text style={s.title}>Profile</Text>
-      <View style={s.head}>
-        <Text style={s.section}>Rigs</Text>
-        <Pressable style={s.add} onPress={() => router.push("/profile/rig")} accessibilityRole="button"><Text style={s.addText}>+ New rig</Text></Pressable>
-      </View>
-      <Text style={s.muted}>Your gear is private. Party members only see a rig's name, camera, scope and field of view on frames you shoot.</Text>
-      {rigs.length === 0 ? (
-        <View style={s.empty}>
-          <Text style={s.emptyTitle}>No rigs yet</Text>
-          <Text style={s.muted}>Add your camera and telescope so stacking and plate solving know your image scale.</Text>
-        </View>
-      ) : null}
-      {rigs.map((r) => (
-        <View key={r.id} style={[s.card, r.is_default && s.cardOn]}>
-          <Pressable onPress={() => router.push({ pathname: "/profile/rig", params: { id: String(r.id) } })} accessibilityRole="button">
-            <View style={s.rowBetween}>
-              <Text style={s.name}>{r.name}</Text>
-              {r.is_default ? <Text style={s.pill}>Default</Text> : null}
-            </View>
-            <Text style={s.muted}>{rigSubtitle(r)}</Text>
-            <View style={s.stats}>
-              <Stat v={`${r.computed.effective_focal_mm.toFixed(0)} mm`} l="Eff. focal" />
-              <Stat v={`f/${r.computed.f_ratio.toFixed(1)}`} l="f-ratio" />
-              <Stat v={`${r.computed.image_scale_arcsec_px.toFixed(2)}″`} l="per pixel" />
-              <Stat v={fovText(r.computed)} l="Field of view" />
-            </View>
-          </Pressable>
-          <View style={s.actions}>
-            {!r.is_default ? <Pressable onPress={() => act(`/api/me/rigs/${r.id}/default`)}><Text style={s.link}>Make default</Text></Pressable> : null}
-            <Pressable onPress={() => act(`/api/me/rigs/${r.id}/duplicate`)}><Text style={s.link}>Duplicate</Text></Pressable>
-            <Pressable onPress={() => remove(r)}><Text style={[s.link, { color: colors.rose }]}>Delete</Text></Pressable>
+      {me ? (
+        <View style={[s.card, s.meCard]} testID="profile-avatar-card">
+          <View>
+            <RigAvatar name={active?.name ? me.name : me.name} photo={active?.photo} blurhash={active?.blurhash} size={88} ring={active?.photo ? colors.acc : undefined} ringGap={3} />
+            {!active?.photo ? (
+              <Pressable style={s.camBadge} onPress={() => router.push({ pathname: "/profile/rig", params: active ? { id: String(active.id), photo: "library" } : { photo: "library" } })}
+                accessibilityRole="button" accessibilityLabel="Add a photo of your rig" testID="profile-add-photo">
+                <Icon name="camera" size={15} color={colors.priInk} />
+              </Pressable>
+            ) : null}
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.name}>{me.name}</Text>
+            {active?.photo ? (
+              <>
+                <Text style={s.gear} numberOfLines={1}>{active.camera.model} · {active.telescope.model}</Text>
+                <Text style={s.mutedSm}>Active rig · shown as your avatar</Text>
+              </>
+            ) : <Text style={s.muted}>Your avatar is your rig. Add a photo of your setup and it shows on party cards and in chat.</Text>}
           </View>
         </View>
+      ) : null}
+      <View style={s.head}>
+        <Text style={s.section}>Rigs{rigs.length ? ` · ${rigs.length}` : ""}</Text>
+        <Pressable style={[s.add, rigs.length > 0 && s.addGhost]} onPress={() => router.push("/profile/rig")} accessibilityRole="button" testID="profile-new-rig">
+          <Text style={[s.addText, rigs.length > 0 && { color: colors.ink }]}>+ New rig</Text>
+        </Pressable>
+      </View>
+      {rigs.length === 0 ? (
+        <>
+          <Text style={s.muted}>Your gear is private. Party members only see your rig photo, name, camera, scope and field of view.</Text>
+          <View style={s.empty} testID="rigs-empty">
+            <View style={s.emptyCircle}><Icon name="camera" size={30} color={colors.acc} /></View>
+            <Text style={[s.emptyTitle, { textAlign: "center" }]}>No rigs yet</Text>
+            <Text style={[s.muted, { textAlign: "center" }]}>Snap your camera + telescope, then pick the gear so stacking knows your image scale.</Text>
+            <View style={{ flexDirection: "row", gap: 10, justifyContent: "center", marginTop: 12 }}>
+              <Pressable style={s.photoBtn} onPress={() => router.push({ pathname: "/profile/rig", params: { photo: "camera" } })} testID="rigs-take-photo">
+                <Icon name="camera" size={15} color={colors.acc} /><Text style={[s.photoBtnText, { color: colors.acc }]}>Take photo</Text>
+              </Pressable>
+              <Pressable style={s.photoBtn} onPress={() => router.push({ pathname: "/profile/rig", params: { photo: "library" } })} testID="rigs-choose-photo">
+                <Icon name="layers" size={15} color={colors.ink} /><Text style={s.photoBtnText}>Choose photo</Text>
+              </Pressable>
+            </View>
+            <Text style={[s.mutedSm, { textAlign: "center", marginTop: 10 }]}>No photo? We'll use a badge like the one above.</Text>
+          </View>
+        </>
+      ) : null}
+      {rigs.map((r) => (
+        <Pressable key={r.id} style={[s.card, s.rigRow, r.is_default && s.cardOn]} onPress={() => router.push({ pathname: "/profile/rig", params: { id: String(r.id) } })}
+          onLongPress={() => more(r)} accessibilityRole="button" accessibilityHint="Long-press for Make active, Duplicate and Delete" testID={`rig-${r.id}`}>
+          <RigAvatar name={r.name} photo={r.photo} blurhash={r.blurhash} size={56} style={{ borderRadius: 14 }} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={s.name} numberOfLines={1}>{r.name}</Text>
+              {r.is_default ? <Text style={s.pill}>ACTIVE</Text> : null}
+            </View>
+            <Text style={s.gear} numberOfLines={1}>{rigSubtitle(r)}</Text>
+            <Text style={s.mutedSm}>{r.computed.image_scale_arcsec_px.toFixed(2)}″/px · {fovText(r.computed)}</Text>
+          </View>
+          <Icon name="chev" size={16} color={colors.ink3} />
+        </Pressable>
       ))}
+      {rigs.length ? <Text style={[s.mutedSm, { marginTop: 10 }]}>Tap a rig to edit. Long-press → <Text style={{ color: colors.ink, fontFamily: font.b }}>Make active</Text> to switch your avatar.</Text> : null}
       <Text style={[s.section, { marginTop: 22 }]}>My ASIAIR</Text>
       <View style={s.card}>
         <Text style={s.name}>{a.pairedHost ? `Paired · ${a.pairedHost}` : "Not paired yet"}</Text>
@@ -109,7 +159,16 @@ const s = StyleSheet.create({
   cardOn: { borderColor: colors.amber },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
-  pill: { color: colors.amber, borderColor: colors.amber, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2, fontFamily: font.b, fontSize: 12, overflow: "hidden" },
+  meCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 12 },
+  camBadge: { position: "absolute", right: -2, bottom: -2, width: 30, height: 30, borderRadius: 15, backgroundColor: colors.pri, borderWidth: 2, borderColor: colors.bg, alignItems: "center", justifyContent: "center" },
+  gear: { color: colors.ink, fontFamily: font.sb, fontSize: 14, marginTop: 2 },
+  mutedSm: { fontFamily: font.r, color: colors.ink3, fontSize: 13, marginTop: 2 },
+  addGhost: { backgroundColor: "transparent", borderWidth: 1, borderColor: colors.line2 },
+  rigRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  emptyCircle: { alignSelf: "center", width: 96, height: 96, borderRadius: 48, borderWidth: 1, borderStyle: "dashed", borderColor: "rgba(98,214,190,0.5)", backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center", marginBottom: 12 },
+  photoBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1, borderColor: colors.line2, backgroundColor: colors.glass },
+  photoBtnText: { color: colors.ink, fontFamily: font.sb, fontSize: 14 },
+  pill: { color: colors.acc, borderColor: "rgba(98,214,190,0.5)", backgroundColor: colors.accBg, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2, fontFamily: font.b, fontSize: 12, overflow: "hidden" },
   stats: { flexDirection: "row", gap: 6, marginTop: 10 },
   stat: { flex: 1, backgroundColor: colors.field, borderRadius: 14, padding: 8 , fontSize: 16},
   statV: { color: colors.ink, fontFamily: font.b, fontSize: 14 },
