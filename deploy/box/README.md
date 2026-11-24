@@ -35,8 +35,13 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
   (installed builds also follow `starparty-config` `server.json`).
   `docker compose up` is run without `--build`. If images were wiped, build them from the live commit (see `/workspace/astro/live_commit.txt`), not from a newer main, then `up -d --no-build`.
 - `ensure-packages.sh`: idempotent install of docker.io, the compose plugin, and cloudflared. Prefers `/workspace/astro/deploy/packages/*.deb` (outside the repo, not in dist/build/.cache); otherwise Debian apt + the official Cloudflare GitHub .deb, and saves a copy there. Called by `start-supervisor.sh`, every supervisor loop, and `restore.sh`.
-- `cf-edge-forward.py` is committed here and installed to /usr/local/bin by restore.sh / supervisor.sh; cloudflared runs with
-  `--edge 127.0.0.1:7844 --protocol http2` so its edge connection goes through the forwarder (CONNECT via the egress proxy).
+- `cf-edge-forward.py` is committed here and installed to /usr/local/bin by restore.sh / supervisor.sh. It listens on four
+  local ports (`7844,7845,7846,7847`, alternating primary upstream across `region1` and `region2.v2.argotunnel.com:7844` with
+  fallback and TCP keepalives) and `cloudflared` runs with one `--edge 127.0.0.1:<port>` per listening port plus `--protocol http2`.
+  - Quick tunnels (`trycloudflare.com`) force `ha-connections=1`, so four `--edge` endpoints prevent exhausting a single-edge
+    pool (`there are no free edge addresses left to resolve to`) and cut drop recovery from 1–6 min backoff to ~1–2 s.
+  - A named Cloudflare Tunnel (free tier, once approved) uses the same four ports with `--ha-connections 4` for four
+    simultaneous active connections across both regions (zero-downtime failover on single edge drops).
 
 ## Stable server URL (publish-server-config.sh)
 
