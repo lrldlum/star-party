@@ -37,6 +37,9 @@ STATE=${TUNNEL_RECOVER_STATE:-$ASTRO/tunnel_recover.state}
 URL_FILE=${URL_FILE:-$ASTRO/tunnel_url.txt}
 LOCAL_HEALTH_URL=${LOCAL_HEALTH_URL:-http://127.0.0.1:8741/api/health}
 CF_PATTERN='cloudflared tunnel --url http://127.0.0.1:8741'
+CF_EDGE_HOST=${CF_EDGE_HOST:-127.0.0.1}
+CF_EDGE_PORTS=${CF_EDGE_PORTS:-"7844 7845 7846 7847"}
+CF_EDGE_FORCE_ALL=${CF_EDGE_FORCE_ALL:-0}
 MIN_FAILS=${MIN_FAILS:-2}
 FAIL_WINDOW_SEC=${FAIL_WINDOW_SEC:-600}
 RATE_LIMIT_SEC=${RATE_LIMIT_SEC:-900}
@@ -46,9 +49,48 @@ DRY_RUN=${DRY_RUN:-0}
 
 log() { echo "$(date -Iseconds) $*" >> "$SLOG"; }
 
+# Emit --edge <host>:<port> flags for every listening port in CF_EDGE_PORTS
+# (read-only /proc/net/tcp check so we never poke the live forwarder).
+# Falls back to the first configured port (7844) if none are listening yet.
+edge_flags() {
+  python3 - "$CF_EDGE_HOST" "$CF_EDGE_PORTS" "$CF_EDGE_FORCE_ALL" <<'EOF'
+import ipaddress, sys
+host, raw_ports, force_all = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+ports = [int(p) for p in raw_ports.replace(",", " ").split() if p.strip()]
+if not ports:
+    ports = [7844]
+if force_all:
+    chosen = ports
+else:
+    # /proc/net/tcp stores IPv4 in little-endian hex (e.g. 127.0.0.1 -> 0100007F) and state 0A = LISTEN.
+    ip_bytes = ipaddress.IPv4Address(host).packed
+    want_ips = {ip_bytes[::-1].hex().upper(), "00000000"}
+    listening = set()
+    try:
+        with open("/proc/net/tcp") as fh:
+            next(fh, None)
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 4 or parts[3] != "0A":
+                    continue
+                ip_hex, port_hex = parts[1].split(":")
+                if ip_hex.upper() in want_ips:
+                    listening.add(int(port_hex, 16))
+    except OSError:
+        listening = set(ports)
+    chosen = [p for p in ports if p in listening] or [ports[0]]
+print(" ".join(f"--edge {host}:{p}" for p in chosen))
+EOF
+}
+
 # Exact start command used by supervisor.sh ensure_cloudflared — keep these in lockstep.
 start_quick_tunnel() {
-  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --url http://127.0.0.1:8741 --edge 127.0.0.1:7844 --protocol http2 --no-autoupdate --no-prechecks >> "$LOG" 2>&1 &)
+  local -a edges=()
+  local tok
+  for tok in $(edge_flags); do
+    edges+=("$tok")
+  done
+  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --url http://127.0.0.1:8741 "${edges[@]}" --protocol http2 --no-autoupdate --no-prechecks >> "$LOG" 2>&1 &)
 }
 
 cf_pid() { pgrep -f "$CF_PATTERN" | head -1; }
@@ -479,8 +521,9 @@ SH
 
 case "${1:-run}" in
   start) start_quick_tunnel ;;
+  edge-flags) edge_flags ;;
   selftest) selftest ;;
   decide) shift; decide "$@" ;;
   run) run ;;
-  *) echo "usage: $0 [run|start|selftest|decide]" >&2; exit 2 ;;
+  *) echo "usage: $0 [run|start|edge-flags|selftest|decide]" >&2; exit 2 ;;
 esac

@@ -48,8 +48,8 @@ ensure_backup() {
 }
 
 ensure_forwarder() {
-  [ -x /usr/local/bin/cf-edge-forward.py ] || sudo -n install -m 755 "$OPS/cf-edge-forward.py" /usr/local/bin/cf-edge-forward.py
   pgrep -f 'cf-edge-forward.py' >/dev/null && return 0
+  sudo -n install -m 755 "$OPS/cf-edge-forward.py" /usr/local/bin/cf-edge-forward.py
   log "edge forwarder not running; starting it"
   (cd "$REPO" && nohup python3 /usr/local/bin/cf-edge-forward.py >> "$ASTRO/cf-edge-forward.log" 2>&1 &)
 }

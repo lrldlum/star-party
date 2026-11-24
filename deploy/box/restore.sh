@@ -87,7 +87,8 @@ fi
 if ! pgrep -f 'cloudflared tunnel --url http://127.0.0.1:8741' >/dev/null; then
   say "starting quick tunnel (http2 via forwarder; URL WILL change)"
   echo "=== restore.sh $(date -u +%FT%TZ)" >> "$ASTRO/tunnel.log"
-  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 setsid nohup cloudflared tunnel --url http://127.0.0.1:8741 --edge 127.0.0.1:7844 --protocol http2 --no-autoupdate --no-prechecks >> "$ASTRO/tunnel.log" 2>&1 < /dev/null &)
+  read -r -a _edges <<< "$("$OPS/recover-stale-tunnel.sh" edge-flags)"
+  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 setsid nohup cloudflared tunnel --url http://127.0.0.1:8741 "${_edges[@]}" --protocol http2 --no-autoupdate --no-prechecks >> "$ASTRO/tunnel.log" 2>&1 < /dev/null &)
   sleep 8
 fi
 "$OPS/start-supervisor.sh"
