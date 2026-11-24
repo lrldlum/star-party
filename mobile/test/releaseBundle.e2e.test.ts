@@ -9,7 +9,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const FORBIDDEN = ["127.0.0.1:8741", "10.0.2.2:8741", "trycloudflare"];
+// exp+stacktogether: the expo-dev-client scheme must not reach a release build (QA APK 1b99cdf P3-D).
+const FORBIDDEN = ["127.0.0.1:8741", "10.0.2.2:8741", "trycloudflare", "exp+stacktogether"];
 
 for (const platform of ["ios", "android"] as const) {
   test(`P3-1: ${platform} release bundle has no ${FORBIDDEN.join(" / ")}`, { timeout: 30 * 60_000 }, () => {

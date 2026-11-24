@@ -7,3 +7,6 @@ mobile/.expo/
 data/
 *.fits
 .DS_Store
+mobile/android/
+mobile/ios/
+mobile/apk-out/

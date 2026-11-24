@@ -42,8 +42,8 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
+    "android": "APP_VARIANT=development expo run:android",
+    "ios": "APP_VARIANT=development expo run:ios",
     "web": "expo start --web",
     "test:asiair": "tsx --test --test-concurrency=1 test/asiair.unit.test.ts test/asiair.e2e.test.ts",
     "test:asiair:unit": "tsx --test test/asiair.unit.test.ts",
@@ -55,7 +55,8 @@
     "test:auth": "tsx --test test/authStorage.unit.test.ts",
     "test:release-bundle": "tsx --test --test-concurrency=1 test/releaseBundle.e2e.test.ts",
     "bump-build": "node tools/bump-build.mjs",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package",
+    "test:android-release": "bash tools/android-release-check.sh"
   },
   "private": true
 }
