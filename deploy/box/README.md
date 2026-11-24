@@ -40,8 +40,15 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
   fallback and TCP keepalives) and `cloudflared` runs with one `--edge 127.0.0.1:<port>` per listening port plus `--protocol http2`.
   - Quick tunnels (`trycloudflare.com`) force `ha-connections=1`, so four `--edge` endpoints prevent exhausting a single-edge
     pool (`there are no free edge addresses left to resolve to`) and cut drop recovery from 1–6 min backoff to ~1–2 s.
-  - A named Cloudflare Tunnel (free tier, once approved) uses the same four ports with `--ha-connections 4` for four
-    simultaneous active connections across both regions (zero-downtime failover on single edge drops).
+  - A named Cloudflare Tunnel uses the same four ports. cloudflared 2026.11.1 opens four HA connections by default
+    (the `--ha-connections` flag is no longer listed; metrics show `cloudflared_tunnel_ha_connections 4`). That
+    covers a single-edge drop, but not a shared egress-proxy outage (P2-2b).
+  - P2-2b: the forwarder retries CONNECT with a short timeout and backoff (default 90 s budget, both regions raced)
+    so a ~100 s egress black hole does not immediately EOF cloudflared into a 16–32 s reconnect sleep. Protocol
+    stays `http2` (QUIC/UDP cannot pass the HTTP CONNECT egress proxy; `--edge-ip-version` has no effect because
+    `--edge` is 127.0.0.1 and box DNS for argotunnel hosts is the fake 198.18.0.1). `tunnel-public-alert.sh`,
+    called from the /ready watch, logs `TUNNEL_PUBLIC_DOWN` and writes `$ASTRO/tunnel_public_down.state` when
+    the public URL is down for more than 30 s. See `/workspace/astro/plans/P22B_EDGE_DROPS.md`.
 
 ## Stable server URL (publish-server-config.sh)
 

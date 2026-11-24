@@ -99,6 +99,16 @@ poll() {
       log "restarted: pid $(pgrep -f "$NAMED_CF_PATTERN" | head -1) /ready=$(ready_code "$addr")"
       ;;
   esac
+  public_alert
+}
+
+# P2-2b: record TUNNEL_PUBLIC_DOWN when the public URL is non-200 for >30 s.
+# Never restarts anything. Disabled in selftest (PUBLIC_ALERT=0) so we don't
+# probe the live URL from a unit test.
+public_alert() {
+  [ "${PUBLIC_ALERT:-1}" = 0 ] && return 0
+  [ -x "$OPS/tunnel-public-alert.sh" ] || return 0
+  "$OPS/tunnel-public-alert.sh" once >/dev/null 2>&1 || true
 }
 
 supervisor_alive() {
@@ -189,7 +199,7 @@ SH
     SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/state"
     URL_FILE="$td/url" CF_EDGE_PORTS=1 CF_EDGE_FORCE_ALL=1 WAIT_URL_SEC=15 LOCAL_HEALTH_URL=https://ready-watch-selftest.invalid/
     TUNNEL_WATCHDOG_CMD=true TUNNEL_PUBLISH_CMD=true SUPERVISOR_PIDFILE="$td/supervisor.pid" WATCH_PIDFILE="$td/watch.pid"
-    READY_INTERVAL=2 READY_FAILS=2 READY_MIN_GAP=3 READY_FREEZE_SEC=60)
+    READY_INTERVAL=2 READY_FAILS=2 READY_MIN_GAP=3 READY_FREEZE_SEC=60 PUBLIC_ALERT=0)
   local pat="cloudflared tunnel --config $td/nt/config.yml"
   count() { pgrep -f "$pat" | wc -l; }
   pidf() { cat "$td/nt/cloudflared-named.pid" 2>/dev/null; }

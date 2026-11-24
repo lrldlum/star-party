@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-24 21:30 UTC
+Last updated: 2026-11-24 22:52 UTC
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -20,6 +20,13 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   - Fixed and deployed live at 21:17 UTC: `tunnel-ready-watch.sh` polls /ready every 15 s (see Known).
   - Test-timing lesson: a fresh start counts as a restart, so the next /ready restart waits READY_MIN_GAP (90 s). Back-to-back
     tests therefore look slower than a real outage.
+- **P2-2b (watch cannot shorten a ~2 min outage): the shared egress path, not Cloudflare.**
+  - All four forwarder ports go through 127.0.0.1:8791. When that proxy EOFs CONNECT (~90 s grace, plus box OOM or a
+    host VM fork), both regions fail together and cloudflared backs off 16–32 s more.
+  - Root cause and deploy plan: `/workspace/astro/plans/P22B_EDGE_DROPS.md` and `deploy/box/named-tunnel/P22B_EDGE_DROPS.md`.
+  - Fix is on branch `tunnel-edge-resilience` (off-live). 100 s black-hole test: before 126.0 s (26.0 s after the path
+    returned), after 102.1 s (2.1 s after). Not live; needs Justin's OK. Do not restart the 7844-7847 forwarder
+    without a plan that leaves the OTA tunnel on those ports.
 - **QA IPA d8683d1 findings, fixed on main with a repro test each (failed before the fix, passes after):**
   - P2-1 chat `reconcileTail` dropped newer messages: `6ff387c`
   - P3-3 `readRange` unhandled rejections: `0570061`
@@ -92,8 +99,13 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 4. Chief Of Staff updates the tunnel-watch routine prompt for named mode (NAMED_TUNNEL.md, "Tunnel-watch routine
    prompt").
    - TUNNEL_RESTART lines may now end in `reason=ready_fail(...)`.
+   - P2-2b also writes `TUNNEL_PUBLIC_DOWN` / `TUNNEL_PUBLIC_UP` and `$ASTRO/tunnel_public_down.state` (after a
+     live deploy of branch `tunnel-edge-resilience`).
 5. **Next approved api image rebuild:** ships the rebuilt SPA (P2-1 chat fix for web users). Not done yet; it needs
    Justin's OK.
+6. **P2-2b live deploy of `tunnel-edge-resilience`:** needs Justin's OK. Plan in
+   `/workspace/astro/plans/P22B_EDGE_DROPS.md`. Preferred option keeps the OTA/quick forwarder on 7844–7847 and
+   starts the new forwarder on 7854–7857 for named only.
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.

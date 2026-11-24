@@ -133,7 +133,7 @@ start_named_tunnel() {
   for tok in $(edge_flags); do
     edges+=("$tok")
   done
-  (exec 8>&- 9>&-; cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate run >> "$LOG" 2>&1 &)
+  (exec 8>&- 9>&-; cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate --no-prechecks run >> "$LOG" 2>&1 &)
   write_named_pidfile
   [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ] && exec 8>&-
   return 0
