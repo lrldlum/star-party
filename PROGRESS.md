@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-24 19:40 UTC
+Last updated: 2026-11-24 21:30 UTC
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -15,6 +15,18 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - **Recovery that required two failed checks 5 minutes apart: too slow.** At 18:27:32 the check ran 1 s before
   Cloudflare's rejection, and the box could freeze again before the next loop. Fixed in `35fc9f0` (terminal fast
   path + 30 s recheck); it auto-recovered at 18:54 and 19:27 UTC.
+- **Named tunnel caught only by the 5-min loop: too slow (QA P2-2).**
+  - All 4 edge connections dropped at once: 530 for 2 min 14 s at 19:52 UTC, and again at 20:55 UTC.
+  - Fixed and deployed live at 21:17 UTC: `tunnel-ready-watch.sh` polls /ready every 15 s (see Known).
+  - Test-timing lesson: a fresh start counts as a restart, so the next /ready restart waits READY_MIN_GAP (90 s). Back-to-back
+    tests therefore look slower than a real outage.
+- **QA IPA d8683d1 findings, fixed on main with a repro test each (failed before the fix, passes after):**
+  - P2-1 chat `reconcileTail` dropped newer messages: `6ff387c`
+  - P3-3 `readRange` unhandled rejections: `0570061`
+  - P3-1 release-bundle leftovers: `15a910f`
+  - P3-2 build number: `1b99cdf`
+- **The tracked SPA export must be rebuilt after mobile/src changes:** `scripts/build_webapp.sh`; done in `b1c8d1d`.
+- **Box load:** a gradle Android build (load ~180) made a 1 s test take 30 min. Run heavy suites in the background.
 - **Permanent address on polaroytech.com: not pursued.**
   - It needs a Squarespace/Google-Admin nameserver change, and Justin won't do Squarespace sign-ins.
   - Cloudflare partial setup is the Business plan ($200/mo), and subdomain delegation is Enterprise-only.
@@ -26,7 +38,11 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 
 ## Known
 - **Live:**
-  - main `d8683d1`; api/worker images built from `a1b5c85` (backend identical).
+  - main `3d6cfb0`, which merged `tunnel-ready-check` `6e45c72`.
+  - deploy/box scripts are live from this tree. api/worker images are still built from `a1b5c85`.
+  - The backend code is the same, but the SPA export changed in `b1c8d1d`; it ships only with the next approved image build.
+  - Named config has `metrics: 127.0.0.1:20290`, `retries: 10`, `grace-period: 5s`. Pre-P2-2 copy:
+    `named-tunnel/config.yml.pre-p22`; old main is in `named-tunnel/p22_old_main.txt` (`b1c8d1d`).
   - Named tunnel `starparty-box` da58b7bf-65bd-443c-a8f7-32c912a535e1, via cf-edge-forward 7844-7847, http2.
   - `/workspace/astro/tunnel.env` sets `TUNNEL_MODE=named`.
   - server.json (lrldlum/starparty-config) is commit `ca9ccf6` and points at https://app.polaroystarparty.com.
@@ -34,20 +50,37 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   - Runs every 5 min: restarts a missing named cloudflared, and restarts on 530 / 'Tunnel not found'.
   - Watchdog writes tunnel_status.json (with "mode"); the publisher keeps server.json on the named URL.
   - Resilience was tested at the cutover: killed, restarted within one loop, same URL.
-- **Quick tunnel:** pid 1874387 (`establishing-aruba-email-afterwards`) is still running but no longer supervised,
-  for clients that haven't switched yet.
+- **tunnel-ready-watch (P2-2, live since 21:19 UTC):**
+  - pid in /workspace/astro/tunnel-ready-watch.pid; the supervisor keeps it alive, and it exits when the supervisor dies.
+  - Polls `127.0.0.1:20290/ready` every 15 s.
+  - Restarts after 2 failed polls (at most one per 90 s), starts a missing cloudflared within 1 poll, and rewrites
+    `named-tunnel/cloudflared-named.pid`.
+  - All named starts go through `$ASTRO/tunnel-restart.lock`.
+  - Live tests:
+    - kill → 200 again in 12.4 s, new pid in the pidfile, 1 process, no alert;
+    - SIGSTOP (/ready 000) → restarted, 200 after 90.8 s (held by the 90 s gap after the kill test), same-URL TUNNEL_RESTART line.
+  - tunnel.log is shared with the quick tunnel, so its 'Tunnel not found' lines also appear there.
+- **Quick tunnel:** pid 1874387 (`establishing-aruba-email-afterwards`) is still running, unsupervised.
+  - Cloudflare expired it about 21:20 UTC ('Tunnel not found'); its URL answers 000.
+  - Clients follow server.json to the permanent URL.
 - **Apps:** they accept any https server from server.json (mobile/src/serverConfig.ts). The web app at / is
   same-origin. The Mac launcher follows server.json.
 - **Tests:**
-  - mobile `npm test` 217/217
-  - `deploy/box/recover-stale-tunnel.sh selftest` all pass
-  - backend pytest 370 passed / 1 skipped (as of 1612430)
-  - QA scripts in deploy/box/named-tunnel/qa/: smoke.mjs, profile.cjs, cleanup.sh
+  - mobile `npm test` 225/225 (`b1c8d1d`), `tsc` clean, asiair unit 9/9.
+  - `npm run test:release-bundle`: iOS and Android release bundles have no 8741 or trycloudflare strings.
+  - `recover-stale-tunnel.sh selftest` and `tunnel-ready-watch.sh selftest` all pass.
+    - Under load, ready-watch had 1 timing flake in 4 runs.
+  - `named-tunnel/qa/ready-watch-offlive.sh` (real cloudflared, fake creds) all pass.
+  - backend pytest via sp-pytest.sh: 369 passed / 1 skipped / 1 failed.
+    - The failure is test_webapp_unified: `/docs` is not mounted in the harness container.
+    - The backend code is identical to the live one.
+  - QA scripts in deploy/box/named-tunnel/qa/: smoke.mjs, profile.cjs, cleanup.sh, ready-watch-offlive.sh
 - **Rollback:** deploy/box/NAMED_TUNNEL.md "Rollback" (tunnel) and
   /workspace/astro/backups/predeploy-v5-20261124_125520/README.txt (v5 engine).
 
 ## Next
-1. **IPA rebuild with the new eas.json, via Chief Of Staff.**
+1. **IPA rebuild from main (build 2: P2-1, P3-1, P3-2, P3-3 fixes), via Chief Of Staff.**
+   - Run `npm run bump-build` first for any later build, and `npm run test:release-bundle`.
    - Justin runs `eas login` (polaroytech) on his Mac.
    - Unpack `git archive HEAD:mobile` from main, then `eas build --platform ios --profile preview --local`, then
      `deploy/ota/ota-publish.sh <ipa>`.
@@ -58,14 +91,18 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
    never matches the OTA tunnel.
 4. Chief Of Staff updates the tunnel-watch routine prompt for named mode (NAMED_TUNNEL.md, "Tunnel-watch routine
    prompt").
+   - TUNNEL_RESTART lines may now end in `reason=ready_fail(...)`.
+5. **Next approved api image rebuild:** ships the rebuilt SPA (P2-1 chat fix for web users). Not done yet; it needs
+   Justin's OK.
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.
   Don't stop, restart or reconfigure them.
 - **`/workspace/astro/tunnel.env` and tunnel credentials:**
   - Files: `/workspace/astro/named-tunnel/credentials.json`, `config.yml` and `~/.cloudflared/cert.pem`.
-  - Never print, copy, commit or edit them.
-  - Change tunnel.env only for an approved cutover or rollback.
+  - Never print, copy or commit them.
+  - Edit config.yml / tunnel.env only for an approved change (P2-2 added the metrics, retries and grace-period lines
+    with Justin's OK, 2026-11-24 3:53 PM ET) or for a rollback.
 - **App Store / TestFlight:** no submissions, uploads or agreement acceptance.
 - **Justin's Mac:** never delete anything on it. Add files only (for example under ~/starparty-build/).
 - User 4 (justin.l.belanger@gmail.com), party 3, stack fc32ed885bdb.
