@@ -111,6 +111,20 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 
 ## rig-features log
 - 21:55 UTC: merged main 0ad4ead (PROGRESS.md conflict only).
+- 22:00 UTC: 46115e3 step 12 raw retention (raw lights kept until 1 day after party end, worker sweep, masters kept, disk guard 15 GB with raw_guard + disk_low/disk_ok events, Download sheet raw line). backend test_raw_retention 13 pass (keep test fails on main: KeyError 'raw'); mobile rawRetention 4 pass.
+- 22:06 UTC: CDS tweaks (darkflat order approved): wizard flatDarkLines (one line at SE), Library sortMasters Flats · Flat darks · Darks · Bias + "Master flat dark", calibration_status (only a missing flat warns; flats+flat darks = calibrated) backend + mobile, SubDetails quiet offset row. backend 39 pass (cal status/darkflat/raw), mobile 243/243, tsc clean.
+- 22:30 UTC: QA darkflat 581ad03 CHANGES REQUIRED -> fixed (6095d46 + this commit): P2-A 0.5 %, P2-B flat darks validated phone+engine (note, skipped, event, amber live line), P3-A..E, P3-F (Q1 base repro fails on c22db1f with 10.7 %). Reply: /workspace/astro/plans/DARKFLAT_QA_RESPONSE.md. Found + fixed a step-12 regression: recalibrate skipped lights redone on 4 flats when the 5th landed (test_recalibrate hid it behind its first assertion); now only lights fully calibrated ON ARRIVAL are exempt (full_on_arrival), and stale mirrors it.
+- 22:30 UTC: avatar UI started: worktree mobile/node_modules is now a real dir of symlinks into the live checkout's node_modules + real copies of expo-image-picker 58.0.10, expo-image-manipulator 58.0.16 and their dep expo-image-loader (staged in /workspace/astro/rf-mods). The live checkout's node_modules is untouched.
+- 22:45 UTC: avatar UI part 2 (b856fcc) + CDS build screens:
+  - Avatar UI part 2 committed: rig editor photo/crop/"Use as my avatar"/filter, Profile avatar card + rig rows + empty state, Tools sheet "In this room", photo upload (web postFileWeb / native nativeUpload).
+  - Suites @ b856fcc: backend full 457 passed / 1 skipped / 0 failed; mobile 260/260, tsc clean.
+  - Build screens 01–10 + Library›Masters saved to design/redesign_v5/rig_avatars/build_screens/ (README there lists built vs not built). 11–25 not built yet.
+  - Tooling: /workspace/astro/rf-shots/{mock_server.py,shoot.py} (mock on 127.0.0.1:18471; 8791 was already taken by another process, left alone).
+  - Open: package-lock not updated for expo-image-picker/manipulator; expo-image-loader is a transitive dep.
+- 23:00 UTC: 4742260 package-lock: expo-image-picker 58.0.10, expo-image-manipulator 58.0.16 and their required dependency **expo-image-loader 58.0.3** (covered by the approval, listed here per Justin).
+- 23:00 UTC: 482b5e5 QA b856fcc re-review (CHANGES REQUIRED, small): R1/R2 in-stack flat darks use the phone's temp rule (unknown or within 5 C; library reuse keeps +-2 C), R3 Dark_ back to darks only when darks are on, get_stack party-end cache 60 s, P3-E for library master darks. QA tests adopted unedited; each fails on b856fcc. Backend full 461 passed / 1 skipped; mobile 262/262.
+- 23:05 UTC: 3a09ab5 raw retention gaps: calibration raws + caches go at party end + 1 day (masters + provenance kept); solo stacks 1 day after the last upload; cleared stacks refuse re-stack/re-calibration/new frames (409); app shows "Raw frames no longer available". 7 new/updated backend tests fail on 482b5e5, pass now; mobile 264/264.
+- Next: step 8 leaderboard backend, then screens 11–25 + shots, then the web bundle rebuild.
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.
@@ -123,15 +137,3 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - **App Store / TestFlight:** no submissions, uploads or agreement acceptance.
 - **Justin's Mac:** never delete anything on it. Add files only (for example under ~/starparty-build/).
 - User 4 (justin.l.belanger@gmail.com), party 3, stack fc32ed885bdb.
-- 22:00 UTC: 46115e3 step 12 raw retention (raw lights kept until 1 day after party end, worker sweep, masters kept, disk guard 15 GB with raw_guard + disk_low/disk_ok events, Download sheet raw line). backend test_raw_retention 13 pass (keep test fails on main: KeyError 'raw'); mobile rawRetention 4 pass.
-- 22:06 UTC: CDS tweaks (darkflat order approved): wizard flatDarkLines (one line at SE), Library sortMasters Flats · Flat darks · Darks · Bias + "Master flat dark", calibration_status (only a missing flat warns; flats+flat darks = calibrated) backend + mobile, SubDetails quiet offset row. backend 39 pass (cal status/darkflat/raw), mobile 243/243, tsc clean.
-- 22:30 UTC: QA darkflat 581ad03 CHANGES REQUIRED -> fixed (6095d46 + this commit): P2-A 0.5 %, P2-B flat darks validated phone+engine (note, skipped, event, amber live line), P3-A..E, P3-F (Q1 base repro fails on c22db1f with 10.7 %). Reply: /workspace/astro/plans/DARKFLAT_QA_RESPONSE.md. Found + fixed a step-12 regression: recalibrate skipped lights redone on 4 flats when the 5th landed (test_recalibrate hid it behind its first assertion); now only lights fully calibrated ON ARRIVAL are exempt (full_on_arrival), and stale mirrors it.
-- 22:30 UTC: avatar UI started: worktree mobile/node_modules is now a real dir of symlinks into the live checkout's node_modules + real copies of expo-image-picker 58.0.10, expo-image-manipulator 58.0.16 and their dep expo-image-loader (staged in /workspace/astro/rf-mods). The live checkout's node_modules is untouched.
-
-
-### 22:45 UTC: avatar UI part 2 (b856fcc) + CDS build screens
-- Avatar UI part 2 committed: rig editor photo/crop/"Use as my avatar"/filter, Profile avatar card + rig rows + empty state, Tools sheet "In this room", photo upload (web postFileWeb / native nativeUpload).
-- Suites @ b856fcc: backend full 457 passed / 1 skipped / 0 failed; mobile 260/260, tsc clean.
-- Build screens 01–10 + Library›Masters saved to design/redesign_v5/rig_avatars/build_screens/ (README there lists built vs not built). 11–25 not built yet.
-- Tooling: /workspace/astro/rf-shots/{mock_server.py,shoot.py} (mock on 127.0.0.1:18471; 8791 was already taken by another process, left alone).
-- Open: package-lock not updated for expo-image-picker/manipulator; expo-image-loader is a transitive dep.
