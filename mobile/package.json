@@ -52,7 +52,8 @@
     "test:asiair-write": "tsx --test test/asiair.write.e2e.test.ts",
     "test:wizard": "tsx --test test/wizard.unit.test.ts",
     "test:auth": "tsx --test test/authStorage.unit.test.ts",
-    "test:release-bundle": "tsx --test --test-concurrency=1 test/releaseBundle.e2e.test.ts"
+    "test:release-bundle": "tsx --test --test-concurrency=1 test/releaseBundle.e2e.test.ts",
+    "bump-build": "node tools/bump-build.mjs"
   },
   "private": true
 }
