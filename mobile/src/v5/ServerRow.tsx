@@ -40,7 +40,7 @@ export function ServerRow({ server, setValue, reach, check }: ReturnType<typeof 
       {open && !same ? (
         <View style={{ marginTop: 10, gap: 8 }}>
           <TextInput style={s.field} autoCapitalize="none" autoCorrect={false} keyboardType="url" value={server} onChangeText={setValue}
-            onEndEditing={() => check()} placeholder="https://example.trycloudflare.com" placeholderTextColor={colors.ink3} testID="server-input" />
+            onEndEditing={() => check()} placeholder="https://app.polaroystarparty.com" placeholderTextColor={colors.ink3} testID="server-input" />
           <Pressable onPress={async () => { await setServer(server.trim()); void check(); }} style={s.save}><Text style={s.saveText}>Save server</Text></Pressable>
         </View>
       ) : null}
