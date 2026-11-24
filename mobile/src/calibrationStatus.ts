@@ -58,3 +58,14 @@ export function offsetText(o: SubOffset): string | null {
   const r = offsetRow(o);
   return r ? `${r.label} · ${r.value}` : null;
 }
+
+/** QA P2-B: flat darks the server left out because they don't match the flats, as visible lines (yours only). */
+export function skippedCalibrationLines(state: { masters?: Record<string, Record<string, { skipped?: Record<string, { note?: string }> }>> } | null | undefined,
+  member?: string | number | null): string[] {
+  const out: string[] = [];
+  for (const [m, rigs] of Object.entries(state?.masters ?? {})) {
+    if (member != null && m !== String(member)) continue;
+    for (const info of Object.values(rigs ?? {})) for (const sk of Object.values(info?.skipped ?? {})) if (sk?.note) out.push(sk.note);
+  }
+  return out;
+}

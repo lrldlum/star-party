@@ -533,8 +533,9 @@ export const asiair = {
         all.push(...(await listLights(conn, share)));
         found.push(...(await listCalibration(conn, share, ["flat", "dark", "bias", "darkflat"])));
       }
-      // ASIAIR flat darks are Bias_/Dark_ frames at the flats' exposure: file them as darkflat.
-      const tagged = tagFlatDarks(found, [...new Set(all.map((l) => l.meta.exptime).filter((e): e is number => !!e))]);
+      // ASIAIR flat darks are Bias_/Dark_ frames at the flats' exposure: file them as darkflat. A Dark_ that matches
+      // the PICKED lights' exposure goes back to the darks in pickCalibration (QA P3-D), not here.
+      const tagged = tagFlatDarks(found);
       flatDarkPaths = tagged.flatDarks;
       for (const f of tagged.files) cal[f.frameType as "flat" | "dark" | "bias" | "darkflat"].push(f);
       if (withHeaders) await readHeaders(conn, all.slice(-50));
@@ -682,6 +683,8 @@ export const asiair = {
     const stack = await this.usePartyStack(o.partyId, o.partyName, o.rigId ?? null);
     // Exactly the subs ticked in the picker, plus a capped, matching set of the chosen calibration.
     let cal = calibrationPlan(state.calibration, o.lights, { flats: o.flats, darks: o.darks }).files;
+    // A Dark_ frame the plan gave back to the darks (it matches these lights) uploads as a dark (QA P3-D).
+    for (const f of cal) if (f.frameType === "dark") flatDarkPaths.delete(f.path);
     // QA 263bb4b P2-2a: masters this member already has from an earlier party that match these lights (camera, gain,
     // binning, dark exposure, sensor temperature within 2 C; flats: same night and filter) calibrate from the first
     // light, and those frames are not copied again (0 s of ASIAIR reading).

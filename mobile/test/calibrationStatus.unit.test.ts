@@ -56,3 +56,11 @@ test("sub details list: offset is the last, quiet row; estimated path reads 'Off
   assert.deepEqual(c, [{ label: "Offset estimated", value: "502 ADU", quiet: true }]);
   assert.equal(subDetailRows({ offset: { source: "none" } }).length, 0);
 });
+
+test("QA P2-B: flat darks the server left out are shown, only for the caller", async () => {
+  const { skippedCalibrationLines } = await import("../src/calibrationStatus");
+  const st = { masters: { "4": { r1: { skipped: { darkflat: { note: "2 flat darks not used: different gain from the flats" } } } }, "5": { r: { skipped: { darkflat: { note: "x" } } } } } };
+  assert.deepEqual(skippedCalibrationLines(st, "4"), ["2 flat darks not used: different gain from the flats"]);
+  assert.deepEqual(skippedCalibrationLines({ masters: { "4": { r1: {} } } }, "4"), []);
+  assert.deepEqual(skippedCalibrationLines(null, "4"), []);
+});

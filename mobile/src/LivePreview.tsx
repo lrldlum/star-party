@@ -10,6 +10,7 @@ import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
 import { colors, font, glassCard } from "./theme";
+import { skippedCalibrationLines } from "./calibrationStatus";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
 
@@ -24,6 +25,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
   const accepted = stack?.accepted_count ?? 0;
   const cal = stack?.calibration_frames || {};
   const calText = Object.entries(cal).map(([k, n]) => `${n} ${k}`).join(", ");
+  const skipped = skippedCalibrationLines(stack?.calibration_state, stack?.me ?? null);
 
   let empty = "Waiting for the first sub. Use Upload from ASIAIR to start the live stack.";
   if (received > 0) empty = `Stacking first subs… (${received} received)`;
@@ -53,6 +55,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
         {shown ? ` · v${(shown.match(/[?&]v=(\d+)/) || [])[1] ?? "?"} at ${time(shownAt)}` : ""}
       </Text>
+      {skipped.map((t) => <Text key={t} style={{ fontFamily: font.r, color: colors.warn, fontSize: 12.5, marginTop: 4 }} testID="cal-skipped">{t}</Text>)}
     </View>
   );
 }

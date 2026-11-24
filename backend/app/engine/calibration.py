@@ -215,8 +215,9 @@ class CalibrationSet:
             cal.notes.append(f"master dark from {len(images)} frames ({cal.dark_exptime:g}s)")
             cal.hot_pixels = hot_pixel_map(cal.dark, cal.bias, hot_sigma)
         if flats:
-            images, _ = _load_all(flats)
+            images, fexps = _load_all(flats)
             flat = combine(images)
+            flat_exp = float(np.median(fexps)) if fexps else 0.0
             if dark_flats:
                 df, _ = _load_all(dark_flats)
                 cal.darkflat = combine(df)
@@ -226,6 +227,10 @@ class CalibrationSet:
                 cal.darkflat = np.asarray(darkflat_master, dtype=np.float32)
                 flat = flat - cal.darkflat
                 cal.notes.append("flat dark-subtracted with a saved master flat dark")
+            elif cal.dark is not None and flat_exp and abs(flat_exp - cal.dark_exptime) <= max(0.0005, 0.005 * flat_exp):
+                # QA P3-E: a master dark at the flats' exposure is exactly a flat dark for them (offset + dark current)
+                flat = flat - cal.dark
+                cal.notes.append(f"flat dark-subtracted with the master dark ({cal.dark_exptime:g}s)")
             elif cal.bias is not None:
                 flat = flat - cal.bias
                 cal.notes.append("flat bias-subtracted")
@@ -287,7 +292,7 @@ class CalibrationSet:
         return data
 
 
-PEDESTAL_MIN_SPREAD = 0.04  # flat must vary >= 4 % (p5..p95) across the frame to fit an offset from it
+PEDESTAL_MIN_SPREAD = 0.005  # flat must vary >= 0.5 % (p5..p95) to fit an offset from it (QA P2-A: 4 % left 14-53 % gradients)
 PEDESTAL_BINS = 24
 
 

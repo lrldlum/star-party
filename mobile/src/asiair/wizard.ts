@@ -1,6 +1,6 @@
 // The ASIAIR upload wizard's steps and summary, kept pure so the order and skip rules are testable.
 import type { LightSource, RemoteSub, SubGroup } from "./listing";
-import { sameExposure } from "./names";
+import { calibrationKindOf, flatDarkMismatch, sameExposure } from "./names";
 
 export type WizardStep = "connect" | "location" | "area" | "subs" | "flats" | "darks" | "confirm" | "join";
 export const WIZARD_STEPS: WizardStep[] = ["connect", "location", "area", "subs", "flats", "darks", "confirm", "join"];
@@ -66,14 +66,19 @@ export function pickCalibration(cal: CalibrationLists, lights: RemoteSub[], perK
     return (hit.length ? hit : sorted).slice(0, perKind);
   };
   const flat = prefer(cal.flat, (f) => filter === undefined || f.meta.filter === filter);
-  // Flat darks go with the flats they calibrate: the picked flats' exposure (and gain) first.
-  const flatExp = mode(flat.map((f) => f.meta.exptime));
-  const flatGain = mode(flat.map((f) => f.meta.gain));
-  const darkflat = prefer(cal.darkflat ?? [], (d) => (flatExp === undefined || sameExposure(d.meta.exptime, flatExp))
-    && (flatGain === undefined || d.meta.gain === undefined || d.meta.gain === flatGain));
+  // QA P3-D: a Dark_ frame tagged as a flat dark at listing stays a DARK when it matches the exposure of the lights
+  // picked here (it calibrates them). Only the selected lights count, not every light on the card.
+  const lightExps = [...new Set(lights.map((l) => l.meta.exptime).filter((e): e is number => !!e))];
+  const backToDark = (cal.darkflat ?? []).filter((d) => calibrationKindOf(d.path) === "dark" && lightExps.some((e) => sameExposure(e, d.meta.exptime)))
+    .map((d) => ({ ...d, frameType: "dark" as const }));
+  const moved = new Set(backToDark.map((d) => d.path));
+  // QA P2-B: flat darks must match the picked flats (exposure, gain, binning, temps, window): no fallback to any
+  // flat dark. With none matching, none go up; the server then uses a saved master flat dark or the bias.
+  const darkflat = newest((cal.darkflat ?? []).filter((d) => !moved.has(d.path) && flat.some((fl) => flatDarkMismatch(fl, d) === null)))
+    .slice(0, perKind);
   return {
     flat,
-    dark: prefer(cal.dark, (d) => exp === undefined || d.meta.exptime === exp),
+    dark: prefer([...cal.dark, ...backToDark], (d) => exp === undefined || d.meta.exptime === exp),
     bias: newest(cal.bias).slice(0, perKind),
     darkflat,
   };

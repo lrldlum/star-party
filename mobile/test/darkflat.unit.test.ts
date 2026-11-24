@@ -72,8 +72,15 @@ test("tagFlatDarks: other gain, other binning, another night or a light's exposu
   // a 5 s dark that matches 5 s lights stays a dark even if the flats were 5 s too
   const f5 = f("Autorun/Flat/Flat_5.0s_Bin1_2600MC_gain100_20261123-201500_-10.0C_0001.fit", "flat");
   const d5 = f("Autorun/Dark/Dark_5.0s_Bin1_2600MC_gain100_20261123-202000_-10.0C_0001.fit", "dark");
-  assert.equal(tagFlatDarks([f5, d5], [5]).flatDarks.size, 0);
-  assert.equal(tagFlatDarks([f5, d5], [120]).flatDarks.size, 1);
+  // listing tags it; the plan gives it back to the darks when the PICKED lights are 5 s (QA P3-D)
+  const tagged = tagFlatDarks([f5, d5]).files;
+  const cal = { flat: [tagged[0]], dark: [], bias: [], darkflat: [tagged[1]] };
+  const l5 = f("Autorun/Light/M31/Light_M31_5.0s_Bin1_2600MC_gain100_20261124-010000_-10.0C_0001.fit", "light");
+  const l120 = f("Autorun/Light/M31/Light_M31_120.0s_Bin1_2600MC_gain100_20261124-010000_-10.0C_0001.fit", "light");
+  const p5 = calibrationPlan(cal, [l5], { flats: true, darks: true });
+  assert.deepEqual([p5.darkflat.length, p5.dark.map((d) => d.frameType)], [0, ["dark"]]);
+  const p120 = calibrationPlan(cal, [l120], { flats: true, darks: true });
+  assert.deepEqual([p120.darkflat.length, p120.dark.length], [1, 0]);
 });
 
 test("sameExposure: 0.5 % or 0.5 ms", () => {

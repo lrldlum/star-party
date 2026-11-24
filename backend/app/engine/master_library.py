@@ -8,7 +8,8 @@ in. When this member already built masters that fit tonight's lights, the new st
 * bias: same camera, gain, offset, binning and size (temperature within 2 C when both are known);
 * flat: same camera, binning and size, same filter, and taken the same night (within 18 h of the light);
 * darkflat (flat darks): matched to the FLATS the way a dark is matched to lights: same camera, gain, offset,
-  binning, size and Bayer pattern; exposure within 0.5 % of the flats'; sensor temperature within 2 C (both known).
+  binning, size and Bayer pattern; exposure within 0.5 % (or 0.5 ms) of the flats'; sensor temperature within 2 C (both
+  known), not checked for flats of 1 s or less. The same rule filters flat darks uploaded with a stack (set_calibration).
   ``light`` is then the first flat's frame_meta(), not a light's.
 
 Masters are found only in this member's own folders (calib/<member>/<rig>) of their other stacks. What a master was
@@ -25,6 +26,7 @@ from pathlib import Path
 from astropy.io import fits
 
 KINDS = ("bias", "dark", "flat", "darkflat")
+DARKFLAT_NO_TEMP_S = 1.0  # flats this short: flat darks are matched without a temperature check
 TEMP_TOL_C = 2.0
 EXPTIME_TOL = 0.005
 SAME_NIGHT_H = 18.0
@@ -95,9 +97,11 @@ def match(kind: str, master: dict, light: dict) -> str | None:
         floor = 0.01 if kind == "dark" else 0.0005  # flats are often tens of ms (ASIAIR auto flats): 0.5 ms floor
         if not me or not le or abs(me - le) > max(floor, EXPTIME_TOL * le):
             return "different exposure"
-        if mt is None or lt is None:
+        if kind == "darkflat" and le <= DARKFLAT_NO_TEMP_S:
+            pass  # QA P3-C: dark current in a flat of <= 1 s is negligible, so the temperature is not checked
+        elif mt is None or lt is None:
             return "sensor temperature unknown"
-        if abs(mt - lt) > TEMP_TOL_C:
+        elif abs(mt - lt) > TEMP_TOL_C:
             return f"sensor {mt:g} C vs {lt:g} C"
     if kind == "bias" and mt is not None and lt is not None and abs(mt - lt) > TEMP_TOL_C:
         return f"sensor {mt:g} C vs {lt:g} C"

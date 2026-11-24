@@ -279,6 +279,7 @@ def get_stack(stack_id: str, who: dict = Depends(current_member)):
     ended, closed_at = _party_end(s.m.get("party_id"))
     if ended:
         out["raw"] = s.raw_summary(closed_at, True)
+    out["me"] = str(who["id"])  # the caller's member id: the phone shows only their own calibration notes
     return _public(out)
 
 

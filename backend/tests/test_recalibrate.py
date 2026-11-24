@@ -31,7 +31,9 @@ def test_lights_first_then_calibration_matches_calibrated_first(tmp_path):
     for p in lights:
         first.add_sub("justin", p)
     want = np.load(first.root / "outputs" / "master_linear.npy")
-    assert not list((first.root / "raw").glob("*")) if (first.root / "raw").exists() else True  # fully calibrated: no raw kept
+    # step 12 (Justin): every accepted light's raw is kept until 1 day after the party ends, calibrated or not
+    assert len(list((first.root / "raw").glob("*.fits"))) == 3
+    assert first.status()["calibration_state"]["stale"] == 0
 
     late = StackSession.create(tmp_path / "late")
     late.join("justin", "Justin", host=True)

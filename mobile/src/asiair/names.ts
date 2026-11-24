@@ -70,28 +70,47 @@ export function sameExposure(a?: number, b?: number): boolean {
 
 /** Longest exposure treated as a flat dark: ASIAIR auto flats stop at 15 s. */
 export const FLAT_DARK_MAX_S = 20;
-const FLAT_DARK_WINDOW_MS = 18 * 3600 * 1000;
+/** Same-night window between a flat and its flat darks; 7 days when both names show sensor temps within 2 C (cooled, QA P3-B). */
+export const FLAT_DARK_WINDOW_MS = 18 * 3600 * 1000;
+export const FLAT_DARK_COOLED_WINDOW_MS = 7 * 24 * 3600 * 1000;
+/** Flats over 1 s: flat darks need sensor temps within 5 C when both are known (uncooled dark current, QA P3-C). */
+export const FLAT_DARK_LONG_FLAT_S = 1;
+export const FLAT_DARK_TEMP_TOL_C = 5;
+const COOLED_TOL_C = 2;
 
 type CalFile = { path: string; frameType?: string; meta: NameMeta; capturedAt?: number };
 
+/** Why a Bias_/Dark_ frame is not a flat dark for this flat, or null when it is. */
+export function flatDarkMismatch(flat: CalFile, f: CalFile): string | null {
+  const e = f.meta.exptime;
+  if (!sameExposure(flat.meta.exptime, e)) return "different exposure";
+  if (flat.meta.gain !== undefined && f.meta.gain !== undefined && flat.meta.gain !== f.meta.gain) return "different gain";
+  if ((flat.meta.bin ?? 1) !== (f.meta.bin ?? 1)) return "different binning";
+  const t1 = flat.meta.ccdTemp, t2 = f.meta.ccdTemp;
+  const bothT = t1 !== undefined && t2 !== undefined;
+  const dT = bothT ? Math.abs(t1! - t2!) : 0;
+  if ((flat.meta.exptime ?? 0) > FLAT_DARK_LONG_FLAT_S && bothT && dT > FLAT_DARK_TEMP_TOL_C) return `sensor ${t2} C vs ${t1} C`;
+  const window = bothT && dT <= COOLED_TOL_C ? FLAT_DARK_COOLED_WINDOW_MS : FLAT_DARK_WINDOW_MS;
+  if (flat.capturedAt !== undefined && f.capturedAt !== undefined && Math.abs(flat.capturedAt - f.capturedAt) > window) return "shot on another day";
+  return null;
+}
+
 /**
  * Real ASIAIR flat darks: a Bias_ or Dark_ frame shot at the exposure of a flat (same gain and binning when the
- * names say, within 18 h of it) is a flat dark. A dark that also matches a light's exposure stays a dark (it
- * calibrates the lights). Returns the files with frameType "darkflat" where that applies, and the set of their paths.
+ * names say; within 18 h, or 7 days when both names show sensor temps within 2 C; flats over 1 s need temps
+ * within 5 C) is a flat dark. A Bias_ under 1 ms stays a bias (QA P3-A). Whether a Dark_ frame that also matches
+ * the PICKED lights' exposure stays a dark is decided later, in pickCalibration, against the selected lights only
+ * (QA P3-D): listing tags every candidate. The second argument is kept for callers and is not used.
  */
-export function tagFlatDarks<T extends CalFile>(files: T[], lightExposures: number[] = []): { files: T[]; flatDarks: Set<string> } {
+export function tagFlatDarks<T extends CalFile>(files: T[], _unused: number[] = []): { files: T[]; flatDarks: Set<string> } {
   const flats = files.filter((f) => f.frameType === "flat" && f.meta.exptime);
   const flatDarks = new Set<string>();
   const out = files.map((f) => {
     if (f.frameType !== "bias" && f.frameType !== "dark") return f;
     const e = f.meta.exptime;
     if (!e || e > FLAT_DARK_MAX_S) return f;
-    if (f.frameType === "dark" && lightExposures.some((l) => sameExposure(l, e))) return f;
-    const hit = flats.some((fl) => sameExposure(fl.meta.exptime, e)
-      && (fl.meta.gain === undefined || f.meta.gain === undefined || fl.meta.gain === f.meta.gain)
-      && (fl.meta.bin ?? 1) === (f.meta.bin ?? 1)
-      && (fl.capturedAt === undefined || f.capturedAt === undefined || Math.abs(fl.capturedAt - f.capturedAt) <= FLAT_DARK_WINDOW_MS));
-    if (!hit) return f;
+    if (f.frameType === "bias" && e < 0.001) return f; // a real minimum-exposure bias (it can still calibrate the flats)
+    if (!flats.some((fl) => flatDarkMismatch(fl, f) === null)) return f;
     flatDarks.add(f.path);
     return { ...f, frameType: "darkflat" as const };
   });

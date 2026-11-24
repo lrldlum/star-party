@@ -65,6 +65,7 @@ class Rig:
     dark_rate: float = 0.02  # e-/s/px
     hot_fraction: float = 0.0005
     vignetting: float = 0.25
+    amp_glow: float = 0.0  # e-/s at the glowing corner (ZWO-style amp glow; 0 = none). QA P3-F
     aperture_factor: float = 1.0  # light-gathering relative to Justin's
     focallen: float = 600.0
     xpixsz: float = 3.76
@@ -102,6 +103,12 @@ class Rig:
         xs = rng.integers(0, self.width, n)
         m[ys, xs] = rng.uniform(5, 60, n)  # e-/s
         return m
+
+    def glow_map(self) -> np.ndarray:
+        """Amp glow: e-/s per pixel, brightest at the top-right corner, falling off over ~1/4 of the width."""
+        yy, xx = np.mgrid[0:self.height, 0:self.width].astype(np.float32)
+        d = np.hypot(xx - (self.width - 1), yy) / (0.25 * self.width)
+        return (self.amp_glow * np.exp(-d)).astype(np.float32)
 
     def flat_map(self) -> np.ndarray:
         yy, xx = np.mgrid[0:self.height, 0:self.width].astype(np.float32)
@@ -175,7 +182,7 @@ def make_light(sky: Sky, rig: Rig, exptime: float = 60.0, dither=(0.0, 0.0), ind
 
 def make_dark(rig: Rig, exptime: float, index: int = 0) -> np.ndarray:
     rng = np.random.default_rng(rig.seed * 7000 + index)
-    e = (rig.dark_rate + rig.hot_map()) * exptime
+    e = (rig.dark_rate + rig.hot_map() + (rig.glow_map() if rig.amp_glow else 0.0)) * exptime
     raw = rng.poisson(e).astype(np.float64) + rng.normal(0, rig.read_noise, e.shape)
     return np.clip(raw * rig.gain + rig.bias, 0, 65535).astype(np.float32)
 
@@ -186,13 +193,16 @@ def make_bias(rig: Rig, index: int = 0) -> np.ndarray:
     return np.clip(raw * rig.gain + rig.bias, 0, 65535).astype(np.float32)
 
 
-def make_flat(rig: Rig, level: float = 25000.0, index: int = 0) -> np.ndarray:
+def make_flat(rig: Rig, level: float = 25000.0, index: int = 0, exptime: float = 0.0) -> np.ndarray:
+    """``exptime`` only adds the rig's dark current and amp glow for that exposure (0 = none, as before)."""
     rng = np.random.default_rng(rig.seed * 8000 + index)
     resp = np.asarray(rig.response)
     # flat panel: slightly blue-white
     panel = np.ones((rig.height, rig.width, 3)) * (level * np.array([0.9, 1.0, 1.1]) * resp / resp[1])
     e = panel * rig.flat_map()[..., None]
     raw = mosaic(e.astype(np.float32), rig.bayer) if rig.bayer else e.mean(axis=2)
+    if exptime:
+        raw = raw + (rig.dark_rate + rig.hot_map() + (rig.glow_map() if rig.amp_glow else 0.0)) * exptime
     raw = rng.poisson(raw).astype(np.float64) + rng.normal(0, rig.read_noise, raw.shape)
     return np.clip(raw * rig.gain + rig.bias, 0, 65535).astype(np.float32)
 

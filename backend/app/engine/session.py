@@ -252,6 +252,32 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+
+def _matching_flat_darks(dark_flats: list, flat_path) -> tuple[list, dict | None]:
+    """Flat darks that match the flats (master_library.match "darkflat"), and what was left out and why."""
+    from .master_library import frame_meta, match
+    try:
+        fm = frame_meta(fits.getheader(flat_path))
+    except Exception:
+        return dark_flats, None
+    keep, why = [], {}
+    for p in dark_flats:
+        try:
+            r = match("darkflat", frame_meta(fits.getheader(p)), fm)
+        except Exception as exc:
+            r = f"unreadable ({exc.__class__.__name__})"
+        if r is None:
+            keep.append(p)
+        else:
+            why[r] = why.get(r, 0) + 1
+    if not why:
+        return keep, None
+    n = sum(why.values())
+    reason = ", ".join(f"{k}" + (f" ({v})" if len(why) > 1 else "") for k, v in why.items())
+    note = (f"{n} flat dark{'s' if n != 1 else ''} not used: {reason} from the flats"
+            + ("" if keep else "; the flats use a saved master flat dark or the bias instead"))
+    return keep, {"count": n, "used": len(keep), "reason": reason, "note": note}
+
 class StackSession:
     # Called right after the live preview (preview.png + last_render.version) is written, i.e. tens of seconds
     # before the full-resolution outputs: the api pushes it to the party room's websockets.
@@ -445,6 +471,12 @@ class StackSession:
         folder = self.root / "calib" / member_id / rig
         folder.mkdir(parents=True, exist_ok=True)
         before = self.m["calibration"].get(member_id, {}).get(rig) or {}
+        # QA P2-B: flat darks uploaded with this stack must match the flats like library ones (exposure within 0.5 %
+        # or 0.5 ms, gain and offset equal, temp within 2 C unless the flats are <= 1 s). Mismatched ones are left
+        # out with a visible reason; with none left, a saved master flat dark or the bias calibrates the flats.
+        skipped_df = None
+        if flats and dark_flats:
+            dark_flats, skipped_df = _matching_flat_darks(list(dark_flats), flats[0])
         # Saved masters taken from an earlier stack (adopt_masters) stay until frames of that kind arrive here.
         reused = {k: v for k, v in (before.get("reused") or {}).items()
                   if not {"bias": bias, "dark": darks, "flat": flats, "darkflat": dark_flats}.get(k)
@@ -482,6 +514,9 @@ class StackSession:
         write_provenance(folder, {"bias": bias, "dark": darks, "flat": flats, "darkflat": dark_flats},
                          keep={**{k: old_prov[k] for k in reused if k in old_prov}, **library_prov})
         desc = cal.describe()
+        if skipped_df:
+            desc["notes"].append(skipped_df["note"])
+            desc["skipped"] = {"darkflat": skipped_df}
         dark_exptime = cal.dark_exptime
         for k, r in reused.items():
             desc[k] = True
@@ -495,6 +530,9 @@ class StackSession:
                 **desc, "dark_exptime": dark_exptime, "bayer": bayer, "updated_at": _now(),
                 **({"reused": reused} if reused else {}),
                 "generation": gen}  # bumps on every master rebuild: recalibrate() redoes lights built on older masters
+            if skipped_df:
+                self._event("calibration_skipped", member=member_id, rig=rig, frame_kind="darkflat",
+                            count=skipped_df["count"], reason=skipped_df["reason"])
         return self.m["calibration"][member_id][rig]
 
     def adopt_masters(self, member_id: str, rig: str, found: dict) -> dict:
@@ -1883,5 +1921,6 @@ class StackSession:
                 "fully_calibrated": sum(1 for s in acc if FULL_CAL <= set(s.get("calibrated") or [])),
                 "recalibrated": sum(1 for s in acc if s.get("recalibrated_at")),
                 "stale": sum(1 for s in acc if stale(s)),
-                "masters": {m: {r: {"generation": i.get("generation"), "notes": i.get("notes")} for r, i in rigs.items()}
+                "masters": {m: {r: {"generation": i.get("generation"), "notes": i.get("notes"),
+                                    **({"skipped": i["skipped"]} if i.get("skipped") else {})} for r, i in rigs.items()}
                             for m, rigs in cal.items()}}

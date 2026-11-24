@@ -31,9 +31,20 @@ Only when a flat is present and the member has no master bias and no master dark
    median of L in each bin is taken (stars, hot pixels and satellites drop out of a median), and one least-squares
    fit with a shared intercept P and one sky slope per CFA cell gives P; bins further than 3.5 MAD from the line
    (a nebula, a gradient) are dropped and the fit repeated. P is clamped to `[0, darkest bin median]`.
-   Not fitted when the flat varies less than 4 % (p5..p95): the error P leaves is `P*(1/F - 1)`, which is small
-   exactly when F is close to 1, and a fit would be noise.
+   Not fitted when the flat varies less than 0.5 % (p5..p95) (QA 581ad03 P2-A; was 4 %). The error P leaves is
+   about `P/S x spread` of the sky, so with P/S of 3-15 (narrowband, short subs, 12-bit cameras) even a 1-4 % flat
+   spread leaves 11-53 % gradients; the fit stays accurate there (its error is scaled by the same spread and
+   clamped).
 4. Otherwise nothing is subtracted (`offset.source = "none"`), as before.
+
+## Flats: what takes the offset out of the master flat (one source only)
+
+flat darks uploaded with the stack that match the flats -> a saved master flat dark that matches -> a master dark
+at the flats' exposure (within 0.5 % or 0.5 ms; QA P3-E) -> the master bias -> nothing. Flat darks uploaded with the
+stack are checked like library ones (`master_library.match("darkflat")`: camera, binning, size, Bayer, gain and
+offset equal, exposure within 0.5 % or 0.5 ms, sensor temperature within 2 C, not checked for flats of 1 s or less).
+Mismatched ones are left out: the calibration gets a note ("2 flat darks not used: different gain from the flats"),
+`skipped.darkflat {count, used, reason}`, and a `calibration_skipped` stack event (QA P2-B).
 
 Each light records what was done in `sub.offset` (`{"source": ..., "adu": ...}`); a recalibrated light gets it too.
 
