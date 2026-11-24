@@ -31,7 +31,7 @@ export default function JoinParty() {
       {(list || []).map((p) => (
         <Pressable key={p.id} style={st.card} onPress={() => open(p.id)} testID={`joinable-${p.id}`} accessibilityRole="button">
           <Text style={st.cardTitle}>{partyTitle(p)}</Text>
-          <Text style={st.muted}>{p.target?.name ? `${p.target.name} · ` : ""}Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} in · party {p.id}</Text>
+          <Text style={st.muted}>{p.target?.name ? `${p.target.name} · ` : ""}Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} in{p.members?.length ? ` (${p.members.slice(0, 4).map((m) => m.display_name).join(", ")}${p.members.length > 4 ? "…" : ""})` : ""} · party {p.id}</Text>
         </Pressable>
       ))}
       {error ? <Text style={st.err}>{error}</Text> : null}

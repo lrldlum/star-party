@@ -24,7 +24,7 @@ import { useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
 import { computeLiveStageLayout, formatLiveMeta } from "../../src/liveLayout";
-import { changePartyTarget, renameParty } from "../../src/parties";
+import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { subscribeParty } from "../../src/partySocket";
@@ -51,6 +51,7 @@ export default function PartyRoom() {
   const [notice, setNotice] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null);
+  const [membershipBusy, setMembershipBusy] = useState(false);
 
   const watchActive =
     asiairState.watch?.status === "watching" && asiairState.watch.partyId === String(id);
@@ -116,6 +117,35 @@ export default function PartyRoom() {
     }
   }
 
+  async function handleJoin() {
+    if (membershipBusy) return;
+    setMembershipBusy(true);
+    setError("");
+    try {
+      await joinParty(String(id));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not join this party.");
+    } finally {
+      setMembershipBusy(false);
+    }
+  }
+
+  async function handleLeave() {
+    if (membershipBusy) return;
+    setMembershipBusy(true);
+    setError("");
+    try {
+      await leaveParty(String(id), false);
+      setToolsOpen(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not leave this party.");
+    } finally {
+      setMembershipBusy(false);
+    }
+  }
+
   const headerPadTop = insets.top + 4;
   const sidePadL = Math.max(10, insets.left);
   const sidePadR = Math.max(10, insets.right);
@@ -173,7 +203,11 @@ export default function PartyRoom() {
           </View>
         </View>
         <View style={styles.topActions}>
-          {party.status !== "closed" ? (
+          {!party.is_member && party.status !== "closed" ? (
+            <Pressable style={styles.asiairPill} onPress={handleJoin} disabled={membershipBusy} testID="top-join-party" hitSlop={6}>
+              <Text style={styles.asiairPillText}>{membershipBusy ? "Joining…" : "Join"}</Text>
+            </Pressable>
+          ) : party.status !== "closed" ? (
             <Pressable style={styles.asiairPill} onPress={openWizard} testID="open-wizard" hitSlop={6}>
               <Text style={styles.asiairPillText}>ASIAIR</Text>
             </Pressable>
@@ -238,10 +272,7 @@ export default function PartyRoom() {
               isHost={!!party.is_host}
               isMember={!!party.is_member}
               variant="stream"
-              onJoin={async () => {
-                await api(`/api/parties/${id}/join`, { method: "POST" });
-                await load();
-              }}
+              onJoin={handleJoin}
               onRead={() => setData((d: any) => (d && d.chat_unread ? { ...d, chat_unread: 0 } : d))}
             />
           </View>
@@ -381,6 +412,30 @@ export default function PartyRoom() {
                 </Pressable>
               ) : null}
 
+              {(() => {
+                const members: PartyMemberInfo[] = data.members || party.members || [];
+                return members.length ? (
+                  <View testID="party-members">
+                    <Text style={styles.h}>In this room ({members.length})</Text>
+                    <View style={styles.memberChips}>
+                      {members.map((m) => (
+                        <View key={m.id} style={[styles.memberChip, m.is_host && styles.memberChipHost]}>
+                          <Text style={styles.memberChipText}>
+                            {m.display_name}{m.is_host ? " · Host" : ""}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                ) : null;
+              })()}
+
+              {party.is_member && !party.is_host && party.status !== "closed" ? (
+                <Pressable style={styles.ghostButton} onPress={handleLeave} disabled={membershipBusy} testID="leave-party">
+                  <Text style={[styles.ghostText, { color: colors.rose }]}>{membershipBusy ? "Leaving…" : "Leave party"}</Text>
+                </Pressable>
+              ) : null}
+
               {data.leaderboard?.length ? (
                 <>
                   <Text style={styles.h}>Leaderboard</Text>
@@ -487,5 +542,9 @@ const styles = StyleSheet.create({
   ghostButton: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 10, minHeight: 46, justifyContent: "center" },
   ghostText: { color: colors.teal, fontWeight: "600" },
   link: { color: colors.teal, fontWeight: "600" },
+  memberChips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  memberChip: { borderRadius: 999, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: "#0c1826" },
+  memberChipHost: { borderColor: colors.amber },
+  memberChipText: { color: colors.ink, fontSize: 13, fontWeight: "600" },
   error: { color: colors.rose, marginTop: 6 },
 });

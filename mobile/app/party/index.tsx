@@ -6,7 +6,7 @@ import { Link, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useAsiair } from "../../src/asiair/rn/controller";
-import { createParty, listMyParties, partyTitle, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { createParty, listJoinable, listMyParties, partyTitle, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { colors } from "../../src/theme";
@@ -15,6 +15,7 @@ export default function PartyList() {
   const router = useRouter();
   const s = useAsiair();
   const [parties, setParties] = useState<PartySummary[] | null>(null);
+  const [openParties, setOpenParties] = useState<PartySummary[]>([]);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -25,7 +26,12 @@ export default function PartyList() {
 
   const load = useCallback(async () => {
     try {
-      setParties(await listMyParties());
+      const [mine, joinable] = await Promise.all([
+        listMyParties(),
+        listJoinable().catch(() => [] as PartySummary[]),
+      ]);
+      setParties(mine);
+      setOpenParties(joinable);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load parties.");
@@ -93,22 +99,44 @@ export default function PartyList() {
       )}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {parties === null && !error ? <Text style={styles.muted}>Loading parties…</Text> : null}
-      {parties && !parties.length ? <Text style={styles.muted} testID="parties-empty">No active parties. Create one, or join one.</Text> : null}
+      {parties && !parties.length && !openParties.length ? <Text style={styles.muted} testID="parties-empty">No active parties. Create one, or join one.</Text> : null}
       {(parties || []).map((p) => {
         const vis = p.target?.visibility;
+        const names = p.members?.length ? ` (${p.members.slice(0, 4).map((m) => m.display_name).join(", ")}${p.members.length > 4 ? "…" : ""})` : "";
         return (
           <Pressable key={p.id} style={[styles.card, p.is_member && styles.mine]} onPress={() => open(p)} testID={`party-${p.id}`} accessibilityRole="button">
             <Text style={styles.kicker}>{p.status === "voting" ? "VOTING" : "LIVE"}{p.is_member ? " · YOU'RE IN" : ""}</Text>
             <Text style={styles.cardTitle} testID={`party-name-${p.id}`}>{partyTitle(p)}</Text>
             {p.name && p.target?.name ? <Text style={styles.muted}>{p.target.name}</Text> : null}
             <Text style={styles.muted}>
-              Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} {(p.member_count ?? 1) === 1 ? "member" : "members"}
+              Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} {(p.member_count ?? 1) === 1 ? "member" : "members"}{names}
               {p.stack?.accepted_count ? ` · ${p.stack.accepted_count} subs` : ""}
             </Text>
             {vis ? <Text style={styles.muted}>{vis.altitude}° up now · {vis.hours_above_30} h above 30° tonight</Text> : null}
           </Pressable>
         );
       })}
+      {openParties.length ? (
+        <View style={{ marginTop: 20 }} testID="open-parties-section">
+          <Text style={styles.h}>Open live parties</Text>
+          {openParties.map((p) => {
+            const vis = p.target?.visibility;
+            const names = p.members?.length ? ` (${p.members.slice(0, 4).map((m) => m.display_name).join(", ")}${p.members.length > 4 ? "…" : ""})` : "";
+            return (
+              <Pressable key={p.id} style={styles.card} onPress={() => open(p)} testID={`open-party-${p.id}`} accessibilityRole="button">
+                <Text style={styles.kicker}>{p.status === "voting" ? "VOTING" : "LIVE"} · OPEN TO JOIN</Text>
+                <Text style={styles.cardTitle}>{partyTitle(p)}</Text>
+                {p.name && p.target?.name ? <Text style={styles.muted}>{p.target.name}</Text> : null}
+                <Text style={styles.muted}>
+                  Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} {(p.member_count ?? 1) === 1 ? "member" : "members"}{names}
+                  {p.stack?.accepted_count ? ` · ${p.stack.accepted_count} subs` : ""}
+                </Text>
+                {vis ? <Text style={styles.muted}>{vis.altitude}° up now · {vis.hours_above_30} h above 30° tonight</Text> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
       {!parties && error ? <Link href="/login"><Text style={styles.link}>Log in</Text></Link> : null}
     </ScrollView>
   );

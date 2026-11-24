@@ -227,7 +227,7 @@ def list_parties(request: Request, status: str = "active"):
     """Default (Nov 22 2026): only ACTIVE parties the caller hosts or belongs to (idle ones auto-end first);
     signed out: none. status=open (voting or live), closed, or all: every party, as before."""
     from .models import PartyMember
-    from .party_logic import auto_end_if_idle, stack_activity
+    from .party_logic import auto_end_if_idle, party_members, stack_activity
 
     db = session()
     try:
@@ -245,7 +245,8 @@ def list_parties(request: Request, status: str = "active"):
             for row in rows:
                 if auto_end_if_idle(db, row, activity):
                     continue
-                out.append({**party_payload(db, row, viewer), "is_member": True})
+                members = party_members(db, row)
+                out.append({**party_payload(db, row, viewer), "is_member": True, "members": members, "member_count": len(members)})
             return {"parties": out}
         query = select(Party).order_by(Party.id.desc())
         if status == "open":
@@ -260,7 +261,10 @@ def list_parties(request: Request, status: str = "active"):
         out = []
         for row in rows:
             payload = party_payload(db, row, viewer)
+            members = party_members(db, row)
             payload["is_member"] = bool(viewer and (row.id in mine or row.host_user_id == viewer.id))
+            payload["members"] = members
+            payload["member_count"] = len(members)
             out.append(payload)
         return {"parties": out}
     finally:
@@ -269,16 +273,26 @@ def list_parties(request: Request, status: str = "active"):
 
 @router.get("/api/parties/{party_id}")
 def get_party(party_id: int, request: Request):
+    from .party_logic import party_members
+
     db = session()
     try:
         viewer = _viewer(db, request, required=False)
         party = _party_or_404(db, party_id)
         member = party_member(db, party, viewer)
+        members = party_members(db, party)
         messages = db.scalars(
             select(PartyMessage).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id)
         ).all() if member is not None else []
         return {
-            "party": {**party_payload(db, party, viewer), "is_member": member is not None},
+            "party": {
+                **party_payload(db, party, viewer),
+                "is_member": member is not None,
+                "viewer_signed_in": viewer is not None,
+                "members": members,
+                "member_count": len(members),
+            },
+            "members": members,
             "leaderboard": leaderboard(db, party),
             # Chat is members-only; everyone else sees the room without the conversation.
             "messages": [message_payload(db, message) for message in messages],
@@ -371,7 +385,9 @@ def join_now(party_id: int, request: Request):
         if party.status == "closed":
             raise HTTPException(status_code=409, detail="This party is over.")
         member = join_party(db, party, viewer)
-        return {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat()}
+        out = {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat()}
+    hub.publish(party_id, {"type": "members", "party_id": party_id})
+    return out
 
 
 @router.post("/api/parties/{party_id}/leave")
@@ -383,6 +399,7 @@ def leave_now(party_id: int, request: Request, body: LeaveBody | None = None):
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
         result = leave_party(db, party, viewer, remove_subs=body.remove_subs)
+    hub.publish(party_id, {"type": "members", "party_id": party_id})
     return result
 
 

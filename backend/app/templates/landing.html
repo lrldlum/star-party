@@ -35,6 +35,29 @@
     </svg>
   </div>
 </section>
+<section class="section" id="live-parties-section" style="display:none">
+  <p class="kicker">Happening now</p>
+  <h2 style="margin:4px 0 12px">Live star parties</h2>
+  <div id="live-parties"></div>
+</section>
+<script>
+fetch("/api/parties?status=open").then((r) => r.json()).then((payload) => {
+  const open = payload.parties || [];
+  if (!open.length) return;
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  document.getElementById("live-parties").innerHTML = open.map((party) => {
+    const stack = party.stack;
+    const title = party.name || (stack ? stack.name : party.night_label);
+    const count = (party.members && party.members.length) || party.member_count || 1;
+    const subs = stack && stack.accepted_count ? ` · ${stack.accepted_count} subs` : "";
+    return `<a class="card" href="/party/${party.id}" style="display:block;margin-bottom:10px;color:inherit">
+      <strong>${esc(title)}</strong> <span class="pill ok">${esc(party.status.toUpperCase())}</span>
+      <div class="muted">Host ${esc(party.host ? party.host.display_name : "—")} · ${count} ${count === 1 ? "person" : "people"}${esc(subs)}</div>
+    </a>`;
+  }).join("");
+  document.getElementById("live-parties-section").style.display = "";
+}).catch(() => {});
+</script>
 <section class="section grid3">
   <article class="card">
     <h3>1. The phone watches the ASIAIR</h3>

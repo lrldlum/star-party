@@ -12,7 +12,7 @@
         <input id="slider" type="range" min="0" max="100" value="50" aria-label="Before and after">
       </div>
       <p class="muted" id="stack-line">Waiting for the master.</p>
-      <p id="actions"></p>
+      <p class="actions" id="actions"></p>
       <h2>Chat</h2>
       <div class="chat-log" id="log"></div>
       <form id="composer" style="margin-top:10px">
@@ -23,12 +23,18 @@
       </form>
     </div>
     <aside>
+      <div class="card" style="margin-bottom:16px">
+        <h3 id="members-title">In this room</h3>
+        <ul id="members" style="list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px">
+          <li class="muted">Loading…</li>
+        </ul>
+      </div>
       <div class="card">
         <h3>Leaderboard</h3>
         <p class="muted">Ranked by minutes in the master.</p>
         <ol id="board"></ol>
       </div>
-      <p style="margin-top:12px"><a href="/parties">Party history</a></p>
+      <p style="margin-top:12px"><a href="/parties">All star parties</a> · <a href="/party">Star Party lobby</a></p>
     </aside>
   </div>
 </section>
@@ -37,65 +43,197 @@ const partyId = {{ party_id|tojson }};
 const error = document.getElementById("error");
 const seen = new Set();
 let party = null;
+let socket = null;
+let lastPreviewSrc = "";
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function previewUrlFor(stack) {
+  // preview_url already carries its rendered version (?v= or ?version=) and auth token (&t=...).
+  // Never append &t= here — that would overwrite the preview capability token and 404 the image.
+  const raw = stack.preview_url;
+  if (!raw) return "";
+  if (/[?&](v|version)=/.test(raw)) return raw;
+  const sep = raw.includes("?") ? "&" : "?";
+  return `${raw}${sep}sv=${encodeURIComponent(stack.stack_version ?? 0)}`;
+}
+
 function paintStack(stack) {
   const line = document.getElementById("stack-line");
   if (!stack || !stack.preview_url) {
     line.textContent = "No master yet. The first matching subs will open it.";
+    if (party && party.name) document.getElementById("title").textContent = party.name;
     return;
   }
-  const hours = (stack.total_exposure / 3600).toFixed(2);
+  const hours = ((stack.total_exposure || 0) / 3600).toFixed(2);
   line.textContent = `${stack.name} · ${hours} h · ${stack.accepted_count} subs · v${stack.stack_version}`;
-  document.getElementById("after").src = stack.preview_url + "&t=" + stack.stack_version;
+  const nextSrc = previewUrlFor(stack);
+  if (nextSrc && nextSrc !== lastPreviewSrc) {
+    document.getElementById("after").src = nextSrc;
+    lastPreviewSrc = nextSrc;
+  }
   const before = document.getElementById("before");
   if (stack.before_url) before.src = stack.before_url;
   else before.removeAttribute("src");
-  document.getElementById("title").textContent = stack.name;
+  document.getElementById("title").textContent = (party && party.name) || stack.name;
 }
+
+function paintMembers(members) {
+  const list = Array.isArray(members) ? members : [];
+  document.getElementById("members-title").textContent = `In this room (${list.length})`;
+  document.getElementById("members").innerHTML = list.length
+    ? list.map((member) => {
+        const badge = member.is_host ? ` <span class="pill wait">Host</span>` : "";
+        return `<li><strong>${esc(member.display_name)}</strong>${badge}</li>`;
+      }).join("")
+    : "<li class='muted'>No one here yet.</li>";
+}
+
 function paintMessages(messages) {
   const log = document.getElementById("log");
+  const composer = document.getElementById("composer");
+  if (party && !party.is_member) {
+    composer.style.display = "none";
+    const loginNext = encodeURIComponent(`/party/${partyId}`);
+    if (party.status === "closed") {
+      log.innerHTML = "<p class='muted'>Chat is members-only for this archived party.</p>";
+    } else if (party.viewer_signed_in) {
+      log.innerHTML = `<div class="card"><p style="margin:0 0 10px">Join this party to read and post in its chat.</p><button class="btn" id="join-chat" type="button">Join party</button></div>`;
+      const btn = document.getElementById("join-chat");
+      if (btn) btn.onclick = joinParty;
+    } else {
+      log.innerHTML = `<div class="card"><p style="margin:0 0 10px">Sign in and join this party to read and post in its chat.</p><a class="btn" href="/login?next=${loginNext}">Sign in to join</a></div>`;
+    }
+    return;
+  }
+  composer.style.display = party && party.status === "closed" ? "none" : "";
   const atBottom = log.scrollTop + log.clientHeight > log.scrollHeight - 40;
   log.innerHTML = messages.map((message) => {
     if (message.deleted) {
-      return `<div class="bubble system"><div class="who">${message.display_name}</div><div>Removed by the host.</div></div>`;
+      return `<div class="bubble system"><div class="who">${esc(message.display_name)}</div><div>Removed by the host.</div></div>`;
     }
     const when = new Date(message.created_at).toLocaleTimeString();
     const system = message.kind === "system";
     const tools = system || !party || !party.is_host ? "" : `<button type="button" data-del="${message.id}">Delete</button> ${message.user_id ? `<button type="button" data-mute="${message.user_id}">Mute</button>` : ""}`;
     const report = system || !message.user_id ? "" : `<button type="button" data-report="${message.id}">Report</button>`;
-    return `<div class="bubble ${system ? "system" : ""}"><div class="who">${message.display_name} · ${when} ${message.reports ? "· " + message.reports + " reports" : ""}</div><div>${message.body}</div><div>${tools} ${report}</div></div>`;
+    return `<div class="bubble ${system ? "system" : ""}"><div class="who">${esc(message.display_name)} · ${esc(when)} ${message.reports ? "· " + message.reports + " reports" : ""}</div><div>${esc(message.body)}</div><div>${tools} ${report}</div></div>`;
   }).join("") || "<p class='muted'>The room is quiet.</p>";
   if (atBottom) log.scrollTop = log.scrollHeight;
   log.querySelectorAll("[data-del]").forEach((button) => button.onclick = () => moderate("DELETE", `/api/parties/${partyId}/messages/${button.dataset.del}`));
   log.querySelectorAll("[data-mute]").forEach((button) => button.onclick = () => moderate("POST", `/api/parties/${partyId}/mute/${button.dataset.mute}`));
   log.querySelectorAll("[data-report]").forEach((button) => button.onclick = () => moderate("POST", `/api/parties/${partyId}/messages/${button.dataset.report}/report`));
 }
+
 async function moderate(method, url) {
   const response = await fetch(url, {method});
   if (!response.ok) error.textContent = (await response.json()).detail || "That did not stick.";
   else refresh();
 }
+
 function paintBoard(rows) {
   document.getElementById("board").innerHTML = rows.length
-    ? rows.map((row, index) => `<li><strong>${index + 1}. ${row.display_name}</strong> · ${row.minutes} min · ${row.sub_count} subs</li>`).join("")
+    ? rows.map((row, index) => `<li><strong>${index + 1}. ${esc(row.display_name)}</strong> · ${row.minutes} min · ${row.sub_count} subs</li>`).join("")
     : "<li class='muted'>No minutes yet.</li>";
 }
-async function refresh() {
-  const response = await fetch(`/api/parties/${partyId}`);
-  if (!response.ok) return;
-  const payload = await response.json();
-  party = payload.party;
-  document.getElementById("kicker").textContent = party.night_label + " · " + party.status;
-  paintStack(party.stack);
-  paintMessages(payload.messages);
-  paintBoard(payload.leaderboard);
+
+function syncSocket(shouldConnect) {
+  if (!shouldConnect) {
+    if (socket) {
+      try { socket.close(); } catch (_) {}
+      socket = null;
+    }
+    return;
+  }
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+  socket = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/parties/" + partyId);
+  socket.onmessage = (event) => {
+    const payload = JSON.parse(event.data);
+    if (payload.type === "error") error.textContent = payload.detail;
+    if (payload.message && seen.has(payload.message.id)) return;
+    if (payload.message) seen.add(payload.message.id);
+    if (payload.type === "chat" || payload.type === "delete" || payload.type === "members" || payload.type === "party") refresh();
+  };
+  socket.onclose = () => { socket = null; };
+}
+
+async function joinParty() {
+  error.textContent = "";
+  const response = await fetch(`/api/parties/${partyId}/join`, {method: "POST"});
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    error.textContent = payload.detail || "Could not join this party.";
+    return;
+  }
+  await refresh();
+}
+
+async function leaveParty() {
+  error.textContent = "";
+  const response = await fetch(`/api/parties/${partyId}/leave`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({remove_subs: false}),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    error.textContent = payload.detail || "Could not leave this party.";
+    return;
+  }
+  syncSocket(false);
+  await refresh();
+}
+
+function paintActions() {
   const actions = document.getElementById("actions");
-  actions.innerHTML = party.is_host && party.status === "live" ? `<button class="btn ghost" id="end" type="button">End party</button>` : "";
+  if (!party) { actions.innerHTML = ""; return; }
+  const parts = [];
+  const loginNext = encodeURIComponent(`/party/${partyId}`);
+  if (party.status !== "closed") {
+    if (!party.viewer_signed_in) {
+      parts.push(`<a class="btn" id="signin-join" href="/login?next=${loginNext}">Sign in to join &amp; chat</a>`);
+    } else if (!party.is_member) {
+      parts.push(`<button class="btn" id="join" type="button">Join party</button>`);
+    } else if (!party.is_host) {
+      parts.push(`<button class="btn ghost" id="leave" type="button">Leave party</button>`);
+    }
+  }
+  if (party.is_host && party.status === "live") {
+    parts.push(`<button class="btn ghost" id="end" type="button">End party</button>`);
+  }
+  actions.innerHTML = parts.join(" ");
+  const join = document.getElementById("join");
+  if (join) join.onclick = joinParty;
+  const leave = document.getElementById("leave");
+  if (leave) leave.onclick = leaveParty;
   const end = document.getElementById("end");
   if (end) end.onclick = async () => {
     await fetch(`/api/parties/${partyId}/end`, {method: "POST"});
     location.href = "/parties";
   };
 }
+
+async function refresh() {
+  const response = await fetch(`/api/parties/${partyId}`);
+  if (!response.ok) return;
+  const payload = await response.json();
+  party = payload.party;
+  const members = payload.members || party.members || [];
+  const count = members.length || party.member_count || 0;
+  document.getElementById("kicker").textContent =
+    `${party.night_label} · ${party.status} · ${count} ${count === 1 ? "person" : "people"} in room` +
+    (party.host ? ` · host ${party.host.display_name}` : "");
+  paintStack(party.stack);
+  paintMembers(members);
+  paintMessages(payload.messages);
+  paintBoard(payload.leaderboard);
+  paintActions();
+  syncSocket(Boolean(party.is_member));
+}
+
 function placeSlider(value) {
   const box = document.getElementById("compare");
   const clip = document.getElementById("before-clip");
@@ -120,14 +258,6 @@ document.getElementById("composer").onsubmit = async (event) => {
   if (!response.ok) { error.textContent = payload.detail || "Sign in to talk."; return; }
   input.value = "";
   refresh();
-};
-const socket = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/parties/" + partyId);
-socket.onmessage = (event) => {
-  const payload = JSON.parse(event.data);
-  if (payload.type === "error") error.textContent = payload.detail;
-  if (payload.message && seen.has(payload.message.id)) return;
-  if (payload.message) seen.add(payload.message.id);
-  if (payload.type === "chat" || payload.type === "delete") refresh();
 };
 refresh();
 setInterval(refresh, 4000);
