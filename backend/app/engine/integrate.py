@@ -268,21 +268,40 @@ def integrate(frames, weights, params: IntegrationParams | None = None) -> Integ
 
 
 class RunningStack:
-    """Incremental weighted mean/variance with per-pixel sigma clipping of new frames.
+    """Incremental weighted mean/variance with localized transient rejection for Live previews.
 
-    Used for instant live previews between full re-integrations: once a few
-    frames are in, each new frame's pixels that fall outside kappa*sigma of the
-    running mean (satellites, planes, hot pixels) are not accumulated.
+    Compares only the high-pass residual (``delta - lowpass(delta)``) against a floored
+    running sigma and rejects jointly across RGB channels. That rejects sharp localized
+    transients (satellites, planes, cosmic rays, hot pixels) while staying immune to slow
+    large-scale sky-gradient drift, meridian-flip vignetting shifts, and shifted dust motes
+    that otherwise caused per-channel lockout contours over long sessions.
     """
 
-    def __init__(self, shape, kappa: float = 3.5, warmup: int = 3):
+    def __init__(self, shape, kappa: float = 4.0, warmup: int = 3, kappa_low: float = 5.0):
         self.shape = tuple(shape)
         self.kappa = kappa
+        self.kappa_low = kappa_low
         self.warmup = warmup
         self.sum_w = np.zeros(shape, np.float64)
         self.sum_wx = np.zeros(shape, np.float64)
         self.sum_wxx = np.zeros(shape, np.float64)
         self.count = 0
+
+    def _hf_outliers(self, dc: np.ndarray, sig_c: np.ndarray, ok_c: np.ndarray) -> np.ndarray:
+        from scipy.ndimage import gaussian_filter
+
+        h, w = dc.shape
+        n_ok = int(ok_c.sum())
+        if n_ok == 0:
+            return np.zeros((h, w), dtype=bool)
+        # Tight ~2.5 px local baseline tracks slow sky gradients AND 15-40 px meridian-flipped
+        # dust motes, while 1-3 px satellite/plane trails & hot pixels stay in the high-pass residual.
+        low = gaussian_filter(dc, sigma=2.5, mode="nearest")
+        hf = dc - low
+        step = max(1, n_ok // 20000)
+        sig_floor = float(np.median(sig_c[ok_c][::step])) * 0.75
+        eff_sig = np.maximum(sig_c, sig_floor)
+        return ok_c & ((hf > self.kappa * eff_sig) | (hf < -self.kappa_low * eff_sig))
 
     def add(self, frame: np.ndarray, weight: float) -> float:
         valid = np.isfinite(frame)
@@ -293,8 +312,15 @@ class RunningStack:
                 mean = self.sum_wx / self.sum_w
                 var = self.sum_wxx / self.sum_w - mean**2
                 sigma = np.sqrt(np.maximum(var, 0))
-            ok_stats = np.isfinite(mean) & (sigma > 0)
-            accept &= ~ok_stats | (np.abs(x - np.nan_to_num(mean)) <= self.kappa * np.nan_to_num(sigma, nan=np.inf))
+            ok_stats = valid & np.isfinite(mean) & (sigma > 0)
+            delta = np.where(ok_stats, x - np.nan_to_num(mean), 0.0)
+            if frame.ndim == 3:
+                outlier_any = np.zeros(frame.shape[:2], dtype=bool)
+                for c in range(frame.shape[2]):
+                    outlier_any |= self._hf_outliers(delta[..., c], sigma[..., c], ok_stats[..., c])
+                accept &= ~outlier_any[..., None]
+            else:
+                accept &= ~self._hf_outliers(delta, sigma, ok_stats)
         wmask = np.where(accept, weight, 0.0)
         self.sum_w += wmask
         self.sum_wx += wmask * x

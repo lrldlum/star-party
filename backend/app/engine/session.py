@@ -67,7 +67,8 @@ WITHDRAWN = "withdrawn"
 
 
 # Bumped whenever the Live view's look changes: previews rendered with an older version are re-rendered (P2-F).
-LIVE_STRETCH_VERSION = 2
+LIVE_STRETCH_VERSION = 3
+LIVE_RUNNING_VERSION = 2  # bumped when RunningStack rejection changes so stale caches rebuild
 LIVE_PREVIEW_EDGE = 1200  # Live view source size: 6248 px frames -> 1249 px (block of 5); phone screens are ~1200 px wide
 # Live view: exact rejection stack (preview size) while few lights; beyond that a persisted running clipped mean, so a
 # light's Live view costs the same at light 50 as at light 5 (QA ec77050 P1-1: it grew 0.5 s -> 7 s by light 12).
@@ -1115,7 +1116,8 @@ class StackSession:
             z = np.load(self._live_state_path(), allow_pickle=False)
             meta = json.loads(str(z["meta"]))
             have = meta["ids"]
-            if meta["channel"] == primary and meta["edge"] == LIVE_PREVIEW_EDGE and set(have) <= set(ids) and \
+            if meta.get("running_version") == LIVE_RUNNING_VERSION and meta["channel"] == primary and \
+                    meta["edge"] == LIVE_PREVIEW_EDGE and set(have) <= set(ids) and \
                     all(meta["sig"].get(i) == sig[i] for i in have):
                 st = RunningStack(z["sum_w"].shape)
                 st.sum_w, st.sum_wx, st.sum_wxx, st.count = z["sum_w"], z["sum_wx"], z["sum_wxx"], int(meta["count"])
@@ -1134,7 +1136,8 @@ class StackSession:
             with open(tmp, "wb") as fh:
                 np.savez(fh, sum_w=st.sum_w, sum_wx=st.sum_wx, sum_wxx=st.sum_wxx,
                          meta=json.dumps({"ids": have, "sig": {i: sig[i] for i in have}, "count": st.count,
-                                          "channel": primary, "edge": LIVE_PREVIEW_EDGE}))
+                                          "channel": primary, "edge": LIVE_PREVIEW_EDGE,
+                                          "running_version": LIVE_RUNNING_VERSION}))
             os.replace(tmp, self._live_state_path())
         return st, have, mode
 
@@ -1564,7 +1567,7 @@ class StackSession:
 
     def write_preview(self, image: np.ndarray) -> str:
         """The live preview (preview.png, max 1600 px), stretched from a block-averaged copy of the master."""
-        # The Live view is ALWAYS auto-stretched (live_autostretch: flatten + unlinked STF, sky at 0.25), with or
+        # The Live view is ALWAYS auto-stretched (live_autostretch: joint-masked flatten + gentle STF, sky at 0.14), with or
         # without darks/flats/bias, on every refresh. The user's stretch settings apply to the master downloads.
         display, live = live_autostretch(preview_source(image))
         models = live.pop("_models", None)

@@ -414,7 +414,9 @@ def channel_balance(display: np.ndarray) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------- live preview
-LIVE_TARGET_BACKGROUND = 0.25
+LIVE_TARGET_BACKGROUND = 0.14
+LIVE_SHADOWS_CLIP = -2.6
+LIVE_BG_CHROMA_DAMP = 0.45
 
 
 def _tile_sky(plane: np.ndarray, gy: int, gx: int):
@@ -434,6 +436,11 @@ def _tile_sky(plane: np.ndarray, gy: int, gx: int):
     return g
 
 
+def _radial_terms(y, x):
+    r2 = x * x + y * y
+    return [np.ones_like(x), x, y, x * y, x * x - y * y, r2, r2 * r2, r2 * r2 * r2]
+
+
 def _radial_model(plane: np.ndarray, gy: int = 16, gx: int = 24) -> np.ndarray:
     """Vignetting + gradient: a + tilt + saddle + r^2, r^4, r^6, fitted robustly to the tile skies (tiles that
     stand ABOVE the fit, i.e. the object, are rejected over a few rounds). Extrapolates sensibly to the corners."""
@@ -445,12 +452,7 @@ def _radial_model(plane: np.ndarray, gy: int = 16, gx: int = 24) -> np.ndarray:
     ys = ((ii + 0.5) * h / gy - h / 2) / (w / 2)
     xs = ((jj + 0.5) * w / gx - w / 2) / (w / 2)
     vs = g[ii, jj]
-
-    def terms(y, x):
-        r2 = x * x + y * y
-        return [np.ones_like(x), x, y, x * y, x * x - y * y, r2, r2 * r2, r2 * r2 * r2]
-
-    A = np.stack(terms(ys, xs), axis=1)
+    A = np.stack(_radial_terms(ys, xs), axis=1)
     keep = np.ones(vs.size, bool)
     coef = np.linalg.lstsq(A, vs, rcond=None)[0]
     for _ in range(5):
@@ -463,10 +465,10 @@ def _radial_model(plane: np.ndarray, gy: int = 16, gx: int = 24) -> np.ndarray:
         keep = new
     yy = ((np.arange(h) + 0.5 - h / 2) / (w / 2))[:, None]
     xx = ((np.arange(w) + 0.5 - w / 2) / (w / 2))[None, :]
-    return sum(c * t for c, t in zip(coef, terms(yy, xx))).astype(np.float32)
+    return sum(c * t for c, t in zip(coef, _radial_terms(yy, xx))).astype(np.float32)
 
 
-def _residual_grid_model(plane: np.ndarray, gy: int = 12, gx: int = 18) -> np.ndarray:
+def _residual_grid_model(plane: np.ndarray, gy: int = 12, gx: int = 18, sigma: float = 1.2) -> np.ndarray:
     """What the radial fit leaves (off-centre glow, patchy gradient): a coarse tile grid, object tiles replaced by
     their neighbourhood, smoothed, cubic-upsampled."""
     from scipy.ndimage import gaussian_filter, median_filter, zoom
@@ -484,7 +486,7 @@ def _residual_grid_model(plane: np.ndarray, gy: int = 12, gx: int = 18) -> np.nd
         if not bad.any():
             break
         g = np.where(bad, ref, g)
-    g = gaussian_filter(g, 1.0, mode="nearest")
+    g = gaussian_filter(g, sigma, mode="nearest")
     m = zoom(g, (h / gy, w / gx), order=3, mode="nearest", grid_mode=True)
     out = np.empty(plane.shape, np.float32)
     out[: m.shape[0], : m.shape[1]] = m[:h, :w]
@@ -502,21 +504,156 @@ def background_model(plane: np.ndarray) -> np.ndarray:
     return r + _residual_grid_model(plane - r)
 
 
-def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, shadows_clip: float = -2.8,
-                     flatten: bool = True) -> tuple[np.ndarray, dict]:
+def background_models_rgb(rgb: np.ndarray, finite: np.ndarray | None = None,
+                          rad_gy: int = 16, rad_gx: int = 24,
+                          res_gy: int = 12, res_gx: int = 18,
+                          res_sigma: float = 1.2) -> list[np.ndarray]:
+    """Smooth per-channel sky models fitted with ONE shared RGB object-rejection mask.
+
+    Using identical tile masks across R, G, and B prevents one channel from masking an
+    off-centre gradient lobe while another fits it, which otherwise creates green/magenta
+    chromatic halo rings after stretching.
+    """
+    from scipy.ndimage import gaussian_filter, median_filter, zoom
+
+    h, w = rgb.shape[:2]
+    fin = np.isfinite(rgb).all(axis=2) if finite is None else finite
+    planes = []
+    for c in range(3):
+        p = rgb[..., c].astype(np.float32, copy=True)
+        p[~fin] = float(np.median(p[fin])) if fin.any() else 0.0
+        planes.append(p)
+
+    # 1. Joint-masked radial + gradient polynomial fit
+    g_rad = [_tile_sky(np.where(fin, planes[c], np.nan), rad_gy, rad_gx) for c in range(3)]
+    valid = np.isfinite(g_rad[0]) & np.isfinite(g_rad[1]) & np.isfinite(g_rad[2])
+    ii, jj = np.nonzero(valid)
+    if ii.size < 12:
+        rad_models = [
+            np.full((h, w), float(np.nanmedian(g_rad[c])) if np.isfinite(g_rad[c]).any() else 0.0, np.float32)
+            for c in range(3)
+        ]
+    else:
+        ys = ((ii + 0.5) * h / rad_gy - h / 2) / (w / 2)
+        xs = ((jj + 0.5) * w / rad_gx - w / 2) / (w / 2)
+        A = np.stack(_radial_terms(ys, xs), axis=1)
+        vs_list = [g_rad[c][ii, jj] for c in range(3)]
+        keep = np.ones(ii.size, bool)
+        for _ in range(5):
+            max_z = np.zeros(ii.size, dtype=np.float64)
+            for c in range(3):
+                coef = np.linalg.lstsq(A[keep], vs_list[c][keep], rcond=None)[0]
+                res = vs_list[c] - A @ coef
+                sd = 1.4826 * float(np.median(np.abs(res[keep]))) or 1e-12
+                max_z = np.maximum(max_z, res / sd)
+            new = max_z < 2.5
+            if new.sum() < A.shape[1] + 4 or (new == keep).all():
+                break
+            keep = new
+        yy = ((np.arange(h) + 0.5 - h / 2) / (w / 2))[:, None]
+        xx = ((np.arange(w) + 0.5 - w / 2) / (w / 2))[None, :]
+        T_full = _radial_terms(yy, xx)
+        rad_models = []
+        for c in range(3):
+            coef = np.linalg.lstsq(A[keep], vs_list[c][keep], rcond=None)[0]
+            rad_models.append(sum(k * t for k, t in zip(coef, T_full)).astype(np.float32))
+
+    # 2. Joint-masked smooth residual grid
+    res_planes = [planes[c] - rad_models[c] for c in range(3)]
+    gs = [_tile_sky(np.where(fin, res_planes[c], np.nan), res_gy, res_gx) for c in range(3)]
+    if not all(np.isfinite(g).any() for g in gs):
+        return rad_models
+    gs = [np.where(np.isfinite(g), g, float(np.nanmedian(g))) for g in gs]
+
+    gnorm = np.zeros_like(gs[0], dtype=np.float64)
+    for g in gs:
+        med = float(np.median(g))
+        sd = 1.4826 * float(np.median(np.abs(g - med))) or 1e-12
+        gnorm += (g - med) / sd
+    gnorm /= 3.0
+
+    bad_total = np.zeros_like(gnorm, dtype=bool)
+    gwork = gnorm.copy()
+    for _ in range(4):
+        ref = median_filter(gwork, size=5, mode="nearest")
+        d = gwork - ref
+        sd = 1.4826 * float(np.median(np.abs(d))) or 1e-12
+        bad = d > 2.5 * sd
+        if not bad.any():
+            break
+        bad_total |= bad
+        gwork = np.where(bad, ref, gwork)
+
+    models: list[np.ndarray] = []
+    for c in range(3):
+        g = gs[c].copy()
+        if bad_total.any():
+            for _ in range(8):
+                ref = median_filter(g, size=5, mode="nearest")
+                g = np.where(bad_total, ref, g)
+        g = gaussian_filter(g, res_sigma, mode="nearest")
+        m = zoom(g, (h / res_gy, w / res_gx), order=3, mode="nearest", grid_mode=True)
+        out_m = np.empty((h, w), np.float32)
+        out_m[: m.shape[0], : m.shape[1]] = m[:h, :w]
+        if m.shape[0] < h:
+            out_m[m.shape[0]:] = out_m[m.shape[0] - 1]
+        if m.shape[1] < w:
+            out_m[:, m.shape[1]:] = out_m[:, m.shape[1] - 1: m.shape[1]]
+        models.append((rad_models[c] + out_m).astype(np.float32))
+    return models
+
+
+def _damp_sky_chroma(display: np.ndarray, finite: np.ndarray | None, amount: float,
+                     lum_med: float | None = None, lum_mad: float | None = None) -> tuple[np.ndarray, float, float]:
+    """Gently desaturate low-level sky background chroma noise while leaving stars, galaxies,
+    and nebulae above the sky at full colour saturation."""
+    if amount <= 0:
+        return display, float(lum_med or 0.0), float(lum_mad or 0.0)
+    lum = (0.2126 * display[..., 0] + 0.7152 * display[..., 1] + 0.0722 * display[..., 2]).astype(np.float32)
+    if lum_med is None or lum_mad is None:
+        sample = lum[finite] if finite is not None and finite.any() else lum
+        lum_med, lum_mad = _median_madn(sample)
+    if lum_mad <= 1e-6:
+        return display, float(lum_med), float(lum_mad)
+    w_sig = np.clip((lum - (lum_med + 1.2 * lum_mad)) / max(3.5 * lum_mad, 1e-4), 0.0, 1.0)
+    w_sig = w_sig * w_sig * (3.0 - 2.0 * w_sig)  # smoothstep from sky (0) to signal (1)
+    sat = (1.0 - float(amount) * (1.0 - w_sig)).astype(np.float32)
+    out = lum[..., None] + (display - lum[..., None]) * sat[..., None]
+    np.clip(out, 0, 1, out=out)
+    return out, float(lum_med), float(lum_mad)
+
+
+def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND,
+                     shadows_clip: float = LIVE_SHADOWS_CLIP,
+                     flatten: bool = True,
+                     bg_chroma_damp: float = LIVE_BG_CHROMA_DAMP) -> tuple[np.ndarray, dict]:
     """The Live view look, the same on every refresh whatever calibration the stack has (none, darks, flats, all):
 
-    1. per channel, subtract a smooth sky model (vignetting / gradient) and put the sky back at its median;
-    2. background neutralization + STF per channel (unlinked): black point at median - 2.8 * MAD, midtones so the
-       sky lands on ``target`` (0.25) in R, G and B alike, so there is no colour cast and no dark corners.
+    1. jointly-masked per-channel smooth sky model (vignetting / gradient) so R, G and B never diverge on
+       off-centre gradients, put back at each channel's sky median;
+    2. background neutralization + gentle STF per channel (black point at median - 2.6 * MAD, midtones so the
+       sky lands on ``target`` (0.14) in R, G and B alike — dark natural space without crushing faint arms);
+    3. subtle sky-only chroma damping so dark-sky read/shot noise stays neutral while stars and DSOs keep full colour.
     Returns (display float32 HxWx3 in [0, 1], report)."""
     data = np.asarray(image, dtype=np.float32)
-    rgb = np.repeat(data[..., None], 3, axis=2) if data.ndim == 2 else data[..., :3]
+    mono = data.ndim == 2
+    rgb = np.repeat(data[..., None], 3, axis=2) if mono else data[..., :3]
     finite = np.isfinite(rgb).all(axis=2)
     out = np.zeros(rgb.shape, dtype=np.float32)
-    report = {"mode": "live_stf", "target_background": target, "flatten": flatten, "black": [], "midtones": [], "sky": [],
+    report = {"mode": "live_stf", "target_background": target, "shadows_clip": shadows_clip,
+              "flatten": flatten, "bg_chroma_damp": 0.0 if mono else float(bg_chroma_damp),
+              "black": [], "midtones": [], "sky": [],
               "lo": [], "span": [], "offset": [], "src_med": [], "src_madn": []}
-    models = []
+    models: list[np.ndarray] = []
+    if finite.any() and flatten:
+        if mono:
+            p0 = rgb[..., 0].astype(np.float32, copy=True)
+            p0[~finite] = float(np.median(p0[finite]))
+            m0 = background_model(np.where(finite, p0, np.nan)).astype(np.float32)
+            models = [m0, m0, m0]
+        else:
+            models = background_models_rgb(rgb, finite=finite)
+
     for c in range(3):
         p = rgb[..., c].astype(np.float32, copy=True)
         if not finite.any():
@@ -527,11 +664,10 @@ def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, 
         report["src_med"].append(smed)
         report["src_madn"].append(smad)
         offset = 0.0
-        if flatten:
-            model = background_model(np.where(finite, p, np.nan))
+        if flatten and len(models) == 3:
+            model = models[c]
             offset = float(np.median(model[finite]))
             p = p - model + offset
-            models.append(model.astype(np.float32))
         v = p[finite]
         lo, hi = float(np.min(v)), float(np.percentile(_sample(v), 99.995))
         span = max(hi - lo, 1e-12)
@@ -548,6 +684,12 @@ def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, 
         report["lo"].append(lo)
         report["span"].append(span)
         report["offset"].append(offset)
+
+    if finite.any() and not mono and bg_chroma_damp > 0:
+        out, lmed, lmad = _damp_sky_chroma(out, finite, bg_chroma_damp)
+        report["lum_med"] = lmed
+        report["lum_mad"] = lmad
+
     out[~finite] = 0.0
     if models and len(models) == 3:
         report["_models"] = np.stack(models)  # popped by the caller (saved next to preview.png, not in the manifest)
@@ -556,8 +698,7 @@ def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND, 
 
 def apply_live_stf_full(image: np.ndarray, stf: dict, models: np.ndarray | None) -> tuple[np.ndarray, dict]:
     """QA e8cd59c P2-E: the full-resolution zoom with the Live preview's EXACT stretch (same sky model, black point,
-    midtones per channel), so zooming in never changes brightness or colour. The master is first matched to the data
-    the preview was stretched from (per channel median/MAD at preview scale), in case the full restack's level differs."""
+    midtones per channel, and sky chroma damping), so zooming in never changes brightness or colour."""
     from scipy.ndimage import zoom as _zoom
 
     data = np.asarray(image, dtype=np.float32)
@@ -598,6 +739,9 @@ def apply_live_stf_full(image: np.ndarray, stf: dict, models: np.ndarray | None)
         np.clip(x, 0, 1, out=x)
         out[..., c] = mtf(m, x)
         del x
+    damp = float(stf.get("bg_chroma_damp") or 0.0)
+    if damp > 0:
+        out, _, _ = _damp_sky_chroma(out, None, damp, lum_med=stf.get("lum_med"), lum_mad=stf.get("lum_mad"))
     return np.clip(out, 0, 1, out=out), report
 
 
@@ -614,27 +758,40 @@ def black_floor(display: np.ndarray, floor: float = FULL_BLACK_FLOOR) -> np.ndar
 
 
 def live_autostretch_full(image: np.ndarray, factor: int, target: float = LIVE_TARGET_BACKGROUND,
-                          shadows_clip: float = -2.8) -> tuple[np.ndarray, dict]:
+                          shadows_clip: float = LIVE_SHADOWS_CLIP,
+                          bg_chroma_damp: float = LIVE_BG_CHROMA_DAMP) -> tuple[np.ndarray, dict]:
     """The Live view look at FULL resolution (fullscreen zoom to 1:1 sensor pixels), matching the small preview:
     the sky model, black point and midtones are measured on a ``factor``x block-averaged copy (what the Live view
     shows) and applied to every pixel, so zooming in changes detail, not brightness or colour."""
     from scipy.ndimage import zoom as _zoom
 
     data = np.asarray(image, dtype=np.float32)
-    rgb = np.repeat(data[..., None], 3, axis=2) if data.ndim == 2 else data[..., :3]
+    mono = data.ndim == 2
+    rgb = np.repeat(data[..., None], 3, axis=2) if mono else data[..., :3]
     H, W = rgb.shape[:2]
     f = max(1, int(factor))
     h, w = (H // f) * f, (W // f) * f
     small = rgb[:h, :w].reshape(h // f, f, w // f, f, 3).mean(axis=(1, 3), dtype=np.float32) if f > 1 else rgb
+    sfin = np.isfinite(small).all(axis=2)
     out = np.zeros(rgb.shape, dtype=np.float32)
-    report = {"mode": "live_stf_full", "factor": f, "black": [], "midtones": []}
+    report = {"mode": "live_stf_full", "factor": f, "target_background": target,
+              "black": [], "midtones": []}
+    models: list[np.ndarray] = []
+    if sfin.any():
+        if mono:
+            p0 = small[..., 0].astype(np.float32, copy=True)
+            p0[~sfin] = float(np.median(p0[sfin]))
+            m0 = background_model(np.where(sfin, p0, np.nan)).astype(np.float32)
+            models = [m0, m0, m0]
+        else:
+            models = background_models_rgb(small, finite=sfin)
+
     for c in range(3):
-        sp = small[..., c].astype(np.float32, copy=True)
-        sfin = np.isfinite(sp)
         if not sfin.any():
             break
+        sp = small[..., c].astype(np.float32, copy=True)
         sp[~sfin] = float(np.median(sp[sfin]))
-        model = background_model(np.where(sfin, sp, np.nan))
+        model = models[c]
         offset = float(np.median(model[sfin]))
         sp = sp - model + offset
         v = sp[sfin]
@@ -658,4 +815,6 @@ def live_autostretch_full(image: np.ndarray, factor: int, target: float = LIVE_T
         del big, x
         report["black"].append(c0)
         report["midtones"].append(m)
+    if sfin.any() and not mono and bg_chroma_damp > 0:
+        out, _, _ = _damp_sky_chroma(out, None, bg_chroma_damp)
     return np.clip(out, 0, 1, out=out), report
