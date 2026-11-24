@@ -10,6 +10,8 @@
 # health has failed for 2+ consecutive checks or about 10 minutes, and recent tunnel.log lines
 # show 'Tunnel not found' or no 'Registered tunnel connection' has appeared since the last start.
 # Restarts are at most once per 15 minutes; each is logged as TUNNEL_RESTART old=... new=....
+# Named mode (P2-2): it also keeps tunnel-ready-watch.sh running, which polls cloudflared's /ready every 15 s and
+# restarts the named tunnel after 2 failed polls in a row (or starts it when missing), keeping the pidfile current.
 set -u
 ASTRO=${ASTRO:-/workspace/astro}
 REPO=$ASTRO/repo
@@ -77,6 +79,16 @@ sweep_test_leftovers() {
   timeout 900 python3 "$REPO/deploy/testclean/testclean.py" sweep >> "$ASTRO/testclean.log" 2>&1 || log "test-leftover sweep exited $?"
 }
 
+ensure_ready_watch() {
+  # P2-2: the 15-second named-tunnel /ready loop (tunnel-ready-watch.sh). Started if missing; it exits by itself when
+  # this supervisor is gone. Harmless in quick mode (it only re-reads tunnel.env).
+  local wp
+  wp=$(cat "$ASTRO/tunnel-ready-watch.pid" 2>/dev/null | tr -d '[:space:]')
+  [ -n "$wp" ] && kill -0 "$wp" 2>/dev/null && grep -q tunnel-ready-watch "/proc/$wp/cmdline" 2>/dev/null && return 0
+  log "tunnel-ready-watch not running; starting it"
+  setsid nohup "$OPS/tunnel-ready-watch.sh" loop >/dev/null 2>&1 < /dev/null &
+}
+
 recover_stale_tunnel() {
   # May restart a running cloudflared only under the conditions in recover-stale-tunnel.sh.
   # Never touches api/worker/db or the edge forwarder. DRY_RUN=1 is a no-op restart-wise.
@@ -97,6 +109,7 @@ case "${1:-loop}" in
       if [ "$swept" = 0 ] && sudo -n docker info >/dev/null 2>&1; then sweep_test_leftovers; swept=1; fi
       ensure_forwarder
       ensure_cloudflared
+      ensure_ready_watch
       recover_stale_tunnel
       "$OPS/tunnel-watchdog.sh" || log "watchdog exited $?"
       sleep "$INTERVAL"

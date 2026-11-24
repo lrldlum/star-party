@@ -99,13 +99,15 @@ EOF
 }
 
 # Exact start command used by supervisor.sh ensure_cloudflared — keep these in lockstep.
+# `exec 8>&- 9>&-`: neither cloudflared nor the backgrounded `cd && cloudflared` subshell that waits on it may inherit
+# the tunnel lock fds (P2-2), or they would hold the lock for the tunnel's lifetime.
 start_quick_tunnel() {
   local -a edges=()
   local tok
   for tok in $(edge_flags); do
     edges+=("$tok")
   done
-  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --url http://127.0.0.1:8741 "${edges[@]}" --protocol http2 --no-autoupdate --no-prechecks >> "$LOG" 2>&1 &)
+  (exec 8>&- 9>&-; cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --url http://127.0.0.1:8741 "${edges[@]}" --protocol http2 --no-autoupdate --no-prechecks >> "$LOG" 2>&1 &)
 }
 
 # Named tunnel (permanent hostname). Same edge forwarder ports; ingress and credentials come from config.yml.
@@ -116,10 +118,40 @@ start_named_tunnel() {
     log "named tunnel not started: $why (set TUNNEL_MODE=quick in $TUNNEL_ENV to roll back)"
     return 1
   fi
+  # P2-2: one start at a time (supervisor ensure_cloudflared, recover run, tunnel-ready-watch). do_restart already
+  # holds the lock (HAVE_TUNNEL_LOCK=1); everyone else takes it here and re-checks under it, so two callers that both
+  # saw "missing" can never start two named cloudflareds.
+  if [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ]; then
+    exec 8>>"$TUNNEL_LOCK"
+    if ! flock -w 60 8; then log "named tunnel start skipped: $TUNNEL_LOCK busy for 60 s"; exec 8>&-; return 1; fi
+  fi
+  if pgrep -f "$CF_PATTERN" >/dev/null; then
+    write_named_pidfile
+    [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ] && exec 8>&-
+    return 0
+  fi
   for tok in $(edge_flags); do
     edges+=("$tok")
   done
-  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate run >> "$LOG" 2>&1 &)
+  (exec 8>&- 9>&-; cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate run >> "$LOG" 2>&1 &)
+  write_named_pidfile
+  [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ] && exec 8>&-
+  return 0
+}
+
+# P2-2 (QA d8683d1: the pidfile still named a cloudflared the supervisor had replaced). Wait up to 10 s for the named
+# cloudflared and write its real pid (pgrep, never $! of a subshell wrapper) atomically.
+write_named_pidfile() {
+  local pid="" i tmp
+  for i in $(seq 1 20); do
+    pid=$(pgrep -f "$CF_PATTERN" | head -1)
+    [ -n "$pid" ] && break
+    sleep 0.5
+  done
+  [ -n "$pid" ] || { log "named tunnel pidfile not written: no process matching the config"; return 1; }
+  mkdir -p "$(dirname "$NAMED_TUNNEL_PIDFILE")"
+  tmp=$(mktemp "$(dirname "$NAMED_TUNNEL_PIDFILE")/.cloudflared-named.pid.XXXX")
+  echo "$pid" > "$tmp" && mv "$tmp" "$NAMED_TUNNEL_PIDFILE"
 }
 
 start_tunnel() {
@@ -260,8 +292,16 @@ wait_for_new_tunnel() {
   local deadline=$(( $(date +%s) + WAIT_URL_SEC ))
   local chunk url code
   if [ "$(tunnel_mode)" = named ]; then
-    # Fixed hostname: wait for it to answer again.
+    # Fixed hostname: wait for it to answer again (P2-2: first for the local /ready, when metrics are configured).
     url=${TUNNEL_PUBLIC_URL%/}
+    local maddr
+    maddr=$(named_metrics_addr)
+    if [ -n "$maddr" ]; then
+      while [ "$(date +%s)" -lt "$deadline" ]; do
+        [ "$(http_code "http://$maddr/ready")" = 200 ] && break
+        sleep 1
+      done
+    fi
     while [ "$(date +%s)" -lt "$deadline" ]; do
       [ "$(http_code "$url/api/health")" = 200 ] && { printf '%s' "$url"; return 0; }
       sleep 2
@@ -291,8 +331,12 @@ wait_for_new_tunnel() {
 }
 
 do_restart() {
-  local old=$1
+  local old=$1 why=${2:-}
   local offset=0 new rc
+  # P2-2: hold the tunnel lock for the whole kill + start + wait (see start_named_tunnel).
+  exec 9>>"$TUNNEL_LOCK"
+  if ! flock -w 120 9; then log "TUNNEL_RECOVER restart skipped: $TUNNEL_LOCK busy for 120 s"; exec 9>&-; return 1; fi
+  local HAVE_TUNNEL_LOCK=1
   [ -f "$LOG" ] && offset=$(stat -c %s "$LOG")
   last_restart_at=$(date +%s)
   save_state
@@ -310,13 +354,26 @@ do_restart() {
   new=""
   rc=0
   new=$(wait_for_new_tunnel "$old" "$offset") || rc=$?
+  [ "$(tunnel_mode)" = named ] && write_named_pidfile
+  exec 9>&-
   if [ "$rc" -eq 0 ] && [ -n "$new" ]; then
-    echo "$(date -Iseconds) TUNNEL_RESTART old=${old:-none} new=$new" | tee -a "$SLOG" >> "$ALERTS"
+    echo "$(date -Iseconds) TUNNEL_RESTART old=${old:-none} new=$new${why:+ $why}" | tee -a "$SLOG" >> "$ALERTS"
   else
-    echo "$(date -Iseconds) TUNNEL_RESTART old=${old:-none} new=${new:-none} (health not 200 yet)" | tee -a "$SLOG" >> "$ALERTS"
+    echo "$(date -Iseconds) TUNNEL_RESTART old=${old:-none} new=${new:-none} (health not 200 yet)${why:+ $why}" | tee -a "$SLOG" >> "$ALERTS"
   fi
-  "$OPS/tunnel-watchdog.sh" || log "watchdog exited $? after tunnel restart"
-  "$OPS/publish-server-config.sh" || log "publish-server-config exited $? after tunnel restart"
+  ${TUNNEL_WATCHDOG_CMD:-"$OPS/tunnel-watchdog.sh"} || log "watchdog exited $? after tunnel restart"
+  ${TUNNEL_PUBLISH_CMD:-"$OPS/publish-server-config.sh"} || log "publish-server-config exited $? after tunnel restart"
+}
+
+# P2-2: restart the named tunnel because its own /ready failed (called by tunnel-ready-watch.sh, which decides when).
+# Same kill/start/wait/log path as a recovery restart; records last_restart_at so the 5-min recovery doesn't
+# immediately restart again.
+restart_ready() {
+  [ "$(tunnel_mode)" = named ] || { echo "restart-ready: named mode only"; return 2; }
+  load_state
+  do_restart "$(current_url)" "reason=${1:-ready_fail}"
+  last_restart_at=$(date +%s); fail_count=0; first_fail_at=0
+  save_state
 }
 
 run() {
@@ -796,10 +853,11 @@ SH
 
 case "${1:-run}" in
   start) start_tunnel ;;
+  restart-ready) shift; restart_ready "$@" ;;
   mode) echo "mode=$(tunnel_mode) pattern='$CF_PATTERN' url=$(current_url)" ;;
   edge-flags) edge_flags ;;
   selftest) selftest ;;
   decide) shift; decide "$@" ;;
   run) run ;;
-  *) echo "usage: $0 [run|start|mode|edge-flags|selftest|decide]" >&2; exit 2 ;;
+  *) echo "usage: $0 [run|start|restart-ready|mode|edge-flags|selftest|decide]" >&2; exit 2 ;;
 esac

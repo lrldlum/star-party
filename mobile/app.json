@@ -21,7 +21,8 @@
         ],
         "NSLocationWhenInUseUsageDescription": "iOS only shows the Wi-Fi name (to spot your ASIAIR_ hotspot) to apps with location access. Star Party does not track where you are.",
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "buildNumber": "2"
     },
     "android": {
       "package": "com.polaroytech.starparty",
@@ -42,7 +43,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "versionCode": 2
     },
     "web": {
       "favicon": "./assets/favicon.png"

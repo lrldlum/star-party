@@ -5,6 +5,9 @@ import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
 import { type DownReason, launcherConfig, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
 
+/** Star Party's permanent public address (named Cloudflare Tunnel, Nov 24 2026). */
+export const PERMANENT_SERVER = "https://app.polaroystarparty.com";
+
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
 
@@ -18,7 +21,10 @@ export function defaultServer() {
   }
   const fromEnv = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "");
   if (fromEnv) return fromEnv;
-  return Platform.OS === "android" ? "http://10.0.2.2:8741" : "http://127.0.0.1:8741";
+  // QA d8683d1 P3-1: the local dev server is a dev-build fallback only; release bundles never carry it (Metro inlines
+  // __DEV__ = false and drops this line). A release build without EXPO_PUBLIC_API_URL uses the permanent address.
+  if (typeof __DEV__ !== "undefined" && __DEV__) return Platform.OS === "android" ? "http://10.0.2.2:8741" : "http://127.0.0.1:8741";
+  return PERMANENT_SERVER;
 }
 
 // Memory cache -> SecureStore (keychain) -> documents-folder file. Never throws, so a keychain hiccup

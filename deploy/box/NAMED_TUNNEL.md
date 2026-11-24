@@ -233,3 +233,86 @@ credentials are staged.
   `cloudflared tunnel --url http://127.0.0.1:8741` in quick mode. No fixed `--edge 127.0.0.1:7844`.
 - Expect the forwarder on 7844–7847.
 - Never treat `api.trycloudflare.com` as a tunnel URL.
+
+## P2-2: 15-second readiness check (branch `tunnel-ready-check`)
+
+**Why.** In the QA gate on 2026-11-24, all 4 edge connections dropped at once ("no free edge addresses left to
+resolve to"). https://app.polaroystarparty.com answered 530 / error 1033 from 19:52:54 to 19:55:08 UTC until the
+5-minute supervisor loop restarted cloudflared. Afterwards `cloudflared-named.pid` still held the old pid.
+
+**What changes.**
+- **`tunnel-ready-watch.sh`** is a new loop. supervisor.sh starts it with `ensure_ready_watch` and keeps it running.
+  It exits by itself when the supervisor pid is gone. In named mode, every 15 s it:
+  - polls `http://<metrics>/ready`, which returns 200 while at least 1 edge connection is registered;
+  - after 2 failed polls in a row, runs `recover-stale-tunnel.sh restart-ready`. This is the same kill / start /
+    wait / log path as other restarts, at most one per 90 s, and a fresh start also counts;
+  - starts a missing named cloudflared within one poll;
+  - rewrites `cloudflared-named.pid` whenever it differs.
+  
+  A gap of more than 60 s between polls (a box freeze) resets the count, so cloudflared gets one more poll to
+  reconnect on its own. The loop logs to supervisor.log as `READY_WATCH ...`.
+- **`recover-stale-tunnel.sh`:**
+  - Every named start or restart takes `$ASTRO/tunnel-restart.lock` and re-checks under it, so the supervisor, the
+    recovery run and the watch can never start two cloudflareds.
+  - Every start or restart writes the real pid with pgrep.
+  - cloudflared and its wrapper never inherit the lock fds.
+  - A restart waits for local `/ready` 200, then public 200.
+  - New `restart-ready` subcommand. TUNNEL_RESTART lines can end in `reason=...`.
+- **`config.yml.example`** adds:
+  - `metrics: 127.0.0.1:20290` (20241–20243 are already used by the quick and OTA tunnels' default metrics);
+  - `retries: 10`;
+  - `grace-period: 5s` (SIGTERM exit is about 20 ms with nothing in flight).
+- **Edge spread** is already handled. `cf-edge-forward.py` alternates ports 7844–7847 between region1 and region2,
+  with fallback, and cloudflared's default `ha-connections` is 4. cloudflared has no per-connection colo option, and
+  `--region` only narrows to a single region, so nothing else changes.
+
+**Tests (all off-live):**
+- `deploy/box/tunnel-ready-watch.sh selftest`: a fake cloudflared under /tmp; covers the decision table, missing →
+  start, blip → no restart, sustained 503 → restart with a new pidfile and 1 process, kill → restart, concurrent
+  starts, the lock, supervisor exit, no-metrics and quick mode.
+- `deploy/box/recover-stale-tunnel.sh selftest`.
+- `deploy/box/named-tunnel/qa/ready-watch-offlive.sh`: the real cloudflared binary with a throwaway config and an edge
+  that refuses connections, so `/ready` really returns 503.
+
+### Deploy (only with Justin's OK; given 2026-11-24 3:53 PM ET)
+1. **Back up and record.**
+   - `deploy/box/db-backup.sh`
+   - `git -C /workspace/astro/repo rev-parse HEAD > /workspace/astro/named-tunnel/p22_old_main.txt`
+   - `cp -p /workspace/astro/named-tunnel/config.yml /workspace/astro/named-tunnel/config.yml.pre-p22`
+2. **Stop the supervisor, then merge.**
+   - Stop: `kill $(cat /workspace/astro/supervisor.pid)`. Do this while it sleeps, not mid-restart. Check
+     `tail supervisor.log`, then wait until `pgrep -f 'supervisor.sh loop'` is empty.
+   - Merge: `git -C /workspace/astro/repo merge --no-edit tunnel-ready-check`.
+   - Run `deploy/box/recover-stale-tunnel.sh selftest` and `deploy/box/tunnel-ready-watch.sh selftest`. Both must say
+     all passed.
+3. **Add the three keys to the live config, then restart cloudflared.**
+   - Add `metrics: 127.0.0.1:20290`, `retries: 10` and `grace-period: 5s` to `/workspace/astro/named-tunnel/config.yml`
+     (after `no-autoupdate`).
+   - Check port 20290 is free: `ss -ltn | grep :20290` prints nothing.
+   - Restart: `pkill -f 'cloudflared tunnel --config /workspace/astro/named-tunnel/config.yml'`, then
+     `setsid deploy/box/recover-stale-tunnel.sh start`.
+   - Expect a few seconds of 530. Then `curl 127.0.0.1:20290/ready` shows readyConnections 4 and the public
+     /api/health is 200.
+4. **Start the supervisor.**
+   - `TZ=UTC deploy/box/start-supervisor.sh`.
+   - Within one loop, supervisor.log shows `tunnel-ready-watch not running; starting it` and then
+     `READY_WATCH started ...`.
+   - The pidfile equals `pgrep -f 'cloudflared tunnel --config /workspace/astro/named-tunnel/config.yml'`.
+5. **QA.**
+   - Kill test: kill the named cloudflared and time it back to 200 on https://app.polaroystarparty.com/api/health
+     (target 30–45 s).
+   - Then check: the pidfile was rewritten, there is 1 process, and there is no URL_CHANGED alert.
+   - Then run smoke.mjs and cleanup.sh.
+
+### Rollback (any step fails twice, or behaviour is wrong)
+1. Stop the supervisor: `kill $(cat /workspace/astro/supervisor.pid)`. The watch exits within 15 s; if it doesn't,
+   `pkill -f tunnel-ready-watch.sh`.
+2. `git -C /workspace/astro/repo reset --hard $(cat /workspace/astro/named-tunnel/p22_old_main.txt)`. This is
+   scripts only: the api and worker images are unchanged.
+3. `cp -p /workspace/astro/named-tunnel/config.yml.pre-p22 /workspace/astro/named-tunnel/config.yml`, then restart
+   the named cloudflared:
+   - `pkill -f 'cloudflared tunnel --config /workspace/astro/named-tunnel/config.yml'`
+   - `setsid deploy/box/recover-stale-tunnel.sh start`
+4. `TZ=UTC deploy/box/start-supervisor.sh`.
+5. Leave tunnel.env in named mode. Deleting it (quick-tunnel fallback, see "Rollback" above) is only for a broken
+   named tunnel.
