@@ -253,6 +253,9 @@ def _sha256(path: Path) -> str:
 
 
 
+IN_STACK_FLAT_DARK_TEMP_C = 5.0  # = the phone's FLAT_DARK_TEMP_TOL_C (mobile/src/asiair/names.ts)
+
+
 def _matching_flat_darks(dark_flats: list, flat_path) -> tuple[list, dict | None]:
     """Flat darks that match the flats (master_library.match "darkflat"), and what was left out and why."""
     from .master_library import frame_meta, match
@@ -263,7 +266,15 @@ def _matching_flat_darks(dark_flats: list, flat_path) -> tuple[list, dict | None
     keep, why = [], {}
     for p in dark_flats:
         try:
-            r = match("darkflat", frame_meta(fits.getheader(p)), fm)
+            dm = frame_meta(fits.getheader(p))
+            r = match("darkflat", dm, fm)
+            # QA b856fcc R1/R2: frames shot WITH these flats (same session) only need the phone's rule: the
+            # temperature may be unknown (DSLRs, apps without CCD-TEMP) or within IN_STACK_FLAT_DARK_TEMP_C.
+            # The strict rule (both known, +-2 C) stays for reusing a saved master flat dark from the library.
+            if r is not None and r.startswith("sensor "):
+                dt, ft = dm.get("temp"), fm.get("temp")
+                if dt is None or ft is None or abs(dt - ft) <= IN_STACK_FLAT_DARK_TEMP_C:
+                    r = None
         except Exception as exc:
             r = f"unreadable ({exc.__class__.__name__})"
         if r is None:
@@ -500,8 +511,13 @@ class StackSession:
                                               f"{meta.get('exptime') or 0:g}s) from an earlier stack"}
                 library_prov["darkflat"] = {"meta": meta, "frames": f.get("frames")}
         darkflat_master = load_master(folder / "master_darkflat.fits") if "darkflat" in reused else None
+        dark_master, dark_master_exp = None, 0.0
+        if flats and not darks and "dark" in reused:  # a library master dark at the flats' exposure (P3-E)
+            dark_master_exp = float((reused["dark"] or {}).get("exptime") or before.get("dark_exptime") or 0)
+            dark_master = load_master(folder / "master_dark.fits") if dark_master_exp else None
         cal = CalibrationSet.build(bias=bias, darks=darks, flats=flats, dark_flats=dark_flats, bayer=bayer,
-                                   bias_master=bias_master, darkflat_master=darkflat_master)
+                                   bias_master=bias_master, darkflat_master=darkflat_master,
+                                   dark_master=dark_master, dark_master_exptime=dark_master_exp)
         if bias and cal.bias is not None:
             save_master(folder / "master_bias.fits", cal.bias, "Bias")
         if cal.dark is not None:

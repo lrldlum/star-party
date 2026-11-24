@@ -40,9 +40,12 @@ Only when a flat is present and the member has no master bias and no master dark
 ## Flats: what takes the offset out of the master flat (one source only)
 
 flat darks uploaded with the stack that match the flats -> a saved master flat dark that matches -> a master dark
-at the flats' exposure (within 0.5 % or 0.5 ms; QA P3-E) -> the master bias -> nothing. Flat darks uploaded with the
-stack are checked like library ones (`master_library.match("darkflat")`: camera, binning, size, Bayer, gain and
-offset equal, exposure within 0.5 % or 0.5 ms, sensor temperature within 2 C, not checked for flats of 1 s or less).
+at the flats' exposure (within 0.5 % or 0.5 ms; QA P3-E; built here or reused from the library) -> the master bias
+-> nothing. Flat darks uploaded with the stack are checked against the flats (camera, binning, size, Bayer, gain and
+offset equal, exposure within 0.5 % or 0.5 ms). Temperature, the same rule as the phone (QA b856fcc R1/R2): not
+checked for flats of 1 s or less; above that a flat dark is used when either temperature is unknown or they are
+within 5 C. Reusing a SAVED master flat dark from the library keeps the strict rule (`master_library.match
+("darkflat")`: both temperatures known, within 2 C).
 Mismatched ones are left out: the calibration gets a note ("2 flat darks not used: different gain from the flats"),
 `skipped.darkflat {count, used, reason}`, and a `calibration_skipped` stack event (QA P2-B).
 

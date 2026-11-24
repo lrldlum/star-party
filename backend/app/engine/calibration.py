@@ -200,7 +200,12 @@ class CalibrationSet:
         hot_sigma: float = 8.0,
         bias_master: np.ndarray | None = None,
         darkflat_master: np.ndarray | None = None,
+        dark_master: np.ndarray | None = None,
+        dark_master_exptime: float = 0.0,
     ) -> "CalibrationSet":
+        """``dark_master``: a saved master dark (reused from the library, not rebuilt here). It is only used for the
+        flats, when it is at the flats' exposure (QA b856fcc info: P3-E for library darks too); the lights load it
+        from the rig folder as before."""
         cal = cls()
         if bias:
             images, _ = _load_all(bias)
@@ -231,6 +236,11 @@ class CalibrationSet:
                 # QA P3-E: a master dark at the flats' exposure is exactly a flat dark for them (offset + dark current)
                 flat = flat - cal.dark
                 cal.notes.append(f"flat dark-subtracted with the master dark ({cal.dark_exptime:g}s)")
+            elif cal.dark is None and dark_master is not None and flat_exp and dark_master_exptime \
+                    and abs(flat_exp - dark_master_exptime) <= max(0.0005, 0.005 * flat_exp) \
+                    and tuple(np.shape(dark_master)) == tuple(flat.shape):
+                flat = flat - np.asarray(dark_master, dtype=np.float32)
+                cal.notes.append(f"flat dark-subtracted with the saved master dark ({dark_master_exptime:g}s)")
             elif cal.bias is not None:
                 flat = flat - cal.bias
                 cal.notes.append("flat bias-subtracted")

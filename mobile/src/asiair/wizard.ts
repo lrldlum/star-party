@@ -51,7 +51,7 @@ export function pickedSubs(groups: SubGroup[], c: WizardChoices): RemoteSub[] {
  */
 export type CalibrationLists = { flat: RemoteSub[]; dark: RemoteSub[]; bias: RemoteSub[]; darkflat?: RemoteSub[] };
 
-export function pickCalibration(cal: CalibrationLists, lights: RemoteSub[], perKind = CALIBRATION_PER_KIND) {
+export function pickCalibration(cal: CalibrationLists, lights: RemoteSub[], perKind = CALIBRATION_PER_KIND, o: { darks?: boolean } = {}) {
   const newest = (xs: RemoteSub[]) => [...xs].sort((a, b) => Math.max(b.mtime, b.capturedAt) - Math.max(a.mtime, a.capturedAt));
   const mode = <T,>(xs: (T | undefined)[]) => {
     const n = new Map<T, number>();
@@ -68,7 +68,9 @@ export function pickCalibration(cal: CalibrationLists, lights: RemoteSub[], perK
   const flat = prefer(cal.flat, (f) => filter === undefined || f.meta.filter === filter);
   // QA P3-D: a Dark_ frame tagged as a flat dark at listing stays a DARK when it matches the exposure of the lights
   // picked here (it calibrates them). Only the selected lights count, not every light on the card.
-  const lightExps = [...new Set(lights.map((l) => l.meta.exptime).filter((e): e is number => !!e))];
+  // QA b856fcc R3: only while darks are going up; with darks off it stays a flat dark for the flats.
+  const darksOn = o.darks !== false;
+  const lightExps = darksOn ? [...new Set(lights.map((l) => l.meta.exptime).filter((e): e is number => !!e))] : [];
   const backToDark = (cal.darkflat ?? []).filter((d) => calibrationKindOf(d.path) === "dark" && lightExps.some((e) => sameExposure(e, d.meta.exptime)))
     .map((d) => ({ ...d, frameType: "dark" as const }));
   const moved = new Set(backToDark.map((d) => d.path));
@@ -119,7 +121,7 @@ export function groupsInSources(groups: SubGroup[], sourceKeys: string[]): SubGr
  * numbers on screen always equal what goes up (CALIBRATION_PER_KIND of each type at most).
  */
 export function calibrationPlan(cal: CalibrationLists, lights: RemoteSub[], o: { flats: boolean; darks: boolean }) {
-  const capped = pickCalibration(cal, lights);
+  const capped = pickCalibration(cal, lights, CALIBRATION_PER_KIND, { darks: o.darks });
   const flat = o.flats ? capped.flat : [];
   const darkflat = o.flats ? capped.darkflat : []; // flat darks belong to the flats ("Upload flats?")
   const dark = o.darks ? capped.dark : [];

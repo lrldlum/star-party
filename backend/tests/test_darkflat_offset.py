@@ -335,3 +335,26 @@ def test_master_dark_at_the_flats_exposure_calibrates_the_flats(tmp_path):
     assert not cal.needs_offset
     other = CalibrationSet.build(flats=flats, darks=d60, bayer=False)
     assert not any("master dark" in n and "flat dark-subtracted" in n for n in other.notes), other.notes
+
+
+def test_library_master_dark_at_the_flats_exposure_calibrates_the_flats(tmp_path):
+    """QA b856fcc (info): P3-E also when the master dark was reused from the library (adopt_masters), not built in
+    this stack. Before: a reused dark was never passed to build, so 5 s flats were only bias-/not offset-corrected."""
+    rig = _rig(bayer=None, bias=2048.0)
+    root = tmp_path / "stacks"
+    a = StackSession.create(root / "a", name="a")
+    a.join("justin", "Justin")
+    d5 = [_write(tmp_path / f"d/Dark_{i}.fits", synth.make_dark(rig, 5.0, index=20 + i), rig, "Dark", 5.0) for i in range(3)]
+    a.set_calibration("justin", "asiair", darks=d5, bayer=False)
+    b = StackSession.create(root / "b", name="b")
+    b.join("justin", "Justin")
+    src = a.root / "calib" / "justin" / "asiair"
+    meta = frame_meta(fits.getheader(d5[0]))
+    taken = b.adopt_masters("justin", "asiair", {"dark": {"stack": "a", "folder": src, "meta": meta, "frames": 3}})
+    assert "dark" in taken
+    flats = [_write(tmp_path / f"f/Flat_{i}.fits", synth.make_flat(rig, level=12000.0, index=i), rig, "Flat", 5.0) for i in range(3)]
+    info = b.set_calibration("justin", "asiair", flats=flats, bayer=False)
+    assert any("saved master dark (5s)" in n for n in info["notes"]), info["notes"]
+    flat = fits.getdata(b.root / "calib" / "justin" / "asiair" / "master_flat.fits").astype(np.float64)
+    truth = rig.flat_map() / np.median(rig.flat_map())
+    assert np.median(np.abs(flat / np.median(flat) - truth)) < 0.01

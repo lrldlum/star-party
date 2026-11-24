@@ -44,6 +44,7 @@ import hashlib
 from datetime import datetime, timezone
 import io
 import json
+import time
 import os
 import re
 import shutil
@@ -258,18 +259,32 @@ def list_stacks(party_id: int | None = None, who: dict = Depends(current_member)
     return {"stacks": out}
 
 
+PARTY_END_TTL_S = 60.0
+_party_end_cache: dict = {}  # party id -> (monotonic time, ended, closed_at)
+
+
 def _party_end(party_id) -> tuple[bool, datetime | None]:
-    """(ended, closed_at) of a stack's party; (False, None) without a party or a database."""
+    """(ended, closed_at) of a stack's party; (False, None) without a party or a database. Phones poll GET
+    /stacks/{id} every few seconds: the answer is cached per party for PARTY_END_TTL_S instead of opening a
+    database session per poll (QA b856fcc info). It only drives the raw-retention date, so 60 s late is fine."""
     if not party_id:
         return False, None
+    now = time.monotonic()
+    hit = _party_end_cache.get(party_id)
+    if hit is not None and now - hit[0] < PARTY_END_TTL_S:
+        return hit[1], hit[2]
     try:
         from .db import session
         from .models import Party
         with session() as db:
             p = db.get(Party, int(party_id))
-            return (p is not None and p.status == "closed"), (p.closed_at if p is not None else None)
+            out = (p is not None and p.status == "closed"), (p.closed_at if p is not None else None)
     except Exception:
         return False, None
+    if len(_party_end_cache) > 2048:
+        _party_end_cache.clear()
+    _party_end_cache[party_id] = (now, out[0], out[1])
+    return out
 
 
 @router.get("/{stack_id}")

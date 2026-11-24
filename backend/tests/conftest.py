@@ -68,3 +68,17 @@ except ValueError:  # not the main thread
 
 def pytest_unconfigure(config):
     _cleanup_session_tmp()
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fresh_party_end_cache():
+    """engine_routes caches "has this party ended" per party for 60 s (phones poll GET /stacks); party ids repeat
+    across tests (fresh sqlite each time), so each test starts with an empty cache."""
+    import sys
+    er = sys.modules.get("app.engine_routes")
+    if er is not None and hasattr(er, "_party_end_cache"):
+        er._party_end_cache.clear()
+    yield
