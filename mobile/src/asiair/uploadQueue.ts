@@ -33,6 +33,9 @@ export type UploadItem = {
   bytes?: number;
   /** Being uploaded by a stream while it is read off the ASIAIR (streamUpload.ts); the queue does not send it. */
   streaming?: boolean;
+  /** QA 44e5528 bug 4: its light stream broke with bytes possibly on the server under this upload id; the sender
+   * resumes from the server's offset (resumableSend) instead of sending the whole file again by multipart. */
+  resumeUploadId?: string;
 };
 
 export interface QueueStore {
@@ -77,8 +80,18 @@ export type QueueOptions = {
   /** QA e8cd59c P2-A: a light is streaming (uploading while it is read): hold every other upload so it gets the
    * whole uplink (parallel uploads split it and made the first real light 4x slower). */
   holdUploads?: () => boolean;
+  /** QA 263bb4b P2-2: while interleaving on a slow ASIAIR link a light stream uses only the SMB read rate (0.5-1 MB/s)
+   * of the uplink: calibration may go beside it instead of waiting for a gap that never comes. */
+  calibrationBesideStream?: () => boolean;
   /** cancelJob() dropped a streaming item: stop its stream. */
   onCancelStream?: (item: UploadItem) => void;
+  /** QA 263bb4b P2-3: after the server failed (5xx/429/408 or online-but-no-answer), a cheap check (GET /api/health)
+   * runs when the pause ends; only when it answers does a file go again. Without it the "probe" was the next whole
+   * file (6 rounds x 52 MB = 313 MB sent to a failing server). True / {ok: true} = the server answers.
+   * QA 44e5528 bug 1: a failed probe may carry the server's Retry-After (429/503); the next probe waits at least that. */
+  probe?: () => Promise<boolean | { ok: boolean; retryAfterMs?: number }>;
+  /** Telemetry for each probe. */
+  onProbe?: (ok: boolean, ms: number, retryAfterMs?: number) => void;
 };
 
 export type PumpReport = { uploaded: number; failed: number; offline: boolean; waiting: number };
@@ -133,10 +146,11 @@ export class UploadQueue {
   }
 
   /** The stream finished: done with the server's answer, or (res null) back in line for a normal upload. */
-  async streamDone(id: string, res: SendResult | null) {
+  async streamDone(id: string, res: SendResult | null, resumeUploadId?: string) {
     const item = this.items.find((i) => i.id === id);
     if (!item || !item.streaming) return;
     delete item.streaming;
+    if (resumeUploadId && !(res && res.status >= 200 && res.status < 300)) item.resumeUploadId = resumeUploadId;
     if (res && res.status >= 200 && res.status < 300) {
       item.state = "done";
       item.error = undefined;
@@ -155,7 +169,7 @@ export class UploadQueue {
     this.o.onChange?.(this.items.map((i) => ({ ...i })));
   }
 
-  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number }) {
+  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number; resumeUploadId?: string }) {
     const dup = this.items.find((i) => i.sourceKey === x.sourceKey && i.stackId === x.stackId && i.state !== "failed");
     if (dup) return dup;
     const item: UploadItem = {
@@ -168,6 +182,7 @@ export class UploadQueue {
       ...(x.frameType && x.frameType !== "light" ? { frameType: x.frameType } : {}),
       ...(x.jobId ? { jobId: x.jobId } : {}),
       ...(x.bytes ? { bytes: x.bytes } : {}),
+      ...(x.resumeUploadId ? { resumeUploadId: x.resumeUploadId } : {}),
       state: "queued",
       attempts: 0,
       nextAt: 0,
@@ -213,18 +228,30 @@ export class UploadQueue {
     return n;
   }
   private failStreak = 0;
+  /** The server failed: the next send waits for probe() to answer (P2-3). */
+  private needsProbe = false;
+  /** Probes made / failed (tests, telemetry). */
+  probes = { sent: 0, failed: 0 };
   get pausedForMs() { return Math.max(0, this.pausedUntil - this.now()); }
+  /** QA 44e5528 bug 1: the server's own Retry-After (from an upload or a probe). wake() does not cut it short, except
+   * when the server changed (a new tunnel has not asked us to wait). */
+  private retryAfterUntil = 0;
   private pauseQueue(retryAfterMs?: number) {
     this.failStreak++;
+    this.needsProbe = true;
     const wait = Math.max(retryAfterMs ?? 0, this.delay(this.failStreak));
     this.pausedUntil = this.now() + wait;
+    if (retryAfterMs) this.retryAfterUntil = Math.max(this.retryAfterUntil, this.now() + retryAfterMs);
     return this.pausedUntil;
   }
 
-  /** Retry everything now (e.g. the phone just got internet back). */
-  async wake() {
-    this.pausedUntil = 0;
-    for (const i of this.items) if (i.state === "queued") i.nextAt = 0;
+  /** Retry everything now (e.g. the phone just got internet back), but not before a Retry-After the same server gave.
+   * serverChanged: the app moved to another server (tunnel follow), so the old server's Retry-After no longer applies. */
+  async wake(opts: { serverChanged?: boolean } = {}) {
+    if (opts.serverChanged) this.retryAfterUntil = 0;
+    const hold = this.retryAfterUntil > this.now() ? this.retryAfterUntil : 0;
+    this.pausedUntil = hold;
+    for (const i of this.items) if (i.state === "queued") i.nextAt = Math.min(i.nextAt, hold);
     return this.pump();
   }
 
@@ -300,14 +327,38 @@ export class UploadQueue {
         r.offline = true;
         break;
       }
+      if (this.needsProbe && this.o.probe && this.items.some((i) => i.state === "queued" && i.nextAt <= this.now())) {
+        // P2-3: the pause is over. Ask the server with a few bytes first; a file goes only once it answers.
+        const t0 = Date.now();
+        let ok = false;
+        let probeRetryAfter: number | undefined;
+        this.probes.sent++;
+        try {
+          const p = await this.o.probe();
+          if (typeof p === "boolean") ok = p;
+          else { ok = !!p?.ok; probeRetryAfter = p?.retryAfterMs; }
+        } catch { ok = false; }
+        this.o.onProbe?.(ok, Date.now() - t0, probeRetryAfter);
+        if (!ok) {
+          this.probes.failed++;
+          const until = this.pauseQueue(probeRetryAfter);
+          for (const i of this.items) if (i.state === "queued" && i.nextAt < until) i.nextAt = until;
+          r.waiting += this.items.filter((i) => i.state === "queued").length;
+          r.offline = true;
+          await this.persist();
+          break;
+        }
+        this.needsProbe = false;
+      }
       // Lights always go before calibration, even a light queued after calibration (the live watch),
       // then oldest first. Items added while this pump runs are picked up on the next pass.
       let item: UploadItem | undefined;
       let waiting = 0;
       const holdCal = this.o.holdCalibration?.() ?? false;
       const holdAll = this.o.holdUploads?.() ?? false;
+      const calBeside = holdAll && (this.o.calibrationBesideStream?.() ?? false);
       for (const i of this.items) {
-        if (holdAll && i.state === "queued") { waiting++; continue; }
+        if (holdAll && i.state === "queued" && !(calBeside && frameRankOf(i) > 0)) { waiting++; continue; }
         if (i.state !== "queued" || tried.has(i.id)) continue;
         if (i.nextAt > this.now()) { waiting++; continue; }
         if (holdCal && frameRankOf(i) > 0) { waiting++; continue; } // lights first: calibration waits
@@ -379,6 +430,8 @@ export class UploadQueue {
       if (!this.items.includes(item)) continue; // cancelled meanwhile
       if (res.status >= 200 && res.status < 300) {
         this.failStreak = 0;
+        this.needsProbe = false;
+        this.retryAfterUntil = 0;
         item.state = "done";
         item.error = undefined;
         item.subId = res.body?.sub?.id ?? res.body?.sub?.sub_id;

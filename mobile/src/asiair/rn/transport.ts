@@ -3,6 +3,11 @@ import { Platform } from "react-native";
 import TcpSocket from "react-native-tcp-socket";
 import type { Connector, Transport } from "../smb/transport";
 
+/** The phone opens TCP sockets itself: direct ASIAIR access is always available (see transport.web.ts). */
+export function directSmbUnavailable(): string | null {
+  return null;
+}
+
 export const rnConnector: Connector = (host, port, timeoutMs) =>
   new Promise((resolve, reject) => {
     let settled = false;

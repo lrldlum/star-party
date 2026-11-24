@@ -144,3 +144,16 @@ def test_default_name_uses_the_device_local_date(env):
         day = p["name"].split(" · ")[-1]
         assert day in (f"{want.day} {want.strftime('%b')}",
                        f"{(want - timedelta(minutes=1)).day} {(want - timedelta(minutes=1)).strftime('%b')}"), p["name"]
+
+
+def test_default_name_without_offset_uses_utc_not_new_york(env, monkeypatch):
+    """QA 263bb4b P3: a client that omits tz_offset_min got the New York date; now the UTC date (PARTY_TZ overrides)."""
+    from datetime import datetime, timezone
+
+    monkeypatch.delenv("PARTY_TZ", raising=False)
+    client, _old, auth, Session, _ = env
+    now = datetime.now(timezone.utc)
+    p = _create(client, auth)
+    day = p["name"].split(" · ")[-1]
+    assert day in (f"{now.day} {now.strftime('%b')}",
+                   f"{(now - timedelta(minutes=1)).day} {(now - timedelta(minutes=1)).strftime('%b')}"), p["name"]

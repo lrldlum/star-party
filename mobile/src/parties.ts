@@ -22,6 +22,13 @@ export type TargetCard = {
   source: "catalog" | "coordinates";
 };
 
+export type PartyMemberInfo = {
+  id: number;
+  display_name: string;
+  is_host: boolean;
+  joined_at?: string | null;
+};
+
 export type PartySummary = {
   id: number;
   name?: string;
@@ -31,7 +38,9 @@ export type PartySummary = {
   host: { id: number; display_name: string } | null;
   is_host: boolean;
   is_member?: boolean;
+  viewer_signed_in?: boolean;
   member_count?: number;
+  members?: PartyMemberInfo[];
   target: { name: string; ra: number; dec: number; visibility?: { altitude: number; hours_above_30: number; up: boolean } | null } | null;
   nominations?: { id: number; name: string; votes: number }[];
   stack?: { accepted_count?: number; name?: string; total_exposure?: number; received_count?: number; status?: string } | null;
@@ -54,6 +63,13 @@ export async function listJoinable(): Promise<PartySummary[]> {
 
 export async function joinParty(id: number | string) {
   return api(`/api/parties/${encodeURIComponent(String(id))}/join`, { method: "POST" });
+}
+
+export async function leaveParty(id: number | string, removeSubs = false) {
+  return api(`/api/parties/${encodeURIComponent(String(id))}/leave`, {
+    method: "POST",
+    body: JSON.stringify({ remove_subs: removeSubs }),
+  });
 }
 
 export async function renameParty(id: number | string, name: string): Promise<PartySummary> {

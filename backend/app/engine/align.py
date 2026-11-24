@@ -185,8 +185,23 @@ def find_transform(
     return Transform(m, int(ok.sum()), rms)
 
 
-def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], order: int = 3) -> np.ndarray:
-    """Resample ``image`` onto the reference grid. Uncovered pixels are NaN."""
+WARP_BAND_ROWS = 256
+WARP_THREADS = 4
+
+
+def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], order: int = 3,
+         out: np.ndarray | None = None, band_rows: int | None = None) -> np.ndarray:
+    """Resample ``image`` onto the reference grid. Uncovered pixels are NaN.
+
+    Bounded memory (QA 44e5528 P3-6; a 26 MP colour frame took ~1.5 GB over the frame, mostly scipy's float64
+    spline coefficients for 3 planes at once): one colour plane at a time is spline-prefiltered into float32
+    coefficients, then resampled in output row bands on a few threads (scipy.ndimage releases the GIL).
+    Same as one affine_transform(prefilter=True) per plane to float32 rounding of the coefficients.
+    ``out`` may be a preallocated float32 array / memory map of the output shape (x3 planes for colour).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from scipy.ndimage import spline_filter
+
     m = np.vstack([transform.matrix, [0, 0, 1]])
     inv = np.linalg.inv(m)
     # scipy works in (row, col) = (y, x); convert x/y matrix to row/col.
@@ -196,26 +211,44 @@ def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], or
     offset_rc = np.array([t[1], t[0]])
     planes = image[..., None] if image.ndim == 2 else image
     h, w = planes.shape[:2]
+    oh, ow = int(out_shape[0]), int(out_shape[1])
+    nplanes = planes.shape[2]
+    if out is None:
+        out = np.empty((oh, ow) if image.ndim == 2 else (oh, ow, nplanes), dtype=np.float32)
+    out3 = out[..., None] if image.ndim == 2 else out
+    rows = max(8, band_rows or WARP_BAND_ROWS)
+    bands = [(y0, min(oh, y0 + rows)) for y0 in range(0, oh, rows)]
 
-    def cover_mask():
-        ones = np.ones((h, w), dtype=np.float32)
-        return affine_transform(ones, matrix_rc, offset=offset_rc, output_shape=out_shape, order=1, cval=0.0) > 0.999
+    def band_offset(y0):  # output row y0 is row 0 of the band
+        return offset_rc + matrix_rc @ np.array([y0, 0.0])
 
-    def one(c):
-        plane = np.nan_to_num(planes[..., c], nan=float(np.nanmedian(planes[..., c])))
-        return affine_transform(plane.astype(np.float32), matrix_rc, offset=offset_rc, output_shape=out_shape,
-                                order=order, cval=0.0, prefilter=order > 1, mode="constant")
+    ones = np.ones((h, w), dtype=np.float32)
+    valid = np.empty((oh, ow), dtype=bool)
 
-    # scipy.ndimage releases the GIL: the coverage mask and each colour plane resample in parallel
-    # (26 MP colour frame: 10.7 s -> about 3 s). Same results as doing them one after another.
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=planes.shape[2] + 1) as pool:
-        fv = pool.submit(cover_mask)
-        fp = [pool.submit(one, c) for c in range(planes.shape[2])]
-        valid = fv.result()
-        out = [np.where(valid, f.result(), np.nan).astype(np.float32) for f in fp]
-    result = np.stack(out, axis=-1)
-    return result[..., 0] if image.ndim == 2 else result
+    def cover(b):
+        y0, y1 = b
+        valid[y0:y1] = affine_transform(ones, matrix_rc, offset=band_offset(y0), output_shape=(y1 - y0, ow),
+                                        order=1, cval=0.0) > 0.999
+
+    with ThreadPoolExecutor(max_workers=WARP_THREADS) as pool:
+        list(pool.map(cover, bands))
+        del ones
+        for c in range(nplanes):
+            plane = np.asarray(planes[..., c], dtype=np.float32)
+            if not np.isfinite(plane).all():
+                plane = np.nan_to_num(plane, nan=float(np.nanmedian(plane)))
+            coef = spline_filter(plane, order, output=np.float32, mode="constant") if order > 1 else plane
+            del plane
+
+            def one(b, c=c, coef=coef):
+                y0, y1 = b
+                res = affine_transform(coef, matrix_rc, offset=band_offset(y0), output_shape=(y1 - y0, ow),
+                                       order=order, cval=0.0, prefilter=False, mode="constant")
+                out3[y0:y1, :, c] = np.where(valid[y0:y1], res, np.float32(np.nan))
+
+            list(pool.map(one, bands))
+            del coef
+    return out
 
 
 def phase_correlate(image: np.ndarray, ref: np.ndarray, smooth: float = 1.5) -> Transform:

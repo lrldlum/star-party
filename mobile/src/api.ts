@@ -3,12 +3,19 @@ import { sha256Hex } from "./sha256";
 import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
-import { type DownReason, markServerUp, mayLeaveServer, recoverServer } from "./serverConfig";
+import { type DownReason, launcherConfig, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
 
 const TOKEN_KEY = "st_token";
 const SERVER_KEY = "st_server";
 
 export function defaultServer() {
+  if (Platform.OS === "web") {
+    const same = sameOriginServer();
+    if (same) return same;
+    // QA B1: served by the Mac launcher: its configured / discovered Star Party server (never 127.0.0.1:8741)
+    const fromLauncher = launcherConfig()?.defaultServerUrl;
+    if (fromLauncher) return fromLauncher;
+  }
   const fromEnv = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "");
   if (fromEnv) return fromEnv;
   return Platform.OS === "android" ? "http://10.0.2.2:8741" : "http://127.0.0.1:8741";
@@ -61,11 +68,25 @@ async function getInstallId() {
 }
 configureDiag({ server: () => getServer(), token: () => read(TOKEN_KEY), installId: getInstallId });
 export async function getServer() {
+  // Served by the Star Party backend itself: the API is always this page's origin (a saved tunnel URL is ignored).
+  if (Platform.OS === "web") {
+    const same = sameOriginServer();
+    if (same) return same;
+  }
   return (await read(SERVER_KEY)) || defaultServer();
+}
+/** True when the web app is served by the Star Party backend (no server field needed). */
+export function isSameOriginWeb() {
+  return Platform.OS === "web" && !!sameOriginServer();
 }
 export async function setServer(url: string) {
   await write(SERVER_KEY, url.replace(/\/$/, ""));
 }
+
+/** QA B3: the web app authenticates ONLY with `Authorization: Bearer` (per-tab `?profile=` tokens). Browsers share one
+ * cookie jar across tabs, so a same-origin request would also carry another profile's `st_session` cookie and a
+ * signed-out `?profile=carol` tab would be served as bob. Every web fetch omits cookies (and ignores Set-Cookie). */
+export const FETCH_CREDENTIALS: { credentials?: RequestCredentials } = Platform.OS === "web" ? { credentials: "omit" } : {};
 
 export class ApiError extends Error {
   status: number;
@@ -96,22 +117,27 @@ export async function api(path: string, options: RequestInit = {}) {
   let response: Response | null = null;
   let firstErr: unknown = null;
   try {
-    response = await fetch(server + path, { ...options, headers });
+    response = await fetch(server + path, { ...options, ...FETCH_CREDENTIALS, headers });
   } catch (err) {
     firstErr = err;
   }
-  if (!response || isDeadTunnel(response)) {
+  if ((!response || isDeadTunnel(response)) && isSameOriginWeb()) {
+    // Served by this backend: there is no other server to move to. Show "Reconnecting…" and let the caller retry.
+    markServerDown(server);
+    if (!response) throw firstErr ?? new TypeError("server unreachable");
+  } else if (!response || isDeadTunnel(response)) {
     // The server is gone (usually a quick tunnel that was recreated under a new URL). First the stable config file
     // (serverConfig.ts: validated https URL whose /api/health answers our signature), then this build's default.
     // 530 = Cloudflare says this tunnel no longer exists (it moved): look elsewhere now. Anything else (refused,
     // 502 while the api restarts, Wi-Fi blip) only after HOP_AFTER_MS of outage: never move mid-restart.
-    const reason: DownReason = response && response.status === 530 ? "dead_tunnel" : "unreachable";
+    // QA 263bb4b add-on: no HTTP answer at all (TLS EOF from a dead quick tunnel, DNS gone) reads the config at once too.
+    const reason: DownReason = !response ? "no_response" : response.status === 530 ? "dead_tunnel" : "unreachable";
     const next = await recoverServer(server, setServer, { reason, onEvent: (stage, f) => diag(stage, f) }).catch(() => null);
     const fallback = defaultServer();
     const alt = next ?? (server !== fallback && mayLeaveServer(server, reason) ? fallback : null);
     if (alt) {
       try {
-        const r2 = await fetch(alt + path, { ...options, headers });
+        const r2 = await fetch(alt + path, { ...options, ...FETCH_CREDENTIALS, headers });
         if (!isDeadTunnel(r2)) {
           if (!next) await setServer(alt);
           response = r2;
@@ -156,6 +182,7 @@ export async function uploadFits(filename: string, bytes: Uint8Array) {
     const server = await getServer();
     const token = await getToken();
     const response = await fetch(`${server}/api/uploads/${started.id}`, {
+      ...FETCH_CREDENTIALS,
       method: "PUT",
       headers: { Authorization: `Bearer ${token}`, "Upload-Offset": String(offset) },
       body: chunk,

@@ -3,9 +3,10 @@ import { useCallback, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api, ApiError, getToken, setToken } from "../../src/api";
-import { colors } from "../../src/theme";
+import { colors, font } from "../../src/theme";
+import { withV5 } from "../../src/v5/withV5";
 
-export default function Tonight() {
+function Tonight() {
   const router = useRouter();
   const [me, setMe] = useState<any>(null);
   const [subs, setSubs] = useState<any[]>([]);
@@ -91,18 +92,20 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
-  title: { color: colors.ink, fontSize: 32, fontWeight: "600", marginBottom: 8 },
-  h2: { color: colors.ink, fontSize: 18, marginTop: 18, marginBottom: 8 },
-  muted: { color: colors.muted },
-  error: { color: colors.rose, marginVertical: 6 },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
+  title: { color: colors.ink, fontSize: 32, fontFamily: font.sb, marginBottom: 8 },
+  h2: { fontFamily: font.r, color: colors.ink, fontSize: 18, marginTop: 18, marginBottom: 8 },
+  muted: { fontFamily: font.r, color: colors.muted },
+  error: { fontFamily: font.r, color: colors.rose, marginVertical: 6 },
   row: { flexDirection: "row", gap: 10 },
-  stat: { flex: 1, backgroundColor: colors.card, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.line },
-  statValue: { color: colors.ink, fontSize: 22, fontWeight: "700" },
-  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
-  cardTitle: { color: colors.ink, fontWeight: "600" },
-  link: { color: colors.teal, marginVertical: 20 },
-  party: { backgroundColor: colors.amber, borderRadius: 999, paddingVertical: 16, alignItems: "center", marginBottom: 16 },
-  partyText: { color: colors.amberInk, fontWeight: "800", fontSize: 18 },
+  stat: { flex: 1, backgroundColor: colors.glass2, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: colors.line },
+  statValue: { color: colors.ink, fontSize: 22, fontFamily: font.b },
+  card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
+  cardTitle: { color: colors.ink, fontFamily: font.sb },
+  link: { fontFamily: font.r, color: colors.teal, marginVertical: 20 },
+  party: { backgroundColor: colors.amber, borderRadius: 26, paddingVertical: 16, alignItems: "center", marginBottom: 16 , minHeight: 52, justifyContent: "center", shadowColor: colors.pri, shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }},
+  partyText: { color: colors.amberInk, fontFamily: font.xb, fontSize: 18 },
 });
+
+export default withV5(Tonight, { art: "app" });

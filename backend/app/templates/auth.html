@@ -19,7 +19,7 @@
     <button class="btn" type="submit">{% if mode == "signup" %}Create account{% else %}Log in{% endif %}</button>
     <p class="error" id="error" role="alert"></p>
   </form>
-  <p class="muted">{% if mode == "signup" %}<a href="/login">I already have an account</a>{% else %}<a href="/signup">Need an account?</a>{% endif %}</p>
+  <p class="muted">{% if mode == "signup" %}<a id="auth-switch" href="/login">I already have an account</a>{% else %}<a id="auth-switch" href="/signup">Need an account?</a>{% endif %}</p>
 </section>
 <script>
 document.getElementById("form").addEventListener("submit", async (event) => {
@@ -46,7 +46,13 @@ document.getElementById("form").addEventListener("submit", async (event) => {
     return;
   }
   localStorage.setItem("stacktogether_token", payload.token);
-  location.href = "/dashboard";
+  const next = new URLSearchParams(location.search).get("next");
+  location.href = (next && next.startsWith("/") && !next.startsWith("//")) ? next : "/dashboard";
 });
+const sw = document.getElementById("auth-switch");
+const nextParam = new URLSearchParams(location.search).get("next");
+if (sw && nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//")) {
+  sw.href = sw.getAttribute("href") + "?next=" + encodeURIComponent(nextParam);
+}
 </script>
 {% endblock %}

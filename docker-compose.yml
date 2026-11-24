@@ -41,6 +41,10 @@ services:
   api:
     restart: unless-stopped
     build: .
+    # QA 44e5528 P3-6: a runaway api is OOM-killed inside its own limit (and restarted) instead of freezing the box.
+    # 26 MP: ~0.5 GB per recalibrated light, ~1.4 GB per light being ingested (2 at a time) + Live/integrate.
+    mem_limit: 6g
+    memswap_limit: 6g
     depends_on:
       db:
         condition: service_healthy
@@ -59,6 +63,12 @@ services:
       STACK_MAX_EDGE: "1400"
       PUBLIC_BASE_URL: http://127.0.0.1:8741
       SIMBAD_ENABLED: "0"
+      # QA 44e5528 P3-6: glibc's per-thread malloc arenas kept GBs of freed 26 MP buffers resident; 2 arenas return them.
+      MALLOC_ARENA_MAX: "2"
+      # heavy background steps (master rebuild, recalibration, full restack, full-size Enhance) wait while less than
+      # this much memory is available (host MemAvailable and the container's own limit), at most HEAVY_DEFER_MAX_S
+      HEAVY_MIN_AVAIL_MB: "1536"
+      HEAVY_DEFER_MAX_S: "300"
     ports:
       - "8741:8741"
     volumes:
@@ -68,6 +78,8 @@ services:
   worker:
     restart: unless-stopped
     build: .
+    mem_limit: 3g
+    memswap_limit: 3g
     command: ["python", "-m", "app.worker"]
     extra_hosts:
       - "host.docker.internal:host-gateway"

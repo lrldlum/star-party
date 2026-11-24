@@ -5,9 +5,10 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
-import { colors } from "../../src/theme";
+import { colors, font } from "../../src/theme";
+import { withV5 } from "../../src/v5/withV5";
 
-export default function Profile() {
+function Profile() {
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [error, setError] = useState("");
   const a = useAsiair();
@@ -95,25 +96,27 @@ function Stat({ v, l }: { v: string; l: string }) {
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  title: { color: colors.ink, fontSize: 28, fontWeight: "700", marginBottom: 8 },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
+  title: { color: colors.ink, fontSize: 28, fontFamily: font.b, marginBottom: 8 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 },
-  section: { color: colors.ink, fontSize: 20, fontWeight: "700" },
+  section: { color: colors.ink, fontSize: 20, fontFamily: font.b },
   add: { minHeight: 44, borderRadius: 22, backgroundColor: colors.amber, paddingHorizontal: 16, alignItems: "center", justifyContent: "center" },
-  addText: { color: colors.amberInk, fontWeight: "700" },
-  muted: { color: colors.muted, marginTop: 6, lineHeight: 20 },
+  addText: { color: colors.amberInk, fontFamily: font.b },
+  muted: { fontFamily: font.r, color: colors.muted, marginTop: 6, lineHeight: 20 },
   empty: { borderWidth: 1, borderStyle: "dashed", borderColor: colors.line, borderRadius: 14, padding: 20, marginTop: 12 },
-  emptyTitle: { color: colors.ink, fontSize: 18, fontWeight: "700" },
-  card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 14, marginTop: 12 },
+  emptyTitle: { color: colors.ink, fontSize: 18, fontFamily: font.b },
+  card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 14, marginTop: 12 },
   cardOn: { borderColor: colors.amber },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  name: { color: colors.ink, fontSize: 17, fontWeight: "700" },
-  pill: { color: colors.amber, borderColor: colors.amber, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2, fontWeight: "700", fontSize: 12, overflow: "hidden" },
+  name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
+  pill: { color: colors.amber, borderColor: colors.amber, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2, fontFamily: font.b, fontSize: 12, overflow: "hidden" },
   stats: { flexDirection: "row", gap: 6, marginTop: 10 },
-  stat: { flex: 1, backgroundColor: "#0b141e", borderRadius: 10, padding: 8 },
-  statV: { color: colors.ink, fontWeight: "700", fontSize: 14 },
-  statL: { color: colors.muted, fontSize: 11, marginTop: 2 },
+  stat: { flex: 1, backgroundColor: colors.field, borderRadius: 14, padding: 8 , fontSize: 16},
+  statV: { color: colors.ink, fontFamily: font.b, fontSize: 14 },
+  statL: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 2 },
   actions: { flexDirection: "row", gap: 18, marginTop: 6 },
-  link: { color: colors.teal, fontWeight: "600", paddingVertical: 8 },
-  err: { color: colors.rose, marginTop: 10 },
+  link: { color: colors.teal, fontFamily: font.sb, paddingVertical: 8 },
+  err: { fontFamily: font.r, color: colors.rose, marginTop: 10 },
 });
+
+export default withV5(Profile, { art: "app" });

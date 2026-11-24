@@ -8,12 +8,13 @@ import { Image, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View }
 import { getServer, getToken } from "../src/api";
 import { getLibrary, type LibraryMaster, type LibraryStack, type TargetMasterRow } from "../src/parties";
 import { duration, groupByDay } from "../src/libraryUtils";
-import { colors } from "../src/theme";
+import { colors, font } from "../src/theme";
+import { withV5 } from "../src/v5/withV5";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
 const KIND = { flat: "Master flat", dark: "Master dark", bias: "Master bias" } as const;
 
-export default function Library() {
+function Library() {
   const router = useRouter();
   const [tab, setTab] = useState<"stacks" | "masters">("stacks");
   const [lib, setLib] = useState<Lib | null>(null);
@@ -129,22 +130,24 @@ function Row({ thumb, icon, title, sub, meta, onOpen, onShare, busy, testID }: {
 }
 
 const st = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg },
-  kicker: { color: colors.amber, letterSpacing: 1.4, fontSize: 12, fontWeight: "800" },
-  title: { color: colors.ink, fontSize: 30, fontWeight: "800", marginBottom: 12 },
-  seg: { flexDirection: "row", backgroundColor: colors.card, borderRadius: 14, borderWidth: 1, borderColor: colors.line, padding: 4, marginBottom: 8 },
+  screen: { flex: 1, backgroundColor: "transparent" },
+  kicker: { color: colors.amber, letterSpacing: 1.4, fontSize: 12, fontFamily: font.xb },
+  title: { color: colors.ink, fontSize: 30, fontFamily: font.xb, marginBottom: 12 },
+  seg: { flexDirection: "row", backgroundColor: colors.glass2, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 4, marginBottom: 8 },
   segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line },
-  segText: { color: colors.muted, fontWeight: "700", fontSize: 16 },
-  segTextOn: { color: colors.ink },
-  day: { color: colors.muted, fontWeight: "800", letterSpacing: 1, fontSize: 13, marginTop: 18, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.line },
+  segOn: { backgroundColor: colors.glass2, borderWidth: 1, borderColor: colors.line },
+  segText: { color: colors.muted, fontFamily: font.b, fontSize: 16 },
+  segTextOn: { fontFamily: font.r, color: colors.ink },
+  day: { color: colors.muted, fontFamily: font.xb, letterSpacing: 1, fontSize: 13, marginTop: 18, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.line },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
-  thumb: { width: 62, height: 62, borderRadius: 12, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
-  thumbIcon: { color: colors.teal, fontSize: 22, fontWeight: "800" },
-  rowTitle: { color: colors.ink, fontWeight: "700", fontSize: 17 },
-  muted: { color: colors.muted, marginTop: 1 },
-  share: { width: 48, height: 48, borderRadius: 14, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.card },
-  shareIcon: { color: colors.teal, fontSize: 20 },
-  chev: { color: colors.muted, fontSize: 22 },
-  err: { color: colors.rose, marginTop: 8 },
+  thumb: { width: 62, height: 62, borderRadius: 16, overflow: "hidden", backgroundColor: colors.glass2, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
+  thumbIcon: { color: colors.teal, fontSize: 22, fontFamily: font.xb },
+  rowTitle: { color: colors.ink, fontFamily: font.b, fontSize: 17 },
+  muted: { fontFamily: font.r, color: colors.muted, marginTop: 1 },
+  share: { width: 48, height: 48, borderRadius: 16, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.glass2 },
+  shareIcon: { fontFamily: font.r, color: colors.teal, fontSize: 20 },
+  chev: { fontFamily: font.r, color: colors.muted, fontSize: 22 },
+  err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
 });
+
+export default withV5(Library, { art: "app" });

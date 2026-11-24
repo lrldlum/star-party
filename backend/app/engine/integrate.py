@@ -54,6 +54,44 @@ def robust_stats(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.array(loc), np.array(scl)
 
 
+def robust_stats_banded(image: np.ndarray, rows: int = 256) -> tuple[np.ndarray, np.ndarray]:
+    """robust_stats() with the same result, reading the frame in row bands (a memory map stays a memory map): the
+    finite samples kept are exactly v[::step] of the full-frame version, gathered band by band, so no full-frame
+    copy per channel is made (QA 44e5528 P3-6)."""
+    planes_nd = image.ndim
+    nch = 1 if planes_nd == 2 else image.shape[-1]
+    h = image.shape[0]
+    counts = np.zeros(nch, dtype=np.int64)
+    for y0 in range(0, h, rows):
+        band = np.asarray(image[y0:y0 + rows])
+        band = band[..., None] if planes_nd == 2 else band
+        counts += np.isfinite(band).reshape(-1, nch).sum(axis=0)
+    steps = [int(n // 2_000_000 + 1) if n > 2_000_000 else 1 for n in counts]
+    pieces: list[list[np.ndarray]] = [[] for _ in range(nch)]
+    pos = [0] * nch
+    for y0 in range(0, h, rows):
+        band = np.asarray(image[y0:y0 + rows])
+        band = band[..., None] if planes_nd == 2 else band
+        for c in range(nch):
+            v = band[..., c]
+            v = v[np.isfinite(v)]
+            first = (-pos[c]) % steps[c]
+            pieces[c].append(np.array(v[first::steps[c]]))
+            pos[c] += v.size
+    loc, scl = [], []
+    for c in range(nch):
+        if counts[c] == 0:
+            loc.append(0.0)
+            scl.append(1.0)
+            continue
+        v = np.concatenate(pieces[c])
+        m = float(np.median(v))
+        s = float(np.median(np.abs(v - m))) * 1.4826
+        loc.append(m)
+        scl.append(max(s, 1e-9))
+    return np.array(loc), np.array(scl)
+
+
 @dataclass
 class Normalization:
     """frame' = (frame - loc) * k + ref_loc, per channel."""
@@ -78,14 +116,14 @@ class Normalization:
 
 
 def compute_normalization(frame: np.ndarray, ref_loc, ref_scale, star_ratio: float | None = None,
-                          noise_px: float | None = None) -> Normalization:
+                          noise_px: float | None = None, stats=None) -> Normalization:
     """Match a registered frame to the reference.
 
     Location: per-channel background median. Scale: the ratio of star fluxes
     when known (photometric, robust across cameras/gains) else the ratio of
     background dispersion.
     """
-    loc, scale = robust_stats(frame)
+    loc, scale = stats if stats is not None else robust_stats(frame)
     if star_ratio and np.isfinite(star_ratio) and star_ratio > 0:
         k = np.full_like(loc, 1.0 / star_ratio)
     else:
@@ -230,21 +268,40 @@ def integrate(frames, weights, params: IntegrationParams | None = None) -> Integ
 
 
 class RunningStack:
-    """Incremental weighted mean/variance with per-pixel sigma clipping of new frames.
+    """Incremental weighted mean/variance with localized transient rejection for Live previews.
 
-    Used for instant live previews between full re-integrations: once a few
-    frames are in, each new frame's pixels that fall outside kappa*sigma of the
-    running mean (satellites, planes, hot pixels) are not accumulated.
+    Compares only the high-pass residual (``delta - lowpass(delta)``) against a floored
+    running sigma and rejects jointly across RGB channels. That rejects sharp localized
+    transients (satellites, planes, cosmic rays, hot pixels) while staying immune to slow
+    large-scale sky-gradient drift, meridian-flip vignetting shifts, and shifted dust motes
+    that otherwise caused per-channel lockout contours over long sessions.
     """
 
-    def __init__(self, shape, kappa: float = 3.5, warmup: int = 3):
+    def __init__(self, shape, kappa: float = 4.0, warmup: int = 3, kappa_low: float = 5.0):
         self.shape = tuple(shape)
         self.kappa = kappa
+        self.kappa_low = kappa_low
         self.warmup = warmup
         self.sum_w = np.zeros(shape, np.float64)
         self.sum_wx = np.zeros(shape, np.float64)
         self.sum_wxx = np.zeros(shape, np.float64)
         self.count = 0
+
+    def _hf_outliers(self, dc: np.ndarray, sig_c: np.ndarray, ok_c: np.ndarray) -> np.ndarray:
+        from scipy.ndimage import gaussian_filter
+
+        h, w = dc.shape
+        n_ok = int(ok_c.sum())
+        if n_ok == 0:
+            return np.zeros((h, w), dtype=bool)
+        # Tight ~2.5 px local baseline tracks slow sky gradients AND 15-40 px meridian-flipped
+        # dust motes, while 1-3 px satellite/plane trails & hot pixels stay in the high-pass residual.
+        low = gaussian_filter(dc, sigma=2.5, mode="nearest")
+        hf = dc - low
+        step = max(1, n_ok // 20000)
+        sig_floor = float(np.median(sig_c[ok_c][::step])) * 0.75
+        eff_sig = np.maximum(sig_c, sig_floor)
+        return ok_c & ((hf > self.kappa * eff_sig) | (hf < -self.kappa_low * eff_sig))
 
     def add(self, frame: np.ndarray, weight: float) -> float:
         valid = np.isfinite(frame)
@@ -255,8 +312,15 @@ class RunningStack:
                 mean = self.sum_wx / self.sum_w
                 var = self.sum_wxx / self.sum_w - mean**2
                 sigma = np.sqrt(np.maximum(var, 0))
-            ok_stats = np.isfinite(mean) & (sigma > 0)
-            accept &= ~ok_stats | (np.abs(x - np.nan_to_num(mean)) <= self.kappa * np.nan_to_num(sigma, nan=np.inf))
+            ok_stats = valid & np.isfinite(mean) & (sigma > 0)
+            delta = np.where(ok_stats, x - np.nan_to_num(mean), 0.0)
+            if frame.ndim == 3:
+                outlier_any = np.zeros(frame.shape[:2], dtype=bool)
+                for c in range(frame.shape[2]):
+                    outlier_any |= self._hf_outliers(delta[..., c], sigma[..., c], ok_stats[..., c])
+                accept &= ~outlier_any[..., None]
+            else:
+                accept &= ~self._hf_outliers(delta, sigma, ok_stats)
         wmask = np.where(accept, weight, 0.0)
         self.sum_w += wmask
         self.sum_wx += wmask * x

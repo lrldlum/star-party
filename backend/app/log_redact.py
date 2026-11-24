@@ -30,6 +30,15 @@ def _redact_value(value):
 
 class RedactSecretsFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str) and record.args and redact(record.msg) != record.msg:
+            # The template itself matches (e.g. "?token=%s"): redacting it alone would eat the "%s", and the
+            # mismatch made logging print the raw, unredacted args in its "Logging error" dump. Format, then redact.
+            try:
+                record.msg, record.args = redact(record.getMessage()), None
+                return True
+            except Exception:
+                pass
+        # Usual case: redact args one by one, keeping them a tuple (uvicorn's access formatter unpacks them).
         if record.args:
             record.args = _redact_value(record.args)
         if isinstance(record.msg, str):
@@ -43,3 +52,24 @@ def install_log_redaction() -> None:
         logger = logging.getLogger(name)
         if not any(isinstance(existing, RedactSecretsFilter) for existing in logger.filters):
             logger.addFilter(filt)
+
+
+def configure_app_logging() -> None:
+    """Give the app's "stacktogether.*" loggers a handler (QA mem-fixes P3-4: memory deferrals, engine warnings and
+    worker messages were dropped at the default WARNING/last-resort level). Idempotent; LOG_LEVEL (default INFO)
+    sets the level. The handler carries the secret-redaction filter, because logger filters do not apply to
+    records propagated from child loggers."""
+    import os
+    import sys
+
+    app_log = logging.getLogger("stacktogether")
+    level = os.environ.get("LOG_LEVEL", "INFO").upper()
+    app_log.setLevel(getattr(logging, level, logging.INFO))
+    if any(getattr(h, "_stacktogether", False) for h in app_log.handlers):
+        return
+    h = logging.StreamHandler(sys.stderr)
+    h._stacktogether = True
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    h.addFilter(RedactSecretsFilter())
+    app_log.addHandler(h)
+    app_log.propagate = False  # one copy per record even if something configures the root logger too

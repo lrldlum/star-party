@@ -22,16 +22,10 @@ def cfa_masks(shape: tuple[int, int], pattern: str) -> dict[str, np.ndarray]:
     return masks
 
 
-def debayer(raw: np.ndarray, pattern: str) -> np.ndarray:
-    """Demosaic a 2-D CFA frame into float32 (H, W, 3) RGB.
+BAND_ROWS = 256  # even: every band starts on the same CFA phase
 
-    Normalized convolution: each channel is the convolution of its known samples
-    divided by the convolution of its sample mask, so edges are handled exactly
-    and NaN (bad) pixels are filled from neighbours.
-    """
-    image = np.asarray(raw, dtype=np.float32)
-    if image.ndim != 2:
-        raise ValueError("debayer expects a 2-D CFA mosaic")
+
+def _debayer_whole(image: np.ndarray, pattern: str) -> np.ndarray:
     masks = cfa_masks(image.shape, pattern)
     finite = np.isfinite(image)
     clean = np.where(finite, image, 0.0).astype(np.float32)
@@ -46,6 +40,37 @@ def debayer(raw: np.ndarray, pattern: str) -> np.ndarray:
         plane = np.where(mask > 0, clean, plane)
         planes.append(plane.astype(np.float32))
     return np.stack(planes, axis=-1)
+
+
+def debayer(raw: np.ndarray, pattern: str, out: np.ndarray | None = None, band_rows: int | None = None) -> np.ndarray:
+    """Demosaic a 2-D CFA frame into float32 (H, W, 3) RGB.
+
+    Normalized convolution: each channel is the convolution of its known samples
+    divided by the convolution of its sample mask, so edges are handled exactly
+    and NaN (bad) pixels are filled from neighbours.
+
+    Computed in even row bands with a 2-row halo (the kernels are 3x3), so the result is identical to one
+    whole-frame pass while the temporaries are one band (QA 44e5528 P3-6: 26 MP took ~1.2 GB over the frame).
+    ``out`` may be a preallocated (H, W, 3) float32 array or memory map.
+    """
+    image = np.asarray(raw)
+    if image.ndim != 2:
+        raise ValueError("debayer expects a 2-D CFA mosaic")
+    pattern = pattern.upper()
+    if pattern not in BAYER_PATTERNS:
+        raise ValueError(f"unsupported Bayer pattern {pattern!r}")
+    h, w = image.shape
+    if out is None:
+        out = np.empty((h, w, 3), dtype=np.float32)
+    rows = max(2, (band_rows or BAND_ROWS) // 2 * 2)
+    halo = 2
+    for y0 in range(0, h, rows):
+        y1 = min(h, y0 + rows)
+        a0, a1 = max(0, y0 - halo), min(h, y1 + halo)
+        part = np.asarray(image[a0:a1], dtype=np.float32)
+        res = _debayer_whole(part, pattern)
+        out[y0:y1] = res[y0 - a0:y0 - a0 + (y1 - y0)]
+    return out
 
 
 def mosaic(rgb: np.ndarray, pattern: str) -> np.ndarray:

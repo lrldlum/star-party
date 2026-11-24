@@ -105,6 +105,29 @@ def _party_or_404(db, party_id: int) -> Party:
     return maybe_close_voting(db, party)
 
 
+def _members_event(db, party: Party) -> dict:
+    """Authoritative membership snapshot pushed to the room: clients replace their member list atomically."""
+    from .party_logic import party_members
+
+    members = party_members(db, party)
+    return {"type": "members", "party_id": party.id, "members": members, "member_count": len(members)}
+
+
+def _publish_since(db, party: Party, since_id: int) -> None:
+    """Push rows written by this request (system messages) right away instead of waiting for the pump."""
+    rows = db.scalars(select(PartyMessage).where(PartyMessage.party_id == party.id, PartyMessage.id > since_id)
+                      .order_by(PartyMessage.id)).all()
+    for row in rows:
+        if row.id in hub._seen or row.deleted_at is not None:
+            continue
+        hub._seen.add(row.id)
+        hub.publish(party.id, {"type": "chat", "message": message_payload(db, row)})
+
+
+def _last_message_id(db, party_id: int) -> int:
+    return db.scalar(select(PartyMessage.id).where(PartyMessage.party_id == party_id).order_by(PartyMessage.id.desc()).limit(1)) or 0
+
+
 def _resolve_target(body: NominateBody) -> tuple[str, float, float]:
     if body.ra is not None and body.dec is not None:
         return body.name.strip(), float(body.ra), float(body.dec)
@@ -180,7 +203,6 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
             db.commit()
             db.refresh(party)
             try:
-                from .party_hub import hub
                 hub.publish(party.id, {"type": "party", "event": "renamed", "party_id": party.id, "name": party.name})
             except Exception:
                 pass
@@ -193,14 +215,18 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
             result = change_target(db, party, viewer, spec)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        payload = party_payload(db, party, viewer)
         try:  # every member's room reloads now (the app reloads on any message), not on its next poll
-            from .party_hub import hub
+            # QA B4: the event carries the new (usually empty) stack, so a guest can drop the old preview at once.
             hub.publish(party.id, {"type": "party", "event": "target", "party_id": party.id,
+                                   "target_id": party.target_id,
                                    "target": {"name": spec["name"], "ra": spec["ra"], "dec": spec["dec"]},
+                                   "stack": payload.get("stack"),
+                                   "retired_stacks": [r.get("engine_stack_id") for r in result.get("retired_stacks") or []],
                                    "message": result.get("message")})
         except Exception:
             pass
-        return {**party_payload(db, party, viewer), "is_member": True, "change": result}
+        return {**payload, "is_member": True, "change": result}
     finally:
         db.close()
 
@@ -227,7 +253,7 @@ def list_parties(request: Request, status: str = "active"):
     """Default (Nov 22 2026): only ACTIVE parties the caller hosts or belongs to (idle ones auto-end first);
     signed out: none. status=open (voting or live), closed, or all: every party, as before."""
     from .models import PartyMember
-    from .party_logic import auto_end_if_idle, stack_activity
+    from .party_logic import auto_end_if_idle, party_members, stack_activity
 
     db = session()
     try:
@@ -245,7 +271,8 @@ def list_parties(request: Request, status: str = "active"):
             for row in rows:
                 if auto_end_if_idle(db, row, activity):
                     continue
-                out.append({**party_payload(db, row, viewer), "is_member": True})
+                members = party_members(db, row)
+                out.append({**party_payload(db, row, viewer), "is_member": True, "members": members, "member_count": len(members)})
             return {"parties": out}
         query = select(Party).order_by(Party.id.desc())
         if status == "open":
@@ -260,7 +287,10 @@ def list_parties(request: Request, status: str = "active"):
         out = []
         for row in rows:
             payload = party_payload(db, row, viewer)
+            members = party_members(db, row)
             payload["is_member"] = bool(viewer and (row.id in mine or row.host_user_id == viewer.id))
+            payload["members"] = members
+            payload["member_count"] = len(members)
             out.append(payload)
         return {"parties": out}
     finally:
@@ -269,16 +299,28 @@ def list_parties(request: Request, status: str = "active"):
 
 @router.get("/api/parties/{party_id}")
 def get_party(party_id: int, request: Request):
+    from .party_logic import party_members
+
     db = session()
     try:
         viewer = _viewer(db, request, required=False)
         party = _party_or_404(db, party_id)
         member = party_member(db, party, viewer)
+        members = party_members(db, party)
         messages = db.scalars(
             select(PartyMessage).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id)
         ).all() if member is not None else []
         return {
-            "party": {**party_payload(db, party, viewer), "is_member": member is not None},
+            "viewer_id": viewer.id if viewer is not None else None,
+            "sync": {"last_message_id": _last_message_id(db, party.id), "member_count": len(members)},
+            "party": {
+                **party_payload(db, party, viewer),
+                "is_member": member is not None,
+                "viewer_signed_in": viewer is not None,
+                "members": members,
+                "member_count": len(members),
+            },
+            "members": members,
             "leaderboard": leaderboard(db, party),
             # Chat is members-only; everyone else sees the room without the conversation.
             "messages": [message_payload(db, message) for message in messages],
@@ -370,8 +412,19 @@ def join_now(party_id: int, request: Request):
         party = _party_or_404(db, party_id)
         if party.status == "closed":
             raise HTTPException(status_code=409, detail="This party is over.")
+        before = party_member(db, party, viewer)
+        since = _last_message_id(db, party.id)
         member = join_party(db, party, viewer)
-        return {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat()}
+        if before is None and viewer.id != party.host_user_id:
+            db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=f"{viewer.display_name} joined the party."))
+            db.commit()
+        out = {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat()}
+        event = _members_event(db, party)
+        out["members"] = event["members"]
+        out["member_count"] = event["member_count"]
+        _publish_since(db, party, since)
+    hub.publish(party_id, event)
+    return out
 
 
 @router.post("/api/parties/{party_id}/leave")
@@ -382,18 +435,56 @@ def leave_now(party_id: int, request: Request, body: LeaveBody | None = None):
     with session() as db:
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
+        since = _last_message_id(db, party.id)
         result = leave_party(db, party, viewer, remove_subs=body.remove_subs)
+        event = _members_event(db, party)
+        result = {**result, "members": event["members"], "member_count": event["member_count"]}
+        _publish_since(db, party, since)
+        viewer_id = viewer.id
+    hub.publish(party_id, event)
+    # The leaver's open sockets (every tab / device) stop receiving the room now: 4403, like a non-member.
+    hub.publish_kick(party_id, viewer_id)
     return result
 
 
 @router.get("/api/parties/{party_id}/messages")
-def list_messages(party_id: int, request: Request):
+def list_messages(party_id: int, request: Request, after_id: int = 0, limit: int = 0, tail: int = 0):
+    """Members-only chat history, ascending by id (the id is the sync key).
+
+    - no params: everything (legacy);
+    - ``?after_id=N&limit=L``: catch-up, the next L (<= 200) messages after N;
+    - ``?tail=T``: the newest T (<= 200) messages, the authoritative window a client reconciles against.
+    ``deleted_ids`` lists deleted ids in the returned window plus every deletion after ``after_id``, so a client that
+    missed a delete event converges.
+    """
     db = session()
     try:
+        viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
-        _require_member(db, party, _viewer(db, request, required=True))
-        rows = db.scalars(select(PartyMessage).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id)).all()
-        return {"messages": [message_payload(db, row) for row in rows]}
+        member = _require_member(db, party, viewer)
+        q = select(PartyMessage).where(PartyMessage.party_id == party.id)
+        if tail:
+            n = max(1, min(int(tail), 200))
+            rows = list(reversed(db.scalars(q.order_by(PartyMessage.id.desc()).limit(n)).all()))
+        elif after_id or limit:
+            n = max(1, min(int(limit or 200), 200))
+            rows = db.scalars(q.where(PartyMessage.id > max(0, int(after_id))).order_by(PartyMessage.id).limit(n)).all()
+        else:
+            rows = db.scalars(q.order_by(PartyMessage.id)).all()
+        deleted = {row.id for row in rows if row.deleted_at is not None}
+        lo = rows[0].id if rows else (after_id or 0)
+        # deletions of older rows the client already holds (recent moderation)
+        deleted.update(db.scalars(select(PartyMessage.id).where(PartyMessage.party_id == party.id,
+                                                              PartyMessage.deleted_at.is_not(None),
+                                                              PartyMessage.id >= max(0, lo - 200))).all())
+        return {
+            "messages": [message_payload(db, row) for row in rows],
+            "last_id": _last_message_id(db, party.id),
+            "deleted_ids": sorted(int(i) for i in deleted),
+            "unread": chat_unread(db, party, member) if member is not None else 0,
+            "max_length": CHAT_MAX_LEN,
+            "can_post": party.status != "closed" and not is_muted(db, party.id, viewer.id),
+        }
     finally:
         db.close()
 
@@ -597,6 +688,7 @@ def mute_user(party_id: int, user_id: int, request: Request):
         if user_id == party.host_user_id:
             raise HTTPException(status_code=400, detail="The host stays in the conversation.")
         if not is_muted(db, party.id, user_id):
+            since = _last_message_id(db, party.id)
             db.add(PartyMute(party_id=party.id, user_id=user_id))
             person = db.get(User, user_id)
             db.add(
@@ -608,6 +700,8 @@ def mute_user(party_id: int, user_id: int, request: Request):
                 )
             )
             db.commit()
+            _publish_since(db, party, since)
+            hub.publish(party.id, {"type": "muted", "party_id": party.id, "user_id": user_id})
         return {"ok": True}
     finally:
         db.close()
@@ -630,39 +724,48 @@ def save_location(body: LocationBody, request: Request):
 async def party_socket(websocket: WebSocket, party_id: int):
     await websocket.accept()
     # Live chat pushes are members-only, like the chat endpoints.
-    # Auth is the session cookie, or a first {type:"auth", token} message — never a ?token= query.
-    viewer = await _socket_viewer(websocket)
+    # Auth is the first {type:"auth", token} frame, else the session cookie — never a ?token= query.
+    viewer, pending = await _socket_viewer(websocket)
+    if viewer is AUTH_REJECTED:
+        await websocket.close(code=4401)
+        return
     db = session()
     try:
         party = db.get(Party, party_id)
         allowed = party is not None and party_member(db, party, viewer) is not None
+        hello = None
+        if allowed:
+            hello = {**_members_event(db, party), "last_message_id": _last_message_id(db, party.id),
+                     "viewer_id": viewer.id, "hello": True}
     finally:
         db.close()
     if not allowed:
         await websocket.close(code=4403)
         return
-    hub.add(party_id, websocket)
+    hub.add(party_id, websocket, viewer.id)
     try:
+        # Authoritative snapshot on every (re)connect: the client replaces its member list and catches up chat
+        # from last_message_id, so nothing missed while the socket was down can stay missing.
+        await websocket.send_json(hello)
         while True:
-            incoming = await websocket.receive_json()
-            if incoming.get("type") != "chat":
+            if pending is not None:
+                incoming, pending = pending, None
+            else:
+                incoming = await websocket.receive_json()
+            if not isinstance(incoming, dict) or incoming.get("type") != "chat":
                 continue
             token = incoming.get("token")
             db = session()
             try:
                 frame_viewer = viewer
                 if token:
-                    websocket.scope.setdefault("headers", [])
-                    frame_viewer = resolve_user(db, _fake_request(websocket, token), required=False)
-                elif frame_viewer is None:
-                    # Cookie-authenticated sockets still resolve on each frame.
-                    frame_viewer = resolve_user(db, _fake_request(websocket, None), required=False)
+                    frame_viewer = resolve_user(db, _fake_request(websocket, token, cookie=False), required=False)
                 party = db.get(Party, party_id)
                 if frame_viewer is None or party is None:
                     await websocket.send_json({"type": "error", "detail": "Sign in to talk."})
                     continue
                 try:
-                    _send_chat(db, party, frame_viewer, str(incoming.get("body") or ""))
+                    _send_chat(db, party, frame_viewer, str(incoming.get("body") or ""), incoming.get("client_id"))
                 except HTTPException as exc:
                     detail = exc.detail if isinstance(exc.detail, str) else "Could not send."
                     await websocket.send_json({"type": "error", "detail": detail})
@@ -674,40 +777,58 @@ async def party_socket(websocket: WebSocket, party_id: int):
         hub.drop(party_id, websocket)
 
 
-def _fake_request(websocket: WebSocket, token: str | None) -> Request:
+def _fake_request(websocket: WebSocket, token: str | None, cookie: bool = True) -> Request:
     return Request(scope={"type": "http", "http_version": "1.1", "method": "GET", "path": "/", "query_string": b"",
-                          "headers": _headers(websocket, token), "scheme": "http",
+                          "headers": _headers(websocket, token, cookie), "scheme": "http",
                           "server": ("localhost", 80), "client": ("127.0.0.1", 0)})
 
 
+# How long a cookie-authenticated socket waits for an auth frame before settling on the cookie. Every app client
+# sends the auth frame right after open; the per-tab `?profile=` web app must win over the browser's shared cookie
+# (several people signed in in one browser), so the frame takes precedence over the cookie.
+AUTH_FRAME_WAIT_COOKIE_S = 1.0
+AUTH_REJECTED = object()  # an auth frame whose token did not resolve: close 4401
+AUTH_FRAME_WAIT_S = 5.0
+
+
 async def _socket_viewer(websocket: WebSocket):
-    """Identify the caller from the st_session cookie, or from the first auth frame."""
+    """Identify the caller: a first auth frame decides (valid token -> that user; anything else -> AUTH_REJECTED);
+    only a socket that sends no auth frame at all (legacy cookie pages) is identified by the st_session cookie.
+
+    Returns (viewer, pending_frame): a first frame that is not an auth frame is handed back for normal handling.
+    """
     db = session()
     try:
-        viewer = resolve_user(db, _fake_request(websocket, None), required=False)
-        if viewer is not None:
-            return viewer
+        cookie_viewer = resolve_user(db, _fake_request(websocket, None), required=False)
     finally:
         db.close()
     try:
-        incoming = await asyncio.wait_for(websocket.receive_json(), timeout=5)
+        incoming = await asyncio.wait_for(
+            websocket.receive_json(), timeout=AUTH_FRAME_WAIT_COOKIE_S if cookie_viewer is not None else AUTH_FRAME_WAIT_S)
+    except asyncio.TimeoutError:
+        return cookie_viewer, None
     except Exception:
-        return None
-    if incoming.get("type") != "auth":
-        return None
+        return cookie_viewer, None
+    if not isinstance(incoming, dict) or incoming.get("type") != "auth":
+        return cookie_viewer, incoming
+    # QA B3: an auth frame was sent, so the caller chose token auth. A missing, empty, invalid or revoked token is
+    # REJECTED (4401): never fall back to the st_session cookie, which a browser shares across ?profile= tabs.
     token = incoming.get("token")
     if not isinstance(token, str) or not token:
-        return None
+        return AUTH_REJECTED, None
     db = session()
     try:
-        return resolve_user(db, _fake_request(websocket, token), required=False)
+        token_viewer = resolve_user(db, _fake_request(websocket, token, cookie=False), required=False)
     finally:
         db.close()
+    if token_viewer is None:
+        return AUTH_REJECTED, None
+    return token_viewer, None
 
 
-def _headers(websocket: WebSocket, token: str | None) -> list[tuple[bytes, bytes]]:
+def _headers(websocket: WebSocket, token: str | None, cookie_ok: bool = True) -> list[tuple[bytes, bytes]]:
     headers = []
-    cookie = websocket.cookies.get("st_session")
+    cookie = websocket.cookies.get("st_session") if cookie_ok else None
     if cookie:
         headers.append((b"cookie", f"st_session={cookie}".encode()))
     if token:

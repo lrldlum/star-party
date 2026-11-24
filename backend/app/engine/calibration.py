@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -35,6 +37,7 @@ def _combine_cube(cube: np.ndarray, kappa: float, iterations: int) -> np.ndarray
     return np.where(np.isfinite(result), result, fallback).astype(np.float32)
 
 
+BAND_PIXELS = 2_000_000  # pixels per row band in apply(): bounded temporaries at any frame size
 COMBINE_STRIP_PIXELS = 2_000_000  # pixels per strip: bounds the temporaries (a 26 MP x 15-frame cube was ~4 GB)
 
 
@@ -61,13 +64,80 @@ def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -
     return result
 
 
-def _load_all(paths) -> tuple[list[np.ndarray], list[float]]:
+class _LazyFrame:
+    """A raw 2-D integer/float FITS frame read row band by row band (os.pread at the data offset): a master rebuild
+    from N frames held N x 104 MB in memory at 26 MP; combine() only needs one strip of each at a time
+    (QA 44e5528 P3-6). Values are identical to load_fits() (BZERO/BSCALE applied, float32)."""
+
+    _DTYPES = {8: ">u1", 16: ">i2", 32: ">i4", -32: ">f4", -64: ">f8"}
+
+    def __init__(self, path: Path, header, offset: int):
+        self.path = Path(path)
+        self.offset = int(offset)
+        self.dtype = np.dtype(self._DTYPES[int(header["BITPIX"])])
+        self.shape = (int(header["NAXIS2"]), int(header["NAXIS1"]))
+        self.bzero = float(header.get("BZERO", 0) or 0)
+        self.bscale = float(header.get("BSCALE", 1) or 1)
+        self.ndim = 2
+
+    def __getitem__(self, sl):
+        if not isinstance(sl, slice) or sl.step not in (None, 1):
+            return self.load()[sl]
+        y0, y1, _ = sl.indices(self.shape[0])
+        y1 = max(y0, y1)
+        row = self.shape[1] * self.dtype.itemsize
+        with open(self.path, "rb") as fh:
+            buf = os.pread(fh.fileno(), (y1 - y0) * row, self.offset + y0 * row)
+        if len(buf) != (y1 - y0) * row:
+            raise CalibrationError(f"{self.path.name}: FITS file is truncated")
+        raw = np.frombuffer(buf, dtype=self.dtype).reshape(y1 - y0, self.shape[1])
+        if self.dtype.kind == "f":
+            out = raw.astype(np.float32)
+            if self.bscale != 1:
+                out *= np.float32(self.bscale)
+            if self.bzero:
+                out += np.float32(self.bzero)
+            return out
+        if self.bscale == 1 and float(self.bzero).is_integer():
+            return (raw.astype(np.int64) + int(self.bzero)).astype(np.float32)
+        return (raw * self.bscale + self.bzero).astype(np.float32)
+
+    def load(self) -> np.ndarray:
+        return self[0:self.shape[0]]
+
+
+def _lazy(path) -> tuple["_LazyFrame | None", float]:
+    """A _LazyFrame for a plain 2-D primary-HDU FITS (what the ASIAIR writes); None for anything else."""
+    from .fitsio import describe
+    try:
+        with fits.open(path, memmap=False, lazy_load_hdus=True) as hdul:
+            hdr = hdul[0].header
+            if int(hdr.get("NAXIS", 0)) != 2 or int(hdr.get("BITPIX", 0)) not in _LazyFrame._DTYPES \
+                    or "BLANK" in hdr or hdr.get("XTENSION"):
+                return None, 0.0
+            offset = hdul.fileinfo(0)["datLoc"]
+            info = describe(hdr, (int(hdr["NAXIS2"]), int(hdr["NAXIS1"])))
+        frame = _LazyFrame(Path(path), hdr, offset)
+        row = frame.shape[1] * frame.dtype.itemsize
+        if Path(path).stat().st_size < offset + frame.shape[0] * row:
+            return None, 0.0  # truncated: let load_fits report it
+        return frame, float(info.exptime)
+    except (OSError, KeyError, ValueError, TypeError):
+        return None, 0.0
+
+
+def _load_all(paths) -> tuple[list, list[float]]:
     images, exps = [], []
     for p in paths:
         preempt_check()  # a master rebuild reads 5-50 x 52 MB frames: give way between them too
         if isinstance(p, np.ndarray):
             images.append(p.astype(np.float32))
             exps.append(0.0)
+            continue
+        frame, exptime = _lazy(p)
+        if frame is not None:
+            images.append(frame)
+            exps.append(exptime)
             continue
         data, _, info = load_fits(p)
         if data.ndim != 2:
@@ -113,12 +183,15 @@ class CalibrationSet:
         dark_flats=None,
         bayer: bool = True,
         hot_sigma: float = 8.0,
+        bias_master: np.ndarray | None = None,
     ) -> "CalibrationSet":
         cal = cls()
         if bias:
             images, _ = _load_all(bias)
             cal.bias = combine(images)
             cal.notes.append(f"master bias from {len(images)} frames")
+        elif bias_master is not None:  # a saved master bias (QA 263bb4b P2-2a): darks' hot pixels and flats use it
+            cal.bias = np.asarray(bias_master, dtype=np.float32)
         if darks:
             images, exps = _load_all(darks)
             cal.dark = combine(images)
@@ -140,25 +213,38 @@ class CalibrationSet:
         return cal
 
     # ---- applying ---------------------------------------------------------
-    def apply(self, light: np.ndarray, exptime: float = 0.0, bayer: bool = True) -> np.ndarray:
+    def apply(self, light: np.ndarray, exptime: float = 0.0, bayer: bool = True, inplace: bool = False) -> np.ndarray:
+        """Bias/dark/flat + hot pixels. Row bands over the (memory-mapped, float32) masters: same result as whole-frame
+        arithmetic, but the dark scaling and division temporaries are one band, not 3 x 104 MB at 26 MP (QA 44e5528
+        P3-6). ``inplace`` reuses a float32 ``light`` the caller no longer needs."""
         if self.empty:
             return np.asarray(light, dtype=np.float32)
-        data = np.asarray(light, dtype=np.float32).copy()
+        arr = np.asarray(light)
+        data = arr if (inplace and arr.dtype == np.float32 and arr.flags.writeable) else np.array(arr, dtype=np.float32)
         for name, master in (("bias", self.bias), ("dark", self.dark), ("flat", self.flat)):
             if master is not None and master.shape != data.shape:
                 raise CalibrationError(f"master {name} is {master.shape}, light is {data.shape}")
-        if self.dark is not None:
-            dark = self.dark
-            if self.bias is not None and self.dark_exptime > 0 and exptime > 0 and abs(exptime - self.dark_exptime) > 1e-3:
-                # Scale thermal signal only.
-                dark = self.bias + (self.dark - self.bias) * (exptime / self.dark_exptime)
-            data -= dark
-        elif self.bias is not None:
-            data -= self.bias
-        if self.flat is not None:
-            data /= np.maximum(self.flat, 1e-3)
+        scale = None
+        if self.dark is not None and self.bias is not None and self.dark_exptime > 0 and exptime > 0 \
+                and abs(exptime - self.dark_exptime) > 1e-3:
+            scale = exptime / self.dark_exptime  # scale thermal signal only
+        h = data.shape[0]
+        step = max(1, BAND_PIXELS // max(1, int(np.prod(data.shape[1:])) if data.ndim > 1 else 1))
+        for y0 in range(0, h, step):
+            y1 = min(h, y0 + step)
+            band = data[y0:y1]
+            if self.dark is not None:
+                if scale is not None:
+                    b = self.bias[y0:y1]
+                    band -= b + (self.dark[y0:y1] - b) * scale
+                else:
+                    band -= self.dark[y0:y1]
+            elif self.bias is not None:
+                band -= self.bias[y0:y1]
+            if self.flat is not None:
+                band /= np.maximum(self.flat[y0:y1], 1e-3)
         if self.hot_pixels is not None and self.hot_pixels.any():
-            data = fix_pixels(data, self.hot_pixels, step=2 if bayer else 1)
+            data = fix_pixels(data, self.hot_pixels, step=2 if bayer else 1, inplace=True)
         return data
 
 
@@ -193,9 +279,10 @@ def hot_pixel_map(dark: np.ndarray, bias: np.ndarray | None, sigma: float = 8.0)
     return (thermal - med) > sigma * mad
 
 
-def fix_pixels(data: np.ndarray, mask: np.ndarray, step: int = 2) -> np.ndarray:
-    """Replace masked pixels with the median of same-color neighbours."""
-    out = data.copy()
+def fix_pixels(data: np.ndarray, mask: np.ndarray, step: int = 2, inplace: bool = False) -> np.ndarray:
+    """Replace masked pixels with the median of same-color neighbours. Masked pixels are never used as neighbours,
+    so fixing in place gives the same result as fixing a copy."""
+    out = data if inplace else data.copy()
     ys, xs = np.nonzero(mask)
     h, w = data.shape
     for y, x in zip(ys, xs):
@@ -206,7 +293,7 @@ def fix_pixels(data: np.ndarray, mask: np.ndarray, step: int = 2) -> np.ndarray:
                     continue
                 yy, xx = y + dy, x + dx
                 if 0 <= yy < h and 0 <= xx < w and not mask[yy, xx]:
-                    vals.append(data[yy, xx])
+                    vals.append(out[yy, xx])
         if vals:
             out[y, x] = float(np.median(vals))
     return out
@@ -218,6 +305,64 @@ def save_master(path: str | Path, image: np.ndarray, kind: str, exptime: float =
     header["EXPTIME"] = float(exptime)
     header["CREATOR"] = "StackTogether"
     fits.writeto(path, np.asarray(image, dtype=np.float32), header, overwrite=True)
+
+
+def _sidecar_key(path: Path) -> str:
+    st = path.stat()
+    return f"{st.st_mtime_ns}-{st.st_size}-{st.st_ino}"
+
+
+def _write_npy_atomic(dst: Path, arr: np.ndarray) -> None:
+    tmp = dst.with_name(dst.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            np.save(fh, arr)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def load_master(path: str | Path) -> np.ndarray:
+    """A master FITS as a read-only float32 memory map (QA 44e5528 P3-6: every light used to read 3 x 104 MB of
+    masters into private memory, and two lights in parallel held two copies). The first load writes a native
+    float32 .npy next to the FITS, keyed by the FITS file's mtime/size/inode, so a rebuilt or copied master is
+    never read through a stale sidecar. Falls back to an in-memory copy if the sidecar cannot be written."""
+    path = Path(path)
+    key = _sidecar_key(path)
+    side = path.with_name(f".{path.stem}.{key}.npy")
+    if not side.exists():
+        data = np.asarray(fits.getdata(path), dtype=np.float32)
+        try:
+            for old in path.parent.glob(f".{path.stem}.*.npy"):
+                old.unlink(missing_ok=True)
+            _write_npy_atomic(side, data)
+        except OSError:
+            return data
+    try:
+        return np.load(side, mmap_mode="r")
+    except (OSError, ValueError):
+        return np.asarray(fits.getdata(path), dtype=np.float32)
+
+
+def load_hot_pixels(dark_path: Path, bias_path: Path | None, dark: np.ndarray, bias: np.ndarray | None,
+                    sigma: float = 8.0) -> np.ndarray:
+    """hot_pixel_map() of these masters, cached as a .npy keyed by both masters (it took ~300 MB of temporaries
+    and ~1 s for every light)."""
+    key = _sidecar_key(dark_path) + ("_" + _sidecar_key(bias_path) if bias_path is not None else "")
+    side = dark_path.with_name(f".hot_pixels.{key}.npy")
+    if side.exists():
+        try:
+            return np.load(side, mmap_mode="r")
+        except (OSError, ValueError):
+            pass
+    mask = hot_pixel_map(dark, bias, sigma)
+    try:
+        for old in dark_path.parent.glob(".hot_pixels.*.npy"):
+            old.unlink(missing_ok=True)
+        _write_npy_atomic(side, mask)
+    except OSError:
+        pass
+    return mask
 
 
 def _median_filter_par(img: np.ndarray, footprint: np.ndarray, parts: int = 4) -> np.ndarray:
@@ -260,17 +405,19 @@ def _same_colour_median_at(data: np.ndarray, bad: np.ndarray, step: int) -> np.n
     return np.sort(np.stack(vals, axis=1), axis=1)[:, len(vals) // 2]
 
 
-def cosmetic_correct(raw: np.ndarray, cfa: bool = True, sigma: float = 6.0) -> tuple[np.ndarray, int]:
+def cosmetic_correct(raw: np.ndarray, cfa: bool = True, sigma: float = 6.0, inplace: bool = False) -> tuple[np.ndarray, int]:
     """Remove isolated hot/cold pixels (no dark needed), like Siril's cosmetic correction.
 
     A pixel is hot when it stands far above the median of its 8 immediate
     neighbours *and* those neighbours are not themselves lit (a star, even an
     undersampled one, lights its neighbours; a hot pixel does not). It is
     replaced by the median of its same-colour neighbours (2 px away on a CFA).
-    """
-    from scipy.ndimage import median_filter
 
-    data = np.asarray(raw, dtype=np.float32)
+    Same arithmetic as before, with the full-frame temporaries reused in place (QA 44e5528 P3-6: 26 MP took ~570 MB
+    over the frame); ``inplace`` fixes a float32 ``raw`` the caller no longer needs instead of a copy.
+    """
+    arr = np.asarray(raw)
+    data = arr if arr.dtype == np.float32 else arr.astype(np.float32)
     # Equalize the four CFA cells so sky colour does not look like pixel-to-pixel structure.
     eq = data.copy()
     if cfa:
@@ -286,18 +433,30 @@ def cosmetic_correct(raw: np.ndarray, cfa: bool = True, sigma: float = 6.0) -> t
     ring = np.ones((3, 3), bool)
     ring[1, 1] = False
     med8 = _median_filter_par(eq, ring)
-    excess = eq - med8
-    spread = 1.4826 * float(np.median(np.abs(excess - np.median(excess))))
-    spread = max(spread, 1e-6)
     level = float(np.median(eq))
-    lit = med8 - level
-    hot = (excess > sigma * spread) & (lit < 0.15 * excess)
-    cold = excess < -sigma * 2 * spread
-    bad = hot | cold
+    excess = np.subtract(eq, med8, out=eq)  # eq is not needed any more
+    del eq
+    centre = float(np.median(excess))
+    dev = np.subtract(excess, centre)
+    np.abs(dev, out=dev)
+    spread = 1.4826 * float(np.median(dev, overwrite_input=True))
+    del dev
+    spread = max(spread, 1e-6)
+    lit = np.subtract(med8, level, out=med8)
+    del med8
+    bad = excess > sigma * spread
+    h = excess.shape[0]
+    step = max(1, 2_000_000 // max(1, excess.shape[1] if excess.ndim > 1 else 1))
+    for y0 in range(0, h, step):  # hot: neighbours not lit; banded so 0.15 * excess is one band
+        sl = slice(y0, y0 + step)
+        bad[sl] &= lit[sl] < 0.15 * excess[sl]
+        bad[sl] |= excess[sl] < -sigma * 2 * spread
+    del lit, excess
     n = int(bad.sum())
     if n == 0:
         return data, 0
     step = 2 if cfa else 1
-    out = data.copy()
-    out[bad] = _same_colour_median_at(data, bad, step)
+    vals = _same_colour_median_at(data, bad, step)
+    out = data if (inplace and data is arr and arr.flags.writeable) or data is not arr else data.copy()
+    out[bad] = vals
     return out, n

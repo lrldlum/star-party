@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 import struct
 import zlib
 from pathlib import Path
@@ -82,12 +83,50 @@ def write_tiff16(path, display: np.ndarray, description: str = "") -> Path:
     return path
 
 
+STALE_TMP_AGE_S = 15 * 60
+
+
+def _is_tmp_name(name: str) -> bool:
+    return name.endswith(".tmp") or ".tmp." in name
+
+
+def sweep_stale_tmp(folder, max_age_s: float = STALE_TMP_AGE_S, now: float | None = None) -> list[Path]:
+    """QA P3a: remove temp files our writers leave behind when the process dies between save() and os.replace()
+    (``.preview.png.<pid>.<id>.tmp``, ``.preview.jpg...tmp``, ``*.tmp.npy``, ``manifest.json.tmp``). Only files older
+    than ``max_age_s`` go, so a write in flight is never touched. Returns what was removed."""
+    import time as _time
+
+    root = Path(folder)
+    if not root.is_dir():
+        return []
+    cutoff = (now if now is not None else _time.time()) - max_age_s
+    removed: list[Path] = []
+    for item in root.rglob("*"):
+        try:
+            if item.is_file() and _is_tmp_name(item.name) and item.stat().st_mtime < cutoff:
+                item.unlink(missing_ok=True)
+                removed.append(item)
+        except OSError:
+            continue
+    return removed
+
+
+def _unique_tmp(path: Path) -> Path:
+    return path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+
+
 def write_jpeg(path, display: np.ndarray, quality: int = 92, max_edge: int | None = None) -> Path:
     path = Path(path)
     img = Image.fromarray(to_uint8(display))
     if max_edge and max(img.size) > max_edge:
         img.thumbnail((max_edge, max_edge), Image.LANCZOS)
-    img.save(path, "JPEG", quality=quality, optimize=True, progressive=True)
+    tmp = _unique_tmp(path)
+    try:
+        img.save(tmp, "JPEG", quality=quality, optimize=True, progressive=True)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -96,8 +135,12 @@ def write_preview_png(path, display: np.ndarray, max_edge: int = 1600) -> Path:
     img = Image.fromarray(to_uint8(display))
     if max(img.size) > max_edge:
         img.thumbnail((max_edge, max_edge), Image.LANCZOS)
-    # Atomic: the live preview endpoint may read this file while the next sub's render is writing it.
-    tmp = path.with_name(path.name + ".tmp")
-    img.save(tmp, "PNG", optimize=True)
-    os.replace(tmp, path)
+    # Atomic with a unique temp name so concurrent writers/readers never collide or see a partial file.
+    tmp = _unique_tmp(path)
+    try:
+        img.save(tmp, "PNG", optimize=True)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return path

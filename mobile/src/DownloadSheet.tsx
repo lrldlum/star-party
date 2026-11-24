@@ -10,7 +10,7 @@ import { type AsiairStorage, STORAGE_LABEL } from "./asiair/sendToAsiair";
 import {
   asiairFilterName, DOWNLOAD_FORMATS, type DownloadFormat, type DownloadItem, downloadAllName, downloadAllUrl, downloadFileName, downloadUrl, zipContents,
 } from "./downloads";
-import { colors } from "./theme";
+import { colors, font } from "./theme";
 
 export type SheetTarget = { item: string; label: string } | { all: true };
 
@@ -131,32 +131,32 @@ export function DownloadSheet({ target, onClose, server, partyId, partyName, tar
 
 const s = StyleSheet.create({
   scrim: { flex: 1, backgroundColor: "rgba(0,0,0,.55)" },
-  sheet: { backgroundColor: colors.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: 34, borderColor: colors.line, borderWidth: 1 },
+  sheet: { backgroundColor: colors.glass2, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: 34, borderColor: colors.line, borderWidth: 1 },
   grab: { alignSelf: "center", width: 44, height: 5, borderRadius: 3, backgroundColor: colors.line, marginBottom: 10 },
-  title: { color: colors.ink, fontSize: 20, fontWeight: "700" },
-  muted: { color: colors.muted, marginTop: 4 },
-  label: { color: colors.muted, fontWeight: "700", marginTop: 14, marginBottom: 6 },
+  title: { color: colors.ink, fontSize: 20, fontFamily: font.b },
+  muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
+  label: { color: colors.muted, fontFamily: font.b, marginTop: 14, marginBottom: 6 },
   opt: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.line, marginBottom: 6 },
   optOn: { borderColor: colors.amber },
   radio: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: colors.muted },
   radioOn: { borderColor: colors.amber, backgroundColor: colors.amber },
-  optText: { color: colors.ink, fontWeight: "600" },
-  optDetail: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  optText: { color: colors.ink, fontFamily: font.sb },
+  optDetail: { fontFamily: font.r, color: colors.muted, fontSize: 12, marginTop: 2 },
   actions: { flexDirection: "row", gap: 10, marginTop: 10 },
   primary: { flex: 1, minHeight: 52, borderRadius: 26, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center" },
-  primaryText: { color: colors.amberInk, fontWeight: "700", fontSize: 16 },
+  primaryText: { color: colors.amberInk, fontFamily: font.b, fontSize: 16 },
   ghost: { minHeight: 52, borderRadius: 26, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
   ghostWide: { minHeight: 52, borderRadius: 26, borderWidth: 1, borderColor: colors.teal, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, marginTop: 8 },
-  ghostText: { color: colors.teal, fontWeight: "600", fontSize: 15 },
+  ghostText: { color: colors.teal, fontFamily: font.sb, fontSize: 15 },
   dim: { opacity: 0.5 },
   divider: { height: 1, backgroundColor: colors.line, marginTop: 16 },
-  seg: { flexDirection: "row", backgroundColor: "#0b141e", borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 4, marginTop: 8 },
+  seg: { flexDirection: "row", backgroundColor: colors.field, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, padding: 4, marginTop: 8 , fontSize: 16},
   segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   segOn: { backgroundColor: colors.amber },
-  segText: { color: colors.muted, fontWeight: "600" },
-  segTextOn: { color: colors.amberInk },
+  segText: { color: colors.muted, fontFamily: font.sb },
+  segTextOn: { fontFamily: font.r, color: colors.amberInk },
   track: { height: 6, borderRadius: 3, backgroundColor: colors.line, overflow: "hidden", marginTop: 8 },
   fill: { height: 6, backgroundColor: colors.teal },
-  err: { color: colors.rose, marginTop: 8 },
-  ok: { color: colors.teal, marginTop: 8 },
+  err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
+  ok: { fontFamily: font.r, color: colors.teal, marginTop: 8 },
 });

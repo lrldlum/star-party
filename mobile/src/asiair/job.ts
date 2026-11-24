@@ -16,6 +16,8 @@ export type UploadJob = {
   phase: JobPhase;
   startedAt: number;
   pausedReason?: string | null;
+  /** Calibration kinds taken from the member's saved masters instead of being copied (QA 263bb4b P2-2a). */
+  reusedCalibration?: string[];
 };
 
 export type JobProgress = {
@@ -27,6 +29,8 @@ export type JobProgress = {
   percent: number;
   label: string;
   done: boolean;
+  /** "Calibrating with 1 dark + 1 flat (more coming)" etc.; null when the job has no calibration. */
+  calibration: string | null;
 };
 
 /** Progress of a job: half the weight is copying off the ASIAIR, half is uploading to the party. */
@@ -58,7 +62,14 @@ export function jobProgress(job: UploadJob | null, items: UploadItem[]): JobProg
       : job.phase === "copying"
         ? `Copying ${copied} of ${total} · ${uploaded} uploaded`
         : `Uploading ${uploaded} of ${total}`;
-  return { total, copied, uploaded, failed, pending, percent: Math.min(100, percent), label, done };
+  const planned: Record<string, number> = {}, doneBy: Record<string, number> = {};
+  for (const f of job.files) {
+    if (f.frameType === "light") continue;
+    planned[f.frameType] = (planned[f.frameType] ?? 0) + 1;
+    if (byKey.get(f.key)?.state === "done") doneBy[f.frameType] = (doneBy[f.frameType] ?? 0) + 1;
+  }
+  const calibration = calibrationLine({ planned, done: doneBy, reused: job.reusedCalibration });
+  return { total, copied, uploaded, failed, pending, percent: Math.min(100, percent), label, done, calibration };
 }
 
 /**
@@ -95,4 +106,17 @@ export function activityLines(
     out.push(`Reading ${short(transfer.current)} from ASIAIR · ${mb(transfer.bytes)}/${mb(transfer.total)} MB${transfer.mbps ? ` · ${transfer.mbps.toFixed(1)} MB/s` : ""}`);
   }
   return out;
+}
+
+/** The banner's calibration line: what the stack is being calibrated with so far (QA 263bb4b P2-2). */
+export function calibrationLine(o: { planned: Record<string, number>; done: Record<string, number>; reused?: string[] }): string | null {
+  const kinds = ["dark", "flat", "bias"] as const;
+  const plural = (n: number, k: string) => `${n} ${k}${n === 1 ? "" : k === "bias" ? "es" : "s"}`;
+  const reused = (o.reused ?? []).filter((k) => kinds.includes(k as any));
+  const parts = kinds.filter((k) => (o.done[k] ?? 0) > 0 && !reused.includes(k)).map((k) => plural(o.done[k], k));
+  const savedMasters = reused.length ? `your saved master ${reused.join(" + ")}` : "";
+  const more = kinds.some((k) => !reused.includes(k) && (o.planned[k] ?? 0) > (o.done[k] ?? 0));
+  const what = [savedMasters, ...parts].filter(Boolean).join(" + ");
+  if (!what) return Object.values(o.planned).some((n) => n > 0) ? "Not calibrated yet (calibration frames coming)" : null;
+  return more ? `Calibrating with ${what} (more coming)` : `Calibrated with ${what}`;
 }

@@ -1,25 +1,59 @@
 {% extends "base.html" %}
-{% block title %}Party history · StackTogether{% endblock %}
+{% block title %}Star Parties · StackTogether{% endblock %}
 {% block body %}
 <section class="section">
-  <p class="kicker">Archive</p>
-  <h1 style="font-size:46px">Past star parties</h1>
-  <p class="muted">A closed party keeps its final master, the chat, and who put the minutes in.</p>
-  <div id="list">Loading…</div>
+  <p class="kicker">Live &amp; Archive</p>
+  <h1 style="font-size:46px">Star parties</h1>
+  <p class="muted">Browse every live star party open right now, or revisit a closed party's final master and chat.</p>
+  <h2 style="margin-top:24px">Live &amp; open right now</h2>
+  <div id="open-list">Loading…</div>
+  <h2 style="margin-top:28px">Past star parties</h2>
+  <div id="closed-list">Loading…</div>
 </section>
 <script>
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function partyCard(party) {
+  const stack = party.stack;
+  const title = party.name || (stack ? stack.name : party.night_label);
+  const target = party.target && party.target.name && party.target.name !== title ? ` · ${party.target.name}` : "";
+  const hours = stack ? ((stack.total_exposure || 0) / 3600).toFixed(2) + " h · " + (stack.accepted_count || 0) + " subs" : "No master yet";
+  const members = Array.isArray(party.members) ? party.members : [];
+  const count = members.length || party.member_count || 1;
+  const names = members.length ? ` (${members.slice(0, 5).map((m) => m.display_name).join(", ")}${members.length > 5 ? "…" : ""})` : "";
+  const badge = party.status === "live"
+    ? `<span class="pill ok">LIVE</span>`
+    : (party.status === "voting" ? `<span class="pill wait">VOTING</span>` : `<span class="pill">CLOSED</span>`);
+  const membership = party.status !== "closed"
+    ? (party.is_member ? ` <span class="pill ok">You're in</span>` : ` <span class="pill wait">Open to join</span>`)
+    : "";
+  const href = party.status === "voting" ? "/party" : `/party/${party.id}`;
+  return `<a class="card" href="${href}" style="display:block;margin-bottom:12px;color:inherit">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <h3 style="margin:0">${esc(title)}</h3>
+      <div>${badge}${membership}</div>
+    </div>
+    <p class="muted" style="margin:6px 0 0">${esc(party.night_label)}${esc(target)} · host ${esc(party.host ? party.host.display_name : "—")} · ${count} ${count === 1 ? "person" : "people"}${esc(names)} · ${esc(hours)}</p>
+  </a>`;
+}
+
 async function load() {
-  const payload = await fetch("/api/parties").then((r) => r.json());
-  const rows = payload.parties.filter((party) => party.status === "closed" || party.status === "live");
-  document.getElementById("list").innerHTML = rows.length ? rows.map((party) => {
-    const stack = party.stack;
-    const hours = stack ? (stack.total_exposure / 3600).toFixed(2) + " h · " + stack.accepted_count + " subs" : "No master";
-    return `<a class="card" href="/party/${party.id}" style="display:block;margin-bottom:12px;color:inherit">
-      <h3>${stack ? stack.name : party.night_label}</h3>
-      <p class="muted">${party.night_label} · ${party.status} · host ${party.host ? party.host.display_name : "—"} · ${hours}</p>
-    </a>`;
-  }).join("") : "<p class='muted'>No parties yet. Open Star Party and start the vote.</p>";
+  const payload = await fetch("/api/parties?status=all").then((r) => r.json());
+  const all = payload.parties || [];
+  const open = all.filter((party) => party.status === "live" || party.status === "voting");
+  const closed = all.filter((party) => party.status === "closed");
+  document.getElementById("open-list").innerHTML = open.length
+    ? open.map(partyCard).join("")
+    : "<p class='muted'>No live parties right now. <a href='/party'>Open Star Party</a> to start one.</p>";
+  document.getElementById("closed-list").innerHTML = closed.length
+    ? closed.map(partyCard).join("")
+    : "<p class='muted'>No past parties yet.</p>";
 }
 load();
+setInterval(load, 8000);
 </script>
 {% endblock %}

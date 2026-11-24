@@ -73,32 +73,57 @@ export async function reducedFits(read: ReadAt, o: { k?: number; window?: number
 type Openable = { read: ReadAt; close: () => Promise<void> };
 
 /** A flaky link drops or stalls the SMB session: reopen the file once for all in-flight reads and re-read only the
- * failed range (at most `maxRetries` times in all). */
-export function retryingReader(open: () => Promise<Openable>, stopped: () => boolean, maxRetries = 6, pauseMs = 1000) {
+ * failed range at the same offset (at most `maxRetries` failed reads in all). Read-only: nothing is ever written.
+ * QA 44e5528 bug 3: on a starved link the reopen came right after the connection dropped, while it was still
+ * reconnecting; the open() error was swallowed (`.catch(() => null)`) and every later read failed with "ASIAIR file
+ * not open" until the budget ran out. Now a failed open waits for the reconnect (`reconnect`, e.g. the connection's
+ * smb()) and is retried with growing pauses (pauseMs, 2x, ... up to maxPauseMs, `openTries` times per reopen), and
+ * when it still fails the real error is what the caller sees. */
+export function retryingReader(open: () => Promise<Openable>, stopped: () => boolean, maxRetries = 6, pauseMs = 1000,
+                               o: { maxPauseMs?: number; openTries?: number; reconnect?: () => Promise<unknown> } = {}) {
+  const maxPause = o.maxPauseMs ?? 8000;
+  const openTries = o.openTries ?? 6;
   let f: Openable | null = null;
-  let first: Promise<void> | null = null;
-  let reopening: Promise<void> | null = null;
+  let started = false;
+  let opening: Promise<void> | null = null;
+  let lastErr: unknown = null;
   let retries = 0;
-  const read: ReadAt = async (o, l) => {
-    first ??= open().then((x) => { f = x; }, () => { f = null; });
-    await first;
+  let opens = 0;
+  const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  /** (Re)open: close the broken handle, then try until it opens, the reader is stopped or openTries ran out. */
+  const reopen = (broken: Openable | null, initial: boolean) => {
+    opening ??= (async () => {
+      if (broken) await broken.close().catch(() => {});
+      for (let k = 0; k < openTries; k++) {
+        if (!initial || k > 0) await sleep(Math.min(maxPause, pauseMs * 2 ** Math.max(0, initial ? k - 1 : k)));
+        if (stopped()) return;
+        if (!initial || k > 0) await o.reconnect?.().catch((e) => { lastErr = e; });
+        try {
+          f = await open();
+          opens++;
+          return;
+        } catch (e) {
+          f = null;
+          lastErr = e;
+        }
+      }
+    })().finally(() => { opening = null; });
+    return opening;
+  };
+  const read: ReadAt = async (off, len) => {
+    if (!started) { started = true; await reopen(null, true); }
     for (;;) {
+      if (opening) await opening;
       const mine = f;
       try {
-        if (!mine) throw new Error("ASIAIR file not open");
-        return await mine.read(o, l);
+        if (!mine) throw (lastErr ?? new Error("ASIAIR file not open"));
+        return await mine.read(off, len);
       } catch (e) {
+        if (mine) lastErr = e;
         if (stopped() || ++retries > maxRetries) throw e;
-        if (f === mine) {
-          reopening ??= (async () => {
-            await new Promise((ok) => setTimeout(ok, pauseMs));
-            await mine?.close().catch(() => {});
-            f = await open().catch(() => null);
-          })().finally(() => { reopening = null; });
-        }
-        await reopening;
+        if (f === mine) { f = null; await reopen(mine, false); }
       }
     }
   };
-  return { read, retries: () => retries, close: async () => { await f?.close().catch(() => {}); } };
+  return { read, retries: () => retries, opens: () => opens, close: async () => { if (opening) await opening.catch(() => {}); await f?.close().catch(() => {}); } };
 }

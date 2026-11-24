@@ -50,16 +50,17 @@ import shutil
 import tempfile
 import logging
 import threading
+import uuid
 from contextlib import contextmanager
 import time as _time
 from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from .engine import preempt
+from .engine import heavy, preempt
 from .engine.channels import BLEND_MODES, CHANNELS, COMBINE_MODES, OTHER
 from .engine.fitsio import truncation_problem
 from .engine.session import ACTIVE, SessionError, StackSession
@@ -104,6 +105,19 @@ class _StackLock:
 
     def locked(self) -> bool:
         return self._writer
+
+    def try_shared(self, timeout: float) -> bool:
+        """Take a shared hold within ``timeout`` s (release with release_shared); False when a writer keeps it."""
+        with self._c:
+            if not self._c.wait_for(lambda: not self._writer, timeout):
+                return False
+            self._readers += 1
+            return True
+
+    def release_shared(self) -> None:
+        with self._c:
+            self._readers -= 1
+            self._c.notify_all()
 
     @contextmanager
     def shared(self):
@@ -310,7 +324,8 @@ def _reject_truncated(path: Path, filename: str | None):
 
 
 @router.post("/{stack_id}/quick_preview")
-async def quick_preview(stack_id: str, request: Request, who: dict = Depends(current_member)):
+async def quick_preview(stack_id: str, request: Request, late: bool = False, filename: str | None = None,
+                        who: dict = Depends(current_member)):
     """QA ec77050 P2-1: a reduced first preview from the phone while the first full light is still crossing a slow
     ASIAIR link. The body is a small FITS (raw bytes, application/fits; a few hundred KB to a few MB). Shown until the
     first real Live view; never stacked."""
@@ -319,7 +334,34 @@ async def quick_preview(stack_id: str, request: Request, who: dict = Depends(cur
         body += chunk
         if len(body) > QUICK_PREVIEW_MAX:
             raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MB)")
+    if late:
+        return await run_in_threadpool(_late_quick_look, stack_id, body, who, (filename or "")[:200] or None)
     return await run_in_threadpool(_quick_preview, stack_id, body, who)
+
+
+def _late_quick_look(stack_id: str, body: bytes, who: dict, filename: str | None) -> dict:
+    """QA 263bb4b P2-1: the reduced frame of a light found while calibration is copied on a slow link: folded into the
+    Live view provisionally (see StackSession.late_quick_look). Before any light is stacked it is a normal first look."""
+    s = _open(stack_id)
+    if _member_of(s, who)["status"] != ACTIVE:
+        raise HTTPException(409, "you left this party; rejoin to add subs")
+    _reject_not_fits(body[:2880], "quick preview")
+    if not s.accepted_ids():
+        return _quick_preview(stack_id, body, who)
+    lock = _lock(stack_id)
+    if not lock.try_shared(20.0):  # a master rebuild / recalibration holds the stack: the real light is what counts
+        return {"used": False, "reason": "busy"}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "late.fits"
+            path.write_bytes(body)
+            try:
+                info = _open(stack_id).late_quick_look(path, who["id"], filename)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                raise HTTPException(422, f"quick look unreadable: {exc}")
+    finally:
+        lock.release_shared()
+    return {"used": bool(info and info.get("used")), "late_quick_look": info}
 
 
 def _quick_preview(stack_id: str, body: bytes, who: dict) -> dict:
@@ -939,18 +981,68 @@ def _light_pending(stack_id: str) -> bool:
 
 def _wait_no_lights(stack_id: str, timeout: float = 3600.0) -> None:
     end = _time.monotonic() + timeout
-    while _light_pending(stack_id) and _time.monotonic() < end:
+    while _light_pending(stack_id) and _time.monotonic() < end and not stopping(stack_id):
         _time.sleep(0.2)
 
 
+# ---- stopping a stack's background work (QA mem-fixes P3-6): an admin delete marks the stack stopping, which
+# preempts its running job between strips (the same preempt.check() points a waiting light uses), makes the workers
+# exit instead of retrying, cancels its debounced master rebuild and refuses new background jobs for it. The delete
+# then gets the stack lock within one strip instead of waiting out a whole recalibration (~170 s at QA).
+_stopping: dict[str, float] = {}
+_stopping_lock = threading.Lock()
+
+
+def stopping(stack_id: str) -> bool:
+    return stack_id in _stopping
+
+
+def stop_stack(stack_id: str) -> dict:
+    """Stop and drop this stack's background jobs (master rebuild, recalibration, integration, enhance).
+    Returns what was cancelled. The stack stays 'stopping' for the life of the process (its directory is deleted)."""
+    with _stopping_lock:
+        _stopping[stack_id] = _time.time()
+    out = {"rebuilds_cancelled": 0, "recal_dropped": 0, "integrate_dropped": 0}
+    with _cal_pending_lock:
+        for key in [k for k in _cal_pending if k[0] == stack_id]:
+            _cal_pending.pop(key).cancel()
+            out["rebuilds_cancelled"] += 1
+    with _recal_lock:
+        for key, st in _recal_state.items():
+            if key[0] == stack_id and st["pending"]:
+                st["pending"] = False
+                out["recal_dropped"] += 1
+    with _integrate_state_lock:
+        st = _integrate_state.get(stack_id)
+        if st and st["pending"]:
+            st["pending"] = None
+            out["integrate_dropped"] += 1
+    for key in [k for k in list(heavy._first_wait) if isinstance(k, tuple) and len(k) > 1 and k[1] == stack_id]:
+        heavy.job_done(key)  # its deferral clock goes with it
+    log.info("stack %s stopping: %s", stack_id, out)
+    return out
+
+
+def resume_stack(stack_id: str) -> None:
+    """Undo stop_stack (tests; a delete that was refused after stopping)."""
+    with _stopping_lock:
+        _stopping.pop(stack_id, None)
+
+
+def _should_yield(stack_id: str) -> bool:
+    return stack_id in _stopping or _light_pending(stack_id)
+
+
 def _background(stack_id: str):
-    return preempt.preemptible(lambda: _light_pending(stack_id))
+    return preempt.preemptible(lambda: _should_yield(stack_id))
 
 
 def _wait_quiet(stack_id: str) -> None:
     """No light pending, and none landed for REFINE_DELAY_S (lights at a party come every exposure)."""
     while True:
         _wait_no_lights(stack_id)
+        if stopping(stack_id):
+            return
         left = REFINE_DELAY_S - (_time.monotonic() - _last_light_at.get(stack_id, 0.0))
         if left <= 0 or _refine_kick.is_set():
             if not _light_pending(stack_id):
@@ -967,12 +1059,15 @@ def _integrate_worker(stack_id: str) -> None:
                 st["running"] = False
                 return
             sid = st["pending"]
+            if stopping(stack_id):
+                st["pending"], st["running"] = None, False
+                return
         _wait_quiet(stack_id)
         with _integrate_state_lock:
             sid, st["pending"] = st["pending"] or sid, None
         try:
             with _background(stack_id):
-                with _lock(stack_id):
+                with heavy.slot(f"integrate {stack_id}", key=("integrate", stack_id)), _lock(stack_id):
                     preempt.check()
                     s = _open(stack_id)
                     sub = s.m["subs"].get(sid)
@@ -981,7 +1076,7 @@ def _integrate_worker(stack_id: str) -> None:
             _notify_party(stack_id, "stack")
         except preempt.Preempted:
             with _integrate_state_lock:  # a light came in: restack after it (it set pending itself)
-                st["pending"] = st["pending"] or sid
+                st["pending"] = None if stopping(stack_id) else (st["pending"] or sid)
         except Exception as exc:  # keep the worker alive; the next sub integrates again
             log.warning("background integrate failed for %s: %s", stack_id, exc)
 
@@ -991,6 +1086,8 @@ def _schedule_integrate(stack_id: str, sid: str) -> None:
     (every pass restacks or rebuilds the running mean from all accepted subs)."""
     with _integrate_state_lock:
         st = _integrate_state.setdefault(stack_id, {"pending": None, "running": False})
+        if stopping(stack_id):
+            return
         st["pending"] = sid
         if st["running"]:
             return
@@ -1055,15 +1152,15 @@ def _recalibrate_worker(key: tuple) -> None:
     while True:
         with _recal_lock:
             st = _recal_state[key]
-            if not st["pending"]:
-                st["running"] = False
+            if not st["pending"] or stopping(stack_id):
+                st["pending"] = st["running"] = False
                 return
             st["pending"] = False
         try:
             if not RECALIBRATE_SYNC:
                 wait_ingest_stack(stack_id)
                 # more frames still coming (a rebuild is pending): wait and recalibrate once, on the final masters
-                while True:
+                while not stopping(stack_id):
                     with _cal_pending_lock:
                         if key not in _cal_pending:
                             break
@@ -1071,12 +1168,12 @@ def _recalibrate_worker(key: tuple) -> None:
             try:
                 with _background(stack_id):
                     _wait_no_lights(stack_id)
-                    with _lock(stack_id):
+                    with heavy.slot(f"recalibrate {stack_id}", key=("recalibrate",) + tuple(key)), _lock(stack_id):
                         preempt.check()
                         res = _open(stack_id).recalibrate(member_id, rig)
             except preempt.Preempted:
-                with _recal_lock:  # a light came in: finish recalibrating after it
-                    _recal_state[key]["pending"] = True
+                with _recal_lock:  # a light came in: finish recalibrating after it (not if the stack is stopping)
+                    _recal_state[key]["pending"] = not stopping(stack_id)
                 continue
             if res.get("recalibrated"):
                 log.info("recalibrated %d light(s) in %s with %s", len(res["recalibrated"]), stack_id, res["calibrated_with"])
@@ -1087,7 +1184,7 @@ def _recalibrate_worker(key: tuple) -> None:
 
 def _schedule_recalibrate(stack_id: str, member_id: str, rig: str) -> None:
     """After a master rebuild: re-apply calibration to lights that were stacked before the masters existed."""
-    if not RECALIBRATE:
+    if not RECALIBRATE or stopping(stack_id):
         return
     key = (stack_id, str(member_id), rig)
     with _recal_lock:
@@ -1106,7 +1203,7 @@ def wait_ingest_stack(stack_id: str, timeout: float = 600.0) -> None:
     """Let lights already stored for this stack be processed first (they are recalibrated in the same pass)."""
     import time as _t
     end = _t.time() + timeout
-    while _t.time() < end:
+    while _t.time() < end and not stopping(stack_id):
         with _ingest_lock:
             if stack_id not in _ingest_running and not _inflight.get(stack_id) and stack_id not in _live_running:
                 return
@@ -1134,10 +1231,12 @@ def _fire_calibration(key: tuple) -> None:
             return  # already flushed by a light
     stack_id, member_id, rig = key
     while True:
+        if stopping(stack_id):
+            return
         try:
             with _background(stack_id):  # lights first: wait for them, and stop between strips if one arrives
                 _wait_no_lights(stack_id)
-                with _lock(stack_id):
+                with heavy.slot(f"master rebuild {stack_id}", key=("rebuild",) + tuple(key)), _lock(stack_id):
                     preempt.check()
                     _rebuild_calibration(stack_id, member_id, rig)
             break
@@ -1151,6 +1250,8 @@ def _fire_calibration(key: tuple) -> None:
 
 def _schedule_calibration(stack_id: str, member_id: str, rig: str) -> None:
     key = (stack_id, str(member_id), rig)
+    if stopping(stack_id):
+        return
     with _cal_pending_lock:
         old = _cal_pending.pop(key, None)
         if old:
@@ -1251,6 +1352,45 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
         info = {"pending": True}
     counts = {k: sum(1 for e in index if e["kind"] == k) for k in sorted(CAL_KINDS)}
     return {**info, "kind": kind, "rig": rig, "added": added, "frames": counts}
+
+
+class ReuseBody(BaseModel):
+    rig: str = "default"
+    header: str
+    kinds: list[str] = ["bias", "dark", "flat"]
+
+
+@router.post("/{stack_id}/calibration/reuse")
+def reuse_calibration(stack_id: str, body: ReuseBody, who: dict = Depends(current_member)):
+    """QA 263bb4b P2-2a: calibrate this stack from the first light with masters this member built for an earlier
+    stack, when they match the light (camera, gain, binning, dark exposure, temperature within 2 C; flats from the
+    same night and filter). ``header`` is the FITS header of the first light. Returns the kinds taken, so the phone
+    does not copy those frames off the ASIAIR again."""
+    from .engine.master_library import KINDS, find_masters, frame_meta, header_from_text
+    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", body.rig or ""):
+        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    if len(body.header) > 2880 * 36:
+        raise HTTPException(413, "header too long")
+    kinds = [k for k in body.kinds if k in KINDS]
+    s = _open(stack_id)
+    _member_of(s, who)
+    try:
+        light = frame_meta(header_from_text(body.header))
+    except Exception:
+        raise HTTPException(422, "not a FITS header")
+    found, why = find_masters(stacks_root(), who["id"], light, kinds, exclude_stack=stack_id)
+    taken = {}
+    if found:
+        with _cal_index_lock(stack_id, who["id"], body.rig), _lock(stack_id):
+            try:
+                taken = _open(stack_id).adopt_masters(who["id"], body.rig, found)
+            except SessionError as exc:
+                raise HTTPException(exc.code, str(exc))
+        if taken and _open(stack_id).accepted_ids():
+            _schedule_recalibrate(stack_id, who["id"], body.rig)
+    log.info("calibration reuse %s: took %s (no match: %s)", stack_id, sorted(taken), why)
+    return {"reused": sorted(taken), "from": {k: {kk: v for kk, v in t.items() if kk != "note"} for k, t in taken.items()},
+            "no_match": why}
 
 
 @router.post("/{stack_id}/integrate")
@@ -1384,13 +1524,55 @@ def live_full(stack_id: str, t: str = "", v: int = 0):
             if display is None:
                 factor = max(1, max(image.shape[0], image.shape[1]) // LIVE_PREVIEW_EDGE)
                 display, _ = live_autostretch_full(image, factor)
+            from .engine.stretch import black_floor
+            black_floor(display)
             rgb8 = (display * 255.0 + 0.5).astype("uint8")
             del display
-            tmp = out.with_suffix(".tmp.jpg")
-            Image.fromarray(rgb8, "RGB").save(tmp, "JPEG", quality=90)
-            os.replace(tmp, out)
-            stamp_file.write_text(stamp)
-    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-cache", "X-Master-Stamp": stamp})
+            tmp = out.with_name(f".{out.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp.jpg")
+            try:
+                Image.fromarray(rgb8, "RGB").save(tmp, "JPEG", quality=90)
+                os.replace(tmp, out)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+            _atomic_write_text(stamp_file, stamp)
+    return _snapshot_file_response(out, "image/jpeg", {"Cache-Control": "no-cache", "X-Master-Stamp": stamp})
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _snapshot_file_response(path: Path, media_type: str, headers: dict[str, str]) -> StreamingResponse:
+    """Open the file first and pin Content-Length to fstat() on the open fd.
+    Unlike Starlette's FileResponse (which stats before opening), an atomic os.replace() of path
+    by a concurrent writer can never cause a Content-Length mismatch / h11 LocalProtocolError."""
+    f = open(path, "rb")
+    try:
+        size = os.fstat(f.fileno()).st_size
+    except Exception:
+        f.close()
+        raise
+
+    def _stream():
+        try:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            f.close()
+
+    resp_headers = dict(headers)
+    resp_headers["Content-Length"] = str(size)
+    return StreamingResponse(_stream(), media_type=media_type, headers=resp_headers)
 
 
 @router.get("/{stack_id}/live/preview.jpg")
@@ -1410,20 +1592,24 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
     # Re-encode whenever preview.png changed at all (exact mtime, not "newer than", so nothing is ever stale).
     if not out.exists() or not stamp_file.exists() or stamp_file.read_text() != src_stamp:
         from PIL import Image
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp.jpg")
         try:
             with Image.open(src) as im:
                 im = im.convert("RGB")
                 im.thumbnail((1200, 1200))
-                tmp = out.with_suffix(".tmp.jpg")
                 im.save(tmp, "JPEG", quality=85)
-                os.replace(tmp, out)
-            stamp_file.write_text(src_stamp)
+            os.replace(tmp, out)
+            _atomic_write_text(stamp_file, src_stamp)
         except (OSError, ValueError, SyntaxError):
+            tmp.unlink(missing_ok=True)
             # Mid-write by the engine: show the last good frame now, but don't let it be cached under this URL.
             if out.exists():
-                return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+                return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
             raise HTTPException(503, "preview is being rendered", headers={"Retry-After": "1", "Cache-Control": "no-store"})
-    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+    return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @router.get("/{stack_id}/outputs/{kind}")

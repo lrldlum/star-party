@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "../../src/api";
 import { blankRig, fovText, rigErrors, rigOptics, type RigSpec, withCamera, withTelescope } from "../../src/rigs";
-import { colors } from "../../src/theme";
+import { colors, font } from "../../src/theme";
+import { withV5 } from "../../src/v5/withV5";
 
 type Kind = "camera" | "telescope" | "mount" | "reducer";
 
-export default function RigEditor() {
+function RigEditor() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const [spec, setSpec] = useState<RigSpec>(blankRig());
   const [search, setSearch] = useState<{ kind: Kind; q: string } | null>(null);
@@ -68,8 +69,8 @@ export default function RigEditor() {
       <>
         <Text style={s.label}>{title}</Text>
         <Pressable style={[s.input, s.pickRow]} onPress={() => setSearch(open ? null : { kind, q: "" })} accessibilityRole="button">
-          <Text style={{ color: value ? colors.ink : colors.muted, flex: 1 }}>{value || `Search ${title.toLowerCase()} presets…`}</Text>
-          <Text style={{ color: colors.teal }}>{open ? "Close" : "Search"}</Text>
+          <Text style={{ fontFamily: font.r, color: value ? colors.ink : colors.muted, flex: 1 }}>{value || `Search ${title.toLowerCase()} presets…`}</Text>
+          <Text style={{ fontFamily: font.r, color: colors.teal }}>{open ? "Close" : "Search"}</Text>
         </Pressable>
         {open ? (
           <View style={s.searchBox}>
@@ -151,30 +152,32 @@ function Stat({ v, l }: { v: string; l: string }) {
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  title: { color: colors.ink, fontSize: 28, fontWeight: "700", marginBottom: 8 },
-  section: { color: colors.ink, fontSize: 18, fontWeight: "700", marginTop: 18 },
-  label: { color: colors.muted, fontWeight: "600", marginTop: 10, marginBottom: 4 },
-  input: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: "#0b141e", color: colors.ink, paddingHorizontal: 12 },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
+  title: { color: colors.ink, fontSize: 28, fontFamily: font.b, marginBottom: 8 },
+  section: { color: colors.ink, fontSize: 18, fontFamily: font.b, marginTop: 18 },
+  label: { color: colors.muted, fontFamily: font.sb, marginTop: 10, marginBottom: 4 },
+  input: { fontFamily: font.r, minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.fieldLine, backgroundColor: colors.field, color: colors.ink, paddingHorizontal: 12 , fontSize: 16},
   inputErr: { borderColor: colors.rose },
   pickRow: { flexDirection: "row", alignItems: "center" },
-  searchBox: { backgroundColor: colors.card, borderRadius: 12, borderColor: colors.line, borderWidth: 1, padding: 8, marginTop: 6, gap: 4 },
+  searchBox: { backgroundColor: colors.glass2, borderRadius: 16, borderColor: colors.line, borderWidth: 1, padding: 8, marginTop: 6, gap: 4 },
   hit: { minHeight: 48, justifyContent: "center", paddingHorizontal: 8, borderRadius: 8 },
-  hitText: { color: colors.ink, fontWeight: "600" },
-  hint: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  hitText: { color: colors.ink, fontFamily: font.sb },
+  hint: { fontFamily: font.r, color: colors.muted, fontSize: 12, marginTop: 2 },
   row: { flexDirection: "row", gap: 8 },
-  seg: { flexDirection: "row", backgroundColor: "#0b141e", borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 4, marginTop: 8 },
+  seg: { flexDirection: "row", backgroundColor: colors.field, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, padding: 4, marginTop: 8 , fontSize: 16},
   segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   segOn: { backgroundColor: colors.amber },
-  segText: { color: colors.muted, fontWeight: "600" },
-  segTextOn: { color: colors.amberInk },
-  card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 14, marginTop: 18 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
+  segText: { color: colors.muted, fontFamily: font.sb },
+  segTextOn: { fontFamily: font.r, color: colors.amberInk },
+  card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 14, marginTop: 18 },
+  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
   stats: { flexDirection: "row", gap: 6, marginTop: 10 },
-  stat: { flex: 1, backgroundColor: "#0b141e", borderRadius: 10, padding: 8 },
-  statV: { color: colors.ink, fontWeight: "700", fontSize: 14 },
-  statL: { color: colors.muted, fontSize: 11, marginTop: 2 },
+  stat: { flex: 1, backgroundColor: colors.field, borderRadius: 14, padding: 8 , fontSize: 16},
+  statV: { color: colors.ink, fontFamily: font.b, fontSize: 14 },
+  statL: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 2 },
   primary: { minHeight: 56, borderRadius: 28, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", marginTop: 18 },
-  primaryText: { color: colors.amberInk, fontWeight: "700", fontSize: 16 },
-  err: { color: colors.rose, marginTop: 4, fontSize: 12 },
+  primaryText: { color: colors.amberInk, fontFamily: font.b, fontSize: 16 },
+  err: { fontFamily: font.r, color: colors.rose, marginTop: 4, fontSize: 12 },
 });
+
+export default withV5(RigEditor, { art: "wizard" });

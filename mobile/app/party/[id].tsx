@@ -1,71 +1,162 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
-import { Dimensions, Image, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+// v5 Livestream Live View (GDL_HANDOFF_SPEC §A): the zoomable live stack + live chat, nothing else on screen.
+// Portrait: full-bleed image on top (54 %, 47.5 % on the SE) with a floating 44 pt glass top bar, chat below.
+// Landscape: image left (~62 %), 320 pt chat sidebar right (incl. the right safe inset), collapsible.
+// QA P2-M1: orientation comes from the WINDOW and is latched while the keyboard is open; in portrait the image
+// shrinks instead, so the chat, the composer and Send always stay visible.
+// Zero-desync: every (re)connect / foreground return / 3 s tick re-reads the authoritative party; replies are applied
+// in order (partySync.ts), members events replace the member list atomically, the preview never goes backwards.
+// Secondary controls (upload status, watch, rigs, invite, rename, change target, leaderboard, master tabs, sky,
+// members, Join/Leave/Sign in) live in the ⋯ Tools sheet. Phase 2 features are not shown.
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput,
+  useWindowDimensions, View,
+} from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, getServer, getToken } from "../../src/api";
-import { colors } from "../../src/theme";
-import { joinRig, type Rig } from "../../src/rigs";
+import { asiair, useAsiair } from "../../src/asiair/rn/controller";
+import { BackButton } from "../../src/BackButton";
+import { WatchCard } from "../../src/LivePreview";
+import { computeLiveStageLayout, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
-import { LivePreview, WatchCard } from "../../src/LivePreview";
-import { changePartyTarget, renameParty } from "../../src/parties";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
+import { reconnectNow, subscribeParty } from "../../src/partySocket";
+import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
+import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
+import { joinRig, type Rig } from "../../src/rigs";
 import { TargetSearch } from "../../src/TargetSearch";
-import { subscribeParty } from "../../src/partySocket";
+import { colors, font, glassCard, glassPill, motion, type } from "../../src/theme";
+import { UploadStrip } from "../../src/UploadBanner";
+import { Icon, ListRow, LiveBadge, PrimaryButton } from "../../src/v5/ui";
+import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
+
+const POLL_MS = 3000;
+
+function useKeyboard() {
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", (e) => setH(e.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setH(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  return h;
+}
 
 export default function PartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const [data, setData] = useState<any>(null);
+  const navigation = useNavigation();
+  const win = useWindowDimensions();
+  const ins = useSafeAreaInsets();
+  const asiairState = useAsiair();
+  const reconnecting = useReconnecting();
+
+  const roomRef = useRef<RoomState>(initialRoom());
+  const [room, setRoom] = useState<RoomState>(roomRef.current);
+  const data = room.data;
   const [error, setError] = useState("");
-  const [split, setSplit] = useState(50);
   const [server, setServerUrl] = useState("");
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
-  const [tab, setTab] = useState<"room" | "chat">("room");
-  const [changing, setChanging] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [panel, setPanel] = useState<null | "rename" | "target">(null);
   const [changeBusy, setChangeBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [renaming, setRenaming] = useState<string | null>(null); // the draft while the host edits the name
+  const [renaming, setRenaming] = useState("");
+  const [membershipBusy, setMembershipBusy] = useState(false);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const kbH = useKeyboard();
+
+  const zoomScale = useSharedValue(1);
+  const chromeSV = useSharedValue(1);
+  useEffect(() => { chromeSV.value = chromeHidden ? 0 : 1; }, [chromeHidden]);
+  const barStyle = useAnimatedStyle(() => ({
+    opacity: withTiming(chromeSV.value === 0 ? 0 : zoomScale.value > 1.05 ? 0.42 : 1, { duration: motion.short }),
+  }));
+
+  const watchActive = asiairState.watch?.status === "watching" && asiairState.watch.partyId === String(id);
+  // Keep the screen awake while watching for new ASIAIR subs even when WatchCard is inside the Tools sheet.
+  useEffect(() => {
+    if (!watchActive) return;
+    try { activateKeepAwakeAsync("star-party-watch").catch(() => {}); } catch { /* unavailable */ }
+    return () => { try { deactivateKeepAwake("star-party-watch").catch?.(() => {}); } catch { /* unavailable */ } };
+  }, [watchActive]);
+
+  // Inline error: a toast line in the title pill for 6 s, never a row that pushes the stage.
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(""), 6000);
+    return () => clearTimeout(t);
+  }, [error]);
 
   const load = useCallback(async () => {
+    const [st, tick] = beginFetch(roomRef.current);
+    roomRef.current = st;
     try {
       setServerUrl(await getServer());
-      setData(await api(`/api/parties/${id}`));
-      setError("");
-      if (!rigs.length) api("/api/me/rigs").then((r) => setRigs(r.rigs || [])).catch(() => {});
+      const payload = await api(`/api/parties/${id}`);
+      roomRef.current = applyPartyResponse(roomRef.current, tick, payload);
+      setRoom(roomRef.current);
+      if (!rigs.length && payload?.party?.viewer_signed_in !== false) api("/api/me/rigs").then((r) => setRigs(r.rigs || [])).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open the room.");
     }
   }, [id]);
 
+  const isMember = !!data?.party?.is_member;
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 3000); // live view: every new sub bumps the stack version
-    // The server pushes each new live preview, target change and chat here (one shared socket per party: two
-    // mounted rooms used to open two and load everything twice); it reconnects after the tunnel or Wi-Fi drops.
-    const unsubscribe = subscribeParty(String(id), { onMessage: () => load(), onOpen: () => load() },
-      { url: getServer, token: getToken });
-    return () => {
-      clearInterval(timer);
-      unsubscribe();
-    };
+    void load();
+    const timer = setInterval(load, POLL_MS);
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active") { void load(); reconnectNow(String(id)); }
+    });
+    return () => { clearInterval(timer); sub.remove(); };
   }, [id, load]);
 
-  async function act(path: string, method = "POST") {
-    try {
-      await api(path, { method });
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That did not stick.");
-    }
-  }
+  // Room events (members / stack / party / chat): the socket is members-only, so subscribe once a member.
+  useEffect(() => {
+    if (!isMember) return;
+    const unsubscribe = subscribeParty(String(id), {
+      onMessage: (d: any) => {
+        if (d?.type === "members" && Array.isArray(d.members)) {
+          roomRef.current = applyMembersEvent(roomRef.current, d);
+          setRoom(roomRef.current);
+          if (viewerDropped(roomRef.current, roomRef.current.data?.viewer_id ?? null)) void load();
+          return;
+        }
+        if (d?.type === "chat" || d?.type === "delete") return; // PartyChat merges these itself
+        if (d?.type === "party" && d?.event === "target") {
+          // QA B4: drop the old stack on screen now (and any in-flight GET from before the change), then re-read.
+          roomRef.current = applyTargetEvent(roomRef.current, d);
+          setRoom(roomRef.current);
+        }
+        void load(); // stack / master / party / vote events: re-read the authoritative party (new preview URL)
+      },
+      onOpen: () => void load(),
+    }, { url: getServer, token: getToken });
+    return unsubscribe;
+  }, [id, isMember, load]);
+
+  const onZoomedChange = useCallback((z: boolean) => {
+    // iOS edge swipe-back is blocked while zoomed (the pan owns the gesture), restored at 1x.
+    try { navigation.setOptions({ gestureEnabled: !z }); } catch { /* not in a native stack */ }
+  }, [navigation]);
 
   async function changeTarget(t: { name?: string; ra?: number; dec?: number }) {
     setChangeBusy(true);
-    setError("");
     try {
       const r = await changePartyTarget(String(id), t);
       await load();
-      setChanging(false);
+      setPanel(null);
       setNotice(r.change?.message ?? "");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change the target.");
@@ -75,11 +166,11 @@ export default function PartyRoom() {
   }
 
   async function saveName() {
-    if (renaming === null || nameError(renaming)) return;
+    if (nameError(renaming)) return;
     setChangeBusy(true);
     try {
       await renameParty(String(id), cleanName(renaming));
-      setRenaming(null);
+      setPanel(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not rename the party.");
@@ -88,162 +179,379 @@ export default function PartyRoom() {
     }
   }
 
-  if (!data) return <View style={styles.screen}><Text style={styles.muted}>{error || "Opening the room…"}</Text></View>;
+  async function handleJoin() {
+    if (membershipBusy) return;
+    setMembershipBusy(true);
+    try {
+      await joinParty(String(id));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not join this party.");
+    } finally {
+      setMembershipBusy(false);
+    }
+  }
+
+  async function handleLeave() {
+    if (membershipBusy) return;
+    setMembershipBusy(true);
+    try {
+      await leaveParty(String(id), false);
+      setToolsOpen(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not leave this party.");
+    } finally {
+      setMembershipBusy(false);
+    }
+  }
+
+  const signIn = () => router.push({ pathname: "/login", params: { next: `/party/${id}` } });
+
+  // ---- layout (window-based, keyboard-latched)
+  const keyboardOpen = kbH > 0 || (Platform.OS === "web" && composerFocused);
+  const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
+  const isLandscape = resolveIsLandscape(win.width, win.height, keyboardOpen, orient.current);
+  if (!keyboardOpen) orient.current = { isLandscape, width: win.width };
+  const layout = computeLiveStageLayout(win.width, win.height, ins, {
+    keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
+  });
+  const stageH = useSharedValue(layout.imageHeight);
+  useEffect(() => { stageH.value = withTiming(layout.imageHeight, { duration: motion.medium }); }, [layout.imageHeight]);
+  const stageStyle = useAnimatedStyle(() => ({ height: stageH.value }));
+
+  if (!data) {
+    return (
+      <View style={[styles.screen, { paddingTop: ins.top + 4, paddingLeft: Math.max(12, ins.left), paddingRight: Math.max(12, ins.right) }]}>
+        <StatusBar style="light" />
+        <View style={styles.loadingBar}>
+          <BackButton fallback="/party" variant="pill" />
+          <Text style={styles.loadingText} numberOfLines={2}>{reconnecting ? RECONNECTING_TEXT : error || "Opening the room…"}</Text>
+        </View>
+      </View>
+    );
+  }
+
   const party = data.party;
   const stack = party.stack;
-  const hours = stack ? (stack.total_exposure / 3600).toFixed(2) : "0.00";
-  const frameWidth = Dimensions.get("window").width - 32;
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 120 }}>
-      <Text style={styles.kicker}>{party.night_label.toUpperCase()} · {party.status.toUpperCase()}</Text>
-      {renaming !== null ? (
-        <View testID="rename-panel">
-          <TextInput style={styles.input} value={renaming} onChangeText={setRenaming} maxLength={NAME_MAX} autoFocus testID="rename-input"
-            placeholder="Give your party a name" placeholderTextColor={colors.muted} accessibilityLabel="Party name" />
-          {nameError(renaming) ? <Text style={styles.error}>{nameError(renaming)}</Text> : null}
-          <View style={styles.row}>
-            <Pressable onPress={saveName} disabled={changeBusy || !!nameError(renaming)} testID="rename-save"><Text style={styles.link}>Save name</Text></Pressable>
-            <Pressable onPress={() => setRenaming(null)}><Text style={styles.link}>Cancel</Text></Pressable>
-          </View>
-        </View>
-      ) : (
-        <View style={styles.row}>
-          <Text style={[styles.title, { flexShrink: 1 }]} testID="party-name">{displayName(party)}</Text>
-          {party.is_host ? (
-            <Pressable onPress={() => setRenaming(displayName(party))} hitSlop={10} testID="rename-party" accessibilityRole="button" accessibilityLabel="Rename party">
-              <Text style={[styles.link, { fontSize: 20, marginTop: 6 }]}>✎</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      )}
-      {party.name && party.target?.name ? <Text style={styles.body} testID="party-target">{party.target.name}</Text> : null}
-      {party.host?.display_name ? <Text style={styles.muted}>Host {party.host.display_name}{party.member_count ? ` · ${party.member_count} ${party.member_count === 1 ? "member" : "members"}` : ""}</Text> : null}
-      {party.is_host && party.status !== "closed" ? (
-        changing ? (
-          <View style={{ marginTop: 8 }} testID="change-target-panel">
-            <Text style={styles.muted}>Pick the new target. Subs already stacked stay in their own stack (still downloadable); new subs start a fresh stack.</Text>
-            <TargetSearch busy={changeBusy} cta="Change target" onPick={(t) => changeTarget(t)} />
-            <Pressable onPress={() => setChanging(false)}><Text style={styles.link}>Cancel</Text></Pressable>
-          </View>
-        ) : (
-          <Pressable onPress={() => { setNotice(""); setChanging(true); }} testID="change-target" accessibilityRole="button"><Text style={styles.link}>Change target</Text></Pressable>
-        )
-      ) : null}
-      <Pressable onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} testID="invite" accessibilityRole="button">
-        <Text style={styles.link}>Invite · party #{party.id}</Text>
-      </Pressable>
-      {notice ? <Text style={styles.muted} testID="change-notice">{notice}</Text> : null}
-      {error && data ? <Text style={{ color: "#ff8a80" }}>{error}</Text> : null}
-      {party.previous_stacks?.length ? (
-        <Text style={styles.muted}>Earlier target: {party.previous_stacks.map((p: any) => `${p.accepted} sub(s) kept in “${p.name}”`).join(", ")}</Text>
-      ) : null}
-      <View style={styles.tabs}>
-        {(["room", "chat"] as const).map((t) => (
-          <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} testID={`tab-${t}`}>
-            <Text style={[styles.tabText, tab === t && styles.tabTextOn]}>{t === "room" ? "Live view" : "Chat"}</Text>
-            {t === "chat" && tab !== "chat" && (data.chat_unread || 0) > 0 ? (
-              <View style={styles.badge} testID="chat-badge"><Text style={styles.badgeText}>{data.chat_unread > 99 ? "99+" : data.chat_unread}</Text></View>
-            ) : null}
-          </Pressable>
-        ))}
+  const members: PartyMemberInfo[] = data.members || party.members || [];
+  const memberCount = party.member_count ?? members.length;
+  const signedIn = party.viewer_signed_in !== false;
+  const closed = party.status === "closed";
+  const job = asiairState.job && asiairState.job.partyId === String(id) ? asiairState.job : null;
+  const progress = job ? asiairState.progress : null;
+  const shortName = displayName(party);
+
+  const openWizard = () => {
+    setToolsOpen(false);
+    router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? "") } });
+  };
+  const openTools = () => { setPanel(null); setToolsOpen(true); };
+
+  const emptyAction = closed ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
+    : !isMember ? { label: membershipBusy ? "Joining…" : "Join the party", onPress: handleJoin, testID: "stage-join" }
+    : { label: "Upload from ASIAIR", onPress: openWizard, testID: "open-wizard" };
+
+  const meta = (
+    reconnecting ? (
+      <View style={styles.metaRow} testID="party-reconnecting" accessibilityRole="alert" accessibilityLabel={RECONNECTING_TEXT}>
+        <Icon name="retry" size={11} color={colors.warn} />
+        <Text style={[styles.metaText, { color: colors.warn }]} numberOfLines={1}>{RECONNECTING_SHORT}</Text>
       </View>
-      {tab === "chat" ? (
-        <PartyChat partyId={String(id)} isHost={!!party.is_host} isMember={!!party.is_member}
-          onJoin={async () => { await api(`/api/parties/${id}/join`, { method: "POST" }); await load(); }}
-          onRead={() => setData((d: any) => (d && d.chat_unread ? { ...d, chat_unread: 0 } : d))} />
-      ) : (
-        <>
-      {stack?.before_url ? (
-        <View style={styles.frame}>
-          <Image source={{ uri: server + stack.preview_url }} style={styles.preview} />
-          <View style={[styles.before, { width: frameWidth * split / 100 }]}>
-            <Image source={{ uri: server + stack.before_url }} style={{ width: frameWidth, height: 220 }} />
-          </View>
-        </View>
-      ) : (
-        <LivePreview stack={stack} server={server} partyId={String(id)} width={frameWidth} title={displayName(party)} />
-      )}
-      <WatchCard partyId={String(id)} />
-      <Text style={styles.muted}>{hours} h · {stack ? stack.accepted_count : 0} subs · all filters{stack?.before_url ? " · drag the split between the last two masters" : ""}</Text>
-      {stack?.before_url ? (
-        <View style={styles.row}>
-          <Pressable onPress={() => setSplit(Math.max(0, split - 10))}><Text style={styles.link}>Before</Text></Pressable>
-          <Pressable onPress={() => setSplit(Math.min(100, split + 10))}><Text style={styles.link}>After</Text></Pressable>
-        </View>
-      ) : null}
-      <Pressable style={styles.ghostButton} onPress={() => router.push({ pathname: "/master", params: { party: String(id) } })}
-        accessibilityLabel="Open master tabs: Color, L, R, G, B, Ha, OIII, SII and Blend">
-        <Text style={styles.ghostText}>Master tabs · Color, mono filters, Ha blend</Text>
+    ) : error ? (
+      <View style={styles.metaRow}><Text style={[styles.metaText, { color: colors.err }]} numberOfLines={1} testID="party-error">{error}</Text></View>
+    ) : (
+      <View style={styles.metaRow}>
+        {party.status === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]}>{party.status === "voting" ? "VOTING" : "ENDED"}</Text>}
+        <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{liveMetaParts({ accepted: stack?.accepted_count ?? 0, totalExposureSec: stack?.total_exposure ?? 0 }).join("  ·  ")}</Text>
+      </View>
+    )
+  );
+
+  const showMoreInBar = !layout.isLandscape || chatCollapsed;
+  const topBar = (
+    <Animated.View
+      pointerEvents={chromeHidden ? "none" : "box-none"}
+      style={[styles.topBar, { top: ins.top, left: 0, width: layout.isLandscape ? layout.imageWidth : win.width, paddingLeft: layout.hudPadL, paddingRight: 12 }, barStyle]}
+      testID="live-top-bar"
+    >
+      <BackButton fallback="/party" variant="pill" />
+      <Pressable style={styles.titlePill} onPress={openTools} accessibilityRole="button" accessibilityLabel={`${shortName}. Party tools`} testID="party-title-pill">
+        <Text style={styles.title} numberOfLines={1} testID="party-name">{shortName}</Text>
+        {meta}
       </Pressable>
-      <Pressable style={styles.ghostButton} onPress={() => router.push({ pathname: "/sky", params: { party: String(id) } })}
-        accessibilityLabel="Sky view: everyone's field of view on the target">
-        <Text style={styles.ghostText}>Sky view · everyone's frames</Text>
-      </Pressable>
-      {party.status === "live" ? (
-        <>
-          <Text style={styles.h}>Shooting with</Text>
-          {rigs.length ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {rigs.map((r) => {
-                const on = r.id === joinRig(rigs, rigId);
-                return (
-                  <Pressable key={r.id} onPress={() => setRigId(r.id)} accessibilityRole="radio" accessibilityState={{ checked: on }}
-                    style={[styles.rigChip, on && styles.rigChipOn]}>
-                    <Text style={[styles.body, on && { color: colors.amberInk, fontWeight: "700" }]}>{r.name}</Text>
-                    <Text style={[styles.rigSub, on && { color: colors.amberInk }]}>{r.computed.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : (
-            <Pressable onPress={() => router.push("/profile/rig")}><Text style={styles.link}>Add your rig (camera + scope) so frames get the right scale ›</Text></Pressable>
-          )}
-        </>
-      ) : null}
-      {party.status !== "closed" ? (
-        <Pressable style={styles.button} testID="open-wizard" onPress={() => router.push({ pathname: "/asiair", params: { party: String(id), name: stack ? stack.name : "Star Party stack", rig: String(joinRig(rigs, rigId) ?? "") } })}>
-          <Text style={styles.buttonText}>Upload from ASIAIR</Text>
+      {showMoreInBar ? (
+        <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
+          <Icon name="more" size={19} color={colors.ink} />
         </Pressable>
       ) : null}
-      <Text style={styles.h}>Leaderboard</Text>
-      {data.leaderboard.map((row: any, index: number) => (
-        <Text key={row.display_name} style={styles.body}>{index + 1}. {row.display_name} · {row.minutes} min · {row.sub_count} subs</Text>
-      ))}
-        </>
-      )}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-    </ScrollView>
+    </Animated.View>
+  );
+
+  const stage = (
+    <Animated.View style={[{ width: layout.imageWidth, overflow: "hidden" }, layout.isLandscape ? { height: win.height } : stageStyle]}>
+      <ZoomableLiveImage
+        stack={stack}
+        server={server}
+        partyId={String(id)}
+        width={layout.imageWidth}
+        height={layout.imageHeight}
+        title={shortName}
+        scale={zoomScale}
+        hudPadL={layout.hudPadL}
+        hudBottom={layout.isLandscape ? Math.max(12, ins.bottom) : 12}
+        isLandscape={layout.isLandscape}
+        chatCollapsed={chatCollapsed}
+        onToggleChat={() => setChatCollapsed((c) => !c)}
+        onToggleChrome={() => setChromeHidden((h) => !h)}
+        onZoomedChange={onZoomedChange}
+        emptyAction={emptyAction}
+      />
+    </Animated.View>
+  );
+
+  const chat = (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      style={layout.isLandscape
+        ? { width: layout.chatWidth, borderLeftWidth: layout.chatWidth ? 1 : 0, borderLeftColor: colors.line2, display: layout.chatWidth ? "flex" : "none" }
+        : { flex: 1, borderTopWidth: 1, borderTopColor: colors.line }}
+      testID="live-chat-pane"
+    >
+      <PartyChat
+        partyId={String(id)}
+        isHost={!!party.is_host}
+        isMember={isMember}
+        signedIn={signedIn}
+        onSignIn={signIn}
+        variant="stream"
+        myUserId={data.viewer_id ?? null}
+        hostUserId={party.host?.id ?? null}
+        memberCount={memberCount}
+        isLandscape={layout.isLandscape}
+        padLeft={layout.isLandscape ? 14 : 16}
+        padRight={layout.isLandscape ? layout.chatPadR : 16}
+        bottomPad={keyboardOpen ? 0 : layout.bottomPad}
+        onMore={openTools}
+        onComposerFocus={setComposerFocused}
+        topSlot={<UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />}
+        onJoin={handleJoin}
+        onRead={() => setRoom((r) => (r.data && r.data.chat_unread ? { ...r, data: { ...r.data, chat_unread: 0 } } : r))}
+      />
+    </KeyboardAvoidingView>
+  );
+
+  const sheetMaxH = win.height - ins.top - 12;
+  return (
+    <View style={[styles.screen, { flexDirection: layout.direction }]} testID={layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"}>
+      <StatusBar style="light" />
+      {stage}
+      {chat}
+      {topBar}
+
+      <Modal visible={toolsOpen} animationType="slide" transparent onRequestClose={() => setToolsOpen(false)} supportedOrientations={["portrait", "landscape"]}>
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setToolsOpen(false)} testID="party-tools-scrim" />
+          <View style={[styles.sheet, { maxHeight: sheetMaxH }, layout.isLandscape && { maxWidth: 520, alignSelf: "center", width: "100%" }]} testID="party-tools-sheet">
+            <View style={styles.grabber} />
+            <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: ins.bottom + 12 }} keyboardShouldPersistTaps="handled">
+              <View style={styles.sheetHeader}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.sheetTitle} numberOfLines={1}>{party.name || shortName}</Text>
+                  <View style={[styles.metaRow, { marginTop: 4 }]}>
+                    {party.status === "live" ? <LiveBadge /> : null}
+                    <Text style={styles.sheetMeta} numberOfLines={1}>
+                      {shortNightLabel(party.night_label)}{party.host?.display_name ? ` · Host ${party.host.display_name}` : ""} · {membersLabel(memberCount)}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable onPress={() => setToolsOpen(false)} hitSlop={10} testID="party-tools-close" accessibilityRole="button">
+                  <Text style={styles.done}>Done</Text>
+                </Pressable>
+              </View>
+
+              {panel === "rename" ? (
+                <View testID="rename-panel" style={{ gap: 10 }}>
+                  <Text style={styles.label}>RENAME PARTY</Text>
+                  <TextInput style={styles.field} value={renaming} onChangeText={setRenaming} maxLength={NAME_MAX} autoFocus testID="rename-input"
+                    placeholder="Give your party a name" placeholderTextColor={colors.ink3} accessibilityLabel="Party name" />
+                  {nameError(renaming) ? <Text style={styles.err}>{nameError(renaming)}</Text> : null}
+                  <PrimaryButton title="Save name" height={50} onPress={saveName} disabled={!!nameError(renaming)} busy={changeBusy} testID="rename-save" />
+                  <Pressable onPress={() => setPanel(null)} style={styles.textBtn}><Text style={styles.link}>Cancel</Text></Pressable>
+                </View>
+              ) : panel === "target" ? (
+                <View testID="change-target-panel" style={{ gap: 10 }}>
+                  <Text style={styles.label}>CHANGE TARGET</Text>
+                  <Text style={styles.sub}>Pick the new target. Subs already stacked stay in their own stack; new subs start a fresh stack.</Text>
+                  <TargetSearch busy={changeBusy} cta="Change target" onPick={(t) => changeTarget(t)} />
+                  <Pressable onPress={() => setPanel(null)} style={styles.textBtn}><Text style={styles.link}>Cancel</Text></Pressable>
+                </View>
+              ) : (
+                <>
+                  {job && progress ? (
+                    <View style={[glassCard, styles.card]} testID="sheet-upload-card">
+                      <View style={styles.cardRow}>
+                        <Icon name="upload" size={17} color={colors.pri} />
+                        <Text style={styles.cardTitle}>{progress.done ? "Upload finished" : job.phase === "paused" ? "Upload paused" : "Uploading to the party"}</Text>
+                        <Text style={[styles.cardTitle, { color: colors.pri, flex: 0 }]}>{progress.percent}%</Text>
+                      </View>
+                      <Text style={styles.sub} numberOfLines={2}>{progress.uploaded} of {progress.total}{progress.calibration ? ` · ${progress.calibration}` : ` · ${progress.label}`}</Text>
+                      <View style={styles.bar}><View style={[styles.barFill, { width: `${progress.percent}%` }]} /></View>
+                      <View style={styles.cardRow}>
+                        <Pressable style={{ flex: 1 }} onPress={() => { setToolsOpen(false); router.push("/asiair/transfer"); }}><Text style={styles.foot}>Tap for the upload queue</Text></Pressable>
+                        {progress.failed || job.phase === "paused" ? (
+                          <Pressable style={[styles.smallPill, { borderColor: colors.warn }]} onPress={() => asiair.retryJob()}><Text style={[styles.smallPillText, { color: colors.warn }]}>Retry</Text></Pressable>
+                        ) : !progress.done ? (
+                          <Pressable style={styles.smallPill} onPress={() => asiair.cancelJob()} testID="cancel-upload"><Text style={styles.smallPillText}>Cancel</Text></Pressable>
+                        ) : null}
+                      </View>
+                    </View>
+                  ) : null}
+
+                  <WatchCard partyId={String(id)} />
+
+                  {!signedIn ? (
+                    <PrimaryButton title="Sign in to join" height={50} onPress={() => { setToolsOpen(false); signIn(); }} testID="sheet-signin" />
+                  ) : !isMember && !closed ? (
+                    <PrimaryButton title={membershipBusy ? "Joining…" : "Join the party"} height={50} onPress={handleJoin} busy={membershipBusy} testID="sheet-join" />
+                  ) : null}
+
+                  {isMember && party.status === "live" ? (
+                    <View>
+                      <Text style={styles.label}>SHOOTING WITH</Text>
+                      {rigs.length ? (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                          {rigs.map((r) => {
+                            const on = r.id === joinRig(rigs, rigId);
+                            return (
+                              <Pressable key={r.id} onPress={() => setRigId(r.id)} accessibilityRole="radio" accessibilityState={{ checked: on }} style={[styles.rigChip, on && styles.rigChipOn]}>
+                                <Text style={[styles.rigName, on && { color: colors.acc }]}>{r.name}</Text>
+                                <Text style={styles.rigSub}>{r.computed.label}</Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      ) : (
+                        <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }} style={styles.textBtn}><Text style={styles.link}>Add your rig (camera + scope) ›</Text></Pressable>
+                      )}
+                    </View>
+                  ) : null}
+
+                  {isMember && !closed ? <PrimaryButton title="Upload from ASIAIR" height={50} onPress={openWizard} testID="sheet-upload" /> : null}
+
+                  <View style={[glassCard, { borderRadius: 16, padding: 0, overflow: "hidden" }]}>
+                    <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
+                    {party.is_host ? (
+                      <>
+                        <ListRow icon="pencil" label="Rename party" testID="rename-party" onPress={() => { setRenaming(shortName); setPanel("rename"); }} />
+                        {!closed ? <ListRow icon="target" label="Change target" value={party.target?.name ?? ""} testID="change-target" onPress={() => { setNotice(""); setPanel("target"); }} /> : null}
+                      </>
+                    ) : (
+                      <View style={styles.locked} testID="host-only-notice">
+                        <Icon name="target" size={16} color={colors.ink3} />
+                        <Text style={styles.lockedText}>Only the host can rename the party or change the target{party.target?.name ? ` (${party.target.name})` : ""}.</Text>
+                      </View>
+                    )}
+                    <ListRow icon="trophy" label="Leaderboard" last value={data.leaderboard?.length ? `${data.leaderboard[0].display_name} · ${data.leaderboard[0].minutes} min` : "No subs yet"}
+                      onPress={() => setBoardOpen((o) => !o)} testID="leaderboard" />
+                    {boardOpen && data.leaderboard?.length ? (
+                      <View style={{ paddingHorizontal: 14, paddingBottom: 10, gap: 4 }} testID="leaderboard-rows">
+                        {data.leaderboard.map((row: any, i: number) => (
+                          <Text key={row.display_name} style={styles.sub}>{i + 1}. {row.display_name} · {row.minutes} min · {row.sub_count} subs</Text>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                  {notice ? <Text style={styles.sub} testID="change-notice">{notice}</Text> : null}
+                  {party.previous_stacks?.length ? (
+                    <Text style={styles.foot}>Earlier target: {party.previous_stacks.map((p: any) => `${p.accepted} sub(s) kept in “${p.name}”`).join(", ")}</Text>
+                  ) : null}
+
+                  <View style={{ flexDirection: "row", gap: 10 }}>
+                    <Pressable style={styles.tile} onPress={() => { setToolsOpen(false); router.push({ pathname: "/master", params: { party: String(id) } }); }}
+                      accessibilityLabel="Open master tabs: Color, L, R, G, B, Ha, OIII, SII and Blend" testID="open-master">
+                      <Icon name="tabs" size={18} color={colors.acc} />
+                      <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.tileTitle}>Master tabs</Text><Text style={styles.tileSub} numberOfLines={1}>Color · mono · Ha</Text></View>
+                    </Pressable>
+                    <Pressable style={styles.tile} onPress={() => { setToolsOpen(false); router.push({ pathname: "/sky", params: { party: String(id) } }); }}
+                      accessibilityLabel="Sky view: everyone's field of view on the target" testID="open-sky">
+                      <Icon name="sky" size={18} color={colors.acc} />
+                      <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.tileTitle}>Sky view</Text><Text style={styles.tileSub} numberOfLines={1}>Everyone's frames</Text></View>
+                    </Pressable>
+                  </View>
+
+                  {members.length ? (
+                    <View testID="party-members">
+                      <Text style={styles.label}>IN THIS ROOM ({members.length})</Text>
+                      <View style={styles.memberChips}>
+                        {members.map((m) => (
+                          <View key={m.id} style={[styles.memberChip, m.is_host && styles.memberChipHost]}>
+                            <Text style={styles.memberChipText}>{m.display_name}{m.is_host ? " · Host" : ""}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  ) : null}
+
+                  {isMember && !party.is_host && !closed ? (
+                    <Pressable style={styles.leave} onPress={handleLeave} disabled={membershipBusy} testID="leave-party" accessibilityRole="button">
+                      <Text style={styles.leaveText}>{membershipBusy ? "Leaving…" : "Leave party"}</Text>
+                    </Pressable>
+                  ) : null}
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  rigChip: { minHeight: 56, borderRadius: 14, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 8, justifyContent: "center" },
-  rigChipOn: { backgroundColor: colors.amber, borderColor: colors.amber },
-  rigSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontWeight: "700" },
-  title: { color: colors.ink, fontSize: 30, fontWeight: "700", marginBottom: 8 },
-  frame: { height: 220, backgroundColor: "#05080d", borderRadius: 12, overflow: "hidden" },
-  preview: { width: "100%", height: 220 },
-  before: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden" },
-  muted: { color: colors.muted, marginTop: 6 },
-  h: { color: colors.ink, fontSize: 18, marginTop: 16, marginBottom: 6 },
-  body: { color: colors.ink },
-  system: { color: colors.teal },
-  card: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line },
-  row: { flexDirection: "row", gap: 16, marginTop: 4 },
-  input: { backgroundColor: "#0b141e", color: colors.ink, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 12, marginTop: 10 },
-  button: { backgroundColor: colors.amber, borderRadius: 999, padding: 12, alignItems: "center", marginVertical: 10 },
-  buttonText: { color: colors.amberInk, fontWeight: "700" },
-  ghostButton: { borderColor: colors.line, borderWidth: 1, borderRadius: 999, padding: 12, alignItems: "center", marginTop: 10, minHeight: 48, justifyContent: "center" },
-  ghostText: { color: colors.teal, fontWeight: "600" },
-  link: { color: colors.teal },
-  error: { color: colors.rose },
-  tabs: { flexDirection: "row", gap: 8, marginBottom: 12 },
-  tab: { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingVertical: 10 },
-  tabOn: { backgroundColor: colors.amber, borderColor: colors.amber },
-  tabText: { color: colors.ink, fontWeight: "600" },
-  tabTextOn: { color: colors.amberInk },
-  badge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.rose, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
-  badgeText: { color: "#1b0808", fontSize: 12, fontWeight: "800" },
+  screen: { flex: 1, backgroundColor: colors.bg },
+  loadingBar: { flexDirection: "row", alignItems: "center", gap: 10, height: 44 },
+  loadingText: { color: colors.ink2, fontSize: 14, fontFamily: font.m, flex: 1 },
+  topBar: { position: "absolute", height: 44, flexDirection: "row", alignItems: "center", gap: 8, zIndex: 10 },
+  titlePill: { ...glassPill, borderRadius: 18, flex: 1, minWidth: 0, height: 36, paddingHorizontal: 12, justifyContent: "center" },
+  title: { color: colors.ink, fontSize: 14, lineHeight: 17, fontFamily: font.b },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
+  metaText: { color: colors.ink2, fontSize: 11.5, lineHeight: 14, fontFamily: font.sb, flexShrink: 1 },
+  moreBtn: { ...glassPill, width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
+  sheet: { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.line2, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8 },
+  grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2, marginBottom: 10 },
+  sheetHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  sheetTitle: { color: colors.ink, fontSize: 17, fontFamily: font.xb },
+  sheetMeta: { color: colors.ink3, fontSize: 12.5, fontFamily: font.m, flexShrink: 1 },
+  done: { color: colors.acc, fontSize: 16, fontFamily: font.sb },
+  label: { ...type.label, color: colors.ink3, marginBottom: 8 },
+  card: { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
+  cardRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  cardTitle: { color: colors.ink, fontSize: 15, fontFamily: font.b, flex: 1 },
+  sub: { color: colors.ink2, fontSize: 12.5, lineHeight: 17, fontFamily: font.r },
+  foot: { color: colors.ink3, fontSize: 12, fontFamily: font.r },
+  bar: { height: 4, borderRadius: 2, backgroundColor: colors.track, overflow: "hidden" },
+  barFill: { height: 4, backgroundColor: colors.pri },
+  smallPill: { height: 30, borderRadius: 15, borderWidth: 1, borderColor: colors.line2, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
+  smallPillText: { color: colors.ink2, fontSize: 13, fontFamily: font.sb },
+  rigChip: { height: 52, borderRadius: 14, borderWidth: 1, borderColor: colors.line2, backgroundColor: colors.surf, paddingHorizontal: 12, justifyContent: "center" },
+  rigChipOn: { backgroundColor: colors.accBg, borderColor: colors.acc },
+  rigName: { color: colors.ink, fontSize: 14, fontFamily: font.sb },
+  rigSub: { color: colors.ink3, fontSize: 12, fontFamily: font.r, marginTop: 2 },
+  locked: { flexDirection: "row", gap: 10, alignItems: "center", paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
+  lockedText: { color: colors.ink3, fontSize: 13, fontFamily: font.r, flex: 1 },
+  tile: { flex: 1, height: 50, borderRadius: 14, backgroundColor: colors.surf2, borderWidth: 1, borderColor: colors.line, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12 },
+  tileTitle: { color: colors.ink, fontSize: 14, fontFamily: font.sb },
+  tileSub: { color: colors.ink3, fontSize: 11.5, fontFamily: font.r },
+  memberChips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  memberChip: { borderRadius: 999, borderWidth: 1, borderColor: colors.line2, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.surf },
+  memberChipHost: { borderColor: colors.pri },
+  memberChipText: { color: colors.ink, fontSize: 13, fontFamily: font.sb },
+  leave: { height: 46, borderRadius: 23, borderWidth: 1, borderColor: colors.errLine, alignItems: "center", justifyContent: "center" },
+  leaveText: { color: colors.err, fontSize: 15, fontFamily: font.sb },
+  field: { height: 56, borderRadius: 14, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.fieldLine, color: colors.ink, fontSize: 17, fontFamily: font.r, paddingHorizontal: 16 },
+  err: { color: colors.err, fontSize: 14, fontFamily: font.sb },
+  textBtn: { paddingVertical: 8, alignItems: "center" },
+  link: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
 });

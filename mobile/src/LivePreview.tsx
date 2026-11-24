@@ -9,7 +9,7 @@ import { fullIsCurrent } from "./zoom";
 import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
-import { colors } from "./theme";
+import { colors, font, glassCard } from "./theme";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
 
@@ -44,12 +44,12 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
               setShown(uri); setShownAt(Date.now());
             }} />
         ) : null}
-        {!uri && !shown ? <Text style={{ color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
+        {!uri && !shown ? <Text style={{ fontFamily: font.r, color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
       </View>
       </Pressable>
       <FullscreenLive visible={full} onClose={() => setFull(false)} uri={uri ?? shown} title={title} subs={accepted}
         fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)} />
-      <Text style={{ color: colors.muted, marginTop: 8 }} testID="live-counts">
+      <Text style={{ fontFamily: font.r, color: colors.muted, marginTop: 8 }} testID="live-counts">
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
         {shown ? ` · v${(shown.match(/[?&]v=(\d+)/) || [])[1] ?? "?"} at ${time(shownAt)}` : ""}
       </Text>
@@ -70,20 +70,23 @@ export function WatchCard({ partyId }: { partyId: string }) {
   }, [watching]);
   if (!w || w.status === "stopped") return null;
   return (
-    <View style={{ borderWidth: 1, borderColor: watching ? colors.teal : colors.line, borderRadius: 12, padding: 12, marginTop: 12, gap: 4 }} testID="watch-card">
-      <Text style={{ color: colors.ink, fontWeight: "700" }} testID="watch-status">
-        {watching ? "Watching for new subs" : "Watch paused"} · last check {time(w.lastCheckAt)} · {w.found} found
-      </Text>
-      <Text style={{ color: colors.muted, fontSize: 12 }}>
-        Only subs the ASIAIR saves after {time(w.goLiveAt)} are sent. iPhone pauses this when the app is in the background; it catches up when you come back. The screen stays on while watching.
-      </Text>
-      {w.lastError ? <Text style={{ color: colors.rose, fontSize: 12 }}>{w.lastError}</Text> : null}
-      <View style={{ flexDirection: "row", gap: 16, marginTop: 4 }}>
-        <Pressable onPress={() => (watching ? asiair.pauseWatch() : asiair.resumeWatch())} testID="watch-toggle" accessibilityRole="button">
-          <Text style={{ color: colors.teal, fontWeight: "700" }}>{watching ? "Pause" : "Resume"}</Text>
+    <View style={[glassCard, { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, gap: 6 }, watching && { borderColor: "rgba(98,214,190,0.35)" }]} testID="watch-card">
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: watching ? colors.acc : colors.ink3 }} />
+        <Text style={{ color: colors.ink, fontSize: 15, fontFamily: font.b, flex: 1 }} testID="watch-status">{watching ? "Watching for new subs" : "Watch paused"}</Text>
+        <Text style={{ color: colors.ink3, fontSize: 13, fontFamily: font.m }}>{w.found} found</Text>
+      </View>
+      <Text style={{ color: colors.ink2, fontSize: 12.5, fontFamily: font.r }}>Checked {time(w.lastCheckAt)} · sends subs saved after {time(w.goLiveAt)}</Text>
+      <Text style={{ color: colors.ink3, fontSize: 11.5, fontFamily: font.r }}>Pauses in the background; catches up when you return. The screen stays on while watching.</Text>
+      {w.lastError ? <Text style={{ color: colors.err, fontSize: 12, fontFamily: font.sb }}>{w.lastError}</Text> : null}
+      <View style={{ flexDirection: "row", gap: 10, marginTop: 4 }}>
+        <Pressable onPress={() => (watching ? asiair.pauseWatch() : asiair.resumeWatch())} testID="watch-toggle" accessibilityRole="button"
+          style={{ height: 34, borderRadius: 17, borderWidth: 1, borderColor: colors.acc, paddingHorizontal: 16, justifyContent: "center" }}>
+          <Text style={{ color: colors.acc, fontSize: 14, fontFamily: font.b }}>{watching ? "Pause" : "Resume"}</Text>
         </Pressable>
-        <Pressable onPress={() => asiair.stopWatch()} testID="watch-stop" accessibilityRole="button">
-          <Text style={{ color: colors.rose, fontWeight: "700" }}>Stop</Text>
+        <Pressable onPress={() => asiair.stopWatch()} testID="watch-stop" accessibilityRole="button"
+          style={{ height: 34, borderRadius: 17, borderWidth: 1, borderColor: colors.errLine, paddingHorizontal: 16, justifyContent: "center" }}>
+          <Text style={{ color: colors.err, fontSize: 14, fontFamily: font.b }}>Stop</Text>
         </Pressable>
       </View>
     </View>

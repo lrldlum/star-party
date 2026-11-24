@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import threading
+from contextlib import nullcontext
 import time
 from pathlib import Path
 
@@ -22,8 +23,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .engine import preempt
-from .engine_routes import _FULL_LOCK, _ID, _light_pending, _notify_party, current_member, live_preview_token, stacks_root
+from .engine import heavy, preempt
+from .engine_routes import (_FULL_LOCK, _ID, _light_pending, _notify_party, _should_yield, current_member,
+                            live_preview_token, stacks_root, stopping)
 
 router = APIRouter(prefix="/api/stacks", tags=["enhance"])
 
@@ -102,13 +104,17 @@ def _run(stack_id: str, size: str, job: dict) -> None:
     lock = _FULL_LOCK if size == "full" else threading.Lock()
     for attempt in range(20):
         try:
-            while _light_pending(stack_id):
+            while _light_pending(stack_id) and not stopping(stack_id):
                 time.sleep(2.0)
+            if stopping(stack_id):
+                job.update(state="failed", error="stack deleted")
+                return
             job.update(state="running", attempt=attempt + 1, started_at=time.time())
             _notify_party(stack_id, "enhance", state="running", size=size)
             m = json.loads((root / "manifest.json").read_text())
             image, version = _input(root, m, size)
-            with lock, preempt.preemptible(lambda: _light_pending(stack_id)):
+            with preempt.preemptible(lambda: _should_yield(stack_id)), \
+                    (heavy.slot(f"enhance full {stack_id}", key=("enhance", stack_id)) if size == "full" else nullcontext()), lock:
                 display, report = enhance(image, size=size)
             del image
             out = root / "outputs" / "enhanced" / f"v{version}"
@@ -127,6 +133,9 @@ def _run(stack_id: str, size: str, job: dict) -> None:
             _notify_party(stack_id, "enhance", state="done", size=size, enhanced_version=version)
             return
         except preempt.Preempted:
+            if stopping(stack_id):
+                job.update(state="failed", error="stack deleted")
+                return
             job.update(state="queued", preempted=job.get("preempted", 0) + 1)
             continue
         except HTTPException as e:

@@ -2,9 +2,14 @@
 {% block title %}Star Party · StackTogether{% endblock %}
 {% block body %}
 <section class="section">
-  <p class="kicker">Tonight's vote</p>
+  <p class="kicker">Tonight's sky</p>
   <h1 style="font-size:46px">Star Party</h1>
-  <p class="muted" id="blurb">Nominate a field, cast one vote, and the winner becomes the room everyone stacks.</p>
+  <p class="muted" id="blurb">Join a live star party below, or nominate a field and vote on tonight's shared target.</p>
+  <div id="open-section" style="margin:20px 0 24px">
+    <h2 style="margin:0 0 10px">Live &amp; open parties</h2>
+    <div id="open-list"><p class="muted">Checking for live parties…</p></div>
+  </div>
+  <h2 style="margin:12px 0 6px">Tonight's vote</h2>
   <p id="meta" class="muted"></p>
   <div id="location" class="card" style="margin-bottom:16px"></div>
   <div class="grid2">
@@ -20,24 +25,68 @@
       <input id="nom-dec" type="text" placeholder="47.20">
       <button class="btn" id="nominate" type="button">Add to the ballot</button>
       <p class="error" id="error"></p>
-      <p style="margin-top:16px"><a href="/parties">Party history</a></p>
+      <p style="margin-top:16px"><a href="/parties">All star parties &amp; archive</a></p>
     </aside>
   </div>
 </section>
 <script>
 const error = document.getElementById("error");
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function renderOpenParties(parties) {
+  const openEl = document.getElementById("open-list");
+  if (!parties.length) {
+    openEl.innerHTML = "<p class='muted'>No live rooms open yet. Start one below or from the Star Party app.</p>";
+    return;
+  }
+  openEl.innerHTML = parties.map((party) => {
+    const stack = party.stack;
+    const title = party.name || (stack ? stack.name : party.night_label);
+    const target = party.target && party.target.name && party.target.name !== title ? ` · ${party.target.name}` : "";
+    const hours = stack ? ((stack.total_exposure || 0) / 3600).toFixed(2) + " h · " + (stack.accepted_count || 0) + " subs" : "Waiting for subs";
+    const members = Array.isArray(party.members) ? party.members : [];
+    const count = members.length || party.member_count || 1;
+    const names = members.length ? ` (${members.slice(0, 5).map((m) => m.display_name).join(", ")}${members.length > 5 ? "…" : ""})` : "";
+    const statusPill = party.status === "live" ? `<span class="pill ok">LIVE</span>` : `<span class="pill wait">VOTING</span>`;
+    const memberPill = party.is_member ? `<span class="pill ok">You're in</span>` : `<span class="pill wait">Open to join</span>`;
+    return `<a class="card" href="/party/${party.id}" style="display:block;margin-bottom:12px;color:inherit">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <h3 style="margin:0">${esc(title)}</h3>
+        <div>${statusPill} ${memberPill}</div>
+      </div>
+      <p class="muted" style="margin:6px 0 0">${esc(party.night_label)}${esc(target)} · host ${esc(party.host ? party.host.display_name : "—")} · ${count} ${count === 1 ? "person" : "people"}${esc(names)} · ${esc(hours)}</p>
+    </a>`;
+  }).join("");
+}
+
 async function load() {
-  const response = await fetch("/api/parties/current");
-  const payload = await response.json();
+  const [openResp, currentResp] = await Promise.all([
+    fetch("/api/parties?status=open"),
+    fetch("/api/parties/current"),
+  ]);
+  const openPayload = await openResp.json().catch(() => ({parties: []}));
+  const openParties = openPayload.parties || [];
+  renderOpenParties(openParties);
+
+  const payload = await currentResp.json().catch(() => ({party: null}));
   if (!payload.party) {
-    document.getElementById("list").innerHTML = "<p class='muted'>Sign in to open tonight's ballot. The first person in becomes the host.</p>";
+    document.getElementById("meta").textContent = "";
+    document.getElementById("location").style.display = "none";
+    document.getElementById("list").innerHTML = "<p class='muted'><a href='/login?next=/party'>Sign in</a> to open tonight's ballot or join any live party above.</p>";
     return;
   }
   const party = payload.party;
   if (party.status !== "voting") {
-    location.href = "/party/" + party.id;
+    document.getElementById("meta").textContent = `Active room: ${party.name || party.night_label}`;
+    document.getElementById("location").style.display = "none";
+    document.getElementById("list").innerHTML = `<div class="card"><p style="margin:0 0 12px">Tonight's party is already live. Pick any open party above or jump straight into your active room.</p><a class="btn" href="/party/${party.id}">Open ${esc(party.name || "live room")}</a></div>`;
     return;
   }
+  document.getElementById("location").style.display = "";
   const closes = new Date(party.vote_closes_at);
   document.getElementById("meta").textContent = party.night_label + " · voting closes " + closes.toLocaleString() + (party.is_host ? " · you are the host" : "");
   const loc = document.getElementById("location");
@@ -60,8 +109,8 @@ async function load() {
     return `<article class="card ${leading ? "lead-card" : ""}" style="margin-bottom:12px">
       <div class="vote-row">
         <div>
-          <h3 style="margin:0">${item.name} ${leading ? "· leading" : ""}</h3>
-          <p class="muted">${item.ra.toFixed(2)}° ${item.dec.toFixed(2)}° · ${sky}</p>
+          <h3 style="margin:0">${esc(item.name)} ${leading ? "· leading" : ""}</h3>
+          <p class="muted">${item.ra.toFixed(2)}° ${item.dec.toFixed(2)}° · ${esc(sky)}</p>
         </div>
         <div style="text-align:right">
           <strong>${item.votes}</strong>
