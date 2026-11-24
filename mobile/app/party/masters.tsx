@@ -157,7 +157,7 @@ export default function PartyMasters() {
               <Text style={st.restackTitle}>Re-stacking group master</Text>
               <Text style={[st.restackSub, { color: colors.pri }]}>Working…</Text>
             </View>
-            <Text style={st.restackSub}>Without {restack.name} · {restack.after?.subs} subs{restack.version != null ? ` · v${restack.version} → v${restack.version + 1}` : ""} · about 1 min</Text>
+            <Text style={st.restackSub}>Without {restack.name} · {restack.after?.subs} subs{restack.version != null ? ` · v${restack.version} → v${restack.version + 1}` : ""}</Text>
             <View style={st.bar}><View style={[st.barFill, { width: "35%", opacity: 0.8 }]} /></View>
           </View>
         ) : null}
