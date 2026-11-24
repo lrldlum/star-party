@@ -50,13 +50,14 @@ import shutil
 import tempfile
 import logging
 import threading
+import uuid
 from contextlib import contextmanager
 import time as _time
 from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .engine import heavy, preempt
@@ -1527,11 +1528,51 @@ def live_full(stack_id: str, t: str = "", v: int = 0):
             black_floor(display)
             rgb8 = (display * 255.0 + 0.5).astype("uint8")
             del display
-            tmp = out.with_suffix(".tmp.jpg")
-            Image.fromarray(rgb8, "RGB").save(tmp, "JPEG", quality=90)
-            os.replace(tmp, out)
-            stamp_file.write_text(stamp)
-    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-cache", "X-Master-Stamp": stamp})
+            tmp = out.with_name(f".{out.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp.jpg")
+            try:
+                Image.fromarray(rgb8, "RGB").save(tmp, "JPEG", quality=90)
+                os.replace(tmp, out)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+            _atomic_write_text(stamp_file, stamp)
+    return _snapshot_file_response(out, "image/jpeg", {"Cache-Control": "no-cache", "X-Master-Stamp": stamp})
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _snapshot_file_response(path: Path, media_type: str, headers: dict[str, str]) -> StreamingResponse:
+    """Open the file first and pin Content-Length to fstat() on the open fd.
+    Unlike Starlette's FileResponse (which stats before opening), an atomic os.replace() of path
+    by a concurrent writer can never cause a Content-Length mismatch / h11 LocalProtocolError."""
+    f = open(path, "rb")
+    try:
+        size = os.fstat(f.fileno()).st_size
+    except Exception:
+        f.close()
+        raise
+
+    def _stream():
+        try:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            f.close()
+
+    resp_headers = dict(headers)
+    resp_headers["Content-Length"] = str(size)
+    return StreamingResponse(_stream(), media_type=media_type, headers=resp_headers)
 
 
 @router.get("/{stack_id}/live/preview.jpg")
@@ -1551,20 +1592,24 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
     # Re-encode whenever preview.png changed at all (exact mtime, not "newer than", so nothing is ever stale).
     if not out.exists() or not stamp_file.exists() or stamp_file.read_text() != src_stamp:
         from PIL import Image
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp.jpg")
         try:
             with Image.open(src) as im:
                 im = im.convert("RGB")
                 im.thumbnail((1200, 1200))
-                tmp = out.with_suffix(".tmp.jpg")
                 im.save(tmp, "JPEG", quality=85)
-                os.replace(tmp, out)
-            stamp_file.write_text(src_stamp)
+            os.replace(tmp, out)
+            _atomic_write_text(stamp_file, src_stamp)
         except (OSError, ValueError, SyntaxError):
+            tmp.unlink(missing_ok=True)
             # Mid-write by the engine: show the last good frame now, but don't let it be cached under this URL.
             if out.exists():
-                return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+                return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
             raise HTTPException(503, "preview is being rendered", headers={"Retry-After": "1", "Cache-Control": "no-store"})
-    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+    return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @router.get("/{stack_id}/outputs/{kind}")
