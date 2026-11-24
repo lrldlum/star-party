@@ -94,7 +94,7 @@ export default function PartyRoom() {
   const hours = stack ? (stack.total_exposure / 3600).toFixed(2) : "0.00";
   const frameWidth = Dimensions.get("window").width - 32;
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 48 }}>
       <Text style={styles.kicker}>{party.night_label.toUpperCase()} · {party.status.toUpperCase()}</Text>
       {renaming !== null ? (
         <View testID="rename-panel">

@@ -70,7 +70,7 @@ export function WatchCard({ partyId }: { partyId: string }) {
   }, [watching]);
   if (!w || w.status === "stopped") return null;
   return (
-    <View style={{ borderWidth: 1, borderColor: watching ? colors.teal : colors.line, borderRadius: 12, padding: 12, marginTop: 12, gap: 4 }} testID="watch-card">
+    <View style={{ borderWidth: 1, borderColor: watching ? colors.teal : colors.line, borderRadius: 12, padding: 12, marginTop: 12, marginBottom: 4, gap: 4 }} testID="watch-card">
       <Text style={{ color: colors.ink, fontWeight: "700" }} testID="watch-status">
         {watching ? "Watching for new subs" : "Watch paused"} · last check {time(w.lastCheckAt)} · {w.found} found
       </Text>

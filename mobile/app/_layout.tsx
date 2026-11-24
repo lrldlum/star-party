@@ -1,5 +1,5 @@
-// Root stack: real headers with Back on every screen, and the upload pill floating above all of them
-// so an upload keeps showing (and keeps running in the ASIAIR controller) wherever the user goes.
+// Root stack: real headers with Back on every screen, and the upload bar docked below the stack
+// so an upload keeps showing (and keeps running in the ASIAIR controller) without overlapping screen content.
 import { Stack } from "expo-router";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -20,6 +20,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({
             headerStyle: { backgroundColor: colors.bg },
@@ -49,6 +50,7 @@ export default function RootLayout() {
           <Stack.Screen name="library" options={{ title: "Library" }} />
           <Stack.Screen name="party/join" options={{ title: "Join a party" }} />
         </Stack>
+        </View>
         <UploadBanner />
         <ReconnectBanner />
       </View>

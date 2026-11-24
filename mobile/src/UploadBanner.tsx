@@ -1,10 +1,15 @@
-// Upload progress pill shown on every screen while a wizard upload runs (or just finished).
+// Upload progress bar docked below the root stack while a wizard upload runs (or just finished).
+// Rendered in normal flex flow (never overlaid) so screen content like WatchCard is never covered.
 import { usePathname, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { colors } from "./theme";
+
+export function uploadBannerDockPaddingBottom(insetBottom: number): number {
+  return Math.max(10, Math.round(insetBottom) + 6);
+}
 
 export function UploadBanner() {
   const s = useAsiair();
@@ -16,7 +21,7 @@ export function UploadBanner() {
   if (!job || !p || path.startsWith("/asiair/transfer")) return null;
   const tone = p.failed ? colors.rose : p.done ? colors.teal : colors.amber;
   return (
-    <View pointerEvents="box-none" style={[styles.wrap, { bottom: (path === "/asiair" ? 96 : 12) + insets.bottom }]}>
+    <View style={[styles.wrap, { paddingBottom: uploadBannerDockPaddingBottom(insets.bottom) }]} testID="upload-banner-dock">
       <View style={[styles.pill, { borderColor: tone }]} accessibilityRole="summary" accessibilityLabel={`Upload ${p.percent} percent. ${p.label}`} testID="upload-banner">
         <Pressable style={{ flex: 1 }} onPress={() => router.push("/asiair/transfer")}>
           <Text style={styles.title} numberOfLines={1}>{p.done ? (s.watch?.status === "watching" ? "Watching for new subs" : "Upload finished") : job.phase === "paused" ? "Upload paused" : "Uploading to the party"} · {p.percent}%</Text>
@@ -41,9 +46,15 @@ export function UploadBanner() {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: "absolute", left: 12, right: 12, alignItems: "stretch" },
-  pill: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#0b1621", borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10,
-    shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 10, elevation: 6 },
+  wrap: {
+    backgroundColor: colors.bg,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    alignItems: "stretch",
+  },
+  pill: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#0b1621", borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10 },
   title: { color: colors.ink, fontWeight: "700" },
   sub: { color: colors.muted, fontSize: 12, marginTop: 2 },
   bar: { height: 4, backgroundColor: "#16283a", borderRadius: 2, marginTop: 6, overflow: "hidden" },
