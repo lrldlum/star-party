@@ -84,7 +84,17 @@ sudo -n install -m 755 "$OPS/cf-edge-forward.py" /usr/local/bin/cf-edge-forward.
 if ! pgrep -f cf-edge-forward.py >/dev/null; then
   say "starting edge forwarder"; (cd "$REPO" && setsid nohup python3 /usr/local/bin/cf-edge-forward.py >> "$ASTRO/cf-edge-forward.log" 2>&1 < /dev/null &)
 fi
-if ! pgrep -f 'cloudflared tunnel --url http://127.0.0.1:8741' >/dev/null; then
+# shellcheck source=tunnel-mode.sh
+. "$OPS/tunnel-mode.sh"
+if [ "$(tunnel_mode)" = named ]; then
+  # Permanent hostname: $ASTRO/tunnel.env + $ASTRO/named-tunnel/{config.yml,credentials.json} (not in the repo).
+  if ! pgrep -f "$(tunnel_cf_pattern)" >/dev/null; then
+    say "starting NAMED tunnel ($TUNNEL_PUBLIC_URL, http2 via forwarder; URL does not change)"
+    echo "=== restore.sh named $(date -u +%FT%TZ)" >> "$ASTRO/tunnel.log"
+    "$OPS/recover-stale-tunnel.sh" start || say "named tunnel NOT started (see supervisor.log); set TUNNEL_MODE=quick in $ASTRO/tunnel.env to fall back"
+    sleep 8
+  fi
+elif ! pgrep -f 'cloudflared tunnel --url http://127.0.0.1:8741' >/dev/null; then
   say "starting quick tunnel (http2 via forwarder; URL WILL change)"
   echo "=== restore.sh $(date -u +%FT%TZ)" >> "$ASTRO/tunnel.log"
   read -r -a _edges <<< "$("$OPS/recover-stale-tunnel.sh" edge-flags)"
@@ -94,7 +104,7 @@ fi
 "$OPS/start-supervisor.sh"
 
 # 5. report
-url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$ASTRO/tunnel.log" | tail -1)
+url=$(tunnel_public_url)
 echo "$url" > "$ASTRO/tunnel_url.txt"
 code=000; for _ in $(seq 1 20); do code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/api/health"); [ "$code" = 200 ] && break; sleep 3; done
 say "local  /api/health: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8741/api/health)"

@@ -21,6 +21,11 @@
 # Never touches the api/worker/db containers or the edge forwarder. Never prints secrets.
 # Never talks to Cloudflare accounts or DNS.
 #
+# Named-tunnel mode (TUNNEL_MODE=named in $ASTRO/tunnel.env, see tunnel-mode.sh and NAMED_TUNNEL.md): the
+# same rules, but the public URL is the fixed $TUNNEL_PUBLIC_URL, the process is matched by its --config path,
+# a public 530 (Cloudflare 1033 'tunnel not connected') counts as log evidence, and a restart waits for the SAME
+# URL to answer 200 (it never changes, so server.json and installed apps need no update).
+#
 # DRY_RUN=1: evaluate and log the decision, change nothing (no pkill, no start, no state
 # write, no publish). `selftest`: stubbed decision tests; never touches the live tunnel.
 # `start`: start a quick tunnel (used by supervisor ensure_cloudflared); does not pkill.
@@ -36,7 +41,9 @@ LOG=${TUNNEL_LOG:-$ASTRO/tunnel.log}
 STATE=${TUNNEL_RECOVER_STATE:-$ASTRO/tunnel_recover.state}
 URL_FILE=${URL_FILE:-$ASTRO/tunnel_url.txt}
 LOCAL_HEALTH_URL=${LOCAL_HEALTH_URL:-http://127.0.0.1:8741/api/health}
-CF_PATTERN='cloudflared tunnel --url http://127.0.0.1:8741'
+# shellcheck source=tunnel-mode.sh
+. "$OPS/tunnel-mode.sh"
+CF_PATTERN=$(tunnel_cf_pattern)
 CF_EDGE_HOST=${CF_EDGE_HOST:-127.0.0.1}
 CF_EDGE_PORTS=${CF_EDGE_PORTS:-"7844 7845 7846 7847"}
 CF_EDGE_FORCE_ALL=${CF_EDGE_FORCE_ALL:-0}
@@ -93,6 +100,24 @@ start_quick_tunnel() {
   (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --url http://127.0.0.1:8741 "${edges[@]}" --protocol http2 --no-autoupdate --no-prechecks >> "$LOG" 2>&1 &)
 }
 
+# Named tunnel (permanent hostname). Same edge forwarder ports; ingress and credentials come from config.yml.
+start_named_tunnel() {
+  local -a edges=()
+  local tok why
+  if ! why=$(named_tunnel_ready); then
+    log "named tunnel not started: $why (set TUNNEL_MODE=quick in $TUNNEL_ENV to roll back)"
+    return 1
+  fi
+  for tok in $(edge_flags); do
+    edges+=("$tok")
+  done
+  (cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate run >> "$LOG" 2>&1 &)
+}
+
+start_tunnel() {
+  if [ "$(tunnel_mode)" = named ]; then start_named_tunnel; else start_quick_tunnel; fi
+}
+
 cf_pid() { pgrep -f "$CF_PATTERN" | head -1; }
 
 http_code() {
@@ -104,7 +129,11 @@ http_code() {
 
 current_url() {
   local url
-  url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$LOG" 2>/dev/null | tail -1)
+  if [ "$(tunnel_mode)" = named ]; then
+    printf '%s' "${TUNNEL_PUBLIC_URL%/}"
+    return
+  fi
+  url=$(quick_url_from_stream < "$LOG" 2>/dev/null)
   if [ -z "$url" ] && [ -f "$URL_FILE" ]; then
     url=$(tr -d '[:space:]' < "$URL_FILE")
   fi
@@ -212,12 +241,22 @@ wait_for_new_tunnel() {
   local old=$1 offset=$2
   local deadline=$(( $(date +%s) + WAIT_URL_SEC ))
   local chunk url code
+  if [ "$(tunnel_mode)" = named ]; then
+    # Fixed hostname: wait for it to answer again.
+    url=${TUNNEL_PUBLIC_URL%/}
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+      [ "$(http_code "$url/api/health")" = 200 ] && { printf '%s' "$url"; return 0; }
+      sleep 2
+    done
+    printf '%s' "$url"
+    return 1
+  fi
   while [ "$(date +%s)" -lt "$deadline" ]; do
     chunk=""
     if [ -f "$LOG" ]; then
       chunk=$(tail -c +"$((offset + 1))" "$LOG" 2>/dev/null || true)
     fi
-    url=$(printf '%s' "$chunk" | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1)
+    url=$(printf '%s' "$chunk" | quick_url_from_stream)
     if [ -n "$url" ] && [ "$url" != "$old" ]; then
       code=$(http_code "$url/api/health")
       if [ "$code" = 200 ]; then
@@ -228,7 +267,7 @@ wait_for_new_tunnel() {
     sleep 2
   done
   chunk=$(tail -c +"$((offset + 1))" "$LOG" 2>/dev/null || true)
-  url=$(printf '%s' "$chunk" | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1)
+  url=$(printf '%s' "$chunk" | quick_url_from_stream)
   printf '%s' "${url:-}"
   return 1
 }
@@ -249,7 +288,7 @@ do_restart() {
     pkill -9 -f "$CF_PATTERN" || true
     sleep 1
   fi
-  start_quick_tunnel
+  start_tunnel
   new=""
   rc=0
   new=$(wait_for_new_tunnel "$old" "$offset") || rc=$?
@@ -292,6 +331,8 @@ run() {
   ev=$(log_evidence "$start_ep" "$recent_ep")
   case "$ev" in *found_not_found=1*) has_not_found=1 ;; esac
   case "$ev" in *registered=0*) has_registered=0 ;; esac
+  # Named tunnel: Cloudflare answers 530 (error 1033) for a hostname whose tunnel has no live connection.
+  [ "$(tunnel_mode)" = named ] && [ "$public_code" = 530 ] && has_not_found=1
 
   decision=$(decide "$local_code" "$public_code" "$fail_count" "$first_fail_at" "$now" "$last_restart_at" "$has_not_found" "$has_registered")
   if [ "$DRY_RUN" = 1 ]; then
@@ -510,6 +551,68 @@ SH
     fails=$((fails + 1))
   fi
 
+  # api.trycloudflare.com (printed by 'failed to request quick Tunnel') is never taken as the tunnel URL.
+  got=$(printf '%s\n' \
+    '2026-11-24T12:57:01Z INF |  https://good-words-here-now.trycloudflare.com   |' \
+    '2026-11-24T12:58:01Z ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": context deadline exceeded' \
+    | quick_url_from_stream)
+  case "$got" in
+    https://good-words-here-now.trycloudflare.com) echo "PASS ignores_api_trycloudflare: $got" ;;
+    *) echo "FAIL ignores_api_trycloudflare: '$got'"; fails=$((fails + 1)) ;;
+  esac
+
+  # Named mode (temp ASTRO with its own tunnel.env, config.yml and dummy credentials; nothing live is read).
+  mkdir -p "$td/named-tunnel"
+  printf 'TUNNEL_MODE=named\nTUNNEL_PUBLIC_URL=https://starparty.example.com\n' > "$td/tunnel.env"
+  printf '{}' > "$td/named-tunnel/credentials.json"
+  printf 'tunnel: 00000000-0000-0000-0000-000000000000\ncredentials-file: %s\ningress:\n  - service: http://127.0.0.1:8741\n' "$td/named-tunnel/credentials.json" > "$td/named-tunnel/config.yml"
+  got=$(ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" TUNNEL_LOG="$td/tunnel.log" "$OPS/recover-stale-tunnel.sh" mode)
+  case "$got" in
+    "mode=named pattern='cloudflared tunnel --config $td/named-tunnel/config.yml' url=https://starparty.example.com") echo "PASS named_mode_detected" ;;
+    *) echo "FAIL named_mode_detected: $got"; fails=$((fails + 1)) ;;
+  esac
+  got=$(ASTRO="$td/nonexistent" TUNNEL_ENV="$td/nonexistent/tunnel.env" TUNNEL_LOG="$td/tunnel.log" "$OPS/recover-stale-tunnel.sh" mode)
+  case "$got" in
+    "mode=quick pattern='cloudflared tunnel --url http://127.0.0.1:8741' "*) echo "PASS quick_mode_default" ;;
+    *) echo "FAIL quick_mode_default: $got"; fails=$((fails + 1)) ;;
+  esac
+  # Named: public 530 sustained (state already has 1 fail), registered since start -> restart (530 is the evidence).
+  cat > "$td/tunnel.log" <<'EOF'
+2026-11-24T17:00:00Z INF Registered tunnel connection connIndex=0 connection=abc event=0 ip=127.0.0.1 location=bos01 protocol=http2
+EOF
+  printf 'fail_count=1\nfirst_fail_at=1\nlast_restart_at=0\n' > "$td/tunnel_recover.state"
+  cat > "$td/bin/curl" <<'SH'
+#!/bin/sh
+url=""
+for a in "$@"; do case "$a" in http*|https*) url=$a ;; esac; done
+case "$url" in *127.0.0.1*) printf %s 200 ;; *) printf %s "${PUBLIC_CODE:-530}" ;; esac
+exit 0
+SH
+  chmod +x "$td/bin/curl"
+  : > "$td/pkill.log"
+  named_run() {
+    PATH="$td/bin:$PATH" ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
+    TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" URL_FILE="$td/tunnel_url.txt" \
+    LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" PKILL_LOG="$td/pkill.log" DRY_RUN=1 PUBLIC_CODE="$1" \
+    "$OPS/recover-stale-tunnel.sh" run
+  }
+  got=$(named_run 530)
+  case "$got" in
+    restart*not_found=1*) echo "PASS named_530_would_restart: $got" ;;
+    *) echo "FAIL named_530_would_restart: $got"; fails=$((fails + 1)) ;;
+  esac
+  got=$(named_run 502)
+  case "$got" in
+    skip\ no_log_evidence*) echo "PASS named_502_origin_error_no_restart: $got" ;;
+    *) echo "FAIL named_502_origin_error_no_restart: $got"; fails=$((fails + 1)) ;;
+  esac
+  got=$(named_run 200)
+  case "$got" in
+    skip\ public_healthy) echo "PASS named_healthy: $got" ;;
+    *) echo "FAIL named_healthy: $got"; fails=$((fails + 1)) ;;
+  esac
+  if [ -s "$td/pkill.log" ]; then echo "FAIL named_pkill_not_called"; fails=$((fails + 1)); else echo "PASS named_pkill_not_called"; fi
+
   rm -rf "$td"
   if [ "$fails" -ne 0 ]; then
     echo "selftest: $fails failure(s)"
@@ -520,10 +623,11 @@ SH
 }
 
 case "${1:-run}" in
-  start) start_quick_tunnel ;;
+  start) start_tunnel ;;
+  mode) echo "mode=$(tunnel_mode) pattern='$CF_PATTERN' url=$(current_url)" ;;
   edge-flags) edge_flags ;;
   selftest) selftest ;;
   decide) shift; decide "$@" ;;
   run) run ;;
-  *) echo "usage: $0 [run|start|edge-flags|selftest|decide]" >&2; exit 2 ;;
+  *) echo "usage: $0 [run|start|mode|edge-flags|selftest|decide]" >&2; exit 2 ;;
 esac

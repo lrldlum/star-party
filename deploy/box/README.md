@@ -51,3 +51,6 @@ server stops answering, after its `/api/health` answers `{"ok": true, "service":
 quick-tunnel URL and rewrites `$ASTRO/server-config/server.json` when it changes. To publish it, make
 `$ASTRO/server-config` a clone of the public config repo (e.g. github.com/<user>/starparty-config, file
 `server.json` on `main`) with push access of its own (deploy key); the script then commits and pushes.
+
+## Permanent address (named tunnel)
+Prepared, not live: see NAMED_TUNNEL.md (options, cutover/rollback runbook, QA checklist). Mode switch: $ASTRO/tunnel.env (absent = quick tunnel, unchanged).

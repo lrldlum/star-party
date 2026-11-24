@@ -55,9 +55,17 @@ ensure_forwarder() {
 }
 
 ensure_cloudflared() {
-  pgrep -f 'cloudflared tunnel --url http://127.0.0.1:8741' >/dev/null && return 0
-  log "cloudflared not running; starting a quick tunnel (the URL WILL change; the watchdog will alert)"
-  # Same start command lives in recover-stale-tunnel.sh start_quick_tunnel; keep them in lockstep.
+  # Mode comes from $ASTRO/tunnel.env (absent = quick). Re-read every loop so a cutover/rollback needs no restart
+  # of this supervisor; the start command itself lives only in recover-stale-tunnel.sh (start_tunnel).
+  local mode pattern
+  mode=$(bash -c ". '$OPS/tunnel-mode.sh'; tunnel_mode")
+  pattern=$(bash -c ". '$OPS/tunnel-mode.sh'; tunnel_cf_pattern")
+  pgrep -f "$pattern" >/dev/null && return 0
+  if [ "$mode" = named ]; then
+    log "cloudflared not running; starting the NAMED tunnel (permanent URL; no server.json change expected)"
+  else
+    log "cloudflared not running; starting a quick tunnel (the URL WILL change; the watchdog will alert)"
+  fi
   "$OPS/recover-stale-tunnel.sh" start
 }
 

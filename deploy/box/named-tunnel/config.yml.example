@@ -1,0 +1,13 @@
+# Copy to /workspace/astro/named-tunnel/config.yml at cutover (NOT into the repo checkout; NOT a dist/build/out folder).
+# The credentials JSON lives next to it, chmod 600, never committed. See deploy/box/NAMED_TUNNEL.md.
+tunnel: 00000000-0000-0000-0000-000000000000          # tunnel UUID (cloudflared tunnel create / dashboard)
+credentials-file: /workspace/astro/named-tunnel/credentials.json
+protocol: http2                                       # box is outbound-only via cf-edge-forward (TCP); no QUIC/UDP
+no-autoupdate: true
+ingress:
+  - hostname: starparty.polaroytech.com
+    service: http://127.0.0.1:8741
+    originRequest:
+      connectTimeout: 10s
+      noHappyEyeballs: true
+  - service: http_status:404
