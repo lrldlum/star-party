@@ -132,6 +132,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - 00:06 UTC: 5b3054e rebuilt tracked web bundle (scripts/build_webapp.sh). Backend full 523 passed / 1 skipped (test_webapp_unified deselected: /docs not mounted; its 1 failure is that harness issue, 4 others pass).
 - 00:40 UTC: 0d32add QA 482b5e5 P3-G/H (party-end cache forget(); master dark for flats only when it matches them). QA C1/C2/E1 fail on 75b2656, pass now. Backend full 531 passed / 1 skipped.
 - 00:45 UTC: f8fcfd1 CDS 75b2656 must-fixes 1, 2, 5 (scope narrowed by Justin to the rig-photo screens 01–06), plus partial 4/6/7/8/9/14 already done. Mobile 279 tests: 278 pass / 1 skipped. Re-shot 01–06. Not done: 10–13 must-fixes, 7 fixture, 20b bar, nice-to-haves, QA partial findings; tracked web bundle not rebuilt.
+- 01:50 UTC: QA 9b3ee71 NOT PASS fixes: c3f509e F-2 (member masters in a background heavy.slot worker; GET status only, no stack lock, coalesced, per-member invalidation; 2 tests fail on 9b3ee71), fe72985 B2 (new-rig Save keeps the rig id; retry re-sends only the photo; bottom toast; rigSave.unit.test.ts), 8f78365 build 3. Backend full 533 passed / 1 skipped; mobile 282 pass / 1 skipped; tsc clean. Then the web bundle rebuild. P3 items skipped. No IPA, no deploy.
 - Open: native-frame member masters (now group-frame from cached registered subs); real restack %; ASIAIR calibration source wiring for apply_to on native; Download all sizes are estimates.
 
 ## Never-touch
