@@ -29,7 +29,7 @@ export function HeaderAvatar({ partyId, testID = "header-avatar" }: { partyId?: 
   }
   return (
     <>
-      <Pressable onPress={open} hitSlop={4} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+      <Pressable onPress={open} hitSlop={{ left: 4, right: 4, top: 0, bottom: 0 }} style={{ width: 36, height: 44, alignItems: "center", justifyContent: "center" }}
         accessibilityRole="button" accessibilityLabel="Your rig profile" testID={testID}>
         <RigAvatar name={me.display_name} photo={me.avatar?.photo} blurhash={me.avatar?.blurhash} size={36} ring={colors.acc} ringGap={2} />
       </Pressable>

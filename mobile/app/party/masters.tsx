@@ -17,7 +17,7 @@ import { RigAvatar } from "../../src/RigAvatar";
 import { SubDetails } from "../../src/SubDetails";
 import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
-import { Icon } from "../../src/v5/ui";
+import { Icon, useBottomPad } from "../../src/v5/ui";
 
 type Payload = { group: GroupInfo; members: MemberRow[]; exclude_members: string[] };
 const time = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
@@ -28,6 +28,7 @@ export default function PartyMasters() {
   const router = useRouter();
   const win = useWindowDimensions();
   const ins = useSafeAreaInsets();
+  const bpad = useBottomPad();
   const [restack, setRestack] = useState<{ name: string; member: string; after: { subs: number }; version: number | null } | null>(null);
   const { party, stackId, server, headers, byId } = usePartyStack(partyId, restack ? 3000 : 0);
   const [data, setData] = useState<Payload | null>(null);
@@ -229,7 +230,7 @@ export default function PartyMasters() {
         </View>
       ) : null}
 
-      <View style={[st.dock, { paddingBottom: ins.bottom + 10 }]}>
+      <View style={[st.dock, { paddingBottom: bpad }]}>
         {cur && !cur.calibration?.flat ? (
           <Pressable style={st.ghost} onPress={() => askForFlats(cur)} testID="ask-flats"><Icon name="send" size={16} color={colors.ink} /><Text style={st.ghostText}>Ask for flats</Text></Pressable>
         ) : (
@@ -248,7 +249,7 @@ export default function PartyMasters() {
         {confirm ? (() => {
           const e = excludeLines(confirm, group as GroupInfo);
           return (
-            <View style={[st.sheet, { paddingBottom: ins.bottom + 14 }]} testID="exclude-sheet">
+            <View style={[st.sheet, { paddingBottom: bpad }]} testID="exclude-sheet">
               <View style={st.grab} />
               <View style={{ flexDirection: "row", gap: 10, alignItems: "center", marginTop: 10 }}>
                 <RigAvatar name={confirm.name} photo={av(confirm.member)?.photo} size={34} />

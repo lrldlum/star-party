@@ -118,7 +118,7 @@ function RigEditor() {
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled" scrollEnabled={!picked}>
       <Stack.Screen options={{ title: id ? "Edit rig" : "New rig", headerRight: () => (
-        <Pressable onPress={save} disabled={Object.keys(errs).length > 0 || saving} hitSlop={10} accessibilityRole="button" testID="rig-save-header">
+        <Pressable onPress={save} disabled={Object.keys(errs).length > 0 || saving} hitSlop={10} accessibilityRole="button" testID="rig-save-header" style={{ height: 44, justifyContent: "center", flexShrink: 0 }}>
           <Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 17, opacity: Object.keys(errs).length > 0 || saving ? 0.4 : 1 }}>Save</Text>
         </Pressable>
       ) }} />

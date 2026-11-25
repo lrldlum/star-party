@@ -1,3 +1,4 @@
+import { calibrationBadges } from "./calibrationStatus";
 // Pure view models for the rig-avatars screens 11-25 (SPEC §2-4, CDS clarifications): live calibration, per-member
 // masters / compare / exclude / Download all, and the leaderboard. Testable without react-native.
 
@@ -15,23 +16,38 @@ export const KIND_PLURAL: Record<CalKind, string> = { flat: "flats", dark: "dark
 export type CalPlan = {
   kind: CalKind; subs: number; matches: number; frames: number; frames_cleared?: boolean; can_recalibrate?: boolean;
   checks: { field: string; ok: boolean; detail: string }[];
-  skipped: { sub: string; reason: string }[]; skipped_by_reason: Record<string, number>;
+  skipped: { sub: string; reason: string; n?: number | null }[]; skipped_by_reason: Record<string, number>;
 };
+/** "#19–24", "#3, #7", "#5" from sub numbers (empty when the server sent none). */
+export function subRange(ns: (number | null | undefined)[]): string {
+  const v = [...new Set(ns.filter((x): x is number => typeof x === "number"))].sort((a, b) => a - b);
+  if (!v.length) return "";
+  if (v.length > 1 && v[v.length - 1] - v[0] === v.length - 1) return `#${v[0]}–${v[v.length - 1]}`;
+  return v.map((x) => `#${x}`).join(", ");
+}
 export type ApplyTo = "existing" | "future";
 
-export function applyView(plan: CalPlan | null, applyTo: ApplyTo, frames: number) {
+export type SkipBanner = { title: string; body: string; filter?: string; subs: string[]; actions: { key: "see" | "add"; label: string }[] };
+export function applyView(plan: CalPlan | null, applyTo: ApplyTo, frames: number, framesFilter?: string | null) {
   const kind = plan?.kind ?? "flat";
   const n = plan?.matches ?? 0;
   const title = `Apply ${frames} ${KIND_PLURAL[kind]} to…`;
   const allLabel = `All my subs here · ${plan?.subs ?? 0}`;
   const noRaw = plan ? (plan.skipped_by_reason["raw frame no longer available"] ?? 0) + (plan.skipped_by_reason["raw frame not saved (server disk was nearly full)"] ?? 0) : 0;
-  const banners: { title: string; body: string }[] = [];
+  const banners: SkipBanner[] = [];
   for (const [why, count] of Object.entries(plan?.skipped_by_reason ?? {})) {
     if (why.startsWith("raw frame")) continue;
     const m = /^different filter \((.+)\)$/.exec(why);
+    const these = (plan?.skipped ?? []).filter((x) => x.reason === why);
+    const range = subRange(these.map((x) => x.n));
+    const plural = count === 1 ? "" : "s";
+    // CDS 75b2656 must-fix 8 (design 13): the banner has a way out: see those subs, or add flats for their filter.
+    const see = { key: "see" as const, label: `See the ${count} sub${plural}` };
     banners.push(m
-      ? { title: `${count} sub${count === 1 ? "" : "s"} used a different filter`, body: `They were shot with ${m[1]}. These ${KIND_PLURAL[kind]} would add a color cast, so we'll skip them and keep their current calibration.` }
-      : { title: `${count} sub${count === 1 ? "" : "s"} skipped: ${why}`, body: "We'll keep their current calibration." });
+      ? { title: `${count} sub${plural} used a different filter`, filter: m[1], subs: these.map((x) => x.sub),
+          body: `${range ? `Sub${plural} ${range} ${count === 1 ? "was" : "were"}` : `They were`} shot with ${m[1]}. These ${framesFilter ? `${framesFilter} ` : ""}${KIND_PLURAL[kind]} would add a color cast, so we'll skip them and keep their current calibration.`,
+          actions: [see, { key: "add" as const, label: `Add ${m[1].replace(/ cut$/i, "")} ${KIND_PLURAL[kind]} too` }] }
+      : { title: `${count} sub${plural} skipped: ${why}`, body: "We'll keep their current calibration.", subs: these.map((x) => x.sub), actions: [see] });
   }
   const rawLine = plan?.frames_cleared
     ? "Raw frames no longer available: they were deleted 1 day after this session ended. These frames apply from now on."
@@ -87,10 +103,10 @@ export function memberChannel(m: MemberRow): { channel: string; subs: number; mi
   return e ? { channel: e[0], ...e[1] } : null;
 }
 
-export function calBadges(c: Record<string, boolean> | undefined) {
-  const f = c ?? {};
-  return [f.flat ? { label: "Flats ✓", tone: "ok" as const } : { label: "No flats", tone: "warn" as const },
-    f.dark ? { label: "Darks ✓", tone: "ok" as const } : f.darkflat ? { label: "Flat darks ✓", tone: "ok" as const } : { label: "Darks —", tone: "muted" as const }];
+/** Member-row badges (16/17/19/20b): the same function as the rig sheets and the live strip (calibrationBadges), so
+ * they always show the frames actually applied (CDS 75b2656 must-fix 7). */
+export function calBadges(c: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; skipped?: string[] } | undefined, skipped?: string[]) {
+  return calibrationBadges(c, skipped ?? c?.skipped);
 }
 
 const pctText = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v * 100))}%`);
@@ -195,9 +211,11 @@ export const EXPLAINER = {
   rows: [["≤ 80%", "≤ 1.8″"], ["≤ 95%", "≤ 2.4″"], ["≤ 110%", "≤ 3.2″"], ["≤ 130%", "≤ 4.5″"], ["> 130%", "> 4.5″"]] as [string, string][],
   notes: (median: number | null) => [
     `Compared with tonight's median${median ? ` (${median.toFixed(1)}″)` : ""} so bad seeing hits everyone the same. Early in the night, or under 20 subs, the fallback column is used.`,
-    "Wide-field rigs are judged against what their pixels can show (2 px), so a lens isn't punished for its image scale.",
-    "Stretched or trailed stars top out at ★★. Rejected subs (clouds, trails) score 0.",
-    "Shooting alone or a solo party? The fallback column is used all night.",
+    // CDS 75b2656 must-fix 14 (SPEC Q4): the fallback values scale with k = max(1, 2 px floor / 1.8″).
+    "Wide-field rigs are judged against what their pixels can show (2 px), so a lens isn't punished for its image scale. The fallback values scale up with it.",
+    // SPEC Q5: ecc ≥ 0.50 caps at ★3, ecc ≥ 0.60 at ★2 (engine quality.py).
+    "Slightly stretched stars top out at ★3; trailed stars at ★2. Rejected subs (clouds, trails) score 0.",
+    "Shooting solo? The fallback column is used all night.",
   ],
 };
 export function sharpLine(s: { fwhm_px?: number | null; fwhm_as?: number | null; scale?: number | null; hfr_px?: number | null; round_pct?: number | null } | null) {
@@ -212,3 +230,48 @@ export function boardFoot(b: { total_minutes: number; rigs: number; median_as: n
   return `${Math.round(b.total_minutes)} min from ${b.rigs} rig${b.rigs === 1 ? "" : "s"}${b.median_as ? ` · tonight's median star size ${b.median_as.toFixed(1)}″` : ""} · ${b.note === "Final" ? "final" : "updates with every sub"}`;
 }
 export const thousands = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+// ------------------------------------------------------------------ 07: Tools-sheet Leaderboard row
+export type MyBoard = { rank: number; points: number } | null;
+/** The viewer's row from GET /parties/{id}/leaderboard (same source as 22 and 11b). */
+export function myBoardRow(b: { rows?: { is_you?: boolean; rank: number; points: number }[] } | null | undefined): MyBoard {
+  const me = (b?.rows ?? []).find((r) => r.is_you);
+  return me ? { rank: me.rank, points: me.points } : null;
+}
+/** CDS 75b2656 must-fix 4: "You're #1 · 392 pts". Never "No subs yet" while the party stack has accepted subs. */
+export function leaderboardRowText(mine: MyBoard, legacy?: { display_name?: string; minutes?: number }[] | null, acceptedSubs?: number | null): string {
+  if (mine) return `You're #${mine.rank} · ${Math.round(mine.points)} pts`;
+  if (legacy?.length) return `${legacy[0].display_name} · ${legacy[0].minutes} min`;
+  if (acceptedSubs && acceptedSubs > 0) return `${acceptedSubs} subs · standings`;
+  return "No subs yet";
+}
+
+// ------------------------------------------------------------------ 23 / 17: one accepted-sub list
+export type ListSub = { id: string; n?: number | null; minutes: number; stars: number | null; points: number; fwhm_as?: number | null;
+  time?: string | null; received_at?: string | null; [k: string]: any };
+const subAt = (s: ListSub) => s.time ?? s.received_at ?? "";
+/**
+ * CDS 75b2656 must-fix 13: one accepted-sub list feeds 23's header, list and total and 17's list, with the same sub
+ * numbers. #n is the sub's place in the member's night (1 = first), from the server (`n`) or by time.
+ */
+export function subList(subs: ListSub[] | null | undefined, sort: "newest" | "best" = "newest") {
+  const all = [...(subs ?? [])];
+  const chrono = [...all].sort((a, b) => subAt(a).localeCompare(subAt(b)) || a.id.localeCompare(b.id));
+  const num = new Map(chrono.map((s, i) => [s.id, s.n ?? i + 1]));
+  const rows = all.map((s) => ({ ...s, n: num.get(s.id) as number }));
+  const bestOrder = (a: ListSub, b: ListSub) => (b.stars ?? 0) - (a.stars ?? 0) || (a.fwhm_as ?? 1e9) - (b.fwhm_as ?? 1e9) || subAt(a).localeCompare(subAt(b));
+  rows.sort(sort === "best" ? bestOrder : (a, b) => subAt(b).localeCompare(subAt(a)) || b.n - a.n);
+  const tiers: Record<string, number> = {};
+  let minutes = 0, points = 0, rated = 0, starMin = 0;
+  for (const s of rows) {
+    minutes += s.minutes || 0; points += s.points || 0;
+    if (s.stars != null) { tiers[String(s.stars)] = (tiers[String(s.stars)] ?? 0) + s.minutes; rated += s.minutes; starMin += s.minutes * s.stars; }
+  }
+  const best = [...rows].sort(bestOrder)[0] ?? null;
+  return { rows, count: rows.length, minutes, points, tiers, best, avgStars: rated ? starMin / rated : null };
+}
+/** "Best: sub #17 · 4 min × 5 = 20 pts" */
+export function bestLine(b: { n: number; minutes: number; stars: number | null; points: number } | null) {
+  if (!b) return null;
+  return `Best: sub #${b.n} · ${Math.round(b.minutes * 10) / 10} min × ${b.stars ?? 0} = ${Math.round(b.points)} pts`;
+}

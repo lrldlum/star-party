@@ -1,3 +1,4 @@
+import { HEADER_RIGHT_INSET } from "../../src/safeArea";
 import { Stack } from "expo-router";
 import { BackButton, backFallback } from "../../src/BackButton";
 import { ReconnectChip } from "../../src/ReconnectBanner";
@@ -13,6 +14,7 @@ export default function AsiairLayout() {
         headerTintColor: colors.ink,
         headerTitleStyle: { fontFamily: font.b, fontSize: 17 },
         headerRight: () => <ReconnectChip />,
+        headerRightContainerStyle: { paddingRight: HEADER_RIGHT_INSET },
         headerShadowVisible: false,
         contentStyle: { backgroundColor: colors.bg },
         gestureEnabled: true,

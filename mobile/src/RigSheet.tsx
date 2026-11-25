@@ -6,12 +6,13 @@ import { opticsLine, scopeDetail, type AvatarMember } from "./avatar";
 import { calibrationBadges } from "./calibrationStatus";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
-import { Icon } from "./v5/ui";
+import { Icon, useBottomPad } from "./v5/ui";
 
 export type RigSheetData = AvatarMember & { is_you?: boolean; party?: { subs?: number; minutes?: number; points?: number | null } | null };
 
 export function RigSheet({ data, onClose, onEdit, testID = "rig-sheet" }: { data: RigSheetData | null; onClose: () => void; onEdit?: () => void; testID?: string }) {
   const ins = useSafeAreaInsets();
+  const bpad = useBottomPad();
   if (!data) return null;
   const rig = data.rig;
   const you = !!data.is_you;
@@ -28,7 +29,7 @@ export function RigSheet({ data, onClose, onEdit, testID = "rig-sheet" }: { data
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <Pressable style={st.scrim} onPress={onClose} testID={`${testID}-scrim`} />
-      <View style={[st.sheet, { paddingBottom: ins.bottom + 12 }]} testID={testID}>
+      <View style={[st.sheet, { paddingBottom: bpad }]} testID={testID}>
         <View style={st.grab} />
         <Pressable onPress={onClose} style={st.done} hitSlop={10} accessibilityRole="button"><Text style={st.doneText}>Done</Text></Pressable>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16 }}>

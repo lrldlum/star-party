@@ -5,6 +5,7 @@ import { Image as ExpoImage } from "expo-image";
 import type { ReactNode } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Image,
   Pressable,
   ScrollView,
@@ -20,6 +21,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, font, glassCard, primaryButton, primaryText, radii, type } from "../theme";
+import { bottomPad } from "../safeArea";
 import { bg as bgArt } from "./art";
 import { icons, type IconName } from "./icons";
 
@@ -195,3 +197,9 @@ const s = StyleSheet.create({
   listLabelFill: { flex: 1 },
   listValue: { color: colors.ink3, fontSize: 13, fontFamily: font.r, flex: 1, textAlign: "right" },
 });
+
+/** CDS 75b2656 must-fix 1: docks and sheets pad 16 + insets.bottom (src/safeArea.ts). */
+export function useBottomPad(base = 16): any {
+  const ins = useSafeAreaInsets();
+  return bottomPad(ins.bottom, Platform.OS, base);
+}

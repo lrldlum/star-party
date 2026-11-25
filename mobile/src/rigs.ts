@@ -65,7 +65,7 @@ export function rigOptics(s: RigSpec): RigOptics | null {
 /** "134.6′ × 90.0′" or "2.24° × 1.50°" for wide fields. */
 export function fovText(o: RigOptics): string {
   const [w, h] = o.fov_arcmin;
-  return w >= 120 ? `${(w / 60).toFixed(2)}° × ${(h / 60).toFixed(2)}°` : `${w.toFixed(1)}′ × ${h.toFixed(1)}′`;
+  return w >= 120 ? `${(w / 60).toFixed(1)}° × ${(h / 60).toFixed(1)}°` : `${w.toFixed(1)}′ × ${h.toFixed(1)}′`;
 }
 
 export function rigSubtitle(s: RigSpec): string {

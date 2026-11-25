@@ -41,7 +41,7 @@ test("rig optics match the server", () => {
   assert.equal(o.f_ratio, 4);
   assert.equal(o.image_scale_arcsec_px, 1.293);
   assert.deepEqual(o.fov_arcmin, [134.6, 90]);
-  assert.equal(fovText(o), "2.24° × 1.50°");
+  assert.equal(fovText(o), "2.2° × 1.5°"); // CDS 75b2656 nice-to-have 06: 1 decimal
   const red = rigOptics({ ...JUSTIN_DEFAULT, reducer: { model: "0.8x", factor: 0.8 }, binning: 2 })!;
   assert.equal(red.effective_focal_mm, 480);
   assert.equal(red.f_ratio, 3.2);

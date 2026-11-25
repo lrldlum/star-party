@@ -15,6 +15,7 @@ import { ReconnectChip } from "../src/ReconnectBanner";
 import { launchServerCheck } from "../src/serverConfig";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
+import { HEADER_RIGHT_INSET } from "../src/safeArea";
 
 const INTER_FONTS = {
   "Inter-Regular": require("../assets/fonts/Inter-Regular.ttf"),
@@ -58,6 +59,8 @@ export default function RootLayout() {
             headerLeft: ROOT_ROUTES.has(route.name) ? () => null : () => <BackButton fallback={backFallback(route.name, route.params as Record<string, unknown> | undefined)} />,
             // "Reconnecting…" sits on the right of the header: it can never touch Back (QA: it used to collide).
             headerRight: () => <ReconnectChip />,
+            // CDS 75b2656 must-fix 2: 12 pt right inset, so the 36 pt avatar ends at x = 378 on 390 (SPEC header avatar).
+            headerRightContainerStyle: { paddingRight: HEADER_RIGHT_INSET },
           })}
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />

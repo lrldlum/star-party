@@ -70,16 +70,34 @@ export function skippedCalibrationLines(state: { masters?: Record<string, Record
   return out;
 }
 
-/** Badges on the rig sheets and room rows (design 02/07/10, CDS rule): a missing flat is the only warning. */
-export function calibrationBadges(c: CalFlags): { label: string; tone: "ok" | "warn" | "muted" }[] {
+/**
+ * Badges on the rig sheets, room rows, live strip and member rows (design 02/07/10/11/16, CDS rule): a missing flat
+ * is the only warning. CDS 75b2656 must-fix 7: badges show the frames actually APPLIED. Flags come from the server's
+ * built masters (a skipped flat dark leaves darkflat false); `skipped` names kinds the server left out (P2-B), so
+ * "Flat darks ✓" can never sit next to "Flat darks not used: …". A skipped kind is informational (muted "—").
+ */
+export function calibrationBadges(c: CalFlags, skipped: string[] = []): { label: string; tone: "ok" | "warn" | "muted" }[] {
   const f = c ?? {};
   const st = calibrationStatus(f);
   if (st === "uncalibrated") return [{ label: "Uncalibrated", tone: "warn" }];
   const out: { label: string; tone: "ok" | "warn" | "muted" }[] = [f.flat ? { label: "Flats ✓", tone: "ok" } : { label: "No flats", tone: "warn" }];
+  const dfSkipped = !f.darkflat && skipped.includes("darkflat");
+  if (f.flat && f.darkflat) out.push({ label: "Flat darks ✓", tone: "ok" });
+  else if (f.flat && dfSkipped) out.push({ label: "Flat darks —", tone: "muted" });
   if (f.dark) out.push({ label: "Darks ✓", tone: "ok" });
-  else if (f.flat && f.darkflat) out.push({ label: "Flat darks ✓", tone: "ok" });
-  else out.push({ label: "Darks —", tone: "muted" });
+  else if (!(f.flat && f.darkflat)) out.push({ label: "Darks —", tone: "muted" });
   return out;
+}
+
+/** Kinds the server left out for this member (calibration_state.masters[member][rig].skipped keys). */
+export function skippedKinds(state: { masters?: Record<string, Record<string, { skipped?: Record<string, unknown> }>> } | null | undefined,
+  member?: string | number | null): string[] {
+  const out = new Set<string>();
+  for (const [m, rigs] of Object.entries(state?.masters ?? {})) {
+    if (member != null && m !== String(member)) continue;
+    for (const info of Object.values(rigs ?? {})) for (const k of Object.keys(info?.skipped ?? {})) out.add(k);
+  }
+  return [...out];
 }
 
 /** GET /api/stacks/{id} → calibration_state.raw / frames_cleared (raw retention, Nov 24 22:44 UTC). */

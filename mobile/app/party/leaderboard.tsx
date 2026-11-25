@@ -9,7 +9,7 @@ import { boardFoot, EXPLAINER, podium, stars, thousands, tierChips, tierSegments
 import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
-import { Icon } from "../../src/v5/ui";
+import { Icon, useBottomPad } from "../../src/v5/ui";
 
 function Bar({ r, width = "100%" as any }: { r: BoardRow; width?: any }) {
   const segs = tierSegments(r);
@@ -25,6 +25,7 @@ export default function Leaderboard() {
   const nav = useNavigation();
   const router = useRouter();
   const ins = useSafeAreaInsets();
+  const bpad = useBottomPad();
   const { party } = usePartyStack(p.party);
   const [tab, setTab] = useState<"tonight" | "alltime">(p.tab === "alltime" ? "alltime" : "tonight");
   const [board, setBoard] = useState<any>(null);
@@ -34,7 +35,7 @@ export default function Leaderboard() {
     nav.setOptions({
       title: "Leaderboard",
       headerRight: () => (
-        <Pressable onPress={() => setHow(true)} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 6 }} testID="lb-how" accessibilityRole="button">
+        <Pressable onPress={() => setHow(true)} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 44, flexShrink: 0 }} testID="lb-how" accessibilityRole="button">
           <Icon name="alertc" size={15} color={colors.acc} /><Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 15 }}>How it works</Text>
         </Pressable>
       ),
@@ -110,7 +111,7 @@ export default function Leaderboard() {
 
       <Modal visible={how} transparent animationType="slide" onRequestClose={() => setHow(false)}>
         <Pressable style={st.scrim} onPress={() => setHow(false)} />
-        <View style={[st.sheet, { paddingBottom: ins.bottom + 12 }]} testID="lb-explainer">
+        <View style={[st.sheet, { paddingBottom: bpad }]} testID="lb-explainer">
           <View style={st.grab} />
           <ScrollView contentContainerStyle={{ paddingHorizontal: 16 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 12 }}>

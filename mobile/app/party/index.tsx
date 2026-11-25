@@ -19,12 +19,13 @@ import { TargetSearch } from "../../src/TargetSearch";
 import { colors, font, type } from "../../src/theme";
 import { bg } from "../../src/v5/art";
 import { PartyCard } from "../../src/v5/PartyCard";
-import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
+import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useBottomPad, useScreenPadding } from "../../src/v5/ui";
 
 export default function PartyList() {
   const router = useRouter();
   const s = useAsiair();
   const ins = useSafeAreaInsets();
+  const bpad = useBottomPad();
   const pad = useScreenPadding({ bottom: false });
   const [parties, setParties] = useState<PartySummary[] | null>(null);
   const [openParties, setOpenParties] = useState<PartySummary[]>([]);
@@ -158,7 +159,7 @@ export default function PartyList() {
       </ScrollView>
 
       <RigSheet data={rigSheet} onClose={() => setRigSheet(null)} testID="member-rig-sheet" />
-      <View style={[styles.dock, { paddingBottom: ins.bottom + 8, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
+      <View style={[styles.dock, { paddingBottom: bpad, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
         <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
           <Icon name="layers" size={18} color={colors.acc} />
           <Text style={styles.libText}>Masters & Library</Text>

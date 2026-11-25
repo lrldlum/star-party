@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { byFilter, downloadAllQuery, zipName, type DlItem } from "./partyFeatures";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
-import { Icon, PrimaryButton } from "./v5/ui";
+import { Icon, PrimaryButton, useBottomPad } from "./v5/ui";
 
 export type DlMember = DlItem & { bytes?: number | null; photo?: any; line?: string };
 const FORMATS = [{ key: "fits", label: "FITS 32-bit", f: 1 }, { key: "tiff", label: "TIFF 16-bit", f: 0.5 }, { key: "jpeg", label: "JPEG", f: 0.04 }] as const;
@@ -20,6 +20,7 @@ export function DownloadAllSheet({ visible, onClose, stackId, server, headers, t
   group: { subs: number; minutes: number; rigs: number; bytes?: number | null }; members: DlMember[]; showMax?: number; testID?: string;
 }) {
   const ins = useSafeAreaInsets();
+  const bpad = useBottomPad();
   const [format, setFormat] = useState<(typeof FORMATS)[number]["key"]>("fits");
   const [groupOn, setGroupOn] = useState(true);
   const [off, setOff] = useState<Set<string>>(new Set());
@@ -68,7 +69,7 @@ export function DownloadAllSheet({ visible, onClose, stackId, server, headers, t
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <Pressable style={st.scrim} onPress={onClose} />
-      <View style={[st.sheet, { paddingBottom: ins.bottom + 12 }]} testID={testID}>
+      <View style={[st.sheet, { paddingBottom: bpad }]} testID={testID}>
         <View style={st.grab} />
         <View style={st.head}>
           <Text style={st.h1}>Download all</Text>

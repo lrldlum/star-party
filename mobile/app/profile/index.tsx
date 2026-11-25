@@ -156,7 +156,8 @@ const s = StyleSheet.create({
   empty: { borderWidth: 1, borderStyle: "dashed", borderColor: colors.line, borderRadius: 14, padding: 20, marginTop: 12 },
   emptyTitle: { color: colors.ink, fontSize: 18, fontFamily: font.b },
   card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 14, marginTop: 12 },
-  cardOn: { borderColor: colors.amber },
+  // CDS 75b2656 must-fix 5: active rig = 1.5 pt acc border + acc 7 % fill (pri stays for the single primary).
+  cardOn: { borderColor: colors.acc, borderWidth: 1.5, backgroundColor: "rgba(98,214,190,0.07)" },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
   meCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 12 },

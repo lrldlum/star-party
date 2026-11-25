@@ -8,7 +8,7 @@ import { api } from "./api";
 import { applyView, CAL_KINDS, type ApplyTo, type CalKind, type CalPlan } from "./partyFeatures";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
-import { Icon, PrimaryButton } from "./v5/ui";
+import { Icon, PrimaryButton, useBottomPad } from "./v5/ui";
 
 export type CalSource = "asiair" | "files" | "watch";
 export type CalStart = { kind: CalKind; source: CalSource; applyTo: ApplyTo; frames: number; matches: number };
@@ -19,12 +19,15 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
   onStart: (s: CalStart) => void; initialStep?: 1 | 2; initialKind?: CalKind; testID?: string;
 }) {
   const ins = useSafeAreaInsets();
+  const bpad = useBottomPad();
   const [step, setStep] = useState<1 | 2>(initialStep);
   const [kind, setKind] = useState<CalKind>(initialKind);
   const [source, setSource] = useState<CalSource>("asiair");
   const [applyTo, setApplyTo] = useState<ApplyTo>("existing");
   const [plan, setPlan] = useState<CalPlan | null>(null);
   const [err, setErr] = useState("");
+  const [seeSubs, setSeeSubs] = useState<string | null>(null);
+  const [wantFilter, setWantFilter] = useState<string | null>(null);
   const f = found[kind];
   const frames = f?.count || plan?.frames || 0;
 
@@ -36,7 +39,8 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
       .then((p) => setPlan(p)).catch((e) => setErr(e instanceof Error ? e.message : "Could not check your subs."));
   }, [visible, step, stackId, kind]);
 
-  const v = applyView(plan, applyTo, frames);
+  const v = applyView(plan, applyTo, frames, f?.filter ?? null);
+  const kindTitle = CAL_KINDS.find((x) => x.kind === kind)!.title.toLowerCase();
   const rigHead = rig ? (
     <View style={st.rigRow}>
       <RigAvatar name={rig.name} photo={rig.photo} size={22} />
@@ -47,7 +51,7 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <Pressable style={st.scrim} onPress={onClose} />
-      <View style={[st.sheet, { paddingBottom: ins.bottom + 12 }]} testID={testID}>
+      <View style={[st.sheet, { paddingBottom: bpad }]} testID={testID}>
         <View style={st.grab} />
         <View style={st.head}>
           <Text style={st.kicker}>STEP {step} OF 2</Text>
@@ -78,7 +82,7 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
               <Text style={st.label}>FROM</Text>
               <View style={st.table}>
                 {([
-                  ["asiair", "camera", `ASIAIR · ${CAL_KINDS.find((x) => x.kind === kind)!.title.replace(/s$/, "")} folder`, frames ? `Found ${frames} new ${CAL_KINDS.find((x) => x.kind === kind)!.title.toLowerCase()}${f?.exposure ? ` · ${f.exposure} s` : ""}${f?.filter ? ` · ${f.filter}` : ""}` : "Looks in the ASIAIR calibration folders"],
+                  ["asiair", "camera", `ASIAIR · ${CAL_KINDS.find((x) => x.kind === kind)!.title.replace(/s$/, "")} folder`, frames ? `Found ${frames} new ${kindTitle}${f?.exposure ? ` · ${f.exposure} s` : ""}${f?.filter ? ` · ${f.filter}` : ""}` : `We'll look for new ${wantFilter ? `${wantFilter} ` : ""}${kindTitle} when you tap Next`],
                   ["files", "upload", "Files", "FITS or XISF from the Files app"],
                   ["watch", "eye", `Watch ASIAIR for new ${CAL_KINDS.find((x) => x.kind === kind)!.title.toLowerCase()}`, "Send each one as soon as it is saved"],
                 ] as const).map(([key, icon, title, sub], i) => (
@@ -126,6 +130,17 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
                     <View key={b.title} style={st.warnCard} testID="cal-skip-banner">
                       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}><Icon name="alertc" size={16} color={colors.warn} /><Text style={st.warnTitle}>{b.title}</Text></View>
                       <Text style={st.warnBody}>{b.body}</Text>
+                      {b.actions.length ? (
+                        <View style={st.warnActions}>
+                          {b.actions.map((a) => (
+                            <Pressable key={a.key} style={[st.sbtn, a.key === "add" && st.sbtnAcc]} accessibilityRole="button" testID={`cal-skip-${a.key}`}
+                              onPress={() => { if (a.key === "see") setSeeSubs(seeSubs === b.title ? null : b.title); else { setWantFilter(b.filter ?? null); setStep(1); } }}>
+                              <Text style={[st.sbtnText, a.key === "add" && { color: colors.acc }]}>{a.label}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+                      {seeSubs === b.title ? <Text style={st.warnBody} testID="cal-skip-list">{(plan?.skipped ?? []).filter((x) => b.subs.includes(x.sub)).map((x) => (x.n ? `#${x.n}` : x.sub)).join(" · ")}</Text> : null}
                     </View>
                   ))}
                   {v.rawLine ? <Text style={st.rawLine} testID="cal-raw-line">{v.rawLine}</Text> : null}
@@ -180,6 +195,11 @@ const st = StyleSheet.create({
   warnCard: { marginTop: 12, borderRadius: 14, borderWidth: 1, borderColor: "rgba(246,203,98,0.5)", backgroundColor: colors.warnBg, padding: 12, gap: 6 },
   warnTitle: { color: colors.ink, fontFamily: font.b, fontSize: 14.5, flex: 1 },
   warnBody: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, lineHeight: 17 },
+  // CDS 75b2656 must-fix 8: 32 pt secondary buttons (sbtn) under the banner text.
+  warnActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  sbtn: { height: 32, borderRadius: 16, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.surf3, borderWidth: 1, borderColor: colors.line2 },
+  sbtnAcc: { backgroundColor: colors.accBg, borderColor: "rgba(98,214,190,0.45)" },
+  sbtnText: { color: colors.ink, fontFamily: font.sb, fontSize: 13.5 },
   rawLine: { color: colors.ink2, fontFamily: font.sb, fontSize: 12.5, marginTop: 10 },
   note: { color: colors.ink3, fontFamily: font.r, fontSize: 12, lineHeight: 16, marginTop: 10 },
 });

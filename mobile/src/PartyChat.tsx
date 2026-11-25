@@ -24,6 +24,8 @@ import { colors, font, type } from "./theme";
 import { bg } from "./v5/art";
 import { Icon } from "./v5/ui";
 
+const FEED_MASK = "linear-gradient(to bottom, transparent 0px, black 16px)";
+
 export type { ChatMessage } from "./chatSync";
 const POLL_MS = 3000;
 const TAIL_MS = 30000;
@@ -288,7 +290,9 @@ export function PartyChat({
       <ExpoImage source={bg.app} contentFit="cover" contentPosition="bottom" style={StyleSheet.absoluteFill} pointerEvents="none" />
       {topSlot}
       {header}
-      <View style={{ flex: 1 }}>
+      {/* CDS 75b2656 must-fix 9: the feed is clipped to its own box 8 pt below the header, and a row scrolled past
+          the top fades out over 16 pt instead of sitting half-cut under LIVE CHAT. */}
+      <View style={[s.feedBox, Platform.OS === "web" ? ({ WebkitMaskImage: FEED_MASK, maskImage: FEED_MASK } as any) : null]}>
         <FlatList
           ref={listRef}
           data={messages}
@@ -314,6 +318,7 @@ export function PartyChat({
           renderItem={({ item: m }) => <Row m={m} hostUserId={hostUserId} onLongPress={() => openActions(m)} />}
           testID="chat-list"
         />
+        {Platform.OS !== "web" ? <View pointerEvents="none" style={s.feedFade}>{[0.9, 0.6, 0.3].map((o) => <View key={o} style={{ flex: 1, backgroundColor: colors.bg, opacity: o }} />)}</View> : null}
         {unseen > 0 ? (
           <Pressable onPress={jumpToBottom} style={s.newChip} accessibilityRole="button" testID="chat-new-messages">
             <Text style={s.newChipText}>{newMessagesLabel(unseen)}</Text>
@@ -418,6 +423,8 @@ const s = StyleSheet.create({
   headerMembers: { color: colors.ink2, fontSize: 12.5, fontFamily: font.sb },
   moreCircle: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center", marginLeft: 6 },
   list: { flex: 1 },
+  feedBox: { flex: 1, marginTop: 8, overflow: "hidden" },
+  feedFade: { position: "absolute", left: 0, right: 0, top: 0, height: 16 },
   emptyContent: { flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 16 },
   empty: { flex: 1, padding: 16, justifyContent: "center", alignItems: "center", gap: 12 },
   emptyText: { ...type.t2, color: colors.ink2, textAlign: "center" },
