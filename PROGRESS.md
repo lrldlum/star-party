@@ -130,6 +130,8 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - 00:00 UTC: 2005d19 screens 11–25 committed (the 23:50 WIP; targeted backend 104/104). 904e2f4 = `git merge 00452dd` (clean, no conflicts). Mobile after merge: 277 pass / 1 skipped / 0 fail, tsc clean. The new wifiRebornGradlePatch test reads node_modules: in this worktree the react-native-wifi-reborn symlink was replaced by a patched copy (symlink deleted, live checkout's node_modules untouched).
 - 00:05 UTC: 083a0d6 drop hardcoded "about 1 min" restack ETA. Shots 11a–25 + x_sub_details_* in design/redesign_v5/rig_avatars/build_screens (14 and 20b reshot from the final export); README has the built-vs-design table.
 - 00:06 UTC: 5b3054e rebuilt tracked web bundle (scripts/build_webapp.sh). Backend full 523 passed / 1 skipped (test_webapp_unified deselected: /docs not mounted; its 1 failure is that harness issue, 4 others pass).
+- 00:40 UTC: 0d32add QA 482b5e5 P3-G/H (party-end cache forget(); master dark for flats only when it matches them). QA C1/C2/E1 fail on 75b2656, pass now. Backend full 531 passed / 1 skipped.
+- 00:45 UTC: f8fcfd1 CDS 75b2656 must-fixes 1, 2, 5 (scope narrowed by Justin to the rig-photo screens 01–06), plus partial 4/6/7/8/9/14 already done. Mobile 279 tests: 278 pass / 1 skipped. Re-shot 01–06. Not done: 10–13 must-fixes, 7 fixture, 20b bar, nice-to-haves, QA partial findings; tracked web bundle not rebuilt.
 - Open: native-frame member masters (now group-frame from cached registered subs); real restack %; ASIAIR calibration source wiring for apply_to on native; Download all sizes are estimates.
 
 ## Never-touch
