@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from . import party_end_cache
 from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, Target, User, Vote, utcnow
 from .pipeline.catalog import BRIGHT_OBJECTS
 from .pipeline.grouping import angular_separation_deg
@@ -307,6 +308,7 @@ def end_party(db: Session, party: Party) -> Party:
     party.closed_at = utcnow()
     db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body="The party is over. The master, the chat, and the credits stay here."))
     db.commit()
+    party_end_cache.forget(party.id)
     db.refresh(party)
     return party
 
@@ -993,6 +995,7 @@ def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | 
     db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
                         body=f"The party ended after {IDLE_END_HOURS:g} hours with no uploads. The master and chat stay."))
     db.commit()
+    party_end_cache.forget(party.id)
     db.refresh(party)
     return True
 
@@ -1012,5 +1015,6 @@ def set_party_state(db: Session, party: Party, state: str) -> Party:
     else:
         raise ValueError("state must be ended or active")
     db.commit()
+    party_end_cache.forget(party.id)
     db.refresh(party)
     return party

@@ -324,6 +324,26 @@ def _matching_flat_darks(dark_flats: list, flat_path) -> tuple[list, dict | None
             + ("" if keep else "; the flats use a saved master flat dark or the bias instead"))
     return keep, {"count": n, "used": len(keep), "reason": reason, "note": note}
 
+def _dark_fits_flats(dark_meta: dict | None, flat_path) -> bool:
+    """QA 482b5e5 P3-H: may a master dark stand in for flat darks? Only when it matches the FLATS like a flat dark
+    (master_library.match "darkflat": camera, size, binning, Bayer, gain, offset, exposure), with the same
+    temperature leniency as flat darks uploaded with the stack (unknown or within IN_STACK_FLAT_DARK_TEMP_C).
+    Unknown dark metadata -> False (the flats fall back to the bias)."""
+    from .master_library import frame_meta, match
+    if not dark_meta:
+        return False
+    try:
+        fm = frame_meta(fits.getheader(flat_path))
+    except Exception:
+        return False
+    r = match("darkflat", dark_meta, fm)
+    if r is not None and r.startswith("sensor "):
+        dt, ft = dark_meta.get("temp"), fm.get("temp")
+        if dt is None or ft is None or abs(dt - ft) <= IN_STACK_FLAT_DARK_TEMP_C:
+            r = None
+    return r is None
+
+
 class StackSession:
     # Called right after the live preview (preview.png + last_render.version) is written, i.e. tens of seconds
     # before the full-resolution outputs: the api pushes it to the party room's websockets.
@@ -551,9 +571,18 @@ class StackSession:
         if flats and not darks and "dark" in reused:  # a library master dark at the flats' exposure (P3-E)
             dark_master_exp = float((reused["dark"] or {}).get("exptime") or before.get("dark_exptime") or 0)
             dark_master = load_master(folder / "master_dark.fits") if dark_master_exp else None
+        dark_for_flats = False  # QA 482b5e5 P3-H: the master dark only replaces flat darks at the flats' gain/offset
+        if flats and darks:
+            try:
+                dark_for_flats = _dark_fits_flats(frame_meta(fits.getheader(darks[0])), flats[0])
+            except Exception:
+                dark_for_flats = False
+        elif flats and dark_master is not None:
+            dark_for_flats = _dark_fits_flats((provenance(folder).get("dark") or {}).get("meta"), flats[0])
         cal = CalibrationSet.build(bias=bias, darks=darks, flats=flats, dark_flats=dark_flats, bayer=bayer,
                                    bias_master=bias_master, darkflat_master=darkflat_master,
-                                   dark_master=dark_master, dark_master_exptime=dark_master_exp)
+                                   dark_master=dark_master, dark_master_exptime=dark_master_exp,
+                                   dark_for_flats=dark_for_flats)
         if bias and cal.bias is not None:
             save_master(folder / "master_bias.fits", cal.bias, "Bias")
         if cal.dark is not None:
