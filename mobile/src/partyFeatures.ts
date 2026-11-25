@@ -91,7 +91,7 @@ export function progressSteps(o: { kind: CalKind; uploaded: number; total: numbe
 }
 
 // ------------------------------------------------------------------ 16-19: member masters + compare
-export type MemberRow = {
+export type MemberRow = { state?: string;
   member: string; name: string; excluded?: boolean; subs: number; minutes: number; rig?: { camera?: string; telescope?: string; name?: string } | null;
   calibration?: Record<string, boolean>; channels?: Record<string, { subs: number; minutes: number; has_master: boolean; metrics?: Metrics }>;
 };

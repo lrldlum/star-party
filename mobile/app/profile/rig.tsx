@@ -11,6 +11,8 @@ import { api } from "../../src/api";
 import { blankRig, fovText, rigErrors, rigOptics, type RigSpec, withCamera, withTelescope } from "../../src/rigs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
+import { initialRigSave, saveRigFlow, type RigSaveState } from "../../src/rigSave";
+import { useBottomPad } from "../../src/v5/ui";
 
 type Kind = "camera" | "telescope" | "mount" | "reducer";
 
@@ -27,6 +29,8 @@ function RigEditor() {
   const [hits, setHits] = useState<any[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const bpad = useBottomPad();
+  const [saveState, setSaveState] = useState<RigSaveState>(() => initialRigSave(id ? Number(id) : null));
 
   useEffect(() => {
     if (id) api(`/api/me/rigs/${id}`).then((r) => { setSpec(r); setSaved({ photo: r.photo, blurhash: r.blurhash, is_default: r.is_default }); setAvatar(!!r.is_default); }).catch((e) => setError(e.message));
@@ -66,12 +70,18 @@ function RigEditor() {
 
   async function save() {
     setSaving(true);
+    setError("");
     try {
-      const rig = await api(id ? `/api/me/rigs/${id}` : "/api/me/rigs", { method: id ? "PUT" : "POST", body: JSON.stringify(spec) });
-      const rid = Number(id ?? rig?.id);
-      if (picked && rid) await uploadRigPhoto(rid, await renderCrop(picked, cropSize, crop));
-      if (avatar && rid && !saved?.is_default) await api(`/api/me/rigs/${rid}/default`, { method: "POST" });
-      router.back();
+      // QA 9b3ee71 B2: keep the rig id after the first successful save; a retry re-sends only what failed.
+      const r = await saveRigFlow(saveState, spec, { hasPhoto: !!picked, makeDefault: avatar && !saved?.is_default, existing: !!id }, {
+        createRig: (b) => api("/api/me/rigs", { method: "POST", body: JSON.stringify(b) }),
+        updateRig: (rid, b) => api(`/api/me/rigs/${rid}`, { method: "PUT", body: JSON.stringify(b) }),
+        uploadPhoto: async (rid) => uploadRigPhoto(rid, await renderCrop(picked!, cropSize, crop)),
+        makeDefault: (rid) => api(`/api/me/rigs/${rid}/default`, { method: "POST" }),
+      });
+      setSaveState(r.state);
+      if (r.ok) router.back();
+      else setError(r.error ?? "Could not save the rig.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the rig.");
     } finally {
@@ -116,6 +126,7 @@ function RigEditor() {
   }
 
   return (
+    <View style={{ flex: 1 }}>
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled" scrollEnabled={!picked}>
       <Stack.Screen options={{ title: id ? "Edit rig" : "New rig", headerRight: () => (
         <Pressable onPress={save} disabled={Object.keys(errs).length > 0 || saving} hitSlop={10} accessibilityRole="button" testID="rig-save-header" style={{ height: 44, justifyContent: "center", flexShrink: 0 }}>
@@ -204,8 +215,16 @@ function RigEditor() {
       <Pressable style={[s.primary, (Object.keys(errs).length > 0 || saving) && { opacity: 0.5 }]} disabled={Object.keys(errs).length > 0 || saving} onPress={save} accessibilityRole="button">
         <Text style={s.primaryText}>{saving ? "Saving…" : id ? "Save rig" : "Add rig"}</Text>
       </Pressable>
-      {error ? <Text style={s.err}>{error}</Text> : null}
     </ScrollView>
+    {/* QA 9b3ee71 B2: the save error is a toast pinned above the bottom edge, visible on an 844 pt screen. */}
+    {error ? (
+      <View style={[s.toast, { bottom: bpad }]} testID="rig-save-error" accessibilityLiveRegion="polite" accessibilityRole="alert">
+        <Icon name="alertc" size={16} color={colors.warn} />
+        <Text style={s.toastText}>{error}</Text>
+        <Pressable onPress={() => setError("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Dismiss"><Icon name="x" size={14} color={colors.ink3} /></Pressable>
+      </View>
+    ) : null}
+    </View>
   );
 }
 
@@ -219,6 +238,9 @@ function Stat({ v, l }: { v: string; l: string }) {
 }
 
 const s = StyleSheet.create({
+  toast: { position: "absolute", left: 16, right: 16, flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14,
+    backgroundColor: colors.sheet, borderWidth: 1, borderColor: "rgba(246,203,98,0.6)" },
+  toastText: { flex: 1, color: colors.ink, fontFamily: font.sb, fontSize: 13.5, lineHeight: 18 },
   screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
   title: { color: colors.ink, fontSize: 28, fontFamily: font.b, marginBottom: 8 },
   section: { color: colors.ink, fontSize: 18, fontFamily: font.b, marginTop: 18 },
