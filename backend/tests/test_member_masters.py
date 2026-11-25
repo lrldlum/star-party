@@ -58,8 +58,15 @@ def party(client, tmp_path):
     return sid
 
 
+def _built(c, sid, user):
+    """F-2: the GET only queues the build; wait for the background worker, then read the status."""
+    c.get(f"/api/stacks/{sid}/masters/members", headers=H(user))
+    engine_routes.wait_member_masters()
+    return c.get(f"/api/stacks/{sid}/masters/members", headers=H(user))
+
+
 def test_member_masters_and_compare_numbers(client, party):
-    r = client.get(f"/api/stacks/{party}/masters/members", headers=H("amy"))
+    r = _built(client, party, "amy")
     assert r.status_code == 200, r.text
     b = r.json()
     assert b["group"]["subs"] == 5 and b["group"]["rigs"] == 2
@@ -88,7 +95,7 @@ def test_host_excludes_a_member_from_the_group_only(client, party, tmp_path):
     # a new sub from an excluded member stays out of the group, but is in their own master
     _up(client, party, "amy", write_lights(tmp_path / "a2", friend_rig(), 1, start=5)[0])
     engine_routes.wait_integrations()
-    b = client.get(f"/api/stacks/{party}/masters/members", headers=H("amy")).json()
+    b = _built(client, party, "amy").json()
     rows = {x["member"]: x for x in b["members"]}
     assert b["group"]["subs"] == 3 and rows["amy"]["excluded"] and rows["amy"]["channels"]["color"]["subs"] == 3
     assert client.post(f"/api/stacks/{party}/group/exclude", json={"member": "amy", "excluded": True},
@@ -101,7 +108,7 @@ def test_host_excludes_a_member_from_the_group_only(client, party, tmp_path):
 
 
 def test_download_all_group_and_members_cds_q6_names(client, party):
-    client.get(f"/api/stacks/{party}/masters/members", headers=H("justin"))  # builds the member masters
+    _built(client, party, "justin")  # builds the member masters (background job)
     lst = client.get(f"/api/stacks/{party}/downloads", headers=H("amy")).json()
     assert {i["id"] for i in lst["member_items"]} == {"member-justin-color", "member-amy-color"}
     r = client.get(f"/api/stacks/{party}/download-all?include=group,members", headers=H("amy"))

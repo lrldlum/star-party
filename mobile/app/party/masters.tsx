@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../src/api";
 import { DownloadAllSheet, type DlMember } from "../../src/DownloadAllSheet";
 import {
-  askForFlatsText, calBadges, excludeLines, memberChannel, stars, subPointsLine, uncalibratedBanner, type GroupInfo, type MemberRow,
+  askForFlatsText, calBadges, membersBuilding, excludeLines, memberChannel, stars, subPointsLine, uncalibratedBanner, type GroupInfo, type MemberRow,
 } from "../../src/partyFeatures";
 import { RigAvatar } from "../../src/RigAvatar";
 import { SubDetails } from "../../src/SubDetails";
@@ -50,6 +50,13 @@ export default function PartyMasters() {
     try { setData(await api(`/api/stacks/${stackId}/masters/members`)); } catch { /* keep the last */ }
   }, [stackId]);
   useEffect(() => { void load(); }, [load]);
+  // QA 9b3ee71 F-2: the server builds member masters in the background; poll while any is queued or running.
+  const building = membersBuilding(data?.members);
+  useEffect(() => {
+    if (!building) return;
+    const t = setInterval(() => { void load(); }, 4000);
+    return () => clearInterval(t);
+  }, [building, load]);
   useEffect(() => {
     if (sel === "group" || !partyId) return;
     api(`/api/parties/${partyId}/leaderboard/${sel}/subs?sort=best`).then((r) => { setSubs(r.subs ?? []); setPts(r.total_points ?? null); }).catch(() => setSubs([]));

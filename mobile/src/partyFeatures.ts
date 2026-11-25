@@ -275,3 +275,8 @@ export function bestLine(b: { n: number; minutes: number; stars: number | null; 
   if (!b) return null;
   return `Best: sub #${b.n} · ${Math.round(b.minutes * 10) / 10} min × ${b.stars ?? 0} = ${Math.round(b.points)} pts`;
 }
+
+/** QA 9b3ee71 F-2: GET /masters/members is status only; true while any member master is queued or being built. */
+export function membersBuilding(members: { state?: string }[] | null | undefined): boolean {
+  return (members ?? []).some((m) => m.state === "queued" || m.state === "running");
+}

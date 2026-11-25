@@ -2114,48 +2114,87 @@ class StackSession:
     def _member_dir(self, member_id: str, channel: str) -> Path:
         return self.root / "masters" / "member" / str(member_id) / channel
 
-    def member_masters(self, build: bool = True) -> dict:
-        """SPEC 3.1: each member's own master from only their accepted subs (built here from the registered subs,
-        i.e. in the shared frame; the native-frame variant needs the raws and is a later step). Rebuilt when the
-        member's set of subs changed. Returns member -> channel -> {subs, minutes, metrics, has_master}."""
+    def _member_channels(self, mid: str) -> dict:
+        """channel -> this member's accepted sub ids (excluded members included: their own master stays)."""
+        by_ch: dict = {}
+        for i in self.accepted_ids(include_excluded=True):
+            if self.m["subs"][i]["member"] == mid:
+                by_ch.setdefault(self._channel(self.m["subs"][i]), []).append(i)
+        return by_ch
+
+    def _member_sig(self, cids) -> str:
+        """QA 9b3ee71 F-2: a member master is stale only when THAT member's accepted subs, or the masters they were
+        calibrated with, change (not on every stack version, i.e. not on every other member's light)."""
+        return ",".join(f"{i}:{self.m['subs'][i].get('masters_at') or 0}" for i in sorted(cids))
+
+    def member_masters(self, build: bool = False) -> dict:
+        """SPEC 3.1: each member's own master from only their accepted subs (built from the registered subs, i.e. in
+        the shared frame; native-frame masters need the raws and are a later step). Returns member -> channel ->
+        {subs, minutes, metrics, has_master, fresh}. QA 9b3ee71 F-2: never builds by default; the api builds stale
+        ones in a background heavy.slot job (build_member_master) and the GET only reports status."""
         built = self.m.get("member_masters") or {}
         out: dict = {}
-        params = IntegrationParams.from_dict(self.m["integration"])
         for mid in self.m["members"]:
-            ids = self.accepted_ids(include_excluded=True)
-            mine = [i for i in ids if self.m["subs"][i]["member"] == mid]
-            by_ch: dict = {}
-            for i in mine:
-                by_ch.setdefault(self._channel(self.m["subs"][i]), []).append(i)
-            for ch, cids in by_ch.items():
-                sig = ",".join(sorted(cids)) + f"|{self.m.get('version')}"
+            for ch, cids in self._member_channels(mid).items():
                 info = (built.get(mid) or {}).get(ch) or {}
                 folder = self._member_dir(mid, ch)
-                fresh = info.get("sig") == sig and (folder / "master_linear.npy").exists()
-                if build and not fresh and not self.frames_cleared():
-                    try:
-                        res = integrate(self._frames(cids), [self.m["subs"][i]["weight"] for i in cids], params)
-                    except (OSError, ValueError) as exc:
-                        log.warning("member master %s/%s failed: %s", mid, ch, exc)
-                        continue
-                    image = res.image
-                    if ch != COLOR and ch != OTHER and image.ndim == 3:
-                        image = np.ascontiguousarray(image[..., 0])
-                    folder.mkdir(parents=True, exist_ok=True)
-                    np.save(folder / "master_linear.npy", image)
-                    display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
-                    write_jpeg(folder / "preview.jpg", display, max_edge=1200)
-                    info = {"sig": sig, "at": _now(), "subs": len(cids), "metrics": master_metrics(image)}
-                    with self._locked():
-                        self.m.setdefault("member_masters", {}).setdefault(mid, {})[ch] = info
+                has = (folder / "master_linear.npy").exists()
+                if build and not (info.get("sig") == self._member_sig(cids) and has):
+                    self.build_member_master(mid)
+                    built = self.m.get("member_masters") or {}
+                    info = (built.get(mid) or {}).get(ch) or {}
+                    has = (folder / "master_linear.npy").exists()
                 exp = sum(float((self.m["subs"][i].get("header") or {}).get("exptime") or 0) for i in cids)
-                fw = [((self.m["subs"][i].get("rating") or {}).get("fwhm_as")) for i in cids]
-                fw = sorted(x for x in fw if x)
+                fw = sorted(x for x in (((self.m["subs"][i].get("rating") or {}).get("fwhm_as")) for i in cids) if x)
                 out.setdefault(mid, {})[ch] = {
-                    "subs": len(cids), "minutes": round(exp / 60.0, 2), "has_master": (folder / "master_linear.npy").exists(),
+                    "subs": len(cids), "minutes": round(exp / 60.0, 2), "has_master": has,
+                    "fresh": bool(has and info.get("sig") == self._member_sig(cids)),
                     "metrics": {**(info.get("metrics") or {}), "fwhm_as": round(fw[len(fw) // 2], 2) if fw else None},
                     "built_at": info.get("at")}
         return out
+
+    def stale_member_masters(self) -> list[str]:
+        """Members with at least one channel whose own master is missing or out of date (and buildable)."""
+        if self.frames_cleared():
+            return []
+        st = self.member_masters(build=False)
+        return [mid for mid, chans in st.items() if any(not c["fresh"] for c in chans.values())]
+
+    def build_member_master(self, mid: str) -> int:
+        """Rebuild one member's stale channel masters. Heavy (GBs at 26 MP): the api runs it in a background
+        heavy.slot job, never in a request. The manifest is only touched (under _locked) to record the result; a
+        result whose sub set changed while it was integrating is not recorded (the next pass rebuilds it)."""
+        if self.frames_cleared():
+            return 0
+        params = IntegrationParams.from_dict(self.m["integration"])
+        n = 0
+        for ch, cids in self._member_channels(mid).items():
+            sig = self._member_sig(cids)
+            info = ((self.m.get("member_masters") or {}).get(mid) or {}).get(ch) or {}
+            folder = self._member_dir(mid, ch)
+            if info.get("sig") == sig and (folder / "master_linear.npy").exists():
+                continue
+            try:
+                res = integrate(self._frames(cids), [self.m["subs"][i]["weight"] for i in cids], params)
+            except (OSError, ValueError) as exc:
+                log.warning("member master %s/%s failed: %s", mid, ch, exc)
+                continue
+            image = res.image
+            if ch != COLOR and ch != OTHER and image.ndim == 3:
+                image = np.ascontiguousarray(image[..., 0])
+            folder.mkdir(parents=True, exist_ok=True)
+            tmp = folder / "master_linear.part.npy"
+            np.save(tmp, image)
+            tmp.replace(folder / "master_linear.npy")
+            display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+            write_jpeg(folder / "preview.jpg", display, max_edge=1200)
+            with self._locked():
+                now_ids = self._member_channels(mid).get(ch) or []
+                if self._member_sig(now_ids) == sig:
+                    self.m.setdefault("member_masters", {}).setdefault(mid, {})[ch] = {
+                        "sig": sig, "at": _now(), "subs": len(cids), "metrics": master_metrics(image)}
+                    n += 1
+        return n
 
     def group_metrics(self) -> dict:
         primary = self.primary_channel()

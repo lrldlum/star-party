@@ -2147,21 +2147,101 @@ def _member_masters_access(s: StackSession, who: dict, member: str) -> None:
         raise HTTPException(403, "The host turned off downloading other members' masters")
 
 
+# QA 9b3ee71 F-2 (P1): member masters are built by one background worker per stack under heavy.slot (one heavy job
+# per process, memory-gated, preempted by lights), never in a request. Repeat invalidations coalesce: a member that
+# is already queued or running is not queued again; one that goes stale mid-build is rebuilt once afterwards.
+_member_state: dict[str, dict] = {}  # stack -> {"pending": [mid, ...], "running": mid | None, "worker": bool, "errors": {mid: str}}
+_member_state_lock = threading.Lock()
+
+
+def _member_worker(stack_id: str) -> None:
+    while True:
+        with _member_state_lock:
+            st = _member_state[stack_id]
+            if not st["pending"] or stopping(stack_id):
+                st["pending"], st["running"], st["worker"] = ([] if stopping(stack_id) else st["pending"]), None, False
+                return
+            mid = st["pending"].pop(0)
+            st["running"] = mid
+        try:
+            with _background(stack_id):
+                with heavy.slot(f"member master {stack_id}", key=("member_master", stack_id, mid)):
+                    preempt.check()
+                    _open(stack_id).build_member_master(mid)
+            with _member_state_lock:
+                st["errors"].pop(mid, None)
+        except preempt.Preempted:
+            with _member_state_lock:  # a light came in: build after it
+                if mid not in st["pending"]:
+                    st["pending"].insert(0, mid)
+        except Exception as exc:  # keep the worker alive; the next GET re-queues it
+            log.warning("member master build failed for %s/%s: %s", stack_id, mid, exc)
+            with _member_state_lock:
+                st["errors"][mid] = str(exc)[:200]
+        finally:
+            with _member_state_lock:
+                st["running"] = None
+
+
+def _schedule_member_masters(stack_id: str, mids) -> None:
+    with _member_state_lock:
+        st = _member_state.setdefault(stack_id, {"pending": [], "running": None, "worker": False, "errors": {}})
+        if stopping(stack_id):
+            return
+        for mid in mids:
+            if mid not in st["pending"] and mid != st["running"] and mid not in st["errors"]:
+                st["pending"].append(mid)
+        if st["worker"] or not st["pending"]:
+            return
+        st["worker"] = True
+    threading.Thread(target=_member_worker, args=(stack_id,), daemon=True, name=f"member-masters-{stack_id}").start()
+
+
+def member_master_states(stack_id: str) -> dict:
+    with _member_state_lock:
+        st = _member_state.get(stack_id) or {}
+        return {"pending": list(st.get("pending") or []), "running": st.get("running"), "errors": dict(st.get("errors") or {})}
+
+
+def wait_member_masters(timeout: float = 60.0) -> None:
+    """Tests: block until every member-master worker is idle."""
+    end = _time.monotonic() + timeout
+    while _time.monotonic() < end:
+        with _member_state_lock:
+            if not any(st["worker"] or st["pending"] for st in _member_state.values()):
+                return
+        _time.sleep(0.05)
+
+
 @router.get("/{stack_id}/masters/members")
-def member_masters(stack_id: str, who: dict = Depends(current_member)):
-    """SPEC 3.1/3.2: the group master's numbers plus every member's own master (built if stale)."""
+def member_masters(stack_id: str, retry: bool = False, who: dict = Depends(current_member)):
+    """SPEC 3.1/3.2: the group master's numbers plus every member's own master. QA 9b3ee71 F-2: status only. It
+    never builds and never takes the stack lock; stale masters are queued for the background worker. Each member
+    and channel has a `state`: ready (fresh master), queued, running, or error; a stale master that exists is still
+    served (`has_master`) while its rebuild runs."""
     s = _open(stack_id)
     _can_download(s, who)
-    with _lock(stack_id):
-        built = s.member_masters(build=True)
+    built = s.member_masters(build=False)
+    if retry:
+        with _member_state_lock:
+            (_member_state.get(stack_id) or {}).get("errors", {}).clear()
+    stale = s.stale_member_masters()
+    if stale:
+        _schedule_member_masters(stack_id, stale)
+    jobs = member_master_states(stack_id)
     contrib = {c["member"]: c for c in s.contributions()}
     rows = []
     for mid, mem in s.m["members"].items():
         chans = built.get(mid) or {}
+        state = ("error" if mid in jobs["errors"] else "running" if jobs["running"] == mid
+                 else "queued" if mid in jobs["pending"] or mid in stale else "ready")
+        for c_ in chans.values():
+            c_["state"] = "ready" if c_.get("fresh") else state
         c = contrib.get(mid) or {}
         rows.append({"member": mid, "name": mem.get("name"), "excluded": bool(c.get("excluded")),
                      "calibration": c.get("calibration") or {}, "subs": c.get("subs_in_stack", 0), "minutes": c.get("minutes", 0),
-                     "channels": chans, "rig": mem.get("rig")})
+                     "channels": chans, "rig": mem.get("rig"), "state": state if chans else "ready",
+                     **({"error": jobs["errors"][mid]} if mid in jobs["errors"] else {})})
     rows.sort(key=lambda r: -r["minutes"])
     return {"group": s.group_metrics(), "members": rows, "exclude_members": s.m.get("exclude_members") or [],
             "share_member_masters": s.m.get("share_member_masters") is not False}
