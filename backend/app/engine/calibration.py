@@ -14,6 +14,7 @@ from .integrate import nanmedian0
 from astropy.io import fits
 
 from .fitsio import load_fits
+from .outputs import load_master_npy, write_npy_atomic as _write_npy_atomic
 
 
 class CalibrationError(ValueError):
@@ -430,16 +431,6 @@ def _sidecar_key(path: Path) -> str:
     return f"{st.st_mtime_ns}-{st.st_size}-{st.st_ino}"
 
 
-def _write_npy_atomic(dst: Path, arr: np.ndarray) -> None:
-    tmp = dst.with_name(dst.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        with open(tmp, "wb") as fh:
-            np.save(fh, arr)
-        os.replace(tmp, dst)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
 def load_master(path: str | Path) -> np.ndarray:
     """A master FITS as a read-only float32 memory map (QA 44e5528 P3-6: every light used to read 3 x 104 MB of
     masters into private memory, and two lights in parallel held two copies). The first load writes a native
@@ -456,10 +447,10 @@ def load_master(path: str | Path) -> np.ndarray:
             _write_npy_atomic(side, data)
         except OSError:
             return data
-    try:
-        return np.load(side, mmap_mode="r")
-    except (OSError, ValueError):
-        return np.asarray(fits.getdata(path), dtype=np.float32)
+    arr = load_master_npy(side)
+    if arr is not None:
+        return arr
+    return np.asarray(fits.getdata(path), dtype=np.float32)
 
 
 def load_hot_pixels(dark_path: Path, bias_path: Path | None, dark: np.ndarray, bias: np.ndarray | None,
@@ -468,11 +459,9 @@ def load_hot_pixels(dark_path: Path, bias_path: Path | None, dark: np.ndarray, b
     and ~1 s for every light)."""
     key = _sidecar_key(dark_path) + ("_" + _sidecar_key(bias_path) if bias_path is not None else "")
     side = dark_path.with_name(f".hot_pixels.{key}.npy")
-    if side.exists():
-        try:
-            return np.load(side, mmap_mode="r")
-        except (OSError, ValueError):
-            pass
+    arr = load_master_npy(side)
+    if arr is not None:
+        return arr
     mask = hot_pixel_map(dark, bias, sigma)
     try:
         for old in dark_path.parent.glob(".hot_pixels.*.npy"):

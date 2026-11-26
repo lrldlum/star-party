@@ -1599,10 +1599,10 @@ def live_full(stack_id: str, t: str = "", v: int = 0):
             from PIL import Image
             from .engine.session import LIVE_PREVIEW_EDGE
             from .engine.stretch import live_autostretch_full
-            try:
-                image = np.load(src, mmap_mode="r")
-            except (OSError, ValueError):
-                raise HTTPException(503, "master is being written", headers={"Retry-After": "2", "Cache-Control": "no-store"})
+            from .engine.outputs import load_master_npy
+            image = load_master_npy(src)
+            if image is None:
+                raise HTTPException(404, "no full-resolution master yet")
             display = None
             if stf_path.exists():  # QA e8cd59c P2-E: the preview's exact stretch, so zoom never changes the look
                 from .engine.stretch import apply_live_stf_full
@@ -2243,7 +2243,13 @@ def member_masters(stack_id: str, retry: bool = False, who: dict = Depends(curre
                      "channels": chans, "rig": mem.get("rig"), "state": state if chans else "ready",
                      **({"error": jobs["errors"][mid]} if mid in jobs["errors"] else {})})
     rows.sort(key=lambda r: -r["minutes"])
-    return {"group": s.group_metrics(), "members": rows, "exclude_members": s.m.get("exclude_members") or [],
+    group = s.group_metrics()  # quarantines a truncated group master instead of 500 (QA d1df8a5 SIGBUS/EOFError)
+    # Rebuild the group master off the request if it was missing or unreadable; same coalescing worker as integrate.
+    if not s.frames_cleared():
+        primary = s.primary_channel()
+        if primary and s.accepted_ids(primary) and not s._has_master(primary):
+            _schedule_integrate(stack_id, "*")
+    return {"group": group, "members": rows, "exclude_members": s.m.get("exclude_members") or [],
             "share_member_masters": s.m.get("share_member_masters") is not False}
 
 

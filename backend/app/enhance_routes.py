@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from .engine.outputs import load_master_npy
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -70,8 +71,9 @@ def _input(root: Path, m: dict, size: str) -> tuple[np.ndarray, int]:
     subs' preview-size registered caches."""
     version = int(m.get("version") or 0)
     master = root / "outputs" / "master_linear.npy"
-    if master.exists():
-        return np.load(master, mmap_mode="r"), version
+    arr = load_master_npy(master)
+    if arr is not None:
+        return arr, version
     if size == "full":
         raise HTTPException(409, "No full-resolution master yet; try again after the stack integrates.")
     caches = sorted(root.glob("cache/*.small1200.npy"))

@@ -117,6 +117,138 @@ def _unique_tmp(path: Path) -> Path:
     return path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
 
 
+log = __import__("logging").getLogger("stacktogether.engine")
+
+
+def fsync_dir(folder: Path) -> None:
+    """Best-effort fsync of a directory so a rename is durable. Some filesystems refuse it; that is fine."""
+    flags = os.O_RDONLY
+    if hasattr(os, "O_DIRECTORY"):
+        flags |= os.O_DIRECTORY
+    try:
+        fd = os.open(folder, flags)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def fsync_file(path: Path) -> None:
+    with open(path, "rb") as fh:
+        os.fsync(fh.fileno())
+
+
+def publish_tmp(tmp: Path, dest: Path) -> None:
+    """fsync the temp file, os.replace onto dest, then fsync the directory (where practical)."""
+    try:
+        fsync_file(tmp)
+    except OSError:
+        pass
+    os.replace(tmp, dest)
+    fsync_dir(dest.parent)
+
+
+def write_npy_atomic(path, arr) -> Path:
+    """Write a .npy via a temp file in the same directory: flush + fsync, os.replace, fsync the directory.
+    A crash mid-write never leaves a truncated dest (the previous file, if any, stays)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _unique_tmp(path)
+    try:
+        with open(tmp, "wb") as fh:
+            np.save(fh, np.asanyarray(arr))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        fsync_dir(path.parent)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def npy_complete(path) -> bool:
+    """True when path is a well-formed .npy whose payload is fully present (a truncated file is not)."""
+    path = Path(path)
+    try:
+        size = path.stat().st_size
+        if size < 16:
+            return False
+        from numpy.lib import format as npio
+        with open(path, "rb") as fh:
+            version = npio.read_magic(fh)
+            if version == (1, 0):
+                shape, _fortran, dtype = npio.read_array_header_1_0(fh)
+            elif version == (2, 0):
+                shape, _fortran, dtype = npio.read_array_header_2_0(fh)
+            else:
+                shape, _fortran, dtype = npio._read_array_header(fh, version)
+            start = fh.tell()
+        need = int(np.prod(shape, dtype=np.int64)) * int(dtype.itemsize)
+        return need >= 0 and size >= start + need
+    except Exception:
+        return False
+
+
+def quarantine_master_npy(path) -> Path | None:
+    """Move an unreadable/truncated master aside (not a .npy, so readers and exists() checks ignore it)."""
+    path = Path(path)
+    dest = path.with_name(path.name + ".corrupt")
+    try:
+        dest.unlink(missing_ok=True)
+        path.replace(dest)
+        log.warning("quarantined unreadable master %s -> %s", path, dest)
+        return dest
+    except OSError:
+        try:
+            path.unlink()
+            log.warning("deleted unreadable master %s (could not quarantine)", path)
+        except OSError:
+            return None
+        return None
+
+
+def master_npy_readable(path) -> bool:
+    path = Path(path)
+    return path.is_file() and npy_complete(path)
+
+
+def ensure_master_npy(path) -> bool:
+    """True if path is a complete master .npy. A truncated or unreadable file is quarantined and this is False."""
+    path = Path(path)
+    if not path.is_file():
+        return False
+    if npy_complete(path):
+        return True
+    quarantine_master_npy(path)
+    return False
+
+
+def load_master_npy(path, *, mmap_mode: str | None = "r"):
+    """Load a master .npy, or None if it is missing, truncated or unreadable. A bad file is quarantined
+    so the next read does not SIGBUS/EOFError (QA d1df8a5: group_metrics mmap of a truncated master_linear.npy)."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    if not npy_complete(path):
+        quarantine_master_npy(path)
+        return None
+    try:
+        return np.load(path, mmap_mode=mmap_mode) if mmap_mode else np.load(path)
+    except (OSError, ValueError, EOFError) as exc:
+        log.warning("unreadable master %s: %s", path, exc)
+        quarantine_master_npy(path)
+        return None
+
+
+
 def write_jpeg(path, display: np.ndarray, quality: int = 92, max_edge: int | None = None) -> Path:
     path = Path(path)
     img = Image.fromarray(to_uint8(display))
@@ -125,7 +257,7 @@ def write_jpeg(path, display: np.ndarray, quality: int = 92, max_edge: int | Non
     tmp = _unique_tmp(path)
     try:
         img.save(tmp, "JPEG", quality=quality, optimize=True, progressive=True)
-        os.replace(tmp, path)
+        publish_tmp(tmp, path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -141,7 +273,7 @@ def write_preview_png(path, display: np.ndarray, max_edge: int = 1600) -> Path:
     tmp = _unique_tmp(path)
     try:
         img.save(tmp, "PNG", optimize=True)
-        os.replace(tmp, path)
+        publish_tmp(tmp, path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

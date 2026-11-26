@@ -55,7 +55,8 @@ from .debayer import debayer
 from .fitsio import load_fits
 from .integrate import (IntegrationParams, RunningStack, compute_normalization, integrate, robust_stats,
                         robust_stats_banded)
-from .outputs import sweep_stale_tmp, write_jpeg, write_master_fits, write_png16, write_preview_png, write_tiff16
+from .outputs import (ensure_master_npy, load_master_npy, master_npy_readable, publish_tmp, sweep_stale_tmp, write_jpeg,
+                       write_master_fits, write_npy_atomic, write_png16, write_preview_png, write_tiff16)
 from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
@@ -161,7 +162,7 @@ def _write_cache_banded(dst: Path, src: np.ndarray, fn, tmp_files: list, rows: i
     del out
     # Not dropped from the page cache: the restack right after reads every cache file (dropping them made the
     # 3-member sptest's integration re-read them from disk, 258 -> 421 s). Clean pages are cheap to reclaim.
-    os.replace(tmp, dst)
+    publish_tmp(tmp, dst)
     if tmp in tmp_files:
         tmp_files.remove(tmp)
 
@@ -1398,7 +1399,7 @@ class StackSession:
         if channel != COLOR and channel != OTHER and image.ndim == 3:
             image = np.ascontiguousarray(image[..., 0])  # mono planes are identical copies
         folder.mkdir(parents=True, exist_ok=True)
-        np.save(folder / "master_linear.npy", image)
+        write_npy_atomic(folder / "master_linear.npy", image)
         with self._locked():
             for sid, frac in zip(ids, res.rejected_fraction):
                 self.m["subs"][sid]["rejected_pixel_fraction"] = round(float(frac), 5)
@@ -1426,7 +1427,7 @@ class StackSession:
             todo = list(CHANNELS) + [OTHER]
         else:
             todo = [channel]
-            if primary != channel and not (self.root / "outputs" / "master_linear.npy").exists():
+            if primary != channel and not ensure_master_npy(self.root / "outputs" / "master_linear.npy"):
                 todo.append(primary)
         t0 = time.time()
         images = {}
@@ -1452,7 +1453,7 @@ class StackSession:
         outputs = {}
         if primary in images:
             self._running = None
-            np.save(self.root / "outputs" / "master_linear.npy", images[primary])
+            write_npy_atomic(self.root / "outputs" / "master_linear.npy", images[primary])
             if self.m["live"].get("write_outputs", True):
                 outputs = self._write_outputs(images[primary])
         return {**self.m["last_integration"], "outputs": outputs}
@@ -1470,14 +1471,14 @@ class StackSession:
         a = preview_source(np.load(big, mmap_mode="r"), LIVE_PREVIEW_EDGE)
         tmp = small.with_suffix(".tmp.npy")
         np.save(tmp, np.ascontiguousarray(a, dtype=np.float32))
-        os.replace(tmp, small)
+        publish_tmp(tmp, small)
         return np.load(small, mmap_mode="r")
 
     def _write_small(self, sid: str, frame: np.ndarray) -> None:
         small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"
         tmp = small.with_suffix(".tmp.npy")
         np.save(tmp, np.ascontiguousarray(preview_source(frame, LIVE_PREVIEW_EDGE), dtype=np.float32))
-        os.replace(tmp, small)  # written after the full frame: its mtime marks it current (see _small_cache)
+        publish_tmp(tmp, small)  # written after the full frame: its mtime marks it current (see _small_cache)
 
     def _live_state_path(self) -> Path:
         return self.root / "cache" / "live_running.npz"
@@ -1636,11 +1637,11 @@ class StackSession:
         frame = np.load(self.root / "cache" / f"{sid}.npy")
         frac = self._running.add(frame, self.m["subs"][sid]["weight"])
         image = self._running.mean()
-        np.save(self.root / "outputs" / "master_linear.npy", image)
+        write_npy_atomic(self.root / "outputs" / "master_linear.npy", image)
         folder = self._channel_dir(primary)
         folder.mkdir(parents=True, exist_ok=True)
-        np.save(folder / "master_linear.npy",
-                image if primary in (COLOR, OTHER) else np.ascontiguousarray(image[..., 0]))
+        write_npy_atomic(folder / "master_linear.npy",
+                         image if primary in (COLOR, OTHER) else np.ascontiguousarray(image[..., 0]))
         with self._locked():
             self.m["subs"][sid]["rejected_pixel_fraction"] = round(frac, 5)
             self.m["version"] += 1
@@ -1656,9 +1657,10 @@ class StackSession:
     # ------------------------------------------------------------ per-filter masters
     def channel_master(self, channel: str) -> np.ndarray:
         p = self._channel_dir(channel) / "master_linear.npy"
-        if not p.exists():
+        arr = load_master_npy(p, mmap_mode=None)
+        if arr is None:
             raise SessionError(f"no {channel} master yet", 404)
-        return np.load(p)
+        return arr
 
     def masters(self) -> list[dict]:
         """One row per master tab: color, L, R, G, B, Ha, OIII, SII (empty ones included)."""
@@ -1674,7 +1676,7 @@ class StackSession:
             rows.append({
                 "channel": ch, "subs": len(ids), "exposure_s": float(exposure), "minutes": round(exposure / 60.0, 2),
                 "members": [self.m["members"][m]["name"] for m in members if m in self.m["members"]],
-                "has_master": (folder / "master_linear.npy").exists(), "primary": ch == primary,
+                "has_master": ensure_master_npy(folder / "master_linear.npy"), "primary": ch == primary,
                 "outputs": {k: f for k, f in (("fits", "master.fits"), ("preview", "preview.jpg"))
                             if (folder / f).exists()},
                 "integrated_at": (built.get(ch) or {}).get("at"),
@@ -1683,7 +1685,7 @@ class StackSession:
         return rows
 
     def _has_master(self, channel: str) -> bool:
-        return (self._channel_dir(channel) / "master_linear.npy").exists()
+        return ensure_master_npy(self._channel_dir(channel) / "master_linear.npy")
 
     def _save_product(self, folder: Path, image: np.ndarray, meta: dict) -> dict:
         folder.mkdir(parents=True, exist_ok=True)
@@ -1933,9 +1935,10 @@ class StackSession:
     def refresh_live_look(self) -> dict | None:
         """Re-render the Live view of an existing stack with the current stretch (new version, pushed to the room)."""
         src = self.root / "outputs" / "master_linear.npy"
-        if not src.exists():
+        arr = load_master_npy(src)
+        if arr is None:
             return None
-        image = preview_source(np.load(src, mmap_mode="r"), LIVE_PREVIEW_EDGE)
+        image = preview_source(arr, LIVE_PREVIEW_EDGE)
         with self._locked():
             self.m["version"] += 1
             self.m["live_look_refreshed"] = {"at": _now(), "version": self.m["version"], "stretch_version": LIVE_STRETCH_VERSION}
@@ -1983,9 +1986,10 @@ class StackSession:
 
     def linear_master(self) -> np.ndarray:
         p = self.root / "outputs" / "master_linear.npy"
-        if not p.exists():
+        arr = load_master_npy(p, mmap_mode=None)
+        if arr is None:
             raise SessionError("no master yet", 404)
-        return np.load(p)
+        return arr
 
     def render(self, image: np.ndarray | None = None, preview: bool = True) -> dict:
         """(Re)apply the stored stretch parameters to the linear master."""
@@ -2016,7 +2020,7 @@ class StackSession:
             self.m["stretch"] = params.to_dict()
             self._event("stretch", changes=changes)
         result = {"stretch": params.to_dict()}
-        if (self.root / "outputs" / "master_linear.npy").exists():
+        if ensure_master_npy(self.root / "outputs" / "master_linear.npy"):
             result["outputs"] = self.render()
         return result
 
@@ -2138,12 +2142,12 @@ class StackSession:
             for ch, cids in self._member_channels(mid).items():
                 info = (built.get(mid) or {}).get(ch) or {}
                 folder = self._member_dir(mid, ch)
-                has = (folder / "master_linear.npy").exists()
+                has = ensure_master_npy(folder / "master_linear.npy")
                 if build and not (info.get("sig") == self._member_sig(cids) and has):
                     self.build_member_master(mid)
                     built = self.m.get("member_masters") or {}
                     info = (built.get(mid) or {}).get(ch) or {}
-                    has = (folder / "master_linear.npy").exists()
+                    has = ensure_master_npy(folder / "master_linear.npy")
                 exp = sum(float((self.m["subs"][i].get("header") or {}).get("exptime") or 0) for i in cids)
                 fw = sorted(x for x in (((self.m["subs"][i].get("rating") or {}).get("fwhm_as")) for i in cids) if x)
                 out.setdefault(mid, {})[ch] = {
@@ -2172,7 +2176,7 @@ class StackSession:
             sig = self._member_sig(cids)
             info = ((self.m.get("member_masters") or {}).get(mid) or {}).get(ch) or {}
             folder = self._member_dir(mid, ch)
-            if info.get("sig") == sig and (folder / "master_linear.npy").exists():
+            if info.get("sig") == sig and ensure_master_npy(folder / "master_linear.npy"):
                 continue
             try:
                 res = integrate(self._frames(cids), [self.m["subs"][i]["weight"] for i in cids], params)
@@ -2183,9 +2187,7 @@ class StackSession:
             if ch != COLOR and ch != OTHER and image.ndim == 3:
                 image = np.ascontiguousarray(image[..., 0])
             folder.mkdir(parents=True, exist_ok=True)
-            tmp = folder / "master_linear.part.npy"
-            np.save(tmp, image)
-            tmp.replace(folder / "master_linear.npy")
+            write_npy_atomic(folder / "master_linear.npy", image)
             display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
             write_jpeg(folder / "preview.jpg", display, max_edge=1200)
             with self._locked():
@@ -2199,16 +2201,21 @@ class StackSession:
     def group_metrics(self) -> dict:
         primary = self.primary_channel()
         p = self._channel_dir(primary) / "master_linear.npy" if primary else None
-        m = master_metrics(np.load(p, mmap_mode="r")) if p is not None and p.exists() else {}
+        # QA d1df8a5: a truncated master used to 500 the GET (EOFError / SIGBUS from mmap). Treat it as missing
+        # (quarantine the file); the caller queues a rebuild and still returns 200.
+        arr = load_master_npy(p) if p is not None else None
+        m = master_metrics(arr) if arr is not None else {}
         fw = sorted(x for x in (((self.m["subs"][i].get("rating") or {}).get("fwhm_as")) for i in self.accepted_ids()) if x)
+        exists = p is not None and p.exists()
         return {**m, "fwhm_as": round(fw[len(fw) // 2], 2) if fw else None, **self.group_preview(),
-                "bytes": p.stat().st_size if p is not None and p.exists() else None}
+                "bytes": p.stat().st_size if exists else None, "has_master": bool(arr is not None)}
 
     def member_master_image(self, member_id: str, channel: str) -> np.ndarray:
         p = self._member_dir(member_id, channel) / "master_linear.npy"
-        if not p.exists():
+        arr = load_master_npy(p, mmap_mode=None)
+        if arr is None:
             raise SessionError("no master for this member and filter yet", 404)
-        return np.load(p)
+        return arr
 
     def contributions(self) -> list[dict]:
         subs = self.m["subs"]

@@ -23,7 +23,7 @@ from astropy.io import fits
 from PIL import Image
 
 from .channels import CHANNELS, COLOR, combine_rgb
-from .outputs import to_uint8, to_uint16, write_master_fits
+from .outputs import load_master_npy, master_npy_readable, to_uint8, to_uint16, write_master_fits
 from .stretch import StretchParams, apply_stretch
 
 FORMATS = {
@@ -100,7 +100,7 @@ def member_items(s) -> list[dict]:
         cal = (s.m["calibration"].get(mid) or {})
         flats = any(v.get("flat") for v in cal.values())
         for ch, info in sorted(chans.items()):
-            have = (s._member_dir(mid, ch) / "master_linear.npy").exists()
+            have = master_npy_readable(s._member_dir(mid, ch) / "master_linear.npy")
             out.append({"id": f"member-{mid}-{ch}", "label": f"{mem.get('name') or mid} {LABELS.get(ch, ch)}",
                         "kind": "member", "member": mid, "member_name": mem.get("name"), "channel": ch,
                         "available": have, "linear": True, "subs": info.get("subs", 0), "calibrated": flats,
@@ -143,7 +143,8 @@ def _payload(s, item: str) -> Payload:
     if mm:
         mid, ch = mm.groups()
         p = s._member_dir(mid, ch) / "master_linear.npy"
-        if not p.exists():
+        arr = load_master_npy(p, mmap_mode=None)
+        if arr is None:
             raise DownloadError("That member has no master for this filter yet", 404)
         meta = dict(s._meta(ch))
         acc = [i for i in s.accepted_ids(ch, include_excluded=True) if s.m["subs"][i]["member"] == mid]
@@ -155,7 +156,7 @@ def _payload(s, item: str) -> Payload:
         meta["extra"] = {"SP_MEMBR": (s.m["members"].get(mid) or {}).get("name") or mid,
                          "SP_CALIB": ",".join(kinds) or "none"}
         name = (s.m["members"].get(mid) or {}).get("name") or mid
-        return Payload(np.load(p), meta, None, True, f"{name} {ch}")
+        return Payload(arr, meta, None, True, f"{name} {ch}")
     if item in CHANNELS:
         if not s._has_master(item):
             raise DownloadError(f"No {LABELS[item]} master yet: no subs with that filter", 404)
