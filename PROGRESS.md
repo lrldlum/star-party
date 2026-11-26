@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-26 16:35 UTC (rig-features)
+Last updated: 2026-11-26 18:27 UTC (rig-features)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -144,6 +144,8 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
     vs QA on 42aad06 (539 passed, 3 skipped, 1 env-only failure of `test_two_rigs_make_one_deeper_master`): same 543-test collection at that SHA. The two-count gap is tests they skipped that passed here, plus they failed the astrometry-index test (it passed here) and we failed the /docs webapp test (it passed on their box). This tip adds 5 tests.
   - Mobile `npm test` 282 pass / 1 skipped; `tsc --noEmit` clean. No frontend change, web bundle not rebuilt.
   - Live (read-only) P2 off-box incident: current api container was recreated at the Nov 25 12:37 PM ET restore, so uvicorn logs from the Nov 24 evening run are gone (no POST /api/me/rigs and no 401s in the current container). Hourly SQL backups through 9:49 PM ET Nov 24, the 12:38 PM ET Nov 25 post-restore dump, and live DB now all show exactly 1 rig: id=1, user_id=4, name "New", created 2026-11-21 10:52:42 ET; `rigs_id_seq.last_value=1`. No stray rig was created. Did not modify live data.
+- 18:27 UTC: QA 5f0ef89 P2 follow-up (no deploy, no IPA of this SHA). Background integrate on an unreadable cache used to tight-loop via GET /masters/members (146 fails / 44 s). Worker now persists error + input sig, backs off 2 s, and does not re-queue until GET ?retry=true or accepted input changes. test_qa_integrate_error.py failed on 5f0ef89 (no group error, repeated Permission denied), passes now.
+- 18:22 UTC: iPhone build 3 IPA from exactly 5f0ef89, eas local preview on Justin's Mac, EXPO_PUBLIC_API_URL=https://app.polaroystarparty.com, CFBundleVersion 3. Copied to /workspace/astro/mac-build/starparty-5f0ef89.ipa (18322894 bytes, sha256 ab8e573af3e15ec126a626ffa92175dd069ffd0df39f283b1a375197d65d3e1d). Not published to the OTA page; live api not deployed.
 - Open: native-frame member masters (now group-frame from cached registered subs); real restack %; ASIAIR calibration source wiring for apply_to on native; Download all sizes are estimates.
 
 ## Never-touch

@@ -998,6 +998,9 @@ log = logging.getLogger("stacktogether.engine")
 BACKGROUND_INTEGRATE = os.environ.get("BACKGROUND_INTEGRATE", "1") == "1"
 _integrate_state: dict[str, dict] = {}
 _integrate_state_lock = threading.Lock()
+# After a failed background integrate, wait this long before releasing the slot / accepting another
+# queue (QA 5f0ef89 P2: an unreadable cache tight-looped the worker via GET /masters/members).
+_INTEGRATE_FAIL_BACKOFF_S = 2.0
 
 
 # ---------------------------------------------------------------- lights first
@@ -1100,6 +1103,7 @@ def _integrate_worker(stack_id: str) -> None:
         _wait_quiet(stack_id)
         with _integrate_state_lock:
             sid, st["pending"] = st["pending"] or sid, None
+        failed = False
         try:
             with _background(stack_id):
                 with heavy.slot(f"integrate {stack_id}", key=("integrate", stack_id)), _lock(stack_id):
@@ -1112,21 +1116,55 @@ def _integrate_worker(stack_id: str) -> None:
                         sub = s.m["subs"].get(sid)
                         if sub and sub["status"] == "accepted":
                             s.integrate(channel=s._channel(sub))
+            with _integrate_state_lock:
+                st["error"] = None
+                st["error_sig"] = None
             _notify_party(stack_id, "stack")
         except preempt.Preempted:
             with _integrate_state_lock:  # a light came in: restack after it (it set pending itself)
                 st["pending"] = None if stopping(stack_id) else (st["pending"] or sid)
-        except Exception as exc:  # keep the worker alive; the next sub integrates again
+        except Exception as exc:  # persist error; do not requeue until ?retry=true or accepted input changes
             log.warning("background integrate failed for %s: %s", stack_id, exc)
+            failed = True
+            sig = ""
+            try:
+                sig = _integrate_input_sig(_open(stack_id))
+            except Exception:
+                pass
+            with _integrate_state_lock:
+                st["error"] = str(exc)[:200]
+                st["error_sig"] = sig
+        if failed:
+            _time.sleep(_INTEGRATE_FAIL_BACKOFF_S)
+
+
+def _integrate_input_sig(s) -> str:
+    """Identity of the stack's current accepted input, so a failed integrate is not retried until a
+    new sub / recalibration lands or GET ?retry=true (QA 5f0ef89 P2)."""
+    return ",".join(
+        f"{i}:{(s.m['subs'][i].get('masters_at') or 0)}" for i in s.accepted_ids()
+    )
 
 
 def _schedule_integrate(stack_id: str, sid: str) -> None:
     """Coalescing background stacker: one thread per stack; subs that arrive mid-run fold into the next pass
     (every pass restacks or rebuilds the running mean from all accepted subs)."""
+    sig = ""
+    try:
+        sig = _integrate_input_sig(_open(stack_id))
+    except Exception:
+        pass
     with _integrate_state_lock:
         st = _integrate_state.setdefault(stack_id, {"pending": None, "running": False})
+        st.setdefault("error", None)
+        st.setdefault("error_sig", None)
         if stopping(stack_id):
             return
+        if st.get("error") and st.get("error_sig") == sig:
+            return  # same failed input: stay in error until ?retry=true or new accepted subs/calibration
+        if st.get("error") and st.get("error_sig") != sig:
+            st["error"] = None
+            st["error_sig"] = None
         st["pending"] = "*" if st["pending"] == "*" else sid  # a full restack is not narrowed to one channel
         if st["running"]:
             return
@@ -2258,6 +2296,10 @@ def member_masters(stack_id: str, retry: bool = False, who: dict = Depends(curre
             st = _member_state.get(stack_id) or {}
             st.get("errors", {}).clear()
             st.get("error_sig", {}).clear()
+        with _integrate_state_lock:
+            ist = _integrate_state.get(stack_id) or {}
+            ist["error"] = None
+            ist["error_sig"] = None
     stale = s.stale_member_masters()
     if stale:
         _schedule_member_masters(stack_id, stale)
@@ -2277,7 +2319,12 @@ def member_masters(stack_id: str, retry: bool = False, who: dict = Depends(curre
                      **({"error": jobs["errors"][mid]} if mid in jobs["errors"] else {})})
     rows.sort(key=lambda r: -r["minutes"])
     group = s.group_metrics()  # quarantines a truncated group master instead of 500 (QA d1df8a5 SIGBUS/EOFError)
+    with _integrate_state_lock:
+        ierr = (_integrate_state.get(stack_id) or {}).get("error")
+    if ierr:
+        group["error"] = ierr
     # Rebuild the group master off the request if it was missing or unreadable; same coalescing worker as integrate.
+    # A failed integrate is not re-queued until ?retry=true or the accepted input changes (QA 5f0ef89 P2).
     if not s.frames_cleared():
         primary = s.primary_channel()
         if primary and s.accepted_ids(primary) and not s._has_master(primary):
