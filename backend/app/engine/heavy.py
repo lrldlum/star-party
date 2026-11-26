@@ -25,10 +25,61 @@ MIN_AVAIL_MB = float(os.environ.get("HEAVY_MIN_AVAIL_MB", "1536"))
 DEFER_MAX_S = float(os.environ.get("HEAVY_DEFER_MAX_S", "300"))
 POLL_S = 0.2
 
-_slot = threading.Lock()
+# One holder at a time. Waiters are granted by priority (high first) then FIFO, so a calibration waiting behind
+# member-master work always runs next (QA 42aad06 B2: a plain Lock is not FIFO and the member-master worker
+# re-acquired immediately, starving _fire_calibration for >1000 s).
+PRIORITY_HIGH = 10   # calibration / recalibrate / integrate / enhance (user-triggered stack work)
+PRIORITY_NORMAL = 5
+PRIORITY_LOW = 0     # member-master builds
+_gate = threading.Condition()
+_held = False
+_seq = 0
+_waiters: list[dict] = []
 _holder: dict = {}
 stats = {"deferred": 0, "deferred_s": 0.0, "waited_slot_s": 0.0, "runs": 0, "ran_anyway": 0, "deferred_by_kind": {},
          "last_deferral": None}
+
+
+def _priority(what: str, key, priority: int | None) -> int:
+    if priority is not None:
+        return int(priority)
+    kind = str(key[0]) if isinstance(key, tuple) and key else (what or "").split(" ")[0]
+    blob = f"{kind} {what}".lower()
+    if "member" in blob:
+        return PRIORITY_LOW
+    if any(w in blob for w in ("rebuild", "recalibrat", "calibrat", "enhance", "integrate")):
+        return PRIORITY_HIGH
+    return PRIORITY_NORMAL
+
+
+def _wake() -> None:
+    """Grant the slot to the highest-priority waiter (FIFO within a priority). Caller holds _gate."""
+    global _held
+    if _held or not _waiters:
+        return
+    _waiters.sort(key=lambda t: (-t["prio"], t["seq"]))
+    nxt = _waiters.pop(0)
+    _held = True
+    nxt["event"].set()
+
+
+def waiting(min_priority: int | None = None) -> int:
+    """How many jobs are waiting for the slot (optionally only at or above min_priority)."""
+    with _gate:
+        if min_priority is None:
+            return len(_waiters)
+        return sum(1 for t in _waiters if t["prio"] >= min_priority)
+
+
+class _SlotView:
+    """Compatibility for tests that used the old threading.Lock: ``heavy._slot.locked()``."""
+
+    def locked(self) -> bool:
+        with _gate:
+            return _held
+
+
+_slot = _SlotView()
 
 
 def _read(path: str) -> str | None:
@@ -178,35 +229,60 @@ def job_done(key) -> None:
 
 
 @contextmanager
-def slot(what: str = "heavy job", key=None):
+def slot(what: str = "heavy job", key=None, priority: int | None = None):
     """Hold the process's single heavy-job slot (and wait for memory) around one background job.
 
     ``key`` names the job across retries (e.g. ("recalibrate", stack, member, rig)): when a light preempts it
-    (preempt.Preempted) the first-deferral time is kept, so the retry does not restart the DEFER_MAX_S clock."""
+    (preempt.Preempted) the first-deferral time is kept, so the retry does not restart the DEFER_MAX_S clock.
+
+    Waiters are granted by priority then FIFO (QA 42aad06 B2). Calibration, recalibration, integrate and enhance
+    outrank member-master builds, so a queued member build always yields to a waiting calibration."""
+    global _held, _seq
+    prio = _priority(what, key, priority)
+    ev = threading.Event()
+    with _gate:
+        ticket = {"prio": prio, "seq": _seq, "event": ev, "what": what}
+        _seq += 1
+        _waiters.append(ticket)
+        _wake()
     t0 = time.monotonic()
-    while not _slot.acquire(timeout=POLL_S):
-        preempt.check()  # a light came in for this job's stack: give up the wait, the job is retried after it
-    stats["waited_slot_s"] += time.monotonic() - t0
-    prev = getattr(_tls, "job", None)
-    _tls.job = key
-    ok = False
+    acquired = False
     try:
-        _holder.update(what=what, since=time.time(), thread=threading.current_thread().name)
-        stats["runs"] += 1
-        wait_memory(what, key)
-        yield
-        ok = True
-    except preempt.Preempted:
-        raise  # retried later: keep _first_wait[key]
+        while not ev.wait(timeout=POLL_S):
+            preempt.check()  # a light came in for this job's stack: give up the wait, the job is retried after it
+        acquired = True
+        stats["waited_slot_s"] += time.monotonic() - t0
+        prev = getattr(_tls, "job", None)
+        _tls.job = key
+        ok = False
+        try:
+            _holder.update(what=what, since=time.time(), thread=threading.current_thread().name, priority=prio)
+            stats["runs"] += 1
+            wait_memory(what, key)
+            yield
+            ok = True
+        except preempt.Preempted:
+            raise  # retried later: keep _first_wait[key]
+        except BaseException:
+            ok = True  # failed for good: no retry carries the clock
+            raise
+        finally:
+            _tls.job = prev
+            _holder.clear()
+            with _gate:
+                _held = False
+                _wake()
+            if ok and key is not None:
+                job_done(key)
     except BaseException:
-        ok = True  # failed for good: no retry carries the clock
+        if not acquired:
+            with _gate:
+                if ticket in _waiters:
+                    _waiters.remove(ticket)
+                elif ev.is_set() and _held:
+                    _held = False
+                    _wake()
         raise
-    finally:
-        _tls.job = prev
-        _holder.clear()
-        _slot.release()
-        if ok and key is not None:
-            job_done(key)
 
 
 def busy() -> dict:
