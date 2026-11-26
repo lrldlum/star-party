@@ -823,7 +823,7 @@ class StackSession:
                     "fwhm": q.fwhm, "set_at": _now(), "channel": channel,
                 }
                 star_ratio = 1.0
-                np.save(self.root / "reference_lum.npy", lum)
+                write_npy_atomic(self.root / "reference_lum.npy", lum)
             else:
                 ref_xy = np.asarray(ref["stars"]).reshape(-1, 3)[:, :2]
                 transform = None
@@ -887,7 +887,7 @@ class StackSession:
                 weight = max(info.exptime, 1e-3)
             normalized = norm.apply(aligned) if params.normalize else aligned
             # no float32 copy of a float32 frame (313 MB at 26 MP); same bytes on disk
-            np.save(self.root / "cache" / f"{sid}.npy", normalized if normalized.dtype == np.float32 else normalized.astype(np.float32))
+            write_npy_atomic(self.root / "cache" / f"{sid}.npy", normalized if normalized.dtype == np.float32 else normalized.astype(np.float32))
             self._write_small(sid, normalized)  # the Live view never re-reads the 313 MB frame
             rec.update(status="accepted", reason=None, transform=transform.to_dict(),
                        normalization=norm.to_dict(), weight=float(weight),
@@ -1469,16 +1469,12 @@ class StackSession:
         except FileNotFoundError:
             pass
         a = preview_source(np.load(big, mmap_mode="r"), LIVE_PREVIEW_EDGE)
-        tmp = small.with_suffix(".tmp.npy")
-        np.save(tmp, np.ascontiguousarray(a, dtype=np.float32))
-        publish_tmp(tmp, small)
+        write_npy_atomic(small, np.ascontiguousarray(a, dtype=np.float32))
         return np.load(small, mmap_mode="r")
 
     def _write_small(self, sid: str, frame: np.ndarray) -> None:
         small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"
-        tmp = small.with_suffix(".tmp.npy")
-        np.save(tmp, np.ascontiguousarray(preview_source(frame, LIVE_PREVIEW_EDGE), dtype=np.float32))
-        publish_tmp(tmp, small)  # written after the full frame: its mtime marks it current (see _small_cache)
+        write_npy_atomic(small, np.ascontiguousarray(preview_source(frame, LIVE_PREVIEW_EDGE), dtype=np.float32))
 
     def _live_state_path(self) -> Path:
         return self.root / "cache" / "live_running.npz"
