@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-24 22:00 UTC (rig-features)
+Last updated: 2026-11-26 16:35 UTC (rig-features)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -134,6 +134,16 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - 00:45 UTC: f8fcfd1 CDS 75b2656 must-fixes 1, 2, 5 (scope narrowed by Justin to the rig-photo screens 01–06), plus partial 4/6/7/8/9/14 already done. Mobile 279 tests: 278 pass / 1 skipped. Re-shot 01–06. Not done: 10–13 must-fixes, 7 fixture, 20b bar, nice-to-haves, QA partial findings; tracked web bundle not rebuilt.
 - 01:50 UTC: QA 9b3ee71 NOT PASS fixes: c3f509e F-2 (member masters in a background heavy.slot worker; GET status only, no stack lock, coalesced, per-member invalidation; 2 tests fail on 9b3ee71), fe72985 B2 (new-rig Save keeps the rig id; retry re-sends only the photo; bottom toast; rigSave.unit.test.ts), 8f78365 build 3. Backend full 533 passed / 1 skipped; mobile 282 pass / 1 skipped; tsc clean. Then the web bundle rebuild. P3 items skipped. No IPA, no deploy.
 - 15:47 UTC: atomic master .npy writes + truncated-master GET 200 (on top of d1df8a5, no deploy). write_npy_atomic (temp in the same dir, flush/fsync, os.replace, fsync dir) for every master_linear.npy and the masters-path caches; group_metrics and other readers treat a truncated/unreadable master as missing, quarantine it to *.npy.corrupt, and GET /masters/members returns 200 and queues a rebuild. Tests in test_master_npy_atomic.py fail 4/4 on d1df8a5, pass now. Backend full 537 passed / 1 skipped; mobile 282 pass / 1 skipped; tsc clean. No frontend change, web bundle not rebuilt. P3 skipped. No IPA, no deploy.
+- 16:35 UTC (2026-11-26): QA 42aad06 NOT PASS fixes (no deploy, no IPA, 8791 left alone).
+  - `8c5eac7` B1 (P1): build_member_master no longer swallows OSError; worker persists state=error + input sig, backs off, and does not re-queue until GET ?retry=true or new input. test_qa_member_master_error.py failed on 42aad06 (member stayed `running` with repeated Permission denied) and passes now.
+  - `8e7d0f6` B2 (P1): heavy.slot is priority-then-FIFO so a waiting calibration runs next ahead of queued member-master builds. test_heavy_priority.py failed on 42aad06 (order m0,m1,m2,cal,…) and passes now.
+  - `3712eb6` cache-write gap: cache/{sid}.npy, reference_lum.npy, and the small preview caches use write_npy_atomic. test_cache_npy_atomic.py failed on 42aad06 (in-place np.save of reference_lum.npy) and passes now.
+  - Backend full command (this worktree; unlike the earlier 537/1-skipped reports, this run does **not** deselect test_webapp_unified.py):
+    `cd /workspace/astro/repo-features && nice -n 19 bash /workspace/astro/repo/deploy/testclean/sp-pytest.sh backend -q --tb=line`
+    Result: **546 passed, 1 skipped** (`test_forced_failure_for_cleanup_proof`, only with SP_FORCE_FAIL=1), **1 failed** (`test_webapp_unified::test_real_app_serves_the_export_when_present`, harness PermissionError on `/docs` — same known issue).
+    vs QA on 42aad06 (539 passed, 3 skipped, 1 env-only failure of `test_two_rigs_make_one_deeper_master`): same 543-test collection at that SHA. The two-count gap is tests they skipped that passed here, plus they failed the astrometry-index test (it passed here) and we failed the /docs webapp test (it passed on their box). This tip adds 5 tests.
+  - Mobile `npm test` 282 pass / 1 skipped; `tsc --noEmit` clean. No frontend change, web bundle not rebuilt.
+  - Live (read-only) P2 off-box incident: current api container was recreated at the Nov 25 12:37 PM ET restore, so uvicorn logs from the Nov 24 evening run are gone (no POST /api/me/rigs and no 401s in the current container). Hourly SQL backups through 9:49 PM ET Nov 24, the 12:38 PM ET Nov 25 post-restore dump, and live DB now all show exactly 1 rig: id=1, user_id=4, name "New", created 2026-11-21 10:52:42 ET; `rigs_id_seq.last_value=1`. No stray rig was created. Did not modify live data.
 - Open: native-frame member masters (now group-frame from cached registered subs); real restack %; ASIAIR calibration source wiring for apply_to on native; Download all sizes are estimates.
 
 ## Never-touch
