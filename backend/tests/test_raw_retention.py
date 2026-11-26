@@ -26,6 +26,8 @@ T_END = datetime(2026, 11, 25, 4, 0, tzinfo=timezone.utc)
 def plenty_of_disk(monkeypatch):
     monkeypatch.delenv("RAW_DISK_MIN_FREE_GB", raising=False)
     monkeypatch.delenv("RAW_KEEP_AFTER_END_HOURS", raising=False)
+    monkeypatch.delenv("RAW_KEEP_PARTIES", raising=False)
+    monkeypatch.delenv("RAW_KEEP_STACKS", raising=False)
     monkeypatch.setattr(RR, "_disk_usage", lambda p: Usage(100 * GB, 10 * GB, 90 * GB))
 
 
@@ -334,3 +336,37 @@ def test_solo_session_end_moves_with_each_upload(tmp_path):
     assert RR.sweep(FakeDB({}), tmp_path / "stacks", T_END + timedelta(hours=25)) == []
     out = RR.sweep(FakeDB({}), tmp_path / "stacks", T_END + timedelta(hours=44))
     assert [o["stack"] for o in out] == ["solo"]
+
+
+# ---------------------------------------------------------------- keep lists (Justin, Nov 26 2026: party 50 IC 342)
+
+def test_keep_lists_parse_comma_separated_ids(monkeypatch):
+    monkeypatch.setenv("RAW_KEEP_PARTIES", " 50, 7 ,nope,")
+    monkeypatch.setenv("RAW_KEEP_STACKS", " 84ad7f790beb, ")
+    assert RR.keep_parties() == {50, 7}
+    assert RR.keep_stacks() == {"84ad7f790beb"}
+    monkeypatch.delenv("RAW_KEEP_PARTIES")
+    monkeypatch.delenv("RAW_KEEP_STACKS")
+    assert RR.keep_parties() == set() and RR.keep_stacks() == set()
+
+
+def test_listed_party_is_never_purged_other_due_stacks_still_are(monkeypatch, tmp_path):
+    """Fails on 5f0ef89: RAW_KEEP_PARTIES / RAW_KEEP_STACKS are ignored and every due stack is swept.
+    After the fix, party 50 and a named stack are kept; every other due stack still follows the 1-day rule."""
+    keep, _ = _party_stack_with_masters(tmp_path, "keep50", 50)
+    other, _ = _party_stack_with_masters(tmp_path, "other", 7)
+    named, _ = _party_stack_with_masters(tmp_path, "named", 9)
+    solo = _stack(tmp_path / "stacks", "solo84", None)
+    _lights(solo, tmp_path / "solo84", 1)
+    with solo._locked():
+        for sub in solo.m["subs"].values():
+            sub["received_at"] = (T_END - timedelta(hours=1)).isoformat()
+    monkeypatch.setenv("RAW_KEEP_PARTIES", "50")
+    monkeypatch.setenv("RAW_KEEP_STACKS", "named")
+    db = FakeDB({50: _party(), 7: _party(), 9: _party()})
+    out = RR.sweep(db, tmp_path / "stacks", T_END + timedelta(hours=24))
+    assert [o["stack"] for o in out] == ["other", "solo84"]
+    assert list((keep.root / "raw").glob("*.fits")) and not StackSession(keep.root).m.get("raw_purged_at")
+    assert list((named.root / "raw").glob("*.fits")) and not StackSession(named.root).m.get("raw_purged_at")
+    assert list((other.root / "raw").glob("*.fits")) == []
+    assert list((solo.root / "raw").glob("*.fits")) == []

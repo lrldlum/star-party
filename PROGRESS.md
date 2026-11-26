@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-26 16:35 UTC (rig-features)
+Last updated: 2026-11-26 18:55 UTC (retention-keep, not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -37,7 +37,19 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   Expo login (account polaroytech).
 
 ## Known
-- **Live:**
+- **Live (current):** api + worker images are rig-features `5f0ef89` (sha256:2b664c94a815...). This `retention-keep`
+  branch is **not live**. Justin's OK is being asked via Chief Of Staff. Until it is deployed, the 5f0ef89 sweep
+  will still purge party 50's stack `84ad7f790beb` from 2026-11-27 16:12:49 UTC (11:12:49 AM ET). A verified copy
+  of that stack is at `/workspace/astro/backups/keep-party50-ic342/`.
+- **This branch (`retention-keep`, from exactly 5f0ef89, does not include `3efdc7e`):** `RAW_KEEP_PARTIES` and
+  `RAW_KEEP_STACKS` are honored by `sweep()`. Everything else keeps the 1-day rule. Box config (not a secret):
+  `/workspace/astro/raw-keep.env` (`RAW_KEEP_PARTIES=50`), read by compose via `--env-file` and
+  `/workspace/astro/docker-compose.raw-keep.yml`. Deploy / rollback / dry-run:
+  `/workspace/astro/deploy-tools-retention-keep/` (rollback target is `5f0ef89`).
+  Fail-before: the two new tests failed on 5f0ef89 (`keep_parties` missing; sweep purged `keep50` and `named`).
+  Pass-after and `tests/test_raw_retention.py`: 21 passed. Full backend via `sp-pytest.sh`: 546 passed, 3 skipped,
+  1 env-only failure (`test_real_app_serves_the_export_when_present`, `/docs` not mounted in the harness — same as 5f0ef89).
+- **Live (earlier notes below may lag the 5f0ef89 deploy):**
   - main `3d6cfb0`, which merged `tunnel-ready-check` `6e45c72`.
   - deploy/box scripts are live from this tree. api/worker images are still built from `a1b5c85`.
   - The backend code is the same, but the SPA export changed in `b1c8d1d`; it ships only with the next approved image build.
@@ -89,7 +101,11 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   /workspace/astro/backups/predeploy-v5-20261124_125520/README.txt (v5 engine).
 
 ## Next
-1. **IPA rebuild from main (build 2: P2-1, P3-1, P3-2, P3-3 fixes), via Chief Of Staff.**
+1. **Deploy `retention-keep` only after Justin's OK (via Chief Of Staff).** Live stays on 5f0ef89 until then.
+   Command: `bash /workspace/astro/deploy-tools-retention-keep/deploy.sh`. Then
+   `bash /workspace/astro/deploy-tools-retention-keep/dry-run-keep.sh`. Rollback:
+   `bash /workspace/astro/deploy-tools-retention-keep/rollback.sh`. Deadline: 11:12 AM ET on Nov 27.
+2. **IPA rebuild from main (build 2: P2-1, P3-1, P3-2, P3-3 fixes), via Chief Of Staff.**
    - Run `npm run bump-build` first for any later build, and `npm run test:release-bundle`.
    - Justin runs `eas login` (polaroytech) on his Mac.
    - Unpack `git archive HEAD:mobile` from main, then `eas build --platform ios --profile preview --local`, then

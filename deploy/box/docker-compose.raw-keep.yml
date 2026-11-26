@@ -1,0 +1,17 @@
+# Override for the live compose project: give the worker (and api, same appenv image)
+# RAW_KEEP_PARTIES from /workspace/astro/raw-keep.env. Used as:
+#   docker compose --env-file /workspace/astro/raw-keep.env \
+#     -f docker-compose.yml -f /workspace/astro/docker-compose.raw-keep.yml ...
+services:
+  api:
+    env_file:
+      - /workspace/astro/raw-keep.env
+    environment:
+      RAW_KEEP_PARTIES: ${RAW_KEEP_PARTIES:-50}
+      RAW_KEEP_STACKS: ${RAW_KEEP_STACKS:-}
+  worker:
+    env_file:
+      - /workspace/astro/raw-keep.env
+    environment:
+      RAW_KEEP_PARTIES: ${RAW_KEEP_PARTIES:-50}
+      RAW_KEEP_STACKS: ${RAW_KEEP_STACKS:-}

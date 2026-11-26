@@ -16,6 +16,8 @@ Gaps closed (Justin, Nov 24 2026 22:44 UTC):
   provenance.json written first (so the masters are still matched by the library), reference_*.
 * Solo stacks (no party) get the same rule measured from the solo session end = the last upload to the stack
   (a light or calibration frame; the stack creation time if there is none): deleted 1 day after that.
+* RAW_KEEP_PARTIES (comma-separated party ids) and RAW_KEEP_STACKS (comma-separated stack directory names) are
+  never purged. Everything else still follows the 1-day rule. Unset or empty means no exemptions.
 * Once the frames are cleared the stack is read-only for pixels: re-stacking, re-calibration and new lights are
   refused with FRAMES_CLEARED (the masters stay downloadable). ``frames_cleared(m)`` tells the app.
 """
@@ -36,6 +38,23 @@ def keep_after_end() -> timedelta:
 
 def min_free_bytes() -> int:
     return int(float(os.environ.get("RAW_DISK_MIN_FREE_GB", "15")) * GB)
+
+
+def keep_parties() -> set[int]:
+    """Party ids in RAW_KEEP_PARTIES (comma-separated) whose raws the sweep must never delete."""
+    return {int(x) for x in os.environ.get("RAW_KEEP_PARTIES", "").split(",") if x.strip().isdigit()}
+
+
+def keep_stacks() -> set[str]:
+    """Stack ids in RAW_KEEP_STACKS (comma-separated) whose raws the sweep must never delete."""
+    return {x.strip() for x in os.environ.get("RAW_KEEP_STACKS", "").split(",") if x.strip()}
+
+
+def _kept(stack_dir: Path, m: dict) -> bool:
+    if Path(stack_dir).name in keep_stacks():
+        return True
+    pid = m.get("party_id")
+    return pid is not None and int(pid) in keep_parties()
 
 
 def _disk_usage(path: Path):  # monkeypatched in tests
@@ -166,7 +185,8 @@ def _has_frames(d: Path) -> bool:
 
 def sweep(db, stacks_root: Path, now: datetime | None = None) -> list[dict]:
     """Purge the frames of every party stack whose party ended more than RAW_KEEP_AFTER_END_HOURS ago, and of every
-    solo stack whose last upload is that old."""
+    solo stack whose last upload is that old. Stacks listed in RAW_KEEP_STACKS, or whose party is in
+    RAW_KEEP_PARTIES, are never purged."""
     from ..models import Party
     now = now or datetime.now(timezone.utc)
     out = []
@@ -180,6 +200,8 @@ def sweep(db, stacks_root: Path, now: datetime | None = None) -> list[dict]:
         except ValueError:
             continue
         if m.get("raw_purged_at") or not _has_frames(d):
+            continue
+        if _kept(d, m):
             continue
         pid = m.get("party_id")
         if pid:

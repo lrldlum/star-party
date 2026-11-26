@@ -69,6 +69,10 @@ services:
       # this much memory is available (host MemAvailable and the container's own limit), at most HEAVY_DEFER_MAX_S
       HEAVY_MIN_AVAIL_MB: "1536"
       HEAVY_DEFER_MAX_S: "300"
+      # Raw-retention keep lists (not secrets). Compose interpolates these from /workspace/astro/raw-keep.env
+      # via `docker compose --env-file` (see deploy-tools-retention-keep). Empty means the 1-day rule only.
+      RAW_KEEP_PARTIES: ${RAW_KEEP_PARTIES:-}
+      RAW_KEEP_STACKS: ${RAW_KEEP_STACKS:-}
     ports:
       - "8741:8741"
     volumes:
