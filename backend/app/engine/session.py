@@ -2131,6 +2131,11 @@ class StackSession:
         calibrated with, change (not on every stack version, i.e. not on every other member's light)."""
         return ",".join(f"{i}:{self.m['subs'][i].get('masters_at') or 0}" for i in sorted(cids))
 
+    def _member_input_sig(self, mid: str) -> str:
+        """Identity of this member's current accepted input, used so a failed build is not retried until the
+        input changes or GET ?retry=true (QA 42aad06 B1)."""
+        return "|".join(f"{ch}:{self._member_sig(cids)}" for ch, cids in sorted(self._member_channels(mid).items()))
+
     def member_masters(self, build: bool = False) -> dict:
         """SPEC 3.1: each member's own master from only their accepted subs (built from the registered subs, i.e. in
         the shared frame; native-frame masters need the raws and are a later step). Returns member -> channel ->
@@ -2171,7 +2176,7 @@ class StackSession:
         if self.frames_cleared():
             return 0
         params = IntegrationParams.from_dict(self.m["integration"])
-        n = 0
+        n, failed = 0, None
         for ch, cids in self._member_channels(mid).items():
             sig = self._member_sig(cids)
             info = ((self.m.get("member_masters") or {}).get(mid) or {}).get(ch) or {}
@@ -2181,7 +2186,9 @@ class StackSession:
             try:
                 res = integrate(self._frames(cids), [self.m["subs"][i]["weight"] for i in cids], params)
             except (OSError, ValueError) as exc:
+                # QA 42aad06 B1: do not swallow — the worker persists state=error and will not tight-loop the slot.
                 log.warning("member master %s/%s failed: %s", mid, ch, exc)
+                failed = exc
                 continue
             image = res.image
             if ch != COLOR and ch != OTHER and image.ndim == 3:
@@ -2196,6 +2203,8 @@ class StackSession:
                     self.m.setdefault("member_masters", {}).setdefault(mid, {})[ch] = {
                         "sig": sig, "at": _now(), "subs": len(cids), "metrics": master_metrics(image)}
                     n += 1
+        if failed is not None:
+            raise failed
         return n
 
     def group_metrics(self) -> dict:

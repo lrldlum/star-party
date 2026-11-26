@@ -2150,8 +2150,10 @@ def _member_masters_access(s: StackSession, who: dict, member: str) -> None:
 # QA 9b3ee71 F-2 (P1): member masters are built by one background worker per stack under heavy.slot (one heavy job
 # per process, memory-gated, preempted by lights), never in a request. Repeat invalidations coalesce: a member that
 # is already queued or running is not queued again; one that goes stale mid-build is rebuilt once afterwards.
-_member_state: dict[str, dict] = {}  # stack -> {"pending": [mid, ...], "running": mid | None, "worker": bool, "errors": {mid: str}}
+_member_state: dict[str, dict] = {}  # stack -> {pending, running, worker, errors, error_sig, last_fail_at}
 _member_state_lock = threading.Lock()
+# After a failed member build, wait this long before taking the slot for another member (QA 42aad06 B1).
+_MEMBER_FAIL_BACKOFF_S = 2.0
 
 
 def _member_worker(stack_id: str) -> None:
@@ -2163,33 +2165,62 @@ def _member_worker(stack_id: str) -> None:
                 return
             mid = st["pending"].pop(0)
             st["running"] = mid
+        failed = False
         try:
             with _background(stack_id):
-                with heavy.slot(f"member master {stack_id}", key=("member_master", stack_id, mid)):
+                with heavy.slot(f"member master {stack_id}", key=("member_master", stack_id, mid),
+                                priority=heavy.PRIORITY_LOW):
                     preempt.check()
                     _open(stack_id).build_member_master(mid)
             with _member_state_lock:
                 st["errors"].pop(mid, None)
+                st.setdefault("error_sig", {}).pop(mid, None)
         except preempt.Preempted:
             with _member_state_lock:  # a light came in: build after it
                 if mid not in st["pending"]:
                     st["pending"].insert(0, mid)
-        except Exception as exc:  # keep the worker alive; the next GET re-queues it
+        except Exception as exc:  # persist error; do not requeue until ?retry=true or this member's input changes
             log.warning("member master build failed for %s/%s: %s", stack_id, mid, exc)
+            failed = True
+            sig = ""
+            try:
+                sig = _open(stack_id)._member_input_sig(mid)
+            except Exception:
+                pass
             with _member_state_lock:
                 st["errors"][mid] = str(exc)[:200]
+                st.setdefault("error_sig", {})[mid] = sig
         finally:
             with _member_state_lock:
                 st["running"] = None
+        # Back off after a failure so a bad member cannot tight-loop heavy.slot (QA 42aad06 B1).
+        # The release above also lets a waiting calibration take the slot before the next member (B2).
+        if failed:
+            _time.sleep(_MEMBER_FAIL_BACKOFF_S)
 
 
 def _schedule_member_masters(stack_id: str, mids) -> None:
+    sigs = {}
+    try:
+        s = _open(stack_id)
+        sigs = {mid: s._member_input_sig(mid) for mid in mids}
+    except Exception:
+        pass
     with _member_state_lock:
-        st = _member_state.setdefault(stack_id, {"pending": [], "running": None, "worker": False, "errors": {}})
+        st = _member_state.setdefault(stack_id, {"pending": [], "running": None, "worker": False,
+                                                 "errors": {}, "error_sig": {}})
+        st.setdefault("errors", {})
+        st.setdefault("error_sig", {})
         if stopping(stack_id):
             return
         for mid in mids:
-            if mid not in st["pending"] and mid != st["running"] and mid not in st["errors"]:
+            if mid in st["errors"]:
+                # Same input as the failed build: stay in error until GET ?retry=true or new subs/calibration.
+                if st["error_sig"].get(mid) == sigs.get(mid):
+                    continue
+                st["errors"].pop(mid, None)
+                st["error_sig"].pop(mid, None)
+            if mid not in st["pending"] and mid != st["running"]:
                 st["pending"].append(mid)
         if st["worker"] or not st["pending"]:
             return
@@ -2224,7 +2255,9 @@ def member_masters(stack_id: str, retry: bool = False, who: dict = Depends(curre
     built = s.member_masters(build=False)
     if retry:
         with _member_state_lock:
-            (_member_state.get(stack_id) or {}).get("errors", {}).clear()
+            st = _member_state.get(stack_id) or {}
+            st.get("errors", {}).clear()
+            st.get("error_sig", {}).clear()
     stale = s.stale_member_masters()
     if stale:
         _schedule_member_masters(stack_id, stale)
