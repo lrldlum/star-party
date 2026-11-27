@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-27 15:45 UTC (cuda-stacker QA 90334e1 fixes, off-live, not deployed)
+Last updated: 2026-11-27 17:30 UTC (cuda-stacker QA e6ff72b N1-N5 fixes, off-live, not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -207,6 +207,19 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   - setup.ps1 stops if venv python.exe is missing or `benchmark.py --check` fails (P2-1; pwsh scenario test skips
     without pwsh); README rewritten (P3-6).
   - Shim: `cupy._fake.nan_on`, `FAKE_CUPY_TOTAL_MB`, views count 0 bytes.
+- QA e6ff72b (CHANGES REQUIRED, small; /workspace/reviewer/starparty/qa_cuda_e6ff72b.md) fixed; new tests fail on
+  e6ff72b, pass now (/workspace/astro/cuda-bench/fails-before-e6ff72b.txt):
+  - N1: temp prefix `spcb-run-`; the stale sweep deletes only folders whose owner.pid names a dead PID (also legacy
+    `starparty-cuda-bench-*` temp dirs), never pid-less / unreadable ones, never the kit folder or its parents.
+  - N2: setup.ps1 prints + saves `sys._base_executable` (python-for-nvidia-setting.txt); results.json records
+    python_executable / python_base_executable; README step 5 = Global Settings (revertible) or that base file.
+  - N3: spill = nvidia-smi >= 93 % of total, or simultaneous CuPy pool bytes (shared array summed by the parent) +
+    k CUDA contexts (measured via nvidia-smi before/after worker start, else 0.5 GB each assumed) >= 93 %;
+    SUSPECT flag when GPU phase time per stack > 2x the x1 level.
+  - N4: GPU integrate raises GpuResultError when center (count >= 1), sigma or the per-pixel spread (count >= 2)
+    or the noise floor is non-finite; CPU path untouched.
+  - N5: 3.14 blocker is the NumPy 2.1.3 pin. Kit version + synthetic data v2 in results/summary; older zips not
+    comparable.
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.
