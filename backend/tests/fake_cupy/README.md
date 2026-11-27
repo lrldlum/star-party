@@ -11,6 +11,7 @@ It is deliberately strict, like real CuPy:
 - so a missing `cp.asarray` / `cp.asnumpy` fails here the same way it would on a GPU.
 
 Extras for tests: `cupy._fake.fail_on = "affine_transform"` makes that call raise (fallback tests);
-`FAKE_CUPY_MEM_LIMIT_MB` makes allocations past the limit raise `cupy.cuda.memory.OutOfMemoryError`;
+`FAKE_CUPY_MEM_LIMIT_MB` makes allocations past the limit raise `cupy.cuda.memory.OutOfMemoryError`
+(`FAKE_CUPY_SHARED_DIR` shares that limit across processes); `FAKE_CUPY_CALL_LOG=file` appends call counts at exit;
 `cupy._fake.calls` counts calls per function; the default memory pool reports live / peak "device" bytes.
 It says nothing about real GPU speed or float rounding on a GPU.

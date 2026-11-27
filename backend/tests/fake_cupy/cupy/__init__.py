@@ -31,6 +31,18 @@ class _FakeState:
 
 _fake = _FakeState()
 
+if os.environ.get("FAKE_CUPY_CALL_LOG"):  # evidence for a whole test run: append this process's call counts at exit
+    import atexit as _atexit
+    import json as _json
+
+    def _dump_calls(path=os.environ["FAKE_CUPY_CALL_LOG"]):
+        try:
+            with open(path, "a") as f:
+                f.write(_json.dumps({"pid": os.getpid(), "calls": dict(_fake.calls)}) + "\n")
+        except OSError:
+            pass
+    _atexit.register(_dump_calls)
+
 
 def _limit_bytes():
     mb = os.environ.get("FAKE_CUPY_MEM_LIMIT_MB", "").strip()
