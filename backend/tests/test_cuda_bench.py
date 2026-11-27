@@ -206,7 +206,7 @@ def test_killed_run_leaves_no_workers_and_the_next_run_sweeps_its_temp(tmp_path)
     pids, t0 = [], time.time()
     try:
         while time.time() - t0 < 180 and proc.poll() is None:
-            pf = [f for f in tdir.glob("starparty-cuda-bench-*/worker-*.pid")]
+            pf = [f for f in tdir.glob("spcb-run-*/worker-*.pid")]
             if len(pf) >= 3:  # warm-up worker + the two level workers
                 pids = [int(f.read_text()) for f in pf]
                 live = [x for x in pids if _alive(x)]
@@ -225,7 +225,7 @@ def test_killed_run_leaves_no_workers_and_the_next_run_sweeps_its_temp(tmp_path)
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-    stale = list(tdir.glob("starparty-cuda-bench-*"))
+    stale = list(tdir.glob("spcb-run-*"))
     assert len(stale) == 1 and (stale[0] / "owner.pid").read_text() == str(proc.pid)
     p, res, summary, _ = _run(tmp_path, "--frames", "2", "--concurrency", "1", "--skip-cpu")
     assert p.returncode == 0, p.stdout[-3000:]
@@ -233,24 +233,71 @@ def test_killed_run_leaves_no_workers_and_the_next_run_sweeps_its_temp(tmp_path)
     _assert_clean(res, tdir)
 
 
+def _dead_pid():
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def _backdate(d, hours=2):
+    t = time.time() - hours * 3600
+    for root, dirs, files in os.walk(d):
+        for n in dirs + files:
+            os.utime(os.path.join(root, n), (t, t))
+    os.utime(d, (t, t))
+
+
 def test_stale_sweep_keeps_folders_of_running_benchmarks(tmp_path):
     bench = _bench_module()
-    mine = tmp_path / "starparty-cuda-bench-live"
+    mine = tmp_path / "spcb-run-live"
     mine.mkdir()
     (mine / "owner.pid").write_text(str(os.getpid()))
     (mine / "f").write_bytes(b"x" * 1000)
-    dead = subprocess.Popen([sys.executable, "-c", "pass"])
-    dead.wait()
-    gone = tmp_path / "starparty-cuda-bench-dead"
+    gone = tmp_path / "spcb-run-dead"
     gone.mkdir()
-    (gone / "owner.pid").write_text(str(dead.pid))
+    (gone / "owner.pid").write_text(str(_dead_pid()))
     (gone / "f").write_bytes(b"x" * 5000)
-    young = tmp_path / "starparty-cuda-bench-nopid"  # being created right now: no owner.pid yet
+    legacy = tmp_path / "starparty-cuda-bench-abc123"  # temp folder of the e6ff72b zip, owner dead
+    legacy.mkdir()
+    (legacy / "owner.pid").write_text(str(_dead_pid()))
+    young = tmp_path / "spcb-run-nopid"  # being created right now: no owner.pid yet
     young.mkdir()
+    garbage = tmp_path / "spcb-run-garbage"
+    garbage.mkdir()
+    (garbage / "owner.pid").write_text("not a pid")
     other = tmp_path / "something-else"
     other.mkdir()
+    for d in (mine, gone, legacy, young, garbage, other):
+        _backdate(d)
     freed = bench.sweep_stale_temp(tmp_path, log=lambda m: None)
-    assert freed >= 5000 and not gone.exists() and mine.exists() and young.exists() and other.exists()
+    assert freed >= 5000 and not gone.exists() and not legacy.exists()
+    assert mine.exists() and young.exists() and garbage.exists() and other.exists()
+
+
+def test_stale_sweep_never_deletes_the_unzipped_kit(tmp_path):
+    """QA e6ff72b N1: the kit folder is named starparty-cuda-bench-<sha>; with --temp-dir pointing at the folder
+    it was unzipped into (or the kit unzipped into %TEMP%), the old sweep age-deleted it, venv and results too."""
+    kit = tmp_path / "starparty-cuda-bench-e6ff72b"
+    (kit / "venv" / "Scripts").mkdir(parents=True)
+    (kit / "venv" / "Scripts" / "python.exe").write_bytes(b"MZ")
+    (kit / "results" / "20261127-120000").mkdir(parents=True)
+    (kit / "results" / "20261127-120000" / "summary.txt").write_text("earlier run")
+    _backdate(kit)
+    p, res, summary, _ = _run(tmp_path, "--frames", "2", "--cpu-only", "--cpu-concurrency", "1",
+                              "--temp-dir", str(tmp_path))
+    assert p.returncode == 0, p.stdout[-3000:]
+    assert (kit / "venv" / "Scripts" / "python.exe").exists() and (kit / "results" / "20261127-120000").exists()
+    assert res["stale_temp_freed_bytes"] == 0 and "Removed a leftover" not in p.stdout
+    assert not list(tmp_path.glob("spcb-run-*"))  # its own temp folder was cleaned
+
+
+def test_stale_sweep_skips_its_own_folder_and_parents(tmp_path, monkeypatch):
+    bench = _bench_module()
+    kit = tmp_path / "starparty-cuda-bench-kit"  # even a dead owner.pid inside the script's own folder doesn't make it stale
+    (kit / "sub").mkdir(parents=True)
+    (kit / "owner.pid").write_text(str(_dead_pid()))
+    monkeypatch.setattr(bench, "HERE", kit / "sub")
+    assert bench.sweep_stale_temp(tmp_path, log=lambda m: None) == 0 and kit.exists()
 
 
 class _FakeKernel32:

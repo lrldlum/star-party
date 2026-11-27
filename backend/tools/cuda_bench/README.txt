@@ -44,7 +44,7 @@ Notes
 - Quicker test run: open a Command Prompt in this folder and run   run_benchmark.bat --frames 10 --concurrency 1,2
 - Only GPU:  run_benchmark.bat --skip-cpu         Only CPU (e.g. if CUDA setup failed):  run_benchmark.bat --cpu-only
 - Temporary data is deleted at the end, after an error, and after Ctrl-C. If a run was cut off anyway (power loss,
-  window closed), the next run deletes the leftover starparty-cuda-bench-* folder in TEMP and says how much it freed.
+  window closed), the next run deletes its leftover spcb-run-* folder in TEMP and says how much it freed.
   You can also delete those folders in %TEMP% by hand.
 - Nothing here needs admin rights or changes system settings (step 5 is a per-program setting you choose).
 - To remove everything, delete this folder (and Python if you installed it only for this).

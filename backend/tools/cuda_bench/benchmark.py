@@ -156,14 +156,18 @@ def make_frames(folder: Path, n: int, width: int, height: int, seed: int = 7, lo
 class _GpuSampler(threading.Thread):
     """Polls the CuPy memory pool: peak bytes held by this process's stack (allocations + pool cache)."""
 
-    def __init__(self, cp):
+    def __init__(self, cp, live_slot=None):
         super().__init__(daemon=True)
         self.cp, self.peak, self.peak_used, self.stop = cp, 0, 0, threading.Event()
+        self.live_slot = live_slot  # (shared array, index): the parent sums the live bytes of all stacks at once
 
     def sample(self):
         pool = self.cp.get_default_memory_pool()
-        self.peak = max(self.peak, int(pool.total_bytes()))
+        total = int(pool.total_bytes())
+        self.peak = max(self.peak, total)
         self.peak_used = max(self.peak_used, int(pool.used_bytes()))
+        if self.live_slot is not None:
+            self.live_slot[0][self.live_slot[1]] = total
 
     def run(self):
         while not self.stop.wait(0.02):
@@ -200,7 +204,7 @@ def run_stack(job: dict) -> dict:
             res["error"] = f"CUDA backend not available: {gpu.reason()}"
             return res
         cp = mods[0]
-        sampler = _GpuSampler(cp)
+        sampler = _GpuSampler(cp, _LIVE_SLOT)
         sampler.start()
     work = Path(job["work"])
     work.mkdir(parents=True, exist_ok=True)
@@ -273,6 +277,9 @@ def run_stack(job: dict) -> dict:
         if not res["oom"]:
             res["traceback"] = traceback.format_exc(limit=6)
     finally:
+        slow = os.environ.get("STARPARTY_BENCH_TEST_SLOW_GPU")  # test hook: pretend shared stacks spill
+        if slow and job.get("k", 1) > 1 and job["backend"] == "cuda":
+            T["integrate"] += float(slow)
         res["times"] = {k: round(v, 3) for k, v in T.items()}
         res["total_s"] = round(time.perf_counter() - t_all, 3)
         if sampler is not None:
@@ -303,7 +310,13 @@ def _parent_watchdog(work: Path):
     threading.Thread(target=watch, daemon=True).start()
 
 
-def _worker(job, q, ready_q, start_evt):
+_LIVE_SLOT = None  # set in a worker process: (shared int64 array, this stack's index)
+
+
+def _worker(job, q, ready_q, start_evt, live=None):
+    global _LIVE_SLOT
+    if live is not None:
+        _LIVE_SLOT = (live, job["index"])
     try:
         try:
             Path(job["tmp"], f"worker-{os.getpid()}.pid").write_text(str(os.getpid()))
@@ -447,14 +460,16 @@ def run_level(backend, k, frames, tmp, args, save_final=None, log=print) -> dict
     ready_q = ctx.Queue()
     start = ctx.Event()
     base_used = None
+    live = ctx.Array("q", k, lock=False) if backend == "cuda" else None  # live CuPy pool bytes per stack
     if backend == "cuda":  # idle GPU memory before the workers create their CUDA contexts
         rows = nvidia_smi("memory.used")
         base_used = float(rows[args.gpu_index][0]) if rows and len(rows) > args.gpu_index else None
     procs = []
     for j in range(k):
         job = {"backend": backend, "frames": [str(p) for p in frames], "work": str(tmp / f"work_{backend}_{k}_{j}"),
-               "label": f"{backend} x{k} #{j + 1}", "save_final": save_final if j == 0 else None, "tmp": str(tmp)}
-        p = ctx.Process(target=_worker, args=(job, q, ready_q, start), daemon=True)
+               "label": f"{backend} x{k} #{j + 1}", "save_final": save_final if j == 0 else None, "tmp": str(tmp),
+               "index": j, "k": k}
+        p = ctx.Process(target=_worker, args=(job, q, ready_q, start, live), daemon=True)
         p.start()
         procs.append(p)
     ready, t_ready = 0, time.time()
@@ -465,9 +480,17 @@ def run_level(backend, k, frames, tmp, args, save_final=None, log=print) -> dict
         except Exception:
             if all(not p.is_alive() for p in procs):
                 break
+    ctx_bytes = None
+    if backend == "cuda" and base_used is not None:  # QA e6ff72b N3: CUDA contexts (+ libraries) of the k workers
+        rows = nvidia_smi("memory.used")
+        if rows and len(rows) > args.gpu_index:
+            ctx_bytes = max(0.0, float(rows[args.gpu_index][0]) - base_used) * 1024 ** 2
     smi = SmiSampler(args.gpu_index) if backend == "cuda" else None
     if smi is not None:
         smi.start()
+    concurrent = _LiveSum(live) if live is not None else None
+    if concurrent is not None:
+        concurrent.start()
     t0 = time.perf_counter()
     start.set()
     results = []
@@ -484,12 +507,35 @@ def run_level(backend, k, frames, tmp, args, save_final=None, log=print) -> dict
         if smi is not None:
             smi.stop.set()
             smi.join(timeout=2)
+        if concurrent is not None:
+            concurrent.stop.set()
+            concurrent.join(timeout=2)
         for j in range(k):
             shutil.rmtree(tmp / f"work_{backend}_{k}_{j}", ignore_errors=True)
     ok = [r for r in results if r.get("ok")]
     level = {"backend": backend, "concurrency": k, "frames_per_stack": len(frames), "wall_s": round(wall, 2),
              "ok": len(ok) == k, "oom": any(r.get("oom") for r in results), "stacks": results}
+    if concurrent is not None:
+        level["gpu_pool_peak_concurrent_bytes"] = concurrent.peak
+    if ctx_bytes is not None:
+        level["cuda_context_bytes_measured"] = int(ctx_bytes)
     return _finish_level(level, ok, results, backend, smi, base_used, k, wall, log, args)
+
+
+class _LiveSum(threading.Thread):
+    """Peak of the SUM of the stacks' live CuPy pool bytes at the same moment (QA e6ff72b N3: adding each stack's
+    own peak overstates use, the peaks don't coincide)."""
+
+    def __init__(self, live):
+        super().__init__(daemon=True)
+        self.live, self.peak, self.stop = live, 0, threading.Event()
+
+    def run(self):
+        while True:
+            self.peak = max(self.peak, int(sum(self.live)))
+            if self.stop.wait(0.02):
+                self.peak = max(self.peak, int(sum(self.live)))
+                return
 
 
 def _collect(q, procs, results, k, deadline):
@@ -507,7 +553,10 @@ def _collect(q, procs, results, k, deadline):
                                     "error": f"worker exited with code {p.exitcode}"})
 
 
-SPILL_FRACTION = 0.97
+SPILL_FRACTION = 0.93  # QA e6ff72b N3: WDDM keeps headroom, a spilling card can level off below 97 %
+CONTEXT_BYTES_ASSUMED = 0.5 * 1024 ** 3  # per process, when nvidia-smi can't measure it
+SLOW_FACTOR = 2.0  # GPU phase time per stack vs the x1 level
+GPU_PHASES = ("debayer", "warp", "integrate")
 
 
 def _finish_level(level, ok, results, backend, smi, base_used, k, wall, log, args=None):
@@ -531,25 +580,45 @@ def _finish_level(level, ok, results, backend, smi, base_used, k, wall, log, arg
             level["gpu_clock_sm_min_mhz"] = smi.clock_min
             level["gpu_clock_sm_max_mhz"] = smi.clock_max
             level["gpu_power_max_w"] = smi.power_max
-        # QA 90334e1 P2-3: Windows drivers may spill CUDA memory into shared system RAM instead of raising out-of-
-        # memory ("CUDA - Sysmem Fallback Policy"). VRAM at ~97 % of total, or more CuPy memory than the card has,
-        # means this level may have run from system RAM: its time is not representative and it does not count.
+        # QA 90334e1 P2-3 / e6ff72b N3: Windows drivers may spill CUDA memory into shared system RAM instead of
+        # raising out-of-memory ("CUDA - Sysmem Fallback Policy"). VRAM at >= 93 % of total (nvidia-smi, whole GPU),
+        # or CuPy memory in use at the same moment + the k CUDA contexts >= 93 % of the card, means this level may
+        # have run from system RAM: its time is not representative and it does not count.
         why = []
         if smi is not None and smi.peak is not None and smi.total:
             if smi.peak >= SPILL_FRACTION * smi.total:
                 why.append(f"VRAM {smi.peak:.0f} of {smi.total:.0f} MiB in use")
         dev_total = getattr(args, "device_total_bytes", None) if args is not None else None
-        if dev_total and level["gpu_pool_peak_sum_bytes"] >= SPILL_FRACTION * dev_total:
-            why.append(f"CuPy held {level['gpu_pool_peak_sum_bytes'] / 1024 ** 3:.2f} GB of a "
-                       f"{dev_total / 1024 ** 3:.2f} GB card")
+        pool_now = level.get("gpu_pool_peak_concurrent_bytes", level["gpu_pool_peak_sum_bytes"])
+        ctx = level.get("cuda_context_bytes_measured")
+        level["cuda_context_bytes_used_for_check"] = int(ctx if ctx is not None else k * CONTEXT_BYTES_ASSUMED)
+        level["cuda_context_measured"] = ctx is not None
+        need = pool_now + level["cuda_context_bytes_used_for_check"]
+        if dev_total and need >= SPILL_FRACTION * dev_total:
+            why.append(f"CuPy held {pool_now / 1024 ** 3:.2f} GB at once + {k} CUDA context(s) "
+                       f"{level['cuda_context_bytes_used_for_check'] / 1024 ** 3:.2f} GB"
+                       f"{'' if ctx is not None else ' (assumed)'} of a {dev_total / 1024 ** 3:.2f} GB card")
         if why:
             level["spilled"] = True
             level["spill_reason"] = "; ".join(why) + " - Windows may be using system RAM (sysmem fallback)"
+        # timing signal: GPU work per stack much slower than a single stack suggests spilling (or heavy throttling)
+        if ok:
+            phase = sum(sum(r["times"].get(p, 0.0) for p in GPU_PHASES) for r in ok) / len(ok)
+            level["gpu_phase_s_per_stack"] = round(phase, 3)
+            ref = getattr(args, "gpu_x1_phase_s", None) if args is not None else None
+            if k == 1 and args is not None and ref is None:
+                args.gpu_x1_phase_s = phase
+            elif ref and k > 1 and phase > SLOW_FACTOR * ref:
+                level["suspect_spill"] = True
+                level["suspect_reason"] = (f"GPU steps took {phase:.1f} s per stack vs {ref:.1f} s alone "
+                                           f"(> {SLOW_FACTOR:.0f}x): possible spill to system RAM or throttling; "
+                                           "check the temperature/clock line")
     errs = [r.get("error") for r in results if r.get("error")]
     if errs:
         level["errors"] = errs
     log(f"  {backend} x{k}: wall {wall:.1f} s, ok {len(ok)}/{k}" + (" (GPU out of memory)" if level["oom"] else "")
         + (f" (SPILLED/INVALID: {level['spill_reason']})" if level.get("spilled") else "")
+        + (f" (SUSPECT: {level['suspect_reason']})" if level.get("suspect_spill") else "")
         + (f", errors: {errs[0]}" if errs and not level["oom"] else ""))
     return level
 
@@ -613,6 +682,8 @@ def summary_text(R: dict) -> str:
         note = "OK" if lv["ok"] else ("GPU OUT OF MEMORY" if lv["oom"] else "FAILED")
         if lv.get("spilled"):
             note = "SPILLED/INVALID (VRAM full, see below)"
+        if lv.get("suspect_spill") and not lv.get("spilled"):
+            note += "; SUSPECT: slow GPU steps (see below)"
         if lv.get("comparable") is False:
             note += "; fewer frames: NOT comparable"
         if lv.get("skipped"):
@@ -637,7 +708,11 @@ def summary_text(R: dict) -> str:
         smi = (f", nvidia-smi peak {lv['nvidia_smi_peak_used_mib']:.0f} MiB (+{lv.get('nvidia_smi_peak_added_mib', 0):.0f} MiB over idle,"
                " includes ~0.3-0.5 GB CUDA context per process)") if lv.get("nvidia_smi_peak_used_mib") is not None else ""
         L.append(f"  x{lv['concurrency']}: CuPy pool peak per stack {_gb(lv.get('gpu_pool_peak_per_stack_bytes'))},"
-                 f" all stacks {_gb(lv.get('gpu_pool_peak_sum_bytes'))}{smi}")
+                 f" all stacks at once {_gb(lv.get('gpu_pool_peak_concurrent_bytes', lv.get('gpu_pool_peak_sum_bytes')))}"
+                 f", CUDA contexts {_gb(lv.get('cuda_context_bytes_used_for_check'))}"
+                 f"{'' if lv.get('cuda_context_measured') else ' (assumed)'}{smi}")
+        if lv.get("suspect_spill"):
+            L.append(f"      SUSPECT: {lv['suspect_reason']}")
         if lv.get("gpu_temp_max_c") is not None or lv.get("gpu_clock_sm_max_mhz") is not None:
             L.append(f"      GPU max {lv.get('gpu_temp_max_c')} C, SM clock {lv.get('gpu_clock_sm_min_mhz')}-"
                      f"{lv.get('gpu_clock_sm_max_mhz')} MHz, max {lv.get('gpu_power_max_w')} W")
@@ -760,32 +835,35 @@ def _dir_bytes(d: Path) -> int:
     return total
 
 
-def sweep_stale_temp(root: Path, log=print, min_age_s: float = 600.0) -> int:
-    """Delete starparty-cuda-bench-* folders left by an earlier run that was killed or whose window was closed:
-    the owner PID in owner.pid is gone (or there is no owner.pid and the folder is older than 10 min).
-    Returns bytes freed."""
+TEMP_PREFIX = "spcb-run-"  # QA e6ff72b N1: must not look like the kit folder (starparty-cuda-bench-<sha>)
+LEGACY_TEMP_PREFIX = "starparty-cuda-bench-"  # temp folders of the e6ff72b zip; also the kit's own folder name
+
+
+def sweep_stale_temp(root: Path, log=print) -> int:
+    """Delete temp folders left by an earlier run that was killed or whose window was closed.
+    Only a folder with an owner.pid (written by benchmark.py right after creating it) naming a process that is no
+    longer running is deleted. Never by age, never a folder without owner.pid, never this script's own folder or one
+    of its parents (QA e6ff72b N1: the unzipped kit is named starparty-cuda-bench-<sha>). Returns bytes freed."""
     freed = 0
+    protected = {HERE.resolve(), *HERE.resolve().parents}
     try:
-        entries = list(Path(root).glob("starparty-cuda-bench-*"))
+        entries = list(Path(root).glob(TEMP_PREFIX + "*")) + list(Path(root).glob(LEGACY_TEMP_PREFIX + "*"))
     except OSError:
         return 0
     for d in entries:
-        if not d.is_dir():
-            continue
         try:
+            if d.is_symlink() or not d.is_dir() or d.resolve() in protected:
+                continue
             pid = int((d / "owner.pid").read_text().strip())
-            stale = not pid_alive(pid)
         except (OSError, ValueError):
-            try:
-                stale = time.time() - d.stat().st_mtime > min_age_s
-            except OSError:
-                stale = False
-        if stale:
-            size = _dir_bytes(d)
-            shutil.rmtree(d, ignore_errors=True)
-            if not d.exists():
-                freed += size
-                log(f"Removed a leftover temp folder from an earlier run: {d} ({size / 1e9:.2f} GB)")
+            continue  # no (readable) owner.pid: not provably ours, keep it
+        if pid == os.getpid() or pid_alive(pid):
+            continue
+        size = _dir_bytes(d)
+        shutil.rmtree(d, ignore_errors=True)
+        if not d.exists():
+            freed += size
+            log(f"Removed a leftover temp folder from an earlier run: {d} ({size / 1e9:.2f} GB)")
     return freed
 
 
@@ -844,7 +922,7 @@ def main(argv=None) -> int:
 
     temp_root = Path(args.temp_dir) if args.temp_dir else Path(tempfile.gettempdir())
     freed = sweep_stale_temp(temp_root, log=log)
-    tmp = Path(tempfile.mkdtemp(prefix="starparty-cuda-bench-", dir=str(temp_root)))
+    tmp = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=str(temp_root)))
     (tmp / "owner.pid").write_text(str(os.getpid()))
     done = threading.Event()
 
@@ -965,6 +1043,7 @@ def _run_all(args, R, tmp, cpu_levels, gpu_levels, log, failed_levels) -> int:
         wl = run_level("cuda", 1, warm, tmp, args, log=log)
         R["warmup"] = {"wall_s": wl["wall_s"], "ok": wl["ok"], "errors": wl.get("errors")}
         shutil.rmtree(tmp / "warm", ignore_errors=True)
+        args.gpu_x1_phase_s = None  # the slow-down reference is the real x1 level, not the small warm-up
         if not wl["ok"]:
             failed_levels.append("GPU warm-up")
             R["notes"].append(f"GPU warm-up failed: {wl.get('errors')}")
