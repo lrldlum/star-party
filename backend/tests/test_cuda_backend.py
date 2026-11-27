@@ -350,7 +350,9 @@ def test_preempted_is_not_swallowed_by_the_fallback(backend):
 # ---------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("poison, step, n", [("convolve", "debayer", 2),
                                              ("affine_transform", "warp", 2),
-                                             ("ndarray.sum", "integrate", 3)])
+                                             ("ndarray.sum", "integrate", 3),
+                                             ("sort", "integrate", 3),  # QA e6ff72b N4: median / center
+                                             ("nanstd", "integrate", 3)])  # winsorized sigma
 def test_non_finite_gpu_output_is_rejected_and_redone_on_the_cpu(backend, caplog, poison, step, n):
     """NaNs where the coverage says there is data (a silent GPU / driver fault) must not reach the stack."""
     backend("cuda", fake=True)

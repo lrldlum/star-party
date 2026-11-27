@@ -154,6 +154,10 @@ def noise_floor(cube: np.ndarray, xp=np) -> np.ndarray | float:
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         sd = xp.nanstd(cube, axis=0, ddof=1)
+    if xp is not np:  # QA e6ff72b N4: the per-pixel spread must be finite where >= 2 samples exist (GPU only)
+        n = xp.isfinite(cube).sum(axis=0)
+        if bool(((n >= 2) & ~xp.isfinite(sd)).any()):
+            raise gpu.GpuResultError("integrate: non-finite per-pixel spread (noise floor) where samples exist")
     if sd.ndim == 3:
         floor = xp.nanmedian(sd.reshape(-1, sd.shape[-1]), axis=0)
         return xp.where(xp.isfinite(floor), floor, 0.0)
@@ -187,6 +191,16 @@ def _clip(cube: np.ndarray, params: IntegrationParams, xp=np) -> np.ndarray:
         return _clip_impl(cube, params, xp)
 
 
+def _check_stats_gpu(xp, keep, center, sigma, floor) -> None:
+    """QA e6ff72b N4: on the GPU the clip statistics must be finite wherever samples exist (center where >= 1 kept
+    sample, sigma where >= 2), else a silent device fault would change rejection. The CPU path never calls this."""
+    cnt = keep.sum(axis=0)
+    bad = ((cnt >= 1) & ~xp.isfinite(center)) | ((cnt >= 2) & ~xp.isfinite(sigma))
+    if bool(bad.any()) or not bool(xp.all(xp.isfinite(xp.asarray(floor)))):
+        raise gpu.GpuResultError("integrate: non-finite rejection statistics (center/sigma/noise floor) where "
+                                 "samples exist")
+
+
 def _clip_impl(cube: np.ndarray, params: IntegrationParams, xp=np) -> np.ndarray:
     valid = xp.isfinite(cube)
     floor = noise_floor(cube, xp) if cube.shape[0] >= 2 else 0.0
@@ -209,6 +223,8 @@ def _clip_impl(cube: np.ndarray, params: IntegrationParams, xp=np) -> np.ndarray
                     wins = xp.clip(work, lo, hi)
                     center = xp.nanmean(wins, axis=0)
                     sigma = 1.134 * xp.nanstd(wins, axis=0)
+        if xp is not np:
+            _check_stats_gpu(xp, keep, center, sigma, floor)
         sigma = xp.maximum(sigma, floor)
         sigma = xp.where(xp.isfinite(sigma), sigma, np.inf)
         new_keep = keep & (data >= center - params.kappa_low * sigma) & (data <= center + params.kappa_high * sigma)
