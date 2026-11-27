@@ -182,7 +182,20 @@ echo eof > "$td/proxy_mode"; c0=$(cfpid)
 "$L/recover-stale-tunnel.sh" restart-ready ready_fail >/dev/null 2>&1   # what a watch does then (QA X4)
 case "$(cfcmd)" in *--retries*|*"127.0.0.1:${NEWP%% *}"*) fail "NEW-3: a watch restart cut over without the gates: $(cfcmd)" ;;
   *) pass "NEW-3: a watch-style restart-ready after the refused cutover stays on the old ports (QA X4)" ;; esac
+# QA R3-2 (r3_X1): restart-ready fails after the keys went in -> the keys must be turned back off before the STOP
 echo ok > "$td/proxy_mode"; c0=$(cfpid)
+cp "$L/recover-stale-tunnel.sh" "$td/rec.bak"
+printf '#!/bin/bash
+[ "$1" = restart-ready ] && exit 7
+exec bash %s/rec.bak "$@"
+' "$td" > "$L/recover-stale-tunnel.sh"
+"$D" cutover > "$td/cutf.out" 2>&1; rc=$?
+cp -p "$td/rec.bak" "$L/recover-stale-tunnel.sh"
+[ "$rc" != 0 ] && ! grep -q '^NAMED_' "$A/tunnel.env" && cmp -s "$b/tunnel.env" "$A/tunnel.env" && [ "$(cfpid)" = "$c0" ] && grep -q "keys turned back OFF" "$td/cutf.out" \
+  && pass "R3-2: restart-ready fails in cutover -> STOP with the 4 keys turned back off (tunnel.env == backup), cloudflared $c0 untouched" \
+  || fail "R3-2 failed cutover: rc=$rc keys=$(grep -c '^NAMED_' "$A/tunnel.env") $(tail -1 "$td/cutf.out")"
+cmp -s "$OPS/recover-stale-tunnel.sh" "$L/recover-stale-tunnel.sh" || fail "selftest: recover stub not restored"
+c0=$(cfpid)
 "$D" cutover > "$td/cut.out" 2>&1; rc=$?
 cmd=$(cfcmd); ok=1; for p in $NEWP; do case "$cmd" in *"--edge 127.0.0.1:$p"*) ;; *) ok=0 ;; esac; done
 n=$(grep -cE '^NAMED_(CF_EDGE_PORTS|CF_RETRIES|PATH_PROBE|PUBLIC_ALERT)=' "$A/tunnel.env")

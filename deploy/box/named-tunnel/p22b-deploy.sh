@@ -15,11 +15,13 @@
 #                                        supervisor + watch, start-supervisor.sh with SKIP_SWEEP=1 (no second sweep),
 #                                        then start the new watch at once (no wait behind a sweep) and check its
 #                                        "READY_WATCH started" line. Keys still off: new code == 0ad4ead behaviour.
+#                                        Crashed-test leftovers are then not swept until the next supervisor start.
 #   p22b-deploy.sh cutover            4. back to back (QA NEW-3: no window where a restart cuts over ungated):
 #                                        gates (probe up, /ready 200, new watch + p22b forwarder up), THEN set the 4
 #                                        keys in tunnel.env (replace-or-add, temp file + mv), THEN at once ONE
 #                                        restart-ready onto the p22b ports with --retries 2, then smoke.
-#                                        No-op ("already cut over") when cloudflared already runs that way.
+#                                        No-op ("already cut over") when cloudflared already runs that way. If the
+#                                        restart fails, the keys are turned back OFF before it stops (QA R3-2).
 #   (env-on is no longer a step of its own: it is part of cutover.)
 #   p22b-deploy.sh smoke              6. read-only checks
 #   p22b-deploy.sh rollback-fast      keys out of tunnel.env, one restart-ready back to 7844-7847 (skipped if it already
@@ -27,6 +29,8 @@
 #   p22b-deploy.sh rollback-full      rollback-fast + restore every script from the backup (absent ones removed),
 #                                     remove the installed forwarder, its logs/pidfile, the alert state, then
 #                                     restart-supervisor; verifies sha256 of every restored file against the backup,
+#                                     (the restored 0ad4ead supervisor has no SKIP_SWEEP: it RUNS the live
+#                                     test-leftover sweep, up to ~900 s; never two at once, sweep_guard runs first),
 #                                     then RETIRES the backup pointer (p22b-backup.path -> .used-<ts>; QA NEW-5) so a
 #                                     later deploy takes a fresh backup. A rerun says "already rolled back".
 # Install target (QA NEW-7): LIVE_OPS is the live git checkout ($A/repo/deploy/box), because start-supervisor.sh,
@@ -279,7 +283,14 @@ do_cutover() {
   # 2. keys on, 3. at once the one restart (back to back: no window for an ungated restart in between)
   env_set on
   say "tunnel.env: $(grep -E '^NAMED_' "$ENVF" | tr '\n' ' ')"
-  "$L/recover-stale-tunnel.sh" restart-ready p22b_deploy || die "restart-ready exited $? (keys are ON; check /ready, then rerun cutover or run rollback-fast)"
+  local rc=0
+  "$L/recover-stale-tunnel.sh" restart-ready p22b_deploy || rc=$?
+  if [ "$rc" != 0 ]; then   # QA R3-2: never leave the keys on after a failed cutover (a later restart would cut over ungated)
+    env_set off
+    cmd=$(cf_now_cmd)
+    case "$cmd" in *"127.0.0.1:${PORTS%%,*}"*) die "restart-ready exited $rc; keys turned back OFF, but cloudflared now runs on the p22b ports: run rollback-fast" ;; esac
+    die "restart-ready exited $rc; keys turned back OFF (tunnel.env as before cutover, cloudflared on the old ports). Check /ready, then rerun cutover"
+  fi
   do_smoke
 }
 
@@ -348,6 +359,7 @@ do_rollback_full() {
   done < "$b/manifest"
   say "scripts restored and verified against $b/manifest"
   do_restart_supervisor
+  rm -f "$A/tunnel-ready-watch.pid.lock"   # the new watch's lock file (R3-1); 0ad4ead's watch doesn't use it
   used=$PTR.used-$(date -u +%Y%m%dT%H%M%SZ)
   mv -f "$PTR" "$used" || die "could not retire $PTR"
   say "backup pointer retired: $used (a later deploy takes a fresh backup; QA NEW-5)"

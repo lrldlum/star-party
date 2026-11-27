@@ -33,6 +33,9 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
     per-forwarder supervision; public-down RECORD (no notifier) with freeze handling. 7844-7847 forwarder unchanged.
   - Plan, results, deploy + rollback: `deploy/box/named-tunnel/P22B_EDGE_DROPS.md` (copy in /workspace/astro/plans/).
   - Box freezes (20-50 min, Nov 27) are not fixable from inside the box.
+- **P2-2b round 4: 7504ab5 got QA PASS WITH NOTES (review_p22b_7504ab5.md). Fixed: S-1 (re-check the probe on the
+  next 200 after "probe was right"; PROBE_CHECK_SEC 900), R3-1 (watch singleton via flock, fd closed for children),
+  R3-2 (failed cutover turns the keys back off), R3-3 (sweep notes in the deploy doc).**
 - **P2-2b round 3: 89899da got QA PASS WITH NOTES (review_p22b_89899da.md). NEW-1..NEW-7 fixed before any deploy:**
   - NEW-1 gate uses the cloudflared process age (QA's patch; QA race repro now skips). NEW-2 probe distrusted only
     after 2 disagreements >= 60 s apart with /ready 200 throughout; untrusted re-checked every 5 min.

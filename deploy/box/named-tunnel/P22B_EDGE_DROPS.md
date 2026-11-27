@@ -3,7 +3,8 @@
 **Updated:** 2026-11-27 · **Branch:** `tunnel-edge-resilience` (worktree `/workspace/astro/repo-p22b`)
 **Status:** built and tested OFF-LIVE only. **Not deployed.** The live deploy needs Justin's own OK.
 QA reviews: `/workspace/reviewer/starparty/review_p22b_a610de3.md`, `review_p22b_497f230.md` (round 2),
-`review_p22b_89899da.md` (round 3: PASS WITH NOTES; NEW-1..NEW-7 fixed below).
+`review_p22b_89899da.md` (round 3: PASS WITH NOTES; NEW-1..NEW-7 fixed below), `review_p22b_7504ab5.md`
+(round 4: PASS WITH NOTES; S-1, R3-1..R3-3 fixed below).
 The first version (a610de3) and its long incident timeline: `git show a610de3:deploy/box/named-tunnel/P22B_EDGE_DROPS.md`.
 Never printed: tunnel credentials, tokens or secrets.
 
@@ -48,6 +49,15 @@ alert from the watch, the 0ad4ead `pgrep` forwarder check. The one deliberate ch
 keys is the kill (QA D6): cloudflared is stopped only after checking the pid really is cloudflared with that exact
 command line (named pidfile first), never by `pkill -f`; "is it running" checks use the same verification.
 
+### Round 4: QA review_p22b_7504ab5.md (PASS WITH NOTES; fixed before any deploy)
+
+| QA item | Fix | Test (fails on 7504ab5, passes now) |
+|---|---|---|
+| S-1 a wrong probe stays trusted for up to 1 h after a "probe was right" | QA's `fixprop1.patch`: the "probe was right" branch also sets `trust_checked=0`, so the probe is re-checked on the next /ready-200 poll. `PROBE_CHECK_SEC` 3600 → 900 s (≤ 2 CONNECTs per 15 min). No extra cap on the hold: QA showed a 120 s cap breaks NEW-2; `PATH_HOLD_MAX` stays 600 s | QA `wedge.sh PRE=30 W2=700` (broken probe, two wedges): 7504ab5 wedge 1 601.0 s / wedge 2 608.5 s; now 600.0 s / **22.4 s** (wedge 1 is inherent: the probe is still trusted then). NEW-2 still holds: `scenario.sh PRE=0 LAG=12` 0 mid-hole, restart +3.7 s; probe on 300 s dark 0 / +5.6 s; keys unset = 0ad4ead (−274.8/−182.6/−90.3, +1.9 s) |
+| R3-1 duplicate watch race (check-then-write) | The watch holds `flock -n` on `$WATCH_PIDFILE.lock` (fd 9) for its life; a second copy logs and exits. fd 9 is closed for every child (`9>&-`: recover start / restart-ready, probe, alert, the loop's sleeps), so neither cloudflared nor an orphaned sleep keeps the lock | QA `watchdup/dup.sh` (two loops started at the same instant, 20 trials): 7504ab5 **19/20** with 2 watches, now **0/20**. Watch selftest 2p: second watch exits; cloudflared started by a watch does not hold the lock; a watch started right after a TERM gets the lock |
+| R3-2 failed cutover left the 4 keys on | If `restart-ready` fails inside `cutover`, the keys are turned back off before the STOP (and it says to run `rollback-fast` if cloudflared nonetheless runs on 7854–7857) | deploy selftest "R3-2: restart-ready fails in cutover -> STOP with the 4 keys turned back off (tunnel.env == backup)" (QA `r3_X1`: 7504ab5 left keys=4) |
+| R3-3 sweep notes (docs) | Deploy and Rollback sections below: rollback-full's restored 0ad4ead supervisor has no `SKIP_SWEEP` and runs the live test-leftover sweep (never two at once: the sweep guard runs first); after the deploy's supervisor restart, crashed-test leftovers are not swept until the next supervisor start | – |
+
 ### Round 3: QA review_p22b_89899da.md (PASS WITH NOTES; fixed before any deploy)
 
 | QA item | Fix | Test (fails on 89899da, passes now) |
@@ -78,7 +88,7 @@ and "is running" checks apply from install on; the restart decisions change only
 | N4 replay duplicates | Replay only when the first byte is 0x16 (TLS handshake). Anything else: CONNECT retries only before a byte is sent, then sent once and piped; never resent | `test_n4_non_tls_bytes_are_not_replayed` (497f230: 4 CONNECTs) |
 | N5 cap counts healthy streams | The slot is released as soon as a stream starts piping; the cap is on held dials only | `test_n5_cap_counts_only_held_dials` (497f230: stream 5 of 8 refused at cap 4) |
 | N6 input validation | Forwarder: every `CF_FWD_*` range-checked (hold 1–14.5 s, connect/first-byte 0.5–14 s, max_clients 4–1024, …), bad → default + `config:` log line. `NAMED_CF_RETRIES` only 1–5, `NAMED_CF_EDGE_PORTS` only a comma list of 1024–65535 (else ignored → old ports/default retries, logged at the named start), `NAMED_GATE_RECENT_SEC` 10–900. Watch: `READY_FAST_INTERVAL`, `PATH_*`, `PROBE_CHECK_SEC` range-checked, `config:` line at start | `test_n6_bad_env_falls_back_to_defaults`; `p22b-selftest.sh` "N6: NAMED_CF_RETRIES=64 and NAMED_CF_EDGE_PORTS=78x4,"; watch selftest 2n |
-| N7 probe that never answers | (1) deploy step 2 is a hard gate: `p22b-deploy.sh probe-gate` stops unless the probe prints `up … first_byte=0x16` (or 0x15); (2) `PATH_HOLD_MAX` 3600 → 600 s; (3) trust check: on the first /ready-200 poll after start and then hourly, the watch probes once; a probe that says "down" while /ready is 200 is not trusted (its "down" = unknown = old restart rule) until it says "up" during a 200 again (refined in round 3, NEW-2: two disagreements ≥ 60 s apart, re-check every 5 min) | `p22b-deploy-selftest.sh` probe gate (200-then-EOF → STOP, non-TLS → STOP, 0x16 → OK); watch selftest 2m |
+| N7 probe that never answers | (1) deploy step 2 is a hard gate: `p22b-deploy.sh probe-gate` stops unless the probe prints `up … first_byte=0x16` (or 0x15); (2) `PATH_HOLD_MAX` 3600 → 600 s; (3) trust check: on the first /ready-200 poll after start and then every `PROBE_CHECK_SEC` (900 s since round 4; was hourly), the watch probes once; a probe that says "down" while /ready is 200 is not trusted (its "down" = unknown = old restart rule) until it says "up" during a 200 again (refined in round 3, NEW-2: two disagreements ≥ 60 s apart, re-check every 5 min) | `p22b-deploy-selftest.sh` probe gate (200-then-EOF → STOP, non-TLS → STOP, 0x16 → OK); watch selftest 2m |
 | N8 alert understated | `PUBLIC_STALE_SEC` 60 → 150 (> 90 s restart-ready + a poll) | alert selftest |
 | D1 mixed versions / partial file | `p22b-deploy.sh install`: stage in `$L/.p22b-new/`, then `mv` each file (atomic rename; running readers keep the old inode). With N1 fixed the restart decisions are unchanged until cutover (the verified kill applies from install on) | `p22b-deploy-selftest.sh` install |
 | D2 pidfile → dead pid | `supervisor.sh ensure_one_forwarder` writes the pidfile only after that pid owns every port (read from `/proc`); a copy that lost the bind race never writes it. `fwd-start` reuses that code and is a no-op when up | `p22b-selftest.sh` "D2: concurrent starts", "rerun while up"; deploy selftest fwd-start |
@@ -144,7 +154,7 @@ byte-identical to 0ad4ead. Load on 8791 while dark: probes ≤ 2 CONNECTs per 5 
 (~1.2 CONNECT/s for 4 connections; about 8× today's rate, acceptable per QA). My own earlier rig tables stay in
 `qa/p22b-rig/results/rig*.txt` for reference only.
 
-**Tests at this commit** (`qa/p22b-rig/results/final-tests-r3.log`; round 2 in `final-tests-r2.log`): see the totals
+**Tests at this commit** (`qa/p22b-rig/results/final-tests-r4.log`; rounds 2–3 in `final-tests-r2.log`, `-r3.log`): see the totals
 at the end of that log. QA's round-3 repros (`gate/race*.sh`, `watchloop/scenario.sh PRE=0 LAG=12`, deploy X2–X5) are
 run there against 89899da (before) and this commit (after).
 
@@ -185,7 +195,9 @@ restart by the old watch or supervisor would have cut over without the gates.)
 Also check by hand after step 5: public `/api/health` 200; `readyConnections: 4`; `cf-edge-forward-p22b.log` has
 `listening on` lines and no `config:` lines; supervisor.log has the new watch's `started` line and, within a few
 minutes, no `WARNING probe said DOWN twice … while /ready stayed 200`; OTA (8893) and Riftkeepers (8466) cloudflareds
-still on 7844. The skipped test-leftover sweep runs at the next normal supervisor start.
+still on 7844. **Sweep note (R3-3):** the deploy's supervisor restart skips the once-per-start test-leftover sweep, so
+leftovers of crashed test runs are not swept until the next supervisor start (box restart, `rollback-full`, or a manual
+restart).
 
 **Expected downtime:** steps 0–3 none. Step 4: one named restart; live healthy restarts took 1–3 s to 4
 registrations, up to ~11 s including shutdown: budget 2–12 s of public 530. If the path goes dark during step 4 the
@@ -203,7 +215,9 @@ $D rollback-full   # Refuses (changes nothing) while a test-leftover sweep runs.
                    # restored from the backup and sha256-checked against it; files that did not exist before
                    # (tunnel-public-alert.sh, cf-edge-forward-p22b.py in the repo and in /usr/local/bin) removed;
                    # cf-edge-forward-p22b.{log*,stdout.log,pid} and tunnel_public_down.state removed; then
-                   # restart-supervisor (as step 3); then the backup pointer is retired (p22b-backup.path ->
+                   # restart-supervisor (as step 3, BUT the restored 0ad4ead supervisor.sh has no SKIP_SWEEP:
+                   # it RUNS the live test-leftover sweep, up to ~900 s; never two at once, the sweep guard runs
+                   # first; R3-3); then the backup pointer is retired (p22b-backup.path ->
                    # p22b-backup.path.used-<ts>) so a later deploy takes a fresh backup. Rerun: "already rolled back".
                    # Left on purpose: the backup dir and supervisor.log lines.
 ```

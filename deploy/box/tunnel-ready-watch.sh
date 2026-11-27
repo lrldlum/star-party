@@ -51,7 +51,7 @@ PATH_HOLD_MAX=${PATH_HOLD_MAX:-600}   # QA N7: a probe that is wrong about "down
 #   - the probe says "down" again >= PROBE_DISAGREE_SEC (60) s later and /ready stayed 200 all along -> NOT trusted
 #     (every "down" counts as unknown, i.e. the old restart rule);
 #   - a probe that is not trusted is re-checked every PROBE_BAD_RECHECK_SEC (300) s on a 200 poll; "up" -> trusted.
-PROBE_CHECK_SEC=${PROBE_CHECK_SEC:-3600}
+PROBE_CHECK_SEC=${PROBE_CHECK_SEC:-900}   # QA S-1 (7504ab5): 15 min, was 1 h (<= 2 CONNECTs per check)
 PROBE_DISAGREE_SEC=${PROBE_DISAGREE_SEC:-60}
 PROBE_BAD_RECHECK_SEC=${PROBE_BAD_RECHECK_SEC:-300}
 NAMED_CF_FWD_SCRIPT=${NAMED_CF_FWD_SCRIPT:-/usr/local/bin/cf-edge-forward-p22b.py}
@@ -81,7 +81,7 @@ int_in PATH_DOWN_INTERVAL 1 60 5
 int_in PATH_GRACE 0 60 3
 int_in PATH_MIN_GAP 0 600 20
 int_in PATH_HOLD_MAX 60 3600 600
-int_in PROBE_CHECK_SEC 300 86400 3600
+int_in PROBE_CHECK_SEC 300 86400 900
 int_in PROBE_DISAGREE_SEC 2 600 60
 int_in PROBE_BAD_RECHECK_SEC 30 3600 300
 
@@ -128,9 +128,9 @@ sync_pidfile() {
 # PATH_PROBE_CMD overrides (selftest / rig).
 path_probe() {
   if [ -n "${PATH_PROBE_CMD:-}" ]; then
-    bash -c "$PATH_PROBE_CMD" >/dev/null 2>&1
+    bash -c "$PATH_PROBE_CMD" >/dev/null 2>&1 9>&-
   elif [ -f "$NAMED_CF_FWD_SCRIPT" ]; then
-    timeout 15 nice -n 10 python3 "$NAMED_CF_FWD_SCRIPT" probe >/dev/null 2>&1
+    timeout 15 nice -n 10 python3 "$NAMED_CF_FWD_SCRIPT" probe >/dev/null 2>&1 9>&-
   else
     return 2
   fi
@@ -216,7 +216,7 @@ poll_inner() {
   if [ -z "$pid" ]; then
     fails=0
     log "named cloudflared not running; starting it"
-    "$RECOVER" start >/dev/null 2>&1 || log "start exited $?"
+    "$RECOVER" start >/dev/null 2>&1 9>&- || log "start exited $?"
     last_restart=$(date +%s)
     return 0
   fi
@@ -232,7 +232,7 @@ poll_inner() {
   elif [ "${NAMED_PATH_PROBE:-0}" = 1 ]; then
     if [ "$disagree_at" -gt 0 ]; then   # QA NEW-2: /ready dropped after the probe said down -> the probe was right
       log "/ready=$code $((now - disagree_at))s after the probe said down: the probe was right; still trusted"
-      disagree_at=0
+      disagree_at=0; trust_checked=0   # QA S-1 (7504ab5): re-check on the next 200 poll, not in PROBE_CHECK_SEC
     fi
     [ "$gap" -gt "$READY_FREEZE_SEC" ] && path_state=none   # box freeze: forget pre-freeze path history
     # once the path is known to be back, don't probe again: just wait out the grace on /ready (1 s polls)
@@ -258,7 +258,7 @@ poll_inner() {
       [ "$parg" = returned ] && why="path_returned(/ready=$code)"
       if [ "$parg" = returned ]; then log "/ready=$code pid=$pid path_returned; restarting the named tunnel"
       else log "/ready=$code pid=$pid failed >= $READY_FAILS polls in a row; restarting the named tunnel"; fi   # 0ad4ead text
-      "$RECOVER" restart-ready "$why" >/dev/null 2>&1 || log "restart-ready exited $?"
+      "$RECOVER" restart-ready "$why" >/dev/null 2>&1 9>&- || log "restart-ready exited $?"
       last_restart=$(date +%s); path_state=none
       log "restarted: pid $(cf_verified_pids "$NAMED_CF_PATTERN" | head -1) /ready=$(ready_code "$addr")"
       ;;
@@ -271,7 +271,7 @@ poll_inner() {
 public_alert() {
   [ "${PUBLIC_ALERT:-1}" = 0 ] && return 0
   [ -x "$OPS/tunnel-public-alert.sh" ] || return 0
-  "$OPS/tunnel-public-alert.sh" once >/dev/null 2>&1 || true
+  "$OPS/tunnel-public-alert.sh" once >/dev/null 2>&1 9>&- || true
 }
 
 supervisor_alive() {
@@ -281,21 +281,20 @@ supervisor_alive() {
 }
 
 loop() {
-  # QA NEW-4: p22b-deploy.sh starts the watch itself right after a supervisor restart; if the supervisor's
-  # ensure_ready_watch (or anyone) already runs one, this copy leaves instead of making a second watch.
-  local op; op=$(tr -cd '0-9' 2>/dev/null < "$WATCH_PIDFILE")
-  if [ -n "$op" ] && [ "$op" != $$ ] && kill -0 "$op" 2>/dev/null && grep -q tunnel-ready-watch "/proc/$op/cmdline" 2>/dev/null; then
-    log "another watch is running (pid $op); exiting pid $$"; exit 0
-  fi
+  # QA NEW-4 / R3-1 (7504ab5): p22b-deploy.sh starts the watch itself right after a supervisor restart, racing the
+  # supervisor's ensure_ready_watch. Atomic singleton: hold an flock for the loop's life; a second copy leaves.
+  # Every child gets fd 9 closed (9>&-) so cloudflared never inherits the lock.
+  exec 9>>"$WATCH_PIDFILE.lock"
+  flock -n 9 || { log "another watch holds $WATCH_PIDFILE.lock; exiting pid $$"; exit 0; }
   echo $$ > "$WATCH_PIDFILE"
   log "started pid $$ (interval ${READY_INTERVAL}s, fails ${READY_FAILS}, min gap ${READY_MIN_GAP}s, metrics $(named_metrics_addr || true))"
   [ -n "$CONFIG_NOTES" ] && log "config: $CONFIG_NOTES"
   while supervisor_alive; do
     poll
     case "$path_state" in
-      down) sleep "$PATH_DOWN_INTERVAL" ;;
-      returned) sleep "$READY_FAST_INTERVAL" ;;
-      *) sleep "$READY_INTERVAL" ;;   # none / up / unknown: the pre-P2-2b cadence
+      down) sleep "$PATH_DOWN_INTERVAL" 9>&- ;;   # 9>&-: a sleep orphaned by a TERM must not hold the lock (R3-1)
+      returned) sleep "$READY_FAST_INTERVAL" 9>&- ;;
+      *) sleep "$READY_INTERVAL" 9>&- ;;   # none / up / unknown: the pre-P2-2b cadence
     esac
   done
   log "supervisor gone; exiting pid $$"
@@ -510,10 +509,17 @@ SH
   for i in $(seq 1 20); do [ "$(cat "$td/watch.pid" 2>/dev/null)" = "$w" ] && break; sleep 0.25; done
   env "${envs[@]}" PATH_PROBE_CMD="exit 2" "$me" loop & local w2=$!
   for i in $(seq 1 20); do kill -0 "$w2" 2>/dev/null || break; sleep 0.25; done
-  ! kill -0 "$w2" 2>/dev/null && [ "$(cat "$td/watch.pid" 2>/dev/null)" = "$w" ] && grep -q "another watch is running (pid $w)" "$td/supervisor.log" \
-    && pass "NEW-4: a second watch exits when the pidfile names a live one; pidfile kept" \
+  ! kill -0 "$w2" 2>/dev/null && [ "$(cat "$td/watch.pid" 2>/dev/null)" = "$w" ] && grep -q "another watch holds" "$td/supervisor.log" \
+    && pass "NEW-4/R3-1: a second watch exits (lock held by the first); pidfile kept" \
     || { fail "NEW-4: second watch still running or pidfile changed"; kill "$w2" 2>/dev/null; }
+  local cfp lk=no; cfp=$(pgrep -f "$pat" | head -1)   # started by the 2o watch's restart-ready
+  ls -l "/proc/$cfp/fd" 2>/dev/null | grep -q "watch.pid.lock" && lk=yes
+  [ -n "$cfp" ] && [ "$lk" = no ] && pass "R3-1: cloudflared $cfp (started by a watch) does not hold the watch lock" || fail "R3-1: cloudflared ${cfp:-none} holds the lock ($lk)"
   kill "$w" 2>/dev/null; wait "$w" "$w2" 2>/dev/null
+  : > "$td/supervisor.log"; env "${envs[@]}" PATH_PROBE_CMD="exit 2" "$me" loop & w=$!
+  for i in $(seq 1 20); do grep -q "started pid $w" "$td/supervisor.log" && break; sleep 0.25; done
+  grep -q "started pid $w" "$td/supervisor.log" && pass "R3-1: a watch started right after a TERM gets the lock (no orphan holds it)" || fail "R3-1: lock still held after TERM: $(cat "$td/supervisor.log")"
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
   # 2n. QA N6: out-of-range tunables fall back to defaults with one config log line
   local cfg; cfg=$(env "${envs[@]}" PATH_HOLD_MAX=99999 PATH_GRACE=abc "$me" config 2>/dev/null)
   case "$cfg" in "600 3 "*PATH_GRACE*PATH_HOLD_MAX*|"600 3 "*PATH_HOLD_MAX*PATH_GRACE*) pass "N6: PATH_HOLD_MAX=99999 / PATH_GRACE=abc -> defaults 600 / 3, noted" ;; *) fail "N6 config: $cfg" ;; esac
