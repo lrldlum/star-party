@@ -14,7 +14,22 @@
 # named mode). Exits when the supervisor whose pid is in $ASTRO/supervisor.pid is gone, so stopping the supervisor
 # also stops this loop (within READY_INTERVAL s). Never touches api/worker/db, the edge forwarder, the quick tunnel,
 # the OTA tunnel, tunnel.env or server.json. Never prints secrets.
-# Usage: tunnel-ready-watch.sh loop | once | decide <fails> <code> <gap_s> <since_restart_s> | selftest
+# P2-2b (QA review_p22b_a610de3.md P1-2; live Nov 24-27): PATH-AWARE restarts. A restart issued while the egress path is
+# still dark only drops cloudflared into a fresh process that EOFs, hits "no free edge addresses left" and backs off
+# (21:52 and 23:08 on Nov 24, 08:50 and 10:08 on Nov 27). Left alone, cloudflared self-heals ~12 s after a short hole.
+# When /ready is not 200 and NAMED_PATH_PROBE=1 (tunnel.env), each poll also runs ONE path probe
+# (cf-edge-forward-p22b.py probe: at most one CONNECT per region through the egress proxy + a TLS ClientHello; up = the
+# edge answered). Then:
+#   path down     -> HOLD, never restart; poll every PATH_DOWN_INTERVAL (5) s (<= ~0.4 CONNECT/s to the proxy).
+#   path returned -> give cloudflared PATH_GRACE (3) s to reconnect by itself (/ready re-checked right after the probe),
+#                    then restart at once (PATH_MIN_GAP 20 s instead of READY_MIN_GAP): a fresh process skips
+#                    cloudflared's grown supervisor backoff. Polls every READY_FAST_INTERVAL (1) s in this state
+#                    (/ready only; no probe CONNECTs once the path is known to be back).
+#   path up (never seen down) or probe error (exit 2) -> the old rule, old 15 s cadence.
+# A path that stays "down" longer than PATH_HOLD_MAX (3600) s falls back to the old rule (a broken probe can't block
+# restarts forever). After a box freeze (poll gap > READY_FREEZE_SEC) the path history is dropped and re-probed.
+# Without NAMED_PATH_PROBE=1 behaviour is exactly as before.
+# Usage: tunnel-ready-watch.sh loop | once | decide <fails> <code> <gap_s> <since_restart_s> [<path> <path_s>] | selftest
 set -u
 ASTRO=${ASTRO:-/workspace/astro}
 OPS=${OPS:-$(cd "$(dirname "$0")" && pwd)}
@@ -24,6 +39,12 @@ READY_FAILS=${READY_FAILS:-2}
 READY_MIN_GAP=${READY_MIN_GAP:-90}
 READY_FREEZE_SEC=${READY_FREEZE_SEC:-60}
 READY_TIMEOUT=${READY_TIMEOUT:-5}
+READY_FAST_INTERVAL=${READY_FAST_INTERVAL:-1}
+PATH_DOWN_INTERVAL=${PATH_DOWN_INTERVAL:-5}
+PATH_GRACE=${PATH_GRACE:-3}
+PATH_MIN_GAP=${PATH_MIN_GAP:-20}
+PATH_HOLD_MAX=${PATH_HOLD_MAX:-3600}
+NAMED_CF_FWD_SCRIPT=${NAMED_CF_FWD_SCRIPT:-/usr/local/bin/cf-edge-forward-p22b.py}
 SUPERVISOR_PIDFILE=${SUPERVISOR_PIDFILE:-$ASTRO/supervisor.pid}
 WATCH_PIDFILE=${WATCH_PIDFILE:-$ASTRO/tunnel-ready-watch.pid}
 RECOVER=${RECOVER:-$OPS/recover-stale-tunnel.sh}
@@ -31,13 +52,24 @@ RECOVER=${RECOVER:-$OPS/recover-stale-tunnel.sh}
 . "$OPS/tunnel-mode.sh"
 log() { echo "$(date -Iseconds) READY_WATCH $*" >> "$SLOG"; }
 
-# Pure decision. Args: consecutive_fails_before_this_poll code gap_since_last_poll_s since_last_restart_s
-# Prints "<fails_after> <action>"; action: ok | wait | freeze_grace | restart | gap_hold
+# Pure decision. Args: consecutive_fails_before_this_poll code gap_since_last_poll_s since_last_restart_s [path path_s]
+#   path: na (not probed) | up (never seen down in this episode) | down | returned (seen down, up again); path_s: seconds
+#   in that path state.
+# Prints "<fails_after> <action>"; action: ok | wait | freeze_grace | restart | gap_hold | path_down | path_wait
 decide() {
-  local fails=$1 code=$2 gap=$3 since=$4
+  local fails=$1 code=$2 gap=$3 since=$4 path=${5:-na} path_s=${6:-0}
   if [ "$code" = 200 ]; then echo "0 ok"; return; fi
   if [ "$gap" -gt "$READY_FREEZE_SEC" ]; then echo "1 freeze_grace"; return; fi
   fails=$((fails + 1))
+  case "$path" in
+    down)
+      # never restart mid-hole; the probe can't block restarts for more than PATH_HOLD_MAX
+      if [ "$path_s" -lt "$PATH_HOLD_MAX" ]; then echo "$fails path_down"; return; fi ;;
+    returned)
+      if [ "$path_s" -lt "$PATH_GRACE" ]; then echo "$fails path_wait"; return; fi
+      if [ "$since" -lt "$PATH_MIN_GAP" ]; then echo "$fails gap_hold"; return; fi
+      echo "0 restart"; return ;;
+  esac
   if [ "$fails" -lt "$READY_FAILS" ]; then echo "$fails wait"; return; fi
   if [ "$since" -lt "$READY_MIN_GAP" ]; then echo "$fails gap_hold"; return; fi
   echo "0 restart"
@@ -59,19 +91,62 @@ sync_pidfile() {
   log "pidfile ${have:-empty} -> $pid"
 }
 
-# State across polls (globals): fails last_poll last_restart
-fails=0; last_poll=0; last_restart=0
+# P2-2b path probe: exit 0 = egress path to the edge is up, 1 = down, anything else = unknown (probe broken/missing).
+# PATH_PROBE_CMD overrides (selftest / rig).
+path_probe() {
+  if [ -n "${PATH_PROBE_CMD:-}" ]; then
+    bash -c "$PATH_PROBE_CMD" >/dev/null 2>&1
+  elif [ -f "$NAMED_CF_FWD_SCRIPT" ]; then
+    timeout 15 nice -n 10 python3 "$NAMED_CF_FWD_SCRIPT" probe >/dev/null 2>&1
+  else
+    return 2
+  fi
+}
+
+# path state machine across polls: none (ready) -> up | down -> returned
+update_path() {
+  local now=$1 rc=0
+  path_probe || rc=$?
+  if [ "$rc" != 0 ] && [ "$rc" != 1 ]; then
+    [ "$path_state" = unknown ] || log "path probe error (rc=$rc); old restart rule applies"
+    path_state=unknown; path_since=$now
+    return 0
+  fi
+  if [ "$rc" = 0 ]; then
+    case "$path_state" in
+      down) path_state=returned; path_since=$now; log "egress path back (probe ok) after $((now - down_since))s down" ;;
+      returned) ;;
+      *) [ "$path_state" = up ] || { path_state=up; path_since=$now; } ;;   # none | unknown -> up
+    esac
+  else
+    if [ "$path_state" != down ]; then
+      down_since=$now
+      path_state=down; path_since=$now
+      log "egress path down (probe failed); holding restarts until it returns"
+    fi
+  fi
+}
+
+# State across polls (globals): fails last_poll last_restart path_state path_since down_since
+fails=0; last_poll=0; last_restart=0; path_state=none; path_since=0; down_since=0
 poll() {
-  local now pid addr code gap since out action
+  poll_inner
+  # P2-4: recorded on every named-mode poll, including "cloudflared missing" and "no metrics" (no early return skips it)
+  [ "$(tunnel_mode)" = named ] && public_alert
+  return 0
+}
+
+poll_inner() {
+  local now pid addr code gap since out action parg ps
   now=$(date +%s)
   gap=0; [ "$last_poll" -gt 0 ] && gap=$((now - last_poll))
   last_poll=$now
   # tunnel.env is re-read every poll (cutover / rollback need no restart of this loop)
-  TUNNEL_MODE=; TUNNEL_PUBLIC_URL=
+  TUNNEL_MODE=; TUNNEL_PUBLIC_URL=; NAMED_PATH_PROBE=
   # shellcheck disable=SC1090
   [ -f "$TUNNEL_ENV" ] && . "$TUNNEL_ENV"
   TUNNEL_MODE=${TUNNEL_MODE:-quick}
-  [ "$(tunnel_mode)" = named ] || { fails=0; return 0; }
+  [ "$(tunnel_mode)" = named ] || { fails=0; path_state=none; return 0; }
   pid=$(pgrep -f "$NAMED_CF_PATTERN" | head -1)
   if [ -z "$pid" ]; then
     fails=0
@@ -85,21 +160,38 @@ poll() {
   [ -n "$addr" ] || return 0
   code=$(ready_code "$addr")
   since=$((now - last_restart))
-  out=$(decide "$fails" "$code" "$gap" "$since")
+  parg=na; ps=0
+  if [ "$code" = 200 ]; then
+    path_state=none
+  elif [ "${NAMED_PATH_PROBE:-0}" = 1 ]; then
+    [ "$gap" -gt "$READY_FREEZE_SEC" ] && path_state=none   # box freeze: forget pre-freeze path history
+    # once the path is known to be back, don't probe again: just wait out the grace on /ready (1 s polls)
+    [ "$path_state" = returned ] || update_path "$(date +%s)"
+    if [ "$path_state" = returned ]; then
+      code=$(ready_code "$addr")     # the probe took a while: did cloudflared reconnect by itself meanwhile?
+      [ "$code" = 200 ] && path_state=none
+    fi
+    parg=$path_state; ps=$(( $(date +%s) - path_since ))
+    [ "$parg" = unknown ] && parg=na
+  fi
+  out=$(decide "$fails" "$code" "$gap" "$since" "$parg" "$ps")
   fails=${out%% *}; action=${out#* }
   case "$action" in
     ok) ;;
     wait) log "/ready=$code pid=$pid fail $fails/$READY_FAILS" ;;
     freeze_grace) log "/ready=$code pid=$pid after a ${gap}s gap (box freeze?); grace one more poll" ;;
-    gap_hold) log "/ready=$code pid=$pid fail $fails; last restart ${since}s ago (< ${READY_MIN_GAP}s), holding" ;;
+    gap_hold) log "/ready=$code pid=$pid fail $fails; last restart ${since}s ago, holding" ;;
+    path_down) [ $((fails % 10)) = 1 ] && log "/ready=$code pid=$pid fail $fails; egress path down ${ps}s, no restart mid-hole" ;;
+    path_wait) log "/ready=$code pid=$pid; path back ${ps}s ago, giving cloudflared ${PATH_GRACE}s to reconnect itself" ;;
     restart)
-      log "/ready=$code pid=$pid failed >= $READY_FAILS polls in a row; restarting the named tunnel"
-      "$RECOVER" restart-ready "ready_fail(/ready=$code)" >/dev/null 2>&1 || log "restart-ready exited $?"
-      last_restart=$(date +%s)
+      local why="ready_fail(/ready=$code)"
+      [ "$parg" = returned ] && why="path_returned(/ready=$code)"
+      log "/ready=$code pid=$pid ${why%%(*}; restarting the named tunnel"
+      "$RECOVER" restart-ready "$why" >/dev/null 2>&1 || log "restart-ready exited $?"
+      last_restart=$(date +%s); path_state=none
       log "restarted: pid $(pgrep -f "$NAMED_CF_PATTERN" | head -1) /ready=$(ready_code "$addr")"
       ;;
   esac
-  public_alert
 }
 
 # P2-2b: record TUNNEL_PUBLIC_DOWN when the public URL is non-200 for >30 s.
@@ -122,7 +214,11 @@ loop() {
   log "started pid $$ (interval ${READY_INTERVAL}s, fails ${READY_FAILS}, min gap ${READY_MIN_GAP}s, metrics $(named_metrics_addr || true))"
   while supervisor_alive; do
     poll
-    sleep "$READY_INTERVAL"
+    case "$path_state" in
+      down) sleep "$PATH_DOWN_INTERVAL" ;;
+      returned) sleep "$READY_FAST_INTERVAL" ;;
+      *) sleep "$READY_INTERVAL" ;;   # none / up / unknown: the pre-P2-2b cadence
+    esac
   done
   log "supervisor gone; exiting pid $$"
   [ "$(cat "$WATCH_PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$WATCH_PIDFILE"
@@ -136,11 +232,17 @@ selftest() {
   pass() { echo "PASS $1"; }
   fail() { echo "FAIL $1"; f=$((f + 1)); }
   # 1. decision table
-  while read -r a b c d want; do
+  local a b c d e g want got
+  while read -r a b c d e g want; do
     [ -z "$a" ] && continue
-    got=$(READY_FAILS=2 READY_MIN_GAP=90 READY_FREEZE_SEC=60 decide "$a" "$b" "$c" "$d")
+    if [ -n "$want" ]; then
+      got=$(READY_FAILS=2 READY_MIN_GAP=90 READY_FREEZE_SEC=60 PATH_GRACE=5 PATH_MIN_GAP=20 PATH_HOLD_MAX=3600 decide "$a" "$b" "$c" "$d" "$e" "$g")
+    else
+      want=$e; e=; g=
+      got=$(READY_FAILS=2 READY_MIN_GAP=90 READY_FREEZE_SEC=60 decide "$a" "$b" "$c" "$d")
+    fi
     want=${want/_/ }
-    [ "$got" = "$want" ] && pass "decide $a $b $c $d -> $got" || fail "decide $a $b $c $d -> $got (want $want)"
+    [ "$got" = "$want" ] && pass "decide $a $b $c $d $e $g -> $got" || fail "decide $a $b $c $d $e $g -> $got (want $want)"
   done <<'T'
 0 200 15 999 0_ok
 1 200 15 999 0_ok
@@ -150,6 +252,18 @@ selftest() {
 1 503 15 30 2_gap_hold
 1 503 300 999 1_freeze_grace
 0 503 3600 999 1_freeze_grace
+1 503 15 999 na 0 0_restart
+5 503 3 999 down 30 6_path_down
+1 000 3 999 down 3599 2_path_down
+1 503 3 999 down 3600 0_restart
+0 503 3 999 returned 2 1_path_wait
+0 503 3 999 returned 5 0_restart
+0 503 3 10 returned 9 1_gap_hold
+0 503 3 20 returned 9 0_restart
+0 503 3 999 up 0 1_wait
+1 503 3 30 up 0 2_gap_hold
+1 503 300 999 down 30 1_freeze_grace
+0 200 3 0 down 30 0_ok
 T
   # ^ table uses _ for the space in the expected output
   # 2. integration with a fake cloudflared (python; serves /ready from a control file; matches only $td's config path)
@@ -259,6 +373,32 @@ SH
   env "${envs[@]}" "$me" loop & w=$!
   sleep 3
   [ "$(count)" = 0 ] && pass "quick mode: named tunnel not started" || fail "quick mode started $(count)"
+  kill "$fake_sup"; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  # 2k. P2-2b path-aware: /ready 503 while the egress path is down -> NO restart (old rule would restart in ~4 s);
+  #     path back -> restart within PATH_GRACE + a poll, logged as path_returned.
+  printf 'TUNNEL_MODE=named\nTUNNEL_PUBLIC_URL=https://ready-watch-selftest.invalid\nNAMED_PATH_PROBE=1\n' > "$td/tunnel.env"
+  printf 'metrics: 127.0.0.1:%s\n' "$port" >> "$td/nt/config.yml"
+  echo 200 > "$td/ready_code"; rm -f "$td/path_up" "$td/bad_pid"
+  sleep 300 & fake_sup=$!; echo "$fake_sup" > "$td/supervisor.pid"
+  env "${envs[@]}" "$RECOVER" start
+  local p5; for i in $(seq 1 20); do p5=$(pgrep -f "$pat" | head -1); [ -n "$p5" ] && break; sleep 0.5; done
+  env "${envs[@]}" READY_FAST_INTERVAL=1 PATH_DOWN_INTERVAL=1 PATH_GRACE=2 PATH_MIN_GAP=3 PATH_PROBE_CMD="test -f $td/path_up" "$me" loop & w=$!
+  sleep 2; echo "$p5" > "$td/bad_pid"
+  sleep 10
+  [ "$(pgrep -f "$pat" | head -1)" = "$p5" ] && grep -q "egress path down" "$td/supervisor.log" \
+    && pass "path down: /ready 503 for 10 s, no restart mid-hole" || fail "restarted mid-hole or no path-down log"
+  touch "$td/path_up"; t0=$(date +%s); local p6=""
+  for i in $(seq 1 60); do p6=$(pgrep -f "$pat" | head -1); [ -n "$p6" ] && [ "$p6" != "$p5" ] && break; sleep 0.25; done
+  dt=$(( $(date +%s) - t0 ))
+  [ -n "$p6" ] && [ "$p6" != "$p5" ] && [ "$dt" -le 8 ] && grep -q "path_returned" "$td/supervisor.log" \
+    && pass "path back -> restarted in ${dt}s (path_returned)" || fail "path back: p6=${p6:-} dt=${dt}s"
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  # 2l. probe broken (exit 3) -> "unknown": the old rule still restarts (a broken probe never blocks recovery)
+  local p7; p7=$(pgrep -f "$pat" | head -1); echo "$p7" > "$td/bad_pid"; sleep 3   # let the restart min-gap pass
+  env "${envs[@]}" PATH_PROBE_CMD="exit 3" "$me" loop & w=$!
+  local p8=""; for i in $(seq 1 60); do p8=$(pgrep -f "$pat" | head -1); [ -n "$p8" ] && [ "$p8" != "$p7" ] && break; sleep 0.25; done
+  [ -n "$p8" ] && [ "$p8" != "$p7" ] && grep -q "path probe error" "$td/supervisor.log" \
+    && pass "probe error -> old rule restarted ($p7 -> $p8)" || fail "probe error blocked the restart (p8=${p8:-})"
   kill "$fake_sup"; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
   pkill -f "$pat" 2>/dev/null
   grep -c READY_WATCH "$td/supervisor.log" | sed 's/^/info: READY_WATCH log lines: /'

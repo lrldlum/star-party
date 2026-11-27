@@ -1,0 +1,5 @@
+scenario   cfg  after path returns, per seed (s)          median    max worst-backoff  down med restarts
+200eof100  N3c12 12.5, 12.2, 12.2, 12.2, 12.8                12.2   12.8          12.5     111.2 5
+200eof100  O3   3.5, 0.0, 3.2, 3.2, 3.8                      3.2    3.8             -     102.4 4
+eof100     N3c12 12.0, 12.2, 12.2, 12.2, 12.8                12.2   12.8          12.2     111.2 5
+eof100     O3   3.2, 3.2, 3.2, 3.2, 3.8                      3.2    3.8             -     102.1 5

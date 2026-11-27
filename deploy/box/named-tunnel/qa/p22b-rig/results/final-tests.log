@@ -1,0 +1,62 @@
+== watch selftest
+selftest: all passed
+== p22b selftest
+p22b selftest: all passed
+== alert selftest
+selftest: all passed
+== recover selftest
+selftest: all passed
+== old forwarder unit
+OK
+== p22b black-box suite vs fwd_0ad4ead.py
+test_00_passthrough (test_cf_edge_forward_p22b.P22bForwarderTests.test ... ok
+A dial held through a dark path (200-then-EOF) makes at most ~6 CONNEC ... FAIL
+P1-1: the proxy answers 200 and closes (twice); the client must still  ... FAIL
+P1-2: path down (200-then-EOF forever): hold the dial, but close it be ... FAIL
+P2-1: a flood of held clients must not open more than CF_FWD_MAX_CLIEN ... FAIL
+P2-1: once the client closes (its ClientHello already sent), at most o ... ok
+P3-2: 4 clients x 20 s of failures must not flood the log (one summary ... ok
+P3-2: the forwarder's own log file rotates by size. ... FAIL
+P3-2: 200-then-EOF and a mid-stream upstream close are both named in t ... FAIL
+P3-3: a trickling proxy must not stretch one CONNECT past CF_FWD_CONNE ... FAIL
+Nov 27 ask: probing a dark path must not hammer the egress proxy: at m ... FAIL
+Path probe (used by tunnel-ready-watch.sh): exit 0 when the edge answe ... FAIL
+test_probe_tls_clienthello_is_real (test_cf_edge_forward_p22b.P22bForw ... skipped 'module-level helper; p22b only'
+Retries spread across region1 and region2 (alternate targets on each a ... FAIL
+Ran 14 tests in 93.881s
+FAILED (failures=10, skipped=1)
+== p22b black-box suite vs fwd_a610de3.py
+test_00_passthrough (test_cf_edge_forward_p22b.P22bForwarderTests.test ... ok
+A dial held through a dark path (200-then-EOF) makes at most ~6 CONNEC ... FAIL
+P1-1: the proxy answers 200 and closes (twice); the client must still  ... FAIL
+P1-2: path down (200-then-EOF forever): hold the dial, but close it be ... FAIL
+P2-1: a flood of held clients must not open more than CF_FWD_MAX_CLIEN ... FAIL
+P2-1: once the client closes (its ClientHello already sent), at most o ... 
+P2-1: once the client closes (its ClientHello already sent), at most o ... FAIL
+P3-2: 4 clients x 20 s of failures must not flood the log (one summary ... ok
+P3-2: the forwarder's own log file rotates by size. ... FAIL
+P3-2: 200-then-EOF and a mid-stream upstream close are both named in t ... FAIL
+P3-3: a trickling proxy must not stretch one CONNECT past CF_FWD_CONNE ... FAIL
+Nov 27 ask: probing a dark path must not hammer the egress proxy: at m ... FAIL
+Path probe (used by tunnel-ready-watch.sh): exit 0 when the edge answe ... FAIL
+test_probe_tls_clienthello_is_real (test_cf_edge_forward_p22b.P22bForw ... skipped 'module-level helper; p22b only'
+Retries spread across region1 and region2 (alternate targets on each a ... FAIL
+Ran 14 tests in 93.877s
+FAILED (failures=11, skipped=1)
+== p22b black-box suite vs cf-edge-forward-p22b.py
+test_00_passthrough (test_cf_edge_forward_p22b.P22bForwarderTests.test ... ok
+A dial held through a dark path (200-then-EOF) makes at most ~6 CONNEC ... ok
+P1-1: the proxy answers 200 and closes (twice); the client must still  ... ok
+P1-2: path down (200-then-EOF forever): hold the dial, but close it be ... ok
+P2-1: a flood of held clients must not open more than CF_FWD_MAX_CLIEN ... ok
+P2-1: once the client closes (its ClientHello already sent), at most o ... ok
+P3-2: 4 clients x 20 s of failures must not flood the log (one summary ... ok
+P3-2: the forwarder's own log file rotates by size. ... ok
+P3-2: 200-then-EOF and a mid-stream upstream close are both named in t ... ok
+P3-3: a trickling proxy must not stretch one CONNECT past CF_FWD_CONNE ... ok
+Nov 27 ask: probing a dark path must not hammer the egress proxy: at m ... ok
+Path probe (used by tunnel-ready-watch.sh): exit 0 when the edge answe ... ok
+test_probe_tls_clienthello_is_real (test_cf_edge_forward_p22b.P22bForw ... ok
+Retries spread across region1 and region2 (alternate targets on each a ... ok
+Ran 14 tests in 83.282s
+OK

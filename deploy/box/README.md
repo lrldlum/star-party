@@ -43,12 +43,22 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
   - A named Cloudflare Tunnel uses the same four ports. cloudflared 2026.11.1 opens four HA connections by default
     (the `--ha-connections` flag is no longer listed; metrics show `cloudflared_tunnel_ha_connections 4`). That
     covers a single-edge drop, but not a shared egress-proxy outage (P2-2b).
-  - P2-2b: the forwarder retries CONNECT with a short timeout and backoff (default 90 s budget, both regions raced)
-    so a ~100 s egress black hole does not immediately EOF cloudflared into a 16–32 s reconnect sleep. Protocol
-    stays `http2` (QUIC/UDP cannot pass the HTTP CONNECT egress proxy; `--edge-ip-version` has no effect because
-    `--edge` is 127.0.0.1 and box DNS for argotunnel hosts is the fake 198.18.0.1). `tunnel-public-alert.sh`,
-    called from the /ready watch, logs `TUNNEL_PUBLIC_DOWN` and writes `$ASTRO/tunnel_public_down.state` when
-    the public URL is down for more than 30 s. See `/workspace/astro/plans/P22B_EDGE_DROPS.md`.
+  - P2-2b (QA review_p22b_a610de3.md; see `named-tunnel/P22B_EDGE_DROPS.md`): the usual live drop is the egress proxy
+    answering 200 to CONNECT and then closing the stream (cloudflared logs `TLS handshake with edge error: EOF`). The
+    fix has three parts, all switched on by keys in `$ASTRO/tunnel.env` (absent = old behaviour):
+    - `NAMED_CF_EDGE_PORTS=7854,7855,7856,7857`: the named tunnel uses its own forwarder, `cf-edge-forward-p22b.py`
+      (installed as `/usr/local/bin/cf-edge-forward-p22b.py`; the 7844-7847 `cf-edge-forward.py` for the quick and OTA
+      tunnels is unchanged). It buffers the TLS ClientHello, waits for the first upstream byte, and on 200-then-EOF
+      retries with a fresh CONNECT and replays it, holding a dial at most 12 s (cloudflared gives up at 15 s). It logs
+      stream closes and one failure summary per port per 10 s to its own rotating `$ASTRO/cf-edge-forward-p22b.log`.
+      `supervisor.sh` checks each forwarder by its own listening ports and respawns it.
+    - `NAMED_CF_RETRIES=2`: cloudflared `--retries 2` caps both of its backoff levels (per-connection 0-4 s instead of
+      0-32 s, verified on the real 2026.11.1 binary; supervisor-level 0-40 s instead of 0-320 s, from source).
+    - `NAMED_PATH_PROBE=1`: `tunnel-ready-watch.sh` probes the egress path (`cf-edge-forward-p22b.py probe`) while /ready
+      is failing, never restarts cloudflared mid-hole (the supervisor-loop restart has the same gate), and restarts it 3 s
+      after the path is back if cloudflared has not reconnected by itself.
+    Protocol stays `http2` (QUIC/UDP cannot pass the HTTP CONNECT egress proxy). `tunnel-public-alert.sh` (called from
+    the watch) only RECORDS `TUNNEL_PUBLIC_DOWN`/`UP` lines and `$ASTRO/tunnel_public_down.state`; it notifies no one.
 
 ## Stable server URL (publish-server-config.sh)
 

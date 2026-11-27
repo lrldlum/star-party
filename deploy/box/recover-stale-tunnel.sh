@@ -54,6 +54,11 @@ CF_PATTERN=$(tunnel_cf_pattern)
 CF_EDGE_HOST=${CF_EDGE_HOST:-127.0.0.1}
 CF_EDGE_PORTS=${CF_EDGE_PORTS:-"7844 7845 7846 7847"}
 CF_EDGE_FORCE_ALL=${CF_EDGE_FORCE_ALL:-0}
+# P2-2b (QA review_p22b_a610de3.md P1-3): the NAMED tunnel's own forwarder ports and cloudflared --retries, read from
+# $ASTRO/tunnel.env (via tunnel-mode.sh) on every start, so supervisor/watch restarts keep them. Unset = old behaviour
+# (7844-7847, cloudflared's default retries). Never used for the quick tunnel.
+NAMED_CF_EDGE_PORTS=${NAMED_CF_EDGE_PORTS:-}
+NAMED_CF_RETRIES=${NAMED_CF_RETRIES:-}
 MIN_FAILS=${MIN_FAILS:-2}
 FAIL_WINDOW_SEC=${FAIL_WINDOW_SEC:-600}
 RATE_LIMIT_SEC=${RATE_LIMIT_SEC:-900}
@@ -68,9 +73,10 @@ log() { echo "$(date -Iseconds) $*" >> "$SLOG"; }
 # (read-only /proc/net/tcp check so we never poke the live forwarder).
 # Falls back to the first configured port (7844) if none are listening yet.
 edge_flags() {
-  python3 - "$CF_EDGE_HOST" "$CF_EDGE_PORTS" "$CF_EDGE_FORCE_ALL" <<'EOF'
+  python3 - "$CF_EDGE_HOST" "$CF_EDGE_PORTS" "$CF_EDGE_FORCE_ALL" "${EDGE_FLAGS_STRICT:-0}" <<'EOF'
 import ipaddress, sys
 host, raw_ports, force_all = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+strict = len(sys.argv) > 4 and sys.argv[4] == "1"
 ports = [int(p) for p in raw_ports.replace(",", " ").split() if p.strip()]
 if not ports:
     ports = [7844]
@@ -93,7 +99,7 @@ else:
                     listening.add(int(port_hex, 16))
     except OSError:
         listening = set(ports)
-    chosen = [p for p in ports if p in listening] or [ports[0]]
+    chosen = [p for p in ports if p in listening] or ([] if strict else [ports[0]])
 print(" ".join(f"--edge {host}:{p}" for p in chosen))
 EOF
 }
@@ -130,10 +136,17 @@ start_named_tunnel() {
     [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ] && exec 8>&-
     return 0
   fi
-  for tok in $(edge_flags); do
+  local flags="" extra=()
+  if [ -n "$NAMED_CF_EDGE_PORTS" ]; then
+    flags=$(CF_EDGE_PORTS="$NAMED_CF_EDGE_PORTS" EDGE_FLAGS_STRICT=1 edge_flags)
+    [ -n "$flags" ] || log "named tunnel: NAMED_CF_EDGE_PORTS ($NAMED_CF_EDGE_PORTS) not listening; falling back to $CF_EDGE_PORTS"
+  fi
+  [ -n "$flags" ] || flags=$(edge_flags)
+  for tok in $flags; do
     edges+=("$tok")
   done
-  (exec 8>&- 9>&-; cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate --no-prechecks run >> "$LOG" 2>&1 &)
+  case "$NAMED_CF_RETRIES" in ''|*[!0-9]*) ;; *) extra+=(--retries "$NAMED_CF_RETRIES") ;; esac
+  (exec 8>&- 9>&-; cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate "${extra[@]}" run >> "$LOG" 2>&1 &)
   write_named_pidfile
   [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ] && exec 8>&-
   return 0
@@ -368,6 +381,24 @@ do_restart() {
 # P2-2: restart the named tunnel because its own /ready failed (called by tunnel-ready-watch.sh, which decides when).
 # Same kill/start/wait/log path as a recovery restart; records last_restart_at so the 5-min recovery doesn't
 # immediately restart again.
+# P2-2b: prints a reason to SKIP a supervisor-loop restart of the named tunnel, or nothing to go ahead.
+named_restart_gate() {
+  [ "$(tunnel_mode)" = named ] || return 0
+  local addr rc=0
+  addr=$(named_metrics_addr)
+  if [ -n "$addr" ] && [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$addr/ready" 2>/dev/null)" = 200 ]; then
+    echo "ready_already_200"; return 0
+  fi
+  [ "${NAMED_PATH_PROBE:-0}" = 1 ] || return 0
+  if [ -n "${PATH_PROBE_CMD:-}" ]; then
+    bash -c "$PATH_PROBE_CMD" >/dev/null 2>&1 || rc=$?
+  elif [ -f "${NAMED_CF_FWD_SCRIPT:-/usr/local/bin/cf-edge-forward-p22b.py}" ]; then
+    timeout 15 nice -n 10 python3 "${NAMED_CF_FWD_SCRIPT:-/usr/local/bin/cf-edge-forward-p22b.py}" probe >/dev/null 2>&1 || rc=$?
+  fi
+  [ "$rc" = 1 ] && echo "egress_dark(probe down; tunnel-ready-watch restarts when the path returns)"
+  return 0
+}
+
 restart_ready() {
   [ "$(tunnel_mode)" = named ] || { echo "restart-ready: named mode only"; return 2; }
   load_state
@@ -445,6 +476,14 @@ run() {
   save_state
   case "$decision" in
     restart*)
+      # P2-2b: the supervisor path must not restart into a dark egress path either (Nov 27 09:18 / 10:47: the watch
+      # and this loop both restarted). Skip if /ready is already 200 (someone else recovered it) or the probe says down.
+      local gate
+      gate=$(named_restart_gate)
+      if [ -n "$gate" ]; then
+        log "TUNNEL_RECOVER skip $gate (decision was: $decision) local=$local_code public=$public_code url=${url:-none}"
+        return 0
+      fi
       do_restart "$url"
       ;;
     rate_limited*)
@@ -856,6 +895,8 @@ case "${1:-run}" in
   restart-ready) shift; restart_ready "$@" ;;
   mode) echo "mode=$(tunnel_mode) pattern='$CF_PATTERN' url=$(current_url)" ;;
   edge-flags) edge_flags ;;
+  restart-gate) named_restart_gate ;;
+  named-edge-flags) if [ -n "$NAMED_CF_EDGE_PORTS" ]; then CF_EDGE_PORTS="$NAMED_CF_EDGE_PORTS" EDGE_FLAGS_STRICT=1 edge_flags; fi ;;
   selftest) selftest ;;
   decide) shift; decide "$@" ;;
   run) run ;;

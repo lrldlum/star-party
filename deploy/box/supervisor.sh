@@ -14,9 +14,12 @@
 # restarts the named tunnel after 2 failed polls in a row (or starts it when missing), keeping the pidfile current.
 set -u
 ASTRO=${ASTRO:-/workspace/astro}
-REPO=$ASTRO/repo
-OPS=$REPO/deploy/box
-SLOG=$ASTRO/supervisor.log
+REPO=${REPO:-$ASTRO/repo}
+OPS=${OPS:-$REPO/deploy/box}
+SLOG=${SLOG:-$ASTRO/supervisor.log}
+# P2-2b: where forwarders are installed (tests point this at a temp dir; live = /usr/local/bin via sudo install)
+FWD_BIN_DIR=${FWD_BIN_DIR:-/usr/local/bin}
+OLD_FWD_PORTS=${OLD_FWD_PORTS:-"7844 7845 7846 7847"}
 INTERVAL=${INTERVAL:-300}
 log() { echo "$(date -Iseconds) $*" >> "$SLOG"; }
 
@@ -49,11 +52,50 @@ ensure_backup() {
   "$OPS/db-backup.sh" >> "$ASTRO/backup.log" 2>&1 || log "db backup failed (see backup.log)"
 }
 
+# P2-2b (QA review_p22b_a610de3.md P1-4): each forwarder is checked by ITS OWN listening ports (not a pgrep that either
+# forwarder satisfies) and respawned with its own ports, script and pidfile:
+#   old  cf-edge-forward.py       OLD_FWD_PORTS 7844-7847   quick tunnel + OTA (unchanged code)  cf-edge-forward.log
+#   p22b cf-edge-forward-p22b.py  NAMED_CF_EDGE_PORTS       named tunnel only, when set in tunnel.env (rotating own log)
+ports_listening() {
+  # all of "$@" (ports) LISTEN on 127.0.0.1 or 0.0.0.0? read-only /proc/net/tcp
+  python3 - "$@" <<'PY'
+import sys
+want = {int(p) for p in sys.argv[1:]}
+have = set()
+for line in open("/proc/net/tcp").readlines()[1:]:
+    f = line.split()
+    if f[3] == "0A" and f[1].split(":")[0] in ("0100007F", "00000000"):
+        have.add(int(f[1].split(":")[1], 16))
+sys.exit(0 if want <= have else 1)
+PY
+}
+
+install_fwd() {
+  local src=$1 dst=$2
+  cmp -s "$src" "$dst" 2>/dev/null && return 0
+  if [ -w "$(dirname "$dst")" ]; then install -m 755 "$src" "$dst"; else sudo -n install -m 755 "$src" "$dst"; fi
+}
+
+ensure_one_forwarder() {
+  local name=$1 script=$2 ports=$3 logf=$4 pidf=$5
+  shift 5
+  # shellcheck disable=SC2086
+  ports_listening $ports && return 0
+  install_fwd "$OPS/$script" "$FWD_BIN_DIR/$script" || { log "edge forwarder $name: install failed"; return 1; }
+  log "edge forwarder $name not listening on all of: $ports; starting it"
+  # `cd || exit` then a bare `&`: $! must be the python pid itself (a `cd && cmd &` list would fork a subshell)
+  (cd "$REPO" || exit 1; env "$@" CF_FWD_PORTS="${ports// /,}" setsid nohup python3 "$FWD_BIN_DIR/$script" >> "$logf" 2>&1 < /dev/null & echo $! > "$pidf")
+}
+
 ensure_forwarder() {
-  pgrep -f 'cf-edge-forward.py' >/dev/null && return 0
-  sudo -n install -m 755 "$OPS/cf-edge-forward.py" /usr/local/bin/cf-edge-forward.py
-  log "edge forwarder not running; starting it"
-  (cd "$REPO" && nohup python3 /usr/local/bin/cf-edge-forward.py >> "$ASTRO/cf-edge-forward.log" 2>&1 &)
+  ensure_one_forwarder old cf-edge-forward.py "$OLD_FWD_PORTS" "$ASTRO/cf-edge-forward.log" "$ASTRO/cf-edge-forward.pid"
+  local named_ports mode
+  mode=$(bash -c ". '$OPS/tunnel-mode.sh'; tunnel_mode")
+  named_ports=$(bash -c ". '$OPS/tunnel-mode.sh'; echo \"\${NAMED_CF_EDGE_PORTS:-}\"" | tr ',' ' ')
+  if [ "$mode" = named ] && [ -n "$named_ports" ]; then
+    ensure_one_forwarder p22b cf-edge-forward-p22b.py "$named_ports" "$ASTRO/cf-edge-forward-p22b.stdout.log" \
+      "$ASTRO/cf-edge-forward-p22b.pid" CF_FWD_LOG_FILE="$ASTRO/cf-edge-forward-p22b.log"
+  fi
 }
 
 ensure_cloudflared() {
@@ -96,6 +138,7 @@ recover_stale_tunnel() {
 }
 
 case "${1:-loop}" in
+  forwarders) ensure_forwarder ;;   # P2-2b: forwarder checks only (selftest / manual)
   once)
     ensure_packages
     ensure_docker && ensure_stack; ensure_forwarder; ensure_cloudflared; sleep 20; recover_stale_tunnel; "$OPS/tunnel-watchdog.sh" ;;

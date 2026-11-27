@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# P2-2b: alert when the public named-tunnel URL has been down for more than
-# PUBLIC_ALERT_SEC (30) seconds. Does not restart anything. Writes a state file
-# the tunnel-watch routine (and CoS / hourly tunnel watch) can read, and a
-# TUNNEL_PUBLIC_DOWN / TUNNEL_PUBLIC_UP line to supervisor.log and tunnel_alerts.log.
+# P2-2b: RECORD (not notify) when the public named-tunnel URL has been down for more than
+# PUBLIC_ALERT_SEC (30) seconds. Does not restart anything and does NOT notify anyone by itself: it writes
+# $ASTRO/tunnel_public_down.state and a TUNNEL_PUBLIC_DOWN / TUNNEL_PUBLIC_UP line to supervisor.log and
+# tunnel_alerts.log. Something outside the box (e.g. the star-party-tunnel-watch routine) must read those to notify.
+# (QA review_p22b_a610de3.md P2-4: the earlier header claimed an alert; nothing read it.)
+# Box freeze / dead watch: a persisted status=down whose checked_at is older than PUBLIC_STALE_SEC (60) is not trusted;
+# the outage clock restarts at this poll (no instant bogus alert with a frozen duration).
+# Certificate errors count as down (no curl -k).
 #
 # Usage:
 #   tunnel-public-alert.sh decide <down_s> <local_code> <public_code> <already_alerted>
@@ -15,6 +19,7 @@ ASTRO=${ASTRO:-/workspace/astro}
 SLOG=${SLOG:-$ASTRO/supervisor.log}
 ALERTS=${ALERTS:-$ASTRO/tunnel_alerts.log}
 STATE=${TUNNEL_PUBLIC_STATE:-$ASTRO/tunnel_public_down.state}
+PUBLIC_STALE_SEC=${PUBLIC_STALE_SEC:-60}
 PUBLIC_ALERT_SEC=${PUBLIC_ALERT_SEC:-30}
 PUBLIC_TIMEOUT=${PUBLIC_TIMEOUT:-5}
 LOCAL_HEALTH_URL=${LOCAL_HEALTH_URL:-http://127.0.0.1:8741/api/health}
@@ -55,7 +60,7 @@ decide() {
 
 http_code() {
   local url=$1
-  curl -sk -o /dev/null -m "$PUBLIC_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null || true
+  curl -s -o /dev/null -m "$PUBLIC_TIMEOUT" -w '%{http_code}' "$url" 2>/dev/null || true
 }
 
 write_state() {
@@ -105,11 +110,19 @@ load_state() {
   prev_status=up
   prev_since=0
   already_alerted=0
+  stale=0
+  status=; since=; checked_at=; duration_s=
   [ -f "$STATE" ] || return 0
   # shellcheck disable=SC1090
   . "$STATE" 2>/dev/null || return 0
   prev_status=${status:-up}
   prev_since=${since:-0}
+  stale=0
+  if [ "$prev_status" = down ] && [ -n "${checked_at:-}" ] && [ $(( $(date +%s) - checked_at )) -gt "$PUBLIC_STALE_SEC" ]; then
+    stale=1   # box freeze or dead watch: don't trust the old outage start
+    prev_status=up; prev_since=0; already_alerted=0
+    return 0
+  fi
   if [ "${prev_status}" = down ] && [ -n "${prev_since}" ] && [ "${prev_since}" -gt 0 ]; then
     already_alerted=1
     # already_alerted only if we have actually crossed the threshold once.
@@ -139,6 +152,7 @@ once() {
   public_code=${public_code:-000}
 
   load_state
+  [ "$stale" = 1 ] && log "TUNNEL_PUBLIC state was stale (box freeze or watch stopped); outage clock restarts now"
   if [ "$public_code" = 200 ]; then
     down_s=0
   elif [ "$prev_since" -gt 0 ]; then
@@ -219,9 +233,15 @@ fi
 EOS
   chmod +x "$td/bin/curl"
   export PATH="$td/bin:$PATH"
-  export ASTRO="$td" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log"
-  export TUNNEL_PUBLIC_STATE="$td/state" TUNNEL_PUBLIC_URL="https://example.test"
-  export PUBLIC_ALERT_SEC=30 PUBLIC_TIMEOUT=1
+  # P2-3: STATE/SLOG/ALERTS were fixed when this script loaded; exporting TUNNEL_PUBLIC_STATE here had no effect and
+  # step 2 overwrote the LIVE state file. Assign the globals directly and prove the real ones are untouched.
+  local live_state=$STATE live_slog=$SLOG live_alerts=$ALERTS before_live
+  # (supervisor.log is written by the live loop all the time, so only the state file and alerts log are compared)
+  before_live=$(stat -c '%Y %s' "$live_state" "$live_alerts" 2>/dev/null; ls "$live_state" 2>&1)
+  export ASTRO="$td" TUNNEL_PUBLIC_URL="https://example.test"
+  STATE="$td/state" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log"
+  PUBLIC_ALERT_SEC=30 PUBLIC_TIMEOUT=1 PUBLIC_STALE_SEC=60
+  case "$STATE" in "$td"/*) ;; *) echo "selftest: refusing to run, STATE=$STATE is not under $td"; return 1 ;; esac
   : > "$SLOG"; : > "$ALERTS"
 
   # 1. two early polls (down_s < 30): wait, no alert line
@@ -264,6 +284,19 @@ EOF
     && pass "UP line on recovery" \
     || fail "recovery: action=$out alerts=$(cat "$ALERTS")"
 
+  # 5. box freeze: status=down with checked_at 2 h ago must NOT alert at once with a 2 h duration
+  now=$(date +%s)
+  printf 'status=down\nsince=%s\nchecked_at=%s\nduration_s=40\n' $((now - 7200)) $((now - 7100)) > "$STATE"
+  : > "$ALERTS"
+  out=$(STUB_PUBLIC=530 STUB_LOCAL=200 once)
+  [ "$out" = wait ] && ! grep -q TUNNEL_PUBLIC_DOWN "$ALERTS" && grep -q "state was stale" "$SLOG" \
+    && pass "stale state after a freeze: clock restarts, no bogus alert" || fail "freeze: action=$out alerts=$(cat "$ALERTS")"
+  # 6. curl is called without -k (cert errors count as down)
+  declare -f http_code | grep -q -- ' -sk' && fail "curl -k still used" || pass "no curl -k"
+  # 7. the live files are untouched
+  after_live=$(stat -c '%Y %s' "$live_state" "$live_alerts" 2>/dev/null; ls "$live_state" 2>&1)
+  grep -q "example.test" "$live_slog" 2>/dev/null && fail "selftest line found in live $live_slog"
+  [ "$before_live" = "$after_live" ] && pass "live state/log files untouched ($live_state)" || fail "LIVE FILES CHANGED"
   rm -rf "$td"
   [ "$f" = 0 ] && { echo "selftest: all passed"; return 0; } || { echo "selftest: $f failure(s)"; return 1; }
 }
