@@ -375,7 +375,9 @@ def test_recalibration_peak_memory_is_bounded(tmp_path):
     s._load_calibration("justin", "default")  # sidecars written once, as the first light after a rebuild does
     backend = str(Path(__file__).resolve().parents[1])
     out = subprocess.run([sys.executable, "-c", PROBE, str(s.root), backend], capture_output=True, text=True,
-                         timeout=600, env={**os.environ, "MALLOC_ARENA_MAX": "2"})
+                         # host-RAM bound of the CPU path; under the CuPy shim the "device" arrays are host RAM
+                         # too, and STACK_BACKEND=cuda without the shim on the path would (correctly) refuse to start
+                         timeout=600, env={**os.environ, "MALLOC_ARENA_MAX": "2", "STACK_BACKEND": "cpu"})
     assert out.returncode == 0, out.stderr[-2000:]
     r = json.loads(out.stdout.strip().splitlines()[-1])
     mosaic = 2400 * 1700 * 4
