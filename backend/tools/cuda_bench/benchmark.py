@@ -658,6 +658,24 @@ def _gb(b):
     return f"{b / 1024 ** 3:.2f} GB" if b is not None else "n/a"
 
 
+SYNTH_DATA_VERSION = 2  # 2 = fixed hot-pixel map + >= 400 stars (since e6ff72b); bump when frames or rules change
+
+
+def kit_version() -> str:
+    """Commit of this kit: VERSION.txt in the zip, else git in the repo."""
+    v = HERE / "VERSION.txt"
+    if v.exists():
+        for line in v.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("commit "):
+                return line.split()[1]
+    try:
+        out = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                             timeout=10)
+        return out.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
 def summary_text(R: dict) -> str:
     L = []
     g = R["gpu"]
@@ -667,6 +685,11 @@ def summary_text(R: dict) -> str:
     size = " (ASI2600MC full size)" if (R["width"], R["height"]) == ASI2600MC else " (reduced size, not ASI2600MC)"
     L.append(f"Frames        {R['frames']} x {R['width']}x{R['height']} 16-bit RGGB FITS per stack{size}")
     L.append(f"Machine       {R['system']['platform']}, {R['system']['cpus']} CPU threads, RAM {_gb(R['system']['ram_bytes'])}")
+    if R.get("python_base_executable"):
+        L.append(f"Python        {R['python_base_executable']}  (the file an NVIDIA per-program setting must name)")
+    if R.get("kit_version"):
+        L.append(f"Kit           {R['kit_version']}, synthetic data v{R.get('synthetic_data_version')}. Compare only with "
+                 "runs from the same kit; numbers from older zips are NOT comparable.")
     if g.get("cuda_available"):
         L.append(f"GPU           {g.get('device')} ({_gb(g.get('device_total_bytes'))}), CuPy {g.get('cupy_version')}"
                  + ("  [FAKE numpy shim: no real GPU, timings mean nothing]" if g.get("cupy_fake_shim") else ""))
@@ -946,7 +969,12 @@ def main(argv=None) -> int:
          "height": args.height, "levels": [], "notes": [], "temp_dir": str(tmp), "stale_temp_freed_bytes": freed,
          "system": {"platform": f"{platform.system()} {platform.release()} / Python {platform.python_version()}",
                     "cpus": os.cpu_count(), "ram_bytes": system_ram_bytes()},
-         "sysmem_fallback_policy": "unknown (set 'Prefer No Sysmem Fallback' in the NVIDIA Control Panel, see README)"}
+         "sysmem_fallback_policy": "unknown (set 'Prefer No Sysmem Fallback' in the NVIDIA Control Panel, see README)",
+         # QA e6ff72b N2: on Windows venv\Scripts\python.exe is a launcher; CUDA runs in the base interpreter, so an
+         # NVIDIA per-program profile must name python_base_executable
+         "python_executable": sys.executable,
+         "python_base_executable": getattr(sys, "_base_executable", sys.executable),
+         "kit_version": kit_version(), "synthetic_data_version": SYNTH_DATA_VERSION}
     rc = 0
     failed_levels = []
     try:

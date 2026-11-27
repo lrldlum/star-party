@@ -74,6 +74,11 @@ def test_benchmark_cpu_vs_gpu_levels_parity_and_cleanup(tmp_path):
     assert all(lv["comparable"] for lv in got.values())
     assert "Parity GPU vs CPU: PASS" in summary and "FAKE numpy shim" in summary
     assert res["exit_code"] == 0 and "driver_version" in res and "Sysmem Fallback" in res["sysmem_fallback_policy"]
+    assert res["python_base_executable"] == getattr(sys, "_base_executable", sys.executable)  # QA e6ff72b N2
+    assert res["python_executable"] == sys.executable
+    assert f"Python        {res['python_base_executable']}" in summary
+    assert res["kit_version"] not in ("", None) and res["synthetic_data_version"] == 2
+    assert "numbers from older zips are NOT comparable" in summary
     latest = tmp_path / "out" / "latest.txt"  # QA P3-5: run_benchmark.bat opens exactly this run's summary
     assert Path(latest.read_text().strip()) == sorted((tmp_path / "out").glob("*/summary.txt"))[-1].resolve()
     _assert_clean(res, tdir)
@@ -348,7 +353,7 @@ def _pwsh():
 FAKE_PY = """#!/bin/sh
 if [ "$1" = "-c" ]; then echo "3 12 1"; exit 0; fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
-  if [ -n "$MAKE_VENV" ]; then mkdir -p venv/Scripts; printf '#!/bin/sh\ncase "$*" in *--check*) echo "CUDA NOT usable: no CUDA device"; exit 1;; esac\nexit 0\n' > venv/Scripts/python.exe; chmod +x venv/Scripts/python.exe; fi
+  if [ -n "$MAKE_VENV" ]; then mkdir -p venv/Scripts; printf '#!/bin/sh\ncase "$*" in *--check*) if [ -n "$CHECK_OK" ]; then echo "CUDA OK: fake"; exit 0; fi; echo "CUDA NOT usable: no CUDA device"; exit 1;; -c*) echo "C:\\\\Users\\\\j\\\\Python312\\\\python.exe"; exit 0;; esac\nexit 0\n' > venv/Scripts/python.exe; chmod +x venv/Scripts/python.exe; fi
   exit 0
 fi
 exit 0
@@ -382,11 +387,18 @@ def test_setup_and_run_scripts_and_readme():
     assert "Ctrl-C" in bat
     rd = (d / "README.txt").read_text()
     for must in ("https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe", "3.14 will NOT work",
+                 "pinned NumPy 2.1.3 has no build for 3.14", "Global Settings", "Driver Default",
+                 "python-for-nvidia-setting.txt", "Do NOT pick venv\\Scripts\\python.exe", "93 %",
+                 "older zips", "NOT comparable with this one",
                  "More info", "Run anyway", "Unblock", "45-90 minutes", "log.txt, summary.txt, results.json",
                  "Chief Of Staff", "58 GB", "CUDA - Sysmem Fallback Policy", "Prefer No Sysmem Fallback",
-                 "venv\\Scripts\\python.exe", "press Ctrl-C", "don't close the window", "NOT comparable"):
+                 "press Ctrl-C", "don't close the window", "NOT comparable"):
         assert must in rd, must
     assert "deleted at the end, also after an error or Ctrl-C. To remove" not in rd  # the old over-promise
+    assert "CuPy has no" not in rd and "CuPy has no" not in ps  # QA e6ff72b N5: the blocker is the NumPy pin
+    assert "NumPy 2.1.3 has no 3.14 build" in ps
+    assert "pick  venv\\Scripts\\python.exe" not in rd  # QA e6ff72b N2: that file is only a launcher
+    assert "sys._base_executable" in ps and "python-for-nvidia-setting.txt" in ps
 
 
 def test_not_comparable_levels_are_marked_in_the_summary():
@@ -469,3 +481,19 @@ def test_much_slower_gpu_steps_when_sharing_are_flagged_suspect(tmp_path):
     assert "SUSPECT" in summary
     assert 0 < x2["gpu_pool_peak_concurrent_bytes"] <= x2["gpu_pool_peak_sum_bytes"]
     _assert_clean(res, tdir)
+
+
+@pytest.mark.skipif(_pwsh() is None, reason="PowerShell (pwsh) not installed")
+def test_setup_ps1_prints_the_base_python_for_the_nvidia_setting(tmp_path):
+    """QA e6ff72b N2: venv\\Scripts\\python.exe only launches the base python.exe, which is what CUDA runs in."""
+    shutil.copy(BACKEND / "tools" / "cuda_bench" / "setup.ps1", tmp_path / "setup.ps1")
+    (tmp_path / "bin").mkdir()
+    py = tmp_path / "bin" / "python"
+    py.write_text(FAKE_PY)
+    py.chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "HOME": str(tmp_path), "MAKE_VENV": "1", "CHECK_OK": "1"}
+    p = subprocess.run([_pwsh(), "-NoProfile", "-File", str(tmp_path / "setup.ps1")], capture_output=True, text=True,
+                       env=env, cwd=str(tmp_path), timeout=120)
+    assert p.returncode == 0, p.stdout
+    assert "the program to add is:" in p.stdout and "Python312" in p.stdout and "Setup finished" in p.stdout
+    assert "Python312" in (tmp_path / "python-for-nvidia-setting.txt").read_text()

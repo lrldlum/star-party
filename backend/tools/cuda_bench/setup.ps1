@@ -38,7 +38,7 @@ foreach ($c in $candidates) {
     } catch { }
 }
 if (-not $py) {
-    Fail ("Python 3.12 (64-bit) was not found (3.11 and 3.13 also work; 3.14 does NOT, CuPy has no 3.14 build).`n" +
+    Fail ("Python 3.12 (64-bit) was not found (3.11 and 3.13 also work; 3.14 does NOT: the pinned NumPy 2.1.3 has no 3.14 build).`n" +
           "  Download: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe`n" +
           "  In the installer tick 'Add python.exe to PATH' and choose Install Now (it installs for your user only, no admin).`n" +
           "  Then run setup.bat again.")
@@ -70,6 +70,16 @@ if ($LASTEXITCODE -ne 0) {
           "  Try: update the NVIDIA driver (NVIDIA App or nvidia.com/drivers); in Armoury Crate set GPU Mode to Ultimate or" +
           " Standard (not Eco); restart; run setup.bat again.`n" +
           "  To measure the CPU alone meanwhile: run_benchmark.bat --cpu-only")
+}
+# 5) the real python.exe that runs CUDA: venv\Scripts\python.exe is only a launcher that starts the base Python,
+#    so an NVIDIA per-program setting must name the base file (README step 5)
+$base = & $vpy -c "import sys; print(sys._base_executable)" 2>$null | Select-Object -First 1
+if ($LASTEXITCODE -eq 0 -and $base) {
+    Set-Content -LiteralPath (Join-Path $PSScriptRoot "python-for-nvidia-setting.txt") -Value $base -Encoding ASCII
+    Say ""
+    Say "For the optional NVIDIA setting (README step 5) the program to add is:"
+    Say "  $base"
+    Say "  (also saved in python-for-nvidia-setting.txt)"
 }
 Say ""
 Say "Setup finished. Next: double-click run_benchmark.bat"
