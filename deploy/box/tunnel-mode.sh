@@ -31,6 +31,56 @@ TUNNEL_LOCK=${TUNNEL_LOCK:-$ASTRO/tunnel-restart.lock}
 
 tunnel_mode() { [ "$TUNNEL_MODE" = named ] && echo named || echo quick; }
 
+# QA D6 (497f230): no `pkill -f` / `pkill -9 -f`. A pattern kill also hits any shell, tail, watch or editor whose
+# command line happens to contain the pattern. These helpers only ever signal a process that
+#   (a) is cloudflared: argv[0] basename is "cloudflared" (or argv[1], for an interpreter-run test fake), and
+#   (b) whose command line, from that word on, STARTS WITH the pattern (e.g. "cloudflared tunnel --config <cfg>").
+# The named pidfile is tried first; every pid is re-checked right before each signal.
+cf_pid_is_ours() {  # cf_pid_is_ours PID PATTERN
+  local pid=$1 pat=$2 a0 a1 args
+  [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] || return 1
+  mapfile -d '' -t args < "/proc/$pid/cmdline" 2>/dev/null || return 1
+  [ "${#args[@]}" -gt 0 ] || return 1
+  # a process that rewrote its argv into one string (exec -a / setproctitle) reports it as argv[0]: split it
+  case "${args[0]}" in *" "*) read -ra args <<< "${args[*]}" ;; esac
+  a0=${args[0]##*/}; a1=${args[1]:-}; a1=${a1##*/}
+  if [ "$a0" = cloudflared ]; then args=(cloudflared "${args[@]:1}")
+  elif [ "$a1" = cloudflared ]; then args=(cloudflared "${args[@]:2}")
+  else return 1; fi
+  local line="${args[*]}"
+  [ "$line" = "$pat" ] || [ "${line#"$pat "}" != "$line" ]
+}
+
+cf_verified_pids() {  # cf_verified_pids PATTERN [PIDFILE]: our cloudflared pids, one per line (pidfile first)
+  local pat=$1 pidf=${2:-} p seen=" "
+  # CF_PID_VERIFY=0 is for recover-stale-tunnel.sh's DRY_RUN selftest only (its pgrep stub returns a dead shell pid;
+  # DRY_RUN never signals anything)
+  if [ "${CF_PID_VERIFY:-1}" = 0 ]; then pgrep -f -- "$pat" 2>/dev/null; return 0; fi
+  if [ -n "$pidf" ] && [ -f "$pidf" ]; then
+    p=$(head -c 32 "$pidf" 2>/dev/null | tr -cd '0-9')
+    if [ -n "$p" ] && cf_pid_is_ours "$p" "$pat"; then echo "$p"; seen=" $p "; fi
+  fi
+  for p in $(pgrep -f -- "$pat" 2>/dev/null); do
+    [ "$p" = "$$" ] && continue
+    case "$seen" in *" $p "*) continue ;; esac
+    cf_pid_is_ours "$p" "$pat" && { echo "$p"; seen="$seen$p "; }
+  done
+  return 0
+}
+
+cf_kill_verified() {  # cf_kill_verified PATTERN [PIDFILE]: SIGTERM, wait <=10 s, re-verify, SIGKILL leftovers
+  local pat=$1 pidf=${2:-} p i left
+  for p in $(cf_verified_pids "$pat" "$pidf"); do cf_pid_is_ours "$p" "$pat" && kill "$p" 2>/dev/null; done
+  for i in $(seq 1 20); do
+    [ -z "$(cf_verified_pids "$pat" "$pidf")" ] && return 0
+    sleep 0.5
+  done
+  for p in $(cf_verified_pids "$pat" "$pidf"); do cf_pid_is_ours "$p" "$pat" && kill -9 "$p" 2>/dev/null; done
+  sleep 1
+  left=$(cf_verified_pids "$pat" "$pidf")
+  [ -z "$left" ]
+}
+
 # pgrep -f pattern for OUR tunnel only (never matches the OTA install-page tunnel, which uses another --url port).
 tunnel_cf_pattern() { [ "$(tunnel_mode)" = named ] && echo "$NAMED_CF_PATTERN" || echo "$QUICK_CF_PATTERN"; }
 

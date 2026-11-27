@@ -200,7 +200,7 @@ def conn_loop(i, gen=0):
         try:
             s = socket.create_connection(("127.0.0.1", ports[i]), timeout=a.deadline)
             socks_now[i] = s
-            s.sendall(b"HELLO\n")
+            s.sendall(b"\x16HELLO\n")   # TLS-handshake-like first byte: p22b replays only TLS (QA N4)
             buf = b""
             while b"SERVERHELLO\n" not in buf:
                 rem = a.deadline - (now() - t_start)

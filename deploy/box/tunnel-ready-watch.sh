@@ -43,7 +43,11 @@ READY_FAST_INTERVAL=${READY_FAST_INTERVAL:-1}
 PATH_DOWN_INTERVAL=${PATH_DOWN_INTERVAL:-5}
 PATH_GRACE=${PATH_GRACE:-3}
 PATH_MIN_GAP=${PATH_MIN_GAP:-20}
-PATH_HOLD_MAX=${PATH_HOLD_MAX:-3600}
+PATH_HOLD_MAX=${PATH_HOLD_MAX:-600}   # QA N7: a probe that is wrong about "down" can block restarts 10 min at most
+# QA N7: while /ready is 200 the path is known good, so the probe is checked against it (first 200 poll after start,
+# then every PROBE_CHECK_SEC; <= 2 CONNECTs each). A probe that says "down" then is wrong: it is not trusted (every
+# "down" counts as unknown, i.e. the old restart rule) until it says "up" during a 200 again.
+PROBE_CHECK_SEC=${PROBE_CHECK_SEC:-3600}
 NAMED_CF_FWD_SCRIPT=${NAMED_CF_FWD_SCRIPT:-/usr/local/bin/cf-edge-forward-p22b.py}
 SUPERVISOR_PIDFILE=${SUPERVISOR_PIDFILE:-$ASTRO/supervisor.pid}
 WATCH_PIDFILE=${WATCH_PIDFILE:-$ASTRO/tunnel-ready-watch.pid}
@@ -51,6 +55,27 @@ RECOVER=${RECOVER:-$OPS/recover-stale-tunnel.sh}
 # shellcheck source=tunnel-mode.sh
 . "$OPS/tunnel-mode.sh"
 log() { echo "$(date -Iseconds) READY_WATCH $*" >> "$SLOG"; }
+
+# QA N6 (497f230): range-check the P2-2b tunables; a bad value falls back to its default with one log line.
+CONFIG_NOTES=""
+int_in() {  # int_in NAME LO HI DEFAULT
+  local n=$1 lo=$2 hi=$3 def=$4 v
+  v=${!n:-}
+  case "$v" in
+    ''|*[!0-9]*) CONFIG_NOTES+="$n='$v' not a number, using $def. "; printf -v "$n" '%s' "$def"; return ;;
+  esac
+  if [ "$((10#$v))" -lt "$lo" ] || [ "$((10#$v))" -gt "$hi" ]; then
+    CONFIG_NOTES+="$n=$v not in $lo..$hi, using $def. "; printf -v "$n" '%s' "$def"
+  else
+    printf -v "$n" '%s' "$((10#$v))"
+  fi
+}
+int_in READY_FAST_INTERVAL 1 15 1
+int_in PATH_DOWN_INTERVAL 1 60 5
+int_in PATH_GRACE 0 60 3
+int_in PATH_MIN_GAP 0 600 20
+int_in PATH_HOLD_MAX 60 3600 600
+int_in PROBE_CHECK_SEC 300 86400 3600
 
 # Pure decision. Args: consecutive_fails_before_this_poll code gap_since_last_poll_s since_last_restart_s [path path_s]
 #   path: na (not probed) | up (never seen down in this episode) | down | returned (seen down, up again); path_s: seconds
@@ -119,6 +144,12 @@ update_path() {
       *) [ "$path_state" = up ] || { path_state=up; path_since=$now; } ;;   # none | unknown -> up
     esac
   else
+    if [ "$probe_trust" = bad ]; then
+      # QA N7: this probe said "down" while cloudflared had a working path: its "down" can't block restarts
+      [ "$path_state" = unknown ] || log "probe says down but is not trusted (it said down while /ready was 200); old restart rule applies"
+      path_state=unknown; path_since=$now
+      return 0
+    fi
     if [ "$path_state" != down ]; then
       down_since=$now
       path_state=down; path_since=$now
@@ -128,11 +159,25 @@ update_path() {
 }
 
 # State across polls (globals): fails last_poll last_restart path_state path_since down_since
-fails=0; last_poll=0; last_restart=0; path_state=none; path_since=0; down_since=0
+fails=0; last_poll=0; last_restart=0; path_state=none; path_since=0; down_since=0; probe_trust=unchecked; trust_checked=0
+
+# QA N7: on a /ready 200 poll, check that the probe agrees ("up"). rc 1 = it is wrong -> untrusted; rc 0 -> trusted.
+check_probe_trust() {
+  local now=$1 rc=0
+  [ "$trust_checked" -gt 0 ] && [ $((now - trust_checked)) -lt "$PROBE_CHECK_SEC" ] && return 0
+  trust_checked=$now
+  path_probe || rc=$?
+  case "$rc" in
+    0) [ "$probe_trust" = bad ] && log "probe agrees with /ready 200 again; trusted"; probe_trust=ok ;;
+    1) [ "$probe_trust" = bad ] || log "WARNING probe says DOWN while /ready is 200: probe not trusted, old restart rule applies"; probe_trust=bad ;;
+    *) ;;
+  esac
+}
 poll() {
   poll_inner
-  # P2-4: recorded on every named-mode poll, including "cloudflared missing" and "no metrics" (no early return skips it)
-  [ "$(tunnel_mode)" = named ] && public_alert
+  # P2-4: recorded on every named-mode poll, including "cloudflared missing" and "no metrics" (no early return skips
+  # it). QA N1 (497f230): only when NAMED_PUBLIC_ALERT=1 is in tunnel.env; unset = 0ad4ead (no public GET here).
+  [ "$(tunnel_mode)" = named ] && [ "${NAMED_PUBLIC_ALERT:-0}" = 1 ] && public_alert
   return 0
 }
 
@@ -142,12 +187,12 @@ poll_inner() {
   gap=0; [ "$last_poll" -gt 0 ] && gap=$((now - last_poll))
   last_poll=$now
   # tunnel.env is re-read every poll (cutover / rollback need no restart of this loop)
-  TUNNEL_MODE=; TUNNEL_PUBLIC_URL=; NAMED_PATH_PROBE=
+  TUNNEL_MODE=; TUNNEL_PUBLIC_URL=; NAMED_PATH_PROBE=; NAMED_PUBLIC_ALERT=
   # shellcheck disable=SC1090
   [ -f "$TUNNEL_ENV" ] && . "$TUNNEL_ENV"
   TUNNEL_MODE=${TUNNEL_MODE:-quick}
   [ "$(tunnel_mode)" = named ] || { fails=0; path_state=none; return 0; }
-  pid=$(pgrep -f "$NAMED_CF_PATTERN" | head -1)
+  pid=$(cf_verified_pids "$NAMED_CF_PATTERN" "$NAMED_TUNNEL_PIDFILE" | head -1)
   if [ -z "$pid" ]; then
     fails=0
     log "named cloudflared not running; starting it"
@@ -163,6 +208,7 @@ poll_inner() {
   parg=na; ps=0
   if [ "$code" = 200 ]; then
     path_state=none
+    [ "${NAMED_PATH_PROBE:-0}" = 1 ] && check_probe_trust "$now"
   elif [ "${NAMED_PATH_PROBE:-0}" = 1 ]; then
     [ "$gap" -gt "$READY_FREEZE_SEC" ] && path_state=none   # box freeze: forget pre-freeze path history
     # once the path is known to be back, don't probe again: just wait out the grace on /ready (1 s polls)
@@ -189,7 +235,7 @@ poll_inner() {
       log "/ready=$code pid=$pid ${why%%(*}; restarting the named tunnel"
       "$RECOVER" restart-ready "$why" >/dev/null 2>&1 || log "restart-ready exited $?"
       last_restart=$(date +%s); path_state=none
-      log "restarted: pid $(pgrep -f "$NAMED_CF_PATTERN" | head -1) /ready=$(ready_code "$addr")"
+      log "restarted: pid $(cf_verified_pids "$NAMED_CF_PATTERN" | head -1) /ready=$(ready_code "$addr")"
       ;;
   esac
 }
@@ -212,6 +258,7 @@ supervisor_alive() {
 loop() {
   echo $$ > "$WATCH_PIDFILE"
   log "started pid $$ (interval ${READY_INTERVAL}s, fails ${READY_FAILS}, min gap ${READY_MIN_GAP}s, metrics $(named_metrics_addr || true))"
+  [ -n "$CONFIG_NOTES" ] && log "config: $CONFIG_NOTES"
   while supervisor_alive; do
     poll
     case "$path_state" in
@@ -368,7 +415,7 @@ SH
   [ "$(pgrep -f "$pat" | head -1)" = "$p4" ] && pass "no metrics configured: /ready not used, no restart" || fail "restarted without metrics"
   kill "$fake_sup"; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
   # 2j. quick mode -> nothing at all
-  printf 'TUNNEL_MODE=quick\n' > "$td/tunnel.env"; pkill -f "$pat"; sleep 1
+  printf 'TUNNEL_MODE=quick\n' > "$td/tunnel.env"; cf_kill_verified "$pat"
   sleep 300 & fake_sup=$!; echo "$fake_sup" > "$td/supervisor.pid"
   env "${envs[@]}" "$me" loop & w=$!
   sleep 3
@@ -378,12 +425,12 @@ SH
   #     path back -> restart within PATH_GRACE + a poll, logged as path_returned.
   printf 'TUNNEL_MODE=named\nTUNNEL_PUBLIC_URL=https://ready-watch-selftest.invalid\nNAMED_PATH_PROBE=1\n' > "$td/tunnel.env"
   printf 'metrics: 127.0.0.1:%s\n' "$port" >> "$td/nt/config.yml"
-  echo 200 > "$td/ready_code"; rm -f "$td/path_up" "$td/bad_pid"
+  echo 200 > "$td/ready_code"; rm -f "$td/bad_pid"; touch "$td/path_up"   # path up while /ready 200 (trust check)
   sleep 300 & fake_sup=$!; echo "$fake_sup" > "$td/supervisor.pid"
   env "${envs[@]}" "$RECOVER" start
   local p5; for i in $(seq 1 20); do p5=$(pgrep -f "$pat" | head -1); [ -n "$p5" ] && break; sleep 0.5; done
   env "${envs[@]}" READY_FAST_INTERVAL=1 PATH_DOWN_INTERVAL=1 PATH_GRACE=2 PATH_MIN_GAP=3 PATH_PROBE_CMD="test -f $td/path_up" "$me" loop & w=$!
-  sleep 2; echo "$p5" > "$td/bad_pid"
+  sleep 2; rm -f "$td/path_up"; echo "$p5" > "$td/bad_pid"
   sleep 10
   [ "$(pgrep -f "$pat" | head -1)" = "$p5" ] && grep -q "egress path down" "$td/supervisor.log" \
     && pass "path down: /ready 503 for 10 s, no restart mid-hole" || fail "restarted mid-hole or no path-down log"
@@ -399,10 +446,27 @@ SH
   local p8=""; for i in $(seq 1 60); do p8=$(pgrep -f "$pat" | head -1); [ -n "$p8" ] && [ "$p8" != "$p7" ] && break; sleep 0.25; done
   [ -n "$p8" ] && [ "$p8" != "$p7" ] && grep -q "path probe error" "$td/supervisor.log" \
     && pass "probe error -> old rule restarted ($p7 -> $p8)" || fail "probe error blocked the restart (p8=${p8:-})"
-  kill "$fake_sup"; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
-  pkill -f "$pat" 2>/dev/null
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  # 2m. QA N7: the probe says "down" but /ready was 200 seconds ago -> treated as unknown, old rule restarts
+  local p9 p10=""; p9=$(pgrep -f "$pat" | head -1); rm -f "$td/bad_pid"; echo 200 > "$td/ready_code"; sleep 4
+  env "${envs[@]}" PATH_PROBE_CMD="exit 1" "$me" loop & w=$!
+  sleep 3; echo "$p9" > "$td/bad_pid"
+  for i in $(seq 1 60); do p10=$(pgrep -f "$pat" | head -1); [ -n "$p10" ] && [ "$p10" != "$p9" ] && break; sleep 0.25; done
+  [ -n "$p10" ] && [ "$p10" != "$p9" ] && grep -q "probe says DOWN while /ready is 200" "$td/supervisor.log" \
+    && pass "N7: a probe that says down while /ready is 200 is not trusted -> old rule restarted" || fail "N7: p10=${p10:-}"
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  # 2n. QA N6: out-of-range tunables fall back to defaults with one config log line
+  local cfg; cfg=$(env "${envs[@]}" PATH_HOLD_MAX=99999 PATH_GRACE=abc "$me" config 2>/dev/null)
+  case "$cfg" in "600 3 "*PATH_GRACE*PATH_HOLD_MAX*|"600 3 "*PATH_HOLD_MAX*PATH_GRACE*) pass "N6: PATH_HOLD_MAX=99999 / PATH_GRACE=abc -> defaults 600 / 3, noted" ;; *) fail "N6 config: $cfg" ;; esac
+  kill "$fake_sup"
+  cf_kill_verified "$pat"
   grep -c READY_WATCH "$td/supervisor.log" | sed 's/^/info: READY_WATCH log lines: /'
   [ -n "${SELFTEST_KEEP_LOG:-}" ] && cp "$td/supervisor.log" "$SELFTEST_KEEP_LOG"
+  local busy q   # a restart-ready child of a killed loop may still be writing into $td: let it finish first
+  for i in $(seq 1 360); do   # up to 180 s: it may be waiting on the tunnel lock (flock -w 120)
+    busy=0; for q in $(pgrep -f "recover-stale-tunnel.sh|$td/"); do grep -qa "$td" "/proc/$q/environ" "/proc/$q/cmdline" 2>/dev/null && busy=1; done
+    [ "$busy" = 0 ] && break; sleep 0.5
+  done
   rm -rf "$td"
   [ "$f" = 0 ] && { echo "selftest: all passed"; return 0; } || { echo "selftest: $f failure(s)"; return 1; }
 }
@@ -411,6 +475,7 @@ case "${1:-loop}" in
   loop) loop ;;
   once) poll ;;
   decide) shift; decide "$@" ;;
+  config) echo "$PATH_HOLD_MAX $PATH_GRACE $CONFIG_NOTES" ;;   # effective P2-2b tunables (selftest / manual check)
   selftest) selftest ;;
   *) echo "usage: $0 loop|once|decide <fails> <code> <gap_s> <since_restart_s>|selftest" >&2; exit 2 ;;
 esac

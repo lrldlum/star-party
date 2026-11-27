@@ -8,6 +8,8 @@ a610de3 file; see PROGRESS.md for the matrix. Everything is on 127.0.0.1 with OS
 Never touches 7844-7857, 8791, or any live state file.
 """
 import os
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -19,6 +21,9 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 FWD = os.environ.get("CF_FWD_UNDER_TEST", os.path.join(HERE, "cf-edge-forward-p22b.py"))
 IS_P22B = os.path.basename(FWD) == "cf-edge-forward-p22b.py"
+# A fake TLS ClientHello: starts with the TLS handshake record type 0x16 (what cloudflared sends first).
+# The p22b forwarder only replays TLS handshakes (QA N4), so the fake must look like one.
+HELLO = b"\x16HELLO\n"
 
 
 def free_port():
@@ -33,7 +38,8 @@ class FakeProxy:
     """CONNECT proxy + fake edge. `plan(n)` gives the behaviour of the n-th CONNECT (0-based):
     'ok' (200, then answer HELLO\\n with SERVERHELLO\\n and echo), '200eof' (200 then close without reading),
     'eof' (close without a status line), 'trickle' (one header byte per second, forever), 'midstream' (ok, then
-    close 0.5 s after SERVERHELLO)."""
+    close 0.5 s after SERVERHELLO), 'slow' (ok, but SERVERHELLO only after 2 s, reading the client meanwhile),
+    'silent' (200, then read the client forever and never answer). Bytes each upstream got: self.received[n]."""
 
     def __init__(self, plan):
         self.plan = plan
@@ -42,6 +48,7 @@ class FakeProxy:
         self.connects = []
         self.targets = []
         self.trickle_lifetimes = []
+        self.received = {}
         self.open_now = 0
         self.open_max = 0
         self.srv = socket.socket()
@@ -95,11 +102,31 @@ class FakeProxy:
                 time.sleep(0.1)
                 return
             rest = buf.partition(b"\r\n\r\n")[2]
+            self.received[n] = rest
+            if mode == "silent":
+                while True:
+                    ch = c.recv(65536)
+                    if not ch:
+                        return
+                    self.received[n] += ch
             while b"HELLO\n" not in rest:
                 ch = c.recv(4096)
                 if not ch:
                     return
                 rest += ch
+                self.received[n] = rest
+            if mode == "slow":
+                t_end = time.monotonic() + 2.0
+                while time.monotonic() < t_end:
+                    c.settimeout(max(0.01, t_end - time.monotonic()))
+                    try:
+                        ch = c.recv(4096)
+                    except socket.timeout:
+                        break
+                    if not ch:
+                        return
+                    self.received[n] += ch
+                c.settimeout(20)
             c.sendall(b"SERVERHELLO\n")
             if mode == "midstream":
                 time.sleep(0.5)
@@ -168,7 +195,7 @@ def hello_roundtrip(port, deadline=15.0):
     """cloudflared-like dial: send HELLO, need SERVERHELLO within `deadline`. Returns (ok, seconds, sock)."""
     t0 = time.monotonic()
     s = socket.create_connection(("127.0.0.1", port), timeout=deadline)
-    s.sendall(b"HELLO\n")
+    s.sendall(HELLO)
     buf = b""
     try:
         while b"SERVERHELLO\n" not in buf:
@@ -198,6 +225,7 @@ class P22bForwarderTests(unittest.TestCase):
         self.cleanup.append(px.close)
         fw = FwdProc(px, extra_env, nports)
         self.cleanup.append(fw.close)
+        self.cleanup.insert(0, lambda: shutil.rmtree(fw.tmp, ignore_errors=True))  # runs last: no /tmp leftovers
         return px, fw
 
     def test_00_passthrough(self):
@@ -231,7 +259,7 @@ class P22bForwarderTests(unittest.TestCase):
         px, fw = self.rig(lambda n: "200eof", {"CF_FWD_HOLD": "12"})
         t0 = time.monotonic()
         s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=5)
-        s.sendall(b"HELLO\n")
+        s.sendall(HELLO)
         s.settimeout(30)
         try:
             while s.recv(4096):
@@ -249,7 +277,7 @@ class P22bForwarderTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 px, fw = self.rig(lambda n, m=mode: m, {"CF_FWD_HOLD": "60", "CF_FWD_RETRY_BUDGET": "60"})
                 s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=5)
-                s.sendall(b"HELLO\n")
+                s.sendall(HELLO)
                 time.sleep(1.5)
                 s.close()
                 t_close = time.monotonic()
@@ -265,7 +293,7 @@ class P22bForwarderTests(unittest.TestCase):
         for _ in range(40):
             try:
                 s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=2)
-                s.sendall(b"HELLO\n")
+                s.sendall(HELLO)
                 socks.append(s)
             except OSError:
                 pass
@@ -284,7 +312,7 @@ class P22bForwarderTests(unittest.TestCase):
         """P3-3: a trickling proxy must not stretch one CONNECT past CF_FWD_CONNECT_TIMEOUT (one total deadline)."""
         px, fw = self.rig(lambda n: "trickle", {"CF_FWD_CONNECT_TIMEOUT": "3", "CF_FWD_HOLD": "12"})
         s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=5)
-        s.sendall(b"HELLO\n")
+        s.sendall(HELLO)
         time.sleep(9)
         s.close()
         # the forwarder must abandon each trickling CONNECT within ~3 s (the proxy sees its socket close)
@@ -312,7 +340,7 @@ class P22bForwarderTests(unittest.TestCase):
             while not stop.is_set():
                 try:
                     s = socket.create_connection(("127.0.0.1", port), timeout=2)
-                    s.sendall(b"HELLO\n")
+                    s.sendall(HELLO)
                     s.settimeout(15)
                     while s.recv(4096):
                         pass
@@ -376,7 +404,7 @@ class P22bForwarderTests(unittest.TestCase):
         """A dial held through a dark path (200-then-EOF) makes at most ~6 CONNECTs in its 12 s hold."""
         px, fw = self.rig(lambda n: "200eof", {"CF_FWD_HOLD": "12"})
         s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=5)
-        s.sendall(b"HELLO\n")
+        s.sendall(HELLO)
         s.settimeout(20)
         try:
             while s.recv(4096):
@@ -386,6 +414,142 @@ class P22bForwarderTests(unittest.TestCase):
         s.close()
         self.assertGreaterEqual(len(px.connects), 3, "no retry at all")
         self.assertLessEqual(len(px.connects), 8, f"{len(px.connects)} CONNECTs for one held dial")
+
+    def test_n2_double_sigterm_with_blocked_stdout_exits(self):
+        """N2 (QA unit/sig_fifo.sh): stdout is a full pipe nobody drains, two SIGTERMs 0.5 s apart, then the pipe is
+        drained: the forwarder must exit and free its port (497f230 deadlocked in its own signal handler)."""
+        px = FakeProxy(lambda n: "ok")
+        self.cleanup.append(px.close)
+        port = free_port()
+        r_fd, w_fd = os.pipe()
+        env = dict(os.environ, CF_FWD_PORTS=str(port), SAND_EGRESS_TUNNEL_PROXY_ADDR=f"127.0.0.1:{px.port}",
+                   CF_FWD_TARGETS="edge-a.test:7844")
+        env.pop("CF_FWD_LOG_FILE", None)
+        p = subprocess.Popen([sys.executable, FWD], env=env, stdout=w_fd, stderr=subprocess.DEVNULL)
+        self.cleanup.append(lambda: (p.poll() is None and p.kill(), p.wait()))
+        self.cleanup.append(lambda: [os.close(fd) for fd in (r_fd, w_fd) if _fd_open(fd)])
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        time.sleep(0.3)
+        # fill the pipe through a SEPARATE non-blocking open (O_NONBLOCK on w_fd itself would be shared with the
+        # child's stdout and turn its blocking write into an error): the child's next log write then blocks
+        # inside the logger lock, exactly as in QA's sig_fifo.sh
+        fill = os.open(f"/proc/self/fd/{w_fd}", os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            while True:
+                os.write(fill, b"x" * 4096)
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(fill)
+        p.send_signal(signal.SIGTERM)
+        time.sleep(0.5)
+        p.send_signal(signal.SIGTERM)
+        time.sleep(0.5)
+        os.set_blocking(r_fd, False)
+        t_end = time.monotonic() + 2.0
+        while time.monotonic() < t_end:   # drain for 2 s
+            try:
+                if not os.read(r_fd, 65536):
+                    break
+            except BlockingIOError:
+                time.sleep(0.05)
+        try:
+            p.wait(3)
+        except subprocess.TimeoutExpired:
+            self.fail("forwarder still alive after 2 SIGTERMs + pipe drained (signal-handler deadlock)")
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+
+    def test_n3_client_bytes_during_first_byte_wait_reach_upstream(self):
+        """N3: bytes the client sends while the forwarder waits for the edge's first byte must reach the edge."""
+        px, fw = self.rig(lambda n: "slow")
+        s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=5)
+        s.sendall(HELLO)
+        time.sleep(1.0)
+        s.sendall(b"PART2\n")
+        s.settimeout(8)
+        buf = b""
+        try:
+            while b"SERVERHELLO\n" not in buf:
+                ch = s.recv(4096)
+                if not ch:
+                    break
+                buf += ch
+        except OSError:
+            pass
+        s.close()
+        self.assertIn(b"SERVERHELLO\n", buf)
+        self.assertIn(b"PART2\n", px.received.get(0, b""), f"upstream got {px.received.get(0, b'')!r}")
+
+    def test_n3_oversize_hold_buffer_aborts_visibly(self):
+        """N3: more than 256 KB before the first upstream byte: abort the stream and log it, never truncate quietly."""
+        px, fw = self.rig(lambda n: "silent", {"CF_FWD_HOLD": "12"})
+        s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=5)
+        s.sendall(HELLO)
+        time.sleep(0.3)
+        s.settimeout(5)
+        try:
+            for _ in range(80):              # 320 KB in 4 KB writes
+                s.sendall(b"y" * 4096)
+        except OSError:
+            pass
+        closed = False
+        s.settimeout(6)
+        try:
+            closed = s.recv(4096) == b""
+        except OSError:
+            closed = True
+        s.close()
+        time.sleep(0.5)
+        self.assertTrue(closed, "stream still open after the client overflowed the hold buffer")
+        self.assertIn("stream aborted", fw.text(), "overflow not logged")
+
+    def test_n4_non_tls_bytes_are_not_replayed(self):
+        """N4: a non-TLS first payload (e.g. a plain POST) is delivered once, never replayed on a fresh CONNECT."""
+        px, fw = self.rig(lambda n: "200eof" if n < 3 else "ok")
+        s = socket.create_connection(("127.0.0.1", fw.ports[0]), timeout=5)
+        s.sendall(b"POST /api/pay HTTP/1.1\r\n\r\nHELLO\n")
+        s.settimeout(15)
+        try:
+            while s.recv(4096):
+                pass
+        except OSError:
+            pass
+        s.close()
+        self.assertEqual(len(px.connects), 1, f"{len(px.connects)} CONNECTs: non-TLS payload replayed")
+
+    def test_n5_cap_counts_only_held_dials(self):
+        """N5: CF_FWD_MAX_CLIENTS caps held dials; healthy piping streams do not use up the cap."""
+        px, fw = self.rig(lambda n: "ok", {"CF_FWD_MAX_CLIENTS": "4"})
+        socks = []
+        try:
+            for i in range(8):
+                ok, took, s = hello_roundtrip(fw.ports[0], 5)
+                socks.append(s)
+                self.assertTrue(ok, f"stream {i + 1} of 8 refused with a cap of 4 held dials")
+            for s in socks:
+                s.sendall(b"ping")
+                s.settimeout(3)
+                self.assertEqual(s.recv(4), b"ping")
+        finally:
+            for s in socks:
+                s.close()
+
+    def test_n6_bad_env_falls_back_to_defaults(self):
+        """N6: values that would make the forwarder listen but forward nothing fall back to defaults, with a log line."""
+        for key, val in (("CF_FWD_HOLD", "0"), ("CF_FWD_HOLD", "-1"), ("CF_FWD_CONNECT_TIMEOUT", "0"),
+                         ("CF_FWD_MAX_CLIENTS", "0")):
+            with self.subTest(key=key, val=val):
+                px, fw = self.rig(lambda n: "200eof" if n < 1 else "ok", {key: val})
+                ok, took, s = hello_roundtrip(fw.ports[0], 15)
+                s.close()
+                self.assertTrue(ok, f"{key}={val}: forwarded nothing")
+                self.assertIn(key, fw.text(), f"{key}={val}: no config log line")
 
     def test_probe_tls_clienthello_is_real(self):
         if not IS_P22B:
@@ -397,6 +561,14 @@ class P22bForwarderTests(unittest.TestCase):
         h = m.client_hello()
         self.assertEqual(h[0], 0x16)  # TLS handshake record
         self.assertIn(b"probe.cftunnel.com", h)
+
+
+def _fd_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError:
+        return False
 
 
 if __name__ == "__main__":

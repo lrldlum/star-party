@@ -59,6 +59,31 @@ CF_EDGE_FORCE_ALL=${CF_EDGE_FORCE_ALL:-0}
 # (7844-7847, cloudflared's default retries). Never used for the quick tunnel.
 NAMED_CF_EDGE_PORTS=${NAMED_CF_EDGE_PORTS:-}
 NAMED_CF_RETRIES=${NAMED_CF_RETRIES:-}
+NAMED_GATE_RECENT_SEC=${NAMED_GATE_RECENT_SEC:-120}
+# QA N6 (497f230): range-check every new key; a bad value is ignored (old behaviour / safe default) and logged on
+# the next named start. --retries outside 1..5 would give cloudflared unbounded (2^n s) waits or none at all.
+NAMED_ENV_NOTES=""
+case "$NAMED_CF_RETRIES" in
+  '') ;;
+  [1-5]) ;;
+  *) NAMED_ENV_NOTES+="NAMED_CF_RETRIES='$NAMED_CF_RETRIES' not in 1..5, ignored (cloudflared default). "; NAMED_CF_RETRIES="" ;;
+esac
+if [ -n "$NAMED_CF_EDGE_PORTS" ]; then
+  _ok=1
+  [[ "$NAMED_CF_EDGE_PORTS" =~ ^[0-9]{1,5}(,[0-9]{1,5}){0,7}$ ]] || _ok=0
+  if [ "$_ok" = 1 ]; then for _p in ${NAMED_CF_EDGE_PORTS//,/ }; do
+    { [ "$((10#$_p))" -ge 1024 ] && [ "$((10#$_p))" -le 65535 ]; } || _ok=0; done; fi
+  if [ "$_ok" != 1 ]; then
+    NAMED_ENV_NOTES+="NAMED_CF_EDGE_PORTS='$NAMED_CF_EDGE_PORTS' is not a comma list of ports 1024..65535, ignored (old ports). "
+    NAMED_CF_EDGE_PORTS=""
+  fi
+  unset _ok _p
+fi
+case "$NAMED_GATE_RECENT_SEC" in
+  ''|*[!0-9]*) NAMED_ENV_NOTES+="NAMED_GATE_RECENT_SEC='$NAMED_GATE_RECENT_SEC' not a number, using 120. "; NAMED_GATE_RECENT_SEC=120 ;;
+  *) if [ "$NAMED_GATE_RECENT_SEC" -lt 10 ] || [ "$NAMED_GATE_RECENT_SEC" -gt 900 ]; then
+       NAMED_ENV_NOTES+="NAMED_GATE_RECENT_SEC=$NAMED_GATE_RECENT_SEC not in 10..900, using 120. "; NAMED_GATE_RECENT_SEC=120; fi ;;
+esac
 MIN_FAILS=${MIN_FAILS:-2}
 FAIL_WINDOW_SEC=${FAIL_WINDOW_SEC:-600}
 RATE_LIMIT_SEC=${RATE_LIMIT_SEC:-900}
@@ -131,12 +156,13 @@ start_named_tunnel() {
     exec 8>>"$TUNNEL_LOCK"
     if ! flock -w 60 8; then log "named tunnel start skipped: $TUNNEL_LOCK busy for 60 s"; exec 8>&-; return 1; fi
   fi
-  if pgrep -f "$CF_PATTERN" >/dev/null; then
+  if [ -n "$(cf_verified_pids "$CF_PATTERN")" ]; then   # QA D6: a shell/tail whose args contain the pattern is not cloudflared
     write_named_pidfile
     [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ] && exec 8>&-
     return 0
   fi
   local flags="" extra=()
+  [ -n "$NAMED_ENV_NOTES" ] && log "named tunnel: tunnel.env: $NAMED_ENV_NOTES"
   if [ -n "$NAMED_CF_EDGE_PORTS" ]; then
     flags=$(CF_EDGE_PORTS="$NAMED_CF_EDGE_PORTS" EDGE_FLAGS_STRICT=1 edge_flags)
     [ -n "$flags" ] || log "named tunnel: NAMED_CF_EDGE_PORTS ($NAMED_CF_EDGE_PORTS) not listening; falling back to $CF_EDGE_PORTS"
@@ -145,7 +171,7 @@ start_named_tunnel() {
   for tok in $flags; do
     edges+=("$tok")
   done
-  case "$NAMED_CF_RETRIES" in ''|*[!0-9]*) ;; *) extra+=(--retries "$NAMED_CF_RETRIES") ;; esac
+  [ -n "$NAMED_CF_RETRIES" ] && extra+=(--retries "$NAMED_CF_RETRIES")
   (exec 8>&- 9>&-; cd "$REPO" && TUNNEL_TRANSPORT_PROTOCOL=http2 nohup cloudflared tunnel --config "$NAMED_TUNNEL_CONFIG" "${edges[@]}" --protocol http2 --no-autoupdate "${extra[@]}" run >> "$LOG" 2>&1 &)
   write_named_pidfile
   [ "${HAVE_TUNNEL_LOCK:-0}" != 1 ] && exec 8>&-
@@ -157,7 +183,7 @@ start_named_tunnel() {
 write_named_pidfile() {
   local pid="" i tmp
   for i in $(seq 1 20); do
-    pid=$(pgrep -f "$CF_PATTERN" | head -1)
+    pid=$(cf_verified_pids "$CF_PATTERN" | head -1)
     [ -n "$pid" ] && break
     sleep 0.5
   done
@@ -171,7 +197,7 @@ start_tunnel() {
   if [ "$(tunnel_mode)" = named ]; then start_named_tunnel; else start_quick_tunnel; fi
 }
 
-cf_pid() { pgrep -f "$CF_PATTERN" | head -1; }
+cf_pid() { cf_verified_pids "$CF_PATTERN" | head -1; }
 
 http_code() {
   local url=$1 code
@@ -353,16 +379,10 @@ do_restart() {
   [ -f "$LOG" ] && offset=$(stat -c %s "$LOG")
   last_restart_at=$(date +%s)
   save_state
-  pkill -f "$CF_PATTERN" || true
-  local i
-  for i in $(seq 1 20); do
-    pgrep -f "$CF_PATTERN" >/dev/null || break
-    sleep 0.5
-  done
-  if pgrep -f "$CF_PATTERN" >/dev/null; then
-    pkill -9 -f "$CF_PATTERN" || true
-    sleep 1
-  fi
+  # QA D6: verified kill (cloudflared + exact command-line prefix; named pidfile first), never pkill -f.
+  local pidf=""
+  [ "$(tunnel_mode)" = named ] && pidf=$NAMED_TUNNEL_PIDFILE
+  cf_kill_verified "$CF_PATTERN" "$pidf" || log "TUNNEL_RECOVER warning: cloudflared still running after SIGKILL"
   start_tunnel
   new=""
   rc=0
@@ -384,12 +404,19 @@ do_restart() {
 # P2-2b: prints a reason to SKIP a supervisor-loop restart of the named tunnel, or nothing to go ahead.
 named_restart_gate() {
   [ "$(tunnel_mode)" = named ] || return 0
-  local addr rc=0
+  # QA N1 (497f230): with NAMED_PATH_PROBE unset the gate is off, so behaviour equals 0ad4ead exactly.
+  [ "${NAMED_PATH_PROBE:-0}" = 1 ] || return 0
+  local addr rc=0 age
   addr=$(named_metrics_addr)
   if [ -n "$addr" ] && [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$addr/ready" 2>/dev/null)" = 200 ]; then
-    echo "ready_already_200"; return 0
+    # /ready 200 skips ONLY right after a restart (the watch's restart-ready writes last_restart_at): that is the
+    # double restart. Otherwise a "/ready 200 but public 530" tunnel (stale/zombie connection) is still recovered.
+    age=$(( $(date +%s) - ${last_restart_at:-0} ))
+    if [ "$age" -ge 0 ] && [ "$age" -lt "$NAMED_GATE_RECENT_SEC" ]; then
+      echo "ready_200_after_recent_restart(${age}s ago)"
+    fi
+    return 0   # QA N7: /ready 200 proves the path works for cloudflared, so never call it dark
   fi
-  [ "${NAMED_PATH_PROBE:-0}" = 1 ] || return 0
   if [ -n "${PATH_PROBE_CMD:-}" ]; then
     bash -c "$PATH_PROBE_CMD" >/dev/null 2>&1 || rc=$?
   elif [ -f "${NAMED_CF_FWD_SCRIPT:-/usr/local/bin/cf-edge-forward-p22b.py}" ]; then
@@ -649,7 +676,7 @@ EOF
     ASTRO="$td" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
     TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
     URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
-    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    PKILL_LOG="$td/pkill.log" CF_PID_VERIFY=0 DRY_RUN=1 \
     "$OPS/recover-stale-tunnel.sh" run
   )
   case "$got" in
@@ -702,7 +729,7 @@ SH
     ASTRO="$td" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
     TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
     URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
-    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    PKILL_LOG="$td/pkill.log" CF_PID_VERIFY=0 DRY_RUN=1 \
     "$OPS/recover-stale-tunnel.sh" run
   )
   case "$got" in
@@ -764,7 +791,7 @@ SH
   named_run() {
     PATH="$td/bin:$PATH" ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
     TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" URL_FILE="$td/tunnel_url.txt" \
-    LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" PKILL_LOG="$td/pkill.log" DRY_RUN=1 PUBLIC_CODE="$1" \
+    LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" PKILL_LOG="$td/pkill.log" CF_PID_VERIFY=0 DRY_RUN=1 PUBLIC_CODE="$1" \
     "$OPS/recover-stale-tunnel.sh" run
   }
   got=$(named_run 530)
@@ -809,7 +836,7 @@ SH
     ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
     TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
     URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
-    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    PKILL_LOG="$td/pkill.log" CF_PID_VERIFY=0 DRY_RUN=1 \
     "$OPS/recover-stale-tunnel.sh" run
   )
   case "$got" in
@@ -845,7 +872,7 @@ SH
     ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
     TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
     URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
-    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    PKILL_LOG="$td/pkill.log" CF_PID_VERIFY=0 DRY_RUN=1 \
     "$OPS/recover-stale-tunnel.sh" run
   )
   case "$got" in
@@ -872,7 +899,7 @@ SH
     ASTRO="$td" TUNNEL_ENV="$td/tunnel.env" REPO="$td/repo" SLOG="$td/supervisor.log" ALERTS="$td/alerts.log" \
     TUNNEL_LOG="$td/tunnel.log" TUNNEL_RECOVER_STATE="$td/tunnel_recover.state" \
     URL_FILE="$td/tunnel_url.txt" LOCAL_HEALTH_URL="http://127.0.0.1:8741/api/health" \
-    PKILL_LOG="$td/pkill.log" DRY_RUN=1 \
+    PKILL_LOG="$td/pkill.log" CF_PID_VERIFY=0 DRY_RUN=1 \
     "$OPS/recover-stale-tunnel.sh" run
   )
   case "$got" in
@@ -895,7 +922,7 @@ case "${1:-run}" in
   restart-ready) shift; restart_ready "$@" ;;
   mode) echo "mode=$(tunnel_mode) pattern='$CF_PATTERN' url=$(current_url)" ;;
   edge-flags) edge_flags ;;
-  restart-gate) named_restart_gate ;;
+  restart-gate) load_state; named_restart_gate ;;
   named-edge-flags) if [ -n "$NAMED_CF_EDGE_PORTS" ]; then CF_EDGE_PORTS="$NAMED_CF_EDGE_PORTS" EDGE_FLAGS_STRICT=1 edge_flags; fi ;;
   selftest) selftest ;;
   decide) shift; decide "$@" ;;

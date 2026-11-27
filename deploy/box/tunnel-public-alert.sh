@@ -4,7 +4,7 @@
 # $ASTRO/tunnel_public_down.state and a TUNNEL_PUBLIC_DOWN / TUNNEL_PUBLIC_UP line to supervisor.log and
 # tunnel_alerts.log. Something outside the box (e.g. the star-party-tunnel-watch routine) must read those to notify.
 # (QA review_p22b_a610de3.md P2-4: the earlier header claimed an alert; nothing read it.)
-# Box freeze / dead watch: a persisted status=down whose checked_at is older than PUBLIC_STALE_SEC (60) is not trusted;
+# Box freeze / dead watch: a persisted status=down whose checked_at is older than PUBLIC_STALE_SEC (150; QA N8: longer than a 90 s restart-ready + a poll) is not trusted;
 # the outage clock restarts at this poll (no instant bogus alert with a frozen duration).
 # Certificate errors count as down (no curl -k).
 #
@@ -19,7 +19,7 @@ ASTRO=${ASTRO:-/workspace/astro}
 SLOG=${SLOG:-$ASTRO/supervisor.log}
 ALERTS=${ALERTS:-$ASTRO/tunnel_alerts.log}
 STATE=${TUNNEL_PUBLIC_STATE:-$ASTRO/tunnel_public_down.state}
-PUBLIC_STALE_SEC=${PUBLIC_STALE_SEC:-60}
+PUBLIC_STALE_SEC=${PUBLIC_STALE_SEC:-150}   # QA N8: >= WAIT_URL_SEC (90) + a poll, so a long restart-ready does not reset the clock
 PUBLIC_ALERT_SEC=${PUBLIC_ALERT_SEC:-30}
 PUBLIC_TIMEOUT=${PUBLIC_TIMEOUT:-5}
 LOCAL_HEALTH_URL=${LOCAL_HEALTH_URL:-http://127.0.0.1:8741/api/health}

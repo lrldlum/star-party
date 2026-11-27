@@ -45,7 +45,7 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
     covers a single-edge drop, but not a shared egress-proxy outage (P2-2b).
   - P2-2b (QA review_p22b_a610de3.md; see `named-tunnel/P22B_EDGE_DROPS.md`): the usual live drop is the egress proxy
     answering 200 to CONNECT and then closing the stream (cloudflared logs `TLS handshake with edge error: EOF`). The
-    fix has three parts, all switched on by keys in `$ASTRO/tunnel.env` (absent = old behaviour):
+    fix has four parts, all switched on by keys in `$ASTRO/tunnel.env` (absent = 0ad4ead behaviour):
     - `NAMED_CF_EDGE_PORTS=7854,7855,7856,7857`: the named tunnel uses its own forwarder, `cf-edge-forward-p22b.py`
       (installed as `/usr/local/bin/cf-edge-forward-p22b.py`; the 7844-7847 `cf-edge-forward.py` for the quick and OTA
       tunnels is unchanged). It buffers the TLS ClientHello, waits for the first upstream byte, and on 200-then-EOF
@@ -55,10 +55,15 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
     - `NAMED_CF_RETRIES=2`: cloudflared `--retries 2` caps both of its backoff levels (per-connection 0-4 s instead of
       0-32 s, verified on the real 2026.11.1 binary; supervisor-level 0-40 s instead of 0-320 s, from source).
     - `NAMED_PATH_PROBE=1`: `tunnel-ready-watch.sh` probes the egress path (`cf-edge-forward-p22b.py probe`) while /ready
-      is failing, never restarts cloudflared mid-hole (the supervisor-loop restart has the same gate), and restarts it 3 s
-      after the path is back if cloudflared has not reconnected by itself.
-    Protocol stays `http2` (QUIC/UDP cannot pass the HTTP CONNECT egress proxy). `tunnel-public-alert.sh` (called from
-    the watch) only RECORDS `TUNNEL_PUBLIC_DOWN`/`UP` lines and `$ASTRO/tunnel_public_down.state`; it notifies no one.
+      is failing, never restarts cloudflared mid-hole (at most `PATH_HOLD_MAX` 600 s; the supervisor-loop restart has
+      the same gate), and restarts it 3 s after the path is back (3-8 s in practice) if cloudflared has not reconnected
+      by itself. A probe that says "down" while /ready is 200 (checked hourly) is not trusted.
+    - `NAMED_PUBLIC_ALERT=1`: the watch runs `tunnel-public-alert.sh`, which only RECORDS `TUNNEL_PUBLIC_DOWN`/`UP` lines
+      and `$ASTRO/tunnel_public_down.state` (public URL down > 30 s); it notifies no one.
+    With all keys unset the scripts decide exactly like 0ad4ead. cloudflared is never stopped with `pkill -f`: only
+    after checking the pid is cloudflared with the exact command line (`tunnel-mode.sh cf_kill_verified`).
+    Protocol stays `http2` (QUIC/UDP cannot pass the HTTP CONNECT egress proxy). Deploy and rollback:
+    `named-tunnel/p22b-deploy.sh` (one tested command per step; see P22B_EDGE_DROPS.md).
 
 ## Stable server URL (publish-server-config.sh)
 

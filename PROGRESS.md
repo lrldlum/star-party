@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-27 UTC (P2-2b rework on branch tunnel-edge-resilience)
+Last updated: 2026-11-27 UTC (P2-2b round 2: QA review_p22b_497f230.md fixed on branch tunnel-edge-resilience)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -29,10 +29,21 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   - Fix (opt-in via tunnel.env keys NAMED_CF_EDGE_PORTS / NAMED_CF_RETRIES / NAMED_PATH_PROBE; off-live, not deployed):
     named-only forwarder `cf-edge-forward-p22b.py` on 7854-7857 (ClientHello replay until the first upstream byte,
     12 s hold, region alternation, stream/failure logging, rotating log, path `probe`); `cloudflared --retries 2`;
-    path-aware ready-watch + supervisor-loop gate (never restart while dark, restart ~3 s after the path returns);
+    path-aware ready-watch + supervisor-loop gate (never restart while dark, restart ~3-8 s after the path returns);
     per-forwarder supervision; public-down RECORD (no notifier) with freeze handling. 7844-7847 forwarder unchanged.
   - Plan, results, deploy + rollback: `deploy/box/named-tunnel/P22B_EDGE_DROPS.md` (copy in /workspace/astro/plans/).
   - Box freezes (20-50 min, Nov 27) are not fixable from inside the box.
+- **P2-2b round 2: 497f230 got QA CHANGES REQUIRED (review_p22b_497f230.md; core fix verified). All fixed:**
+  - N1 "keys unset = unchanged" was false (gate skipped /ready 200 forever, alert ran unconditionally, forwarder check
+    changed). Now: gate only with NAMED_PATH_PROBE=1 and /ready-200 skip only < 120 s after a restart; alert only with
+    NAMED_PUBLIC_ALERT=1; keys unset -> 0ad4ead pgrep forwarder check.
+  - N2 SIGTERM handler deadlock (logger lock re-entered): handler only sets a flag; listeners shut down; log after.
+  - N3/N4/N5/N6/N8, D1-D6: see the round-2 table in P22B_EDGE_DROPS.md. Deploy/rollback is now one tested script,
+    `deploy/box/named-tunnel/p22b-deploy.sh` (no pkill anywhere; pidfile kills after a cmdline check; probe hard gate;
+    waits for the new watch behind the 900 s sweep; exact sha256-checked full rollback).
+  - Lesson: "unset = unchanged" claims need a test that runs the unset path, not a reading of the diff.
+  - Numbers corrected to QA's rig: 100 s 200-then-EOF hole costs ~6 s median / 9 s max after the path returns
+    (expect 5-10 s) vs ~22 s live today. The old "100.5 s -> 3.3 s" compared against no watch at all.
 - **QA IPA d8683d1 findings, fixed on main with a repro test each (failed before the fix, passes after):**
   - P2-1 chat `reconcileTail` dropped newer messages: `6ff387c`
   - P3-3 `readRange` unhandled rejections: `0570061`
@@ -109,9 +120,11 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
      live deploy of branch `tunnel-edge-resilience`).
 5. **Next approved api image rebuild:** ships the rebuilt SPA (P2-1 chat fix for web users). Not done yet; it needs
    Justin's OK.
-6. **P2-2b live deploy of `tunnel-edge-resilience`:** needs QA re-review, then Justin's OK. Steps and rollback in
-   `deploy/box/named-tunnel/P22B_EDGE_DROPS.md` (copy deploy files; live PROGRESS.md has an uncommitted edit). One
-   2-12 s public blip (named cloudflared restart). OTA tunnel and the 7844-7847 forwarder are untouched.
+6. **P2-2b live deploy of `tunnel-edge-resilience`:** needs QA re-review of the round-2 commit, then Justin's OK.
+   Steps and rollback: `deploy/box/named-tunnel/P22B_EDGE_DROPS.md`, executed with `named-tunnel/p22b-deploy.sh`
+   (backup, install, probe-gate, fwd-start, env-on, restart-supervisor, cutover, smoke; rollback-fast/-full). One
+   2-12 s public blip (step 5). Step 4 only between QA gates (supervisor start runs the test-leftover sweep). OTA
+   tunnel, Riftkeepers and the 7844-7847 forwarder are untouched.
    - After deploy, Chief Of Staff should have the tunnel-watch routine read `$ASTRO/tunnel_public_down.state` /
      `TUNNEL_PUBLIC_DOWN` lines: the script only records, it notifies no one.
 

@@ -17,7 +17,14 @@ cloudflared ("TLS handshake with edge error: EOF"). So this forwarder:
      (supervisor/tunnel.go dialTimeout); holding longer is pointless and was the a610de3 design error;
   4. stops retrying as soon as the client has gone (FIN seen with recv()==b'' on the already-drained socket);
   5. uses ONE monotonic deadline per CONNECT exchange (CF_FWD_CONNECT_TIMEOUT, default 4 s), not a per-recv timeout;
-  6. caps concurrent held clients (CF_FWD_MAX_CLIENTS, default 32); extras are closed at once;
+  6. caps concurrent HELD dials (CF_FWD_MAX_CLIENTS, default 32; extras are closed at once). A stream gives its slot
+     back as soon as it is piping, so healthy streams never count (QA 497f230 N5);
+  6a. replays only a TLS handshake (first byte 0x16). Anything else is sent once and piped at once, never replayed
+     (QA N4). Client bytes that arrive during the first-byte wait are forwarded AND kept for the replay; more than
+     256 KB before the first upstream byte aborts the stream with a log line, never truncates it (QA N3);
+  6b. range-checks every CF_FWD_* tunable and falls back to the default with a "config:" log line (QA N6);
+  6c. SIGTERM/SIGINT only set a flag; listeners are shut down (which wakes accept()) and "shut down" is logged
+     after that, best effort, so a blocked stdout can't keep the process alive (QA N2);
   7. logs one line per stream close (bytes each way, duration, who closed, attempts) and at most one failure summary
      per port per CF_FWD_LOG_SUMMARY_SEC (10 s), naming 200-then-EOF explicitly;
   8. writes its own size-rotated log when CF_FWD_LOG_FILE is set (CF_FWD_LOG_MAX_BYTES 5 MB, CF_FWD_LOG_KEEP 3).
@@ -222,9 +229,14 @@ def connect_via_proxy(proxy_addr, target, deadline):
         raise AttemptError("connect_eof", f"{target}: {e}")
 
 
-def wait_first_byte(up, rest, deadline, client=None):
+class BufferOverflow(Exception):
+    """The client sent more than MAX_BUFFER before the first upstream byte: never truncate, abort the hold visibly."""
+
+
+def wait_first_byte(up, rest, deadline, client=None, buf=None):
     """After sending the replay buffer: return the first upstream bytes, or raise.
-    Returns None if the client went away while we waited."""
+    Client bytes that arrive meanwhile are forwarded to `up` AND appended to `buf` (so a retry replays them too).
+    Returns None if the client went away while we waited. Raises BufferOverflow past MAX_BUFFER."""
     if rest:
         return rest
     while True:
@@ -234,8 +246,14 @@ def wait_first_byte(up, rest, deadline, client=None):
         watch = [up] + ([client] if client is not None else [])
         r, _, _ = select.select(watch, [], [], min(remaining, 1.0))
         if client is not None and client in r:
-            if client_gone(client):
+            before = len(buf) if buf is not None else 0
+            if client_gone(client, buf):
                 return None
+            if buf is not None and len(buf) > before:
+                try:
+                    up.sendall(bytes(buf[before:]))
+                except OSError as e:
+                    raise AttemptError("early_eof", str(e))
         if up in r:
             try:
                 data = up.recv(65536)
@@ -248,7 +266,8 @@ def wait_first_byte(up, rest, deadline, client=None):
 
 def client_gone(client, extra=None):
     """Non-blocking check on a client whose first bytes are already consumed: recv()==b'' means FIN.
-    Any further bytes are appended to `extra` (a bytearray) so they are replayed too."""
+    Any further bytes are appended to `extra` (a bytearray) so they are replayed too; more than MAX_BUFFER raises
+    BufferOverflow (never silently dropped)."""
     try:
         r, _, _ = select.select([client], [], [], 0)
         if not r:
@@ -260,7 +279,9 @@ def client_gone(client, extra=None):
         return True
     if not data:
         return True
-    if extra is not None and len(extra) + len(data) <= MAX_BUFFER:
+    if extra is not None:
+        if len(extra) + len(data) > MAX_BUFFER:
+            raise BufferOverflow(f"{len(extra) + len(data)} bytes before the first upstream byte")
         extra.extend(data)
     return False
 
@@ -316,15 +337,21 @@ class EdgeForwarder:
 
     # ---- one client
     def _handle(self, client, port, ordered):
+        released = [False]
+
+        def release_slot():  # N5: the cap is for HELD dials; a stream gives its slot back once it is piping
+            if not released[0]:
+                released[0] = True
+                self._slots.release()
         try:
-            self._serve(client, port, ordered)
+            self._serve(client, port, ordered, release_slot)
         except Exception as e:  # never let a thread die silently
             self.logger(f"port {port} internal error: {type(e).__name__}: {e}")
             close_quietly(client)
         finally:
-            self._slots.release()
+            release_slot()
 
-    def _serve(self, client, port, ordered):
+    def _serve(self, client, port, ordered, release_slot=lambda: None):
         t0 = time.monotonic()
         hold_deadline = t0 + self.hold
         configure_socket(client)
@@ -343,13 +370,15 @@ class EdgeForwarder:
         if data:
             buf.extend(data)
         client.settimeout(None)
+        # N4: replay is only safe for a TLS handshake (record type 0x16): a ClientHello can be resent to a fresh
+        # upstream, application bytes cannot. Anything else gets ONE delivery: CONNECT retries happen only before
+        # a single byte is sent, and the stream is piped as soon as CONNECT is up (no first-byte gating).
+        replay = bool(buf) and buf[0] == 0x16
         # 2. attempts until the first upstream byte, within the hold cap
         attempts, kinds, n = 0, collections.Counter(), 0
         sleep_s = 0.5   # 0.5, 1, 2, 2 ... s between attempts: at most ~6 CONNECTs per held dial (don't hammer 8791)
         while True:
-            if attempts and client_gone(client, buf):
-                self._log_giveup(port, attempts, kinds, t0, "client closed")
-                close_quietly(client)
+            if attempts and self._gone(client, buf, port, attempts, kinds, t0):
                 return
             now = time.monotonic()
             if hold_deadline - now < 0.2:
@@ -362,12 +391,23 @@ class EdgeForwarder:
             up = None
             try:
                 up, rest = connect_via_proxy(self.proxy_addr, target, min(now + self.connect_timeout, hold_deadline))
-                if buf:
+                if buf and not replay:
+                    try:
+                        up.sendall(bytes(buf))
+                    except OSError as e:  # bytes may be partly delivered: never resend non-TLS data
+                        close_quietly(up)
+                        kinds["early_eof"] += 1
+                        self._log_giveup(port, attempts, kinds, t0, f"upstream closed while sending non-TLS bytes "
+                                         f"({e}); not replayed")
+                        close_quietly(client)
+                        return
+                    first = rest
+                elif buf:
                     up.settimeout(max(0.01, hold_deadline - time.monotonic()))
                     up.sendall(bytes(buf))
                     up.settimeout(None)
                     first = wait_first_byte(up, rest, min(time.monotonic() + self.first_byte_timeout, hold_deadline),
-                                            client)
+                                            client, buf)
                     if first is None:
                         close_quietly(up)
                         self._log_giveup(port, attempts, kinds, t0, "client closed")
@@ -376,6 +416,12 @@ class EdgeForwarder:
                 else:
                     first = rest
                 break
+            except BufferOverflow as e:  # N3: never truncate; abort the stream and say so
+                close_quietly(up)
+                self._log_giveup(port, attempts, kinds, t0, f"client sent more than {MAX_BUFFER // 1024} KB before "
+                                 f"the first upstream byte ({e}); stream aborted, nothing truncated")
+                close_quietly(client)
+                return
             except AttemptError as e:
                 close_quietly(up)
                 kinds[e.kind] += 1
@@ -389,9 +435,7 @@ class EdgeForwarder:
             sleep_s = min(sleep_s * 2, 2.0)
             if pause > 0:
                 r, _, _ = select.select([client], [], [], pause)
-                if r and client_gone(client, buf):
-                    self._log_giveup(port, attempts, kinds, t0, "client closed")
-                    close_quietly(client)
+                if r and self._gone(client, buf, port, attempts, kinds, t0):
                     return
         # 3. connected: deliver the first bytes and pipe
         wait_s = time.monotonic() - t0
@@ -406,9 +450,23 @@ class EdgeForwarder:
             close_quietly(up, client)
             self.logger(f"port {port} stream {target} closed_by=client before first byte delivered")
             return
+        release_slot()
         sent_up, sent_down, closed_by = len(buf), len(first or b""), self._pipe(client, up)
         self.logger(f"port {port} stream {target} closed_by={closed_by[0]} up={sent_up + closed_by[1]}B "
                     f"down={sent_down + closed_by[2]}B dur={time.monotonic() - t0:.1f}s attempts={attempts}")
+
+    def _gone(self, client, buf, port, attempts, kinds, t0):
+        """True (and the client is closed + logged) if the client left or overflowed the replay buffer."""
+        try:
+            if not client_gone(client, buf):
+                return False
+            why = "client closed"
+        except BufferOverflow as e:
+            why = (f"client sent more than {MAX_BUFFER // 1024} KB before the first upstream byte ({e}); "
+                   f"stream aborted, nothing truncated")
+        self._log_giveup(port, attempts, kinds, t0, why)
+        close_quietly(client)
+        return True
 
     @staticmethod
     def _kinds(kinds):
@@ -455,6 +513,8 @@ class EdgeForwarder:
         while not self._stop.is_set():
             try:
                 c, _ = srv.accept()
+            except socket.timeout:
+                continue
             except OSError:
                 if self._stop.is_set():
                     break
@@ -484,16 +544,27 @@ class EdgeForwarder:
             self.logger(f"listening on {self.host}:{port} -> CONNECT {ordered[0]} (then {','.join(ordered[1:]) or 'none'})"
                         f" via {self.proxy_addr} connect_timeout={self.connect_timeout:g}s first_byte="
                         f"{self.first_byte_timeout:g}s hold={self.hold:g}s max_clients={self.max_clients}")
+            srv.settimeout(1.0)
             threading.Thread(target=self._accept_loop, args=(srv, port, ordered), daemon=True).start()
 
     def stop(self):
+        """Stop accepting. shutdown() wakes any thread blocked in accept(); the 1 s accept timeout is the backstop.
+        Takes no logger lock (safe to call from anywhere, though the signal handler only sets a flag)."""
         self._stop.set()
+        for srv in list(self._servers):
+            try:
+                srv.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
         close_quietly(*self._servers)
         self._servers.clear()
 
-    def wait(self):
+    def wait(self, stop_requested=None):
+        """Block until stop() or until stop_requested() is true. Polls; never blocks in a lock."""
         while not self._stop.is_set():
-            self._stop.wait(1.0)
+            if stop_requested is not None and stop_requested():
+                return
+            time.sleep(0.2)
 
 
 # ---- probe
@@ -550,34 +621,76 @@ def probe(env=None):
     return 1
 
 
+# N6: every tunable is range-checked; a bad value falls back to the safe default with a log line (a forwarder
+# that listens but forwards nothing, e.g. CF_FWD_HOLD=0, would black-hole the tunnel with no fallback).
+RANGES = {
+    # key: (default, lo, hi, kind)   lo <= value <= hi (hold is < 15: cloudflared abandons a dial at 15 s)
+    "CF_FWD_CONNECT_TIMEOUT": (DEFAULT_CONNECT_TIMEOUT, 0.5, 14.0, float),
+    "CF_FWD_FIRST_BYTE_TIMEOUT": (DEFAULT_FIRST_BYTE_TIMEOUT, 0.5, 14.0, float),
+    "CF_FWD_HOLD": (DEFAULT_HOLD, 1.0, 14.5, float),
+    "CF_FWD_PREFETCH": (DEFAULT_PREFETCH, 0.1, 14.0, float),
+    "CF_FWD_MAX_CLIENTS": (DEFAULT_MAX_CLIENTS, 4, 1024, int),
+    "CF_FWD_LOG_SUMMARY_SEC": (DEFAULT_SUMMARY_SEC, 1.0, 3600.0, float),
+    "CF_FWD_LOG_MAX_BYTES": (DEFAULT_LOG_MAX, 256, 1024 * 1024 * 1024, int),
+    "CF_FWD_LOG_KEEP": (DEFAULT_LOG_KEEP, 1, 20, int),
+}
+
+
+def checked_env(env, key, notes):
+    default, lo, hi, kind = RANGES[key]
+    raw = env.get(key)
+    if raw is None or raw.strip() == "":
+        return kind(default)
+    try:
+        val = kind(float(raw)) if kind is int and float(raw).is_integer() else kind(raw)
+    except (TypeError, ValueError):
+        notes.append(f"{key}={raw!r} is not a number; using default {default:g}")
+        return kind(default)
+    if not (lo <= val <= hi) or val != val:
+        notes.append(f"{key}={raw!r} is outside {lo:g}..{hi:g}; using default {default:g}")
+        return kind(default)
+    return val
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "probe":
         return probe()
     env = os.environ
-    logger = Logger(env.get("CF_FWD_LOG_FILE") or None, env_int(env, "CF_FWD_LOG_MAX_BYTES", DEFAULT_LOG_MAX),
-                    env_int(env, "CF_FWD_LOG_KEEP", DEFAULT_LOG_KEEP))
+    notes = []
+    vals = {k: checked_env(env, k, notes) for k in RANGES}
+    logger = Logger(env.get("CF_FWD_LOG_FILE") or None, vals["CF_FWD_LOG_MAX_BYTES"], vals["CF_FWD_LOG_KEEP"])
+    for n in notes:
+        logger(f"config: {n}")
     fwd = EdgeForwarder(
         env.get("CF_FWD_LISTEN_HOST", DEFAULT_HOST), parse_ports(env),
         env.get("SAND_EGRESS_TUNNEL_PROXY_ADDR", DEFAULT_PROXY), parse_targets(env), logger=logger,
-        connect_timeout=env_float(env, "CF_FWD_CONNECT_TIMEOUT", DEFAULT_CONNECT_TIMEOUT),
-        first_byte_timeout=env_float(env, "CF_FWD_FIRST_BYTE_TIMEOUT", DEFAULT_FIRST_BYTE_TIMEOUT),
-        hold=env_float(env, "CF_FWD_HOLD", DEFAULT_HOLD),
-        prefetch=env_float(env, "CF_FWD_PREFETCH", DEFAULT_PREFETCH),
-        max_clients=env_int(env, "CF_FWD_MAX_CLIENTS", DEFAULT_MAX_CLIENTS),
-        summary_every=env_float(env, "CF_FWD_LOG_SUMMARY_SEC", DEFAULT_SUMMARY_SEC),
+        connect_timeout=vals["CF_FWD_CONNECT_TIMEOUT"], first_byte_timeout=vals["CF_FWD_FIRST_BYTE_TIMEOUT"],
+        hold=vals["CF_FWD_HOLD"], prefetch=vals["CF_FWD_PREFETCH"], max_clients=vals["CF_FWD_MAX_CLIENTS"],
+        summary_every=vals["CF_FWD_LOG_SUMMARY_SEC"],
     )
 
+    # N2: the handler does NO I/O and takes NO lock (the old one logged, i.e. took Logger._lock; a second SIGTERM
+    # arriving while the first was inside that lock deadlocked the process with its ports still listening).
+    got = []
+
     def _on_sig(signum, _frame):
-        logger(f"received signal {signum}; shutting down")
-        fwd.stop()
+        got.append(signum)
 
     signal.signal(signal.SIGTERM, _on_sig)
     signal.signal(signal.SIGINT, _on_sig)
     fwd.start()
-    fwd.wait()
+    fwd.wait(lambda: bool(got))
+    fwd.stop()
+    # log after the listeners are closed, best effort: a blocked stdout must not keep the process alive
+    t = threading.Thread(target=logger, args=(f"received signal {got[0] if got else '?'}; shut down",), daemon=True)
+    t.start()
+    t.join(2.0)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    _rc = main()
+    if len(sys.argv) > 1 and sys.argv[1] == "probe":
+        sys.exit(_rc)
+    os._exit(_rc)  # do not wait on daemon threads (or a stdout nobody drains) at interpreter shutdown

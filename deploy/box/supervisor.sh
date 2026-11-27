@@ -76,26 +76,74 @@ install_fwd() {
   if [ -w "$(dirname "$dst")" ]; then install -m 755 "$src" "$dst"; else sudo -n install -m 755 "$src" "$dst"; fi
 }
 
+# Does PID own a LISTEN socket on every one of the ports? (read-only /proc; QA D2: the pidfile is written only then)
+ports_owned_by() {
+  python3 - "$@" <<'PY'
+import os, sys
+pid, want = sys.argv[1], {int(p) for p in sys.argv[2:]}
+inodes = {}
+for line in open("/proc/net/tcp").readlines()[1:]:
+    f = line.split()
+    if f[3] == "0A":
+        inodes[f[9]] = int(f[1].split(":")[1], 16)
+owned = set()
+try:
+    for fd in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            link = os.readlink(f"/proc/{pid}/fd/{fd}")
+        except OSError:
+            continue
+        if link.startswith("socket:["):
+            port = inodes.get(link[8:-1])
+            if port is not None:
+                owned.add(port)
+except OSError:
+    sys.exit(1)
+sys.exit(0 if want <= owned else 1)
+PY
+}
+
 ensure_one_forwarder() {
-  local name=$1 script=$2 ports=$3 logf=$4 pidf=$5
+  local name=$1 script=$2 ports=$3 logf=$4 pidf=$5 pid="" i tmp
   shift 5
   # shellcheck disable=SC2086
   ports_listening $ports && return 0
   install_fwd "$OPS/$script" "$FWD_BIN_DIR/$script" || { log "edge forwarder $name: install failed"; return 1; }
   log "edge forwarder $name not listening on all of: $ports; starting it"
-  # `cd || exit` then a bare `&`: $! must be the python pid itself (a `cd && cmd &` list would fork a subshell)
-  (cd "$REPO" || exit 1; env "$@" CF_FWD_PORTS="${ports// /,}" setsid nohup python3 "$FWD_BIN_DIR/$script" >> "$logf" 2>&1 < /dev/null & echo $! > "$pidf")
+  # `cd || exit` then a bare `&`: $! is the python pid itself (a `cd && cmd &` list would fork a subshell)
+  pid=$(cd "$REPO" || exit 1; env "$@" CF_FWD_PORTS="${ports// /,}" setsid nohup python3 "$FWD_BIN_DIR/$script" >> "$logf" 2>&1 < /dev/null & echo $!)
+  # QA D2 (497f230): write the pidfile only once THIS pid owns all its ports. A second copy that lost the bind
+  # race (EADDRINUSE) exits, and must never overwrite the pidfile of the one that is serving.
+  for i in $(seq 1 50); do
+    # shellcheck disable=SC2086
+    if [ -n "$pid" ] && [ -d "/proc/$pid" ] && ports_owned_by "$pid" $ports; then
+      tmp=$(mktemp "$pidf.XXXX") && echo "$pid" > "$tmp" && mv -f "$tmp" "$pidf"
+      log "edge forwarder $name started pid=$pid ports: $ports"
+      return 0
+    fi
+    [ -n "$pid" ] && [ -d "/proc/$pid" ] || break
+    sleep 0.1
+  done
+  log "edge forwarder $name: pid ${pid:-none} did not bind all of: $ports (see $logf); pidfile not written"
+  return 1
 }
 
 ensure_forwarder() {
-  ensure_one_forwarder old cf-edge-forward.py "$OLD_FWD_PORTS" "$ASTRO/cf-edge-forward.log" "$ASTRO/cf-edge-forward.pid"
   local named_ports mode
   mode=$(bash -c ". '$OPS/tunnel-mode.sh'; tunnel_mode")
   named_ports=$(bash -c ". '$OPS/tunnel-mode.sh'; echo \"\${NAMED_CF_EDGE_PORTS:-}\"" | tr ',' ' ')
-  if [ "$mode" = named ] && [ -n "$named_ports" ]; then
-    ensure_one_forwarder p22b cf-edge-forward-p22b.py "$named_ports" "$ASTRO/cf-edge-forward-p22b.stdout.log" \
-      "$ASTRO/cf-edge-forward-p22b.pid" CF_FWD_LOG_FILE="$ASTRO/cf-edge-forward-p22b.log"
+  if [ "$mode" != named ] || [ -z "$named_ports" ]; then
+    # QA N1 (497f230): keys unset = the 0ad4ead check, unchanged (pgrep, no pidfile).
+    pgrep -f 'cf-edge-forward.py' >/dev/null && return 0
+    install_fwd "$OPS/cf-edge-forward.py" "$FWD_BIN_DIR/cf-edge-forward.py"
+    log "edge forwarder not running; starting it"
+    (cd "$REPO" && nohup python3 "$FWD_BIN_DIR/cf-edge-forward.py" >> "$ASTRO/cf-edge-forward.log" 2>&1 &)
+    return 0
   fi
+  # P2-2b on: each forwarder by its own ports (QA a610de3 P1-4), each with a verified pidfile.
+  ensure_one_forwarder old cf-edge-forward.py "$OLD_FWD_PORTS" "$ASTRO/cf-edge-forward.log" "$ASTRO/cf-edge-forward.pid"
+  ensure_one_forwarder p22b cf-edge-forward-p22b.py "$named_ports" "$ASTRO/cf-edge-forward-p22b.stdout.log" \
+    "$ASTRO/cf-edge-forward-p22b.pid" CF_FWD_LOG_FILE="$ASTRO/cf-edge-forward-p22b.log"
 }
 
 ensure_cloudflared() {
@@ -104,7 +152,8 @@ ensure_cloudflared() {
   local mode pattern
   mode=$(bash -c ". '$OPS/tunnel-mode.sh'; tunnel_mode")
   pattern=$(bash -c ". '$OPS/tunnel-mode.sh'; tunnel_cf_pattern")
-  pgrep -f "$pattern" >/dev/null && return 0
+  # QA D6: only a real cloudflared with that command line counts (not a shell/tail whose args contain the pattern)
+  [ -n "$(bash -c ". '$OPS/tunnel-mode.sh'; cf_verified_pids \"\$1\"" _ "$pattern")" ] && return 0
   if [ "$mode" = named ]; then
     log "cloudflared not running; starting the NAMED tunnel (permanent URL; no server.json change expected)"
   else
