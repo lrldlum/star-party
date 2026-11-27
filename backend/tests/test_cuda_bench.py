@@ -399,3 +399,73 @@ def test_not_comparable_levels_are_marked_in_the_summary():
          "system": {"platform": "p", "cpus": 1, "ram_bytes": 1}, "gpu": {"cuda_available": False, "cuda_reason": "r"},
          "notes": [], "temp_deleted": True}
     assert "NOT comparable" in bench.summary_text(R)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# QA e6ff72b N3: spill detection = simultaneous pool use + CUDA contexts, 93 %, and a slow-down signal
+# ---------------------------------------------------------------------------------------------------------------
+class _Smi:
+    def __init__(self, peak, total):
+        self.peak, self.total, self.samples = peak, total, 3
+        self.temp_max = self.clock_min = self.clock_max = self.power_max = None
+
+
+def _level(k, pool_sum, pool_now=None, ctx=None):
+    lv = {"backend": "cuda", "concurrency": k, "frames_per_stack": 3, "wall_s": 1.0, "ok": True, "oom": False,
+          "stacks": []}
+    if pool_now is not None:
+        lv["gpu_pool_peak_concurrent_bytes"] = int(pool_now)
+    if ctx is not None:
+        lv["cuda_context_bytes_measured"] = int(ctx)
+    per = int(pool_sum / k)
+    results = [{"gpu_pool_peak_bytes": per, "ok": True, "frames": 3, "total_s": 1.0,
+                "times": {"debayer": 0.1, "warp": 0.1, "integrate": 0.1}} for _ in range(k)]
+    return lv, results
+
+
+GB, MIB = 1024 ** 3, 1024 ** 2
+
+
+def _finish(lv, results, smi, total_mib=8188):
+    import argparse
+    bench = _bench_module()
+    args = argparse.Namespace(device_total_bytes=total_mib * MIB, gpu_x1_phase_s=None)
+    return bench._finish_level(lv, results, results, "cuda", smi, 300.0, lv["concurrency"], 1.0, lambda m: None, args)
+
+
+def test_spill_check_uses_simultaneous_pool_use_not_the_sum_of_peaks():
+    """4 x 2 GB peaks that never coincide (5 GB at once, nvidia-smi 5000 of 8188 MiB) is not a spill."""
+    lv, res = _level(4, pool_sum=8 * GB, pool_now=4.5 * GB, ctx=1.2 * GB)
+    out = _finish(lv, res, _Smi(5000, 8188))
+    assert not out.get("spilled"), out.get("spill_reason")
+
+
+def test_spill_check_counts_the_cuda_contexts():
+    lv, res = _level(4, pool_sum=7.0 * GB, pool_now=6.6 * GB, ctx=1.6 * GB)  # 6.6 + 1.6 GB of 8 GB
+    out = _finish(lv, res, _Smi(6000, 8188))
+    assert out["spilled"] and "4 CUDA context(s) 1.60 GB of a 8.00 GB card" in out["spill_reason"]
+
+
+def test_spill_check_flags_vram_at_93_percent():
+    """WDDM keeps headroom: a spilling card levelled off at 7800 of 8188 MiB (95 %) in QA's probe."""
+    lv, res = _level(4, pool_sum=7.6 * GB, pool_now=5 * GB, ctx=0.1 * GB)
+    out = _finish(lv, res, _Smi(7800, 8188))
+    assert out["spilled"] and "VRAM 7800 of 8188 MiB" in out["spill_reason"]
+
+
+def test_spill_check_assumes_a_context_size_when_it_cannot_measure():
+    lv, res = _level(6, pool_sum=5.0 * GB, pool_now=5.0 * GB)  # + 6 x 0.5 GB assumed = 8 GB of 8 GB
+    out = _finish(lv, res, None)
+    assert out["spilled"] and "(assumed)" in out["spill_reason"] and out["cuda_context_measured"] is False
+
+
+def test_much_slower_gpu_steps_when_sharing_are_flagged_suspect(tmp_path):
+    p, res, summary, tdir = _run(tmp_path, "--frames", "3", "--concurrency", "1,2", "--skip-cpu",
+                                 env_extra={"STARPARTY_BENCH_TEST_SLOW_GPU": "30"})
+    assert p.returncode == 0, p.stdout[-3000:]
+    x1, x2 = res["levels"]
+    assert not x1.get("suspect_spill") and x2["suspect_spill"] and "> 2x" in x2["suspect_reason"]
+    assert x2["gpu_phase_s_per_stack"] > 2 * x1["gpu_phase_s_per_stack"]
+    assert "SUSPECT" in summary
+    assert 0 < x2["gpu_pool_peak_concurrent_bytes"] <= x2["gpu_pool_peak_sum_bytes"]
+    _assert_clean(res, tdir)
