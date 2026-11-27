@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-27 14:00 UTC (cuda-stacker off 0cede70, off-live, not deployed)
+Last updated: 2026-11-27 15:45 UTC (cuda-stacker QA 90334e1 fixes, off-live, not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -165,7 +165,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 ## cuda-stacker log (branch off live 0cede70; off-live, never deployed)
 - Goal: optional NVIDIA/CUDA path for the stacker + a Windows benchmark Justin runs on his ASUS TUF A15, to decide on a
   home server with one or two RTX 3060 12 GB.
-- `backend/app/engine/gpu.py`: `STACK_BACKEND=cpu|cuda|auto` (default auto). auto = CuPy (`cupy-cuda12x`) imports and a
+- `backend/app/engine/gpu.py`: `STACK_BACKEND=cpu|cuda|auto` (default cpu since the QA fixes; was auto). auto = CuPy (`cupy-cuda12x`) imports and a
   CUDA device runs a test kernel, else CPU. CPU code unchanged; GPU variants reuse the same functions with
   `xp=cupy` / `cupyx.scipy.ndimage`: debayer (1024-row bands), warp (spline prefilter + per-band affine, float64
   coords), integrate (same row chunks, so the same per-chunk noise floor; cube, clip and weighted mean on the device).
@@ -190,6 +190,23 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - Box shim run at full ASI2600MC size (4 frames): CuPy pool peak ~0.41 GB per stack; CPU integrate dominates
   (~91 s of 122 s for 4 frames on the box). Real GPU numbers only come from Justin's laptop run.
 - Never in this branch: no live deploy, no docker, no changes to /workspace/astro/repo.
+- QA 90334e1 (CHANGES REQUIRED, /workspace/reviewer/starparty/qa_cuda_90334e1.md) fixed, tests fail on 90334e1 and
+  pass now (list in /workspace/astro/cuda-bench/fails-before-90334e1.txt):
+  - Engine: default `cpu`, unknown value -> cpu (P2-5); `cuda` without CUDA raises `GpuUnavailable` from
+    `gpu.startup_check()` in API/worker startup (P3-3); GPU output with non-finite pixels where the input covers is a
+    `GpuResultError` -> CPU redo (debayer: 3x3 NaN neighbourhood; warp: coverage map + bands; integrate: finite vs
+    any-valid) (P3-1); warp prefilter = `spline_filter1d` per axis in float64, cast to float32 between axes, like scipy
+    (P3-2; byte-identical on the shim); stats counter under a lock; tests use monkeypatch + an env-leak guard (P3-7).
+  - Benchmark: keep-awake via SetThreadExecutionState (P2-2); SPILLED/INVALID level when nvidia-smi VRAM >= 97 % of
+    total or CuPy pools >= 97 % of the card, not counted, run stops; driver + sysmem note in results.json (P2-3);
+    owner.pid / worker-<pid>.pid, workers exit and delete their files when the parent dies, stale
+    starparty-cuda-bench-* sweep at start (prints GB freed), console close handler (P2-4); fixed hot-pixel map + more
+    stars (aligns at 640x480..3124x2088), exit code 4 when a level fails (P3-4); results/latest.txt (P3-5); per-level
+    max temp / SM clock min-max / max power, "NOT comparable" when fewer frames, RTX 3060 estimate removed (P3-7);
+    `--cpu-only`.
+  - setup.ps1 stops if venv python.exe is missing or `benchmark.py --check` fails (P2-1; pwsh scenario test skips
+    without pwsh); README rewritten (P3-6).
+  - Shim: `cupy._fake.nan_on`, `FAKE_CUPY_TOTAL_MB`, views count 0 bytes.
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.

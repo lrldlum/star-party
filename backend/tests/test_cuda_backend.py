@@ -49,6 +49,15 @@ def _real_cupy_available() -> bool:
                 del sys.modules[k]
 
 
+@pytest.fixture(autouse=True)
+def _no_env_leak():
+    """QA 90334e1 P3-7: tests used to set STACK_GPU_STRICT straight into os.environ, leaking into later test files."""
+    before = {k: os.environ.get(k) for k in ("STACK_BACKEND", "STACK_GPU_STRICT")}
+    yield
+    after = {k: os.environ.get(k) for k in before}
+    assert after == before, f"test leaked env: {before} -> {after}"
+
+
 @pytest.fixture
 def backend(monkeypatch):
     """Select a backend for one test, then restore sys.modules / sys.path / the probe cache."""
@@ -133,8 +142,19 @@ def test_cpu_backend_is_byte_identical_to_0cede70(backend):
     assert _golden_outputs() == GOLDEN
 
 
+def test_default_is_cpu_even_with_cupy_and_a_device(backend, monkeypatch):
+    """QA P2-5: the GPU path is opt-in until it is verified on real hardware."""
+    backend("cpu", fake=True)  # shim importable, a "device" present
+    monkeypatch.delenv("STACK_BACKEND")
+    assert gpu.requested_mode() == "cpu"
+    assert gpu.get_cupy() is None and gpu.backend_name() == "cpu" and gpu.startup_check() == "cpu"
+    assert _golden_outputs() == GOLDEN
+    assert gpu.stats()["gpu_calls"] == 0
+    assert "cupy" not in sys.modules or sys.modules["cupy"] is None
+
+
 def test_auto_without_cupy_is_cpu_and_byte_identical(monkeypatch):
-    monkeypatch.delenv("STACK_BACKEND", raising=False)
+    monkeypatch.setenv("STACK_BACKEND", "auto")
     _no_cupy(monkeypatch)
     try:
         assert gpu.requested_mode() == "auto"
@@ -146,16 +166,40 @@ def test_auto_without_cupy_is_cpu_and_byte_identical(monkeypatch):
         gpu.reset()
 
 
-def test_cuda_requested_without_cupy_warns_and_uses_cpu(monkeypatch, caplog):
+def test_cuda_requested_without_cupy_fails_at_startup(monkeypatch, caplog):
+    """QA P3-3: STACK_BACKEND=cuda on a machine without CUDA must not quietly stack on the CPU."""
     monkeypatch.setenv("STACK_BACKEND", "cuda")
     _no_cupy(monkeypatch)
     try:
         with caplog.at_level(logging.WARNING, logger="starparty.engine.gpu"):
-            assert gpu.get_cupy() is None
+            with pytest.raises(gpu.GpuUnavailable, match="STACK_BACKEND=cuda but CuPy not available"):
+                gpu.startup_check()
         assert any("STACK_BACKEND=cuda" in r.message for r in caplog.records)
-        assert _golden_outputs() == GOLDEN
+        with pytest.raises(gpu.GpuUnavailable):
+            debayer(np.ones((40, 40), np.float32), "RGGB")
+        assert gpu.backend_name() == "cpu" and "CuPy not available" in gpu.reason()  # status calls don't raise
     finally:
         gpu.reset()
+
+
+def test_cuda_without_a_device_fails_at_startup(backend, monkeypatch):
+    backend("cuda", fake=True)
+    monkeypatch.setenv("FAKE_CUPY_DEVICES", "0")
+    gpu.reset()
+    with pytest.raises(gpu.GpuUnavailable, match="no CUDA device"):
+        gpu.startup_check()
+
+
+def test_api_and_worker_startup_call_the_check():
+    # parsed, not imported: importing app.main here would set up app logging early and disturb later tests
+    import ast
+    from pathlib import Path
+    app_dir = Path(__file__).resolve().parent.parent / "app"
+    for fname, func in (("main.py", "startup"), ("worker.py", "main")):
+        src = (app_dir / fname).read_text()
+        fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and n.name == func)
+        assert "gpu.startup_check()" in ast.get_source_segment(src, fn), fname
 
 
 def test_cpu_mode_never_touches_cupy(backend):
@@ -165,11 +209,12 @@ def test_cpu_mode_never_touches_cupy(backend):
     assert "cupy" not in sys.modules or sys.modules["cupy"] is None
 
 
-def test_bad_mode_means_auto(backend, caplog):
+def test_bad_mode_means_cpu(backend, monkeypatch, caplog):
     backend("auto", fake=True)
-    os.environ["STACK_BACKEND"] = "gpu-please"
+    monkeypatch.setenv("STACK_BACKEND", "gpu-please")
     with caplog.at_level(logging.WARNING, logger="starparty.engine.gpu"):
-        assert gpu.requested_mode() == "auto"
+        assert gpu.requested_mode() == "cpu"
+    assert any("gpu-please" in r.message for r in caplog.records)
 
 
 def test_no_device_means_cpu(backend, monkeypatch):
@@ -182,13 +227,13 @@ def test_no_device_means_cpu(backend, monkeypatch):
 # ---------------------------------------------------------------------------------------------------------------
 # GPU branch on the shim (or a real GPU)
 # ---------------------------------------------------------------------------------------------------------------
-def test_gpu_branch_runs_each_heavy_step_on_the_device(backend):
+def test_gpu_branch_runs_each_heavy_step_on_the_device(backend, monkeypatch):
     backend("cuda", fake=True)
-    os.environ["STACK_GPU_STRICT"] = "1"  # a host/device mix-up raises instead of silently falling back
+    monkeypatch.setenv("STACK_GPU_STRICT", "1")  # a host/device mix-up raises instead of silently falling back
     import cupy
     got = _golden_outputs()
     calls = cupy._fake.calls
-    assert calls["convolve"] > 0 and calls["affine_transform"] > 0 and calls["spline_filter"] > 0
+    assert calls["convolve"] > 0 and calls["affine_transform"] > 0 and calls["spline_filter1d"] > 0
     assert calls["sort"] > 0 and calls["nanstd"] > 0  # integration (winsorized clip) ran on the device
     assert gpu.stats()["fallbacks"] == 0
     # on the numpy shim the GPU branch is exact; band_rows given explicitly stays on the CPU path
@@ -237,11 +282,11 @@ def _corners(m, h, w):
     return pts @ m[:, :2].T + m[:, 2]
 
 
-def test_gpu_stack_matches_cpu_within_tolerance(backend):
+def test_gpu_stack_matches_cpu_within_tolerance(backend, monkeypatch):
     backend("cpu")
     cpu_res, cpu_t, shape = _stack_party()
     g = backend("cuda")  # real CuPy when a CUDA device is present, else the shim
-    os.environ["STACK_GPU_STRICT"] = "1"
+    monkeypatch.setenv("STACK_GPU_STRICT", "1")
     assert g.get_cupy() is not None
     gpu_res, gpu_t, _ = _stack_party()
     assert g.stats()["fallbacks"] == 0 and g.stats()["gpu_calls"] == 6 + 5 + 1  # debayer x6, warp x5, integrate
@@ -270,9 +315,9 @@ def test_gpu_error_falls_back_to_cpu_with_a_log(backend, caplog):
     assert any("GPU warp failed" in r.message and "redoing it on the CPU" in r.message for r in caplog.records)
 
 
-def test_strict_mode_raises_instead(backend):
+def test_strict_mode_raises_instead(backend, monkeypatch):
     backend("cuda", fake=True)
-    os.environ["STACK_GPU_STRICT"] = "1"
+    monkeypatch.setenv("STACK_GPU_STRICT", "1")
     import cupy
     cupy._fake.fail_on = "convolve"
     with pytest.raises(RuntimeError, match="fake CUDA failure"):
@@ -286,7 +331,7 @@ def test_out_of_memory_falls_back_and_is_recognised(backend, monkeypatch):
     res = integrate(frames, [1] * 5)  # OOM on the device -> CPU
     assert gpu.stats()["fallbacks"] == 1 and "Out of memory" in gpu.stats()["last_error"]
     assert np.allclose(res.image, 2.0)
-    os.environ["STACK_GPU_STRICT"] = "1"
+    monkeypatch.setenv("STACK_GPU_STRICT", "1")
     with pytest.raises(MemoryError) as ei:
         integrate(frames, [1] * 5)
     assert gpu.is_oom(ei.value)
@@ -298,6 +343,79 @@ def test_preempted_is_not_swallowed_by_the_fallback(backend):
     with preemptible(lambda: True), pytest.raises(Preempted):
         integrate(frames, [1] * 4, IntegrationParams(chunk_mb=1))
     assert gpu.stats()["fallbacks"] == 0
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# QA 90334e1 P3-1 / P3-2 / P3-7: bad GPU output, float64 prefilter, stats lock
+# ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("poison, step, n", [("convolve", "debayer", 2),
+                                             ("affine_transform", "warp", 2),
+                                             ("ndarray.sum", "integrate", 3)])
+def test_non_finite_gpu_output_is_rejected_and_redone_on_the_cpu(backend, caplog, poison, step, n):
+    """NaNs where the coverage says there is data (a silent GPU / driver fault) must not reach the stack."""
+    backend("cuda", fake=True)
+    import cupy
+    cupy._fake.nan_on = poison
+    with caplog.at_level(logging.WARNING, logger="starparty.engine.gpu"):
+        got = _golden_outputs()
+    assert got == GOLDEN  # the CPU redo gives the CPU bytes
+    assert gpu.stats()["fallbacks"] >= 1 and "GpuResultError" in gpu.stats()["last_error"]
+    assert any(f"GPU {step} failed (GpuResultError" in r.message for r in caplog.records)
+
+
+def test_expected_nans_are_not_flagged(backend):
+    """NaN inputs (and pixels nobody covers) give NaN outputs on purpose; that is not a GPU fault."""
+    backend("cuda", fake=True)
+    got = _golden_outputs()  # contains a NaN input pixel, a NaN column and uncovered warp borders
+    assert got == GOLDEN and gpu.stats()["fallbacks"] == 0
+
+
+def test_spline_prefilter_runs_in_float64_on_the_gpu(backend, monkeypatch):
+    backend("cuda", fake=True)
+    import cupyx.scipy.ndimage as cnd
+    seen = []
+    orig = cnd.spline_filter1d
+
+    def spy(x, order=3, axis=-1, output=None, mode="mirror"):
+        seen.append(output)
+        return orig(x, order, axis=axis, output=output, mode=mode)
+    monkeypatch.setattr(cnd, "spline_filter1d", spy)
+    monkeypatch.setattr(cnd, "spline_filter", lambda *a, **k: pytest.fail("float32 spline_filter used"))
+    rgb = np.random.default_rng(1).uniform(0, 1000, (60, 50, 3)).astype(np.float32)
+    t = Transform(np.array([[0.9993, -0.0371, 4.37], [0.0371, 0.9993, -3.11]]), 0, 0.0)
+    out = warp(rgb, t, (60, 50))
+    assert seen and all(np.dtype(o) == np.float64 for o in seen)
+    assert gpu.stats()["fallbacks"] == 0 and out.dtype == np.float32
+
+
+def test_stats_counter_is_locked(backend, monkeypatch):
+    backend("cuda", fake=True)
+    held = []
+
+    class SpyLock:
+        def __init__(self):
+            self.inner, self.depth = __import__("threading").Lock(), 0
+
+        def __enter__(self):
+            self.inner.acquire()
+            self.depth += 1
+
+        def __exit__(self, *a):
+            self.depth -= 1
+            self.inner.release()
+    lock = SpyLock()
+    monkeypatch.setattr(gpu, "_stats_lock", lock)
+    real_stats = gpu._stats
+
+    class Watched(dict):
+        def __setitem__(self, k, v):
+            held.append(lock.depth > 0)
+            super().__setitem__(k, v)
+    monkeypatch.setattr(gpu, "_stats", Watched(real_stats))
+    gpu.run("x", lambda cp, cnd: 1, lambda: 2)
+    gpu.run("y", lambda cp, cnd: 1 / 0, lambda: 2)
+    assert held and all(held)
+    assert gpu.stats()["gpu_calls"] == 2 and gpu.stats()["fallbacks"] == 1
 
 
 if __name__ == "__main__":  # print the golden hashes (run on the commit whose CPU bytes are the reference)

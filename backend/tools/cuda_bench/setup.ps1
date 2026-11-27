@@ -38,19 +38,24 @@ foreach ($c in $candidates) {
     } catch { }
 }
 if (-not $py) {
-    Fail ("Python 3.12 (64-bit) was not found.`n  Install it from https://www.python.org/downloads/windows/ (Windows installer, 64-bit).`n" +
+    Fail ("Python 3.12 (64-bit) was not found (3.11 and 3.13 also work; 3.14 does NOT, CuPy has no 3.14 build).`n" +
+          "  Download: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe`n" +
           "  In the installer tick 'Add python.exe to PATH' and choose Install Now (it installs for your user only, no admin).`n" +
           "  Then run setup.bat again.")
 }
 
 # 3) venv + pinned packages
-if (-not (Test-Path ".\venv\Scripts\python.exe")) {
+$vpy = Join-Path $PSScriptRoot "venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $vpy)) {
     Say "Creating the virtual environment in .\venv ..."
     $a = @(); if ($py.Count -gt 1) { $a += $py[1] }; $a += @("-m", "venv", "venv")
     & $py[0] @a
     if ($LASTEXITCODE -ne 0) { Fail "could not create the virtual environment" }
 }
-$vpy = Join-Path $PSScriptRoot "venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $vpy)) {
+    Fail ("the virtual environment has no venv\Scripts\python.exe. Delete the venv folder, check that Python 3.12 from" +
+          " python.org is installed (not the Microsoft Store version), then run setup.bat again.")
+}
 Say "Installing packages (about 2 GB the first time: NumPy, SciPy, Astropy, SEP, CuPy + NVIDIA CUDA runtime) ..."
 & $vpy -m pip install --upgrade --disable-pip-version-check pip
 if ($LASTEXITCODE -ne 0) { Fail "pip upgrade failed (check the internet connection)" }
@@ -60,6 +65,12 @@ if ($LASTEXITCODE -ne 0) { Fail "package install failed (see the messages above)
 # 4) quick check: can CuPy run a kernel on the GPU?
 Say "Checking CUDA from Python ..."
 & $vpy benchmark.py --check
+if ($LASTEXITCODE -ne 0) {
+    Fail ("CUDA does not work from Python (message above), so the GPU part cannot run.`n" +
+          "  Try: update the NVIDIA driver (NVIDIA App or nvidia.com/drivers); in Armoury Crate set GPU Mode to Ultimate or" +
+          " Standard (not Eco); restart; run setup.bat again.`n" +
+          "  To measure the CPU alone meanwhile: run_benchmark.bat --cpu-only")
+}
 Say ""
 Say "Setup finished. Next: double-click run_benchmark.bat"
 exit 0

@@ -264,6 +264,7 @@ def _integrate_gpu(cp, frames, wv, params, shape, rows):
     rejected = np.zeros(len(frames), dtype=np.float64)
     covered = np.zeros(len(frames), dtype=np.float64)
     dwv = cp.asarray(wv)
+    all_pos = bool((wv > 0).all())
     for y0 in range(0, h, rows):
         preempt_check()
         y1 = min(h, y0 + rows)
@@ -278,10 +279,17 @@ def _integrate_gpu(cp, frames, wv, params, shape, rows):
         den = ww.sum(axis=0)
         chunk = num.sum(axis=0) / den
         chunk[den <= 0] = np.nan
+        # QA 90334e1 P3-1: the mean is finite exactly where some frame has data (rejection never drops a pixel's
+        # last 2 samples); with zero-weight frames only "no data -> no value" can be required.
+        expect = valid.any(axis=0)
+        fin = cp.isfinite(chunk)
+        bad = (fin != expect) if all_pos else (fin & ~expect)
+        if bool(bad.any()):
+            raise gpu.GpuResultError(f"integrate rows {y0}-{y1}: result does not match the frame coverage")
         out[y0:y1] = cp.asnumpy(chunk)
         cov = valid.any(axis=-1) if cube.ndim == 4 else valid
         coverage[y0:y1] = cp.asnumpy(cov.sum(axis=0))
-        del cube, valid, keep, ww, num, den, chunk, cov
+        del cube, valid, keep, ww, num, den, chunk, cov, expect, fin, bad
     return out, coverage, rejected, covered
 
 

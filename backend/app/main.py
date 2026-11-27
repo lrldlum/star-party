@@ -71,6 +71,8 @@ app.include_router(enhance_router)
 
 @app.on_event("startup")
 async def startup() -> None:
+    from .engine import gpu
+    gpu.startup_check()  # STACK_BACKEND=cuda without a usable GPU stops here (default cpu: no-op, CuPy not imported)
     init_db()
     try:
         ensure_bucket()

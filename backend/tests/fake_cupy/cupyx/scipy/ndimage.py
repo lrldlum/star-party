@@ -18,7 +18,7 @@ def _device_fn(name):
             kw.pop(k, None)
         if not args or not isinstance(args[0], _cp.FakeArray):
             raise TypeError(f"cupyx.scipy.ndimage.{name}: input must be a cupy.ndarray")
-        return _cp._wrap(_cp._call(fn, args, kw, strict=True))
+        return _cp._wrap(_cp._poison(name, _cp._call(fn, args, kw, strict=True)))
     f.__name__ = name
     return f
 

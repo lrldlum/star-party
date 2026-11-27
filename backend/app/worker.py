@@ -17,6 +17,8 @@ log = logging.getLogger("stacktogether.worker")
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = get_settings()
+    from .engine import gpu
+    log.info("stack backend: %s", gpu.startup_check())  # raises for STACK_BACKEND=cuda without a usable GPU
     init_db()
     ensure_bucket()
     ensure_indexes(settings.index_dir)

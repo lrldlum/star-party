@@ -240,9 +240,12 @@ def _warp_gpu(cp, cnd, planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, or
     ones = cp.ones((h, w), dtype=cp.float32)
     valid = []
     for y0, y1 in bands:
-        valid.append(cnd.affine_transform(ones, mat, offset=tuple(map(float, band_offset(y0))),
-                                          output_shape=(y1 - y0, ow), order=1, cval=0.0,
-                                          float64_coords=True) > 0.999)
+        cov = cnd.affine_transform(ones, mat, offset=tuple(map(float, band_offset(y0))),
+                                   output_shape=(y1 - y0, ow), order=1, cval=0.0, float64_coords=True)
+        if not bool(cp.all(cp.isfinite(cov))):  # QA P3-1: a map of ones with cval 0 is finite everywhere
+            raise gpu.GpuResultError(f"warp coverage rows {y0}-{y1}: non-finite values")
+        valid.append(cov > 0.999)
+        del cov
     del ones
     nan32 = cp.float32(np.nan)
     for c in range(nplanes):
@@ -251,12 +254,22 @@ def _warp_gpu(cp, cnd, planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, or
             plane = np.nan_to_num(plane, nan=float(np.nanmedian(plane)))
         dplane = cp.asarray(plane)
         del plane
-        coef = cnd.spline_filter(dplane, order, output=cp.float32, mode="constant") if order > 1 else dplane
+        if order > 1:
+            # QA 90334e1 P3-2: cupyx runs the recursive prefilter in the output dtype, scipy in float64 per axis and
+            # then stores to the float32 output between axes. Do the same: float64 per axis, cast to float32 after
+            # each axis, so the coefficients match the CPU path.
+            coef = dplane
+            for ax in range(coef.ndim):
+                coef = cnd.spline_filter1d(coef, order, axis=ax, output=cp.float64, mode="constant").astype(cp.float32)
+        else:
+            coef = dplane
         del dplane
         for (y0, y1), ok in zip(bands, valid):
             res = cnd.affine_transform(coef, mat, offset=tuple(map(float, band_offset(y0))),
                                        output_shape=(y1 - y0, ow), order=order, cval=0.0, prefilter=False,
                                        mode="constant", float64_coords=True)
+            if not bool(cp.all(cp.isfinite(res) | ~ok)):  # QA P3-1: data must be finite wherever the frame covers
+                raise gpu.GpuResultError(f"warp plane {c} rows {y0}-{y1}: non-finite pixels inside the coverage")
             out3[y0:y1, :, c] = cp.asnumpy(cp.where(ok, res, nan32))
             del res
         del coef

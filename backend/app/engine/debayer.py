@@ -47,15 +47,33 @@ def _debayer_whole(image: np.ndarray, pattern: str, xp=np, conv=convolve) -> np.
     return xp.stack(planes, axis=-1)
 
 
+def _expected_finite_ok(host_part: np.ndarray, res: np.ndarray, r0: int, r1: int) -> bool:
+    """CPU semantics: an output pixel can only be non-finite when its 3x3 input neighbourhood has a non-finite pixel
+    (a finite sample is kept exactly; the others are interpolated from finite neighbours). QA 90334e1 P3-1."""
+    fin = np.isfinite(res)
+    if fin.all():
+        return True
+    bad_in = ~np.isfinite(host_part)
+    if not bad_in.any():
+        return False
+    from scipy.ndimage import binary_dilation
+    allowed = binary_dilation(bad_in, structure=np.ones((3, 3), bool))[r0:r1]
+    return bool((fin | allowed[..., None]).all())
+
+
 def _debayer_gpu(cp, cnd, image, pattern, out, h, halo=2):
     rows = max(2, GPU_BAND_ROWS // 2 * 2)
     for y0 in range(0, h, rows):
         y1 = min(h, y0 + rows)
         a0, a1 = max(0, y0 - halo), min(h, y1 + halo)
-        part = cp.asarray(np.asarray(image[a0:a1], dtype=np.float32))
+        host_part = np.asarray(image[a0:a1], dtype=np.float32)
+        part = cp.asarray(host_part)
         res = _debayer_whole(part, pattern, cp, cnd.convolve)
-        out[y0:y1] = cp.asnumpy(res[y0 - a0:y0 - a0 + (y1 - y0)])
+        band = cp.asnumpy(res[y0 - a0:y0 - a0 + (y1 - y0)])
         del part, res
+        if not _expected_finite_ok(host_part, band, y0 - a0, y0 - a0 + (y1 - y0)):
+            raise gpu.GpuResultError(f"debayer rows {y0}-{y1}: non-finite pixels where the input has data")
+        out[y0:y1] = band
     return out
 
 

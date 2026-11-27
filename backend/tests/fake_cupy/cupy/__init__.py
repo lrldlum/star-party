@@ -19,6 +19,7 @@ class _FakeState:
         self.lock = threading.Lock()
         self.calls = Counter()
         self.fail_on: str | None = None
+        self.nan_on: str | None = None  # poison that call's float result with NaNs (QA P3-1 tests)
         self.live = 0
         self.peak = 0
 
@@ -26,6 +27,7 @@ class _FakeState:
         with self.lock:
             self.calls.clear()
             self.fail_on = None
+            self.nan_on = None
             self.peak = self.live
 
 
@@ -47,6 +49,13 @@ if os.environ.get("FAKE_CUPY_CALL_LOG"):  # evidence for a whole test run: appen
 def _limit_bytes():
     mb = os.environ.get("FAKE_CUPY_MEM_LIMIT_MB", "").strip()
     return int(float(mb) * 1024 * 1024) if mb else None
+
+
+def _device_total():
+    """Reported device memory (default 12 GB). FAKE_CUPY_TOTAL_MB shrinks it, e.g. to test the benchmark's
+    VRAM-full / sysmem-spill detection, without making allocations fail."""
+    mb = os.environ.get("FAKE_CUPY_TOTAL_MB", "").strip()
+    return int(float(mb) * 1024 * 1024) if mb else 12 * 1024 ** 3
 
 
 class _Memory:
@@ -101,7 +110,7 @@ class FakeArray:
 
     def __init__(self, a):
         a = _np.asarray(a)
-        n = int(a.nbytes)
+        n = 0 if (a.base is not None and not a.flags.owndata) else int(a.nbytes)  # views share their base's memory
         lim = _limit_bytes()
         with _fake.lock:
             others = _shared_others() if lim is not None else 0
@@ -136,7 +145,7 @@ class FakeArray:
         if callable(attr):
             def method(*args, **kw):
                 _check("ndarray." + name)
-                return _wrap(_call(attr, args, kw, strict=True))
+                return _wrap(_poison("ndarray." + name, _call(attr, args, kw, strict=True)))
             return method
         return _wrap(attr) if isinstance(attr, _np.ndarray) else attr
 
@@ -206,6 +215,13 @@ FakeArray.__invert__ = lambda self: FakeArray(~self._a)
 FakeArray.__abs__ = lambda self: FakeArray(_np.abs(self._a))
 FakeArray.__hash__ = None
 ndarray = FakeArray
+
+
+def _poison(name, x):
+    if _fake.nan_on == name and isinstance(x, _np.ndarray) and x.dtype.kind == "f" and x.size:
+        x = _np.array(x, copy=True)
+        x.reshape(-1)[::7] = _np.nan
+    return x
 
 
 def _wrap(x):
@@ -304,12 +320,12 @@ class _Runtime:
 
     @staticmethod
     def getDeviceProperties(i):
-        return {"name": b"FakeCuPy (numpy shim, no GPU)", "totalGlobalMem": 12 * 1024 ** 3}
+        return {"name": b"FakeCuPy (numpy shim, no GPU)", "totalGlobalMem": _device_total()}
 
     @staticmethod
     def memGetInfo():
-        total = 12 * 1024 ** 3
-        return total - _fake.live, total
+        total = _device_total()
+        return max(0, total - _fake.live), total
 
     @staticmethod
     def runtimeGetVersion():
@@ -366,6 +382,6 @@ def __getattr__(name):
 
     def fn(*args, **kw):
         _check(name)
-        return _wrap(_call(attr, args, kw, strict=name not in _HOST_OK))
+        return _wrap(_poison(name, _call(attr, args, kw, strict=name not in _HOST_OK)))
     fn.__name__ = name
     return fn

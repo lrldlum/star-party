@@ -3,10 +3,16 @@ and that every temporary file is deleted, also on an error."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import re
 import os
+import shutil
+import signal
 import subprocess
 import sys
+import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -30,6 +36,21 @@ def _run(tmp_path, *extra, env_extra=None):
     return p, res, summary, tdir
 
 
+def _bench_module():
+    spec = importlib.util.spec_from_file_location("sp_cuda_benchmark", BENCH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return False
+    return "\nState:\tZ" not in state  # a zombie waiting for init to reap it is gone for our purposes
+
+
 def _assert_clean(res, tdir):
     assert res["temp_deleted"] is True
     assert not any(tdir.iterdir()), list(tdir.iterdir())
@@ -49,8 +70,12 @@ def test_benchmark_cpu_vs_gpu_levels_parity_and_cleanup(tmp_path):
     assert res["parity"]["pass"] and res["parity"]["psnr_db"] == float("inf")
     assert res["parity"]["transform_max_px"] == 0.0
     assert res["max_gpu_concurrency_ok"] == 2
-    assert "estimate_3060" in res and res["estimate_3060"]["stacks_by_memory"] >= 1
+    assert "estimate_3060" not in res and "3060" not in summary  # QA P3-7: no guessed numbers in his summary
+    assert all(lv["comparable"] for lv in got.values())
     assert "Parity GPU vs CPU: PASS" in summary and "FAKE numpy shim" in summary
+    assert res["exit_code"] == 0 and "driver_version" in res and "Sysmem Fallback" in res["sysmem_fallback_policy"]
+    latest = tmp_path / "out" / "latest.txt"  # QA P3-5: run_benchmark.bat opens exactly this run's summary
+    assert Path(latest.read_text().strip()) == sorted((tmp_path / "out").glob("*/summary.txt"))[-1].resolve()
     _assert_clean(res, tdir)
 
 
@@ -93,3 +118,237 @@ def test_benchmark_without_cuda_runs_cpu_only(tmp_path):
     assert [(lv["backend"], lv["ok"]) for lv in res["levels"]] == [("cpu", True)]
     assert "parity" not in res and "GPU           not used" in summary
     _assert_clean(res, tdir)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# QA 90334e1 fixes
+# ---------------------------------------------------------------------------------------------------------------
+def test_level_that_fills_the_card_is_flagged_spilled_and_not_counted(tmp_path):
+    """P2-3: with Windows' sysmem fallback a full card spills into system RAM instead of failing; such a level's
+    times are not GPU times and must not count as 'stacks that fit'."""
+    p, res, summary, tdir = _run(tmp_path, "--frames", "3", "--concurrency", "1,2", "--skip-cpu",
+                                 env_extra={"FAKE_CUPY_TOTAL_MB": "8"})
+    assert p.returncode == 0, p.stdout[-3000:]
+    assert [(lv["concurrency"], lv.get("spilled")) for lv in res["levels"]] == [(1, True)]  # stopped there
+    assert res["max_gpu_concurrency_ok"] == 0 and res["gpu_spill_at"] == 1
+    assert "SPILLED/INVALID" in summary and "stopped at the first spilled level" in summary
+    _assert_clean(res, tdir)
+
+
+def _fake_smi(tmp_path, used, total):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    smi = bindir / "nvidia-smi"
+    smi.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, pathlib
+        q = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--query-gpu=")][0].split(",")
+        c = pathlib.Path(__file__).with_suffix(".n")
+        n = int(c.read_text()) if c.exists() else 0
+        c.write_text(str(n + 1))
+        v = {{"name": "NVIDIA GeForce RTX 4060 Laptop GPU", "driver_version": "566.36", "memory.total": "{total}",
+             "memory.used": "{used}", "temperature.gpu": str(70 + n % 12), "clocks.sm": ("1500", "2100")[n % 2],
+             "power.draw": "[N/A]"}}
+        print(", ".join(v[f] for f in q))
+        """))
+    smi.chmod(0o755)
+    return {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
+
+
+def test_nvidia_smi_full_card_temperature_and_clocks_are_recorded(tmp_path):
+    """P2-3 (VRAM ~97 % full per nvidia-smi = spilled), P3-7 (temperature / SM clock / power per level), driver."""
+    env = _fake_smi(tmp_path, used=6000, total=6141)
+    p, res, summary, tdir = _run(tmp_path, "--frames", "3", "--concurrency", "1,2", "--skip-cpu", env_extra=env)
+    assert p.returncode == 0, p.stdout[-3000:]
+    lv = res["levels"][0]
+    assert lv["spilled"] and "6000 of 6141 MiB" in lv["spill_reason"] and len(res["levels"]) == 1
+    assert 70 <= lv["gpu_temp_max_c"] <= 81 and lv["gpu_clock_sm_min_mhz"] == 1500 and lv["gpu_clock_sm_max_mhz"] == 2100
+    assert lv["gpu_power_max_w"] is None  # "[N/A]" on many laptops
+    assert res["driver_version"] == "566.36"
+    assert "SM clock 1500.0-2100.0 MHz" in summary
+    _assert_clean(res, tdir)
+
+
+def test_nvidia_smi_with_room_is_not_spilled(tmp_path):
+    env = _fake_smi(tmp_path, used=2000, total=6141)
+    p, res, summary, tdir = _run(tmp_path, "--frames", "3", "--concurrency", "1,2", "--skip-cpu", env_extra=env)
+    assert p.returncode == 0, p.stdout[-3000:]
+    assert [lv.get("spilled") for lv in res["levels"]] == [None, None] and res["max_gpu_concurrency_ok"] == 2
+    _assert_clean(res, tdir)
+
+
+def test_mid_size_frames_align(tmp_path):
+    """P3-4: 1280x960 (and 1920x1440, 3124x2088) synthetic frames failed with 'star match too weak'."""
+    p, res, summary, tdir = _run(tmp_path, "--frames", "3", "--concurrency", "1", "--skip-cpu",
+                                 "--width", "1280", "--height", "960")
+    assert p.returncode == 0, p.stdout[-3000:]
+    assert res["width"] == 1280 and res["levels"][0]["ok"], res["levels"][0].get("errors")
+    _assert_clean(res, tdir)
+
+
+def test_a_failed_level_gives_a_non_zero_exit(tmp_path):
+    """P3-4: a level that fails (not an out-of-memory stop) must not end with exit code 0."""
+    p, res, summary, tdir = _run(tmp_path, "--frames", "2", "--cpu-only", "--cpu-concurrency", "1",
+                                 env_extra={"STARPARTY_BENCH_TEST_FAIL": "stack"})
+    assert p.returncode == 4, p.stdout[-3000:]
+    assert res["exit_code"] == 4 and any("FAILED levels: CPU x1" in n for n in res["notes"])
+    _assert_clean(res, tdir)
+
+
+def test_killed_run_leaves_no_workers_and_the_next_run_sweeps_its_temp(tmp_path):
+    """P2-4: closing the window / killing the parent left GPU workers running and ~11 GB per stack in TEMP."""
+    out, tdir = tmp_path / "out", tmp_path / "tmp"
+    tdir.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("STACK_", "FAKE_CUPY"))}
+    cmd = [sys.executable, str(BENCH), "--fake-cupy", "--width", "1280", "--height", "960", "--frames", "12",
+           "--concurrency", "2", "--skip-cpu", "--out", str(out), "--temp-dir", str(tdir)]
+    proc = subprocess.Popen(cmd, env=env, cwd=str(tmp_path), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pids, t0 = [], time.time()
+    try:
+        while time.time() - t0 < 180 and proc.poll() is None:
+            pf = [f for f in tdir.glob("starparty-cuda-bench-*/worker-*.pid")]
+            if len(pf) >= 3:  # warm-up worker + the two level workers
+                pids = [int(f.read_text()) for f in pf]
+                live = [x for x in pids if _alive(x)]
+                if len(live) >= 2:
+                    pids = live
+                    break
+            time.sleep(0.2)
+        assert pids, "workers never started"
+        os.kill(proc.pid, signal.SIGKILL)  # like closing the console window on Windows (no cleanup in the parent)
+        proc.wait(timeout=10)
+        deadline = time.time() + 20
+        while time.time() < deadline and any(_alive(x) for x in pids):
+            time.sleep(0.2)
+        assert not any(_alive(x) for x in pids), "worker processes survived the parent"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    stale = list(tdir.glob("starparty-cuda-bench-*"))
+    assert len(stale) == 1 and (stale[0] / "owner.pid").read_text() == str(proc.pid)
+    p, res, summary, _ = _run(tmp_path, "--frames", "2", "--concurrency", "1", "--skip-cpu")
+    assert p.returncode == 0, p.stdout[-3000:]
+    assert res["stale_temp_freed_bytes"] > 0 and "Removed a leftover temp folder" in p.stdout
+    _assert_clean(res, tdir)
+
+
+def test_stale_sweep_keeps_folders_of_running_benchmarks(tmp_path):
+    bench = _bench_module()
+    mine = tmp_path / "starparty-cuda-bench-live"
+    mine.mkdir()
+    (mine / "owner.pid").write_text(str(os.getpid()))
+    (mine / "f").write_bytes(b"x" * 1000)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    gone = tmp_path / "starparty-cuda-bench-dead"
+    gone.mkdir()
+    (gone / "owner.pid").write_text(str(dead.pid))
+    (gone / "f").write_bytes(b"x" * 5000)
+    young = tmp_path / "starparty-cuda-bench-nopid"  # being created right now: no owner.pid yet
+    young.mkdir()
+    other = tmp_path / "something-else"
+    other.mkdir()
+    freed = bench.sweep_stale_temp(tmp_path, log=lambda m: None)
+    assert freed >= 5000 and not gone.exists() and mine.exists() and young.exists() and other.exists()
+
+
+class _FakeKernel32:
+    def __init__(self):
+        self.calls = []
+
+    def SetThreadExecutionState(self, flags):
+        self.calls.append(("state", flags))
+        return 1
+
+    def SetConsoleCtrlHandler(self, handler, add):
+        self.calls.append(("ctrl", handler, add))
+        return 1
+
+
+def test_keep_awake_sets_and_resets_the_execution_state():
+    """P2-2: Windows sleeps on battery/idle timers even under full CPU/GPU load; ES_SYSTEM_REQUIRED stops that."""
+    bench = _bench_module()
+    k = _FakeKernel32()
+    with bench.keep_awake(kernel32=k):
+        assert k.calls == [("state", 0x80000001)]
+    assert k.calls[-1] == ("state", 0x80000000)
+    k2 = _FakeKernel32()
+    with pytest.raises(KeyboardInterrupt):
+        with bench.keep_awake(kernel32=k2):
+            raise KeyboardInterrupt
+    assert k2.calls[-1] == ("state", 0x80000000)  # reset after Ctrl-C too
+    src = BENCH.read_text()
+    assert "with keep_awake():" in src
+
+
+def test_console_close_handler_cleans_up_on_close_but_not_on_ctrl_c():
+    bench = _bench_module()
+    k, done = _FakeKernel32(), []
+    h = bench.install_console_close_handler(lambda: done.append(1), kernel32=k)
+    assert k.calls[0][0] == "ctrl" and k.calls[0][2] == 1
+    assert h(0) == 0 and not done  # CTRL_C_EVENT -> Python's KeyboardInterrupt path
+    assert h(2) == 1 and done == [1]  # CTRL_CLOSE_EVENT (window closed) -> stop workers, delete temp
+
+
+def _pwsh():
+    for c in (os.environ.get("STARPARTY_PWSH"), shutil.which("pwsh"), "/tmp/sp-pwsh/pwsh"):
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+FAKE_PY = """#!/bin/sh
+if [ "$1" = "-c" ]; then echo "3 12 1"; exit 0; fi
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+  if [ -n "$MAKE_VENV" ]; then mkdir -p venv/Scripts; printf '#!/bin/sh\ncase "$*" in *--check*) echo "CUDA NOT usable: no CUDA device"; exit 1;; esac\nexit 0\n' > venv/Scripts/python.exe; chmod +x venv/Scripts/python.exe; fi
+  exit 0
+fi
+exit 0
+"""
+
+
+@pytest.mark.skipif(_pwsh() is None, reason="PowerShell (pwsh) not installed")
+@pytest.mark.parametrize("make_venv, message", [("", "has no venv"), ("1", "CUDA does not work from Python")])
+def test_setup_ps1_stops_when_the_venv_or_cuda_is_broken(tmp_path, make_venv, message):
+    """P2-1: setup used to print 'Setup finished' after a missing venv python or a failed CUDA check."""
+    shutil.copy(BACKEND / "tools" / "cuda_bench" / "setup.ps1", tmp_path / "setup.ps1")
+    (tmp_path / "bin").mkdir()
+    py = tmp_path / "bin" / "python"
+    py.write_text(FAKE_PY)
+    py.chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "HOME": str(tmp_path), "MAKE_VENV": make_venv}
+    p = subprocess.run([_pwsh(), "-NoProfile", "-File", str(tmp_path / "setup.ps1")], capture_output=True, text=True,
+                       env=env, cwd=str(tmp_path), timeout=120)
+    assert p.returncode == 1, p.stdout
+    assert "SETUP STOPPED" in p.stdout and message in p.stdout and "Setup finished" not in p.stdout
+
+
+def test_setup_and_run_scripts_and_readme():
+    d = BACKEND / "tools" / "cuda_bench"
+    ps = (d / "setup.ps1").read_text()
+    assert "Test-Path -LiteralPath $vpy" in ps
+    assert re.search(r"& \$vpy benchmark\.py --check\s*\n\s*if \(\$LASTEXITCODE -ne 0\) \{\s*\n\s*Fail", ps)
+    assert "3.14" in ps and "python-3.12.10-amd64.exe" in ps
+    bat = (d / "run_benchmark.bat").read_text()
+    assert "results\\latest.txt" in bat and "set /p SUMMARY=" in bat and "dir /b /ad" not in bat  # P3-5
+    assert "Ctrl-C" in bat
+    rd = (d / "README.txt").read_text()
+    for must in ("https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe", "3.14 will NOT work",
+                 "More info", "Run anyway", "Unblock", "45-90 minutes", "log.txt, summary.txt, results.json",
+                 "Chief Of Staff", "58 GB", "CUDA - Sysmem Fallback Policy", "Prefer No Sysmem Fallback",
+                 "venv\\Scripts\\python.exe", "press Ctrl-C", "don't close the window", "NOT comparable"):
+        assert must in rd, must
+    assert "deleted at the end, also after an error or Ctrl-C. To remove" not in rd  # the old over-promise
+
+
+def test_not_comparable_levels_are_marked_in_the_summary():
+    """P3-7: a level that had to use fewer frames (disk) is not comparable; say so next to its numbers."""
+    bench = _bench_module()
+    lv = {"backend": "cuda", "concurrency": 6, "ok": True, "oom": False, "frames_per_stack": 12, "wall_s": 10.0,
+          "mean_stack_s": 9.0, "throughput_frames_per_min": 400.0, "throughput_stacks_per_hour": 30.0,
+          "comparable": False, "gpu_pool_peak_per_stack_bytes": 1, "gpu_pool_peak_sum_bytes": 6}
+    R = {"started": "x", "elapsed_min": 1.0, "frames": 30, "width": 640, "height": 480, "levels": [lv],
+         "system": {"platform": "p", "cpus": 1, "ram_bytes": 1}, "gpu": {"cuda_available": False, "cuda_reason": "r"},
+         "notes": [], "temp_deleted": True}
+    assert "NOT comparable" in bench.summary_text(R)
