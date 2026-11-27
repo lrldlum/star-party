@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-26 18:55 UTC (retention-keep, not deployed)
+Last updated: 2026-11-27 14:00 UTC (cuda-stacker off 0cede70, off-live, not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -161,6 +161,35 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   - Mobile `npm test` 282 pass / 1 skipped; `tsc --noEmit` clean. No frontend change, web bundle not rebuilt.
   - Live (read-only) P2 off-box incident: current api container was recreated at the Nov 25 12:37 PM ET restore, so uvicorn logs from the Nov 24 evening run are gone (no POST /api/me/rigs and no 401s in the current container). Hourly SQL backups through 9:49 PM ET Nov 24, the 12:38 PM ET Nov 25 post-restore dump, and live DB now all show exactly 1 rig: id=1, user_id=4, name "New", created 2026-11-21 10:52:42 ET; `rigs_id_seq.last_value=1`. No stray rig was created. Did not modify live data.
 - Open: native-frame member masters (now group-frame from cached registered subs); real restack %; ASIAIR calibration source wiring for apply_to on native; Download all sizes are estimates.
+
+## cuda-stacker log (branch off live 0cede70; off-live, never deployed)
+- Goal: optional NVIDIA/CUDA path for the stacker + a Windows benchmark Justin runs on his ASUS TUF A15, to decide on a
+  home server with one or two RTX 3060 12 GB.
+- `backend/app/engine/gpu.py`: `STACK_BACKEND=cpu|cuda|auto` (default auto). auto = CuPy (`cupy-cuda12x`) imports and a
+  CUDA device runs a test kernel, else CPU. CPU code unchanged; GPU variants reuse the same functions with
+  `xp=cupy` / `cupyx.scipy.ndimage`: debayer (1024-row bands), warp (spline prefilter + per-band affine, float64
+  coords), integrate (same row chunks, so the same per-chunk noise floor; cube, clip and weighted mean on the device).
+  Any GPU exception -> logged + the step is redone on the CPU; `STACK_GPU_STRICT=1` re-raises (benchmark);
+  `Preempted` always propagates. RunningStack (Live previews), stars, matching and normalization stay CPU.
+- Tried: a bigger GPU integration chunk (`STACK_GPU_CHUNK_MB`) for speed: dropped. noise_floor is per chunk, so other
+  chunks change rejection (PSNR 44 dB on a noise-only test); the GPU uses the CPU chunking.
+- Byte identity: `tests/test_cuda_backend.py::GOLDEN` = sha256 of CPU outputs (debayer, banded debayer, warp order 3/1,
+  integrate winsorized/sigma/none + coverage + rejected) computed on the untouched 0cede70 tree; CPU mode and auto-
+  without-CuPy must reproduce them.
+- No GPU on the box: `backend/tests/fake_cupy` is a strict numpy-backed CuPy (device arrays refuse implicit host
+  conversion like real CuPy; fault injection, OOM limit, shared-device OOM across processes). Full suite with the GPU
+  branches: `STACK_FAKE_CUPY=1 STACK_BACKEND=cuda python -m pytest`. The parity test uses real CuPy when present.
+- Parity tolerance (real GPU): transforms <= 0.05 px at the frame corners; final stack PSNR >= 60 dB over the CPU
+  range, max |diff| <= 1 % of range, >= 99.9 % of pixels within 1e-4 of range, NaN masks agree >= 99.99 %. On the shim:
+  exact (0 diff).
+- Benchmark: `backend/tools/cuda_bench/` (benchmark.py, setup.ps1/.bat, run_benchmark.bat, README.txt,
+  requirements-win.txt pinned for Python 3.11-3.13 win_amd64, CuPy 14.2.0 [ctk] = NVIDIA CUDA 12.9 runtime wheels).
+  `bash backend/tools/cuda_bench/build_zip.sh` -> `/workspace/astro/cuda-bench/starparty-cuda-bench-<sha>.zip` (vendors
+  align/debayer/fitsio/gpu/integrate/preempt/stars). Tests: `tests/test_cuda_bench.py` (levels, parity, OOM stop,
+  temp cleanup on error, CPU-only).
+- Box shim run at full ASI2600MC size (4 frames): CuPy pool peak ~0.41 GB per stack; CPU integrate dominates
+  (~91 s of 122 s for 4 frames on the box). Real GPU numbers only come from Justin's laptop run.
+- Never in this branch: no live deploy, no docker, no changes to /workspace/astro/repo.
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.

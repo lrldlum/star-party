@@ -14,6 +14,8 @@ import numpy as np
 from scipy.ndimage import affine_transform
 from scipy.spatial import cKDTree
 
+from . import gpu
+
 
 class AlignmentError(RuntimeError):
     pass
@@ -187,6 +189,7 @@ def find_transform(
 
 WARP_BAND_ROWS = 256
 WARP_THREADS = 4
+GPU_WARP_BAND_ROWS = 1024  # CUDA backend: output rows per kernel call (bounds GPU temporaries)
 
 
 def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], order: int = 3,
@@ -198,10 +201,8 @@ def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], or
     coefficients, then resampled in output row bands on a few threads (scipy.ndimage releases the GIL).
     Same as one affine_transform(prefilter=True) per plane to float32 rounding of the coefficients.
     ``out`` may be a preallocated float32 array / memory map of the output shape (x3 planes for colour).
+    With the CUDA backend (engine/gpu.py) and no explicit ``band_rows``, the same steps run on the GPU.
     """
-    from concurrent.futures import ThreadPoolExecutor
-    from scipy.ndimage import spline_filter
-
     m = np.vstack([transform.matrix, [0, 0, 1]])
     inv = np.linalg.inv(m)
     # scipy works in (row, col) = (y, x); convert x/y matrix to row/col.
@@ -221,6 +222,50 @@ def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], or
 
     def band_offset(y0):  # output row y0 is row 0 of the band
         return offset_rc + matrix_rc @ np.array([y0, 0.0])
+
+    if band_rows is None and gpu.get_cupy() is not None:
+        return gpu.run("warp", lambda cp, cnd: _warp_gpu(cp, cnd, planes, matrix_rc, band_offset, h, w, oh, ow,
+                                                         nplanes, order, out3, out),
+                       lambda: _warp_cpu(planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out,
+                                         bands))
+    return _warp_cpu(planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out, bands)
+
+
+def _warp_gpu(cp, cnd, planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out):
+    """CUDA variant of the warp below: same spline prefilter (float32 coefficients) and per-band affine maps,
+    computed with cupyx.scipy.ndimage in float64 coordinates like scipy."""
+    rows = max(8, GPU_WARP_BAND_ROWS)
+    bands = [(y0, min(oh, y0 + rows)) for y0 in range(0, oh, rows)]
+    mat = cp.asarray(matrix_rc, dtype=cp.float64)
+    ones = cp.ones((h, w), dtype=cp.float32)
+    valid = []
+    for y0, y1 in bands:
+        valid.append(cnd.affine_transform(ones, mat, offset=tuple(map(float, band_offset(y0))),
+                                          output_shape=(y1 - y0, ow), order=1, cval=0.0,
+                                          float64_coords=True) > 0.999)
+    del ones
+    nan32 = cp.float32(np.nan)
+    for c in range(nplanes):
+        plane = np.asarray(planes[..., c], dtype=np.float32)
+        if not np.isfinite(plane).all():
+            plane = np.nan_to_num(plane, nan=float(np.nanmedian(plane)))
+        dplane = cp.asarray(plane)
+        del plane
+        coef = cnd.spline_filter(dplane, order, output=cp.float32, mode="constant") if order > 1 else dplane
+        del dplane
+        for (y0, y1), ok in zip(bands, valid):
+            res = cnd.affine_transform(coef, mat, offset=tuple(map(float, band_offset(y0))),
+                                       output_shape=(y1 - y0, ow), order=order, cval=0.0, prefilter=False,
+                                       mode="constant", float64_coords=True)
+            out3[y0:y1, :, c] = cp.asnumpy(cp.where(ok, res, nan32))
+            del res
+        del coef
+    return out
+
+
+def _warp_cpu(planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out, bands):
+    from concurrent.futures import ThreadPoolExecutor
+    from scipy.ndimage import spline_filter
 
     ones = np.ones((h, w), dtype=np.float32)
     valid = np.empty((oh, ow), dtype=bool)

@@ -1,5 +1,11 @@
 # Engine API tests check the stack right after each upload: stack inline (the server stacks in the background).
 import os
+import sys
+
+# CUDA code path without a GPU: STACK_FAKE_CUPY=1 puts the numpy-backed CuPy shim (tests/fake_cupy) on sys.path, so
+# STACK_BACKEND=cuda (or auto) runs the engine's GPU branches. Without it, CuPy is absent here and everything is CPU.
+if os.environ.get("STACK_FAKE_CUPY") == "1":
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_cupy"))
 
 os.environ.setdefault("BACKGROUND_INTEGRATE", "0")
 os.environ.setdefault("ASYNC_INGEST", "0")  # most API tests check the sub right after upload; async has its own tests

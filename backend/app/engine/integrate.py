@@ -8,6 +8,7 @@ import warnings
 
 import numpy as np
 
+from . import gpu
 from .preempt import check as preempt_check
 
 
@@ -142,7 +143,7 @@ class IntegrationResult:
     params: dict = field(default_factory=dict)
 
 
-def noise_floor(cube: np.ndarray) -> np.ndarray | float:
+def noise_floor(cube: np.ndarray, xp=np) -> np.ndarray | float:
     """Typical per-pixel scatter between frames (per channel).
 
     The per-pixel spread estimated from a handful of frames is very noisy and
@@ -152,68 +153,68 @@ def noise_floor(cube: np.ndarray) -> np.ndarray | float:
     """
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        sd = np.nanstd(cube, axis=0, ddof=1)
+        sd = xp.nanstd(cube, axis=0, ddof=1)
     if sd.ndim == 3:
-        floor = np.nanmedian(sd.reshape(-1, sd.shape[-1]), axis=0)
-        return np.where(np.isfinite(floor), floor, 0.0)
-    f = float(np.nanmedian(sd))
+        floor = xp.nanmedian(sd.reshape(-1, sd.shape[-1]), axis=0)
+        return xp.where(xp.isfinite(floor), floor, 0.0)
+    f = float(xp.nanmedian(sd))
     return f if np.isfinite(f) else 0.0
 
 
-def nanmedian0(a: np.ndarray) -> np.ndarray:
+def nanmedian0(a: np.ndarray, xp=np) -> np.ndarray:
     """np.nanmedian(a, axis=0), same result, without numpy's masked-array path.
 
     For a few frames (axis 0 small) numpy falls back to a masked-array median that took ~2/3 of every integration
     (15 s for 4 preview-size frames on the box). Sorting along axis 0 puts NaNs last; the median of the n valid
     samples is then the mean of the elements at (n-1)//2 and n//2. All-NaN columns give NaN, like numpy.
     """
-    a = np.asarray(a)
-    s = np.sort(a, axis=0)
-    n = (~np.isnan(a)).sum(axis=0)
-    lo = np.maximum((n - 1) // 2, 0)[None]
-    hi = np.maximum(n // 2, 0)[None]
-    vlo = np.take_along_axis(s, lo, axis=0)[0]
-    vhi = np.take_along_axis(s, hi, axis=0)[0]
-    out = (vlo + vhi) / np.asarray(2, dtype=s.dtype)
-    return np.where(n > 0, out, np.nan).astype(s.dtype if np.issubdtype(s.dtype, np.floating) else np.float64, copy=False)
+    a = xp.asarray(a)
+    s = xp.sort(a, axis=0)
+    n = (~xp.isnan(a)).sum(axis=0)
+    lo = xp.maximum((n - 1) // 2, 0)[None]
+    hi = xp.maximum(n // 2, 0)[None]
+    vlo = xp.take_along_axis(s, lo, axis=0)[0]
+    vhi = xp.take_along_axis(s, hi, axis=0)[0]
+    out = (vlo + vhi) / xp.asarray(2, dtype=s.dtype)
+    return xp.where(n > 0, out, np.nan).astype(s.dtype if np.issubdtype(s.dtype, np.floating) else np.float64, copy=False)
 
 
-def _clip(cube: np.ndarray, params: IntegrationParams) -> np.ndarray:
-    """Return a boolean "keep" mask for cube (N, ...)."""
+def _clip(cube: np.ndarray, params: IntegrationParams, xp=np) -> np.ndarray:
+    """Return a boolean "keep" mask for cube (N, ...). ``xp`` is numpy, or cupy for the CUDA backend."""
     with warnings.catch_warnings():
         # All-NaN columns (pixels outside every frame) are expected at mosaic edges.
         warnings.simplefilter("ignore", RuntimeWarning)
-        return _clip_impl(cube, params)
+        return _clip_impl(cube, params, xp)
 
 
-def _clip_impl(cube: np.ndarray, params: IntegrationParams) -> np.ndarray:
-    valid = np.isfinite(cube)
-    floor = noise_floor(cube) if cube.shape[0] >= 2 else 0.0
+def _clip_impl(cube: np.ndarray, params: IntegrationParams, xp=np) -> np.ndarray:
+    valid = xp.isfinite(cube)
+    floor = noise_floor(cube, xp) if cube.shape[0] >= 2 else 0.0
     if params.rejection == "none" or cube.shape[0] < params.min_frames_for_rejection:
         return valid
     keep = valid.copy()
     data = cube
     for _ in range(params.iterations):
-        work = np.where(keep, data, np.nan)
+        work = xp.where(keep, data, np.nan)
         with np.errstate(all="ignore"):
-            center = nanmedian0(work)
+            center = nanmedian0(work, xp)
             # Robust spread: with few frames the plain std is inflated by the
             # very outlier we want to remove, so start from MAD.
-            sigma = 1.4826 * nanmedian0(np.abs(work - center))
+            sigma = 1.4826 * nanmedian0(xp.abs(work - center), xp)
             if params.rejection == "winsorized":
                 # Winsorize: clamp to center +/- 1.5 sigma, recompute sigma.
                 for _w in range(3):
                     lo = center - 1.5 * sigma
                     hi = center + 1.5 * sigma
-                    wins = np.clip(work, lo, hi)
-                    center = np.nanmean(wins, axis=0)
-                    sigma = 1.134 * np.nanstd(wins, axis=0)
-        sigma = np.maximum(sigma, floor)
-        sigma = np.where(np.isfinite(sigma), sigma, np.inf)
+                    wins = xp.clip(work, lo, hi)
+                    center = xp.nanmean(wins, axis=0)
+                    sigma = 1.134 * xp.nanstd(wins, axis=0)
+        sigma = xp.maximum(sigma, floor)
+        sigma = xp.where(xp.isfinite(sigma), sigma, np.inf)
         new_keep = keep & (data >= center - params.kappa_low * sigma) & (data <= center + params.kappa_high * sigma)
         count = new_keep.sum(axis=0)
         # Never reject down to fewer than 2 samples.
-        new_keep = np.where(count[None] >= 2, new_keep, keep)
+        new_keep = xp.where(count[None] >= 2, new_keep, keep)
         if (new_keep == keep).all():
             break
         keep = new_keep
@@ -245,6 +246,47 @@ def integrate(frames, weights, params: IntegrationParams | None = None) -> Integ
     rejected = np.zeros(len(frames), dtype=np.float64)
     covered = np.zeros(len(frames), dtype=np.float64)
     wv = w.reshape((-1,) + (1,) * len(shape)).astype(np.float32)
+    if gpu.get_cupy() is not None:
+        def gpu_fn(cp, cnd):
+            o, cv, rj, cvd = _integrate_gpu(cp, frames, wv, params, shape, rows)
+            return IntegrationResult(o, cv, w.tolist(), (rj / np.maximum(cvd, 1)).tolist(), params.to_dict())
+        return gpu.run("integrate", gpu_fn,
+                       lambda: _integrate_cpu(frames, w, wv, params, shape, rows, out, coverage, rejected, covered))
+    return _integrate_cpu(frames, w, wv, params, shape, rows, out, coverage, rejected, covered)
+
+
+def _integrate_gpu(cp, frames, wv, params, shape, rows):
+    """CUDA variant of _integrate_cpu: same row chunks (noise_floor is per chunk, so the same chunks give the same
+    rejection), with the cube, the clip and the weighted mean on the device."""
+    h = shape[0]
+    out = np.full(shape, np.nan, dtype=np.float32)
+    coverage = np.zeros(shape[:2], dtype=np.int32)
+    rejected = np.zeros(len(frames), dtype=np.float64)
+    covered = np.zeros(len(frames), dtype=np.float64)
+    dwv = cp.asarray(wv)
+    for y0 in range(0, h, rows):
+        preempt_check()
+        y1 = min(h, y0 + rows)
+        cube = cp.asarray(np.stack([np.asarray(f[y0:y1], dtype=np.float32) for f in frames], axis=0))
+        valid = cp.isfinite(cube)
+        keep = _clip(cube, params, cp)
+        axes = tuple(range(1, cube.ndim))
+        covered += cp.asnumpy(valid.sum(axis=axes))
+        rejected += cp.asnumpy((valid & ~keep).sum(axis=axes))
+        ww = cp.where(keep, dwv, 0.0)
+        num = cp.where(keep, cube, 0.0) * ww
+        den = ww.sum(axis=0)
+        chunk = num.sum(axis=0) / den
+        chunk[den <= 0] = np.nan
+        out[y0:y1] = cp.asnumpy(chunk)
+        cov = valid.any(axis=-1) if cube.ndim == 4 else valid
+        coverage[y0:y1] = cp.asnumpy(cov.sum(axis=0))
+        del cube, valid, keep, ww, num, den, chunk, cov
+    return out, coverage, rejected, covered
+
+
+def _integrate_cpu(frames, w, wv, params, shape, rows, out, coverage, rejected, covered):
+    h = shape[0]
     for y0 in range(0, h, rows):
         preempt_check()  # background integration gives way to a waiting light between row chunks
         y1 = min(h, y0 + rows)
