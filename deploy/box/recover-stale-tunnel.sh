@@ -12,7 +12,8 @@
 #   3. recent tunnel.log lines (since this cloudflared started, looking at the last 15
 #      minutes) show 'Tunnel not found', OR no 'Registered tunnel connection' has appeared
 #      since the last start
-# Then: pkill only that cloudflared process, start it with the exact command
+# Then: stop only that cloudflared process (verified kill by pidfile/command line, never pkill; QA D6), start it with
+# the exact command
 # ensure_cloudflared uses, wait for a new trycloudflare URL and a 200 health check through
 # it, run tunnel-watchdog.sh, and run publish-server-config.sh (server.json only, no secrets).
 # FAST PATH (Nov 24 2026): if the newest connection event in tunnel.log is 'Tunnel not found' (Cloudflare has
@@ -33,9 +34,9 @@
 # a public 530 (Cloudflare 1033 'tunnel not connected') counts as log evidence, and a restart waits for the SAME
 # URL to answer 200 (it never changes, so server.json and installed apps need no update).
 #
-# DRY_RUN=1: evaluate and log the decision, change nothing (no pkill, no start, no state
+# DRY_RUN=1: evaluate and log the decision, change nothing (no kill, no start, no state
 # write, no publish). `selftest`: stubbed decision tests; never touches the live tunnel.
-# `start`: start a quick tunnel (used by supervisor ensure_cloudflared); does not pkill.
+# `start`: start a quick tunnel (used by supervisor ensure_cloudflared); does not kill anything.
 # `decide`: run the decision function on supplied stub arguments (also used by selftest).
 set -u
 
@@ -409,9 +410,14 @@ named_restart_gate() {
   local addr rc=0 age
   addr=$(named_metrics_addr)
   if [ -n "$addr" ] && [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$addr/ready" 2>/dev/null)" = 200 ]; then
-    # /ready 200 skips ONLY right after a restart (the watch's restart-ready writes last_restart_at): that is the
-    # double restart. Otherwise a "/ready 200 but public 530" tunnel (stale/zombie connection) is still recovered.
-    age=$(( $(date +%s) - ${last_restart_at:-0} ))
+    # /ready 200 skips ONLY right after a restart: that is the double restart. Otherwise a "/ready 200 but public 530"
+    # tunnel (stale/zombie connection) is still recovered.
+    # QA NEW-1 (89899da): "right after a restart" = the named cloudflared's own process age (ps etimes). run()'s
+    # in-memory last_restart_at was loaded before its RECHECK sleep, so a restart by the watch during that sleep was
+    # invisible to it (and run() then save_state'd the stale value over the watch's write).
+    local p; p=$(cf_pid | head -1)
+    age=$(ps -o etimes= -p "${p:-0}" 2>/dev/null | tr -d ' ')
+    case "$age" in ''|*[!0-9]*) age=999999 ;; esac
     if [ "$age" -ge 0 ] && [ "$age" -lt "$NAMED_GATE_RECENT_SEC" ]; then
       echo "ready_200_after_recent_restart(${age}s ago)"
     fi
@@ -499,6 +505,10 @@ run() {
     log "TUNNEL_RECOVER dry_run decision=$decision local=$local_code public=$public_code url=${url:-none} pid=$pid"
     echo "$decision"
     return 0
+  fi
+  if [ "${NAMED_PATH_PROBE:-0}" = 1 ]; then   # QA NEW-1: don't overwrite a newer last_restart_at (the watch's) on disk
+    local disk_lr; disk_lr=$(sed -n 's/^last_restart_at=\([0-9]*\)$/\1/p' "$STATE" 2>/dev/null | tail -1)
+    [ -n "$disk_lr" ] && [ "$disk_lr" -gt "$last_restart_at" ] && last_restart_at=$disk_lr
   fi
   save_state
   case "$decision" in

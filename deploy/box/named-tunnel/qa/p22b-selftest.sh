@@ -124,12 +124,16 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a): pass
 http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()" "$MPORT" & rp=$!
 sleep 0.7
-printf 'fail_count=1\nfirst_fail_at=1\nlast_restart_at=%s\n' "$(( $(date +%s) - 30 ))" > "$td/state"
+# QA NEW-1: "recent" is the named cloudflared's own process age (ps etimes), not the state file
+cfage() { ps -o etimes= -p "$(cfpid)" 2>/dev/null | tr -d ' '; }
+cfage_ge() { local i; for i in $(seq 1 60); do [ "$(cfage)" -ge "$1" ] 2>/dev/null && return 0; sleep 0.5; done; return 1; }
+printf 'fail_count=1\nfirst_fail_at=1\nlast_restart_at=%s\n' "$(( $(date +%s) - 7200 ))" > "$td/state"
 g=$(env "${envs[@]}" PATH_PROBE_CMD="exit 0" "$OPS/recover-stale-tunnel.sh" restart-gate)
-case "$g" in ready_200_after_recent_restart*) pass "run() gate: /ready 200 30 s after a restart -> skip (no double restart)" ;; *) fail "gate /ready 200 recent: '$g'" ;; esac
-printf 'fail_count=1\nfirst_fail_at=1\nlast_restart_at=%s\n' "$(( $(date +%s) - 600 ))" > "$td/state"
-g=$(env "${envs[@]}" PATH_PROBE_CMD="exit 1" "$OPS/recover-stale-tunnel.sh" restart-gate)
-[ -z "$g" ] && pass "N1: /ready 200, last restart 600 s ago -> restart allowed (stale connection still recovered; probe ignored)" || fail "gate /ready 200 old restart: '$g'"
+case "$g" in ready_200_after_recent_restart*) pass "run() gate: /ready 200, cloudflared $(cfage) s old (state says 7200 s) -> skip (no double restart)" ;; *) fail "gate /ready 200 recent: '$g'" ;; esac
+cfage_ge 11
+printf 'fail_count=1\nfirst_fail_at=1\nlast_restart_at=%s\n' "$(( $(date +%s) - 2 ))" > "$td/state"
+g=$(env "${envs[@]}" NAMED_GATE_RECENT_SEC=10 PATH_PROBE_CMD="exit 1" "$OPS/recover-stale-tunnel.sh" restart-gate)
+[ -z "$g" ] && pass "N1/NEW-1: /ready 200, cloudflared $(cfage) s old > NAMED_GATE_RECENT_SEC=10 -> restart allowed (zombie still recovered; probe ignored)" || fail "gate /ready 200 old process: '$g'"
 # N1: keys unset -> no gate at all, even with /ready 200 right after a restart
 grep -v '^NAMED_PATH_PROBE=' "$td/tunnel.env" > "$td/tunnel.env.n1"
 printf 'fail_count=1\nfirst_fail_at=1\nlast_restart_at=%s\n' "$(( $(date +%s) - 30 ))" > "$td/state"
@@ -156,10 +160,25 @@ grep -q "TUNNEL_RESTART" "$td/alerts.log" 2>/dev/null && [ -n "$(cfpid)" ] && [ 
 printf 'NAMED_PATH_PROBE=1\n' >> "$td/tunnel.env"; : > "$td/alerts.log"
 printf 'fail_count=1\nfirst_fail_at=%s\nlast_restart_at=%s\n' "$(( $(date +%s) - 100 ))" "$(( $(date +%s) - 1000 ))" > "$td/state"
 n1_before=$(cfpid)
-env "${envs[@]}" RECHECK_SEC=0 PATH_PROBE_CMD="exit 0" "$OPS/recover-stale-tunnel.sh" run >/dev/null 2>&1
+cfage_ge 11
+env "${envs[@]}" RECHECK_SEC=0 NAMED_GATE_RECENT_SEC=10 PATH_PROBE_CMD="exit 0" "$OPS/recover-stale-tunnel.sh" run >/dev/null 2>&1
 grep -q "TUNNEL_RESTART" "$td/alerts.log" 2>/dev/null && [ "$(cfpid)" != "$n1_before" ] \
-  && pass "N1: probe on, /ready 200, public 530, last restart 1000 s ago -> run() restarted" \
+  && pass "N1: probe on, /ready 200, public 530, cloudflared 11+ s old (gate 10 s) -> run() restarted" \
   || fail "N1 probe on: run() did not restart: $(grep TUNNEL_RECOVER "$td/supervisor.log" | tail -1)"
+# --- QA NEW-1 (gate/race.sh): the watch restarts the tunnel while run() sleeps in its RECHECK. run() must not restart
+# it a second time (89899da did: its last_restart_at was read before the sleep). State says the last restart was 2 h ago.
+cfage_ge 11; : > "$td/alerts.log"
+printf 'fail_count=0\nfirst_fail_at=0\nlast_restart_at=%s\n' "$(( $(date +%s) - 7200 ))" > "$td/state"
+( sleep 1.5; env "${envs[@]}" "$OPS/recover-stale-tunnel.sh" restart-ready qa_race_watch >/dev/null 2>&1 ) & racer=$!
+env "${envs[@]}" RECHECK_SEC=6 PATH_PROBE_CMD="exit 0" "$OPS/recover-stale-tunnel.sh" run >/dev/null 2>&1
+wait "$racer"
+nr=$(grep -c TUNNEL_RESTART "$td/alerts.log" 2>/dev/null)
+[ "$nr" = 1 ] && grep -q "skip ready_200_after_recent_restart" "$td/supervisor.log" \
+  && pass "NEW-1: watch restart during run()'s recheck -> run() skips (1 restart, not 2)" \
+  || fail "NEW-1 race: $nr restarts; $(grep TUNNEL_RECOVER "$td/supervisor.log" | tail -1)"
+lr=$(sed -n 's/^last_restart_at=//p' "$td/state")
+[ $(( $(date +%s) - lr )) -lt 60 ] && pass "NEW-1: run() kept the watch's newer last_restart_at in the state file" \
+  || fail "NEW-1: state last_restart_at clobbered ($lr)"
 kill "$rp" 2>/dev/null; rp=""; rm -f "$td/public_code"
 
 # --- N1: the watch runs tunnel-public-alert.sh only when NAMED_PUBLIC_ALERT=1 (stub OPS dir with a marker alert)

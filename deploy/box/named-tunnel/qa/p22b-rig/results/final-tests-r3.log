@@ -1,0 +1,235 @@
+# P2-2b round-3 test run 2026-11-27T15:16:05+00:00 (QA review_p22b_89899da.md NEW-1..NEW-7; all in private netns: unshare -rn, loopback only, nice 19)
+## forwarder suite (test_cf_edge_forward_p22b.py)
+Ran 20 tests in 97.546s
+OK
+## tunnel-ready-watch.sh selftest
+PASS missing -> started once, pidfile=1267327
+PASS healthy /ready: no restart
+PASS single /ready blip: no restart
+PASS sustained /ready 503 -> restarted in 5s (1267327 -> 1267900), 1 process, pidfile=1267900
+PASS alert: same URL, reason=ready_fail
+PASS killed -> restarted in 2s (1267900 -> 1268138), pidfile=1268138
+PASS concurrent start: still 1 process
+PASS start under someone else's lock: 1 process
+PASS watch exits when the supervisor is gone
+PASS no metrics configured: /ready not used, no restart
+PASS quick mode: named tunnel not started
+PASS path down: /ready 503 for 10 s, no restart mid-hole
+PASS path back -> restarted in 3s (path_returned)
+PASS probe error -> old rule restarted (1269567 -> 1270337)
+PASS N7: a probe that says down twice while /ready stays 200 is not trusted -> old rule restarted
+PASS NEW-2: one early 'down' while /ready still 200 keeps the probe trusted; no restart mid-hole
+PASS NEW-2: path back -> restarted in 4s (path_returned)
+PASS NEW-4: a second watch exits when the pidfile names a live one; pidfile kept
+PASS N6: PATH_HOLD_MAX=99999 / PATH_GRACE=abc -> defaults 600 / 3, noted
+info: READY_WATCH log lines: 12
+selftest: all passed
+## named-tunnel/qa/p22b-selftest.sh
+PASS supervisor started both forwarders (old 35609 39563 48983 47783, p22b 48061 44549 49899 36949)
+PASS p22b installed as its own file; old cf-edge-forward.py unchanged from 0ad4ead (OTA/quick keep old code)
+PASS p22b forwarder died while old one ran -> respawned (old pgrep check would not)
+PASS old forwarder died while p22b ran -> respawned
+PASS p22b forwarder logs to its own rotating file
+PASS named start: --edge p22b ports, --retries 2, prechecks on
+PASS restart after a kill keeps the p22b ports
+PASS restart-ready (watch path) keeps the p22b ports
+PASS D6: restart-ready replaced cloudflared (1274413 -> 1274481) and left a pattern-matching non-cloudflared process alone
+PASS D6: no pkill in recover-stale-tunnel.sh, p22b-deploy.sh or this selftest
+PASS p22b ports down -> fallback to old ports, logged
+PASS run() gate: probe down -> skip (egress_dark(probe down; tunnel-ready-watch restarts when the path returns))
+PASS run() gate: probe up -> restart allowed
+PASS run() gate: probe error -> restart allowed (never blocks on a broken probe)
+PASS run() gate: /ready 200, cloudflared 0 s old (state says 7200 s) -> skip (no double restart)
+PASS N1/NEW-1: /ready 200, cloudflared 11 s old > NAMED_GATE_RECENT_SEC=10 -> restart allowed (zombie still recovered; probe ignored)
+PASS N1: NAMED_PATH_PROBE unset -> gate off (0ad4ead behaviour)
+PASS rollback (keys removed): old ports, default retries
+PASS N1: keys unset, /ready 200, public 530 sustained -> run() restarted (1275759 -> 1275855)
+PASS N1: probe on, /ready 200, public 530, cloudflared 11+ s old (gate 10 s) -> run() restarted
+PASS NEW-1: watch restart during run()'s recheck -> run() skips (1 restart, not 2)
+PASS NEW-1: run() kept the watch's newer last_restart_at in the state file
+PASS N1: NAMED_PUBLIC_ALERT unset -> watch does not run the alert script
+PASS N1: NAMED_PUBLIC_ALERT=1 -> watch runs the alert script
+PASS N1: keys unset -> 0ad4ead forwarder check (pgrep, old log line, no pidfile, no p22b forwarder)
+PASS D2: concurrent starts -> pidfile (1277608) owns all p22b ports
+PASS D2: rerun while up -> no new forwarder, pidfile unchanged
+PASS N6: NAMED_CF_RETRIES=64 and NAMED_CF_EDGE_PORTS=78x4, ignored with log lines (old ports, default retries)
+p22b selftest: all passed
+## named-tunnel/qa/p22b-deploy-selftest.sh
+PASS setup: fake named cloudflared on old ports
+PASS backup: manifest records present + absent files, tunnel.env saved
+PASS backup rerun keeps the first backup
+PASS install (D1): 6 files staged and renamed into place, forwarder installed
+PASS install: old forwarder untouched
+PASS probe gate (N7): 200-then-EOF -> STOP
+PASS probe gate (N7): non-TLS first byte -> STOP
+PASS probe gate (N7): TLS record (0x16) -> OK
+PASS fwd-start (D2): forwarder up, pidfile=1277950 owns 56087 34423 56669 38211
+PASS fwd-start rerun: already up, pidfile unchanged
+PASS fwd-start: tunnel.env not touched
+PASS NEW-3: env-on alone refuses (keys only go in inside cutover); tunnel.env untouched
+PASS NEW-4: a test-leftover sweep is running -> restart-supervisor refuses, supervisor 1277755 + watch 1277763 untouched
+PASS D4: stale watch pidfile -> unrelated pid 1278568 NOT killed
+PASS D4: old supervisor 1277755 stopped (cmdline checked)
+PASS NEW-4: SKIP_SWEEP=1 -> no sweep; new watch started directly, up in 4s (a 20 s sweep would have held it)
+PASS NEW-4: exactly 1 watch after the supervisor's own ensure_ready_watch ran (pid 1279181)
+PASS D4: no new watch within READY_WATCH_WAIT -> STOP (non-zero)
+PASS NEW-3: dark path at cutover -> STOP, keys NOT set, cloudflared 1277792 untouched
+PASS NEW-3: a watch-style restart-ready after the refused cutover stays on the old ports (QA X4)
+PASS cutover: gates, 4 keys once each (D3), cloudflared 1280895 -> 1281065 on p22b ports, --retries 2, smoke OK
+PASS NEW-6: cutover rerun -> 'already cut over', no restart (pid 1281065)
+PASS rollback-fast (D5): tunnel.env == backup, cloudflared on old ports, default retries, forwarder 1277950 stopped
+PASS NEW-6: rollback-fast rerun -> 'already rolled back', no restart (pid 1281353)
+PASS NEW-4: rollback-full refuses while a sweep runs; nothing restored yet
+PASS rollback-full (D5): scripts sha256 == 0ad4ead, alert script + p22b forwarder + logs + pid + state removed
+PASS rollback-full: supervisor restarted
+PASS NEW-5: rollback-full retired the backup pointer (p22b-backup.path.used-20261127T152124Z)
+PASS NEW-6: rollback-full rerun -> 'already rolled back', nothing restarted
+PASS NEW-5 (QA X3): second deploy took a fresh backup; its rollback-full kept the later live change
+PASS NEW-5: backup refuses a stale pointer whose files no longer match live or source
+PASS D6: no pkill call in any step
+p22b deploy selftest: all passed
+## recover-stale-tunnel.sh selftest
+PASS public_healthy: skip public_healthy
+PASS local_unhealthy: skip local_unhealthy code=000
+PASS local_500: skip local_unhealthy code=500
+PASS not_sustained_one_fail: skip not_sustained fails=1 elapsed=0s
+PASS two_fails_not_found: restart fails=2 elapsed=600s not_found=1 registered=1 terminal=0
+PASS ten_min_window: restart fails=1 elapsed=600s not_found=1 registered=1 terminal=0
+PASS no_evidence: skip no_log_evidence not_found=0 registered=1
+PASS never_registered: restart fails=2 elapsed=600s not_found=0 registered=0 terminal=0
+PASS rate_limited: rate_limited last_restart_ago=300s
+PASS rate_limit_ok: restart fails=2 elapsed=600s not_found=1 registered=1 terminal=0
+PASS public_530: restart fails=2 elapsed=600s not_found=1 registered=0 terminal=0
+PASS nine_min_one_fail: skip not_sustained fails=1 elapsed=539s
+PASS three_fails: restart fails=3 elapsed=900s not_found=1 registered=0 terminal=0
+PASS expired_tunnel_incident: restart fails=2 elapsed=600s not_found=1 registered=1 terminal=0
+PASS terminal_first_fail: restart fails=1 elapsed=0s not_found=1 registered=1 terminal=1
+PASS terminal_local_down: skip local_unhealthy code=000
+PASS terminal_public_ok: skip public_healthy
+PASS terminal_rate_limited: rate_limited last_restart_ago=300s
+PASS transient_first_fail: skip not_sustained fails=1 elapsed=0s
+PASS log_evidence empty: found_not_found=0 registered=0 terminal=0
+PASS log_evidence healthy: found_not_found=0 registered=1 terminal=0
+PASS log_evidence expired: found_not_found=1 registered=0 terminal=1
+PASS log_evidence lookback excludes old: found_not_found=0 registered=0 terminal=0
+PASS log_evidence since start: found_not_found=0 registered=1 terminal=0
+PASS log_evidence incident_terminal: found_not_found=1 registered=1 terminal=1
+PASS log_evidence reregistered_not_terminal: found_not_found=1 registered=1 terminal=0
+PASS dry_run_healthy_run: skip public_healthy
+PASS pkill_not_called
+PASS no_restart_log_on_healthy_dry_run
+PASS dry_run_state_unchanged
+PASS dry_run_expired_would_restart: restart fails=2 elapsed=1795792887s not_found=0 registered=0 terminal=0
+PASS pkill_not_called_on_dry_run_restart
+PASS dry_run_expired_state_unchanged
+PASS ignores_api_trycloudflare: https://good-words-here-now.trycloudflare.com
+PASS named_mode_detected
+PASS quick_mode_default
+PASS named_530_would_restart: restart fails=2 elapsed=1795792887s not_found=1 registered=1 terminal=0
+PASS named_502_origin_error_no_restart: skip no_log_evidence not_found=0 registered=1
+PASS named_healthy: skip public_healthy
+PASS named_pkill_not_called
+PASS dry_run_incident_first_fail_restarts: restart fails=1 elapsed=0s not_found=1 registered=1 terminal=1
+PASS incident_pkill_not_called
+PASS dry_run_incident_replay_recheck_restarts: restart fails=2 elapsed=1s not_found=1 registered=1 terminal=1 (recheck after 1s)
+PASS dry_run_transient_drop_no_restart: skip public_healthy (recheck after 1s)
+PASS replay_pkill_not_called
+selftest: all passed
+## tunnel-public-alert.sh selftest
+PASS public 200 (ok)
+PASS 20s down, not yet (wait)
+PASS 29s down, not yet (wait)
+PASS 30s down, first alert (alert)
+PASS 45s down, first alert (alert)
+PASS already alerted (still_down)
+PASS local also down (ignore)
+PASS local 502 (ignore)
+PASS no alert before 30s
+PASS alert after 31s (line: 2026-11-27T15:21:31+00:00 TUNNEL_PUBLIC_DOWN duration=31s local=200 public=530 url=https://example.test)
+PASS no duplicate DOWN line
+PASS UP line on recovery
+PASS stale state after a freeze: clock restarts, no bogus alert
+PASS no curl -k
+PASS live state/log files untouched (/workspace/astro/tunnel_public_down.state)
+selftest: all passed
+## QA NEW-1 repro gate/race2.sh + race.sh (process restarted / state-only restart during run()'s recheck; probe on)
+v=0ad4ead env=[NAMED_PATH_PROBE=1] -> stdout=[QA_DO_RESTART_CALLED] slog=[QA_DO_RESTART_CALLED|]
+v=89899da env=[NAMED_PATH_PROBE=1] -> stdout=[QA_DO_RESTART_CALLED] slog=[QA_DO_RESTART_CALLED|]
+v=89899da_fix env=[NAMED_PATH_PROBE=1] -> stdout=[] slog=[TUNNEL_RECOVER skip ready_200_after_recent_restart(2s ago) (decision was: restart fails=2 elapsed=4s not_found=1 registered=0 terminal=0 (recheck after 4s)) local=200 public=530 url=http://127.0.0.1:2]
+v=new env=[NAMED_PATH_PROBE=1] -> stdout=[] slog=[TUNNEL_RECOVER skip ready_200_after_recent_restart(2s ago) (decision was: restart fails=2 elapsed=4s not_found=1 registered=0 terminal=0 (recheck after 4s)) local=200 public=530 url=http://127.0.0.1:2]
+v=89899da env=[NAMED_PATH_PROBE=1] -> stdout=[QA_DO_RESTART_CALLED] slog=[QA_DO_RESTART_CALLED|]
+v=new env=[NAMED_PATH_PROBE=1] -> stdout=[] slog=[TUNNEL_RECOVER skip ready_200_after_recent_restart(4s ago) (decision was: restart fails=2 elapsed=4s not_found=1 registered=0 terminal=0 (recheck after 4s)) local=200 public=530 url=http://127.0.0.1:2]
+## QA NEW-1 zombie + keys-unset (gate/case2.sh)
+## zombie: /ready 200, public 530, cloudflared 11 s old, gate 10 s, probe on -> must restart
+v=89899da ready=200 public=530 env=[NAMED_PATH_PROBE=1 NAMED_GATE_RECENT_SEC=10] stdout=[QA_DO_RESTART_CALLED] slog=[QA_DO_RESTART_CALLED|]
+v=new ready=200 public=530 env=[NAMED_PATH_PROBE=1 NAMED_GATE_RECENT_SEC=10] stdout=[QA_DO_RESTART_CALLED] slog=[QA_DO_RESTART_CALLED|]
+## keys unset (N1): must restart like 0ad4ead
+v=0ad4ead ready=200 public=530 env=[] stdout=[QA_DO_RESTART_CALLED] slog=[QA_DO_RESTART_CALLED|]
+v=new ready=200 public=530 env=[] stdout=[QA_DO_RESTART_CALLED] slog=[QA_DO_RESTART_CALLED|]
+## QA deploy repros X2-X5 (before = 89899da, after = this commit)
+== before X2
+PASS setup: fake named cloudflared on old ports
+[X2] cutover #1 rc=0 cloudflared 1234004 -> 1234287 (RESTARTED)
+[X2] cutover #2 rc=0 cloudflared 1234287 -> 1234494 (RESTARTED)
+[X2] rollback-fast #1 rc=0 cloudflared 1234494 -> 1234666 (RESTARTED)
+[X2] rollback-fast #2 rc=0 cloudflared 1234666 -> 1234817 (RESTARTED)
+[X2] rollback-full #1 rc=0 sha_ok=yes
+[X2] rollback-full #2 rc=0 sha_ok=yes
+== before X3
+PASS setup: fake named cloudflared on old ports
+[X3] rollback-full #1 rc=0; pointer still there: yes
+p22b-deploy: backup exists: /tmp/qa-deploy-J2jC/astro/named-tunnel/p22b-rollback-20261127T150531Z (kept; it is the pre-deploy state)
+[X3] second backup reused old dir: YES
+[X3] FAIL rollback-full #2 rc=0 reverted supervisor.sh to the old backup: has QA line? 0
+== before X4
+PASS setup: fake named cloudflared on old ports
+[X4] probe-gate now rc=1 (gate refuses)
+[X4] after one watch-style restart-ready: --edge 127.0.0.1:50583 --edge 127.0.0.1:52415 --edge 127.0.0.1:52297 --edge 127.0.0.1:36935 --retries 2 
+== before X5
+PASS setup: fake named cloudflared on old ports
+[X5] restart-supervisor rc=1 (timed out behind the sweep, as in a died deploy): p22b-deploy: STOP: no new READY_WATCH started line after 3s
+[X5] sweep processes now: 4 (1 = orphan of the killed supervisor + 1 = the new one's => 2)
+== after X2
+PASS setup: fake named cloudflared on old ports
+p22b-deploy: STOP: env-on is part of cutover now (QA NEW-3: keys on and the restart run back to back, after the gates)
+[X2] cutover #1 rc=0 cloudflared 1236789 -> 1237567 (RESTARTED)
+[X2] cutover #2 rc=0 cloudflared 1237567 -> 1237567 (no restart)
+[X2] rollback-fast #1 rc=0 cloudflared 1237567 -> 1237827 (RESTARTED)
+[X2] rollback-fast #2 rc=0 cloudflared 1237827 -> 1237827 (no restart)
+[X2] rollback-full #1 rc=0 sha_ok=yes
+[X2] rollback-full #2 rc=0 sha_ok=yes
+== after X3
+PASS setup: fake named cloudflared on old ports
+[X3] rollback-full #1 rc=0; pointer still there: no
+p22b-deploy: backup: /tmp/qa-deploy-y2G7/astro/named-tunnel/p22b-rollback-20261127T150613Z
+present supervisor.sh f7a79ae41a2045c436970aaf22f6b5160dadeafa6ae3a13fd2a8bb088c68dce8
+present tunnel-ready-watch.sh 2b112ac704d394b6c6cac5a683f3e6ca2979e475c958ddcb171f993e8ad098e2
+present recover-stale-tunnel.sh a58a957deb3b9c56638fce13c51e604597bde49fb8de56d520551e2579200ced
+present tunnel-mode.sh fcd48e9cfe3df89b7f56906f42075e525ad4ce28b0590be9cba6a4bee12ecb87
+absent tunnel-public-alert.sh
+absent cf-edge-forward-p22b.py
+absent named-tunnel/qa/p22b-selftest.sh
+absent named-tunnel/qa/p22b-rig
+absent BIN/cf-edge-forward-p22b.py
+[X3] second backup reused old dir: no
+[X3] PASS live fix kept
+== after X4
+PASS setup: fake named cloudflared on old ports
+p22b-deploy: STOP: env-on is part of cutover now (QA NEW-3: keys on and the restart run back to back, after the gates)
+[X4] probe-gate now rc=1 (gate refuses)
+[X4] after one watch-style restart-ready: --edge 127.0.0.1:49231 --edge 127.0.0.1:48391 --edge 127.0.0.1:35173 --edge 127.0.0.1:44381 
+== after X5
+PASS setup: fake named cloudflared on old ports
+[X5] restart-supervisor rc=1 (timed out behind the sweep, as in a died deploy): p22b-deploy: STOP: a test-leftover sweep is running (pid 1242203 1242204). Restarting the supervisor now would orphan it and start a second one. Nothing was changed; rerun when it has finished (or with SWEEP_WAIT=900).
+[X5] sweep processes now: 2 (1 = orphan of the killed supervisor + 1 = the new one's => 2)
+## QA NEW-2 watchloop/scenario.sh (real watch loop, stubs; 300 s dark)
+{"label": "new_brokenprobe_dark300", "dark_s": 300.0, "restarts_during_dark": 0, "restarts_after_return": [], "calls": [], "probes_during_dark": 58, "probes_total": 67}
+{"label": "new_probe_dark300", "dark_s": 300.0, "restarts_during_dark": 0, "restarts_after_return": [6.32], "calls": [[6.32, "restart-ready path_returned(/ready=503)"]], "probes_during_dark": 58, "probes_total": 60}
+{"label": "new_trustrace_dark300", "dark_s": 300.0, "restarts_during_dark": 0, "restarts_after_return": [3.09], "calls": [[3.09, "restart-ready path_returned(/ready=503)"]], "probes_during_dark": 60, "probes_total": 61}
+{"label": "new_unset_dark300", "dark_s": 300.0, "restarts_during_dark": 3, "restarts_after_return": [2.26], "calls": [[-274.83, "restart-ready ready_fail(/ready=503)"], [-182.58, "restart-ready ready_fail(/ready=503)"], [-90.29, "restart-ready ready_fail(/ready=503)"], [2.26, "restart-ready ready_fail(/ready=503)"]], "probes_during_dark": 0, "probes_total": 0}
+{"label": "old0ad4ead_dark300", "dark_s": 300.0, "restarts_during_dark": 3, "restarts_after_return": [2.25], "calls": [[-274.83, "restart-ready ready_fail(/ready=503)"], [-182.6, "restart-ready ready_fail(/ready=503)"], [-90.34, "restart-ready ready_fail(/ready=503)"], [2.25, "restart-ready ready_fail(/ready=503)"]], "probes_during_dark": 0, "probes_total": 0}
+{"label": "old89_trustrace_dark300", "dark_s": 300.0, "restarts_during_dark": 4, "restarts_after_return": [], "calls": [[-281.92, "restart-ready ready_fail(/ready=503)"], [-189.63, "restart-ready ready_fail(/ready=503)"], [-97.28, "restart-ready ready_fail(/ready=503)"], [-4.81, "restart-ready ready_fail(/ready=503)"]], "probes_during_dark": 21, "probes_total": 23}
+## /tmp/p22b-fwd-test-* left after the runs: 0; /tmp/ready-watch-test.*: 0
+## QA NEW-2 follow-up: always-'down' (broken) probe with the hole starting 90 s after the watch starts
+{"label": "new_brokenprobe_pre90_dark300", "dark_s": 300.0, "restarts_during_dark": 4, "restarts_after_return": [], "calls": [[-284.65, "restart-ready ready_fail(/ready=503)"], [-192.33, "restart-ready ready_fail(/ready=503)"], [-100.0, "restart-ready ready_fail(/ready=503)"], [-7.71, "restart-ready ready_fail(/ready=503)"]], "probes_during_dark": 20, "probes_total": 25}
+# note: new_brokenprobe_dark300 (hole 20 s after watch start) now holds: a broken probe is only distrusted after 2 checks >= 60 s apart with /ready 200, so a hole inside the first minute after a watch start is held up to PATH_HOLD_MAX (600 s). With the hole 90 s in, it is distrusted and the old rule applies (above).

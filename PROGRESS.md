@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-27 UTC (P2-2b round 2: QA review_p22b_497f230.md fixed on branch tunnel-edge-resilience)
+Last updated: 2026-11-27 UTC (P2-2b round 3: QA review_p22b_89899da.md PASS WITH NOTES; NEW-1..7 fixed on branch tunnel-edge-resilience)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -33,6 +33,13 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
     per-forwarder supervision; public-down RECORD (no notifier) with freeze handling. 7844-7847 forwarder unchanged.
   - Plan, results, deploy + rollback: `deploy/box/named-tunnel/P22B_EDGE_DROPS.md` (copy in /workspace/astro/plans/).
   - Box freezes (20-50 min, Nov 27) are not fixable from inside the box.
+- **P2-2b round 3: 89899da got QA PASS WITH NOTES (review_p22b_89899da.md). NEW-1..NEW-7 fixed before any deploy:**
+  - NEW-1 gate uses the cloudflared process age (QA's patch; QA race repro now skips). NEW-2 probe distrusted only
+    after 2 disagreements >= 60 s apart with /ready 200 throughout; untrusted re-checked every 5 min.
+  - Deploy: restart-supervisor refuses while a test-leftover sweep runs, starts the supervisor with SKIP_SWEEP=1 and
+    the new watch directly (no 900 s gap, never 2 sweeps / 2 watches); then cutover = gates -> keys on -> restart,
+    back to back (env-on no longer a step). cutover / rollback reruns restart nothing; rollback-full retires the
+    backup pointer. Round-3 table in P22B_EDGE_DROPS.md.
 - **P2-2b round 2: 497f230 got QA CHANGES REQUIRED (review_p22b_497f230.md; core fix verified). All fixed:**
   - N1 "keys unset = unchanged" was false (gate skipped /ready 200 forever, alert ran unconditionally, forwarder check
     changed). Now: gate only with NAMED_PATH_PROBE=1 and /ready-200 skip only < 120 s after a restart; alert only with
@@ -120,11 +127,12 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
      live deploy of branch `tunnel-edge-resilience`).
 5. **Next approved api image rebuild:** ships the rebuilt SPA (P2-1 chat fix for web users). Not done yet; it needs
    Justin's OK.
-6. **P2-2b live deploy of `tunnel-edge-resilience`:** needs QA re-review of the round-2 commit, then Justin's OK.
-   Steps and rollback: `deploy/box/named-tunnel/P22B_EDGE_DROPS.md`, executed with `named-tunnel/p22b-deploy.sh`
-   (backup, install, probe-gate, fwd-start, env-on, restart-supervisor, cutover, smoke; rollback-fast/-full). One
-   2-12 s public blip (step 5). Step 4 only between QA gates (supervisor start runs the test-leftover sweep). OTA
-   tunnel, Riftkeepers and the 7844-7847 forwarder are untouched.
+6. **P2-2b live deploy of `tunnel-edge-resilience`:** QA PASS WITH NOTES on 89899da; round-3 notes fixed; needs
+   Justin's OK. Steps and rollback: `deploy/box/named-tunnel/P22B_EDGE_DROPS.md`, executed with
+   `named-tunnel/p22b-deploy.sh` (backup, install, probe-gate, fwd-start, restart-supervisor, cutover, smoke;
+   rollback-fast/-full). One 2-12 s public blip (step 4, cutover). restart-supervisor refuses while a test-leftover
+   sweep runs and skips the sweep on its own restart. Do not git pull/reset /workspace/astro/repo between install and
+   rollback-full. OTA tunnel, Riftkeepers and the 7844-7847 forwarder are untouched.
    - After deploy, Chief Of Staff should have the tunnel-watch routine read `$ASTRO/tunnel_public_down.state` /
      `TUNNEL_PUBLIC_DOWN` lines: the script only records, it notifies no one.
 

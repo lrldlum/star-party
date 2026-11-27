@@ -4,7 +4,7 @@
 # the edge forwarder / cloudflared ONLY if missing, take an hourly DB dump (db-backup.sh, keeps 48),
 # recover a running-but-dead quick tunnel (recover-stale-tunnel.sh), and run the read-only tunnel
 # watchdog every 5 minutes. Once per start it also sweeps test leftovers from crashed test runs
-# (sweep_test_leftovers, deploy/testclean/testclean.py sweep).
+# (sweep_test_leftovers, deploy/testclean/testclean.py sweep). SKIP_SWEEP=1 in its environment skips it (p22b-deploy.sh restarts).
 # It never kills or restarts the api/worker/db containers or the edge forwarder.
 # A running cloudflared is restarted only when ALL of: local /api/health is 200, public tunnel
 # health has failed for 2+ consecutive checks or about 10 minutes, and recent tunnel.log lines
@@ -198,6 +198,9 @@ case "${1:-loop}" in
     while true; do
       ensure_packages
       ensure_docker && ensure_stack && ensure_backup
+      # QA NEW-4: SKIP_SWEEP=1 (p22b-deploy.sh restarts) skips this start's sweep: a restart must never run a second
+      # sweep next to one that is still running, nor hold the watch back for up to 900 s. Unset = unchanged.
+      if [ "$swept" = 0 ] && [ "${SKIP_SWEEP:-0}" = 1 ]; then log "test-leftover sweep skipped (SKIP_SWEEP=1)"; swept=1; fi
       if [ "$swept" = 0 ] && sudo -n docker info >/dev/null 2>&1; then sweep_test_leftovers; swept=1; fi
       ensure_forwarder
       ensure_cloudflared

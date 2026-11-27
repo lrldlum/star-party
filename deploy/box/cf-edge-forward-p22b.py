@@ -21,7 +21,8 @@ cloudflared ("TLS handshake with edge error: EOF"). So this forwarder:
      back as soon as it is piping, so healthy streams never count (QA 497f230 N5);
   6a. replays only a TLS handshake (first byte 0x16). Anything else is sent once and piped at once, never replayed
      (QA N4). Client bytes that arrive during the first-byte wait are forwarded AND kept for the replay; more than
-     256 KB before the first upstream byte aborts the stream with a log line, never truncates it (QA N3);
+     256 KB before the first upstream byte aborts the stream (upstream sees a partial prefix then EOF, never a
+     silently shortened stream that looks complete) with a log line (QA N3, wording QA NEW-7);
   6b. range-checks every CF_FWD_* tunable and falls back to the default with a "config:" log line (QA N6);
   6c. SIGTERM/SIGINT only set a flag; listeners are shut down (which wakes accept()) and "shut down" is logged
      after that, best effort, so a blocked stdout can't keep the process alive (QA N2);
@@ -419,7 +420,8 @@ class EdgeForwarder:
             except BufferOverflow as e:  # N3: never truncate; abort the stream and say so
                 close_quietly(up)
                 self._log_giveup(port, attempts, kinds, t0, f"client sent more than {MAX_BUFFER // 1024} KB before "
-                                 f"the first upstream byte ({e}); stream aborted, nothing truncated")
+                                 f"the first upstream byte ({e}); stream aborted (upstream got a partial prefix, then EOF; "
+                                 f"client closed)")
                 close_quietly(client)
                 return
             except AttemptError as e:
@@ -463,7 +465,8 @@ class EdgeForwarder:
             why = "client closed"
         except BufferOverflow as e:
             why = (f"client sent more than {MAX_BUFFER // 1024} KB before the first upstream byte ({e}); "
-                   f"stream aborted, nothing truncated")
+                   f"stream aborted (no upstream open; an earlier failed attempt may have got a partial prefix "
+                   f"before its EOF; client closed)")
         self._log_giveup(port, attempts, kinds, t0, why)
         close_quietly(client)
         return True

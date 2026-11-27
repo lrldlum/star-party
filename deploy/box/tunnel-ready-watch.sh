@@ -26,7 +26,7 @@
 #                    cloudflared's grown supervisor backoff. Polls every READY_FAST_INTERVAL (1) s in this state
 #                    (/ready only; no probe CONNECTs once the path is known to be back).
 #   path up (never seen down) or probe error (exit 2) -> the old rule, old 15 s cadence.
-# A path that stays "down" longer than PATH_HOLD_MAX (3600) s falls back to the old rule (a broken probe can't block
+# A path that stays "down" longer than PATH_HOLD_MAX (600; QA N7) s falls back to the old rule (a broken probe can't block
 # restarts forever). After a box freeze (poll gap > READY_FREEZE_SEC) the path history is dropped and re-probed.
 # Without NAMED_PATH_PROBE=1 behaviour is exactly as before.
 # Usage: tunnel-ready-watch.sh loop | once | decide <fails> <code> <gap_s> <since_restart_s> [<path> <path_s>] | selftest
@@ -45,9 +45,15 @@ PATH_GRACE=${PATH_GRACE:-3}
 PATH_MIN_GAP=${PATH_MIN_GAP:-20}
 PATH_HOLD_MAX=${PATH_HOLD_MAX:-600}   # QA N7: a probe that is wrong about "down" can block restarts 10 min at most
 # QA N7: while /ready is 200 the path is known good, so the probe is checked against it (first 200 poll after start,
-# then every PROBE_CHECK_SEC; <= 2 CONNECTs each). A probe that says "down" then is wrong: it is not trusted (every
-# "down" counts as unknown, i.e. the old restart rule) until it says "up" during a 200 again.
+# then every PROBE_CHECK_SEC; <= 2 CONNECTs each). QA NEW-2 (89899da): when egress dies, cloudflared's open connections
+# can keep /ready at 200 for some seconds, so ONE "down" during a 200 proves nothing. A disagreement is only pending:
+#   - /ready drops (any non-200 poll) before the re-check -> the probe was right; still trusted;
+#   - the probe says "down" again >= PROBE_DISAGREE_SEC (60) s later and /ready stayed 200 all along -> NOT trusted
+#     (every "down" counts as unknown, i.e. the old restart rule);
+#   - a probe that is not trusted is re-checked every PROBE_BAD_RECHECK_SEC (300) s on a 200 poll; "up" -> trusted.
 PROBE_CHECK_SEC=${PROBE_CHECK_SEC:-3600}
+PROBE_DISAGREE_SEC=${PROBE_DISAGREE_SEC:-60}
+PROBE_BAD_RECHECK_SEC=${PROBE_BAD_RECHECK_SEC:-300}
 NAMED_CF_FWD_SCRIPT=${NAMED_CF_FWD_SCRIPT:-/usr/local/bin/cf-edge-forward-p22b.py}
 SUPERVISOR_PIDFILE=${SUPERVISOR_PIDFILE:-$ASTRO/supervisor.pid}
 WATCH_PIDFILE=${WATCH_PIDFILE:-$ASTRO/tunnel-ready-watch.pid}
@@ -76,6 +82,8 @@ int_in PATH_GRACE 0 60 3
 int_in PATH_MIN_GAP 0 600 20
 int_in PATH_HOLD_MAX 60 3600 600
 int_in PROBE_CHECK_SEC 300 86400 3600
+int_in PROBE_DISAGREE_SEC 2 600 60
+int_in PROBE_BAD_RECHECK_SEC 30 3600 300
 
 # Pure decision. Args: consecutive_fails_before_this_poll code gap_since_last_poll_s since_last_restart_s [path path_s]
 #   path: na (not probed) | up (never seen down in this episode) | down | returned (seen down, up again); path_s: seconds
@@ -159,17 +167,29 @@ update_path() {
 }
 
 # State across polls (globals): fails last_poll last_restart path_state path_since down_since
-fails=0; last_poll=0; last_restart=0; path_state=none; path_since=0; down_since=0; probe_trust=unchecked; trust_checked=0
+fails=0; last_poll=0; last_restart=0; path_state=none; path_since=0; down_since=0; probe_trust=unchecked; trust_checked=0; disagree_at=0
 
-# QA N7: on a /ready 200 poll, check that the probe agrees ("up"). rc 1 = it is wrong -> untrusted; rc 0 -> trusted.
+# QA N7 + NEW-2: on a /ready 200 poll, check that the probe agrees ("up"). See PROBE_DISAGREE_SEC above.
 check_probe_trust() {
-  local now=$1 rc=0
-  [ "$trust_checked" -gt 0 ] && [ $((now - trust_checked)) -lt "$PROBE_CHECK_SEC" ] && return 0
+  local now=$1 rc=0 due=0
+  if [ "$disagree_at" -gt 0 ]; then due=$((disagree_at + PROBE_DISAGREE_SEC))
+  elif [ "$probe_trust" = bad ]; then due=$((trust_checked + PROBE_BAD_RECHECK_SEC))
+  elif [ "$trust_checked" -gt 0 ]; then due=$((trust_checked + PROBE_CHECK_SEC)); fi
+  [ "$now" -lt "$due" ] && return 0
   trust_checked=$now
   path_probe || rc=$?
   case "$rc" in
-    0) [ "$probe_trust" = bad ] && log "probe agrees with /ready 200 again; trusted"; probe_trust=ok ;;
-    1) [ "$probe_trust" = bad ] || log "WARNING probe says DOWN while /ready is 200: probe not trusted, old restart rule applies"; probe_trust=bad ;;
+    0) [ "$probe_trust" = bad ] && log "probe agrees with /ready 200 again; trusted"
+       [ "$disagree_at" -gt 0 ] && log "probe says up now; its earlier 'down' while /ready was 200 is dropped"
+       probe_trust=ok; disagree_at=0 ;;
+    1) if [ "$probe_trust" = bad ]; then :
+       elif [ "$disagree_at" = 0 ]; then
+         disagree_at=$now
+         log "probe says down while /ready is 200 (1st time): still trusted; re-checking in ${PROBE_DISAGREE_SEC}s (if /ready drops first, the probe was right)"
+       else
+         log "WARNING probe said DOWN twice $((now - disagree_at))s apart while /ready stayed 200: probe not trusted, old restart rule applies (re-checked every ${PROBE_BAD_RECHECK_SEC}s)"
+         probe_trust=bad; disagree_at=0
+       fi ;;
     *) ;;
   esac
 }
@@ -210,6 +230,10 @@ poll_inner() {
     path_state=none
     [ "${NAMED_PATH_PROBE:-0}" = 1 ] && check_probe_trust "$now"
   elif [ "${NAMED_PATH_PROBE:-0}" = 1 ]; then
+    if [ "$disagree_at" -gt 0 ]; then   # QA NEW-2: /ready dropped after the probe said down -> the probe was right
+      log "/ready=$code $((now - disagree_at))s after the probe said down: the probe was right; still trusted"
+      disagree_at=0
+    fi
     [ "$gap" -gt "$READY_FREEZE_SEC" ] && path_state=none   # box freeze: forget pre-freeze path history
     # once the path is known to be back, don't probe again: just wait out the grace on /ready (1 s polls)
     [ "$path_state" = returned ] || update_path "$(date +%s)"
@@ -232,7 +256,8 @@ poll_inner() {
     restart)
       local why="ready_fail(/ready=$code)"
       [ "$parg" = returned ] && why="path_returned(/ready=$code)"
-      log "/ready=$code pid=$pid ${why%%(*}; restarting the named tunnel"
+      if [ "$parg" = returned ]; then log "/ready=$code pid=$pid path_returned; restarting the named tunnel"
+      else log "/ready=$code pid=$pid failed >= $READY_FAILS polls in a row; restarting the named tunnel"; fi   # 0ad4ead text
       "$RECOVER" restart-ready "$why" >/dev/null 2>&1 || log "restart-ready exited $?"
       last_restart=$(date +%s); path_state=none
       log "restarted: pid $(cf_verified_pids "$NAMED_CF_PATTERN" | head -1) /ready=$(ready_code "$addr")"
@@ -256,6 +281,12 @@ supervisor_alive() {
 }
 
 loop() {
+  # QA NEW-4: p22b-deploy.sh starts the watch itself right after a supervisor restart; if the supervisor's
+  # ensure_ready_watch (or anyone) already runs one, this copy leaves instead of making a second watch.
+  local op; op=$(tr -cd '0-9' 2>/dev/null < "$WATCH_PIDFILE")
+  if [ -n "$op" ] && [ "$op" != $$ ] && kill -0 "$op" 2>/dev/null && grep -q tunnel-ready-watch "/proc/$op/cmdline" 2>/dev/null; then
+    log "another watch is running (pid $op); exiting pid $$"; exit 0
+  fi
   echo $$ > "$WATCH_PIDFILE"
   log "started pid $$ (interval ${READY_INTERVAL}s, fails ${READY_FAILS}, min gap ${READY_MIN_GAP}s, metrics $(named_metrics_addr || true))"
   [ -n "$CONFIG_NOTES" ] && log "config: $CONFIG_NOTES"
@@ -447,14 +478,42 @@ SH
   [ -n "$p8" ] && [ "$p8" != "$p7" ] && grep -q "path probe error" "$td/supervisor.log" \
     && pass "probe error -> old rule restarted ($p7 -> $p8)" || fail "probe error blocked the restart (p8=${p8:-})"
   kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
-  # 2m. QA N7: the probe says "down" but /ready was 200 seconds ago -> treated as unknown, old rule restarts
+  # 2m. QA N7 + NEW-2: the probe says "down" twice >= PROBE_DISAGREE_SEC apart while /ready stays 200 -> not trusted,
+  #     the old rule restarts
   local p9 p10=""; p9=$(pgrep -f "$pat" | head -1); rm -f "$td/bad_pid"; echo 200 > "$td/ready_code"; sleep 4
-  env "${envs[@]}" PATH_PROBE_CMD="exit 1" "$me" loop & w=$!
-  sleep 3; echo "$p9" > "$td/bad_pid"
+  env "${envs[@]}" PROBE_DISAGREE_SEC=3 PATH_PROBE_CMD="exit 1" "$me" loop & w=$!
+  sleep 8; echo "$p9" > "$td/bad_pid"
   for i in $(seq 1 60); do p10=$(pgrep -f "$pat" | head -1); [ -n "$p10" ] && [ "$p10" != "$p9" ] && break; sleep 0.25; done
-  [ -n "$p10" ] && [ "$p10" != "$p9" ] && grep -q "probe says DOWN while /ready is 200" "$td/supervisor.log" \
-    && pass "N7: a probe that says down while /ready is 200 is not trusted -> old rule restarted" || fail "N7: p10=${p10:-}"
+  [ -n "$p10" ] && [ "$p10" != "$p9" ] && grep -q "probe said DOWN twice" "$td/supervisor.log" \
+    && pass "N7: a probe that says down twice while /ready stays 200 is not trusted -> old rule restarted" || fail "N7: p10=${p10:-}"
   kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  # 2o. QA NEW-2 (watchloop/scenario.sh PRE=0 LAG=12): the path is already dark at watch start and /ready only drops a
+  #     few s later. The one "down" during that 200 must NOT distrust the probe: no restart mid-hole, path_returned after.
+  local q1 q2=""; sleep 3; q1=$(pgrep -f "$pat" | head -1); rm -f "$td/bad_pid" "$td/path_up"; echo 200 > "$td/ready_code"
+  : > "$td/supervisor.log"
+  env "${envs[@]}" PROBE_DISAGREE_SEC=10 READY_FAST_INTERVAL=1 PATH_DOWN_INTERVAL=1 PATH_GRACE=2 PATH_MIN_GAP=3 \
+    PATH_PROBE_CMD="test -f $td/path_up" "$me" loop & w=$!
+  sleep 4; echo "$q1" > "$td/bad_pid"   # /ready drops 4 s after the probe first said down (inside the 10 s window)
+  sleep 14
+  [ "$(pgrep -f "$pat" | head -1)" = "$q1" ] && grep -q "the probe was right" "$td/supervisor.log" \
+    && ! grep -q "not trusted" "$td/supervisor.log" \
+    && pass "NEW-2: one early 'down' while /ready still 200 keeps the probe trusted; no restart mid-hole" \
+    || fail "NEW-2: restarted mid-hole or probe distrusted: $(grep -c 'not trusted' "$td/supervisor.log") untrusted lines"
+  touch "$td/path_up"; t0=$(date +%s)
+  for i in $(seq 1 60); do q2=$(pgrep -f "$pat" | head -1); [ -n "$q2" ] && [ "$q2" != "$q1" ] && break; sleep 0.25; done
+  dt=$(( $(date +%s) - t0 ))
+  [ -n "$q2" ] && [ "$q2" != "$q1" ] && [ "$dt" -le 8 ] && grep -q "path_returned" "$td/supervisor.log" \
+    && pass "NEW-2: path back -> restarted in ${dt}s (path_returned)" || fail "NEW-2 path back: q2=${q2:-} dt=${dt}s"
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  # 2p. QA NEW-4: a second loop started while one runs (deploy's direct start vs ensure_ready_watch) exits at once
+  env "${envs[@]}" PATH_PROBE_CMD="exit 2" "$me" loop & w=$!
+  for i in $(seq 1 20); do [ "$(cat "$td/watch.pid" 2>/dev/null)" = "$w" ] && break; sleep 0.25; done
+  env "${envs[@]}" PATH_PROBE_CMD="exit 2" "$me" loop & local w2=$!
+  for i in $(seq 1 20); do kill -0 "$w2" 2>/dev/null || break; sleep 0.25; done
+  ! kill -0 "$w2" 2>/dev/null && [ "$(cat "$td/watch.pid" 2>/dev/null)" = "$w" ] && grep -q "another watch is running (pid $w)" "$td/supervisor.log" \
+    && pass "NEW-4: a second watch exits when the pidfile names a live one; pidfile kept" \
+    || { fail "NEW-4: second watch still running or pidfile changed"; kill "$w2" 2>/dev/null; }
+  kill "$w" 2>/dev/null; wait "$w" "$w2" 2>/dev/null
   # 2n. QA N6: out-of-range tunables fall back to defaults with one config log line
   local cfg; cfg=$(env "${envs[@]}" PATH_HOLD_MAX=99999 PATH_GRACE=abc "$me" config 2>/dev/null)
   case "$cfg" in "600 3 "*PATH_GRACE*PATH_HOLD_MAX*|"600 3 "*PATH_HOLD_MAX*PATH_GRACE*) pass "N6: PATH_HOLD_MAX=99999 / PATH_GRACE=abc -> defaults 600 / 3, noted" ;; *) fail "N6 config: $cfg" ;; esac

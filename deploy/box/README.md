@@ -57,13 +57,15 @@ Containers also have `restart: unless-stopped`, so they come back whenever docke
     - `NAMED_PATH_PROBE=1`: `tunnel-ready-watch.sh` probes the egress path (`cf-edge-forward-p22b.py probe`) while /ready
       is failing, never restarts cloudflared mid-hole (at most `PATH_HOLD_MAX` 600 s; the supervisor-loop restart has
       the same gate), and restarts it 3 s after the path is back (3-8 s in practice) if cloudflared has not reconnected
-      by itself. A probe that says "down" while /ready is 200 (checked hourly) is not trusted.
+      by itself. A probe that says "down" twice >= 60 s apart while /ready stays 200 is not trusted (re-checked every
+      5 min; a single early "down" just before /ready drops counts as right).
     - `NAMED_PUBLIC_ALERT=1`: the watch runs `tunnel-public-alert.sh`, which only RECORDS `TUNNEL_PUBLIC_DOWN`/`UP` lines
       and `$ASTRO/tunnel_public_down.state` (public URL down > 30 s); it notifies no one.
     With all keys unset the scripts decide exactly like 0ad4ead. cloudflared is never stopped with `pkill -f`: only
     after checking the pid is cloudflared with the exact command line (`tunnel-mode.sh cf_kill_verified`).
     Protocol stays `http2` (QUIC/UDP cannot pass the HTTP CONNECT egress proxy). Deploy and rollback:
-    `named-tunnel/p22b-deploy.sh` (one tested command per step; see P22B_EDGE_DROPS.md).
+    `named-tunnel/p22b-deploy.sh` (one tested command per step; see P22B_EDGE_DROPS.md). `SKIP_SWEEP=1` in the
+    supervisor's environment skips its once-per-start test-leftover sweep (used by the deploy's supervisor restarts).
 
 ## Stable server URL (publish-server-config.sh)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Selftest for named-tunnel/p22b-deploy.sh (QA review_p22b_497f230.md D1-D6, N7): runs every deploy and rollback step
+# Selftest for named-tunnel/p22b-deploy.sh (QA review_p22b_497f230.md D1-D6, N7; review_p22b_89899da.md NEW-3..NEW-6): runs every deploy and rollback step
 # against a temp ASTRO whose "live" scripts are the 0ad4ead files, with a fake egress proxy/edge, fake cloudflared,
 # fake supervisor + watch, and OS-assigned loopback ports. pkill is stubbed to record any call (there must be none).
 # Never touches /usr/local/bin, 7844-7857, 8791, the live $ASTRO, or a live process.
@@ -71,9 +71,16 @@ PY
 realcurl=$(command -v curl)
 printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.invalid*) printf 200; exit 0 ;; esac; done\nexec %s "$@"\n' "$realcurl" > "$td/path/curl"
 printf '#!/bin/sh\necho "pkill $*" >> %s/pkill_calls\nexit 1\n' "$td" > "$td/path/pkill"
-# fake supervisor + watch (command lines contain "supervisor.sh loop" / "tunnel-ready-watch.sh loop")
+# fake supervisor + watch (command lines contain "supervisor.sh loop" / "tunnel-ready-watch.sh loop"), shaped like the
+# real ones: the supervisor runs its test-leftover "sweep" in the FOREGROUND (no trap) unless SKIP_SWEEP=1, then takes
+# FAKE_ENSURE_DELAY s (packages/docker/stack checks) before its ensure_ready_watch, which starts a watch only if the
+# pidfile does not name a live one. The watch leaves if the pidfile already names another live watch (like the real one).
+SWEEP_MATCH="p22b-selftest-fake-sweep $td"   # unique: never matches a real (live) testclean sweep on this box
+export SWEEP_MATCH
 cat > "$td/fake/tunnel-ready-watch.sh" <<SH
 #!/bin/bash
+op=\$(tr -cd '0-9' 2>/dev/null < $A/tunnel-ready-watch.pid)
+if [ -n "\$op" ] && [ "\$op" != \$\$ ] && grep -q tunnel-ready-watch /proc/\$op/cmdline 2>/dev/null; then exit 0; fi
 echo \$\$ > $A/tunnel-ready-watch.pid
 echo "\$(date -Iseconds) READY_WATCH started pid \$\$ (fake)" >> $A/supervisor.log
 trap 'kill \$! 2>/dev/null; exit 0' TERM
@@ -82,16 +89,20 @@ SH
 cat > "$td/fake/supervisor.sh" <<SH
 #!/bin/bash
 echo \$\$ > $A/supervisor.pid
+if [ "\${SKIP_SWEEP:-0}" != 1 ] && [ "\${FAKE_SWEEP:-0}" -gt 0 ]; then
+  echo sweep >> $td/sweeps.log
+  bash -c "exec -a '$SWEEP_MATCH' sleep \${FAKE_SWEEP}"    # foreground, no trap: like sweep_test_leftovers
+fi
 trap 'kill \$! 2>/dev/null; exit 0' TERM
-sleep \${FAKE_SWEEP:-3} & wait   # the real supervisor runs the test-leftover sweep before ensure_ready_watch
-setsid $td/fake/tunnel-ready-watch.sh loop >/dev/null 2>&1 < /dev/null &
-trap 'kill \$! 2>/dev/null; exit 0' TERM
+sleep \${FAKE_ENSURE_DELAY:-0} & wait
+wp=\$(cat $A/tunnel-ready-watch.pid 2>/dev/null)
+grep -q tunnel-ready-watch /proc/\$wp/cmdline 2>/dev/null || setsid $td/fake/tunnel-ready-watch.sh loop >/dev/null 2>&1 < /dev/null &
 sleep 600 & wait
 SH
 printf '#!/bin/bash\nsetsid %s/fake/supervisor.sh loop >/dev/null 2>&1 < /dev/null &\n' "$td" > "$td/fake/start-supervisor.sh"
 chmod +x "$td/path/"* "$td/fake/"*
 export PATH="$td/path:$PATH" ASTRO="$A" LIVE_OPS="$L" SRC_OPS="$OPS" FWD_BIN_DIR="$BIN" P22B_PORTS="${NEWP// /,}"
-export START_SUPERVISOR_CMD="$td/fake/start-supervisor.sh" READY_WATCH_WAIT=30 OLD_FWD_PORTS="$OLDP" CF_EDGE_PORTS="$OLDP"
+export START_SUPERVISOR_CMD="$td/fake/start-supervisor.sh" START_WATCH_CMD="$td/fake/tunnel-ready-watch.sh" READY_WATCH_WAIT=30 OLD_FWD_PORTS="$OLDP" CF_EDGE_PORTS="$OLDP"
 export SAND_EGRESS_TUNNEL_PROXY_ADDR="127.0.0.1:$PROXYP" CF_FWD_TARGETS="edge-a.test:7844" CF_PROBE_TIMEOUT=4
 export LOCAL_HEALTH_URL=https://p22b-deploy-selftest.invalid/ TUNNEL_WATCHDOG_CMD=true TUNNEL_PUBLISH_CMD=true WAIT_URL_SEC=10
 pat="cloudflared tunnel --config $A/named-tunnel/config.yml"
@@ -102,7 +113,7 @@ cleanup() {
   local p
   for p in supervisor.pid tunnel-ready-watch.pid cf-edge-forward-p22b.pid; do
     p=$(cat "$A/$p" 2>/dev/null); [ -n "$p" ] && grep -qE "supervisor.sh|tunnel-ready-watch|cf-edge-forward-p22b" "/proc/$p/cmdline" 2>/dev/null && kill "$p"; done
-  for p in $(pgrep -f "$td/fake/"); do grep -q "$td/fake/" "/proc/$p/cmdline" 2>/dev/null && kill "$p"; done
+  for p in $(pgrep -f "$td/fake/") $(pgrep -f "$SWEEP_MATCH"); do grep -q "$td" "/proc/$p/cmdline" 2>/dev/null && kill "$p"; done
   (TUNNEL_ENV=/dev/null; . "$OPS/tunnel-mode.sh"; cf_kill_verified "$pat")
   kill "${pids[@]}" 2>/dev/null
   rm -rf "$td"
@@ -137,28 +148,49 @@ has "$fp" cf-edge-forward-p22b && pass "fwd-start (D2): forwarder up, pidfile=$f
 "$D" fwd-start 2>&1 | grep -q "already up" && [ "$(cat "$A/cf-edge-forward-p22b.pid")" = "$fp" ] \
   && pass "fwd-start rerun: already up, pidfile unchanged" || fail "fwd-start rerun"
 grep -q '^NAMED_' "$A/tunnel.env" && fail "fwd-start touched tunnel.env" || pass "fwd-start: tunnel.env not touched"
-# 3. env-on (D3): idempotent
-"$D" env-on >/dev/null; "$D" env-on >/dev/null
-n=$(grep -cE '^NAMED_(CF_EDGE_PORTS|CF_RETRIES|PATH_PROBE|PUBLIC_ALERT)=' "$A/tunnel.env")
-[ "$n" = 4 ] && grep -q '^TUNNEL_MODE=named$' "$A/tunnel.env" && pass "env-on (D3) twice: 4 keys once each, other lines kept" || fail "env-on: $n keys"
-# 4. restart-supervisor (D4): checked kills, waits for the NEW watch; stale pidfile never kills a stranger
+sweepcount() { local n=0 p; for p in $(pgrep -f "$SWEEP_MATCH"); do has "$p" "$SWEEP_MATCH" && n=$((n + 1)); done; echo $n; }
+fakesweep() { bash -c "exec -a '$SWEEP_MATCH' sleep $1" & pids+=($!); sleep 0.3; }
+# 3. env-on is not a step any more (QA NEW-3): it refuses and changes nothing
+"$D" env-on >/dev/null 2>&1 && fail "env-on still runs on its own" || { grep -q '^NAMED_' "$A/tunnel.env" && fail "env-on changed tunnel.env" || pass "NEW-3: env-on alone refuses (keys only go in inside cutover); tunnel.env untouched"; }
+# 4. restart-supervisor (D4, NEW-4)
 sp0=$(cat "$A/supervisor.pid"); wp0=$(cat "$A/tunnel-ready-watch.pid")
+fakesweep 30; sw=$!
+"$D" restart-supervisor > "$td/rs0.out" 2>&1; rc=$?
+[ "$rc" != 0 ] && has "$sp0" "supervisor.sh loop" && has "$wp0" "tunnel-ready-watch.sh loop" && grep -q "sweep is running" "$td/rs0.out" \
+  && pass "NEW-4: a test-leftover sweep is running -> restart-supervisor refuses, supervisor $sp0 + watch $wp0 untouched" || fail "NEW-4 sweep guard: rc=$rc $(tail -2 "$td/rs0.out")"
+kill "$sw"; wait "$sw" 2>/dev/null
 sleep 600 & stranger=$!; pids+=($stranger)
 echo "$stranger" > "$A/tunnel-ready-watch.pid"     # stale pidfile pointing at an unrelated process
-FAKE_SWEEP=4 "$D" restart-supervisor > "$td/rs.out" 2>&1; rc=$?
+: > "$td/sweeps.log"; t0=$(date +%s)
+FAKE_SWEEP=20 FAKE_ENSURE_DELAY=4 "$D" restart-supervisor > "$td/rs.out" 2>&1; rc=$?; dt=$(( $(date +%s) - t0 ))
 kill -0 "$stranger" 2>/dev/null && pass "D4: stale watch pidfile -> unrelated pid $stranger NOT killed" || fail "D4: killed an unrelated process"
 has "$sp0" "supervisor.sh loop" && fail "old supervisor still running" || pass "D4: old supervisor $sp0 stopped (cmdline checked)"
-[ "$rc" = 0 ] && grep -q "new watch up after" "$td/rs.out" && [ "$(cat "$A/tunnel-ready-watch.pid")" != "$stranger" ] \
-  && pass "D4: waited for a NEW 'READY_WATCH started' ($(grep -o 'after [0-9]*s' "$td/rs.out"), behind a 4 s fake sweep)" || fail "D4 restart-supervisor: $(cat "$td/rs.out")"
-has "$wp0" "tunnel-ready-watch.sh loop" && kill "$wp0"   # the fake old watch (real one exits with its supervisor)
-READY_WATCH_WAIT=3 FAKE_SWEEP=20 "$D" restart-supervisor >/dev/null 2>&1 && fail "D4: did not time out" || pass "D4: no new watch within READY_WATCH_WAIT -> STOP (non-zero)"
-FAKE_SWEEP=0 "$D" restart-supervisor >/dev/null 2>&1
-# 5. cutover: one restart onto the p22b ports with --retries 2
-c0=$(cfpid)
+[ "$rc" = 0 ] && [ "$dt" -le 10 ] && grep -q "new watch up after" "$td/rs.out" && [ ! -s "$td/sweeps.log" ] && [ "$(sweepcount)" = 0 ] \
+  && pass "NEW-4: SKIP_SWEEP=1 -> no sweep; new watch started directly, up in ${dt}s (a 20 s sweep would have held it)" || fail "NEW-4 restart-supervisor: rc=$rc dt=${dt}s sweeps=$(sweepcount) $(tail -3 "$td/rs.out")"
+has "$wp0" "tunnel-ready-watch.sh loop" && kill "$wp0"   # the fake old watch (the real one exits with its supervisor)
+sleep 5   # past the fake supervisor's ensure_ready_watch
+nw=0; for p in $(pgrep -f "$td/fake/tunnel-ready-watch.sh loop"); do has "$p" "tunnel-ready-watch.sh loop" && nw=$((nw + 1)); done
+[ "$nw" = 1 ] && has "$(cat "$A/tunnel-ready-watch.pid")" "tunnel-ready-watch.sh loop" \
+  && pass "NEW-4: exactly 1 watch after the supervisor's own ensure_ready_watch ran (pid $(cat "$A/tunnel-ready-watch.pid"))" || fail "NEW-4: $nw watches"
+READY_WATCH_WAIT=2 START_WATCH_CMD=/bin/true FAKE_ENSURE_DELAY=30 "$D" restart-supervisor >/dev/null 2>&1 && fail "D4: did not time out" || pass "D4: no new watch within READY_WATCH_WAIT -> STOP (non-zero)"
+"$D" restart-supervisor >/dev/null 2>&1 || fail "restart-supervisor after the timeout test"
+# 5. cutover (NEW-3): every gate BEFORE the keys go in
+echo eof > "$td/proxy_mode"; c0=$(cfpid)
+"$D" cutover > "$td/cut0.out" 2>&1; rc=$?
+[ "$rc" != 0 ] && ! grep -q '^NAMED_' "$A/tunnel.env" && [ "$(cfpid)" = "$c0" ] \
+  && pass "NEW-3: dark path at cutover -> STOP, keys NOT set, cloudflared $c0 untouched" || fail "NEW-3 cutover on a dark path: rc=$rc $(grep '^NAMED_' "$A/tunnel.env")"
+"$L/recover-stale-tunnel.sh" restart-ready ready_fail >/dev/null 2>&1   # what a watch does then (QA X4)
+case "$(cfcmd)" in *--retries*|*"127.0.0.1:${NEWP%% *}"*) fail "NEW-3: a watch restart cut over without the gates: $(cfcmd)" ;;
+  *) pass "NEW-3: a watch-style restart-ready after the refused cutover stays on the old ports (QA X4)" ;; esac
+echo ok > "$td/proxy_mode"; c0=$(cfpid)
 "$D" cutover > "$td/cut.out" 2>&1; rc=$?
 cmd=$(cfcmd); ok=1; for p in $NEWP; do case "$cmd" in *"--edge 127.0.0.1:$p"*) ;; *) ok=0 ;; esac; done
-[ "$rc" = 0 ] && [ "$ok" = 1 ] && [ "$(cfpid)" != "$c0" ] && case "$cmd" in *"--retries 2"*) true ;; *) false ;; esac \
-  && grep -q "smoke: OK" "$td/cut.out" && pass "cutover: cloudflared $c0 -> $(cfpid) on p22b ports, --retries 2, smoke OK" || fail "cutover: rc=$rc $cmd $(tail -3 "$td/cut.out")"
+n=$(grep -cE '^NAMED_(CF_EDGE_PORTS|CF_RETRIES|PATH_PROBE|PUBLIC_ALERT)=' "$A/tunnel.env")
+[ "$rc" = 0 ] && [ "$ok" = 1 ] && [ "$n" = 4 ] && grep -q '^TUNNEL_MODE=named$' "$A/tunnel.env" && [ "$(cfpid)" != "$c0" ] && case "$cmd" in *"--retries 2"*) true ;; *) false ;; esac \
+  && grep -q "smoke: OK" "$td/cut.out" && pass "cutover: gates, 4 keys once each (D3), cloudflared $c0 -> $(cfpid) on p22b ports, --retries 2, smoke OK" || fail "cutover: rc=$rc n=$n $cmd $(tail -3 "$td/cut.out")"
+c1=$(cfpid); "$D" cutover > "$td/cut2.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cfpid)" = "$c1" ] && grep -q "already cut over" "$td/cut2.out" && [ "$(grep -c '^NAMED_PATH_PROBE=' "$A/tunnel.env")" = 1 ] \
+  && pass "NEW-6: cutover rerun -> 'already cut over', no restart (pid $c1)" || fail "NEW-6 cutover rerun: rc=$rc $c1 -> $(cfpid)"
 # rollback-fast: keys out, back on old ports, forwarder stopped (checked kill), ports free
 "$D" rollback-fast > "$td/rbf.out" 2>&1; rc=$?
 cmd=$(cfcmd)
@@ -166,16 +198,42 @@ cmd=$(cfcmd)
   && case "$cmd" in *"127.0.0.1:${OLDP%% *}"*) true ;; *) false ;; esac && case "$cmd" in *--retries*) false ;; *) true ;; esac \
   && ! has "$fp" cf-edge-forward-p22b && [ ! -f "$A/cf-edge-forward-p22b.pid" ] \
   && pass "rollback-fast (D5): tunnel.env == backup, cloudflared on old ports, default retries, forwarder $fp stopped" || fail "rollback-fast: rc=$rc $cmd $(cat "$td/rbf.out")"
-# rollback-full: exact restore
+c2=$(cfpid); "$D" rollback-fast > "$td/rbf2.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cfpid)" = "$c2" ] && grep -q "already rolled back" "$td/rbf2.out" \
+  && pass "NEW-6: rollback-fast rerun -> 'already rolled back', no restart (pid $c2)" || fail "NEW-6 rollback-fast rerun: rc=$rc $c2 -> $(cfpid)"
+# rollback-full refuses while a sweep runs, before changing anything
+fakesweep 30; sw=$!
+"$D" rollback-full > "$td/rbl0.out" 2>&1; rc=$?
+[ "$rc" != 0 ] && cmp -s "$OPS/supervisor.sh" "$L/supervisor.sh" && [ -f "$A/named-tunnel/p22b-backup.path" ] \
+  && pass "NEW-4: rollback-full refuses while a sweep runs; nothing restored yet" || fail "NEW-4 rollback-full guard: rc=$rc"
+kill "$sw"; wait "$sw" 2>/dev/null
+# rollback-full: exact restore, then the backup pointer is retired
 touch "$A/tunnel_public_down.state" "$A/cf-edge-forward-p22b.log.1"
-FAKE_SWEEP=0 "$D" rollback-full > "$td/rbl.out" 2>&1; rc=$?
+"$D" rollback-full > "$td/rbl.out" 2>&1; rc=$?
 sha1=$(cd "$L" && sha256sum supervisor.sh tunnel-ready-watch.sh recover-stale-tunnel.sh tunnel-mode.sh)
 [ "$rc" = 0 ] && [ "$sha1" = "$sha0" ] && [ ! -e "$L/tunnel-public-alert.sh" ] && [ ! -e "$L/cf-edge-forward-p22b.py" ] \
   && [ ! -e "$BIN/cf-edge-forward-p22b.py" ] && [ ! -e "$A/tunnel_public_down.state" ] && ! ls "$A"/cf-edge-forward-p22b* >/dev/null 2>&1 \
   && [ ! -e "$L/.p22b-old" ] && cmp -s "$L/cf-edge-forward.py" "$BIN/cf-edge-forward.py" \
   && pass "rollback-full (D5): scripts sha256 == 0ad4ead, alert script + p22b forwarder + logs + pid + state removed" \
   || fail "rollback-full: rc=$rc $(tail -5 "$td/rbl.out")"
-has "$(cat "$A/supervisor.pid")" "supervisor.sh loop" && pass "rollback-full: supervisor restarted" || fail "rollback-full: no supervisor: pid=$(cat "$A/supervisor.pid") $(ps -eo pid,ppid,args | grep -E 'fake/|sleep' | grep -v grep)"
+has "$(cat "$A/supervisor.pid")" "supervisor.sh loop" && pass "rollback-full: supervisor restarted" || fail "rollback-full: no supervisor"
+used=$(ls -d "$A/named-tunnel/p22b-backup.path.used-"* 2>/dev/null | tail -1)
+[ ! -e "$A/named-tunnel/p22b-backup.path" ] && [ -n "$used" ] && [ "$(cat "$used")" = "$b" ] \
+  && pass "NEW-5: rollback-full retired the backup pointer ($(basename "$used"))" || fail "NEW-5: pointer still active"
+sp1=$(cat "$A/supervisor.pid"); "$D" rollback-full > "$td/rbl2.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q "already rolled back" "$td/rbl2.out" && [ "$(cat "$A/supervisor.pid")" = "$sp1" ] \
+  && pass "NEW-6: rollback-full rerun -> 'already rolled back', nothing restarted" || fail "NEW-6 rollback-full rerun: rc=$rc"
+# QA X3: an unrelated live change lands after the rollback; the next deploy must take a FRESH backup, and its
+# rollback-full must keep that change
+echo "# selftest: an unrelated live fix landed after the rollback" >> "$L/supervisor.sh"; newsha=$(sha256sum < "$L/supervisor.sh")
+sleep 1; "$D" backup >/dev/null; b2=$(cat "$A/named-tunnel/p22b-backup.path")
+"$D" install >/dev/null 2>&1; "$D" rollback-full >/dev/null 2>&1; rc=$?
+[ "$b2" != "$b" ] && [ "$rc" = 0 ] && [ "$(sha256sum < "$L/supervisor.sh")" = "$newsha" ] \
+  && pass "NEW-5 (QA X3): second deploy took a fresh backup; its rollback-full kept the later live change" || fail "NEW-5 X3: b2=$b2 rc=$rc"
+# and a pointer left over from an old deploy (89899da behaviour) is refused once live files moved on
+echo "$b" > "$A/named-tunnel/p22b-backup.path"
+"$D" backup > "$td/bk3.out" 2>&1 && fail "NEW-5: stale backup reused" || { grep -q "is stale" "$td/bk3.out" && pass "NEW-5: backup refuses a stale pointer whose files no longer match live or source" || fail "NEW-5 stale msg: $(cat "$td/bk3.out")"; }
+rm -f "$A/named-tunnel/p22b-backup.path"
 # D6: nothing called pkill
 [ ! -s "$td/pkill_calls" ] && pass "D6: no pkill call in any step" || fail "D6: pkill called: $(cat "$td/pkill_calls")"
 [ "$f" = 0 ] && { echo "p22b deploy selftest: all passed"; exit 0; } || { echo "p22b deploy selftest: $f failure(s)"; exit 1; }
