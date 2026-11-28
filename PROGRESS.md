@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-27 17:30 UTC (cuda-stacker QA e6ff72b N1-N5 fixes, off-live, not deployed)
+Last updated: 2026-11-28 03:00 UTC (cuda-stacker QA eb4ece1 M1-M3 nits, off-live, not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -220,6 +220,13 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
     or the noise floor is non-finite; CPU path untouched.
   - N5: 3.14 blocker is the NumPy 2.1.3 pin. Kit version + synthetic data v2 in results/summary; older zips not
     comparable.
+- QA eb4ece1 (PASS WITH NITS; /workspace/reviewer/starparty/qa_cuda_eb4ece1.md) fixed; Justin keeps the eb4ece1 zip.
+  New tests fail on eb4ece1 and pass now (/workspace/astro/cuda-bench/fails-before-eb4ece1.txt):
+  - M1: owner.pid of 0, a negative number, or > 2**31-1 (e.g. 99999999999) is kept; pid_alive never raises;
+    a liveness error keeps the folder; a sweep exception in main is a warning, not a crash.
+  - M2: SUSPECT when per-stack GPU time > 1.3 x k x the x1 time (a full GPU already slows about linearly with k).
+    SUSPECT does not count as a fit; the run stops there. README matches the code.
+  - M3: setup.ps1 writes python-for-nvidia-setting.txt from Python as UTF-8 with a BOM (non-ASCII user names).
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.
