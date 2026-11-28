@@ -305,6 +305,59 @@ def test_stale_sweep_skips_its_own_folder_and_parents(tmp_path, monkeypatch):
     assert bench.sweep_stale_temp(tmp_path, log=lambda m: None) == 0 and kit.exists()
 
 
+def test_stale_sweep_keeps_out_of_range_owner_pids(tmp_path):
+    """QA eb4ece1 M1: 0, a negative PID, or anything above 2**31-1 (e.g. 99999999999) must be kept, not crash."""
+    bench = _bench_module()
+    for name, pid in (("zero", "0"), ("neg", "-5"), ("huge", "99999999999")):
+        d = tmp_path / f"spcb-run-{name}"
+        d.mkdir()
+        (d / "owner.pid").write_text(pid)
+        (d / "f").write_bytes(b"x" * 100)
+    assert bench.sweep_stale_temp(tmp_path, log=lambda m: None) == 0
+    assert (tmp_path / "spcb-run-zero").exists()
+    assert (tmp_path / "spcb-run-neg").exists()
+    assert (tmp_path / "spcb-run-huge").exists()
+    bench.pid_alive(0)
+    bench.pid_alive(-5)
+    bench.pid_alive(99999999999)
+
+
+def test_stale_sweep_keeps_the_folder_when_liveness_check_raises(tmp_path, monkeypatch):
+    bench = _bench_module()
+    d = tmp_path / "spcb-run-err"
+    d.mkdir()
+    (d / "owner.pid").write_text("1234")
+    (d / "f").write_bytes(b"keep-me")
+    def boom(pid):
+        raise OverflowError("signed integer is greater than maximum")
+    monkeypatch.setattr(bench, "pid_alive", boom)
+    assert bench.sweep_stale_temp(tmp_path, log=lambda m: None) == 0 and d.exists()
+
+
+def test_huge_owner_pid_does_not_crash_a_later_run(tmp_path):
+    """The original crash: every later run died in os.kill / OpenProcess before doing any work."""
+    d = tmp_path / "tmp" / "spcb-run-x"
+    d.mkdir(parents=True)
+    (d / "owner.pid").write_text("99999999999")
+    (d / "payload").write_text("keep")
+    p, res, summary, tdir = _run(tmp_path, "--frames", "2", "--cpu-only", "--cpu-concurrency", "1")
+    assert p.returncode == 0, p.stdout[-4000:] + p.stderr[-2000:]
+    assert (d / "payload").exists() and "Traceback" not in p.stdout and "OverflowError" not in (p.stderr + p.stdout)
+    assert res["temp_deleted"] is True
+    assert d.exists()  # the corrupt leftover is kept
+
+
+def test_a_sweep_failure_is_a_warning_and_the_run_continues(tmp_path):
+    p, res, summary, tdir = _run(tmp_path, "--frames", "2", "--cpu-only", "--cpu-concurrency", "1",
+                                 env_extra={"STARPARTY_BENCH_TEST_SWEEP_FAIL": "1"})
+    assert p.returncode == 0, p.stdout[-4000:]
+    assert "WARNING: could not look for leftover temp folders" in p.stdout
+    assert "test sweep failure" in p.stdout
+    assert res["stale_temp_freed_bytes"] == 0
+    _assert_clean(res, tdir)
+
+
+
 class _FakeKernel32:
     def __init__(self):
         self.calls = []
@@ -350,10 +403,30 @@ def _pwsh():
     return None
 
 
-FAKE_PY = """#!/bin/sh
+FAKE_PY = r"""#!/bin/sh
 if [ "$1" = "-c" ]; then echo "3 12 1"; exit 0; fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
-  if [ -n "$MAKE_VENV" ]; then mkdir -p venv/Scripts; printf '#!/bin/sh\ncase "$*" in *--check*) if [ -n "$CHECK_OK" ]; then echo "CUDA OK: fake"; exit 0; fi; echo "CUDA NOT usable: no CUDA device"; exit 1;; -c*) echo "C:\\\\Users\\\\j\\\\Python312\\\\python.exe"; exit 0;; esac\nexit 0\n' > venv/Scripts/python.exe; chmod +x venv/Scripts/python.exe; fi
+  if [ -n "$MAKE_VENV" ]; then
+    mkdir -p venv/Scripts
+    cat > venv/Scripts/python.exe << 'VENVPY'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in *--check*)
+    if [ -n "$CHECK_OK" ]; then echo "CUDA OK: fake"; exit 0; fi
+    echo "CUDA NOT usable: no CUDA device"; exit 1
+  ;; esac
+done
+if [ "$1" = "-c" ]; then
+  dest=""; for a in "$@"; do dest="$a"; done
+  if [ -n "$dest" ] && [ "$dest" != "-c" ]; then
+    python3 -c "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('C:\\\\Users\\\\Jérôme\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python312\\\\python.exe', encoding='utf-8-sig')" "$dest"
+    exit $?
+  fi
+fi
+exit 0
+VENVPY
+    chmod +x venv/Scripts/python.exe
+  fi
   exit 0
 fi
 exit 0
@@ -399,6 +472,9 @@ def test_setup_and_run_scripts_and_readme():
     assert "NumPy 2.1.3 has no 3.14 build" in ps
     assert "pick  venv\\Scripts\\python.exe" not in rd  # QA e6ff72b N2: that file is only a launcher
     assert "sys._base_executable" in ps and "python-for-nvidia-setting.txt" in ps
+    assert "utf-8-sig" in ps and "Encoding ASCII" not in ps  # QA eb4ece1 M3
+    assert "1.3 x k" in rd and "Neither is counted as \"fits\"" in rd
+    assert "the run stops there" in rd and "2x slower" not in rd
 
 
 def test_not_comparable_levels_are_marked_in_the_summary():
@@ -471,16 +547,58 @@ def test_spill_check_assumes_a_context_size_when_it_cannot_measure():
     assert out["spilled"] and "(assumed)" in out["spill_reason"] and out["cuda_context_measured"] is False
 
 
+def _finish_times(k, phase_s, x1_phase_s=10.0, pool_now=1):
+    """Run _finish_level with synthetic GPU-phase times (seconds per stack)."""
+    import argparse
+    bench = _bench_module()
+    results = [{"ok": True, "frames": 3, "total_s": phase_s,
+                "times": {"debayer": 0.0, "warp": 0.0, "integrate": phase_s},
+                "gpu_pool_peak_bytes": pool_now} for _ in range(k)]
+    lv = {"backend": "cuda", "concurrency": k, "frames_per_stack": 3, "wall_s": 1.0, "ok": True, "oom": False,
+          "stacks": results, "gpu_pool_peak_concurrent_bytes": pool_now}
+    args = argparse.Namespace(device_total_bytes=12 * GB, gpu_x1_phase_s=x1_phase_s)
+    return bench._finish_level(lv, results, results, "cuda", None, 0, k, 1.0, lambda m: None, args)
+
+
+def test_linear_slowdown_at_x4_is_not_suspect():
+    """QA eb4ece1 M2: a healthy saturated GPU slows about linearly with k; x4 at 4x the x1 time is fine."""
+    out = _finish_times(4, phase_s=40.0, x1_phase_s=10.0)
+    assert not out.get("suspect_spill"), out.get("suspect_reason")
+
+
+def test_6x_slowdown_at_x4_is_suspect():
+    """x4 at 6x the x1 time is slower than 1.3 x 4 x x1 (52 s), so it is SUSPECT."""
+    out = _finish_times(4, phase_s=60.0, x1_phase_s=10.0)
+    assert out["suspect_spill"] and "1.3x" in out["suspect_reason"]
+    assert out["gpu_phase_s_per_stack"] == 60.0
+
+
 def test_much_slower_gpu_steps_when_sharing_are_flagged_suspect(tmp_path):
+    """End to end: a large added delay at x2 is more than 1.3 x 2 x x1, is SUSPECT, and is not counted as a fit."""
     p, res, summary, tdir = _run(tmp_path, "--frames", "3", "--concurrency", "1,2", "--skip-cpu",
                                  env_extra={"STARPARTY_BENCH_TEST_SLOW_GPU": "30"})
     assert p.returncode == 0, p.stdout[-3000:]
     x1, x2 = res["levels"]
-    assert not x1.get("suspect_spill") and x2["suspect_spill"] and "> 2x" in x2["suspect_reason"]
-    assert x2["gpu_phase_s_per_stack"] > 2 * x1["gpu_phase_s_per_stack"]
+    assert not x1.get("suspect_spill") and x2["suspect_spill"]
+    assert "1.3x" in x2["suspect_reason"]
+    assert x2["gpu_phase_s_per_stack"] > 1.3 * 2 * x1["gpu_phase_s_per_stack"]
     assert "SUSPECT" in summary
+    assert res["max_gpu_concurrency_ok"] == 1 and res["gpu_suspect_at"] == 2
+    assert "without spilling or a suspect slow-down" in summary
     assert 0 < x2["gpu_pool_peak_concurrent_bytes"] <= x2["gpu_pool_peak_sum_bytes"]
     _assert_clean(res, tdir)
+
+
+def test_write_nvidia_python_path_keeps_non_ascii_characters(tmp_path):
+    """QA eb4ece1 M3: a path with a non-ASCII user name must be written as UTF-8, not ASCII '?'."""
+    bench = _bench_module()
+    dest = tmp_path / "python-for-nvidia-setting.txt"
+    path = r"C:\Users\Jérôme\AppData\Local\Programs\Python\Python312\python.exe"
+    assert bench.write_nvidia_python_path(dest, path) == path
+    raw = dest.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    assert dest.read_text(encoding="utf-8-sig") == path
+    assert b"?" not in raw[3:]
 
 
 @pytest.mark.skipif(_pwsh() is None, reason="PowerShell (pwsh) not installed")
@@ -496,4 +614,8 @@ def test_setup_ps1_prints_the_base_python_for_the_nvidia_setting(tmp_path):
                        env=env, cwd=str(tmp_path), timeout=120)
     assert p.returncode == 0, p.stdout
     assert "the program to add is:" in p.stdout and "Python312" in p.stdout and "Setup finished" in p.stdout
-    assert "Python312" in (tmp_path / "python-for-nvidia-setting.txt").read_text()
+    note = tmp_path / "python-for-nvidia-setting.txt"
+    raw = note.read_bytes()
+    text = note.read_text(encoding="utf-8-sig")
+    assert raw.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM so PS 5.1 Get-Content -Encoding UTF8 is correct
+    assert "Jérôme" in text and "Jérôme" in p.stdout and "?" not in text

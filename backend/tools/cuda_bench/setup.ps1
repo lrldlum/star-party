@@ -72,10 +72,12 @@ if ($LASTEXITCODE -ne 0) {
           "  To measure the CPU alone meanwhile: run_benchmark.bat --cpu-only")
 }
 # 5) the real python.exe that runs CUDA: venv\Scripts\python.exe is only a launcher that starts the base Python,
-#    so an NVIDIA per-program setting must name the base file (README step 5)
-$base = & $vpy -c "import sys; print(sys._base_executable)" 2>$null | Select-Object -First 1
-if ($LASTEXITCODE -eq 0 -and $base) {
-    Set-Content -LiteralPath (Join-Path $PSScriptRoot "python-for-nvidia-setting.txt") -Value $base -Encoding ASCII
+#    so an NVIDIA per-program setting must name the base file (README step 5). Written from Python as UTF-8 with a
+#    BOM (QA eb4ece1 M3) so a non-ASCII Windows user name is not turned into "?".
+$note = Join-Path $PSScriptRoot "python-for-nvidia-setting.txt"
+& $vpy -c "import sys, pathlib; pathlib.Path(sys.argv[1]).write_text(sys._base_executable, encoding='utf-8-sig')" $note 2>$null
+if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $note)) {
+    $base = Get-Content -LiteralPath $note -Encoding UTF8 -TotalCount 1
     Say ""
     Say "For the optional NVIDIA setting (README step 5) the program to add is:"
     Say "  $base"

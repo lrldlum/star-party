@@ -31,7 +31,8 @@ Steps
       to "Prefer No Sysmem Fallback" > Apply. Do NOT pick venv\Scripts\python.exe: that is only a launcher, the GPU
       work runs in the python.exe above.
    (The benchmark also flags a level as SPILLED/INVALID if GPU memory gets about 93 % full, and SUSPECT if the GPU
-   steps run more than 2x slower than a single stack; neither is counted as "fits".)
+   steps at k stacks take more than about 1.3 x k times a single stack -- a healthy full GPU only slows about
+   linearly with k. Neither is counted as "fits", and the run stops there.)
 6. Double-click run_benchmark.bat (SmartScreen again: More info > Run anyway). Leave it alone; the laptop is kept
    awake while it runs. To stop early, press Ctrl-C in the window. Please don't close the window instead.
 7. When it finishes, Notepad opens summary.txt. In the same folder, results\<date-time>\, are log.txt and

@@ -555,7 +555,8 @@ def _collect(q, procs, results, k, deadline):
 
 SPILL_FRACTION = 0.93  # QA e6ff72b N3: WDDM keeps headroom, a spilling card can level off below 97 %
 CONTEXT_BYTES_ASSUMED = 0.5 * 1024 ** 3  # per process, when nvidia-smi can't measure it
-SLOW_FACTOR = 2.0  # GPU phase time per stack vs the x1 level
+SLOW_FACTOR = 1.3  # QA eb4ece1 M2: flag only when slower than ~1.3 x k x the x1 time
+                   # (a healthy saturated GPU already slows about linearly with k)
 GPU_PHASES = ("debayer", "warp", "integrate")
 
 
@@ -608,11 +609,18 @@ def _finish_level(level, ok, results, backend, smi, base_used, k, wall, log, arg
             ref = getattr(args, "gpu_x1_phase_s", None) if args is not None else None
             if k == 1 and args is not None and ref is None:
                 args.gpu_x1_phase_s = phase
-            elif ref and k > 1 and phase > SLOW_FACTOR * ref:
-                level["suspect_spill"] = True
-                level["suspect_reason"] = (f"GPU steps took {phase:.1f} s per stack vs {ref:.1f} s alone "
-                                           f"(> {SLOW_FACTOR:.0f}x): possible spill to system RAM or throttling; "
-                                           "check the temperature/clock line")
+            elif ref and k > 1:
+                # A full GPU time-slices: k stacks each take about k x the x1 time with no spill.
+                # Only a much larger slow-down (spill over PCIe, or heavy throttling) is SUSPECT.
+                limit = SLOW_FACTOR * k * ref
+                level["gpu_phase_limit_s"] = round(limit, 3)
+                if phase > limit:
+                    level["suspect_spill"] = True
+                    level["suspect_reason"] = (
+                        f"GPU steps took {phase:.1f} s per stack vs {ref:.1f} s alone "
+                        f"(x{k} would be about {k * ref:.1f} s if the GPU were just full; "
+                        f"more than {SLOW_FACTOR:.1f}x that): possible spill to system RAM or throttling; "
+                        "check the temperature/clock line")
     errs = [r.get("error") for r in results if r.get("error")]
     if errs:
         level["errors"] = errs
@@ -656,6 +664,14 @@ def parity(cpu_final: Path, gpu_final: Path, cpu_level: dict, gpu_level: dict, s
 
 def _gb(b):
     return f"{b / 1024 ** 3:.2f} GB" if b is not None else "n/a"
+
+
+def write_nvidia_python_path(dest, executable=None) -> str:
+    """Write the real python.exe (sys._base_executable on Windows) as UTF-8 with a BOM, so a non-ASCII
+    Windows user name survives in python-for-nvidia-setting.txt (QA eb4ece1 M3)."""
+    text = executable if executable is not None else getattr(sys, "_base_executable", sys.executable)
+    Path(dest).write_text(text, encoding="utf-8-sig")
+    return text
 
 
 SYNTH_DATA_VERSION = 2  # 2 = fixed hot-pixel map + >= 400 stars (since e6ff72b); bump when frames or rules change
@@ -741,9 +757,11 @@ def summary_text(R: dict) -> str:
                      f"{lv.get('gpu_clock_sm_max_mhz')} MHz, max {lv.get('gpu_power_max_w')} W")
         if lv.get("spilled"):
             L.append(f"      SPILLED/INVALID: {lv['spill_reason']}. Not counted below.")
-    L.append(f"  Max concurrent GPU stacks that finished without spilling: {R.get('max_gpu_concurrency_ok')}"
+    L.append(f"  Max concurrent GPU stacks that finished without spilling or a suspect slow-down: "
+             f"{R.get('max_gpu_concurrency_ok')}"
              + ("  (stopped at the first out-of-memory)" if R.get("gpu_oom_at") else "")
-             + ("  (stopped at the first spilled level)" if R.get("gpu_spill_at") else ""))
+             + ("  (stopped at the first spilled level)" if R.get("gpu_spill_at") else "")
+             + ("  (stopped at the first suspect slow-down)" if R.get("gpu_suspect_at") else ""))
     L.append("")
     p = R.get("parity")
     if p:
@@ -825,26 +843,44 @@ def install_console_close_handler(cleanup, kernel32=None):
     return handler
 
 
-def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if sys.platform == "win32":
-        import ctypes
-        k = ctypes.windll.kernel32
-        h = k.OpenProcess(0x1000, 0, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not h:
-            return False
-        code = ctypes.c_ulong()
-        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
-        k.CloseHandle(h)
-        return bool(ok) and code.value == 259  # STILL_ACTIVE
+MAX_PID = 2 ** 31 - 1  # QA eb4ece1 M1: larger (or non-positive) values are not PIDs we would have written
+
+
+def _pid_check_errors():
+    errs = [OverflowError, ValueError, OSError, TypeError]
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
+        import ctypes
+        errs.append(ctypes.ArgumentError)
+    except Exception:
+        pass
+    return tuple(errs)
+
+
+def pid_alive(pid: int) -> bool:
+    """True if a process with this PID is running. Never raises: a weird or huge PID is treated as not running
+    here, but the sweep refuses to delete those folders (it only deletes a normal, clearly-dead PID)."""
+    try:
+        if not isinstance(pid, int) or pid <= 0 or pid > MAX_PID:
+            return False
+        if sys.platform == "win32":
+            import ctypes
+            k = ctypes.windll.kernel32
+            h = k.OpenProcess(0x1000, 0, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return False
+            code = ctypes.c_ulong()
+            ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+            k.CloseHandle(h)
+            return bool(ok) and code.value == 259  # STILL_ACTIVE
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
         return True
-    return True
+    except _pid_check_errors():
+        return False
 
 
 def _dir_bytes(d: Path) -> int:
@@ -867,6 +903,8 @@ def sweep_stale_temp(root: Path, log=print) -> int:
     Only a folder with an owner.pid (written by benchmark.py right after creating it) naming a process that is no
     longer running is deleted. Never by age, never a folder without owner.pid, never this script's own folder or one
     of its parents (QA e6ff72b N1: the unzipped kit is named starparty-cuda-bench-<sha>). Returns bytes freed."""
+    if os.environ.get("STARPARTY_BENCH_TEST_SWEEP_FAIL"):  # test hook: a sweep error must not crash the run
+        raise RuntimeError("test sweep failure")
     freed = 0
     protected = {HERE.resolve(), *HERE.resolve().parents}
     try:
@@ -880,7 +918,15 @@ def sweep_stale_temp(root: Path, log=print) -> int:
             pid = int((d / "owner.pid").read_text().strip())
         except (OSError, ValueError):
             continue  # no (readable) owner.pid: not provably ours, keep it
-        if pid == os.getpid() or pid_alive(pid):
+        # QA eb4ece1 M1: 0, negative, or > 2**31-1 is not a PID we write; keep the folder. A liveness
+        # check that raises (OverflowError / OpenProcess ArgumentError on a huge number) also keeps it.
+        if pid <= 0 or pid > MAX_PID:
+            continue
+        try:
+            gone = pid != os.getpid() and not pid_alive(pid)
+        except _pid_check_errors():
+            continue
+        if not gone:
             continue
         size = _dir_bytes(d)
         shutil.rmtree(d, ignore_errors=True)
@@ -944,7 +990,11 @@ def main(argv=None) -> int:
         log_f.flush()
 
     temp_root = Path(args.temp_dir) if args.temp_dir else Path(tempfile.gettempdir())
-    freed = sweep_stale_temp(temp_root, log=log)
+    try:
+        freed = sweep_stale_temp(temp_root, log=log)
+    except Exception as exc:  # QA eb4ece1 M1: a sweep bug must not stop the benchmark
+        log(f"WARNING: could not look for leftover temp folders ({exc.__class__.__name__}: {exc}); continuing")
+        freed = 0
     tmp = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=str(temp_root)))
     (tmp / "owner.pid").write_text(str(os.getpid()))
     done = threading.Event()
@@ -1093,10 +1143,18 @@ def _run_all(args, R, tmp, cpu_levels, gpu_levels, log, failed_levels) -> int:
             levels[("cuda", k)] = lv
             if fin and lv["ok"]:
                 finals["cuda"] = fin
-            if lv.get("spilled"):
-                R["gpu_spill_at"] = k
-                log(f"GPU memory was full at {k} stacks (Windows may have used system RAM); this level is not "
-                    f"counted and the run stops here (max without spilling: {R['max_gpu_concurrency_ok']}).")
+            if lv.get("spilled") or lv.get("suspect_spill"):
+                # QA eb4ece1 M2: SUSPECT does not count as a fit (README and code must agree).
+                if lv.get("spilled"):
+                    R["gpu_spill_at"] = k
+                    log(f"GPU memory was full at {k} stacks (Windows may have used system RAM); this level is not "
+                        f"counted and the run stops here (max without spilling or a suspect slow-down: "
+                        f"{R['max_gpu_concurrency_ok']}).")
+                else:
+                    R["gpu_suspect_at"] = k
+                    log(f"GPU steps at {k} stacks were much slower than a single stack (possible spill to "
+                        f"system RAM or throttling); this level is not counted and the run stops here "
+                        f"(max without spilling or a suspect slow-down: {R['max_gpu_concurrency_ok']}).")
                 break
             if lv["ok"]:
                 R["max_gpu_concurrency_ok"] = k
