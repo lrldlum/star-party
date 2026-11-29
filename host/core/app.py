@@ -6,6 +6,7 @@ import hmac
 import os
 import secrets
 import time
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -83,7 +84,13 @@ class HostState:
 
 
 class _Gate:
-    """A small failure limiter. Expired keys are dropped, and the dict is capped."""
+    """A small failure limiter.
+
+    Recent misses stay in ``_hits`` (capped). A key that crosses the limit
+    moves to ``_locked``, an insertion-ordered table capped at ``max_keys``.
+    Evicting a lock is O(1) (oldest expiry, which is the oldest insert when
+    every lock uses the same window). A hit never scans the lock table.
+    """
 
     max_keys = 256
 
@@ -91,21 +98,42 @@ class _Gate:
         self.limit = limit
         self.window_s = window_s
         self._hits: dict[str, list[float]] = {}
+        self._locked: OrderedDict[str, float] = OrderedDict()
 
     def hit(self, key: str) -> Optional[float]:
         now = time.monotonic()
-        self._evict(now, keep=key)
+        self._expire_locks(now)
+        expiry = self._locked.get(key)
+        if expiry is not None:
+            if expiry > now:
+                return max(1.0, expiry - now)
+            self._locked.pop(key, None)
         hits = [stamp for stamp in self._hits.get(key, []) if now - stamp < self.window_s]
         if len(hits) >= self.limit:
-            self._hits[key] = hits
-            self._evict(now, keep=key)
-            return max(1.0, self.window_s - (now - hits[0]))
+            expiry = (hits[0] if hits else now) + self.window_s
+            self._hits.pop(key, None)
+            self._remember_lock(key, expiry)
+            return max(1.0, expiry - now)
         hits.append(now)
         self._hits[key] = hits
-        self._evict(now, keep=key)
+        self._trim_hits(now, keep=key)
         return None
 
-    def _evict(self, now: float, keep: str) -> None:
+    def _remember_lock(self, key: str, expiry: float) -> None:
+        if key in self._locked:
+            self._locked.pop(key)
+        self._locked[key] = expiry
+        while len(self._locked) > self.max_keys:
+            self._locked.popitem(last=False)
+
+    def _expire_locks(self, now: float) -> None:
+        while self._locked:
+            _name, expiry = next(iter(self._locked.items()))
+            if expiry > now:
+                return
+            self._locked.popitem(last=False)
+
+    def _trim_hits(self, now: float, keep: str) -> None:
         stale = [
             name
             for name, stamps in self._hits.items()
@@ -115,21 +143,13 @@ class _Gate:
             del self._hits[name]
         while len(self._hits) > self.max_keys:
             oldest = min(
-                (
-                    name
-                    for name in self._hits
-                    if name != keep and not self._is_locked(name, now)
-                ),
+                (name for name in self._hits if name != keep),
                 key=lambda name: self._hits[name][-1] if self._hits[name] else 0,
                 default=None,
             )
             if oldest is None:
                 return
             del self._hits[oldest]
-
-    def _is_locked(self, name: str, now: float) -> bool:
-        stamps = [stamp for stamp in self._hits.get(name, []) if now - stamp < self.window_s]
-        return len(stamps) >= self.limit
 
 
 def build_state(

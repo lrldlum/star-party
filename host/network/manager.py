@@ -24,6 +24,7 @@ from host.core.ports import (
     busy_message,
     chosen_port,
     parse_port,
+    resolve_uploader_port,
 )
 from host.core.stubs import NoPrivateAddress
 from host.network.clock import RealClock
@@ -253,12 +254,15 @@ class NetworkManager:
         self._origin_port = port
         self._origin_live = True
 
+    def _reserved_ports(self) -> set[int]:
+        return _reserved_ports(self._config, self.port)
+
     def _ephemeral_origin(self) -> int:
         for _ in range(8):
             candidate = bind_host_socket("127.0.0.1", 0, fallback=False)
             chosen = chosen_port(candidate)
             candidate.close()
-            if chosen not in {self.port, DEFAULT_PORT}:
+            if chosen not in self._reserved_ports():
                 return chosen
         raise PortError("tunnel.origin_port: could not choose an ephemeral port.")
 
@@ -306,11 +310,26 @@ class NetworkManager:
         )
 
 
-def _pinned_origin(config: Mapping[str, object], host_port: int) -> int | None:
-    """``tunnel.origin_port`` when the user set one. None means ephemeral.
+def _reserved_ports(config: Mapping[str, object] | None, host_port: int) -> set[int]:
+    """Ports a tunnel origin must not use.
 
-    A pin equal to the host port is not usable. The caller logs that and
-    picks an ephemeral port instead of refusing to start.
+    Always includes 8741, the host port that is actually bound, and the
+    uploader port that is actually in use (config or env, else 8742).
+    """
+    reserved = {DEFAULT_PORT, int(host_port)}
+    try:
+        reserved.add(int(resolve_uploader_port(config)))
+    except Exception:
+        reserved.add(DEFAULT_UPLOADER_PORT)
+    return {port for port in reserved if port > 0}
+
+
+def _pinned_origin(config: Mapping[str, object], host_port: int) -> int | None:
+    """``tunnel.origin_port`` when the user set a usable pin. None means ephemeral.
+
+    A reserved pin (8741, the live host port, or the live uploader port) is
+    treated like a busy pin: warn and let the caller pick an ephemeral port.
+    Startup must not crash.
     """
     tunnel = config.get("tunnel") if isinstance(config, Mapping) else None
     if not isinstance(tunnel, Mapping) or "origin_port" not in tunnel:
@@ -323,10 +342,12 @@ def _pinned_origin(config: Mapping[str, object], host_port: int) -> int | None:
     port = parse_port(raw, "tunnel.origin_port")
     if port == 0:
         return None
-    if port == host_port or port == DEFAULT_UPLOADER_PORT:
-        raise PortError(
-            f"tunnel.origin_port {port} must not be the host port or the uploader port."
+    if port in _reserved_ports(config, host_port):
+        _LOG.warning(
+            "tunnel.origin_port %s is reserved. Using an ephemeral port.",
+            port,
         )
+        return None
     return port
 
 

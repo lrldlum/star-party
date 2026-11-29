@@ -106,15 +106,42 @@ def test_new21_chosen_origin_is_not_saved_and_a_busy_pin_falls_back(managers, tm
     assert "tunnel.origin_port" in caplog.text
 
 
-def test_new25_origin_pin_cannot_be_the_host_or_uploader_port(managers) -> None:
-    """NEW-25: a pin on the host port or the uploader port is rejected."""
-    from host.core.ports import DEFAULT_UPLOADER_PORT, PortError
+def test_new25_origin_pin_cannot_be_the_host_or_uploader_port(managers, caplog) -> None:
+    """NEW-25b: a reserved pin warns and falls back. It must not crash startup."""
+    import logging
+
+    from host.core.ports import DEFAULT_UPLOADER_PORT
 
     port = free_port()
-    for pinned in (port, DEFAULT_UPLOADER_PORT):
-        config = {"port": port, "tunnel": {"origin_port": pinned}}
-        with pytest.raises(PortError, match="tunnel.origin_port"):
-            create_manager(config, FakePlatform(), port)
+    while port == DEFAULT_UPLOADER_PORT:
+        port = free_port()
+    uploader = free_port()
+    while uploader in {port, DEFAULT_PORT, DEFAULT_UPLOADER_PORT}:
+        uploader = free_port()
+    cases = [
+        ({"port": port, "tunnel": {"origin_port": port}}, port),
+        ({"port": port, "tunnel": {"origin_port": DEFAULT_UPLOADER_PORT}}, DEFAULT_UPLOADER_PORT),
+        ({"port": port, "tunnel": {"origin_port": DEFAULT_PORT}}, DEFAULT_PORT),
+        (
+            {"port": port, "status_port": uploader, "tunnel": {"origin_port": uploader}},
+            uploader,
+        ),
+    ]
+    for config, pinned in cases:
+        caplog.clear()
+        caplog.set_level(logging.WARNING, logger="host.network")
+        manager = create_manager(config, FakePlatform(), port)
+        managers.append(manager)
+        assert isinstance(manager.origin_port, int)
+        assert manager.origin_port != pinned
+        assert manager.origin_port not in {port, DEFAULT_PORT}
+        if "status_port" in config:
+            assert manager.origin_port != config["status_port"]
+        else:
+            assert manager.origin_port != DEFAULT_UPLOADER_PORT
+        assert config["tunnel"]["origin_port"] == pinned
+        assert "tunnel.origin_port" in caplog.text
+        assert "ephemeral" in caplog.text
 
 
 def test_new24_origin_listens_only_while_the_tunnel_is_up(managers, tmp_path, monkeypatch) -> None:

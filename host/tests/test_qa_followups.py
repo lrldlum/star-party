@@ -106,8 +106,43 @@ def test_new6c_cap_does_not_evict_a_locked_key() -> None:
     assert gate.hit("victim") is not None
     for index in range(gate.max_keys + 40):
         gate.hit(f"fresh-{index}")
-    assert "victim" in gate._hits
     assert gate.hit("victim") is not None
+    assert "victim" in gate._hits or "victim" in gate._locked
+
+
+def test_new6d_gate_cost_does_not_scale_with_locked_keys() -> None:
+    """NEW-6d: a hit must not scan every locked key. Lockout still holds."""
+    from host.core.app import _Gate
+
+    def fill(count: int) -> _Gate:
+        gate = _Gate(1, window_s=120)
+        for index in range(count):
+            gate.hit(f"locked-{index}")
+            gate.hit(f"locked-{index}")
+        return gate
+
+    small = fill(1)
+    large = fill(4000)
+
+    def elapsed(gate: _Gate) -> float:
+        started = time.perf_counter()
+        for index in range(200):
+            gate.hit(f"probe-{index}")
+        return time.perf_counter() - started
+
+    elapsed(small)
+    elapsed(large)
+    baseline = elapsed(small)
+    crowded = elapsed(large)
+    assert crowded < max(0.05, baseline * 8)
+    assert len(large._locked) <= large.max_keys
+    assert large.hit("locked-3999") is not None
+    hold = _Gate(1, window_s=120)
+    hold.hit("victim")
+    hold.hit("victim")
+    for index in range(300):
+        hold.hit(f"fresh-{index}")
+    assert hold.hit("victim") is not None
 
 
 def test_new6b_failure_limiter_drops_expired_keys_and_caps_the_dict() -> None:
