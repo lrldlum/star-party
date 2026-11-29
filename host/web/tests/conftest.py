@@ -24,9 +24,40 @@ def mock():
         running.close()
 
 
-@pytest.fixture(scope="session")
+def _require_module(name: str):
+    if os.environ.get("CI", "").lower() == "true":
+        return __import__(name, fromlist=["*"])
+    return pytest.importorskip(name)
+
+
+def _release_playwright_loop() -> None:
+    """Drop the loop Playwright's sync dispatcher leaves on this thread.
+
+    The browser fixture is module-scoped so this runs when the web module
+    ends, before later tests. A session-scoped browser stayed up through
+    backend tests, and asyncio.run() then refused to start.
+    """
+    import asyncio
+
+    try:
+        running = asyncio.events._get_running_loop()
+    except Exception:
+        running = None
+    if running is not None and not running.is_closed():
+        try:
+            running.stop()
+        except Exception:
+            pass
+        try:
+            asyncio.events._set_running_loop(None)
+        except Exception:
+            pass
+    asyncio.set_event_loop(None)
+
+
+@pytest.fixture(scope="module")
 def browser():
-    pytest.importorskip("playwright.sync_api")
+    _require_module("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
     playwright = sync_playwright().start()
@@ -37,12 +68,15 @@ def browser():
         )
     except Exception as exc:
         playwright.stop()
+        if os.environ.get("CI", "").lower() == "true":
+            pytest.fail(f"Chromium is not available ({type(exc).__name__}: {exc})")
         pytest.skip(f"Chromium is not available ({type(exc).__name__})")
     try:
         yield launched
     finally:
         launched.close()
         playwright.stop()
+        _release_playwright_loop()
 
 
 class PageEnv:

@@ -249,8 +249,12 @@ def _wait_port(port: int, timeout: float = 8) -> None:
 
 @pytest.mark.sim
 def test_smb_write_sim_receives_no_mutating_command(tmp_path: Path, monkeypatch):
-    pytest.importorskip("impacket")
-    smbprotocol = pytest.importorskip("smbprotocol")
+    if os.environ.get("CI", "").lower() == "true":
+        import impacket  # noqa: F401
+        import smbprotocol
+    else:
+        pytest.importorskip("impacket")
+        smbprotocol = pytest.importorskip("smbprotocol")
     from smbprotocol.connection import Connection
     from smbprotocol.header import Commands
 
@@ -334,7 +338,10 @@ def test_smb_write_sim_receives_no_mutating_command(tmp_path: Path, monkeypatch)
 @pytest.mark.sim
 def test_real_size_frame_over_a_throttled_link(tmp_path: Path):
     """52,188,480-byte light through qa/throttle_proxy.py in front of the writable sim."""
-    pytest.importorskip("impacket")
+    if os.environ.get("CI", "").lower() == "true":
+        import impacket  # noqa: F401
+    else:
+        pytest.importorskip("impacket")
     share = tmp_path / "share"
     path = share / "Autorun/Light/M42/Light_M42_60.0s_Bin1_gain100_20261121-213012_-10.0C_0013.fit"
     size = write_fits(path, naxis1=6248, naxis2=4176, pattern=3, mtime=time.time() - 30)

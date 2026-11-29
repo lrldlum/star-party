@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Mapping
 
 from host.contracts.network import LanInfo, TunnelInfo
-from host.core.ports import PortError, bind_host_socket, busy_message, chosen_port, parse_port
+from host.core.ports import DEFAULT_PORT, PortError, bind_host_socket, busy_message, chosen_port, parse_port
 from host.core.stubs import NoPrivateAddress
 from host.network.clock import RealClock
 from host.network.lan import choose_lan, select_candidates
@@ -167,7 +167,7 @@ class NetworkManager:
                 raise
 
     def close(self) -> None:
-        """Stop the tunnel and release the origin listener if core did not take it."""
+        """Stop the tunnel and release the origin listener if the server did not take it."""
         self.stop_tunnel()
         self._release_origin_socket()
 
@@ -196,7 +196,7 @@ class NetworkManager:
             for _ in range(8):
                 candidate = bind_host_socket("127.0.0.1", 0, fallback=False)
                 chosen = chosen_port(candidate)
-                if chosen not in {self.port, 8741}:
+                if chosen not in {self.port, DEFAULT_PORT}:
                     sock = candidate
                     break
                 candidate.close()

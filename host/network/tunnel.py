@@ -1,7 +1,10 @@
 """cloudflared quick-tunnel process manager.
 
-The command is ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>
---metrics 127.0.0.1:<metrics>``. There is no named tunnel, no credentials file,
+The command is ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<origin>
+--metrics 127.0.0.1:<metrics>``. ``port`` is the origin ``NetworkManager``
+already bound (``config["tunnel"]["origin_port"]``, or an ephemeral loopback
+port written back there). It is not the host's public port. There is no
+named tunnel, no credentials file,
 and no download. The only line this module logs is the public trycloudflare URL.
 
 Unexpected exits restart with backoff 2, 4, 8, ... seconds, capped at 60.

@@ -1,14 +1,11 @@
 name: windows
 
 on:
-  pull_request:
-    branches: [host-app-alpha]
+  workflow_dispatch:
   push:
-    branches: [host-win-pkg]
     tags:
       - "v*"
       - "host-alpha-*"
-  workflow_dispatch:
 
 permissions:
   contents: read

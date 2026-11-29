@@ -1,0 +1,337 @@
+"""QA delta on 06de5dd: NEW-16, NEW-6, NEW-18, NEW-19.
+
+Each test fails on host-core-3 86ff602 and passes after the fix.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+
+from host.core.app import build_state, create_app
+from host.core.config import default_config, save_config
+from host.core.secrets import load_or_create_secrets
+from host.platform.fake import FakePlatform
+
+PORT = 32111
+CHUNK = 64 * 1024
+
+ROUTES = [
+    ("POST", "/api/stacks/abc123abc123/subs"),
+    ("PUT", "/api/stacks/abc123abc123/subs/stream/tok"),
+    ("POST", "/api/stacks/abc123abc123/calibration"),
+    ("POST", "/api/me/rigs/1/photo"),
+    ("PUT", "/api/uploads/1"),
+    ("POST", "/api/uploads/file"),
+    ("POST", "/api/stacks/abc123abc123/quick_preview"),
+]
+
+
+def _scope(method: str, path: str, token: str | None) -> dict:
+    headers = []
+    if token is not None:
+        headers.append((b"authorization", f"Bearer {token}".encode()))
+    return {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "headers": headers,
+        "query_string": b"",
+    }
+
+
+def test_missing_or_unknown_token_is_rejected_before_the_body_is_read():
+    """NEW-16: auth runs before any receive(), for every upload route."""
+    from host.core.upload_guard import UploadCap
+
+    async def scenario(method, path, token):
+        read = {"n": 0}
+
+        async def inner(scope, receive, send):
+            read["called"] = True
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+
+        async def receive():
+            read["n"] += 1
+            return {"type": "http.request", "body": b"x" * 1024, "more_body": False}
+
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        kwargs = {"cap_bytes": 1024 * 1024, "max_upload_mb": 1}
+        if "authorize" in inspect.signature(UploadCap).parameters:
+            kwargs["authorize"] = lambda presented: presented == "good"
+        guard = UploadCap(inner, **kwargs)
+        await guard(_scope(method, path, token), receive, send)
+        return sent, read["n"]
+
+    async def all_routes():
+        outcomes = []
+        for method, path in ROUTES:
+            for token in (None, "not-a-real-token"):
+                sent, reads = await scenario(method, path, token)
+                outcomes.append((method, path, token, sent[0]["status"] if sent else None, reads))
+        return outcomes
+
+    os.environ["HOST_MODE"] = "1"
+    try:
+        outcomes = asyncio.run(all_routes())
+    finally:
+        os.environ.pop("HOST_MODE", None)
+    for method, path, token, status, reads in outcomes:
+        assert status == 401, (method, path, token, status, reads)
+        assert reads == 0, (method, path, token, reads)
+
+
+def test_allowed_body_is_replayed_in_small_chunks_not_buffered():
+    """NEW-16: an allowed body is not held in one buffer. Peak chunk is 64 KiB."""
+    from host.core.upload_guard import UploadCap
+
+    payload = b"x" * (2 * 1024 * 1024)
+
+    async def inner(scope, receive, send):
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                break
+            sizes.append(len(message.get("body") or b""))
+            if not message.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    sizes: list[int] = []
+
+    async def scenario():
+        handed = {"n": 0}
+
+        async def receive():
+            if handed["n"]:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            handed["n"] = 1
+            return {"type": "http.request", "body": payload, "more_body": False}
+
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        kwargs = {"cap_bytes": 4 * 1024 * 1024, "max_upload_mb": 4}
+        if "authorize" in inspect.signature(UploadCap).parameters:
+            kwargs["authorize"] = lambda presented: presented == "good"
+        guard = UploadCap(inner, **kwargs)
+        await guard(_scope("POST", "/api/stacks/abc123abc123/subs", "good"), receive, send)
+        return sent
+
+    os.environ["HOST_MODE"] = "1"
+    try:
+        sent = asyncio.run(scenario())
+    finally:
+        os.environ.pop("HOST_MODE", None)
+    assert sent and sent[0]["status"] == 200
+    assert sizes and max(sizes) <= CHUNK, sizes
+    assert sum(sizes) == len(payload)
+    from host.core import upload_guard
+    assert upload_guard.peak_buffered <= CHUNK
+    assert upload_guard.bytes_written == len(payload)
+
+
+def test_diag_events_stops_at_its_own_cap_without_buffering_the_rest():
+    """NEW-16: /api/diag/events (no auth) never takes the whole body into RAM."""
+    from host.core.upload_guard import UploadCap
+
+    async def inner(scope, receive, send):
+        called["yes"] = True
+        total = 0
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                break
+            piece = message.get("body") or b""
+            total += len(piece)
+            peak["n"] = max(peak["n"], len(piece))
+            if not message.get("more_body"):
+                break
+        held["n"] = total
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    called = {"yes": False}
+    peak = {"n": 0}
+    held = {"n": 0}
+
+    async def scenario():
+        remaining = {"n": 1024 * 1024}
+
+        async def receive():
+            if remaining["n"] <= 0:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            piece = b"y" * min(64 * 1024, remaining["n"])
+            remaining["n"] -= len(piece)
+            return {"type": "http.request", "body": piece, "more_body": remaining["n"] > 0}
+
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        kwargs = {}
+        if "authorize" in inspect.signature(UploadCap).parameters:
+            kwargs["authorize"] = lambda presented: False
+        guard = UploadCap(inner, **kwargs)
+        await guard(_scope("POST", "/api/diag/events", None), receive, send)
+        return sent
+
+    os.environ["HOST_MODE"] = "1"
+    try:
+        sent = asyncio.run(scenario())
+    finally:
+        os.environ.pop("HOST_MODE", None)
+    assert sent and sent[0]["status"] == 413
+    assert called["yes"] is False
+    assert peak["n"] <= CHUNK
+    assert held["n"] <= 256 * 1024 + 1
+
+
+def _host(tmp_path, monkeypatch, stubs=True):
+    monkeypatch.setenv("HOST_MODE", "1")
+    monkeypatch.setenv("STARPARTY_PUBLIC_PER_TOKEN", "2")
+    monkeypatch.setenv("STARPARTY_PUBLIC_GLOBAL", "50")
+    monkeypatch.setenv("STARPARTY_REDEEM_PER_TOKEN", "10")
+    monkeypatch.setenv("STARPARTY_REDEEM_GLOBAL", "100")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-not-the-default")
+    data = tmp_path / "data"
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///" + str((data / "db" / "host.sqlite").resolve()))
+    monkeypatch.setenv("DATA_DIR", str(data.resolve()))
+    monkeypatch.setenv("STACKS_DIR", str((data / "stacks").resolve()))
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("STACK_BACKEND", "cpu")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    cfg = default_config()
+    cfg["port"] = PORT
+    cfg["disk_cap_gb"] = 0
+    cfg["min_free_gb"] = 0
+    cfg["limits"]["max_upload_mb"] = 1
+    save_config(tmp_path / "config.json", cfg)
+    secrets = load_or_create_secrets(tmp_path / "secrets.json")
+    state = build_state(
+        root=tmp_path, config=cfg, secrets_data=secrets, port=PORT, platform=FakePlatform(), stubs=stubs,
+        data_dir=data,
+    )
+    app = create_app(state, mount_backend=False)
+    from app import diag_routes, engine_routes, rigs_routes
+    app.include_router(engine_routes.router)
+    app.include_router(rigs_routes.router)
+    app.include_router(diag_routes.router)
+    client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
+    client.host_key = secrets["host_key"]
+    client.host_state = state
+    return client
+
+
+def _track_spool(monkeypatch):
+    from starlette import formparsers
+    written = {"n": 0}
+    real = formparsers.SpooledTemporaryFile
+
+    class Tracking(real):
+        def write(self, data):
+            written["n"] += len(data)
+            return super().write(data)
+
+    monkeypatch.setattr(formparsers, "SpooledTemporaryFile", Tracking)
+    return written
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/stacks/abc123abc123/calibration",
+        "/api/me/rigs/1/photo",
+    ],
+)
+def test_multipart_upload_without_a_token_writes_nothing(tmp_path, monkeypatch, path):
+    """NEW-16: calibration and rig photos must not spool before auth."""
+    written = _track_spool(monkeypatch)
+    client = _host(tmp_path, monkeypatch)
+    body = b"x" * (2 * 1024 * 1024)
+    response = client.post(path, files={"file": ("big.bin", body, "application/octet-stream")})
+    assert response.status_code == 401, response.text
+    assert written["n"] == 0, written["n"]
+
+
+def test_diag_http_does_not_read_the_whole_body(tmp_path, monkeypatch):
+    """NEW-16: POST /api/diag/events checks the cap while streaming."""
+    sizes = []
+    real = Request.body
+
+    async def wrapped(self):
+        data = await real(self)
+        sizes.append(len(data))
+        return data
+
+    monkeypatch.setattr(Request, "body", wrapped)
+    client = _host(tmp_path, monkeypatch)
+    payload = b"{" + b"x" * (1024 * 1024)
+    response = client.post(
+        "/api/diag/events",
+        content=payload,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413, response.text
+    assert sizes == [] or max(sizes) <= 256 * 1024 + 1
+
+
+def test_random_invite_tokens_cannot_exhaust_the_redeem_ceiling(tmp_path, monkeypatch):
+    """NEW-6: junk redeems stay on the client IP and leave a real invite usable."""
+    client = _host(tmp_path, monkeypatch)
+    signed = client.post("/host/api/session", json={"key": client.host_key})
+    assert signed.status_code == 200, signed.text
+    opened = client.put("/host/api/party", json={"name": "Friday"})
+    assert opened.status_code == 200, opened.text
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 2})
+    assert created.status_code == 201, created.text
+    token = created.json()["token"]
+    for i in range(105):
+        junk = client.post(
+            "/host/api/public/redeem",
+            json={"token": f"junk-{i}", "device_name": "nope"},
+        )
+        assert junk.status_code in {404, 429}, junk.text
+    real = client.post(
+        "/host/api/public/redeem",
+        json={"token": token, "device_name": "Sam"},
+    )
+    assert real.status_code == 200, real.text
+
+
+def test_tunnel_origin_port_comes_from_the_manager_and_keys_per_client(tmp_path, monkeypatch):
+    """NEW-18: Cf-Connecting-IP is per client on the tunnel origin, and ignored on the main port."""
+    client = _host(tmp_path, monkeypatch, stubs=False)
+    origin = client.host_state.network.origin_port
+    assert isinstance(origin, int)
+    assert origin not in {PORT, 8741}
+    assert client.host_state.tunnel_origin_port == origin
+    tunnel = TestClient(client.app, base_url=f"http://127.0.0.1:{origin}")
+
+    def hit(ip):
+        return tunnel.get("/health", headers={"Cf-Connecting-Ip": ip}).status_code
+
+    assert hit("198.51.100.5") == 200
+    assert hit("198.51.100.5") == 200
+    assert hit("198.51.100.5") == 429
+    assert hit("198.51.100.9") == 200
+    main = [
+        client.get("/host/api/health", headers={"Cf-Connecting-Ip": f"203.0.113.{n}"}).status_code
+        for n in (1, 2, 3)
+    ]
+    assert main == [200, 200, 429]
