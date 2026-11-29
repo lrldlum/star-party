@@ -71,6 +71,13 @@ if [ -z "$METALLIB" ] || [ -z "$DYLIB" ]; then
   echo "MLX metallib or libmlx.dylib was not bundled" >&2
   exit 1
 fi
+# The extension resolves mlx.metallib relative to its own directory.
+find "$APP" -name 'core*.so' -path '*mlx*' -print | while IFS= read -r so; do
+  dest="$(dirname "$so")/mlx.metallib"
+  if ! [ "$METALLIB" -ef "$dest" ]; then
+    cp "$METALLIB" "$dest"
+  fi
+done
 find "$APP" -name 'libmlx.dylib' -type f -print | while IFS= read -r dylib; do
   dest="$(dirname "$dylib")/mlx.metallib"
   if ! [ "$METALLIB" -ef "$dest" ]; then

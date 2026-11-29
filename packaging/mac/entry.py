@@ -14,11 +14,11 @@ from pathlib import Path
 
 
 def choose_mode() -> str:
-    """core when the host app is importable, ci-smoke only for the CI flag, else missing-core."""
-    if _core_available():
-        return "core"
+    """CI smoke stays on the stand-in. Every other launch is host.core."""
     if os.environ.get("STARPARTY_CI_SMOKE") == "1":
         return "ci-smoke"
+    if _core_available():
+        return "core"
     return "missing-core"
 
 

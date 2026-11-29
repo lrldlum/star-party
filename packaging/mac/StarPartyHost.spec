@@ -68,6 +68,8 @@ hiddenimports = [
     "mlx",
     "mlx.core",
     "mlx.core.metal",
+    "mlx._reprlib_fix",
+    "mlx.__array_api_info",
     "sep",
     "PIL",
     "PIL.Image",

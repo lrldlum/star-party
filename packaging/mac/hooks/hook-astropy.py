@@ -19,4 +19,6 @@ datas = collect_data_files(
     "astropy",
     excludes=["**/visualization/**", "**/tests/**"],
 )
+# The unit parser opens generic_parsetab.py from disk (ply), not as an import.
+datas += collect_data_files("astropy.units.format", include_py_files=True)
 excludedimports = ["astropy.visualization", "matplotlib", "pytest"]

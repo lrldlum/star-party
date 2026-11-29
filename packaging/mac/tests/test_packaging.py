@@ -460,20 +460,36 @@ def test_mac_defaults_to_auto_and_signs_metallib() -> None:
 
 
 def test_choose_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("STARPARTY_CI_SMOKE", raising=False)
-    assert entry.choose_mode() == "missing-core"
     monkeypatch.setenv("STARPARTY_CI_SMOKE", "1")
     assert entry.choose_mode() == "ci-smoke"
+    monkeypatch.delenv("STARPARTY_CI_SMOKE", raising=False)
+    if entry._core_available():
+        assert entry.choose_mode() == "core"
+    else:
+        assert entry.choose_mode() == "missing-core"
 
 
-def test_missing_core_logs_and_removes_pid(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_normal_launch_calls_core_when_present(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("STARPARTY_HOME", str(tmp_path))
     monkeypatch.delenv("STARPARTY_CI_SMOKE", raising=False)
-    with pytest.raises(SystemExit) as caught:
-        entry.main()
-    assert caught.value.code == 1
-    log = (tmp_path / "logs" / "host.log").read_text(encoding="utf-8")
-    assert "host.core is not in this build" in log
+    if not entry._core_available():
+        with pytest.raises(SystemExit) as caught:
+            entry.main()
+        assert caught.value.code == 1
+        assert "host.core is not in this build" in (tmp_path / "logs" / "host.log").read_text(encoding="utf-8")
+        assert not (tmp_path / "host.pid").exists()
+        return
+    import host.core.run as core_run
+
+    called: dict[str, bool] = {}
+
+    def fake_main(argv: list[str] | None = None) -> int:
+        called["yes"] = True
+        return 0
+
+    monkeypatch.setattr(core_run, "main", fake_main)
+    assert entry.main() is None or called["yes"]
+    assert called["yes"] is True
     assert not (tmp_path / "host.pid").exists()
 
 
