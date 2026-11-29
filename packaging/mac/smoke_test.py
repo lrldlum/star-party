@@ -270,6 +270,9 @@ def main(argv: list[str] | None = None) -> int:
             raise SmokeFailure("MLX import failed inside the frozen app")
         if "metal unavailable, CPU" not in log_text:
             raise SmokeFailure("auto probe did not report metal unavailable, CPU")
+        for line in log_text.splitlines():
+            if line.startswith("auto probe:"):
+                print(line)
     except Exception as exc:  # noqa: BLE001
         log_path = home / "logs" / "host.log"
         log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""

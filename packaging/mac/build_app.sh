@@ -92,6 +92,8 @@ python3 packaging/mac/fix_mlx_links.py "$APP"
 python3 packaging/mac/prune_app.py "$APP"
 python3 packaging/mac/build_info.py --write "$APP/Contents/Resources/build_info.json" \
   --mac-signing unsigned --version "$VERSION" --git "$SHA" --arch arm64
+python3 -c 'import json,sys; print("mac_signing="+json.load(open(sys.argv[1], encoding="utf-8"))["mac_signing"])' \
+  "$APP/Contents/Resources/build_info.json"
 codesign --force --deep --sign - "$APP"
 
 python3 packaging/mac/info_plist.py "$APP/Contents/Info.plist" "$VERSION" "$BUILD"
