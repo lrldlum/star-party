@@ -22,7 +22,7 @@ from host.asiair.discovery import (
 )
 from host.asiair.names import ASIAIR_SHARES
 from host.asiair.smb_io import drop_smb_cache
-from host.asiair.errors import SmbLinkError, Stopped, as_link
+from host.asiair.errors import SmbLinkError, SmbLoginError, Stopped, as_link
 from host.asiair.fits import HEADER_PEEK
 from host.asiair.identify import identify
 from host.asiair.names import is_derived_product
@@ -33,6 +33,16 @@ from host.asiair.share import DirShare, list_candidates
 from host.asiair.tuner import ReadTuner
 
 log = logging.getLogger("host.asiair")
+
+
+def _public_link_detail(exc: BaseException | str) -> str:
+    """What the host page may say. A restart's guest-login miss is not a bad password."""
+    if isinstance(exc, SmbLoginError):
+        return "It is unreachable."
+    text = exc if isinstance(exc, str) else (str(exc).strip() or type(exc).__name__)
+    if "smb login failed" in text.lower():
+        return "It is unreachable."
+    return text or "It is unreachable."
 
 _PAUSE_OK = {"disk_full", "user"}
 
@@ -81,6 +91,7 @@ class AsiairSourceImpl:
         self._discovery_steps: list[dict] = []
         self._retry_at: dict[str, float] = {}
         self._state_log: list[str] = []
+        self._host_verified = False
         self.status_history: list[AsiairStatus] = []
 
     # --- contract ----------------------------------------------------------
@@ -131,7 +142,7 @@ class AsiairSourceImpl:
                 log.exception("asiair loop error")
                 self._note_link(exc)
                 try:
-                    self._on_link(str(exc))
+                    self._on_link(_public_link_detail(exc))
                 except Stopped:
                     return
 
@@ -154,9 +165,12 @@ class AsiairSourceImpl:
                     return
             except Stopped:
                 return
+            except SmbLoginError as exc:
+                self._note_link(SmbLinkError("It is unreachable."))
+                self._on_link("It is unreachable.")
             except SmbLinkError as exc:
                 self._note_link(exc)
-                self._on_link(str(exc))
+                self._on_link(_public_link_detail(exc))
 
     def _ensure_connected(self) -> bool:
         folder = self._cfg["folder_fallback"]
@@ -229,7 +243,7 @@ class AsiairSourceImpl:
         return True
 
     def _note_link(self, exc: BaseException) -> None:
-        detail = str(exc).strip() or exc.__class__.__name__
+        detail = _public_link_detail(exc)
         self._update(state="reconnecting", last_error=f"Lost the connection to the ASIAIR. {detail}")
 
     def _on_link(self, detail: str = "") -> None:
@@ -240,8 +254,9 @@ class AsiairSourceImpl:
             backoff = list(self._cfg["backoff_s"])
             delay = backoff[min(self._attempt - 1, len(backoff) - 1)]
             message = "Lost the connection to the ASIAIR."
-            if detail:
-                message = f"{message} {detail}"
+            shown = _public_link_detail(detail) if detail else ""
+            if shown:
+                message = f"{message} {shown}"
             self._update(
                 state="reconnecting",
                 reconnect_attempt=self._attempt,
@@ -260,32 +275,51 @@ class AsiairSourceImpl:
                 return
             try:
                 conn = self._transport.connect(self._address, self._port)
+                self._prime_login(conn)
                 self._bind(conn)
             except Exception as exc:
-                detail = str(exc).strip() or exc.__class__.__name__
-                self._note_link(exc)
+                detail = _public_link_detail(exc)
+                self._note_link(SmbLinkError(detail) if isinstance(exc, SmbLoginError) else exc)
                 self._drop()
                 continue
             return
 
+    def _prime_login(self, conn) -> None:
+        """Register the guest session before any path call. A restart otherwise reports a login failure."""
+        login = getattr(conn, "_login", None)
+        if not callable(login):
+            return
+        try:
+            login()
+        except SmbLoginError as exc:
+            raise SmbLinkError("It is unreachable.") from exc
+
     def _bind(self, conn) -> None:
         """Re-list shares. An eMMC-to-USB swap shows up as a different active share."""
-        names = shares_that_count(
-            conn,
-            list(ASIAIR_SHARES),
-            via=self._via or "",
-            host=self._address or "",
-            service_name=self._service_name,
-        )
+        self._prime_login(conn)
+        try:
+            names = shares_that_count(
+                conn,
+                list(ASIAIR_SHARES),
+                via=self._via or "",
+                host=self._address or "",
+                service_name=self._service_name,
+                verified=self._host_verified,
+            )
+        except SmbLoginError as exc:
+            raise SmbLinkError("It is unreachable.") from exc
         if not names:
             raise SmbLinkError("Lost the connection to the ASIAIR. No ASIAIR share after reconnect.")
         opened = {name: conn.open_share(name) for name in names}
         self._conn = conn
         self._share_name = pick_active_share(opened)
         self._share = opened[self._share_name]
+        self._host_verified = True
         self._update(share=self._share_name, shares=list(names))
 
     def _scan(self) -> None:
+        if not self._folder_mode and self._conn is not None:
+            self._bind(self._conn)
         assert self._share is not None and self._share_name is not None
         try:
             files = list_candidates(self._share)
@@ -460,6 +494,9 @@ class AsiairSourceImpl:
                 current_total=0,
             )
             return
+        except Exception:
+            self._update(frames_pulled=previous_pulled, last_frame_at=previous_at)
+            raise
         self._seen.remember(share_name, item.path, stable.size, stable.mtime_ns, copied.sha256)
         self._discard(spool, meta)
         self._update(last_error=None, current_file=None, current_bytes=0, current_total=0, state="connected")
