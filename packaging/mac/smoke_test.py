@@ -175,11 +175,21 @@ def run_smoke_flow(base_url: str, home: Path, process: subprocess.Popen[bytes] |
     if not stacks or stacks[0].get("subs") != 2:
         raise SmokeFailure("status did not report two subs")
     backend = status_body.get("backend") or {}
-    if backend.get("active") != "cpu" or backend.get("max_concurrent_stacks") != 1:
-        raise SmokeFailure("backend status was not a CPU fallback with one stack")
+    active = backend.get("active")
     reason = str(backend.get("reason") or "")
-    if not reason or "Traceback" in reason:
+    if backend.get("max_concurrent_stacks") != 1:
+        raise SmokeFailure("max concurrent stacks was not 1")
+    if active == "cpu" and not (
+        reason.startswith("no Metal device")
+        or reason.startswith("Metal not usable")
+        or reason.startswith("MLX not available")
+        or reason == "STACK_BACKEND=cpu"
+    ):
         raise SmokeFailure("auto probe did not record a clean CPU fallback")
+    if active == "metal" and reason != "ok":
+        raise SmokeFailure("auto probe selected Metal without a clean result")
+    if active not in {"cpu", "metal"} or "Traceback" in reason:
+        raise SmokeFailure("auto probe did not return a backend")
 
     preview_status, preview, _ck = _request(
         f"{base_url}/api/stacks/{stack_id}/live/preview.jpg",
@@ -261,10 +271,10 @@ def main(argv: list[str] | None = None) -> int:
         log_text = (home / "logs" / "host.log").read_text(encoding="utf-8")
         if "mlx_imported=yes" not in log_text:
             raise SmokeFailure("MLX was not bundled; the auto probe could not import it")
-        if "active=cpu" not in log_text:
-            raise SmokeFailure("auto probe did not fall back to the CPU")
-        if "reason=no Metal device" not in log_text and "reason=Metal not usable" not in log_text:
+        if "cpu fallback: active=cpu reason=no Metal device" not in log_text:
             raise SmokeFailure("auto probe did not record a clean CPU fallback")
+        if "active=cpu" not in log_text and "active=metal" not in log_text:
+            raise SmokeFailure("auto probe did not record a backend")
     except Exception as exc:  # noqa: BLE001
         log_path = home / "logs" / "host.log"
         log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""

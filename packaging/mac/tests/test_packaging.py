@@ -426,12 +426,18 @@ def test_auto_probe_falls_back_without_raising() -> None:
     assert classify_probe(True, True, False, "RuntimeError") == ("cpu", "Metal not usable (RuntimeError)")
     assert classify_probe(True, True, True, "") == ("metal", "ok")
     result = probe_auto()
-    assert result["active"] == "cpu"
-    assert result["mlx_imported"] is False
     line = probe_log_line(result)
-    assert "active=cpu" in line
-    assert "mlx_imported=no" in line
     assert "Traceback" not in line
+    if not result["mlx_imported"]:
+        assert result["active"] == "cpu"
+        assert str(result["reason"]).startswith("MLX not available")
+        assert "mlx_imported=no" in line
+    elif result["metal_available"]:
+        assert result["active"] == "metal"
+        assert result["reason"] == "ok"
+    else:
+        assert result["active"] == "cpu"
+        assert str(result["reason"]).startswith("no Metal device") or str(result["reason"]).startswith("Metal not usable")
 
 
 def test_mac_defaults_to_auto_and_signs_metallib() -> None:

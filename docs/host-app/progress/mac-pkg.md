@@ -63,8 +63,11 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
 - The spec bundles `mlx/lib/libmlx.dylib` and `mlx/lib/mlx.metallib`. The build copies the
   metallib next to every `libmlx.dylib`. Signing signs `.so`/`.dylib` then `.metallib`, deepest
   path first, then the app.
-- `STACK_BACKEND` defaults to `auto`. Concurrency stays 1. CI has no Metal, so the smoke asserts
-  `mlx_imported=yes`, `active=cpu`, and reason `no Metal device` or `Metal not usable`.
+- `STACK_BACKEND` defaults to `auto`. Concurrency stays 1. On the macos-15 runner, MLX's
+  own probe selected Metal (the 8-element kernel returned the right total), so the live
+  probe is allowed to be `metal` or a clean CPU fallback. The smoke always asserts
+  `classify_probe(imported, no device)` is `cpu` / `no Metal device`, and the frames
+  still stack on the CPU. `mlx_imported=yes` is required in the built app.
 - The first PyInstaller run died in the stock astropy hook (`pytest.importorskip("matplotlib")`).
   `packaging/mac/hooks/hook-astropy.py` collects `astropy.io` only.
 

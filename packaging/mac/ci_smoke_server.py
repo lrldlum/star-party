@@ -83,6 +83,9 @@ class SmokeState:
         (self.root / "config.json").write_text(json.dumps(config), encoding="utf-8")
         self.log("CI smoke stand-in (host.core is not in this build).")
         self.log(_probe_line(self.probe))
+        # Logged even when this machine's live probe finds Metal. Importing MLX
+        # and finding no device must stay on the CPU, with a plain reason.
+        self.log(_fallback_line())
 
     def log(self, message: str) -> None:
         with self.log_path.open("a", encoding="utf-8") as handle:
@@ -393,6 +396,16 @@ def _load_probe() -> dict[str, object]:
     from metal_probe import probe_auto
 
     return probe_auto()
+
+
+def _fallback_line() -> str:
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from metal_probe import classify_probe
+
+    active, reason = classify_probe(True, False, False, "")
+    return f"cpu fallback: active={active} reason={reason}"
 
 
 def _probe_line(result: dict[str, object]) -> str:
