@@ -262,13 +262,21 @@ def integrate(frames, weights, params: IntegrationParams | None = None) -> Integ
     rejected = np.zeros(len(frames), dtype=np.float64)
     covered = np.zeros(len(frames), dtype=np.float64)
     wv = w.reshape((-1,) + (1,) * len(shape)).astype(np.float32)
-    if gpu.get_cupy() is not None:
+    kind, _mods = gpu.accelerator()
+    cpu_fn = lambda: _integrate_cpu(frames, w, wv, params, shape, rows, out, coverage, rejected, covered)
+    if kind == "cuda":
         def gpu_fn(cp, cnd):
             o, cv, rj, cvd = _integrate_gpu(cp, frames, wv, params, shape, rows)
             return IntegrationResult(o, cv, w.tolist(), (rj / np.maximum(cvd, 1)).tolist(), params.to_dict())
-        return gpu.run("integrate", gpu_fn,
-                       lambda: _integrate_cpu(frames, w, wv, params, shape, rows, out, coverage, rejected, covered))
-    return _integrate_cpu(frames, w, wv, params, shape, rows, out, coverage, rejected, covered)
+        return gpu.run("integrate", gpu_fn, cpu_fn)
+    if kind == "metal":
+        from . import gpu_metal
+
+        def metal_fn(mx, _nd):
+            o, cv, rj, cvd = gpu_metal.integrate_device(mx, frames, wv, params, shape, rows)
+            return IntegrationResult(o, cv, w.tolist(), (rj / np.maximum(cvd, 1)).tolist(), params.to_dict())
+        return gpu.run("integrate", metal_fn, cpu_fn)
+    return cpu_fn()
 
 
 def _integrate_gpu(cp, frames, wv, params, shape, rows):

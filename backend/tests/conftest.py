@@ -4,8 +4,11 @@ import sys
 
 # CUDA code path without a GPU: STACK_FAKE_CUPY=1 puts the numpy-backed CuPy shim (tests/fake_cupy) on sys.path, so
 # STACK_BACKEND=cuda (or auto) runs the engine's GPU branches. Without it, CuPy is absent here and everything is CPU.
+# STACK_FAKE_METAL=1 does the same for the MLX shim (tests/fake_metal). Metal tests insert that path themselves too.
 if os.environ.get("STACK_FAKE_CUPY") == "1":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_cupy"))
+if os.environ.get("STACK_FAKE_METAL") == "1":
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_metal"))
 
 os.environ.setdefault("BACKGROUND_INTEGRATE", "0")
 os.environ.setdefault("ASYNC_INGEST", "0")  # most API tests check the sub right after upload; async has its own tests

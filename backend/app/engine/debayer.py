@@ -97,9 +97,15 @@ def debayer(raw: np.ndarray, pattern: str, out: np.ndarray | None = None, band_r
     h, w = image.shape
     if out is None:
         out = np.empty((h, w, 3), dtype=np.float32)
-    if band_rows is None and gpu.get_cupy() is not None:
-        return gpu.run("debayer", lambda cp, cnd: _debayer_gpu(cp, cnd, image, pattern, out, h),
-                       lambda: _debayer_cpu(image, pattern, out, h, None))
+    if band_rows is None:
+        kind, _mods = gpu.accelerator()
+        if kind == "cuda":
+            return gpu.run("debayer", lambda cp, cnd: _debayer_gpu(cp, cnd, image, pattern, out, h),
+                           lambda: _debayer_cpu(image, pattern, out, h, None))
+        if kind == "metal":
+            from . import gpu_metal
+            return gpu.run("debayer", lambda mx, _nd: gpu_metal.debayer_device(mx, image, pattern, out, h),
+                           lambda: _debayer_cpu(image, pattern, out, h, None))
     return _debayer_cpu(image, pattern, out, h, band_rows)
 
 
