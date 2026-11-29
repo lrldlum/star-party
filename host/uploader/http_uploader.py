@@ -133,7 +133,7 @@ def _via(base_url: str) -> str:
 
 
 class HttpUploader:
-    """FrameSink that uploads to a host. `accept` only enqueues; one worker sends."""
+    """FrameSink that uploads to a host. `accept` copies into the spool, then enqueues."""
 
     def __init__(self, root: Path, platform: object, config: Optional[dict] = None) -> None:
         self.root = Path(root)
@@ -280,11 +280,27 @@ class HttpUploader:
                 return
             if any(item.sha256 == digest and item.host == host and item.party_id == party for item in self._items):
                 return
+        try:
+            stored = self._retain(frame)
+        except SinkRetryable:
+            raise
+        except OSError as exc:
+            raise SinkRetryable("The frame could not be read. It will be tried again.") from exc
+        size = stored.stat().st_size
+        if size != int(frame.size):
+            self._unlink_spool(str(stored))
+            raise SinkRejected("The frame size changed. It was not sent.")
+        with self._lock:
+            host, party = self._scope_locked()
+            if host and self.sent.contains(host, party, digest):
+                return
+            if any(item.sha256 == digest and item.host == host and item.party_id == party for item in self._items):
+                return
             item = _Item(
                 sha256=digest,
-                local_path="",
+                local_path=str(stored),
                 name=frame.name or "frame.fits",
-                size=int(frame.size),
+                size=size,
                 frame_type=frame.frame_type or "light",
                 rig=frame.rig or "default",
                 remote_key=frame.remote_key or "",
@@ -294,21 +310,6 @@ class HttpUploader:
                 party_id=party,
             )
             self._items.append(item)
-        try:
-            stored = self._retain(frame)
-        except SinkRetryable:
-            self._forget(digest)
-            raise
-        except OSError as exc:
-            self._forget(digest)
-            raise SinkRetryable("The frame could not be read. It will be tried again.") from exc
-        with self._lock:
-            item.local_path = str(stored)
-            item.size = stored.stat().st_size
-            if item.size != int(frame.size):
-                self._items = [existing for existing in self._items if existing is not item]
-                self._save_queue_locked()
-                raise SinkRejected("The frame size changed. It was not sent.")
             self._save_queue_locked()
         self._wake.set()
 
@@ -697,10 +698,12 @@ class HttpUploader:
         return float(self._now_fn())
 
     def _retain(self, frame: PulledFrame) -> Path:
-        """Keep our own copy (hard link when that stays off the share) before accept returns.
+        """Copy into our spool before the frame is queued.
 
-        The ASIAIR source may delete its spool file as soon as accept returns. The link
-        or the copy lives under `<uploader>/spool`, never on the share.
+        The file appears via a hard link, or via a temp file in the spool directory
+        that is fsynced and then ``os.replace``d onto the destination. Nothing is
+        queued until that returns, so the upload thread cannot observe a missing path.
+        The ASIAIR source may delete its own file as soon as accept returns.
         """
         spool = self.root / "spool"
         spool.mkdir(parents=True, exist_ok=True)
@@ -710,28 +713,30 @@ class HttpUploader:
             raise SinkRetryable("The frame file is missing. It will be tried again.")
         if dest.exists() and dest.stat().st_size == src.stat().st_size and dest.stat().st_ino == src.stat().st_ino:
             return dest
-        if dest.exists():
-            dest.unlink()
-        if not src.is_symlink():
+        if not dest.exists() and not src.is_symlink():
             try:
                 os.link(src, dest)
                 return dest
             except OSError:
                 pass
-        with open(src, "rb") as incoming, open(dest, "wb") as outgoing:
-            while True:
-                block = incoming.read(1024 * 1024)
-                if not block:
-                    break
-                outgoing.write(block)
-            outgoing.flush()
-            os.fsync(outgoing.fileno())
+        tmp = spool / f".{frame.sha256.lower()}.partial"
+        try:
+            with open(src, "rb") as incoming, open(tmp, "wb") as outgoing:
+                while True:
+                    block = incoming.read(1024 * 1024)
+                    if not block:
+                        break
+                    outgoing.write(block)
+                outgoing.flush()
+                os.fsync(outgoing.fileno())
+            os.replace(tmp, dest)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         return dest
-
-    def _forget(self, digest: str) -> None:
-        with self._lock:
-            self._items = [item for item in self._items if item.sha256 != digest]
-            self._save_queue_locked()
 
     def _discard_locked(self, item: _Item) -> None:
         self._items = [existing for existing in self._items if existing is not item]

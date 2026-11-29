@@ -72,9 +72,10 @@ bash packaging/mac/sign_notarize_local.sh "packaging/mac/out/Star Party Host.app
 It finds the Developer ID in the login keychain (or uses `STARPARTY_SIGN_IDENTITY` if you
 set that to the identity name). It signs inside-out with the hardened runtime and
 `packaging/mac/entitlements.plist`, submits with
-`xcrun notarytool submit --keychain-profile starparty-notary --wait`, staples, re-zips,
-then checks `spctl -a -vv` and `codesign --verify --deep --strict`. It sets `mac_signing`
-to `notarized`.
+`xcrun notarytool submit --keychain-profile starparty-notary --wait`, staples, and
+runs `stapler validate`. It sets `mac_signing` to `signed` before codesign, and to
+`notarized` in both build_info.json files only after notarytool and stapler validate
+succeed. Then it checks `spctl -a -vv` and `codesign --verify --deep --strict` and re-zips.
 
 If the keychain has no Developer ID, the script stops and leaves the unsigned zip usable.
 Gatekeeper then needs System Settings > Privacy & Security > Open Anyway.

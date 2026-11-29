@@ -325,10 +325,10 @@ def _reserved_ports(config: Mapping[str, object] | None, host_port: int) -> set[
 
 
 def _clash_names(port: int, config: Mapping[str, object] | None, host_port: int) -> str:
-    """Which reserved port a pin collides with: host, uploader, or 8741."""
+    """Which reserved port a pin collides with: host, uploader, or the default host port."""
     names: list[str] = []
     if port == DEFAULT_PORT:
-        names.append(str(DEFAULT_PORT))
+        names.append(f"the default host port {DEFAULT_PORT}")
     if port == int(host_port):
         names.append("host")
     try:

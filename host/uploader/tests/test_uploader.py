@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import fields
 from pathlib import Path
@@ -188,6 +189,55 @@ def test_redeem_and_messages(rig):
     with pytest.raises(SinkRejected, match="no longer valid"):
         up.configure(UploadTarget(host.base_url, invite(2)))
     assert up.public_status()["message"] == MSG_INVITE_DEAD
+
+
+def test_upl1_copy_lands_before_the_frame_is_queued(rig, monkeypatch):
+    """UPL-1: a delay between the spool copy and enqueue must not mark the frame missing."""
+    up, host = rig["up"], rig["host"]
+    token = invite(31)
+    host.allow(token)
+    up.configure(UploadTarget(host.base_url, token))
+    path = rig["home"] / "gap.fit"
+    write_fits(path, SMALL, "gap")
+    item = frame_for(path)
+    replaced: list[Path] = []
+    real_replace = os.replace
+
+    def record_replace(src, dst):
+        replaced.append(Path(dst))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "link", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("cross-device")))
+    monkeypatch.setattr(os, "replace", record_replace)
+    original = up._retain
+    copied = threading.Event()
+    release = threading.Event()
+
+    def retain_then_wait(frame):
+        stored = original(frame)
+        copied.set()
+        assert release.wait(5), "accept did not stay paused between copy and enqueue"
+        return stored
+
+    up._retain = retain_then_wait
+    worker = threading.Thread(target=up.accept, args=(item,), daemon=True)
+    worker.start()
+    assert copied.wait(5), "the spool copy did not finish"
+    time.sleep(0.6)
+    up._iteration()
+    release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert up._last_error != "The frame file is missing. It was not sent."
+    assert [row for row in up._items if row.state == "failed"] == []
+    spool_dir = rig["root"] / "spool"
+    spool_replaces = [path for path in replaced if path.parent == spool_dir]
+    assert spool_replaces, "the spool copy must os.replace a temp file in the spool"
+    spool = rig["root"] / "spool" / item.sha256
+    assert spool.is_file()
+    assert spool.stat().st_size == item.size
+    up.start()
+    wait_uploaded(up, 1, timeout=20)
 
 
 def test_six_real_size_frames_arrive_once(rig):

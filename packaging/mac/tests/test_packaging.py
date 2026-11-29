@@ -454,6 +454,10 @@ def test_build_info_mac_signing_unsigned_and_notarized(tmp_path: Path) -> None:
     assert unsigned["mac_signing"] == "unsigned"
     assert unsigned["version"] == "0.1.0"
     assert unsigned["git"] == "abc123"
+    assert main(["--set", "signed", str(path)]) == 0
+    set_mac_signing(path, "signed")
+    signed = read_build_info(path)
+    assert signed["mac_signing"] == "signed"
     assert main(["--set", "notarized", str(path)]) == 0
     set_mac_signing(path, "notarized")
     notarized = read_build_info(path)
@@ -461,9 +465,102 @@ def test_build_info_mac_signing_unsigned_and_notarized(tmp_path: Path) -> None:
     assert notarized["version"] == "0.1.0"
     assert notarized["git"] == "abc123"
     with pytest.raises(ValueError):
-        set_mac_signing(path, "signed")
+        set_mac_signing(path, "skipped")
     with pytest.raises(ValueError):
         write_build_info(tmp_path / "other.json", mac_signing="skipped", version="0", git="x")
+
+
+def test_mac1_notarytool_failure_does_not_say_notarized(tmp_path: Path) -> None:
+    """MAC-1: a failed notarytool leaves mac_signing unsigned or signed, not notarized."""
+    import json
+
+    app = tmp_path / "Star Party Host.app"
+    info = app / "Contents" / "Resources" / "build_info.json"
+    info.parent.mkdir(parents=True)
+    info.write_text(
+        json.dumps({"version": "0.1.0", "git": "abc", "arch": "arm64", "mac_signing": "unsigned"}) + "\n",
+        encoding="utf-8",
+    )
+    parent = tmp_path / "build_info.json"
+    parent.write_text(info.read_text(encoding="utf-8"), encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "base64").write_text(
+        "#!/bin/sh\npython3 -c 'import sys,base64; sys.stdout.buffer.write(base64.b64decode(sys.stdin.buffer.read()))'\n",
+        encoding="utf-8",
+    )
+    (bindir / "security").write_text(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SECURITY_ARGV\"\n"
+        "if [ \"$1\" = \"find-identity\" ]; then\n"
+        "  echo \"  1) ABC \\\"Developer ID Application: Test ($APPLE_TEAM_ID)\\\"\"\n"
+        "fi\nexit 0\n",
+        encoding="utf-8",
+    )
+    (bindir / "file").write_text("#!/bin/sh\necho data\nexit 0\n", encoding="utf-8")
+    (bindir / "codesign").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bindir / "ditto").write_text("#!/bin/bash\ntouch \"${@: -1}\"\nexit 0\n", encoding="utf-8")
+    (bindir / "xcrun").write_text(
+        "#!/bin/sh\nif [ \"$1\" = \"notarytool\" ]; then echo 'notarytool failed' >&2; exit 1; fi\nexit 0\n",
+        encoding="utf-8",
+    )
+    (bindir / "spctl").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for tool in bindir.iterdir():
+        tool.chmod(0o755)
+    key = tmp_path / "key.pem"
+    cert = tmp_path / "cert.pem"
+    p12 = tmp_path / "cert.p12"
+    subprocess.run(
+        ["openssl", "req", "-new", "-x509", "-nodes", "-keyout", str(key), "-out", str(cert), "-subj", "/CN=Test", "-days", "1"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["openssl", "pkcs12", "-export", "-inkey", str(key), "-in", str(cert), "-out", str(p12), "-passout", "pass:test-p12-secret"],
+        check=True,
+        capture_output=True,
+    )
+    encoded = subprocess.run(
+        ["python3", "-c", "import sys,base64; sys.stdout.buffer.write(base64.b64encode(sys.stdin.buffer.read()))"],
+        check=True,
+        capture_output=True,
+        input=p12.read_bytes(),
+    )
+    certificate = encoded.stdout.decode("ascii")
+    argv_log = tmp_path / "security-argv.txt"
+    env = {
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "SECURITY_ARGV": str(argv_log),
+        "MACOS_CERT_P12_BASE64": certificate,
+        "MACOS_CERT_PASSWORD": "test-p12-secret",
+        "ASC_KEY_ID": "KEYID",
+        "ASC_ISSUER_ID": "ISSUER",
+        "ASC_KEY_P8_BASE64": certificate,
+        "APPLE_TEAM_ID": "TEAMID1234",
+    }
+    proc = subprocess.run(
+        ["bash", str(MAC / "sign_and_notarize.sh"), str(app), str(tmp_path / "out.zip")],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "notarytool failed" in proc.stderr, proc.stdout + proc.stderr
+    for path in (info, parent):
+        assert json.loads(path.read_text(encoding="utf-8"))["mac_signing"] != "notarized"
+    logged = argv_log.read_text(encoding="utf-8") if argv_log.is_file() else ""
+    assert "test-p12-secret" not in logged
+    assert "test-p12-secret" not in proc.stdout
+    assert "test-p12-secret" not in proc.stderr
+
+
+def test_ci_signing_does_not_put_the_p12_password_on_the_command_line() -> None:
+    text = (MAC / "sign_and_notarize.sh").read_text(encoding="utf-8")
+    assert '-P "$MACOS_CERT_PASSWORD"' not in text
+    assert "env:MACOS_CERT_PASSWORD" in text
+    workflow = (ROOT / ".github" / "workflows" / "mac.yml").read_text(encoding="utf-8")
+    assert "actions: write" not in workflow
 
 
 def test_build_and_sign_scripts_record_both_mac_signing_modes() -> None:
@@ -473,11 +570,17 @@ def test_build_and_sign_scripts_record_both_mac_signing_modes() -> None:
     assert "--mac-signing unsigned" in build
     assert "Contents/Resources/build_info.json" in build
     assert "$STAGE/build_info.json" in build
+    local = (MAC / "sign_notarize_local.sh").read_text(encoding="utf-8")
     skip_at = sign.index("Signing skipped:")
+    signed_at = sign.index("--set signed")
     notarized_at = sign.index("--set notarized")
     seal_at = sign.index("sign_macho \"$APP\"")
+    notary_at = sign.index('xcrun notarytool submit "$ZIP"')
+    validate_at = sign.index('xcrun stapler validate "$APP"')
     assert "build_info.py" not in sign[: sign.index("if [ \"${SIGN_DRY_RUN:-}\" = \"1\" ]; then")]
-    assert skip_at < notarized_at < seal_at
+    assert skip_at < signed_at < seal_at < notary_at < validate_at < notarized_at
+    assert local.index("--set signed") < local.index("notarytool submit")
+    assert local.index("stapler validate") < local.index("--set notarized")
 
 
 def test_host_conftest_installs_fcntl_before_platform() -> None:

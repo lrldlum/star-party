@@ -1,8 +1,8 @@
 """build_info.json for the Mac host build.
 
-QA Q-19: ``mac_signing`` is ``notarized`` when this artifact was Developer ID
-signed and notarized, and ``unsigned`` otherwise. The unsigned build writes
-the file. The sign step updates it before the bundle is sealed.
+``mac_signing`` is ``unsigned`` from the build, ``signed`` once the bundle
+is sealed, and ``notarized`` only after notarytool succeeds and stapler
+validate passes.
 """
 
 from __future__ import annotations
@@ -12,8 +12,9 @@ import sys
 from pathlib import Path
 
 MAC_SIGNING_UNSIGNED = "unsigned"
+MAC_SIGNING_SIGNED = "signed"
 MAC_SIGNING_NOTARIZED = "notarized"
-_ALLOWED = {MAC_SIGNING_UNSIGNED, MAC_SIGNING_NOTARIZED}
+_ALLOWED = {MAC_SIGNING_UNSIGNED, MAC_SIGNING_SIGNED, MAC_SIGNING_NOTARIZED}
 
 
 def build_info_document(*, mac_signing: str, version: str, git: str, arch: str) -> dict[str, str]:
@@ -78,9 +79,9 @@ def main(argv: list[str]) -> int:
         set_mac_signing(Path(argv[2]), argv[1])
         return 0
     raise SystemExit(
-        "usage: build_info.py --write PATH --mac-signing unsigned|notarized "
+        "usage: build_info.py --write PATH --mac-signing unsigned|signed|notarized "
         "--version VER --git SHA [--arch arm64]\n"
-        "       build_info.py --set unsigned|notarized PATH"
+        "       build_info.py --set unsigned|signed|notarized PATH"
     )
 
 

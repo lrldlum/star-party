@@ -62,10 +62,10 @@ sign_metallib() {
 }
 
 INFO="$APP/Contents/Resources/build_info.json"
-python3 "$SCRIPT_DIR/build_info.py" --set notarized "$INFO"
+python3 "$SCRIPT_DIR/build_info.py" --set signed "$INFO"
 PARENT_INFO="$(dirname "$APP")/build_info.json"
 if [ -f "$PARENT_INFO" ]; then
-  python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
+  python3 "$SCRIPT_DIR/build_info.py" --set signed "$PARENT_INFO"
 fi
 
 find "$APP" -type f -print | awk '{ print length($0) "\t" $0 }' | sort -nr | cut -f 2- | while IFS= read -r target; do
@@ -91,12 +91,20 @@ ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
 if ! xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$PROFILE" --wait; then
   echo "Notarization failed. The keychain profile \"$PROFILE\" may be missing." >&2
   echo "One-time setup is in docs/MAC_LOCAL_BUILD.md (notarytool store-credentials)." >&2
-  echo "Do not ship this copy. mac_signing was sealed as notarized before the upload failed." >&2
+  echo "Do not ship this copy. mac_signing stays signed." >&2
   exit 1
 fi
 xcrun stapler staple "$APP"
+if ! xcrun stapler validate "$APP"; then
+  echo "Stapler validate failed. mac_signing stays signed." >&2
+  exit 1
+fi
 spctl -a -vv "$APP"
 codesign --verify --deep --strict "$APP"
+python3 "$SCRIPT_DIR/build_info.py" --set notarized "$INFO"
+if [ -f "$PARENT_INFO" ]; then
+  python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
+fi
 
 if [ "$#" -eq 2 ]; then
   ZIP=$2

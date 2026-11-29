@@ -135,6 +135,65 @@ def test_new6c_cap_does_not_evict_a_locked_key() -> None:
     assert v6.hit("ip:2001:db9::1") is None
 
 
+def test_new6f_private_addresses_keep_their_own_counter() -> None:
+    """NEW-6f: a LAN, hotspot, loopback, or link-local neighbor does not share the typo counter."""
+    from host.core.app import _Gate
+
+    lan = _Gate(1, window_s=60)
+    assert lan.hit("ip:192.168.1.5") is None
+    assert lan.hit("ip:192.168.1.5") is not None
+    assert lan.hit("ip:192.168.1.40") is None
+    ten = _Gate(1, window_s=60)
+    assert ten.hit("10.0.0.2") is None
+    assert ten.hit("10.0.0.2") is not None
+    assert ten.hit("10.0.0.9") is None
+    hot = _Gate(1, window_s=60)
+    assert hot.hit("172.16.8.2") is None
+    assert hot.hit("172.16.8.2") is not None
+    assert hot.hit("172.16.8.50") is None
+    loop = _Gate(1, window_s=60)
+    assert loop.hit("127.0.0.1") is None
+    assert loop.hit("127.0.0.1") is not None
+    assert loop.hit("127.0.0.2") is None
+    link = _Gate(1, window_s=60)
+    assert link.hit("169.254.4.2") is None
+    assert link.hit("169.254.4.2") is not None
+    assert link.hit("169.254.4.9") is None
+    ula = _Gate(1, window_s=60)
+    assert ula.hit("ip:fd12:3456::8") is None
+    assert ula.hit("ip:fd12:3456::8") is not None
+    assert ula.hit("ip:fd12:3456::9") is None
+    public = _Gate(1, window_s=60)
+    assert public.hit("ip:203.0.113.5") is None
+    assert public.hit("ip:203.0.113.5") is not None
+    assert public.hit("ip:203.0.113.9") is not None
+
+
+def test_new6g_mapped_ipv6_does_not_collapse_with_loopback() -> None:
+    """NEW-6g: ::ffff:a.b.c.d is that IPv4, and ::1 is its own key."""
+    from host.core.app import _Gate
+
+    gate = _Gate(1, window_s=60)
+    assert gate.hit("ip:::1") is None
+    assert gate.hit("ip:::1") is not None
+    assert gate.hit("ip:::ffff:203.0.113.5") is None
+    assert gate.hit("ip:::1") is not None
+    plain = _Gate(1, window_s=60)
+    assert plain.hit("::1") is None
+    assert plain.hit("::1") is not None
+    assert plain.hit("::ffff:192.0.2.1") is None
+    private = _Gate(1, window_s=60)
+    assert private.hit("::ffff:192.168.0.10") is None
+    assert private.hit("::ffff:192.168.0.10") is not None
+    assert private.hit("192.168.0.10") is not None
+    assert private.hit("192.168.0.11") is None
+    public = _Gate(1, window_s=60)
+    assert public.hit("ip:::ffff:198.51.100.8") is None
+    assert public.hit("ip:::ffff:198.51.100.8") is not None
+    assert public.hit("ip:198.51.100.9") is not None
+    assert public.hit("ip:198.51.101.1") is None
+
+
 def test_new6d_gate_cost_does_not_scale_with_locked_keys() -> None:
     """NEW-6d: a hit must not scan every locked key. Lockout still holds."""
     from host.core.app import _Gate

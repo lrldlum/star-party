@@ -125,7 +125,11 @@ def test_new25_origin_pin_cannot_be_the_host_or_uploader_port(managers, caplog) 
             DEFAULT_UPLOADER_PORT,
             "uploader",
         ),
-        ({"port": port, "tunnel": {"origin_port": DEFAULT_PORT}}, DEFAULT_PORT, str(DEFAULT_PORT)),
+        (
+            {"port": port, "tunnel": {"origin_port": DEFAULT_PORT}},
+            DEFAULT_PORT,
+            "the default host port",
+        ),
         (
             {"port": port, "status_port": uploader, "tunnel": {"origin_port": uploader}},
             uploader,

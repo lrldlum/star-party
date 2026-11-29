@@ -55,13 +55,14 @@ WORKDIR=$(mktemp -d)
 chmod 700 "$WORKDIR"
 P8_FILE="$WORKDIR/AuthKey.p8"
 P12_FILE="$WORKDIR/cert.p12"
+PEM_FILE="$WORKDIR/identity.pem"
 KEYCHAIN="$WORKDIR/sign.keychain-db"
 KC_PASS=$(openssl rand -base64 32 | tr -d '\n\r')
 PREV_FILE="$WORKDIR/keychains.txt"
 
 cleanup() {
   status=$?
-  rm -f "$P8_FILE" "$P12_FILE"
+  rm -f "$P8_FILE" "$P12_FILE" "$PEM_FILE"
   if [ -n "${KEYCHAIN:-}" ]; then
     security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
   fi
@@ -93,7 +94,13 @@ fi
 security set-keychain-settings -lut 21600 "$KEYCHAIN" >/dev/null
 security unlock-keychain -p "$KC_PASS" "$KEYCHAIN" >/dev/null
 security list-keychains -d user -s "$KEYCHAIN" $(sed 's/^[[:space:]]*//;s/"//g' "$PREV_FILE") >/dev/null
-if ! security import "$P12_FILE" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null 2>&1; then
+# The p12 password stays in the environment. It is not a command-line argument.
+if ! openssl pkcs12 -in "$P12_FILE" -passin env:MACOS_CERT_PASSWORD -nodes -out "$PEM_FILE" >/dev/null 2>&1; then
+  echo "Signing failed: could not read the Developer ID certificate." >&2
+  exit 1
+fi
+chmod 600 "$PEM_FILE"
+if ! security import "$PEM_FILE" -k "$KEYCHAIN" -T /usr/bin/codesign -T /usr/bin/security >/dev/null 2>&1; then
   echo "Signing failed: could not import the Developer ID certificate." >&2
   exit 1
 fi
@@ -126,12 +133,12 @@ sign_metallib() {
     "$1"
 }
 
-# Q-19: seal mac_signing=notarized into the bundle before codesign. The unsigned
-# artifact already says unsigned. This runs only after the secrets check.
-python3 "$SCRIPT_DIR/build_info.py" --set notarized "$APP/Contents/Resources/build_info.json"
+# Seal mac_signing=signed before codesign. The notarized value is written
+# only after notarytool and the stapler check both succeed.
+python3 "$SCRIPT_DIR/build_info.py" --set signed "$APP/Contents/Resources/build_info.json"
 PARENT_INFO="$(dirname "$APP")/build_info.json"
 if [ -f "$PARENT_INFO" ]; then
-  python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
+  python3 "$SCRIPT_DIR/build_info.py" --set signed "$PARENT_INFO"
 fi
 
 # Inside-out: deepest path first, then the app bundle. .so and .dylib are Mach-O.
@@ -154,7 +161,12 @@ rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 xcrun notarytool submit "$ZIP" --key "$P8_FILE" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
 xcrun stapler staple "$APP"
+xcrun stapler validate "$APP"
 spctl --assess --type execute -vv "$APP"
+python3 "$SCRIPT_DIR/build_info.py" --set notarized "$APP/Contents/Resources/build_info.json"
+if [ -f "$PARENT_INFO" ]; then
+  python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
+fi
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 echo "Signing and notarization finished."

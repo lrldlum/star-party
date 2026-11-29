@@ -84,17 +84,41 @@ class HostState:
     version: str = __version__
 
 
+_RFC1918 = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+_ULA = ipaddress.ip_network("fc00::/7")
+
+
 def _coarse_rate_key(key: str) -> str:
-    """Share one lock per IPv4 /24 and per IPv6 /64. Other keys stay as written."""
+    """Key a failure.
+
+    Public addresses share an IPv4 /24 or an IPv6 /64. Private addresses
+    (RFC 1918 and IPv6 ULA), link-local, and loopback, including ::1, are
+    counted exactly so one LAN or phone hotspot does not share a typo
+    counter. An IPv4-mapped IPv6 address is unmapped before that choice.
+    Other keys stay as written.
+    """
     prefix = ""
     body = key
     if key.startswith("ip:"):
         prefix = "ip:"
         body = key[3:]
     try:
-        parsed = ipaddress.ip_address(body)
+        parsed: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(body)
     except ValueError:
         return key
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    exact = parsed.is_loopback or parsed.is_link_local
+    if isinstance(parsed, ipaddress.IPv4Address):
+        exact = exact or any(parsed in network for network in _RFC1918)
+    else:
+        exact = exact or parsed in _ULA
+    if exact:
+        return prefix + str(parsed)
     if parsed.version == 4:
         network = ipaddress.ip_network(f"{parsed}/24", strict=False)
     else:
@@ -109,8 +133,9 @@ class _Gate:
     moves to ``_locked``, an insertion-ordered table. Expired locks leave
     from the front in O(1). A live lock is never evicted. When every slot
     is a live lock, further failures share one overflow lock (still a 429)
-    instead of dropping a victim. IP keys are coarsened to an IPv4 /24 or
-    an IPv6 /64 so one prefix uses one slot. A hit never scans the lock table.
+    instead of dropping a victim. Public IP keys share an IPv4 /24 or an
+    IPv6 /64. Private, link-local, and loopback addresses stay exact.
+    A hit never scans the lock table.
     """
 
     max_keys = 4096
