@@ -82,7 +82,8 @@ class LanListener:
             if host == "127.0.0.1" and int(port) == int(self._state.port):
                 continue
             wanted[(host, int(port))] = (host, int(port))
-        origin = getattr(self._state.network, "origin_port", None)
+        serving = getattr(self._state.network, "serving_origin", None)
+        origin = serving() if callable(serving) else None
         if isinstance(origin, int) and origin not in {0, int(self._state.port)}:
             wanted[("127.0.0.1", origin)] = ("127.0.0.1", origin)
         with self._lock:
@@ -92,14 +93,20 @@ class LanListener:
             for key, (host, port) in wanted.items():
                 if key in self._socks:
                     continue
-                try:
-                    sock = bind_host_socket(host, port, fallback=False)
-                except PortError:
-                    raise
-                except OSError as exc:
-                    raise PortError(
-                        f"Cannot listen on {host}:{port}. {exc.strerror or exc}"
-                    ) from exc
+                sock = None
+                if host == "127.0.0.1":
+                    take = getattr(self._state.network, "take_origin_socket", None)
+                    if callable(take):
+                        sock = take()
+                if sock is None:
+                    try:
+                        sock = bind_host_socket(host, port, fallback=False)
+                    except PortError:
+                        raise
+                    except OSError as exc:
+                        raise PortError(
+                            f"Cannot listen on {host}:{port}. {exc.strerror or exc}"
+                        ) from exc
                 try:
                     sock.setblocking(False)
                 except OSError:

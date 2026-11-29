@@ -15,6 +15,7 @@ import os
 import tempfile
 
 _CHUNK = 64 * 1024
+_JSON_CAP = 64 * 1024
 _STREAM_CHUNK = 8 * 1024 * 1024
 _DIAG_CAP = 256 * 1024
 _PHOTO_CAP = 8 * 1024 * 1024
@@ -86,6 +87,20 @@ def _presented_token(scope) -> str | None:
     return None
 
 
+def size_phrase(n_bytes: int) -> str:
+    """Name a byte cap with the unit that matches how the cap is counted."""
+    if n_bytes >= 1024 * 1024 and n_bytes % (1024 * 1024) == 0:
+        return f"{n_bytes // (1024 * 1024)} MiB"
+    if n_bytes >= 1024 and n_bytes % 1024 == 0:
+        return f"{n_bytes // 1024} KiB"
+    return f"{n_bytes} bytes"
+
+
+def too_large_detail(n_bytes: int, *, kind: str = "file") -> str:
+    noun = "request" if kind == "request" else "file"
+    return f"That {noun} is too large. The limit is {size_phrase(n_bytes)}."
+
+
 async def _send_json(send, status: int, detail: str) -> None:
     body = json.dumps({"detail": detail}).encode()
     await send({
@@ -144,6 +159,9 @@ class UploadCap:
         path = scope.get("path") or ""
         kind = _kind(method, path)
         if kind is None:
+            if method in {"POST", "PUT", "PATCH"}:
+                await self._small_body(scope, receive, send)
+                return
             await self.app(scope, receive, send)
             return
         _reset_meters()
@@ -158,7 +176,7 @@ class UploadCap:
         headers = _header_map(scope)
         from host.core.limits import content_length_over_cap
         if content_length_over_cap(headers.get("content-length"), cap):
-            await _send_json(send, 413, f"That file is too large. The limit is {mb} MB.")
+            await _send_json(send, 413, too_large_detail(cap))
             return
         fd, path_on_disk = tempfile.mkstemp(prefix="sp-upload-")
         os.close(fd)
@@ -187,7 +205,7 @@ class UploadCap:
                     if total > cap or not message.get("more_body"):
                         break
             if total > cap:
-                await _send_json(send, 413, f"That file is too large. The limit is {mb} MB.")
+                await _send_json(send, 413, too_large_detail(cap))
                 return
             replay_from = open(path_on_disk, "rb")
 
@@ -213,6 +231,46 @@ class UploadCap:
                 os.unlink(path_on_disk)
             except OSError:
                 pass
+
+    async def _small_body(self, scope, receive, send) -> None:
+        """Cap JSON and form bodies. A declared oversize body is refused unread."""
+        detail = too_large_detail(_JSON_CAP, kind="request")
+        headers = _header_map(scope)
+        from host.core.limits import content_length_over_cap
+
+        if content_length_over_cap(headers.get("content-length"), _JSON_CAP):
+            await _send_json(send, 413, detail)
+            return
+        declared = (headers.get("content-length") or "").strip()
+        if declared:
+            await self.app(scope, receive, send)
+            return
+        chunks = []
+        total = 0
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                chunks.append(message)
+                break
+            piece = message.get("body") or b""
+            total += len(piece)
+            if total > _JSON_CAP:
+                await _send_json(send, 413, detail)
+                return
+            chunks.append(message)
+            if not message.get("more_body"):
+                break
+        index = 0
+
+        async def replay():
+            nonlocal index
+            if index >= len(chunks):
+                return {"type": "http.request", "body": b"", "more_body": False}
+            message = chunks[index]
+            index += 1
+            return message
+
+        await self.app(scope, replay, send)
 
 
 class UploadCapMiddleware:

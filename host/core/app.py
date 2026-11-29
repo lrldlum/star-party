@@ -83,6 +83,10 @@ class HostState:
 
 
 class _Gate:
+    """A small failure limiter. Expired keys are dropped, and the dict is capped."""
+
+    max_keys = 256
+
     def __init__(self, limit: int, window_s: float = 60.0) -> None:
         self.limit = limit
         self.window_s = window_s
@@ -90,13 +94,34 @@ class _Gate:
 
     def hit(self, key: str) -> Optional[float]:
         now = time.monotonic()
+        self._evict(now, keep=key)
         hits = [stamp for stamp in self._hits.get(key, []) if now - stamp < self.window_s]
         if len(hits) >= self.limit:
             self._hits[key] = hits
+            self._evict(now, keep=key)
             return max(1.0, self.window_s - (now - hits[0]))
         hits.append(now)
         self._hits[key] = hits
+        self._evict(now, keep=key)
         return None
+
+    def _evict(self, now: float, keep: str) -> None:
+        stale = [
+            name
+            for name, stamps in self._hits.items()
+            if name != keep and (not stamps or now - stamps[-1] >= self.window_s)
+        ]
+        for name in stale:
+            del self._hits[name]
+        while len(self._hits) > self.max_keys:
+            oldest = min(
+                (name for name in self._hits if name != keep),
+                key=lambda name: self._hits[name][-1] if self._hits[name] else 0,
+                default=None,
+            )
+            if oldest is None:
+                return
+            del self._hits[oldest]
 
 
 def build_state(
@@ -539,6 +564,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def tunnel(body: TunnelBody, request: Request):
         _require_admin(state, request)
         info = state.network.start_tunnel() if body.enabled else state.network.stop_tunnel()
+        state.tunnel_origin_port = getattr(state.network, "origin_port", None)
         code = 202 if info.state == "starting" else 200
         return JSONResponse({"tunnel": asdict(info)}, status_code=code)
 

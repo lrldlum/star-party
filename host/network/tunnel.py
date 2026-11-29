@@ -2,9 +2,9 @@
 
 The command is ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<origin>
 --metrics 127.0.0.1:<metrics>``. ``port`` is the origin ``NetworkManager``
-already bound (``config["tunnel"]["origin_port"]``, or an ephemeral loopback
-port written back there). It is not the host's public port. There is no
-named tunnel, no credentials file,
+keeps in memory (a ``tunnel.origin_port`` pin, or an ephemeral loopback
+port). It is not written to config.json and it is not the host's public
+port. There is no named tunnel, no credentials file,
 and no download. The only line this module logs is the public trycloudflare URL.
 
 Unexpected exits restart with backoff 2, 4, 8, ... seconds, capped at 60.
@@ -79,6 +79,10 @@ class TunnelSupervisor:
         self._thread: threading.Thread | None = None
         self._queue: queue.Queue[str] = queue.Queue()
         self._pumps: list[threading.Thread] = []
+
+    def use_port(self, port: int) -> None:
+        """Aim cloudflared at the origin port the manager is serving."""
+        self._port = int(port)
 
     def start(self) -> None:
         """Begin starting the tunnel. Returns after the state is ``starting`` or ``error``."""

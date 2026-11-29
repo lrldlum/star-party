@@ -367,7 +367,7 @@ async def quick_preview(stack_id: str, request: Request, late: bool = False, fil
     async for chunk in request.stream():
         body += chunk
         if len(body) > QUICK_PREVIEW_MAX:
-            raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MB)")
+            raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MiB)")
     if late:
         return await run_in_threadpool(_late_quick_look, stack_id, body, who, (filename or "")[:200] or None)
     return await run_in_threadpool(_quick_preview, stack_id, body, who)
@@ -632,7 +632,7 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
         except ValueError:
             announced = None
         if announced is not None and announced > chunk_cap:
-            raise HTTPException(413, "That chunk is too large. The limit is 8 MB.")
+            raise HTTPException(413, "That chunk is too large. The limit is 8 MiB.")
         if announced is not None and announced > max(0, size - offset):
             raise HTTPException(422, f"more bytes than the announced size ({size})")
     parts = []
@@ -640,7 +640,7 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
     async for piece in request.stream():
         total += len(piece)
         if total > chunk_cap:
-            raise HTTPException(413, "That chunk is too large. The limit is 8 MB.")
+            raise HTTPException(413, "That chunk is too large. The limit is 8 MiB.")
         if offset + total > size:
             raise HTTPException(422, f"more bytes than the announced size ({size})")
         parts.append(piece)

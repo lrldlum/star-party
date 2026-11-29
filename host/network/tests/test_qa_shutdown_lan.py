@@ -249,12 +249,13 @@ def test_new1_host_shutdown_stops_the_tunnel(tmp_path: Path) -> None:
             status = json.loads(response.read().decode("utf-8"))
         origin = status["network"]["tunnel"]["origin_port"]
         assert isinstance(origin, int) and origin not in {port, DEFAULT_PORT}
-        assert _port_accepts("127.0.0.1", origin)
+        assert not _port_accepts("127.0.0.1", origin)
+        body = _post_json(port, "/host/api/network/tunnel", {"enabled": True}, opener)
+        assert body["tunnel"]["state"] in {"starting", "up"}
+        assert _wait_until(lambda: _port_accepts("127.0.0.1", origin), timeout=5)
         with urllib.request.urlopen(f"http://127.0.0.1:{origin}/host/api/health", timeout=5) as response:
             health = json.loads(response.read().decode("utf-8"))
         assert health["ok"] is True
-        body = _post_json(port, "/host/api/network/tunnel", {"enabled": True}, opener)
-        assert body["tunnel"]["state"] in {"starting", "up"}
         pid_path = tmp_path / "pids.json"
         assert _wait_until(pid_path.is_file, timeout=20)
         pids = json.loads(pid_path.read_text(encoding="utf-8"))

@@ -76,7 +76,7 @@ def too_large(max_upload_mb: int):
     from fastapi import HTTPException
     return HTTPException(
         status_code=413,
-        detail=f"That file is too large. The limit is {max_upload_mb} MB.",
+        detail=f"That file is too large. The limit is {max_upload_mb} MiB.",
     )
 
 
@@ -220,7 +220,7 @@ def enforce_host_upload(
         if size < 1 or size > limit:
             raise HTTPException(
                 status_code=413,
-                detail=f"That file is too large. The limit is {max_upload_mb} MB.",
+                detail=f"That file is too large. The limit is {max_upload_mb} MiB.",
             )
     if head is not None and not head.startswith(FITS_MAGIC):
         raise HTTPException(status_code=415, detail="That file is not a FITS image.")

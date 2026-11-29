@@ -43,7 +43,11 @@ def test_win1_shutdown_command_and_workflow_are_dispatch_or_tag() -> None:
     else:
         raise AssertionError("a leftover cloudflared.exe was accepted")
     assert_no_cloudflared([{"name": "python.exe", "pid": 1}])
-    workflow = Path("/workspace/.github/workflows/windows.yml").read_text(encoding="utf-8")
+    workflow = (Path(__file__).resolve().parents[3] / ".github" / "workflows" / "windows.yml").read_text(
+        encoding="utf-8"
+    )
+    source = Path(__file__).read_text(encoding="utf-8")
+    assert "Path(" + '"/workspace/' not in source
     assert "tunnel-shutdown:" in workflow
     assert "win_tunnel_shutdown.py" in workflow
     assert "github.event_name == 'workflow_dispatch'" in workflow
