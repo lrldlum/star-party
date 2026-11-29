@@ -443,6 +443,7 @@ def test_auto_probe_falls_back_without_raising() -> None:
 def test_mac_defaults_to_auto_and_signs_metallib() -> None:
     assert 'setdefault("STACK_BACKEND", "auto")' in (MAC / "entry.py").read_text(encoding="utf-8")
     assert "STACK_BACKEND:-auto" in (MAC / "start_host.command").read_text(encoding="utf-8")
+    assert "-ef" in (MAC / "build_app.sh").read_text(encoding="utf-8")
     sign = (MAC / "sign_and_notarize.sh").read_text(encoding="utf-8")
     assert "*.metallib" in sign
     assert "sign_metallib" in sign

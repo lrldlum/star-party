@@ -53,7 +53,9 @@ if [ -z "$CF_SRC" ]; then
 fi
 mkdir -p "$APP/Contents/Resources/bin"
 DEST="$APP/Contents/Resources/bin/cloudflared"
-if [ "$CF_SRC" != "$DEST" ]; then
+# PyInstaller may already expose the binary at that path through a symlink
+# (Resources and Frameworks can be the same inode). macOS cp then exits 1.
+if ! [ "$CF_SRC" -ef "$DEST" ]; then
   cp "$CF_SRC" "$DEST"
 fi
 chmod 755 "$DEST"
@@ -71,7 +73,7 @@ if [ -z "$METALLIB" ] || [ -z "$DYLIB" ]; then
 fi
 find "$APP" -name 'libmlx.dylib' -type f -print | while IFS= read -r dylib; do
   dest="$(dirname "$dylib")/mlx.metallib"
-  if [ ! -f "$dest" ]; then
+  if ! [ "$METALLIB" -ef "$dest" ]; then
     cp "$METALLIB" "$dest"
   fi
 done
