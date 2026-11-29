@@ -2,8 +2,8 @@
 
 This is the Star Party host for Justin's M1 Mac (16 GB, macOS 14 or later, Apple silicon).
 Double-click **Star Party Host.app**. It has no window of its own. It starts the host, opens the
-browser on the host page, and writes a log. This build stacks on the **CPU**. Metal is not in
-this build yet.
+browser on the host page, and writes a log. The stack backend is **auto**: Metal when the Mac
+has a Metal device, and the CPU when it does not. The app still runs **one stack at a time**.
 
 The app does not change system settings. It does not add firewall rules, launch agents, or login
 items, and it does not ask for an admin password. macOS may still ask you two questions. You answer
@@ -58,10 +58,14 @@ Logs: `~/Library/Application Support/StarPartyHost/logs/host.log`.
 To put the frames on another disk, set `data_dir` in `config.json` inside that folder. The app
 still keeps its own config and secrets in the folder above.
 
-## 6. 16 GB
+## 6. 16 GB and Metal
 
-This Mac has 16 GB of unified memory. The app stacks **one stack at a time** by default. Do not
-raise that until you have seen one stack finish.
+This Mac has 16 GB of unified memory. The app stacks **one stack at a time**. Do not raise that
+until you have seen one stack finish.
+
+This build includes MLX 0.32.5 (the `mlx-metal` library, about 46 MB). `STACK_BACKEND` defaults
+to `auto`. If Metal is missing or the device probe fails, stacking continues on the CPU. The
+GitHub build machine has no Metal GPU, so its smoke test checks that fallback.
 
 ## 7. The three ways to connect
 

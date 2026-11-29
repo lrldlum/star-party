@@ -1,8 +1,11 @@
 # Runtime pins for the Mac host app and the portable venv fallback.
 # Shared pins match backend/requirements.txt. psycopg and boto3 are omitted:
 # host mode uses SQLite and local files. No CUDA wheels on Mac.
-# Metal: when the metal agent lands, add its framework pin here.
-# Until then the .app is CPU-only.
+# Metal stacker. mlx==0.32.5 depends on mlx-metal==0.32.5 (about 46 MB,
+# arm64, Python 3.12), which ships mlx/lib/mlx.metallib. STACK_BACKEND=auto
+# uses it when Metal answers, and the CPU otherwise. One stack at a time.
+mlx==0.32.5
+mlx-metal==0.32.5
 fastapi==0.162.7
 uvicorn==0.54.0
 websockets==15.0.1

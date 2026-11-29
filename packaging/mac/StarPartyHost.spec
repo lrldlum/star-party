@@ -1,10 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for Star Party Host.app (macOS 14 arm64, CPU).
+"""PyInstaller spec for Star Party Host.app (macOS 14 arm64).
 
-Hardened-runtime signing happens later, in sign_and_notarize.sh, and only
-when the Apple secrets are present. This spec does not sign with a Developer ID.
+STACK_BACKEND defaults to auto. MLX 0.32.5 (and the mlx-metal metallib) is
+bundled; a machine with no Metal device uses the CPU. Hardened-runtime signing
+happens later, in sign_and_notarize.sh, and only when the Apple secrets exist.
 """
 
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -20,19 +22,52 @@ cloudflared = os.environ.get("STARPARTY_CLOUDFLARED", "")
 if not cloudflared or not os.path.isfile(cloudflared):
     raise SystemExit("STARPARTY_CLOUDFLARED must point at the verified darwin-arm64 cloudflared binary")
 
+def _mlx_bundle() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Keep mlx/lib/libmlx.dylib and mlx/lib/mlx.metallib together.
+
+    The extension loads @rpath/libmlx.dylib and @loader_path/lib. The metallib
+    is resolved from the dylib's directory, so it is shipped as data beside it.
+    """
+    spec = importlib.util.find_spec("mlx")
+    if spec is None or not spec.submodule_search_locations:
+        raise SystemExit("mlx is not installed (pin mlx==0.32.5)")
+    datas: list[tuple[str, str]] = []
+    binaries: list[tuple[str, str]] = []
+    for root_s in spec.submodule_search_locations:
+        root = Path(root_s)
+        for path in root.rglob("*"):
+            if not path.is_file():
+                continue
+            dest = str(Path("mlx") / path.relative_to(root).parent)
+            if path.suffix in {".so", ".dylib"}:
+                binaries.append((str(path), dest))
+            elif path.suffix == ".metallib":
+                datas.append((str(path), dest))
+    if not any(name.endswith("mlx.metallib") for name, _dest in datas):
+        raise SystemExit("mlx.metallib was not found; mlx-metal==0.32.5 did not install")
+    if not any(name.endswith("libmlx.dylib") for name, _dest in binaries):
+        raise SystemExit("libmlx.dylib was not found in the mlx package")
+    return datas, binaries
+
+
+mlx_datas, mlx_binaries = _mlx_bundle()
+
 datas = [
     (str(ROOT / "backend" / "app"), "backend/app"),
     (str(ROOT / "host"), "host"),
     (str(SPECPATH_DIR / "ci_smoke_server.py"), "."),
+    (str(SPECPATH_DIR / "metal_probe.py"), "."),
     (cloudflared, "bin"),
+    *mlx_datas,
 ]
 
 hiddenimports = [
     "numpy",
-    "astropy",
     "astropy.io.fits",
-    "scipy",
     "scipy.ndimage",
+    "mlx",
+    "mlx.core",
+    "mlx.core.metal",
     "sep",
     "PIL",
     "PIL.Image",
@@ -58,10 +93,10 @@ hiddenimports = [
 a = Analysis(
     [str(SPECPATH_DIR / "entry.py")],
     pathex=[str(ROOT), str(ROOT / "backend")],
-    binaries=[],
+    binaries=mlx_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    hookspath=[str(SPECPATH_DIR / "hooks")],
     hooksconfig={},
     runtime_hooks=[],
     excludes=["tkinter", "pytest", "matplotlib", "PyQt5", "PySide6", "IPython"],

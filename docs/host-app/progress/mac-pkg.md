@@ -57,6 +57,17 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
 - cloudflared 2026.11.2 `cloudflared-darwin-arm64.tgz` is 19889939 bytes, one member `cloudflared`,
   Mach-O arm64 (`MH_MAGIC_64`, `CPU_TYPE_ARM64`).
 
+## Metal pin (host-metal PR #6)
+
+- `requirements-mac.txt` pins `mlx==0.32.5` and `mlx-metal==0.32.5` (the metallib, about 46 MB).
+- The spec bundles `mlx/lib/libmlx.dylib` and `mlx/lib/mlx.metallib`. The build copies the
+  metallib next to every `libmlx.dylib`. Signing signs `.so`/`.dylib` then `.metallib`, deepest
+  path first, then the app.
+- `STACK_BACKEND` defaults to `auto`. Concurrency stays 1. CI has no Metal, so the smoke asserts
+  `mlx_imported=yes`, `active=cpu`, and reason `no Metal device` or `Metal not usable`.
+- The first PyInstaller run died in the stock astropy hook (`pytest.importorskip("matplotlib")`).
+  `packaging/mac/hooks/hook-astropy.py` collects `astropy.io` only.
+
 ## Next
 
 - Rebase onto `host-app-alpha` after `host-core` merges, then the smoke drives `host.core.run`.

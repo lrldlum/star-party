@@ -9,5 +9,5 @@ if [ ! -x venv/bin/python ]; then
 fi
 export PYTHONPATH="$PWD/app:$PWD/app/backend${PYTHONPATH:+:$PYTHONPATH}"
 export STARPARTY_HOME="${STARPARTY_HOME:-$HOME/Library/Application Support/StarPartyHost}"
-export STACK_BACKEND="${STACK_BACKEND:-cpu}"
+export STACK_BACKEND="${STACK_BACKEND:-auto}"
 exec ./venv/bin/python -m host.core.run

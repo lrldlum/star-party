@@ -18,7 +18,8 @@ ENT="$SCRIPT_DIR/entitlements.plist"
 
 dry_run() {
   # Placeholders only. Do not expand secret variables in this function.
-  echo "codesign --force --options runtime --timestamp --entitlements ${ENT} --sign \"Developer ID Application: <redacted>\" <inner-mach-o-under ${APP}>"
+  echo "codesign --force --options runtime --timestamp --entitlements ${ENT} --sign \"Developer ID Application: <redacted>\" <inner-so-dylib-under ${APP}>"
+  echo "codesign --force --timestamp --sign \"Developer ID Application: <redacted>\" <inner-metallib-under ${APP}>"
   echo "codesign --force --options runtime --timestamp --entitlements ${ENT} --sign \"Developer ID Application: <redacted>\" ${APP}"
   echo "ditto -c -k --keepParent ${APP} ${ZIP}"
   echo "xcrun notarytool submit ${ZIP} --key <redacted.p8> --key-id <redacted> --issuer <redacted> --wait"
@@ -111,20 +112,35 @@ case "$IDENTITY" in
     ;;
 esac
 
-sign_one() {
+sign_macho() {
   codesign --force --options runtime --timestamp \
     --entitlements "$ENT" \
     --sign "$IDENTITY" \
     "$1"
 }
 
-# Deep-sign inner Mach-O files first (cloudflared, .so, .dylib, the Python framework), then the app.
+# A metallib is not an executable. Sign it, without the hardened-runtime entitlement set.
+sign_metallib() {
+  codesign --force --timestamp \
+    --sign "$IDENTITY" \
+    "$1"
+}
+
+# Inside-out: deepest path first, then the app bundle. .so and .dylib are Mach-O.
+# .metallib is signed in the same pass so it is sealed before its parent.
 find "$APP" -type f -print | awk '{ print length($0) "\t" $0 }' | sort -nr | cut -f 2- | while IFS= read -r target; do
-  if file "$target" | grep -q 'Mach-O'; then
-    sign_one "$target" || exit 1
-  fi
+  case "$target" in
+    *.metallib)
+      sign_metallib "$target" || exit 1
+      ;;
+    *)
+      if file "$target" | grep -q 'Mach-O'; then
+        sign_macho "$target" || exit 1
+      fi
+      ;;
+  esac
 done
-sign_one "$APP"
+sign_macho "$APP"
 
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"

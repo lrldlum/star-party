@@ -17,6 +17,7 @@ import json
 import os
 import secrets
 import signal
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -68,6 +69,7 @@ class SmokeState:
         self.devices: dict[str, str] = {}
         self.uploads: dict[str, dict[str, object]] = {}
         self.frames: list[Path] = []
+        self.probe = _load_probe()
         self._prepare()
 
     def _prepare(self) -> None:
@@ -77,9 +79,10 @@ class SmokeState:
         payload = {"host_key": self.host_key, "jwt_secret": secrets.token_urlsafe(32)}
         secrets_path.write_text(json.dumps(payload), encoding="utf-8")
         os.chmod(secrets_path, 0o600)
-        config = {"schema_version": 1, "port": 8741, "stack_backend": "cpu"}
+        config = {"schema_version": 1, "port": 8741, "stack_backend": "auto"}
         (self.root / "config.json").write_text(json.dumps(config), encoding="utf-8")
-        self.log("CI smoke stand-in (host.core is not in this build). CPU only.")
+        self.log("CI smoke stand-in (host.core is not in this build).")
+        self.log(_probe_line(self.probe))
 
     def log(self, message: str) -> None:
         with self.log_path.open("a", encoding="utf-8") as handle:
@@ -383,18 +386,37 @@ def _party(state: SmokeState) -> Optional[dict[str, object]]:
     }
 
 
+def _load_probe() -> dict[str, object]:
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from metal_probe import probe_auto
+
+    return probe_auto()
+
+
+def _probe_line(result: dict[str, object]) -> str:
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from metal_probe import probe_log_line
+
+    return probe_log_line(result)
+
+
 def _status(state: SmokeState) -> dict[str, object]:
     from host.platform.macos import MacOSPlatform
 
+    probe = state.probe
     return {
         "version": "0.1.0",
         "api_version": 1,
         "mode": "host",
         "backend": {
-            "requested": "cpu",
-            "active": "cpu",
+            "requested": probe["requested"],
+            "active": probe["active"],
             "gpu_name": None,
-            "reason": "This build is CPU-only. Metal is not included yet.",
+            "reason": probe["reason"],
             "max_concurrent_stacks": MacOSPlatform().default_max_concurrent_stacks(),
         },
         "stacks": [

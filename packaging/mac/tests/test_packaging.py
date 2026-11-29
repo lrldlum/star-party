@@ -123,9 +123,14 @@ def test_pins_match_backend_and_skip_server_deps() -> None:
         assert all(banned not in line for line in mac_lines)
 
 
-def test_requirements_comment_says_cpu_only() -> None:
-    text = (MAC / "requirements-mac.txt").read_text(encoding="utf-8").lower()
-    assert "cpu-only" in text or "cpu only" in text
+def test_requirements_pin_mlx() -> None:
+    text = (MAC / "requirements-mac.txt").read_text(encoding="utf-8")
+    assert "mlx==0.32.5" in text
+    assert "mlx-metal==0.32.5" in text
+    spec = (MAC / "StarPartyHost.spec").read_text(encoding="utf-8")
+    assert "mlx.metallib" in spec
+    assert "libmlx.dylib" in spec
+    assert (MAC / "hooks" / "hook-astropy.py").is_file()
 
 
 def test_product_scripts_make_no_system_changes() -> None:
@@ -411,6 +416,31 @@ def test_extract_refuses_extra_members_and_checks_hash(tmp_path: Path, monkeypat
         fetch_cloudflared.download(spec, tmp_path / "bad.tgz")
     assert not (tmp_path / "bad.tgz").exists()
     assert not any(path.name.endswith(".partial") for path in tmp_path.iterdir())
+
+
+def test_auto_probe_falls_back_without_raising() -> None:
+    from metal_probe import classify_probe, probe_auto, probe_log_line
+
+    assert classify_probe(False, False, False, "ImportError") == ("cpu", "MLX not available (ImportError)")
+    assert classify_probe(True, False, False, "") == ("cpu", "no Metal device")
+    assert classify_probe(True, True, False, "RuntimeError") == ("cpu", "Metal not usable (RuntimeError)")
+    assert classify_probe(True, True, True, "") == ("metal", "ok")
+    result = probe_auto()
+    assert result["active"] == "cpu"
+    assert result["mlx_imported"] is False
+    line = probe_log_line(result)
+    assert "active=cpu" in line
+    assert "mlx_imported=no" in line
+    assert "Traceback" not in line
+
+
+def test_mac_defaults_to_auto_and_signs_metallib() -> None:
+    assert 'setdefault("STACK_BACKEND", "auto")' in (MAC / "entry.py").read_text(encoding="utf-8")
+    assert "STACK_BACKEND:-auto" in (MAC / "start_host.command").read_text(encoding="utf-8")
+    sign = (MAC / "sign_and_notarize.sh").read_text(encoding="utf-8")
+    assert "*.metallib" in sign
+    assert "sign_metallib" in sign
+    assert "sort -nr" in sign
 
 
 def test_choose_mode(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -88,12 +88,16 @@ def _load_smoke():
 
 def main() -> None:
     _prepare_frozen_path()
-    os.environ.setdefault("STACK_BACKEND", "cpu")
+    os.environ.setdefault("STACK_BACKEND", "auto")
     root = _root()
     pidfile = root / "host.pid"
     pidfile.write_text(str(os.getpid()), encoding="utf-8")
     mode = choose_mode()
-    _log(root, f"Star Party Host 0.1.0 starting ({mode}). This build is CPU-only. Metal is not included yet.")
+    _log(
+        root,
+        f"Star Party Host 0.1.0 starting ({mode}). "
+        "STACK_BACKEND=auto: Metal when the device works, CPU otherwise. One stack at a time.",
+    )
 
     def _exit(signum: int, _frame: object) -> None:
         _log(root, f"signal {signum}")

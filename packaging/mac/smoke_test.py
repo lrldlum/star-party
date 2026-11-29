@@ -1,8 +1,9 @@
-"""CPU smoke client for Star Party Host.app.
+"""CPU-fallback smoke client for Star Party Host.app.
 
-Launches the built executable with STARPARTY_HOME in a temp directory and
-STACK_BACKEND=cpu, then checks health, a party, an invite, two synthetic FITS
-uploads, a stack preview, and a clean stop. Prints no secret values.
+Launches the built executable with STARPARTY_HOME in a temp directory and the
+Mac default STACK_BACKEND=auto. The GitHub runner has no Metal device, so the
+auto probe must fall back to the CPU. Then checks health, a party, an invite,
+two synthetic FITS uploads, a stack preview, and a clean stop. Prints no secret values.
 """
 
 from __future__ import annotations
@@ -175,7 +176,10 @@ def run_smoke_flow(base_url: str, home: Path, process: subprocess.Popen[bytes] |
         raise SmokeFailure("status did not report two subs")
     backend = status_body.get("backend") or {}
     if backend.get("active") != "cpu" or backend.get("max_concurrent_stacks") != 1:
-        raise SmokeFailure("backend status was not CPU with one stack")
+        raise SmokeFailure("backend status was not a CPU fallback with one stack")
+    reason = str(backend.get("reason") or "")
+    if not reason or "Traceback" in reason:
+        raise SmokeFailure("auto probe did not record a clean CPU fallback")
 
     preview_status, preview, _ck = _request(
         f"{base_url}/api/stacks/{stack_id}/live/preview.jpg",
@@ -206,7 +210,7 @@ def launch_app(app: Path, home: Path) -> subprocess.Popen[bytes]:
         raise SmokeFailure(f"app executable is missing: {executable}")
     env = os.environ.copy()
     env["STARPARTY_HOME"] = str(home)
-    env["STACK_BACKEND"] = "cpu"
+    env.pop("STACK_BACKEND", None)
     env["STARPARTY_CI_SMOKE"] = "1"
     env.pop("STARPARTY_PLATFORM", None)
     output = (home / "process-output.txt").open("wb")
@@ -254,6 +258,13 @@ def main(argv: list[str] | None = None) -> int:
             raise SmokeFailure("the app did not exit after SIGTERM")
         if (home / "host.pid").exists():
             raise SmokeFailure("pidfile was left behind")
+        log_text = (home / "logs" / "host.log").read_text(encoding="utf-8")
+        if "mlx_imported=yes" not in log_text:
+            raise SmokeFailure("MLX was not bundled; the auto probe could not import it")
+        if "active=cpu" not in log_text:
+            raise SmokeFailure("auto probe did not fall back to the CPU")
+        if "reason=no Metal device" not in log_text and "reason=Metal not usable" not in log_text:
+            raise SmokeFailure("auto probe did not record a clean CPU fallback")
     except Exception as exc:  # noqa: BLE001
         log_path = home / "logs" / "host.log"
         log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""

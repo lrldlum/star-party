@@ -63,6 +63,18 @@ if command -v vtool >/dev/null 2>&1; then
   echo "bootloader build version:"
   vtool -show-build "$APP/Contents/MacOS/StarPartyHost" || true
 fi
+METALLIB=$(find "$APP" -name 'mlx.metallib' -type f -print -quit)
+DYLIB=$(find "$APP" -name 'libmlx.dylib' -type f -print -quit)
+if [ -z "$METALLIB" ] || [ -z "$DYLIB" ]; then
+  echo "MLX metallib or libmlx.dylib was not bundled" >&2
+  exit 1
+fi
+find "$APP" -name 'libmlx.dylib' -type f -print | while IFS= read -r dylib; do
+  dest="$(dirname "$dylib")/mlx.metallib"
+  if [ ! -f "$dest" ]; then
+    cp "$METALLIB" "$dest"
+  fi
+done
 
 python3 packaging/mac/info_plist.py "$APP/Contents/Info.plist" "$VERSION" "$BUILD"
 
@@ -90,7 +102,7 @@ build=$BUILD
 git=$SHA
 cloudflared=2026.11.2
 arch=arm64
-backend=cpu
+backend=auto
 metal=not-in-this-build
 EOF
 
