@@ -249,6 +249,13 @@ def _engine_has_sha(stack_root: Path, digest: str) -> bool:
 
 
 def _reset_host_process() -> None:
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            asyncio.set_event_loop(asyncio.new_event_loop())
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
     try:
         from host.core.disk import install_monitor
         from host.core.limits import reset_limits
@@ -259,6 +266,11 @@ def _reset_host_process() -> None:
     try:
         from app.config import get_settings
         get_settings.cache_clear()
+    except Exception:
+        pass
+    try:
+        from app.party_hub import hub
+        hub.loop = None
     except Exception:
         pass
     try:
