@@ -20,5 +20,8 @@ jobs:
         env:
           STACK_FAKE_CUPY: "1"
           STARPARTY_PLATFORM: fake
+          # GitHub runners can have under 15 GB free. The product default would then
+          # skip saving raw lights, and the engine tests that expect those files fail.
+          RAW_DISK_MIN_FREE_GB: "0"
           PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend
         run: pytest host backend -q

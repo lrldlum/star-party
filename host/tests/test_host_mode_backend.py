@@ -80,33 +80,50 @@ def test_host_mode_refuses_the_default_jwt_secret(monkeypatch):
     assert "default JWT secret" in str(exc.value)
 
 
-def test_signup_is_404_and_cors_is_not_star(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOST_MODE", "1")
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'h.sqlite'}")
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("STORAGE_BACKEND", "local")
-    monkeypatch.setenv("STACK_BACKEND", "cpu")
-    monkeypatch.setenv("REFRESH_LIVE_LOOKS", "0")
-    monkeypatch.setenv("HOST_CORS_ORIGINS", "http://127.0.0.1:32111")
-    from app.config import get_settings
-    get_settings.cache_clear()
-    from app import db
-    db._engine_obj = None
-    db.SessionLocal = None
-    from app.main import app
-    with TestClient(app) as client:
-        signup = client.post("/api/auth/signup", json={
-            "email": "guest@example.com",
-            "password": "long-enough",
-            "display_name": "Guest",
-            "share_consent": True,
-        })
-        assert signup.status_code == 404
-        evil = client.get("/api/health", headers={"Origin": "http://evil.example"})
-        assert evil.headers.get("access-control-allow-origin") in {None, ""}
-        allowed = client.get("/api/health", headers={"Origin": "http://127.0.0.1:32111"})
-        assert allowed.headers.get("access-control-allow-origin") == "http://127.0.0.1:32111"
+def test_signup_is_404_and_cors_is_not_star(tmp_path):
+    """Child process: importing app.main starts the hub loop, which must not leak into other tests."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    code = r"""
+import os, sys
+root = sys.argv[1]
+os.environ["HOST_MODE"] = "1"
+os.environ["JWT_SECRET"] = "unit-test-secret"
+os.environ["DATABASE_URL"] = "sqlite:///" + root + "/h.sqlite"
+os.environ["DATA_DIR"] = root
+os.environ["STORAGE_BACKEND"] = "local"
+os.environ["STACK_BACKEND"] = "cpu"
+os.environ["REFRESH_LIVE_LOOKS"] = "0"
+os.environ["HOST_CORS_ORIGINS"] = "http://127.0.0.1:32111"
+from fastapi.testclient import TestClient
+from app.main import app
+with TestClient(app) as client:
+    signup = client.post("/api/auth/signup", json={
+        "email": "guest@example.com",
+        "password": "long-enough",
+        "display_name": "Guest",
+        "share_consent": True,
+    })
+    assert signup.status_code == 404, signup.status_code
+    evil = client.get("/api/health", headers={"Origin": "http://evil.example"})
+    assert evil.headers.get("access-control-allow-origin") in {None, ""}
+    allowed = client.get("/api/health", headers={"Origin": "http://127.0.0.1:32111"})
+    assert allowed.headers.get("access-control-allow-origin") == "http://127.0.0.1:32111"
+"""
+    env = os.environ.copy()
+    root = Path(__file__).resolve().parents[2]
+    env["PYTHONPATH"] = str(root) + os.pathsep + str(root / "backend")
+    completed = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)],
+        cwd=str(root),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    assert completed.returncode == 0, completed.stderr + completed.stdout
 
 
 def test_expired_device_token_is_rejected(tmp_path, monkeypatch):
