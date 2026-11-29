@@ -93,8 +93,12 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
   astropy test data are still removed. The metallib kept is the copy beside `libmlx.dylib`.
 - QA Q-19: `build_info.json` has `mac_signing` `unsigned` or `notarized`. The sign script writes
   `notarized` only after the secrets check and before the bundle is sealed.
-- `host/platform/tests` and `host/tests` have `__init__.py` so their conftest does not shadow
-  `backend/tests/conftest.py`. `host/conftest.py` installs the Windows fcntl stand-in first.
+- `host/tests` and `host/network/tests` have `__init__.py` so their conftest modules are
+  not the bare name `conftest`. `host/platform/tests` has no conftest: host-network removed
+  it, and a package marker there imports `host.platform` before the Windows fcntl stand-in
+  in `test_windows.py`. `host/conftest.py` still installs that stand-in for the host tree.
+- Rebased onto host-app-alpha `6035c2f` (includes Metal `844df03` and host-network). The PR
+  was dirty against `844df03`, so GitHub was not starting the pull_request Mac build.
 
 ## Next
 
