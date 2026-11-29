@@ -11,6 +11,19 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } c
 
 function Say($m) { Write-Host $m }
 function Fail($m) { Write-Host ""; Write-Host "SETUP STOPPED: $m" -ForegroundColor Red; exit 1 }
+# .NET, not Get-FileHash: on the windows-latest image that cmdlet was not loaded and every
+# download looked like a mismatch (CI 2026-11-29).
+function Get-StarPartySha256([string]$LiteralPath) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::Open($LiteralPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+    try {
+        $hash = $sha.ComputeHash($stream)
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($hash)).Replace("-", "").ToLower()
+}
 
 # Pinned cloudflared 2026.11.2 windows-amd64. Must match host/platform/windows.py CLOUDFLARED_SHA256.
 $CloudflaredUrl = "https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-windows-amd64.exe"
@@ -144,7 +157,7 @@ if ($env:STARPARTY_SETUP_SKIP_CLOUDFLARED -eq "1") {
     $part = Join-Path $bin "cloudflared.exe.partial"
     $haveOk = $false
     if (Test-Path -LiteralPath $dest) {
-        $have = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLower()
+        $have = Get-StarPartySha256 $dest
         if ($have -eq $CloudflaredSha.ToLower()) {
             Say "cloudflared.exe is already present and the sha256 matches."
             $haveOk = $true
@@ -172,7 +185,7 @@ if ($env:STARPARTY_SETUP_SKIP_CLOUDFLARED -eq "1") {
         if (-not (Test-Path -LiteralPath $part)) {
             Fail "cloudflared download produced no file"
         }
-        $got = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower()
+        $got = Get-StarPartySha256 $part
         if ($got -ne $CloudflaredSha.ToLower()) {
             Remove-Item -LiteralPath $part -Force
             Fail "cloudflared sha256 does not match.`n  expected $CloudflaredSha`n  got      $got`nThe download was deleted."

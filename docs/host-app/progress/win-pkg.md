@@ -9,6 +9,9 @@ builds the zip and runs a CPU install plus smoke. Reuse the CUDA bench kit (Pyth
 `cupy-cuda12x[ctk]==14.2.0`, `cuda-toolkit==12.9.2`).
 
 ## Tried
+- windows-latest unit tests, 2026-11-29: 30 passed, 1 failed. `Get-FileHash` was not a loaded
+  cmdlet in Windows PowerShell on that runner, so the cloudflared check always saw an empty hash.
+  setup.ps1 now hashes with `System.Security.Cryptography.SHA256` instead.
 - `host-app-alpha` has no `host/contracts` or `host/core` yet (core skeleton is scheduled after this).
   `host/platform/windows.py` imports the contract types when they exist and otherwise uses the same
   dataclasses from DESIGN.md 3.4.

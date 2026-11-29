@@ -269,6 +269,7 @@ def test_setup_deletes_a_bad_cloudflared_download(tmp_path):
         "STARPARTY_CLOUDFLARED_SHA256": digest,
     })
     assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "sha256 OK" in ok.stdout
     stored = tmp_path / "kit-good" / "bin" / "cloudflared.exe"
     assert stored.read_bytes() == payload
     again = _run_setup(tmp_path / "kit-good", {
