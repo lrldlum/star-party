@@ -19,14 +19,21 @@ class HashMismatch(RuntimeError):
 
 
 def _ensure_import_path() -> None:
+    """Find the repo root or the zip's app/ folder.
+
+    The script lives in packaging/mac, so the repo root is the directory's
+    parent once, not twice. The portable zip copies this file to the zip root
+    and the sources to app/.
+    """
     here = Path(__file__).resolve().parent
-    candidates = [here / "app", here.parents[2] if len(here.parents) >= 3 else here]
+    candidates = [here / "app", here, *here.parents]
     for candidate in candidates:
         if (candidate / "host" / "platform" / "macos.py").is_file():
             entry = str(candidate)
             if entry not in sys.path:
                 sys.path.insert(0, entry)
             return
+    raise ModuleNotFoundError("host.platform.macos is not next to this script or under app/")
 
 
 def extract_member(archive: Path, member: str, dest: Path) -> None:

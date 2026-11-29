@@ -26,6 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 echo "Downloading pinned cloudflared ${SHA}"
 python3 packaging/mac/fetch_cloudflared.py --dest "$WORK/cloudflared"
 chmod 755 "$WORK/cloudflared"
@@ -34,7 +35,6 @@ file "$WORK/cloudflared" | grep -q 'arm64'
 export STARPARTY_CLOUDFLARED="$WORK/cloudflared"
 export STARPARTY_VERSION="$VERSION"
 export STARPARTY_BUILD="$BUILD"
-export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
 python3 -m PyInstaller \
   --noconfirm \

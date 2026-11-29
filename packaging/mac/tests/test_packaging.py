@@ -6,6 +6,7 @@ import io
 import os
 import stat
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -338,6 +339,33 @@ def test_set_secrets_hides_a_rejected_team_id(tmp_path: Path) -> None:
     assert proc.returncode != 0
     assert bad_team not in proc.stdout + proc.stderr
     assert "Team ID must be 10 letters or digits." in proc.stderr
+
+
+def test_fetch_finds_host_without_pythonpath() -> None:
+    """The build runs fetch_cloudflared.py before PYTHONPATH is set. CI failed with
+    ModuleNotFoundError: No module named 'host' when the script looked one directory too high."""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from pathlib import Path\n"
+            "sys.path = [p for p in sys.path if Path(p).name != '' ]\n"
+            "import importlib.util\n"
+            f"path = Path({str(MAC / 'fetch_cloudflared.py')!r})\n"
+            "spec = importlib.util.spec_from_file_location('fetch_cloudflared_boot', path)\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            "mod._ensure_import_path()\n"
+            "import host.platform.macos as macos\n"
+            "assert macos.CLOUDFLARED_SHA256\n",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""), "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_extract_refuses_extra_members_and_checks_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

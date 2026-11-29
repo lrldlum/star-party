@@ -33,6 +33,10 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
 
 ## Tried
 
+- First macos-15 build (run 46215799913) died in `fetch_cloudflared.py` with
+  `ModuleNotFoundError: No module named 'host'`. The script's parent is
+  `packaging/mac`, so the repo root is one directory up, not two. A subprocess
+  test with an empty `PYTHONPATH` failed before the fix and passes after it.
 - GitHub `macos-14`: the job is cancelled in about two seconds with
   "The configuration 'macos-14-arm64-us-xl' is not supported". The image was retired.
   CI uses `macos-15` (arm64) instead. The app still declares macOS 14.0 as its minimum.
