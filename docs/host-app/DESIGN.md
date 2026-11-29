@@ -286,6 +286,24 @@ class Platform(Protocol):
 `host/platform/fake.py` (core) is the reference implementation for tests; `host/tests/test_platform_contract.py` (core) is
 parametrized over every implementation. A real implementation must pass it on its own OS in CI.
 
+### 3.13 Entry points and factories (so packages plug in without importing each other)
+
+Each owner exposes ONE factory in its package `__init__.py`; `core` calls it and falls back to its own stub (`host/core/stubs.py`) when
+the import or the call raises `ImportError`/`NotImplementedError` (so `core` works before the others land, and `HOST_STUBS=1`
+forces all stubs for UI and QA work).
+
+```python
+host.asiair.create_source(config: dict, platform: Platform, data_dir: Path, root: Path) -> AsiairSource      # config = the "asiair" block of 3.5
+host.network.create_manager(config: dict, platform: Platform, port: int) -> NetworkManager                    # config = whole config.json
+host.uploader.create_uploader(root: Path, platform: Platform, config: dict) -> Uploader                        # root = <root>/uploader
+host.platform.get_platform() -> Platform
+```
+Processes: `python -m host.core.run` (host mode; reads `<root>/config.json`; flags `--root PATH`, `--no-browser`, `--stubs`);
+`python -m host.uploader.run` (uploader mode: its status page on 127.0.0.1:8742, `--root PATH`, `--no-browser`). Both print the
+URL and keep the console open; Ctrl-C stops cleanly. Environment: `STARPARTY_HOME` (root), `STARPARTY_PLATFORM=fake` (tests),
+`HOST_MODE=1` (set by `host.core.run`, switches the backend into host mode), `STACK_BACKEND` (from config).
+Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-specific extras in `packaging/<os>/requirements-*.txt`).
+
 ### 3.5 Config schema (`<root>/config.json`, JSON, `schema_version: 1`)
 
 ```json
