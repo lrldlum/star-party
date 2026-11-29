@@ -33,8 +33,8 @@ Pass after: that test, plus precedence and the non-hanging bind, are in
 `python3 -m pytest host/uploader/tests -q -k "not six and not throttled"` — **16 passed** in 7.68 s.
 The 6×52 MB and throttle tests were not re-run; they do not open the status page.
 
-## Rebase onto host-app-alpha (3d7705a)
-Rebased onto `3d7705a` (PR #10). `host/contracts/` matches that tip; this branch does not carry its own copy. Nothing under `host/platform/tests` differs from alpha: no `__init__.py` and no `conftest.py`. PR #7 and PR #9 are still open, so the core-stream test still writes the device row itself. `load_uploader` now returns the real uploader, so `host/tests/test_stubs.py` expects `HttpUploader` unless `HOST_STUBS=1`. The core-stream test clears `party_hub.hub.loop` afterwards so later chat tests do not see a closed loop. One test, `test_core_stream.py`, redeems on `host.core` and streams a 2×2 FITS through the mounted engine on a free port. It passed in 2.15 s. The engine still authorizes sqlite device rows, so the test registers the redeemed token there before the upload. The in-memory invite book does not write that row.
+## Rebase onto host-app-alpha (58b0953)
+Rebased onto `58b0953` (PR #10, #8, #3, #9, and #7). `host/contracts/` matches that tip. Nothing under `host/platform/tests` differs from alpha. `load_uploader` returns the real uploader, so `host/tests/test_stubs.py` expects `HttpUploader` unless `HOST_STUBS=1`; asiair and network return their real factories too. `test_core_stream.py` redeems through `POST /host/api/public/redeem`. Core writes the device-token hash and joins the stack. The test does not insert a Device row.
 
 ## Sent-store per party (QA F-06)
 Lines are `host<TAB>party_id<TAB>sha256`. The same frame can upload to another party. A bare sha256 line is migrated onto the saved session's host and party. Fail before: `test_same_frame_is_sent_to_a_second_party` saw 1 stream start (`assert 1 == 2`). Pass after: that test is in `python3 -m pytest host/uploader/tests -q -k "not six and not throttled"` — 20 passed in 10.17 s. ASIAIR connect imports `host.asiair.create_source` and does not copy share access, settle, or reconnect.

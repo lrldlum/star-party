@@ -1,8 +1,8 @@
 """One frame through host.core's real stream endpoint on a free port.
 
 The in-test fake host covers status codes. This test is the compatibility check:
-redeem on the host app, then the uploader's stream client against the engine
-routes mounted by ``create_app(..., mount_backend=True)``.
+the uploader redeems a real invite with POST /host/api/public/redeem, and core
+writes the device-token hash. The test does not insert a Device row.
 """
 
 from __future__ import annotations
@@ -145,7 +145,8 @@ def test_uploader_streams_one_frame_to_host_core(tmp_path, monkeypatch):
         uploader = create_uploader(guest / "uploader", platform, config)
         uploader.configure(UploadTarget(f"http://127.0.0.1:{port}", invite))
         stored = json.loads((guest / "uploader" / "secrets.json").read_text(encoding="utf-8"))
-        _register_guest_on_the_engine(stored)
+        assert stored["device_token"]
+        assert stored["stack_id"]
 
         frame_path = guest / "Light_core.fit"
         digest = _tiny_fits(frame_path)
@@ -187,44 +188,6 @@ def test_uploader_streams_one_frame_to_host_core(tmp_path, monkeypatch):
             except OSError:
                 pass
         _reset_host_process()
-
-
-def _register_guest_on_the_engine(stored: dict) -> None:
-    """The host redeem book is in memory. The engine authorizes the sqlite Device row."""
-    from datetime import datetime, timedelta, timezone
-
-    from app.db import init_db, session
-    from app.engine.session import StackSession
-    from app.engine_routes import stacks_root
-    from app.models import Device, User
-    from app.security import hash_token
-
-    init_db()
-    db = session()
-    try:
-        user = User(
-            email="guest-uploader@example.com",
-            password_hash="not-a-password",
-            display_name="guest",
-            share_consent=True,
-        )
-        db.add(user)
-        db.flush()
-        db.add(
-            Device(
-                user_id=user.id,
-                name="guest",
-                token_hash=hash_token(stored["device_token"]),
-                expires_at=datetime.now(timezone.utc) + timedelta(days=7),
-            )
-        )
-        db.commit()
-        user_id = str(user.id)
-    finally:
-        db.close()
-    root = stacks_root() / stored["stack_id"]
-    stack = StackSession.create(root, name="Friday party", session_id=stored["stack_id"], party_id=int(stored["party_id"]))
-    stack.join(user_id, "guest", host=False)
 
 
 def _engine_has_sha(stack_root: Path, digest: str) -> bool:
