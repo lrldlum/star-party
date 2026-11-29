@@ -10,10 +10,20 @@ hiddenimports = [
     "astropy.io.fits.convenience",
     "astropy.io.fits.fitstime",
     "astropy.io.fits.hdu.base",
+    "astropy.io.fits.hdu.compressed",
     "astropy.io.fits.hdu.hdulist",
     "astropy.io.fits.hdu.image",
     "astropy.io.fits.hdu.table",
+    "astropy.config",
+    "astropy.units",
+    "astropy.utils",
     "astropy.utils.data",
+    "astropy.utils.iers",
 ]
-datas = collect_data_files("astropy.io", includes=["**/*"])
+# Package data (astropy.cfg and the FITS helpers). Skip visualization so the
+# matplotlib skip inside that package is never imported.
+datas = collect_data_files(
+    "astropy",
+    excludes=["**/visualization/**", "**/tests/**"],
+)
 excludedimports = ["astropy.visualization", "matplotlib", "pytest"]

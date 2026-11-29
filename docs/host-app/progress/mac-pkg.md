@@ -71,6 +71,12 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
 - The first PyInstaller run died in the stock astropy hook (`pytest.importorskip("matplotlib")`).
   `packaging/mac/hooks/hook-astropy.py` collects `astropy.io` only.
 
+- Smoke on 63b850a reached the built app, then HTTP 500. The log said
+  `mlx_imported=no` (`ImportError`) and `stack failed: FileNotFoundError`.
+  `fix_mlx_links.py` rewrites `@rpath/libmlx.dylib` to `@loader_path/lib`, then the
+  bundle is ad-hoc signed again. The astropy hook now ships the package data, not
+  only `astropy.io`, which is what a frozen import looks up.
+
 ## Next
 
 - Rebase onto `host-app-alpha` after `host-core` merges, then the smoke drives `host.core.run`.

@@ -78,6 +78,12 @@ find "$APP" -name 'libmlx.dylib' -type f -print | while IFS= read -r dylib; do
   fi
 done
 
+# mlx/core.so links libmlx.dylib as @rpath. Point that at the copy shipped
+# beside it, then ad-hoc sign again so dyld accepts the edited binaries.
+# Developer ID signing, when the secrets exist, replaces this signature.
+python3 packaging/mac/fix_mlx_links.py "$APP"
+codesign --force --deep --sign - "$APP"
+
 python3 packaging/mac/info_plist.py "$APP/Contents/Info.plist" "$VERSION" "$BUILD"
 
 STAGE="$WORK/StarPartyHost-mac-$SHA"

@@ -10,6 +10,13 @@ from __future__ import annotations
 import os
 
 
+def short_exc(exc: BaseException) -> str:
+    text = " ".join(str(exc).split())
+    if len(text) > 180:
+        text = text[:180]
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
 def classify_probe(imported: bool, available: bool, kernel_ok: bool, detail: str) -> tuple[str, str]:
     """Return (active backend, reason). active is 'metal' only when the probe kernel works."""
     if not imported:
@@ -33,7 +40,7 @@ def probe_auto() -> dict[str, object]:
     try:
         import mlx.core as mx
     except Exception as exc:  # noqa: BLE001 — a missing wheel is a fallback, not a crash
-        detail = type(exc).__name__
+        detail = short_exc(exc)
         active, reason = classify_probe(False, False, False, detail)
         return _result(requested, active, reason, False, False)
     imported = True

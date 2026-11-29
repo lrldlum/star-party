@@ -440,6 +440,15 @@ def test_auto_probe_falls_back_without_raising() -> None:
         assert str(result["reason"]).startswith("no Metal device") or str(result["reason"]).startswith("Metal not usable")
 
 
+def test_mlx_load_path_points_at_the_shipped_library() -> None:
+    from fix_mlx_links import replacement
+
+    assert replacement("@rpath/libmlx.dylib", set(), {"libmlx.dylib"}) == "@loader_path/lib/libmlx.dylib"
+    assert replacement("@rpath/libjaccl.dylib", {"libjaccl.dylib"}, set()) == "@loader_path/libjaccl.dylib"
+    assert replacement("/usr/lib/libSystem.B.dylib", {"libmlx.dylib"}, {"libmlx.dylib"}) is None
+    assert replacement("@rpath/libmlx.dylib", set(), set()) is None
+
+
 def test_mac_defaults_to_auto_and_signs_metallib() -> None:
     assert 'setdefault("STACK_BACKEND", "auto")' in (MAC / "entry.py").read_text(encoding="utf-8")
     assert "STACK_BACKEND:-auto" in (MAC / "start_host.command").read_text(encoding="utf-8")

@@ -366,7 +366,8 @@ def make_handler(state: SmokeState) -> type[BaseHTTPRequestHandler]:
             try:
                 library = state.stacker(list(state.frames), state.preview_path())
             except Exception as exc:  # noqa: BLE001 — surface a plain error, keep the process up
-                state.log(f"stack failed: {type(exc).__name__}")
+                detail = " ".join(str(exc).split())[:180]
+                state.log(f"stack failed: {type(exc).__name__}: {detail}")
                 self._error(500, "The CPU stack libraries are not in this build.")
                 return
             state.log(f"stacked with {library}")
