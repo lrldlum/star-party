@@ -20,8 +20,9 @@ builds the zip and runs a CPU install plus smoke. Reuse the CUDA bench kit (Pyth
   `session.py`, which imports `fcntl` and does not load on Windows until core replaces the lock.
 
 ## Known
-- Measured zip (working tree, deflate): **3,720,073 bytes** (249 entries, 7,319,260 bytes uncompressed).
-  The SPA export is 157 files, 6,054,944 bytes uncompressed. No venv, wheels, or cloudflared.
+- Zip is about 3.72 MB compressed (249 entries, about 7.3 MB uncompressed). The SPA export is
+  157 files, about 6.1 MB uncompressed. No venv, wheels, or cloudflared. The workflow log prints
+  the exact `bytes` count for the artifact.
 - Zip layout: `StarPartyHost-<sha>\{setup.bat, setup.ps1, start_host.bat, start_uploader.bat, README.txt, VERSION.txt, requirements-host-win.txt, check_gpu.py, cuda_check.py, engine_loader.py, app\backend\app, app\host, app\backend\tools\cuda_bench\benchmark.py, bin\}`.
   Scripts and text files are CRLF.
 - Local fake-CuPy check (`check_gpu.py --fake-cupy --frames 2 --width 640 --height 480`): startup_check cuda,

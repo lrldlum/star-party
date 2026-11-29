@@ -51,6 +51,22 @@ def git_short_sha(repo: Path) -> str:
         return "unknown"
 
 
+def git_built_stamp(repo: Path) -> str:
+    """Commit time in UTC, so the same commit always produces the same VERSION.txt."""
+    try:
+        env = os.environ.copy()
+        env["TZ"] = "UTC"
+        out = subprocess.check_output(
+            ["git", "-C", str(repo), "show", "-s", "--format=%cd", "--date=format:%Y-%m-%dT%H:%MZ", "HEAD"],
+            text=True, stderr=subprocess.DEVNULL, env=env,
+        ).strip()
+        if out:
+            return out
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
 def to_crlf(data: bytes) -> bytes:
     text = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     return text.replace(b"\n", b"\r\n")
@@ -83,7 +99,7 @@ def build(out_dir: Path, repo: Path | None = None) -> Path:
             if name in TEXT_CRLF:
                 data = to_crlf(data)
             (pkg / name).write_bytes(data)
-        built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        built = git_built_stamp(repo)
         version = (
             f"Star Party Host\ncommit {sha}\nbuilt {built}\n"
             "target Windows x64, ASUS TUF Gaming A15\n"
