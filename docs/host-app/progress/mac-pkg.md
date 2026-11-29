@@ -82,6 +82,10 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
   `8654fbdc9057f3e13e95f7892f417f8643113bee1b91ee2388fd0acb05210d55`, not the tarball.
   A normal launch calls `host.core.run`. CI smoke still sets `STARPARTY_CI_SMOKE=1`.
 
+- Green run https://github.com/lrldlum/star-party/actions/runs/46219503147
+  app_bytes=1731703031 zip_bytes=413965753. CPU smoke passed. The sign job ran and
+  skipped: no Apple secrets. Bootloader minos 11.0, sdk 12.1. Plist minimum stays 14.0.
+
 ## Next
 
 - Rebase onto `host-app-alpha` after `host-core` merges, then the smoke drives `host.core.run`.
