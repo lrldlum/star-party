@@ -25,6 +25,8 @@ import pytest
 from host.network.ports import DEFAULT_PORT
 from host.network.tests.fakes import free_port
 
+ROOT = Path(__file__).resolve().parents[3]
+
 _SHUTDOWN_FAKE = r'''#!/usr/bin/env python3
 import json
 import os
@@ -181,34 +183,63 @@ def _host_env(root: Path, port: int) -> dict[str, str]:
     env["STARPARTY_PLATFORM"] = "linux"
     env["STARPARTY_TEST_PIDS"] = str(root / "pids.json")
     env.pop("HOST_STUBS", None)
+    # The host imports app.config while it binds. CI sets this; a bare pytest does not.
+    prefix = os.pathsep.join((str(ROOT), str(ROOT / "backend")))
+    current = env.get("PYTHONPATH") or ""
+    env["PYTHONPATH"] = prefix if not current else os.pathsep.join((prefix, current))
     return env
+
+
+def _host_stderr_path(root: Path) -> Path:
+    return root / "host-stderr.txt"
 
 
 def _start_host(root: Path, port: int) -> subprocess.Popen[bytes]:
     assert port != DEFAULT_PORT
     _watch_root(root)
-    return subprocess.Popen(
+    log = open(_host_stderr_path(root), "w", encoding="utf-8")
+    proc = subprocess.Popen(
         [sys.executable, "-m", "host.core.run", "--root", str(root), "--no-browser"],
         env=_host_env(root, port),
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=log,
         stdin=subprocess.DEVNULL,
         start_new_session=True,
     )
+    proc.host_stderr_path = _host_stderr_path(root)  # type: ignore[attr-defined]
+    proc._host_stderr = log  # type: ignore[attr-defined]
+    return proc
+
+
+def _print_host_stderr(proc: subprocess.Popen[bytes]) -> None:
+    log = getattr(proc, "_host_stderr", None)
+    if log is not None and not log.closed:
+        log.flush()
+        log.close()
+    code = proc.poll()
+    path = getattr(proc, "host_stderr_path", None)
+    if code in (0, None, -signal.SIGTERM, -signal.SIGKILL) or not path or not Path(path).is_file():
+        return
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    if text:
+        sys.stderr.write(text if text.endswith("\n") else text + "\n")
 
 
 def _stop_host(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is not None:
+        _print_host_stderr(proc)
         return
     try:
         os.kill(proc.pid, signal.SIGTERM)
     except OSError:
+        _print_host_stderr(proc)
         return
     try:
         proc.wait(timeout=15)
     except subprocess.TimeoutExpired:
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=5)
+    _print_host_stderr(proc)
 
 
 def _session(port: int, root: Path, opener) -> None:
@@ -426,7 +457,7 @@ def test_new19_finalizer_kills_a_leftover_fake(tmp_path: Path) -> None:
         _reap_recorded_cloudflared(tmp_path)
         proc.poll()
         assert _wait_until(lambda: not _pid_alive(pids["parent"]), timeout=3)
-        assert not _pid_alive(pids["child"])
+        assert _wait_until(lambda: not _pid_alive(pids["child"]), timeout=3)
     finally:
         if proc.poll() is None:
             os.kill(proc.pid, signal.SIGKILL)
@@ -449,3 +480,29 @@ def _metrics_port(root: Path) -> int | None:
     if marker not in cmdline:
         return None
     return int(cmdline.split(marker, 1)[1].split()[0])
+
+
+def test_host_env_includes_backend_when_the_parent_left_it_out(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PYTHONPATH", "/nowhere")
+    env = _host_env(tmp_path, 32119)
+    parts = env["PYTHONPATH"].split(os.pathsep)
+    assert str(ROOT) in parts
+    assert str(ROOT / "backend") in parts
+    assert parts.index(str(ROOT / "backend")) < parts.index("/nowhere")
+
+
+def test_a_dead_host_prints_its_stderr(tmp_path, capsys) -> None:
+    path = _host_stderr_path(tmp_path)
+    path.write_text("ModuleNotFoundError: No module named 'app'\n", encoding="utf-8")
+
+    class Dead:
+        def poll(self):
+            return 1
+
+        def wait(self, timeout=None):
+            return 1
+
+    Dead.host_stderr_path = path
+    Dead._host_stderr = None
+    _stop_host(Dead())  # type: ignore[arg-type]
+    assert "ModuleNotFoundError" in capsys.readouterr().err

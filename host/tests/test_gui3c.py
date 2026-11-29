@@ -1,0 +1,172 @@
+"""GUI-3c: a host pull must not flip the process-wide async ingest flag."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+from fastapi import UploadFile
+
+from host.contracts.types import PulledFrame
+from host.core.ingest import HostIngest
+from host.tests.test_gui_flow import _client, _fits, _open
+
+
+def _frame(path: Path, body: bytes, name: str) -> PulledFrame:
+    import hashlib
+
+    path.write_bytes(body)
+    return PulledFrame(
+        local_path=path,
+        name=name,
+        size=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+        frame_type="light",
+        remote_key=name,
+        mtime=0.0,
+    )
+
+
+def test_a_guest_upload_stays_async_while_the_host_pulls(tmp_path, monkeypatch):
+    import app.engine_routes as routes
+    from app.engine.session import StackSession
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    # Backend tests default this off. The host process leaves it on; this test
+    # checks a pull does not clear it.
+    monkeypatch.setattr(routes, "ASYNC_INGEST", True)
+    assert routes.ASYNC_INGEST is True
+    entered = threading.Event()
+    release = threading.Event()
+    real = StackSession.add_sub
+
+    def blocked(self, member_id, *args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            release.wait(8)
+        return real(self, member_id, *args, **kwargs)
+
+    monkeypatch.setattr(StackSession, "add_sub", blocked)
+    StackSession(routes.stacks_root() / party["stack_id"]).join("99", "Sam", host=False)
+    sink = HostIngest(client.host_state)
+    body = _fits()
+    frame = _frame(tmp_path / "host.fits", body, "host.fits")
+    host = threading.Thread(target=lambda: sink.accept(frame), daemon=True)
+    host.start()
+    assert entered.wait(8)
+    assert routes.ASYNC_INGEST is True
+    guest_body = _fits()[:-1] + b"\x01"
+    guest_path = tmp_path / "guest.fits"
+    guest_path.write_bytes(guest_body)
+    result_box: list = []
+
+    def guest():
+        with guest_path.open("rb") as handle:
+            result_box.append(routes.upload_sub(
+                party["stack_id"],
+                file=UploadFile(file=handle, filename="guest.fits"),
+                rig="default",
+                rig_id=None,
+                frame_type="light",
+                upload_id="guest-1",
+                job_id=None,
+                who={"id": "99", "name": "Sam"},
+            ))
+
+    worker = threading.Thread(target=guest, daemon=True)
+    worker.start()
+    worker.join(3)
+    release.set()
+    host.join(8)
+    assert not worker.is_alive()
+    assert result_box, "the guest upload did not finish while the host pull was in progress"
+    assert getattr(result_box[0], "status_code", None) == 202
+    assert routes.ASYNC_INGEST is True
+
+
+def test_overlapping_drains_leave_async_ingest_on_and_do_not_overlap(tmp_path, monkeypatch):
+    import app.engine_routes as routes
+    from app.engine.session import StackSession
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    monkeypatch.setattr(routes, "ASYNC_INGEST", True)
+    sink = HostIngest(client.host_state)
+    sink._bind()
+    first = _frame(tmp_path / "a.fits", _fits(), "a.fits")
+    second = _frame(tmp_path / "b.fits", _fits()[:-1] + b"\x02", "b.fits")
+    sink._waiting[first.sha256] = first
+    sink._waiting[second.sha256] = second
+    depth = 0
+    max_depth = 0
+    flags: list[bool] = []
+    guard = threading.Lock()
+    real_add = StackSession.add_sub
+    from host.core.ingest import LocalIngest
+    real_accept = LocalIngest.accept
+
+    def slow_add(self, member_id, *args, **kwargs):
+        flags.append(routes.ASYNC_INGEST)
+        return real_add(self, member_id, *args, **kwargs)
+
+    def slow_accept(self, frame):
+        nonlocal depth, max_depth
+        with guard:
+            depth += 1
+            max_depth = max(max_depth, depth)
+        try:
+            time.sleep(0.15)
+            return real_accept(self, frame)
+        finally:
+            with guard:
+                depth -= 1
+
+    monkeypatch.setattr(StackSession, "add_sub", slow_add)
+    monkeypatch.setattr(LocalIngest, "accept", slow_accept)
+    threads = [threading.Thread(target=sink._drain) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(8)
+    assert max_depth == 1
+    assert flags and all(flags)
+    assert routes.ASYNC_INGEST is True
+
+
+def test_six_pulled_frames_stack_well_under_a_minute(tmp_path, monkeypatch):
+    from host.asiair import create_source
+    from host.asiair.tests.support import FAST, write_fits
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    folder = tmp_path / "usb" / "Autorun" / "Light" / "M42"
+    for index in range(6):
+        path = folder / f"Light_M42_60.0s_Bin1_gain100_{index:04d}.fit"
+        # Same pixels so alignment succeeds; one header byte keeps each file a distinct frame.
+        write_fits(path, naxis1=16, naxis2=16, pattern=4)
+        blob = bytearray(path.read_bytes())
+        blob[-1 - index] = 8 + index
+        path.write_bytes(blob)
+    data = tmp_path / "home" / "data"
+    client.host_state.asiair = create_source(
+        {**FAST, "folder_fallback": str(tmp_path / "usb"), "manual_only": True},
+        __import__("host.platform.fake", fromlist=["FakePlatform"]).FakePlatform(),
+        data,
+        tmp_path / "home",
+    )
+    started = time.monotonic()
+    assert client.post("/host/api/asiair/connect", json={}).status_code == 202
+    deadline = time.monotonic() + 20
+    status = {}
+    while time.monotonic() < deadline:
+        status = client.get("/host/api/status").json()
+        if status["stacks"] and status["stacks"][0]["subs"] >= 6 and status["ingest"]["frames_uploaded"] >= 6:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(status.get("ingest"))
+    client.host_state.asiair.stop()
+    assert time.monotonic() - started < 20
+    assert status["stacks"][0]["stack_id"] == party["stack_id"]

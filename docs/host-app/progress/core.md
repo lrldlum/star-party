@@ -52,6 +52,8 @@ The second pass counts `stacks[].subs` from the stack manifest and increments `f
 
 The third pass serves a night HTML error page when the browser asks for `text/html`, confirms revoke with "Tap again to revoke" plus Undo, and uses one night muted colour (`#f03a2a`) on the host and the uploader. The host page leads with the stack, then party, ASIAIR, and invites. A phone guest sees the live picture and a plain "Live · N subs" line.
 
+A host pull calls `_ingest_sync` for that frame only. It does not assign `ASYNC_INGEST`, so a guest upload in the same moment stays on the async path. `HostIngest._drain` holds a lock so two status polls cannot ingest the same held frame at once.
+
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.
 - Point `outputs.py` at `Platform.atomic_replace` once that file is in an owned change.

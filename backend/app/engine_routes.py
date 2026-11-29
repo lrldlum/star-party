@@ -502,6 +502,13 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
         raise HTTPException(409, "you left this party; rejoin to add subs")
     if ASYNC_INGEST:
         return _ingest_async(stack_id, file, rig, rig_id, who, upload_id)
+    return _ingest_sync(stack_id, file, rig, rig_id, who, upload_id)
+
+
+def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
+                 upload_id: str | None):
+    """The synchronous light path. Host pulls call this directly so ASYNC_INGEST stays as it is."""
+    s = _open(stack_id)
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
         s = _open(stack_id)  # re-read the manifest the rebuild just updated

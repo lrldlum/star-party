@@ -133,16 +133,33 @@ def _via(base_url: str) -> str:
     return "lan"
 
 
+def _windows_lock(handle) -> None:
+    """Lock byte 0. The file is not opened for append, so the position is not already at EOF."""
+    import msvcrt
+
+    handle.seek(0)
+    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+
+def _windows_unlock(handle) -> None:
+    import msvcrt
+
+    handle.seek(0)
+    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def _acquire_instance_lock(root: Path):
     """One uploader per root. Held until stop(). A second launch exits before the spool sweep."""
-    handle = open(root / "uploader.lock", "a+", encoding="utf-8")
+    path = root / "uploader.lock"
+    if sys.platform == "win32":
+        if not path.is_file() or path.stat().st_size < 1:
+            path.write_bytes(b"\0")
+        handle = open(path, "r+b")
+    else:
+        handle = open(path, "a+", encoding="utf-8")
     try:
         if sys.platform == "win32":
-            import msvcrt
-            handle.seek(0)
-            handle.write(" ")
-            handle.flush()
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            _windows_lock(handle)
         else:
             import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -831,10 +848,8 @@ class HttpUploader:
             return
         try:
             if sys.platform == "win32":
-                import msvcrt
                 try:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    _windows_unlock(handle)
                 except OSError:
                     pass
             else:

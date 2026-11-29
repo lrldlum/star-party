@@ -328,6 +328,32 @@ def test_restart_false_unless_size_disagrees(rig):
     assert host.subs[item.sha256]["sha256"] == item.sha256
 
 
+def test_windows_lock_covers_byte_zero(tmp_path, monkeypatch):
+    """UPL-3w: msvcrt locks the first byte, and unlocks that same byte."""
+    import types
+
+    calls: list[tuple[int, int, int]] = []
+    fake = types.ModuleType("msvcrt")
+    fake.LK_NBLCK = 1
+    fake.LK_UNLCK = 0
+
+    def locking(fd, mode, nbytes):
+        calls.append((mode, nbytes, os.lseek(fd, 0, os.SEEK_CUR)))
+
+    fake.locking = locking
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    root = tmp_path / "uploader"
+    root.mkdir()
+    from host.uploader.http_uploader import HttpUploader, _acquire_instance_lock
+
+    handle = _acquire_instance_lock(root)
+    owner = HttpUploader.__new__(HttpUploader)
+    owner._instance_lock = handle
+    HttpUploader._release_instance_lock(owner)
+    assert calls == [(fake.LK_NBLCK, 1, 0), (fake.LK_UNLCK, 1, 0)]
+
+
 def test_second_launch_leaves_the_live_partial_alone(tmp_path):
     """UPL-3: the instance lock is taken before the spool sweep."""
     root = tmp_path / "uploader"

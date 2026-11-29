@@ -231,7 +231,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 ## Host app
 Progress logs for the host app live in `docs/host-app/progress/` (core: `docs/host-app/progress/core.md`). Design: `docs/host-app/DESIGN.md`.
 
-host-gui-1: preview URLs keep their access token, old open parties become live, guests do not spawn a party, pulled frames stay counted, and stacked comes from the engine stack. A second uploader cannot delete the live spool. Local Mac signing selects the zip for the current git and refreshes the parent build info. Guest uploads increment the guest-frame counter. uvicorn does not trust X-Forwarded-For. A browser that asks for HTML gets a night error page. Revoke asks again, then can be undone. The host page leads with the stack.
+host-gui-1: preview URLs keep their access token, old open parties become live, guests do not spawn a party, pulled frames stay counted, and stacked comes from the engine stack. A second uploader cannot delete the live spool. Local Mac signing selects the zip for the current git and refreshes the parent build info. Guest uploads increment the guest-frame counter. uvicorn does not trust X-Forwarded-For. A browser that asks for HTML gets a night error page. Revoke asks again, then can be undone. The host page leads with the stack. A host pull records a frame without changing ASYNC_INGEST, and shutdown tests put backend on PYTHONPATH themselves.
 
 QA delta on host-core-3 (NEW-16, NEW-17, NEW-6 redeem, NEW-18, NEW-19): upload auth runs before the body is read and bodies are spilled in 64 KiB pieces; the Playwright loop is closed at web-module teardown; junk redeems do not burn a real invite; the tunnel origin port comes from the network manager.
 

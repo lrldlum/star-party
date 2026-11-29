@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 import time
 from dataclasses import replace
 from typing import Optional
@@ -74,6 +75,7 @@ class HostIngest:
         self._inner: LocalIngest | None = None
         self._status = SinkStatus()
         self._waiting: dict[str, PulledFrame] = {}
+        self._drain_lock = threading.Lock()
 
     def start(self) -> None:
         return None
@@ -127,21 +129,22 @@ class HostIngest:
         )
 
     def _drain(self) -> None:
-        inner = self._bind()
-        if inner is None or not self._waiting:
-            return
-        for sha, held in list(self._waiting.items()):
-            try:
-                inner.accept(held)
-            except Exception:
-                self._status = inner.status()
-                break
-            else:
-                self._waiting.pop(sha, None)
-                held.local_path.unlink(missing_ok=True)
-        if not self._waiting:
-            self._status.last_error = None
-        self._remember_subs()
+        with self._drain_lock:
+            inner = self._bind()
+            if inner is None or not self._waiting:
+                return
+            for sha, held in list(self._waiting.items()):
+                try:
+                    inner.accept(held)
+                except Exception:
+                    self._status = inner.status()
+                    break
+                else:
+                    self._waiting.pop(sha, None)
+                    held.local_path.unlink(missing_ok=True)
+            if not self._waiting:
+                self._status.last_error = None
+            self._remember_subs()
 
     def _remember_subs(self) -> None:
         party = getattr(self._state, "party", None)
@@ -219,26 +222,20 @@ def _retryable_text(detail: str) -> bool:
 
 
 def _engine_upload(stack_id: str, member: dict, frame: PulledFrame) -> None:
+    """Record one pulled frame on this call. Does not touch ASYNC_INGEST."""
     from fastapi import HTTPException, UploadFile
 
     import app.engine_routes as routes
 
-    previous = routes.ASYNC_INGEST
-    routes.ASYNC_INGEST = False
-    try:
-        with open(frame.local_path, "rb") as handle:
-            result = routes.upload_sub(
-                stack_id,
-                file=UploadFile(file=handle, filename=frame.name),
-                rig=frame.rig or "default",
-                rig_id=None,
-                frame_type=frame.frame_type,
-                upload_id=frame.sha256,
-                job_id=None,
-                who=member,
-            )
-    finally:
-        routes.ASYNC_INGEST = previous
+    with open(frame.local_path, "rb") as handle:
+        result = routes._ingest_sync(
+            stack_id,
+            file=UploadFile(file=handle, filename=frame.name),
+            rig=frame.rig or "default",
+            rig_id=None,
+            who=member,
+            upload_id=frame.sha256,
+        )
     if isinstance(result, HTTPException):
         raise result
     status = getattr(result, "status_code", None)
