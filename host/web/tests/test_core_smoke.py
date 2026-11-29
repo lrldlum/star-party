@@ -75,6 +75,7 @@ def test_core_stubs_serve_the_host_page(tmp_path: Path) -> None:
         assert script.status == 200
         assert "javascript" in script.headers.get("Content-Type", "")
         assert b"/host/api/status" in script.read()
+        print(f"host-web smoke: python -m host.core.run served the web UI at {url}", flush=True)
     finally:
         _stop(proc)
     if port:
