@@ -62,10 +62,13 @@ is the zero-tap version and does not match the CPU warp.
   `GpuUnavailable` there. Running the same resample on those CPU arrays versus SciPy was
   max/range 6.82e-7 and mean/range 1.58e-8 (40×50 band). Debayer max abs diff 2.44e-4.
   Not shipped; CI uses the fake shim.
-- Full backend suite on this VM: 616 passed, 7 skipped, 1 failed.
-  `tests/test_pipeline.py::test_two_rigs_make_one_deeper_master` raises
-  `FileNotFoundError: build-astrometry-index`. That binary is not installed here and the test
-  does not touch the stacker. CUDA tests and the new Metal tests passed.
+- Full backend suite before the core rebase: 616 passed, 7 skipped, 1 failed.
+  `tests/test_pipeline.py::test_two_rigs_make_one_deeper_master` raised
+  `FileNotFoundError: build-astrometry-index` because the binary is not installed here.
+- Rebased onto `host-app-alpha` at `a37d340` (core PR #5). No conflicts. Core's edits are
+  `engine/heavy.py` (platform memory) and `engine/session.py` (locks); they do not touch the
+  Metal dispatch. After the rebase the same suite was 616 passed, 8 skipped. The astrometry
+  test is skipped when `build-astrometry-index` is missing.
 - Catmull-Rom resample. Rejected on the numbers above.
 
 ## Shim parity (this run, `pytest tests/test_metal_backend.py`)
