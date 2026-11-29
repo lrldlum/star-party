@@ -1,0 +1,146 @@
+"""Host-mode upload limits and the stack concurrency semaphore."""
+
+from __future__ import annotations
+
+import os
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator, Optional
+
+from host.core.disk import assert_upload_space
+
+FITS_MAGIC = b"SIMPLE  ="
+_RATE_LOCK = threading.Lock()
+_MEMBER_LIMIT = 60
+_MEMBER_HITS: dict[str, list[float]] = {}
+_STACK_SEM: Optional[threading.Semaphore] = None
+_STACK_N: Optional[int] = None
+_SEM_LOCK = threading.Lock()
+
+
+def configure_member_rate(per_minute: int) -> None:
+    global _MEMBER_LIMIT
+    with _RATE_LOCK:
+        _MEMBER_LIMIT = max(1, int(per_minute))
+        _MEMBER_HITS.clear()
+
+
+def _allow(member: str, now: float) -> Optional[float]:
+    with _RATE_LOCK:
+        window = 60.0
+        hits = [stamp for stamp in _MEMBER_HITS.get(member, []) if now - stamp < window]
+        if len(hits) >= _MEMBER_LIMIT:
+            _MEMBER_HITS[member] = hits
+            return max(1.0, window - (now - hits[0]))
+        hits.append(now)
+        _MEMBER_HITS[member] = hits
+        return None
+
+
+def member_rate_retry(member: str, now: Optional[float] = None) -> Optional[float]:
+    import time
+    return _allow(member or "member", time.monotonic() if now is None else now)
+
+
+def safe_filename(filename: Optional[str]) -> str:
+    """Base name only. Refuse absolute paths and ``..`` segments."""
+    from fastapi import HTTPException
+
+    raw = (filename or "").replace("\\", "/")
+    if not raw or raw.startswith("/") or (len(raw) > 1 and raw[1] == ":"):
+        raise HTTPException(status_code=415, detail="That file name is not allowed.")
+    parts = [part for part in raw.split("/") if part not in {"", "."}]
+    if not parts or any(part == ".." for part in parts):
+        raise HTTPException(status_code=415, detail="That file name is not allowed.")
+    return parts[-1]
+
+
+def confine(root: Path, candidate: Path) -> Path:
+    """Resolved path must stay inside ``root``. Symlinks are resolved."""
+    root_r = Path(root).resolve()
+    dest = Path(candidate).resolve()
+    if dest != root_r and root_r not in dest.parents:
+        raise ValueError("path escapes the party folder")
+    return dest
+
+
+def enforce_fits_header(head: Optional[bytes]) -> None:
+    """Host mode: the first bytes of an upload must be a FITS header."""
+    from fastapi import HTTPException
+
+    if os.environ.get("HOST_MODE") != "1":
+        return
+    if not bytes(head or b"").startswith(FITS_MAGIC):
+        raise HTTPException(status_code=415, detail="That file is not a FITS image.")
+
+
+def enforce_host_upload(
+    filename: Optional[str],
+    size: Optional[int],
+    member: Optional[str],
+    head: Optional[bytes] = None,
+    *,
+    max_upload_mb: int = 400,
+    allowed_ext: Optional[list[str]] = None,
+    count_rate: bool = True,
+) -> str:
+    """Raise HTTPException for a host-mode upload that breaks a limit. Return the safe name."""
+    from fastapi import HTTPException
+
+    if os.environ.get("HOST_MODE") != "1":
+        return Path(filename or "sub.fits").name
+    assert_upload_space()
+    if count_rate:
+        retry = member_rate_retry(member or "member")
+        if retry is not None:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many uploads. Wait and try again.",
+                headers={"Retry-After": str(int(retry))},
+            )
+    safe = safe_filename(filename)
+    allowed = [ext.lower() for ext in (allowed_ext or [".fit", ".fits", ".fts"])]
+    suffix = Path(safe).suffix.lower()
+    if suffix not in allowed:
+        raise HTTPException(status_code=415, detail="Use a .fit, .fits or .fts file.")
+    if size is not None:
+        limit = int(max_upload_mb) * 1024 * 1024
+        if size < 1 or size > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"That file is too large. The limit is {max_upload_mb} MB.",
+            )
+    if head is not None and not head.startswith(FITS_MAGIC):
+        raise HTTPException(status_code=415, detail="That file is not a FITS image.")
+    return safe
+
+
+def stack_semaphore(slots: int) -> threading.Semaphore:
+    global _STACK_SEM, _STACK_N
+    slots = max(1, int(slots))
+    with _SEM_LOCK:
+        if _STACK_SEM is None or _STACK_N != slots:
+            _STACK_SEM = threading.Semaphore(slots)
+            _STACK_N = slots
+        return _STACK_SEM
+
+
+@contextmanager
+def concurrent_stack_slot(slots: int) -> Iterator[None]:
+    sem = stack_semaphore(slots)
+    sem.acquire()
+    try:
+        yield
+    finally:
+        sem.release()
+
+
+def reset_limits() -> None:
+    """Test helper."""
+    global _STACK_SEM, _STACK_N
+    with _RATE_LOCK:
+        _MEMBER_HITS.clear()
+    with _SEM_LOCK:
+        _STACK_SEM = None
+        _STACK_N = None

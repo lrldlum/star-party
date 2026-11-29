@@ -419,11 +419,32 @@ def _quick_preview(stack_id: str, body: bytes, who: dict) -> dict:
     return {"used": info is not None, "quick_preview": info}
 
 
+def _host_guards(filename: str | None, size: int | None, member: str | None, head: bytes | None = None,
+                 *, count_rate: bool = True) -> None:
+    if os.environ.get("HOST_MODE") != "1":
+        return
+    from host.core.limits import enforce_host_upload
+    enforce_host_upload(filename, size, member, head, count_rate=count_rate)
+
+
+def _host_stack_slot():
+    from contextlib import nullcontext
+    if os.environ.get("HOST_MODE") != "1":
+        return nullcontext()
+    try:
+        from host.core.limits import concurrent_stack_slot
+        slots = int(os.environ.get("HOST_MAX_CONCURRENT_STACKS") or "1")
+    except Exception:
+        return nullcontext()
+    return concurrent_stack_slot(slots)
+
+
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
                rig_id: int | None = Form(None), frame_type: str = Form("light"),
                upload_id: str | None = Form(None), job_id: str | None = Form(None),
                who: dict = Depends(current_member)):
+    _host_guards(file.filename, None, str(who["id"]))
     _reject_cancelled(stack_id, str(who["id"]), job_id)
     ftype = (frame_type or "light").strip().lower()
     if ftype in CAL_KINDS:
@@ -447,6 +468,8 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
         path = Path(tmp) / "sub.fits"
         with open(path, "wb") as fh:
             shutil.copyfileobj(file.file, fh)
+        with open(path, "rb") as fh:
+            _host_guards(file.filename, path.stat().st_size, str(who["id"]), fh.read(80), count_rate=False)
         _reject_truncated(path, file.filename)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
         with _lock(stack_id):
@@ -519,6 +542,7 @@ def _stream_paths(stack_id: str, who: dict, token: str) -> tuple[Path, Path]:
 
 @router.post("/{stack_id}/subs/stream")
 def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_member)):
+    _host_guards(body.filename, body.size, str(who["id"]))
     s = _open(stack_id)
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
@@ -560,6 +584,9 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
     if offset != have:
         from fastapi.responses import JSONResponse
         return JSONResponse({"detail": f"offset mismatch: the server has {have} bytes", "offset": have}, status_code=409)
+    if offset == 0 and os.environ.get("HOST_MODE") == "1":
+        from host.core.limits import enforce_fits_header
+        enforce_fits_header(body[:80])
     if have + len(body) > size:
         raise HTTPException(422, f"more bytes than the announced size ({size})")
     with open(data, "ab") as fh:
@@ -659,6 +686,8 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
                 h.update(chunk)
                 fh.write(chunk)
         digest = h.hexdigest()
+        with open(tmp_name, "rb") as head_fh:
+            _host_guards(file.filename, os.path.getsize(tmp_name), str(who["id"]), head_fh.read(80), count_rate=False)
         _reject_truncated(Path(tmp_name), file.filename)
         # Not under the stack lock: that is held for minutes while masters are rebuilt / lights recalibrated, and a
         # light arriving then waited that long for its 202 (phone timeouts, retries). _ingest_lock is enough: the
@@ -1101,7 +1130,7 @@ def _integrate_worker(stack_id: str) -> None:
         with _integrate_state_lock:
             sid, st["pending"] = st["pending"] or sid, None
         try:
-            with _background(stack_id):
+            with _host_stack_slot(), _background(stack_id):
                 with heavy.slot(f"integrate {stack_id}", key=("integrate", stack_id)), _lock(stack_id):
                     preempt.check()
                     s = _open(stack_id)

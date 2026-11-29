@@ -228,6 +228,9 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
     SUSPECT does not count as a fit; the run stops there. README matches the code.
   - M3: setup.ps1 writes python-for-nvidia-setting.txt from Python as UTF-8 with a BOM (non-ASCII user names).
 
+## Host app
+Progress logs for the host app live in `docs/host-app/progress/` (core: `docs/host-app/progress/core.md`). Design: `docs/host-app/DESIGN.md`.
+
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.
   Don't stop, restart or reconfigure them.

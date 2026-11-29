@@ -67,6 +67,14 @@ def resolve_user(db: Session, request: Request, required: bool = True) -> User |
             return user
     device = db.scalar(select(Device).where(Device.token_hash == hash_token(token)))
     if device:
+        expires = getattr(device, "expires_at", None)
+        if expires is not None:
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if expires <= datetime.now(timezone.utc):
+                if required:
+                    raise HTTPException(status_code=401, detail="Sign in first.")
+                return None
         device.last_seen = datetime.now(timezone.utc)
         user = db.get(User, device.user_id)
         if user:

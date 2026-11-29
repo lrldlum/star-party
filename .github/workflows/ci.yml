@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r host/requirements-host.txt
+      - name: Test
+        env:
+          STACK_FAKE_CUPY: "1"
+          STARPARTY_PLATFORM: fake
+          # GitHub runners can have under 15 GB free. The product default would then
+          # skip saving raw lights, and the engine tests that expect those files fail.
+          RAW_DISK_MIN_FREE_GB: "0"
+          PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend
+        run: pytest host backend -q
