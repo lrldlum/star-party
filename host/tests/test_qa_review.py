@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import os
+import queue
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -22,23 +24,54 @@ from host.core.stubs import StubAsiairSource, StubUploader
 from host.platform.fake import FakePlatform
 
 
-def test_start_lines_are_flushed(tmp_path, monkeypatch):
-    monkeypatch.setenv("STARPARTY_PORT", "0")
-    monkeypatch.setenv("STARPARTY_PLATFORM", "fake")
-    flushed = {"n": 0}
+def test_start_lines_are_flushed(tmp_path):
+    """The URLs must reach a pipe before the process exits.
 
-    class Out:
-        def write(self, data):
-            return len(data)
+    A pipe is block-buffered, so print() without flush stays invisible while
+    the server is still running. This runs in a child so importing the backend
+    app does not steal logging from later tests.
+    """
+    root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join([str(root), str(root / "backend")])
+    env["STARPARTY_PLATFORM"] = "fake"
+    env["STARPARTY_PORT"] = "0"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "host.core.run", "--root", str(tmp_path), "--no-browser", "--stubs"],
+        cwd=str(root),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    lines: queue.Queue[str | None] = queue.Queue()
 
-        def flush(self):
-            flushed["n"] += 1
+    def _read() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)
 
-    monkeypatch.setattr(sys, "stdout", Out())
-    monkeypatch.setattr("host.core.run.serve", lambda _app, sock: sock.close())
-    from host.core.run import main
-    assert main(["--root", str(tmp_path), "--no-browser", "--stubs"]) == 0
-    assert flushed["n"] >= 2
+    threading.Thread(target=_read, daemon=True).start()
+    text = ""
+    deadline = time.monotonic() + 60
+    try:
+        while time.monotonic() < deadline:
+            try:
+                line = lines.get(timeout=0.5)
+            except queue.Empty:
+                if proc.poll() is not None:
+                    break
+                continue
+            if line is None:
+                break
+            text += line
+            if "Star Party Host is at " in text and "Sign in at " in text and proc.poll() is None:
+                return
+    finally:
+        proc.kill()
+        proc.wait(timeout=15)
+    raise AssertionError("start lines were not flushed while the host was still running:\n" + text)
 
 
 def test_config_limits_drive_size_extension_and_member_rate(tmp_path, monkeypatch):
