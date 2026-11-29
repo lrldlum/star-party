@@ -114,7 +114,7 @@ def test_verify_local_copy_catches_a_truncated_file(tmp_path: Path):
     short = tmp_path / "short.fit"
     short.write_bytes((tmp_path / "full.fit").read_bytes()[:2880])
     text = verify_local_copy(short, promised)
-    assert text is not None and "truncated on the phone" in text
+    assert text is not None and "truncated on this computer" in text
     text = verify_local_copy(short, 2880)
     assert text is not None and "FITS header promises" in text
     missing = verify_local_copy(tmp_path / "nope.fit", size)

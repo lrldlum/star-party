@@ -624,7 +624,27 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
         offset = int(request.headers.get("upload-offset", ""))
     except ValueError:
         raise HTTPException(400, "send the Upload-Offset header")
-    body = await request.body()
+    chunk_cap = 8 * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.strip():
+        try:
+            announced = int(declared)
+        except ValueError:
+            announced = None
+        if announced is not None and announced > chunk_cap:
+            raise HTTPException(413, "That chunk is too large. The limit is 8 MB.")
+        if announced is not None and announced > max(0, size - offset):
+            raise HTTPException(422, f"more bytes than the announced size ({size})")
+    parts = []
+    total = 0
+    async for piece in request.stream():
+        total += len(piece)
+        if total > chunk_cap:
+            raise HTTPException(413, "That chunk is too large. The limit is 8 MB.")
+        if offset + total > size:
+            raise HTTPException(422, f"more bytes than the announced size ({size})")
+        parts.append(piece)
+    body = b"".join(parts)
     have = data.stat().st_size if data.exists() else 0
     if offset != have:
         from fastapi.responses import JSONResponse

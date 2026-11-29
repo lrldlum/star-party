@@ -108,7 +108,7 @@ def test_route_shapes(tmp_path):
     assert connect.status_code == 202
     assert connect.json()["state"] in {"searching", "connected", "reconnecting", "idle", "error"}
     assert "state" in client.get("/host/api/asiair").json()
-    assert "state" in client.post("/host/api/asiair/disconnect").json()
+    assert "state" in client.post("/host/api/asiair/disconnect", json={}).json()
 
     lan = client.post("/host/api/network/lan", json={"enabled": True, "address": None})
     assert lan.status_code == 200
@@ -133,8 +133,8 @@ def test_route_shapes(tmp_path):
     assert listed and "token" not in listed[0]
     assert client.delete(f"/host/api/invites/{listed[0]['id']}").json() == {"ok": True}
 
-    assert client.post("/host/api/party/end").json() == {"ok": True}
-    assert client.post("/host/api/logout").json() == {"ok": True}
+    assert client.post("/host/api/party/end", json={}).json() == {"ok": True}
+    assert client.post("/host/api/logout", json={}).json() == {"ok": True}
     assert client.get("/host/api/status").status_code == 401
 
 
@@ -162,7 +162,7 @@ def test_route_auth_enumeration(tmp_path):
                 continue
             url = path.replace("{invite_id}", "inv_missing")
             response = client.request(method, url)
-            assert response.status_code in {401, 403, 404, 405, 422}, (method, path, response.status_code)
+            assert response.status_code in {401, 403, 404, 405, 415, 422}, (method, path, response.status_code)
             checked += 1
     assert checked >= 8
 

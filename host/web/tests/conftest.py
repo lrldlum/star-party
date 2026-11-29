@@ -24,9 +24,15 @@ def mock():
         running.close()
 
 
+def _require_module(name: str):
+    if os.environ.get("CI", "").lower() == "true":
+        return __import__(name, fromlist=["*"])
+    return pytest.importorskip(name)
+
+
 @pytest.fixture(scope="session")
 def browser():
-    pytest.importorskip("playwright.sync_api")
+    _require_module("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
     playwright = sync_playwright().start()
@@ -37,6 +43,8 @@ def browser():
         )
     except Exception as exc:
         playwright.stop()
+        if os.environ.get("CI", "").lower() == "true":
+            pytest.fail(f"Chromium is not available ({type(exc).__name__}: {exc})")
         pytest.skip(f"Chromium is not available ({type(exc).__name__})")
     try:
         yield launched

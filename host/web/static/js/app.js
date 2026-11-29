@@ -1,6 +1,7 @@
 import { ApiError, getJson, postJson } from "./api.js";
 import { renderAsiair, resetAsiairAnnouncement, tickAsiair } from "./asiair.js";
 import { byId, show } from "./dom.js";
+import { isManualAddress } from "./format.js";
 import { bindInvites, clearInviteSecrets, refreshInvites, resetInviteList } from "./invites.js";
 import { bindNetwork, renderNetwork, resetNetwork } from "./network.js";
 import { nextDelay } from "./poll.js";
@@ -174,7 +175,7 @@ function renderAll(status) {
 async function onConnect() {
   const raw = byId("manual-host").value.trim();
   const formError = byId("asiair-form-error");
-  if (raw && (raw.includes("/") || raw.includes("\\") || raw.includes(" ") || raw.includes(":"))) {
+  if (raw && !isManualAddress(raw)) {
     formError.textContent = "Enter an address only, such as 10.0.0.1. Share paths are not used.";
     return;
   }

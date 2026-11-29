@@ -76,6 +76,7 @@ class HostState:
     uploader: object
     invites: InviteBook
     party: Optional[dict] = None
+    tunnel_origin_port: Optional[int] = None
     sessions: dict = field(default_factory=dict)
     guest_frames: int = 0
     version: str = __version__
@@ -139,9 +140,13 @@ def build_state(
         uploader=load_uploader(root / "uploader", platform, config, stubs=stubs),
         invites=invites,
     )
+    origin = (config.get("tunnel") or {}).get("origin_port")
+    if isinstance(origin, int) and not isinstance(origin, bool):
+        state.tunnel_origin_port = origin
     if store is not None:
         state.party = store.latest_open_party()
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
+    monitor.before_recheck = lambda: _reload(state)
     install_monitor(monitor)
     state.disk = monitor  # type: ignore[attr-defined]
     return state
@@ -175,29 +180,57 @@ def _client_ip(request: Request) -> str:
     return "local"
 
 
-def _public_rate_key(request: Request, invite_token: str | None = None) -> str:
-    """Per invite or device token. With no token, the tunnel listener uses
-    Cf-Connecting-IP and the LAN listener uses the client address.
+def _on_tunnel_origin(state: HostState, request: Request) -> bool:
+    """Cf-Connecting-IP is trusted only on cloudflared's own loopback port."""
+    server = request.scope.get("server") or (None, None)
+    try:
+        port = int(server[1])
+    except (TypeError, ValueError):
+        return False
+    origin = state.tunnel_origin_port
+    return origin is not None and port == int(origin)
+
+
+def _ip_rate_key(state: HostState, request: Request) -> str:
+    if _on_tunnel_origin(state, request):
+        connecting = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
+        if connecting:
+            return "ip:" + connecting
+    return "ip:" + _client_ip(request)
+
+
+def _known_invite(state: HostState, token: str) -> bool:
+    return bool(token) and state.invites._row_for(token) is not None
+
+
+def _known_device(state: HostState, token: str) -> bool:
+    if not token:
+        return False
+    if _same(token, state.secrets.get("host_key") or ""):
+        return True
+    return state.invites.token_usable(token)
+
+
+def _public_rate_key(state: HostState, request: Request, invite_token: str | None = None) -> str:
+    """A per-token bucket only when the token is one this host issued.
+
+    Anything else, including a random bearer, shares the client IP bucket.
+    Cf-Connecting-IP is used only for connections on the tunnel origin port.
     """
-    if invite_token:
+    if invite_token and _known_invite(state, invite_token):
         return "invite:" + invite_token
     header = request.headers.get("authorization") or ""
     if header.lower().startswith("bearer "):
         token = header[7:].strip()
-        if token:
+        if _known_device(state, token):
             return "device:" + token
     cookie = request.cookies.get("st_session") or ""
-    if cookie:
+    if _known_device(state, cookie):
         return "device:" + cookie
     query = request.query_params.get("invite") or ""
-    if query:
+    if _known_invite(state, query):
         return "invite:" + query
-    client = _client_ip(request)
-    via_tunnel = client in {"127.0.0.1", "::1", "localhost", "testclient"}
-    connecting = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
-    if via_tunnel and connecting:
-        return "ip:" + connecting
-    return "ip:" + client
+    return _ip_rate_key(state, request)
 
 
 _REVOKE_HOOK = """
@@ -318,17 +351,48 @@ def _reload(state: HostState) -> None:
         state.config_mtime = mtime
 
 
-def _require_admin(state: HostState, request: Request) -> None:
-    for name in TUNNEL_HEADERS:
-        if request.headers.get(name):
-            raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
-    host = (request.headers.get("host") or "").split(",")[0].strip().lower()
+def _host_names(state: HostState) -> set[str]:
     allowed = {f"127.0.0.1:{state.port}", f"localhost:{state.port}"}
     lan = state.network.lan_info()
     if lan.enabled and lan.chosen:
         allowed.add(f"{lan.chosen.lower()}:{state.port}")
-    if host not in allowed:
+    if state.tunnel_origin_port:
+        allowed.add(f"127.0.0.1:{state.tunnel_origin_port}")
+        allowed.add(f"localhost:{state.tunnel_origin_port}")
+    return allowed
+
+
+def _refuse_off_machine(state: HostState, request: Request) -> None:
+    """Tunnel headers and a foreign Host never reach the host page or its login."""
+    for name in TUNNEL_HEADERS:
+        if request.headers.get(name):
+            raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
+    host = (request.headers.get("host") or "").split(",")[0].strip().lower()
+    if host not in _host_names(state):
         raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
+
+
+def _require_same_origin_json(state: HostState, request: Request) -> None:
+    """A form on another local port must not change host state."""
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return
+    if request.method in {"POST", "PUT", "PATCH"}:
+        ctype = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            raise HTTPException(status_code=415, detail="Send application/json.")
+    origin = (request.headers.get("origin") or "").rstrip("/")
+    if origin:
+        allowed = {f"http://{name}" for name in _host_names(state)}
+        if origin not in allowed:
+            raise HTTPException(status_code=403, detail="That page cannot change the host.")
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if site and site != "same-origin":
+        raise HTTPException(status_code=403, detail="That page cannot change the host.")
+
+
+def _require_admin(state: HostState, request: Request) -> None:
+    _refuse_off_machine(state, request)
+    _require_same_origin_json(state, request)
     header = request.headers.get("authorization") or ""
     bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
     if bearer and _same(bearer, state.secrets["host_key"]):
@@ -373,7 +437,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.get("/health")
     @app.get("/host/api/health")
     def host_health(request: Request):
-        retry = public.hit(_public_rate_key(request))
+        retry = public.hit(_public_rate_key(state, request))
         if retry is not None:
             raise _too_many(retry)
         return {
@@ -387,6 +451,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
     @app.post("/host/api/session")
     def session(body: SessionBody, request: Request, response: Response):
+        _refuse_off_machine(state, request)
         ip = _client_ip(request)
         if not _same(body.key, state.secrets["host_key"]):
             retry = failures.hit(ip)
@@ -551,7 +616,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.get("/join")
     def join_page(request: Request, invite: str = ""):
         """A link preview must not redeem. The page posts to redeem."""
-        retry = public.hit(_public_rate_key(request, invite))
+        retry = public.hit(_public_rate_key(state, request, invite))
         if retry is not None:
             raise _too_many(retry)
         return _join_page(invite)
@@ -560,7 +625,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     async def join_submit(request: Request):
         form = await request.form()
         invite = str(form.get("invite") or request.query_params.get("invite") or "")
-        retry = public.hit(_public_rate_key(request, invite))
+        retry = public.hit(_public_rate_key(state, request, invite))
         if retry is not None:
             raise _too_many(retry)
         try:
@@ -596,11 +661,13 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
     @app.get("/host")
     @app.get("/host/")
-    def host_page():
+    def host_page(request: Request):
+        _refuse_off_machine(state, request)
         return HTMLResponse(_with_port(_static_index(), state.port))
 
     @app.get("/host/{asset_path:path}")
-    def host_asset(asset_path: str):
+    def host_asset(asset_path: str, request: Request):
+        _refuse_off_machine(state, request)
         if asset_path in {"", "index.html"}:
             return HTMLResponse(_with_port(_static_index(), state.port))
         root = _static_root().resolve()
@@ -611,6 +678,8 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             raise HTTPException(status_code=404, detail="Not found")
         return FileResponse(target)
 
+    from host.core.upload_guard import install_upload_guard
+    install_upload_guard(app)
     return app
 
 

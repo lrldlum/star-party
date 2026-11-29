@@ -196,17 +196,13 @@ def _client(tmp_path, monkeypatch):
 
 
 def test_tunnel_gets_use_connecting_ip_and_lan_uses_the_client(tmp_path, monkeypatch):
+    """On the main port a rotating Cf-Connecting-IP does not open a new bucket."""
     client = _client(tmp_path, monkeypatch)
-
-    def hit(ip):
-        return client.get("/host/api/health", headers={"Cf-Connecting-Ip": ip}).status_code
-
-    assert hit("203.0.113.5") == 200
-    assert hit("203.0.113.5") == 200
-    assert hit("203.0.113.5") == 429
-    assert hit("203.0.113.9") == 200
-    assert client.get("/host/api/health").status_code == 200
-    assert client.get("/host/api/health").status_code == 200
+    codes = [
+        client.get("/host/api/health", headers={"Cf-Connecting-Ip": f"203.0.113.{n}"}).status_code
+        for n in (5, 9, 7)
+    ]
+    assert codes == [200, 200, 429]
     assert client.get("/host/api/health").status_code == 429
 
 

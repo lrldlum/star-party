@@ -35,6 +35,9 @@ Host mode writes invites, guest device-token hashes and revocations into sqlite 
 ## QA review (a37d340)
 CORE-4 (sqlite device token, `resolve_user`, and the engine stack from `PUT /host/api/party`) is the invite-persistence commit; the stream test checks the frame file inside that stack. CORE-2 is `GET /health`, the same handler as `GET /host/api/health`, and the test requests `/health`. The rest of that review (Windows exclusive bind, flushed console lines, config upload limits, disk recheck, capped copy, tunnel `Cf-Connecting-IP`, POST `/join`, private secrets, atomic master FITS, revoke path, `mac_signing`) is on this branch with tests.
 
+## QA gate 58b0953 (host-core-3)
+Oversize uploads are refused before Starlette spools them. Config reloads on the disk tick. Cf-Connecting-IP is trusted only on the tunnel origin port. Unknown tokens share the client bucket. Admin POST/PUT require JSON and a same-origin Origin. The login page and session refuse tunnel headers. CI installs Playwright and impacket. Copy text says "on this computer", sizes say MiB, and the connect form accepts bracketed IPv6.
+
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.
 - Point `outputs.py` at `Platform.atomic_replace` once that file is in an owned change.

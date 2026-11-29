@@ -3,7 +3,7 @@ export function formatBytes(value) {
   if (!Number.isFinite(n) || n < 0) {
     return "0 B";
   }
-  const units = ["B", "KB", "MB", "GB", "TB"];
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let size = n;
   let index = 0;
   while (size >= 1024 && index < units.length - 1) {
@@ -12,6 +12,20 @@ export function formatBytes(value) {
   }
   const digits = index === 0 ? 0 : 1;
   return `${size.toFixed(digits)} ${units[index]}`;
+}
+
+export function isManualAddress(raw) {
+  if (!raw) {
+    return true;
+  }
+  if (raw.includes("/") || raw.includes("\\") || raw.includes(" ")) {
+    return false;
+  }
+  if (raw.startsWith("[") && raw.endsWith("]") && raw.length > 2) {
+    const inner = raw.slice(1, -1);
+    return inner.includes(":") && !inner.includes("[") && !inner.includes("]");
+  }
+  return !raw.includes(":");
 }
 
 export function formatAgo(epochSeconds, nowMs) {
