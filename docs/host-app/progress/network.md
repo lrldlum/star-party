@@ -38,6 +38,7 @@ No Cloudflare account, no named tunnel, no DNS, no system changes.
 - The only log line is the public URL. No download of cloudflared.
 - Tests use OS-assigned ports and clean up their processes.
 - Network port tests live in `host/network/tests/test_network_port.py` so they do not collide with core's `host/tests/test_port.py` when CI runs `pytest host`.
+- `host/network/tests` is a package so its `conftest.py` is `host.network.tests.conftest`, not the bare `conftest` module the backend cleanup tests import.
 - `python -m pytest host/network/tests host/tests/test_stubs.py host/tests/test_routes.py host/tests/test_port.py -q`: 61 passed. `pytest host --collect-only`: 92 tests, no module-name clash.
 - QR SVG (byte mode, level M): "Star Party" 13,108 bytes in 2.3 ms; a 100-character invite link 47,997 bytes in 6.9 ms; 512 characters 228,655 bytes in 29.8 ms. zxing-cpp decoded each one, including `café party`.
 
