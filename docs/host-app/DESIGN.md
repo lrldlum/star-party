@@ -144,7 +144,14 @@ OS temp folder for transient files, which must be inside `<data_dir>/spool` or `
   non-admin routes.
 - No UPnP, no router port mapping, no firewall rule creation, no registry keys, no services, no scheduled tasks, ever
   (section 8, "No system changes").
-- Uploader mode binds nothing except its status page on **`127.0.0.1:8742`**.
+- Uploader mode binds nothing except its status page on **`127.0.0.1`**. Default port **8742**. Precedence, highest first:
+  1. environment variable `STARPARTY_UPLOADER_PORT` (empty or whitespace is ignored)
+  2. config `uploader.status_port`
+  3. **8742**
+  An invalid `STARPARTY_UPLOADER_PORT` is an error. It does not fall through to 8742.
+  If that port is already in use, the uploader exits within 5 seconds. It does not hang, and it does not try another port.
+  The message is: `Port <n> is in use. Set STARPARTY_UPLOADER_PORT or change status_port in config.json.`
+  Port `0` lets the OS pick a free port. Tests must not bind **8741** or **8742**.
 
 ### 3.4 Python interfaces (`host/contracts/`)
 
@@ -315,7 +322,7 @@ host.uploader.create_uploader(root: Path, platform: Platform, config: dict) -> U
 host.platform.get_platform() -> Platform
 ```
 Processes: `python -m host.core.run` (host mode; reads `<root>/config.json`; flags `--root PATH`, `--no-browser`, `--stubs`);
-`python -m host.uploader.run` (uploader mode: its status page on 127.0.0.1:8742, `--root PATH`, `--no-browser`). Both print the
+`python -m host.uploader.run` (uploader mode: its status page on 127.0.0.1, port from `STARPARTY_UPLOADER_PORT` else `uploader.status_port` else 8742, `--root PATH`, `--no-browser`). Both print the
 URL and keep the console open; Ctrl-C stops cleanly. Environment: `STARPARTY_HOME` (root), `STARPARTY_PLATFORM=fake` (tests),
 `HOST_MODE=1` (set by `host.core.run`, switches the backend into host mode), `STACK_BACKEND` (from config).
 Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-specific extras in `packaging/<os>/requirements-*.txt`).

@@ -1,4 +1,6 @@
-"""Status page on 127.0.0.1:8742. Loopback Host only, plus a per-run token.
+"""Status page on 127.0.0.1 only. Loopback Host, plus a per-run token.
+
+The port is STARPARTY_UPLOADER_PORT, else uploader.status_port, else 8742.
 
 GET / is the page. Everything else needs the run token in `X-Uploader-Token`
 or the `sp_uploader` cookie. POST also requires the header, so another web
@@ -8,6 +10,7 @@ page on the guest's computer cannot submit the form (CSRF).
 from __future__ import annotations
 
 import json
+import socket
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,9 +29,22 @@ class UploaderServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], uploader: "HttpUploader") -> None:
+    def __init__(self, address: tuple[str, int], uploader: "HttpUploader", bound: socket.socket | None = None) -> None:
         self.uploader = uploader
-        super().__init__(address, UploaderHandler)
+        super().__init__(address, UploaderHandler, bind_and_activate=False)
+        if bound is None:
+            self.server_bind()
+            self.server_activate()
+            return
+        try:
+            self.socket.close()
+        except OSError:
+            pass
+        self.socket = bound
+        self.server_address = bound.getsockname()
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
 
 class UploaderHandler(BaseHTTPRequestHandler):

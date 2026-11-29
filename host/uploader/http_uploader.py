@@ -349,16 +349,28 @@ class HttpUploader:
         self._asiair_error = None
         source.start(self, manual_host)
 
-    def open_page(self, port: int = UPLOADER_PORT) -> str:
-        """Bind the status page to 127.0.0.1 only. Returns the local URL."""
+    def open_page(self, port: int | None = None) -> str:
+        """Bind the status page to 127.0.0.1 only. Returns the local URL.
+
+        With no port, precedence is STARPARTY_UPLOADER_PORT, then
+        uploader.status_port, then 8742. A taken port exits within 5 seconds.
+        """
         if self._httpd is not None:
             return self.page_url
+        from host.uploader.ports import PortError, bind_status_socket, resolve_status_port
         from host.uploader.status_page import UploaderServer
 
         try:
-            server = UploaderServer(("127.0.0.1", port), self)
+            chosen = resolve_status_port(self.config) if port is None else int(port)
+            sock = bind_status_socket(chosen)
+            server = UploaderServer(("127.0.0.1", int(sock.getsockname()[1])), self, bound=sock)
+        except PortError as exc:
+            raise SystemExit(str(exc)) from exc
         except OSError as exc:
-            raise SystemExit(f"Port {port} is in use. Close the other Star Party uploader.") from exc
+            failed = chosen if "chosen" in locals() else port
+            raise SystemExit(
+                f"Port {failed} is in use. Set STARPARTY_UPLOADER_PORT or change status_port in config.json."
+            ) from exc
         server.daemon_threads = True
         self._httpd = server
         self.port = int(server.server_address[1])

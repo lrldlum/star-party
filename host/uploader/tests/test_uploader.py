@@ -627,31 +627,35 @@ def test_status_fields_on_page_and_json(rig):
 
 
 def test_page_binds_loopback_and_requires_token(tmp_path, monkeypatch):
+    port = _free_port()
+    assert port not in (8741, 8742)
     monkeypatch.setenv("STARPARTY_HOME", str(tmp_path))
+    monkeypatch.setenv("STARPARTY_UPLOADER_PORT", str(port))
     uploader = main(["--root", str(tmp_path), "--no-browser"], serve=False)
     try:
-        assert uploader.port == UPLOADER_PORT
+        assert uploader.port == port
+        assert uploader.port != UPLOADER_PORT
         assert uploader._httpd is not None
         assert uploader._httpd.server_address[0] == "127.0.0.1"
-        listeners = _listen_addrs(UPLOADER_PORT)
+        listeners = _listen_addrs(port)
         assert listeners == ["127.0.0.1"]
-        status, raw, cookie = http_request(UPLOADER_PORT, "GET", "/")
+        status, raw, cookie = http_request(port, "GET", "/")
         assert status == 200
         assert b"Star Party uploader" in raw
-        foreign, _, _ = http_request(UPLOADER_PORT, "GET", "/uploader/status", host="evil.example", token=uploader.run_token)
+        foreign, _, _ = http_request(port, "GET", "/uploader/status", host="evil.example", token=uploader.run_token)
         assert foreign == 403
-        missing, _, _ = http_request(UPLOADER_PORT, "GET", "/uploader/status")
+        missing, _, _ = http_request(port, "GET", "/uploader/status")
         assert missing == 403
-        posted, _, _ = http_request(UPLOADER_PORT, "POST", "/uploader/retry", cookie=cookie, body={})
+        posted, _, _ = http_request(port, "POST", "/uploader/retry", cookie=cookie, body={})
         assert posted == 403
-        allowed, _, _ = http_request(UPLOADER_PORT, "GET", "/uploader/status", token=uploader.run_token)
+        allowed, _, _ = http_request(port, "GET", "/uploader/status", token=uploader.run_token)
         assert allowed == 200
         other = _non_loopback()
         if other:
             probe = socket.socket()
             probe.settimeout(0.3)
             try:
-                probe.connect((other, UPLOADER_PORT))
+                probe.connect((other, port))
                 opened = True
             except OSError:
                 opened = False
@@ -795,11 +799,14 @@ def _note_write(writes: list, share: Path, file, mode: str) -> None:
 
 
 def _free_port() -> int:
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.close()
-    return port
+    for _ in range(30):
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = int(sock.getsockname()[1])
+        sock.close()
+        if port not in (8741, 8742):
+            return port
+    raise RuntimeError("could not find a free test port")
 
 
 def _listen_addrs(port: int) -> list[str]:

@@ -1,4 +1,7 @@
-"""`python -m host.uploader.run` — guest uploader status page on 127.0.0.1:8742."""
+"""`python -m host.uploader.run` — guest uploader status page on 127.0.0.1.
+
+The port is STARPARTY_UPLOADER_PORT, else config uploader.status_port, else 8742.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,7 @@ import json
 import signal
 from pathlib import Path
 
-from host.uploader.http_uploader import UPLOADER_PORT, HttpUploader, create_uploader
+from host.uploader.http_uploader import HttpUploader, create_uploader
 
 
 def main(argv: list[str] | None = None, *, serve: bool = True) -> HttpUploader:
@@ -20,7 +23,7 @@ def main(argv: list[str] | None = None, *, serve: bool = True) -> HttpUploader:
     home.mkdir(parents=True, exist_ok=True)
     uploader = create_uploader(home / "uploader", platform, _load_config(home))
     uploader.start()
-    url = uploader.open_page(UPLOADER_PORT)
+    url = uploader.open_page()
     print(f"Star Party uploader: {url}", flush=True)
     if not args.no_browser:
         try:

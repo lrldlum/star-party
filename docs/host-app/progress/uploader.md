@@ -21,6 +21,18 @@ Guest uploader (`host.uploader.create_uploader` and `python -m host.uploader.run
 - `python -m pytest host/uploader/tests -q` — 14 passed (2026-11-29).
 - Tests use `STARPARTY_HOME` under pytest `tmp_path`. No repo files left behind.
 
+## Port override (2026-11-29, contract)
+QA's box already has 8741 taken. The status port follows the host rule:
+`STARPARTY_UPLOADER_PORT`, then `uploader.status_port`, then 8742. A taken port
+exits within 5 seconds: `Port <n> is in use. Set STARPARTY_UPLOADER_PORT or change status_port in config.json.`
+It does not hang and it does not pick another port. Tests bind free ports, not 8741 or 8742.
+
+Fail before the change (`test_port_in_use_fails_within_5s_and_names_the_env_var`):
+`AssertionError: assert 'STARPARTY_UPLOADER_PORT' in 'Port 40869 is in use. Close the other Star Party uploader.'`
+Pass after: that test, plus precedence and the non-hanging bind, are in
+`python3 -m pytest host/uploader/tests -q -k "not six and not throttled"` — **16 passed** in 7.68 s.
+The 6×52 MB and throttle tests were not re-run; they do not open the status page.
+
 ## Next
 - Rebase onto `host-app-alpha` when core lands `host/contracts/` and keep core's copy.
 - When `host.asiair` lands, run the same read-only tripwire against `scripts/smb_write_sim.py` through `create_source`.
