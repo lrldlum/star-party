@@ -1,0 +1,218 @@
+"""Invite tokens. DESIGN.md section 3.7.
+
+Stored only as sha256 hex. The plaintext is returned once, from create.
+Expired, revoked, exhausted and party-ended redeems all say
+"This invite is no longer valid" (410). An unknown token is 404.
+Both paths hash the token before branching.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from base64 import urlsafe_b64encode
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
+
+GENERIC = "This invite is no longer valid"
+UNKNOWN = "Unknown invite"
+TTL_MIN = 5
+TTL_MAX = 10080
+TTL_DEFAULT = 240
+USES_MIN = 1
+USES_MAX = 100
+USES_DEFAULT = 10
+
+
+class InviteError(Exception):
+    def __init__(self, status: int, detail: str, reason: Optional[str] = None) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+        self.reason = reason
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_token() -> str:
+    body = urlsafe_b64encode(secrets.token_bytes(24)).decode("ascii").rstrip("=")
+    token = "spi_" + body
+    if len(token) != 36:
+        raise RuntimeError("invite token must be spi_ plus 32 characters")
+    return token
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _iso(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class InviteBook:
+    def __init__(self, now: Optional[Callable[[], datetime]] = None, guest_session_days: int = 7) -> None:
+        self._now = now or _utcnow
+        self.guest_session_days = guest_session_days
+        self.party_open = True
+        self._party_ended = False
+        self._by_id: dict[str, dict] = {}
+        self._by_hash: dict[str, str] = {}
+        self.devices: dict[str, dict] = {}
+        self._next_user = 2
+
+    def now(self) -> datetime:
+        current = self._now()
+        if current.tzinfo is None:
+            return current.replace(tzinfo=timezone.utc)
+        return current
+
+    def create(
+        self,
+        *,
+        party_id: int,
+        label: Optional[str] = None,
+        ttl_minutes: Optional[int] = None,
+        max_uses: Optional[int] = None,
+    ) -> dict:
+        ttl = TTL_DEFAULT if ttl_minutes is None else ttl_minutes
+        uses = USES_DEFAULT if max_uses is None else max_uses
+        if isinstance(ttl, bool) or not isinstance(ttl, int) or not TTL_MIN <= ttl <= TTL_MAX:
+            raise InviteError(422, f"ttl_minutes must be between {TTL_MIN} and {TTL_MAX}.")
+        if isinstance(uses, bool) or not isinstance(uses, int) or not USES_MIN <= uses <= USES_MAX:
+            raise InviteError(422, f"max_uses must be between {USES_MIN} and {USES_MAX}.")
+        token = new_token()
+        created = self.now()
+        expires = created + timedelta(minutes=ttl)
+        invite_id = "inv_" + secrets.token_hex(8)
+        row = {
+            "id": invite_id,
+            "token_hash": token_hash(token),
+            "label": label,
+            "party_id": party_id,
+            "created_at": created,
+            "expires_at": expires,
+            "max_uses": uses,
+            "uses": 0,
+            "revoked_at": None,
+        }
+        self._by_id[invite_id] = row
+        self._by_hash[row["token_hash"]] = invite_id
+        return {
+            "id": invite_id,
+            "token": token,
+            "label": label,
+            "expires_at": _iso(expires),
+            "max_uses": uses,
+            "uses": 0,
+            "party_id": party_id,
+        }
+
+    def _row_for(self, token: str) -> Optional[dict]:
+        digest = token_hash(token or "")
+        invite_id = self._by_hash.get(digest)
+        if invite_id is None:
+            return None
+        return self._by_id[invite_id]
+
+    def _reason(self, row: dict) -> Optional[str]:
+        if self._party_ended:
+            return "party_ended"
+        if row["revoked_at"] is not None:
+            return "revoked"
+        if self.now() >= row["expires_at"]:
+            return "expired"
+        if row["uses"] >= row["max_uses"]:
+            return "exhausted"
+        return None
+
+    def redeem(self, token: str, device_name: str, party_id: int, stack_id: str) -> dict:
+        row = self._row_for(token)
+        if row is None:
+            raise InviteError(404, UNKNOWN)
+        reason = self._reason(row)
+        if reason is not None:
+            raise InviteError(410, GENERIC, reason)
+        row["uses"] += 1
+        device = secrets.token_urlsafe(32)
+        user_id = self._next_user
+        self._next_user += 1
+        self.devices[token_hash(device)] = {
+            "invite_id": row["id"],
+            "expires_at": self.now() + timedelta(days=self.guest_session_days),
+            "revoked": False,
+            "display_name": device_name or "Guest",
+            "user_id": user_id,
+        }
+        return {
+            "token": device,
+            "user": {"id": user_id, "display_name": device_name or "Guest"},
+            "party_id": party_id,
+            "stack_id": stack_id,
+            "expires_at": _iso(self.devices[token_hash(device)]["expires_at"]),
+        }
+
+    def token_usable(self, device_token: str) -> bool:
+        row = self.devices.get(token_hash(device_token or ""))
+        if row is None or row["revoked"]:
+            return False
+        return self.now() < row["expires_at"]
+
+    def list_public(self) -> list[dict]:
+        out = []
+        for row in self._by_id.values():
+            reason = self._reason(row)
+            if reason == "party_ended":
+                state = "revoked"
+            elif reason is None:
+                state = "active"
+            else:
+                state = reason
+            out.append({
+                "id": row["id"],
+                "label": row["label"],
+                "created_at": _iso(row["created_at"]),
+                "expires_at": _iso(row["expires_at"]),
+                "max_uses": row["max_uses"],
+                "uses": row["uses"],
+                "revoked": row["revoked_at"] is not None or self._party_ended,
+                "state": state,
+            })
+        return out
+
+    def revoke(self, invite_id: str) -> bool:
+        row = self._by_id.get(invite_id)
+        if row is None:
+            return False
+        row["revoked_at"] = self.now()
+        for device in self.devices.values():
+            if device["invite_id"] == invite_id:
+                device["revoked"] = True
+        return True
+
+    def end_party(self) -> None:
+        self.party_open = False
+        self._party_ended = True
+        now = self.now()
+        for row in self._by_id.values():
+            if row["revoked_at"] is None:
+                row["revoked_at"] = now
+        for device in self.devices.values():
+            device["revoked"] = True
+
+    def open_party(self) -> None:
+        """A new party can issue new invites. Invites already revoked stay revoked."""
+        self.party_open = True
+        self._party_ended = False
+
+    def contains_plaintext(self, token: str) -> bool:
+        """True only if a stored field equals the plaintext. Hashes must not."""
+        for row in self._by_id.values():
+            for value in row.values():
+                if value == token:
+                    return True
+        return False

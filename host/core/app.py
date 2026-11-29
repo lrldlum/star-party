@@ -1,0 +1,541 @@
+"""Host HTTP API. Routes from DESIGN.md 3.6, backed by stubs until each area lands."""
+
+from __future__ import annotations
+
+import hmac
+import secrets
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field
+
+from host import __version__
+from host.contracts import API_VERSION
+from host.core.disk import DiskMonitor, install_monitor
+from host.core.factories import load_asiair, load_network, load_uploader
+from host.core.invites import GENERIC, InviteBook, InviteError
+from host.core.stubs import NoPrivateAddress
+
+TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray", "cf-visitor", "x-forwarded-for")
+_STATIC = Path(__file__).resolve().parent / "static"
+
+
+class SessionBody(BaseModel):
+    key: str = ""
+
+
+class PartyBody(BaseModel):
+    name: str = "Star Party"
+    target: Optional[str] = None
+
+
+class InviteBody(BaseModel):
+    label: Optional[str] = None
+    ttl_minutes: Optional[int] = None
+    max_uses: Optional[int] = None
+
+
+class RedeemBody(BaseModel):
+    token: str
+    device_name: str = Field(default="Guest", max_length=80)
+
+
+class LanBody(BaseModel):
+    enabled: bool
+    address: Optional[str] = None
+
+
+class TunnelBody(BaseModel):
+    enabled: bool
+
+
+class AsiairBody(BaseModel):
+    manual_host: Optional[str] = None
+
+
+@dataclass
+class HostState:
+    root: Path
+    data_dir: Path
+    config_path: Path
+    config: dict
+    config_mtime: float
+    secrets: dict
+    port: int
+    started_at: float
+    platform: object
+    asiair: object
+    network: object
+    uploader: object
+    invites: InviteBook
+    party: Optional[dict] = None
+    sessions: dict = field(default_factory=dict)
+    guest_frames: int = 0
+    version: str = __version__
+
+
+class _Gate:
+    def __init__(self, limit: int, window_s: float = 60.0) -> None:
+        self.limit = limit
+        self.window_s = window_s
+        self._hits: dict[str, list[float]] = {}
+
+    def hit(self, key: str) -> Optional[float]:
+        now = time.monotonic()
+        hits = [stamp for stamp in self._hits.get(key, []) if now - stamp < self.window_s]
+        if len(hits) >= self.limit:
+            self._hits[key] = hits
+            return max(1.0, self.window_s - (now - hits[0]))
+        hits.append(now)
+        self._hits[key] = hits
+        return None
+
+
+def build_state(
+    *,
+    root: Path,
+    config: dict,
+    secrets_data: dict,
+    port: int,
+    platform,
+    stubs: bool,
+    data_dir: Optional[Path] = None,
+) -> HostState:
+    root = Path(root)
+    data = Path(data_dir or config.get("data_dir") or (root / "data"))
+    for sub in ("db", "objects", "stacks", "spool/asiair", "cache"):
+        (data / sub).mkdir(parents=True, exist_ok=True)
+    (root / "uploader").mkdir(parents=True, exist_ok=True)
+    config_path = root / "config.json"
+    try:
+        mtime = config_path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    invites = InviteBook(guest_session_days=int((config.get("limits") or {}).get("guest_session_days") or 7))
+    state = HostState(
+        root=root,
+        data_dir=data,
+        config_path=config_path,
+        config=config,
+        config_mtime=mtime,
+        secrets=secrets_data,
+        port=int(port),
+        started_at=time.time(),
+        platform=platform,
+        asiair=load_asiair(config, platform, data, root, stubs=stubs),
+        network=load_network(config, platform, int(port), stubs=stubs),
+        uploader=load_uploader(root / "uploader", platform, config, stubs=stubs),
+        invites=invites,
+    )
+    monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
+    install_monitor(monitor)
+    state.disk = monitor  # type: ignore[attr-defined]
+    return state
+
+
+def _same(left: str, right: str) -> bool:
+    if len(left) != len(right):
+        return False
+    return hmac.compare_digest(left, right)
+
+
+def _client_ip(request: Request) -> str:
+    if request.client and request.client.host:
+        return request.client.host
+    return "local"
+
+
+def _static_index() -> str:
+    web = Path("host/web/static/index.html")
+    repo_web = Path(__file__).resolve().parents[2] / "host" / "web" / "static" / "index.html"
+    for candidate in (repo_web, web):
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8")
+    return (_STATIC / "index.html").read_text(encoding="utf-8")
+
+
+def _party_view(state: HostState) -> Optional[dict]:
+    party = state.party
+    if not party:
+        return None
+    return {
+        "id": party["id"],
+        "name": party["name"],
+        "stack_id": party["stack_id"],
+        "target": party.get("target"),
+        "status": party["status"],
+        "members": party["members"],
+    }
+
+
+def _status(state: HostState) -> dict:
+    _reload(state)
+    party = _party_view(state)
+    disk = state.disk.snapshot()  # type: ignore[attr-defined]
+    requested = state.config.get("stack_backend") or "auto"
+    reason = None if requested == "cpu" else "No GPU is available on this computer, so stacking uses the CPU."
+    slots = state.config.get("max_concurrent_stacks")
+    if slots is None:
+        slots = state.platform.default_max_concurrent_stacks()
+    asiair = asdict(state.asiair.status())
+    sink = state.uploader.status()
+    lan = asdict(state.network.lan_info())
+    tunnel = asdict(state.network.tunnel_info())
+    paused = asiair.get("paused_reason") or sink.paused_reason
+    stacks = []
+    if party:
+        stacks.append({
+            "stack_id": party["stack_id"],
+            "party_id": party["id"],
+            "subs": state.party.get("subs", 0) if state.party else 0,
+            "preview_url": f"/api/stacks/{party['stack_id']}/live/preview.jpg",
+        })
+    return {
+        "version": state.version,
+        "api_version": API_VERSION,
+        "uptime_s": int(time.time() - state.started_at),
+        "mode": "host",
+        "party": party,
+        "backend": {
+            "requested": requested,
+            "active": "cpu",
+            "gpu_name": None,
+            "reason": reason,
+            "max_concurrent_stacks": int(slots),
+        },
+        "storage": disk,
+        "network": {
+            "port": state.port,
+            "lan": lan,
+            "tunnel": tunnel,
+            "hints": {
+                "firewall": state.platform.firewall_hint(state.port),
+                "local_network": state.platform.local_network_hint(),
+            },
+        },
+        "asiair": asiair,
+        "ingest": {
+            "frames_pulled": asiair.get("frames_pulled", 0),
+            "frames_uploaded": sink.uploaded,
+            "frames_received_from_guests": state.guest_frames,
+            "last_frame_at": asiair.get("last_frame_at"),
+            "queue": sink.queued,
+            "paused_reason": paused,
+            "last_error": asiair.get("last_error") or sink.last_error,
+        },
+        "stacks": stacks,
+    }
+
+
+def _reload(state: HostState) -> None:
+    try:
+        mtime = state.config_path.stat().st_mtime
+    except OSError:
+        return
+    if mtime != state.config_mtime:
+        from host.core.config import load_config
+        state.config = load_config(state.config_path)
+        state.config_mtime = mtime
+
+
+def _require_admin(state: HostState, request: Request) -> None:
+    for name in TUNNEL_HEADERS:
+        if request.headers.get(name):
+            raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
+    host = (request.headers.get("host") or "").split(",")[0].strip().lower()
+    allowed = {f"127.0.0.1:{state.port}", f"localhost:{state.port}"}
+    lan = state.network.lan_info()
+    if lan.enabled and lan.chosen:
+        allowed.add(f"{lan.chosen.lower()}:{state.port}")
+    if host not in allowed:
+        raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
+    header = request.headers.get("authorization") or ""
+    bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if bearer and _same(bearer, state.secrets["host_key"]):
+        return
+    cookie = request.cookies.get("sp_host") or ""
+    expiry = state.sessions.get(cookie)
+    if cookie and expiry and expiry > time.time():
+        return
+    raise HTTPException(status_code=401, detail="Sign in with the host key.")
+
+
+def _too_many(retry: float) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail="Too many requests. Wait and try again.",
+        headers={"Retry-After": str(max(1, int(retry)))},
+    )
+
+
+def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
+    if mount_backend:
+        from app.config import get_settings
+        get_settings.cache_clear()
+        from app.main import app
+    else:
+        app = FastAPI(title="Star Party Host", docs_url=None, redoc_url=None, openapi_url=None)
+
+        @app.get("/api/health")
+        def api_health():
+            return {"ok": True, "service": "stacktogether"}
+
+    public = _Gate(30)
+    failures = _Gate(3)
+    redeem_gate = _Gate(10)
+
+    @app.get("/host/api/health")
+    def host_health(request: Request):
+        retry = public.hit(_client_ip(request))
+        if retry is not None:
+            raise _too_many(retry)
+        return {
+            "ok": True,
+            "app": "starparty-host",
+            "version": state.version,
+            "api_version": API_VERSION,
+            "mode": "host",
+        }
+
+    @app.post("/host/api/session")
+    def session(body: SessionBody, request: Request, response: Response):
+        ip = _client_ip(request)
+        if not _same(body.key, state.secrets["host_key"]):
+            retry = failures.hit(ip)
+            if retry is not None:
+                raise _too_many(retry)
+            raise HTTPException(status_code=401, detail="That host key does not match.")
+        token = secrets.token_urlsafe(32)
+        state.sessions[token] = time.time() + 12 * 3600
+        response.set_cookie(
+            "sp_host",
+            token,
+            httponly=True,
+            samesite="strict",
+            path="/host",
+            max_age=12 * 3600,
+        )
+        return {"ok": True}
+
+    @app.post("/host/api/logout")
+    def logout(request: Request, response: Response):
+        _require_admin(state, request)
+        cookie = request.cookies.get("sp_host")
+        if cookie:
+            state.sessions.pop(cookie, None)
+        response.delete_cookie("sp_host", path="/host")
+        return {"ok": True}
+
+    @app.get("/host/api/status")
+    def status(request: Request):
+        _require_admin(state, request)
+        return _status(state)
+
+    @app.get("/host/api/party")
+    def get_party(request: Request):
+        _require_admin(state, request)
+        return {"party": _party_view(state)}
+
+    @app.put("/host/api/party")
+    def put_party(body: PartyBody, request: Request):
+        _require_admin(state, request)
+        if state.party is None or state.party.get("status") == "closed":
+            state.party = {
+                "id": 1 if state.party is None else state.party["id"] + 1,
+                "name": body.name,
+                "target": body.target,
+                "stack_id": secrets.token_hex(6),
+                "status": "open",
+                "members": 1,
+                "subs": 0,
+            }
+            state.invites.open_party()
+        else:
+            state.party["name"] = body.name
+            state.party["target"] = body.target
+        _save_party_config(state, body.name, body.target)
+        return {"party": _party_view(state)}
+
+    @app.post("/host/api/party/end")
+    def end_party(request: Request):
+        _require_admin(state, request)
+        if state.party:
+            state.party["status"] = "closed"
+        state.invites.end_party()
+        return {"ok": True}
+
+    @app.post("/host/api/asiair/connect")
+    def asiair_connect(request: Request, body: AsiairBody | None = None):
+        _require_admin(state, request)
+        manual = body.manual_host if body else None
+        state.asiair.start(state.uploader, manual_host=manual)
+        return JSONResponse(asdict(state.asiair.status()), status_code=202)
+
+    @app.post("/host/api/asiair/disconnect")
+    def asiair_disconnect(request: Request):
+        _require_admin(state, request)
+        state.asiair.stop()
+        return asdict(state.asiair.status())
+
+    @app.get("/host/api/asiair")
+    def asiair_status(request: Request):
+        _require_admin(state, request)
+        return asdict(state.asiair.status())
+
+    @app.post("/host/api/network/lan")
+    def lan(body: LanBody, request: Request):
+        _require_admin(state, request)
+        try:
+            info = state.network.set_lan_mode(body.enabled, body.address)
+        except NoPrivateAddress as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        _save_lan(state, info.enabled, info.chosen)
+        return {"lan": asdict(info)}
+
+    @app.post("/host/api/network/tunnel")
+    def tunnel(body: TunnelBody, request: Request):
+        _require_admin(state, request)
+        info = state.network.start_tunnel() if body.enabled else state.network.stop_tunnel()
+        code = 202 if info.state == "starting" else 200
+        return JSONResponse({"tunnel": asdict(info)}, status_code=code)
+
+    @app.get("/host/api/qr")
+    def qr(request: Request, text: str = ""):
+        _require_admin(state, request)
+        if len(text) > 512:
+            raise HTTPException(status_code=422, detail="text must be 512 characters or fewer.")
+        svg = state.network.qr_svg(text)
+        return Response(content=svg, media_type="image/svg+xml")
+
+    @app.post("/host/api/invites", status_code=201)
+    def create_invite(body: InviteBody, request: Request):
+        _require_admin(state, request)
+        if not state.party or state.party.get("status") != "open":
+            raise HTTPException(status_code=409, detail="Open a party before creating an invite.")
+        try:
+            created = state.invites.create(
+                party_id=state.party["id"],
+                label=body.label,
+                ttl_minutes=body.ttl_minutes,
+                max_uses=body.max_uses,
+            )
+        except InviteError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+        created["links"] = state.network.invite_links(created["token"])
+        return created
+
+    @app.get("/host/api/invites")
+    def list_invites(request: Request):
+        _require_admin(state, request)
+        return {"invites": state.invites.list_public()}
+
+    @app.delete("/host/api/invites/{invite_id}")
+    def delete_invite(invite_id: str, request: Request):
+        _require_admin(state, request)
+        if not state.invites.revoke(invite_id):
+            raise HTTPException(status_code=404, detail="Unknown invite")
+        return {"ok": True}
+
+    @app.get("/join")
+    def join(request: Request, invite: str = ""):
+        retry = public.hit(_client_ip(request))
+        if retry is not None:
+            raise _too_many(retry)
+        try:
+            redeemed = _redeem(state, invite, "Browser guest")
+        except InviteError as exc:
+            if exc.status == 404:
+                return HTMLResponse(exc.detail, status_code=404)
+            return HTMLResponse(GENERIC, status_code=410)
+        response = RedirectResponse(url=f"/party/{redeemed['party_id']}", status_code=302)
+        response.set_cookie("st_session", redeemed["token"], httponly=True, samesite="lax", path="/", max_age=7 * 86400)
+        return response
+
+    @app.post("/host/api/public/redeem")
+    def redeem(body: RedeemBody, request: Request):
+        ip = _client_ip(request)
+        retry = redeem_gate.hit(ip)
+        if retry is not None:
+            raise _too_many(retry)
+        try:
+            return _redeem(state, body.token, body.device_name)
+        except InviteError as exc:
+            body_out = {"detail": exc.detail}
+            if exc.reason:
+                body_out["reason"] = exc.reason
+            return JSONResponse(body_out, status_code=exc.status)
+
+    # FastAPI's HTTPException detail is a string. Attach reason via a handler below.
+    @app.exception_handler(InviteError)
+    async def invite_error(_request: Request, exc: InviteError):
+        body = {"detail": exc.detail}
+        if exc.reason:
+            body["reason"] = exc.reason
+        return JSONResponse(body, status_code=exc.status)
+
+    @app.get("/host")
+    @app.get("/host/")
+    def host_page():
+        html = _static_index().replace("__STARPARTY_PORT__", str(state.port))
+        return HTMLResponse(html)
+
+    @app.get("/host/{asset_path:path}")
+    def host_asset(asset_path: str):
+        if asset_path in {"", "index.html"}:
+            html = _static_index().replace("__STARPARTY_PORT__", str(state.port))
+            return HTMLResponse(html)
+        root = _static_root().resolve()
+        target = (root / asset_path).resolve()
+        if target != root and root not in target.parents:
+            raise HTTPException(status_code=404, detail="Not found")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Not found")
+        return FileResponse(target)
+
+    return app
+
+
+def _static_root() -> Path:
+    repo_web = Path(__file__).resolve().parents[2] / "host" / "web" / "static"
+    if repo_web.is_dir():
+        return repo_web
+    return _STATIC
+
+
+def _redeem(state: HostState, token: str, device_name: str) -> dict:
+    if not state.party or state.party.get("status") != "open":
+        if state.invites._row_for(token) is None:
+            raise InviteError(404, "Unknown invite")
+        raise InviteError(410, GENERIC, "party_ended")
+    redeemed = state.invites.redeem(token, device_name, state.party["id"], state.party["stack_id"])
+    live = sum(1 for device in state.invites.devices.values() if not device["revoked"])
+    state.party["members"] = 1 + live
+    return redeemed
+
+
+def _save_party_config(state: HostState, name: str, target: Optional[str]) -> None:
+    from host.core.config import save_config
+    party = dict(state.config.get("party") or {})
+    party["name"] = name
+    party["target"] = target
+    state.config["party"] = party
+    save_config(state.config_path, state.config)
+    try:
+        state.config_mtime = state.config_path.stat().st_mtime
+    except OSError:
+        pass
+
+
+def _save_lan(state: HostState, enabled: bool, chosen: Optional[str]) -> None:
+    from host.core.config import save_config
+    state.config["lan_mode"] = enabled
+    state.config["lan_address"] = chosen
+    save_config(state.config_path, state.config)
+    try:
+        state.config_mtime = state.config_path.stat().st_mtime
+    except OSError:
+        pass

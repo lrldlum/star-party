@@ -111,8 +111,20 @@ OS temp folder for transient files, which must be inside `<data_dir>/spool` or `
 
 ### 3.3 Network, ports and binding (exact)
 
-- Default port **8741** (`config.port`). One port for everything: API, viewer, host page. If the port is busy the app exits with
-  "Port 8741 is in use. Close the other Star Party or set port in config.json" (no silent port hopping).
+- Default port **8741**. One port for everything: API, viewer, host page. Precedence, highest first:
+  1. environment variable `STARPARTY_PORT` (empty or whitespace is ignored)
+  2. `config.json` field `port`
+  3. **8741**
+  An invalid `STARPARTY_PORT` is an error. It does not fall through to 8741, so a bad override cannot land on the default port.
+  An invalid `port` in the config file falls back to 8741 with a log line (3.5).
+- If that port is already in use, the app exits within 5 seconds. It does not hang, and it does not try another port.
+  The message is: `Port <n> is in use. Set STARPARTY_PORT or change the port in config.json.`
+- `port_fallback` in config defaults to **false**. Only `port_fallback: true` may try the next 10 ports (`n+1` through `n+10`)
+  and bind the first that is free. The port that was actually bound is reported in `GET /host/api/status` as `network.port`
+  and on the start page (`GET /host/`). If all 11 are busy, the app still exits within 5 seconds and the message names
+  `STARPARTY_PORT` and `config.json`. The app never silently picks another port.
+- Port `0` means the OS picks a free port (tests and tools). It is not the installed default. Fallback is not applied to port 0.
+  Tests must not bind **8741** (it is already in use on the QA machine); they use port 0 or another free port.
 - Default bind: **`127.0.0.1:8741` only**.
 - LAN mode ON adds exactly one more socket: **`<chosen LAN IPv4>:8741`** (same port). Never `0.0.0.0`, never IPv6, never
   a public interface address. The chosen address is one of `Platform.lan_addresses()` (private ranges only:
@@ -310,6 +322,7 @@ Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-
 {
   "schema_version": 1,
   "port": 8741,
+  "port_fallback": false,
   "data_dir": null,
   "disk_cap_gb": 100,
   "min_free_gb": 5,
@@ -336,7 +349,8 @@ Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-
 ```
 Rules: unknown keys are kept and ignored; invalid values fall back to the default with a log line; `disk_cap_gb: 0` = no
 cap (still honours `min_free_gb`); `max_concurrent_stacks: null` = `Platform.default_max_concurrent_stacks()`;
-`stack_backend` is passed as `STACK_BACKEND`; `folder_fallback` is the advanced local folder/USB path (read-only). The
+`stack_backend` is passed as `STACK_BACKEND`; `folder_fallback` is the advanced local folder/USB path (read-only).
+`port_fallback` defaults to false (3.3) and is not a host-page key. The
 file is written atomically; the host page may change only `lan_mode`, `lan_address`, `tunnel.enabled`, `party`, `asiair.manual_host`, `asiair.enabled`.
 
 ### 3.6 HTTP API
@@ -395,6 +409,8 @@ HostStatus (`GET /host/api/status`):
 ```
 `backend.active` is `cpu|cuda|metal`; `reason` is why a requested GPU is not in use (plain words). Timestamps are epoch seconds in
 `ingest`/`asiair`, ISO-8601 UTC strings in `invites`.
+`network.port` is the port that was actually bound. With `port_fallback: true` it may be higher than the requested port
+(3.3). The start page shows that same port. The health body does not change.
 
 ### 3.7 Invite tokens (exact)
 
