@@ -79,21 +79,12 @@ def duplicate_libraries(app: Path) -> list[Path]:
     return extras
 
 
-def largest(root: Path, limit: int = 20) -> list[tuple[int, str]]:
-    """Largest directories directly under Contents/, then the biggest files."""
-    contents = root / "Contents"
-    if not contents.is_dir():
-        contents = root
+def largest_files(root: Path, limit: int = 20) -> list[tuple[int, str]]:
     rows: list[tuple[int, str]] = []
-    for child in sorted(contents.iterdir()):
-        if child.is_file():
-            rows.append((child.stat().st_size, str(child.relative_to(root))))
+    for path in root.rglob("*"):
+        if path.is_symlink() or not path.is_file():
             continue
-        total = 0
-        for path in child.rglob("*"):
-            if path.is_file():
-                total += path.stat().st_size
-        rows.append((total, str(child.relative_to(root))))
+        rows.append((path.stat().st_size, str(path.relative_to(root))))
     rows.sort(reverse=True)
     return rows[:limit]
 
@@ -101,20 +92,32 @@ def largest(root: Path, limit: int = 20) -> list[tuple[int, str]]:
 def tree_bytes(root: Path) -> int:
     total = 0
     for path in root.rglob("*"):
-        if path.is_file():
-            total += path.stat().st_size
+        if path.is_symlink() or not path.is_file():
+            continue
+        total += path.stat().st_size
     return total
 
 
+def extra_metallibs(app: Path) -> list[Path]:
+    """Keep a single mlx.metallib. Further copies are the same 150 MB file."""
+    found = [path for path in app.rglob("mlx.metallib") if path.is_file() and not path.is_symlink()]
+    if len(found) < 2:
+        return []
+    found.sort(key=lambda item: (0 if "Resources" in item.parts and "lib" in item.parts else 1, len(item.parts)))
+    return found[1:]
+
+
 def prune(app: Path) -> tuple[int, int]:
-    """Delete junk and duplicate libraries. Returns (removed_files, removed_bytes)."""
+    """Delete junk and extra metallibs. Returns (removed_files, removed_bytes)."""
     removed_files = 0
     removed_bytes = 0
     victims: list[Path] = []
-    for path in app.rglob("*"):
-        if path.is_file() and should_drop(path.relative_to(app)):
+    for path in list(app.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if should_drop(path.relative_to(app)):
             victims.append(path)
-    victims.extend(duplicate_libraries(app))
+    victims.extend(extra_metallibs(app))
     seen: set[Path] = set()
     for path in victims:
         if path in seen or not path.is_file():
@@ -134,7 +137,7 @@ def prune(app: Path) -> tuple[int, int]:
 
 def report(root: Path, label: str) -> None:
     print(f"{label}_bytes={tree_bytes(root)}")
-    for size, name in largest(root):
+    for size, name in largest_files(root):
         print(f"{label}_path\t{size}\t{name}")
 
 

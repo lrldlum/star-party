@@ -462,12 +462,13 @@ def test_prune_drops_tests_cuda_and_static_libs(tmp_path: Path) -> None:
     (app / "Contents" / "Frameworks" / "torch").mkdir(parents=True)
     (app / "Contents" / "Frameworks" / "nvidia" / "cublas").mkdir(parents=True)
     (app / "Contents" / "Frameworks").mkdir(parents=True, exist_ok=True)
-    keep = app / "Contents" / "Frameworks" / "libmlx.dylib"
-    extra = app / "Contents" / "Resources" / "libmlx.dylib"
-    extra.parent.mkdir(parents=True)
     payload = b"same-dylib"
-    keep.write_bytes(payload)
-    extra.write_bytes(payload)
+    metal_keep = app / "Contents" / "Resources" / "mlx" / "lib" / "mlx.metallib"
+    metal_extra = app / "Contents" / "Frameworks" / "mlx" / "lib" / "mlx.metallib"
+    metal_keep.parent.mkdir(parents=True, exist_ok=True)
+    metal_extra.parent.mkdir(parents=True, exist_ok=True)
+    metal_keep.write_bytes(b"metal" * 10)
+    metal_extra.write_bytes(b"metal" * 10)
     (app / "Contents" / "Frameworks" / "scipy" / "tests" / "data.npy").write_bytes(b"t" * 10)
     (app / "Contents" / "Frameworks" / "numpy" / "tests" / "test_umath.py").write_bytes(b"t")
     (app / "Contents" / "Frameworks" / "torch" / "libtorch.dylib").write_bytes(b"torch")
@@ -482,8 +483,8 @@ def test_prune_drops_tests_cuda_and_static_libs(tmp_path: Path) -> None:
     removed_files, removed_bytes = prune(app)
     assert removed_files >= 5
     assert removed_bytes > 0
-    assert keep.is_file()
-    assert not extra.exists()
+    assert metal_keep.is_file()
+    assert not metal_extra.exists()
     assert (app / "Contents" / "Resources" / "bin" / "cloudflared").is_file()
     assert not (app / "Contents" / "Frameworks" / "torch").exists()
     assert duplicate_libraries(app) == []

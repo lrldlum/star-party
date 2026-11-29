@@ -139,7 +139,13 @@ def tree_bytes(path: str) -> int:
     total = 0
     for root, _dirs, files in os.walk(path):
         for name in files:
-            total += os.path.getsize(os.path.join(root, name))
+            full = os.path.join(root, name)
+            if os.path.islink(full):
+                continue
+            try:
+                total += os.path.getsize(full)
+            except OSError:
+                continue
     return total
 
 app_bytes = tree_bytes(sys.argv[1])
