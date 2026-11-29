@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- PyInstaller + CPython on hardened runtime.
+	     The bootloader and CPython map bytecode and JIT-like stubs into writable
+	     executable memory, and they load extension modules (.so) that are signed
+	     as part of this bundle rather than as independent libraries. Hardened
+	     runtime rejects both unless these two exceptions are set. They are the
+	     minimum PyInstaller needs. There is no sandbox, no get-task-allow, and
+	     no App Store entitlement. cloudflared is its own Mach-O; it is signed
+	     with the same file so the bundle has one entitlement set. -->
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>
