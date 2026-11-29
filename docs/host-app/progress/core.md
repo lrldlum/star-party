@@ -20,6 +20,9 @@ Land the host-app contracts, factories, stubs and entry point on `host-core`, in
 - The host signup test runs in a child process. Importing `app.main` in the same pytest process left the hub's event loop closed and broke later backend tests. CI sets `RAW_DISK_MIN_FREE_GB=0` because a runner with under 15 GB free would skip saving the raw lights those tests expect.
 - No GPU on this VM. `backend.active` stays `cpu`. CUDA and Metal still need Justin's TUF and M1.
 
+## Conftest packages
+`pytest host backend` imported every bare `tests/conftest.py` as `tests.conftest`, so `host/tests/conftest.py` shadowed `backend/tests/conftest.py` (this broke the network PR). `host/tests` and `host/platform/tests` are packages. `host/tests/test_conftest_packages.py` fails if a `host/**/tests` directory with a `conftest.py` (or a parent under `host/`) has no `__init__.py`.
+
 ## QA follow-up (host-core-2)
 - Invite expiry compares `expires_at`. `STARPARTY_TEST_NOW` applies only when `STARPARTY_TEST_MODE=1`. Admin revoke is `DELETE /api/host/invites/{id}` with the host key; the page hook is `starpartyHost.revokeInvite`.
 - Tunnel guest rate limits are per invite/device token (public 30/min, redeem 10/min) with global ceilings 300 and 100. They no longer share one IP bucket.
