@@ -14,6 +14,42 @@ from typing import Optional
 from host.core.ports import PortError, bind_host_socket
 
 
+def _on_running_loop(loop: asyncio.AbstractEventLoop) -> bool:
+    try:
+        return asyncio.get_running_loop() is loop
+    except RuntimeError:
+        return False
+
+
+def _close_listener_now(owned, sock, server, host: str, port: int) -> None:
+    target = owned
+    if target is None and server is not None:
+        for candidate in list(getattr(server, "servers", []) or []):
+            for existing in list(getattr(candidate, "sockets", None) or []):
+                try:
+                    bound = existing.getsockname()
+                except OSError:
+                    continue
+                if bound[:2] == (host, port):
+                    target = candidate
+                    break
+            if target is not None:
+                break
+    if target is not None:
+        try:
+            target.close()
+        except Exception:
+            pass
+        servers = getattr(server, "servers", None)
+        if servers is not None and target in servers:
+            servers.remove(target)
+    if sock is not None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
 class LanListener:
     """Keep one listening socket in step with ``network.bind_addresses()``."""
 
@@ -189,14 +225,12 @@ class LanListener:
                 except OSError:
                     pass
 
-        if loop is not None and loop.is_running():
+        if loop is not None and loop.is_running() and not _on_running_loop(loop):
             try:
                 asyncio.run_coroutine_threadsafe(shutdown(), loop).result(timeout=5)
                 return
             except RuntimeError:
                 pass
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
+        # Already on the loop thread (SIGTERM/Ctrl-C). Waiting on that loop
+        # blocks until the timeout. Close the listener here instead.
+        _close_listener_now(owned, sock, server, host, port)

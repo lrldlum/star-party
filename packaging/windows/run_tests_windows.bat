@@ -31,6 +31,26 @@ set TUF=%ERRORLEVEL%
 echo tuf_checks_exit=%TUF%>>"%OUT%"
 
 echo.>>"%OUT%"
+echo === REAL WINDOWS: win_tunnel_shutdown.py taskkill /F and console CTRL_BREAK ===>>"%OUT%"
+rem REAL WINDOWS. This script starts the host and kills it. It does not use the fake platform.
+"%PY%" "%ROOT%app\host\network\tests\win_tunnel_shutdown.py" >>"%OUT%" 2>&1
+set SHUT=%ERRORLEVEL%
+echo win_tunnel_shutdown_exit=%SHUT%>>"%OUT%"
+
+echo.>>"%OUT%"
+echo === test_win_job.py uses a fake kernel32. It is not a real job-object test. ===>>"%OUT%"
+"%PY%" -m pytest -q "%ROOT%app\host\network\tests\test_win_job.py" >>"%OUT%" 2>&1
+set JOB=%ERRORLEVEL%
+echo test_win_job_exit=%JOB%>>"%OUT%"
+
+echo.>>"%OUT%"
+echo === test_qa_shutdown_lan.py: fork and SIGTERM need POSIX and skip on Windows. ===>>"%OUT%"
+echo === test_new7 is a monkeypatch. test_new2 binds a real LAN address when this PC has one. ===>>"%OUT%"
+"%PY%" -m pytest -q "%ROOT%app\host\network\tests\test_qa_shutdown_lan.py" >>"%OUT%" 2>&1
+set LAN=%ERRORLEVEL%
+echo test_qa_shutdown_lan_exit=%LAN%>>"%OUT%"
+
+echo.>>"%OUT%"
 echo === CUDA/CPU stacker probe ===>>"%OUT%"
 "%PY%" "%ROOT%check_gpu.py" >>"%OUT%" 2>&1
 set GPU=%ERRORLEVEL%
@@ -39,4 +59,7 @@ echo stacker_exit=%GPU%>>"%OUT%"
 echo Results written to "%OUT%"
 if not "%BUSY%"=="0" exit /b %BUSY%
 if not "%TUF%"=="0" exit /b %TUF%
+if not "%SHUT%"=="0" exit /b %SHUT%
+if not "%JOB%"=="0" exit /b %JOB%
+if not "%LAN%"=="0" exit /b %LAN%
 exit /b %GPU%

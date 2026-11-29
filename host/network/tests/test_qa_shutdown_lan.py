@@ -236,6 +236,28 @@ def _post_json(port: int, path: str, payload: dict, opener) -> dict:
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="shutdown test needs fork")
+def test_new26_sigterm_exits_promptly_with_the_tunnel_up(tmp_path: Path) -> None:
+    """NEW-26: SIGTERM with the tunnel up must not wait out the loop timeout."""
+    port = free_port()
+    _write_cloudflared(tmp_path)
+    proc = _start_host(tmp_path, port)
+    try:
+        assert _wait_until(lambda: _port_accepts("127.0.0.1", port), timeout=90)
+        jar = urllib.request.HTTPCookieProcessor()
+        opener = urllib.request.build_opener(jar)
+        _session(port, tmp_path, opener)
+        body = _post_json(port, "/host/api/network/tunnel", {"enabled": True}, opener)
+        assert body["tunnel"]["state"] in {"starting", "up"}
+        assert _wait_until((tmp_path / "pids.json").is_file, timeout=20)
+        started = time.monotonic()
+        os.kill(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=2)
+        assert time.monotonic() - started < 2
+    finally:
+        _stop_host(proc)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="shutdown test needs fork")
 def test_new1_host_shutdown_stops_the_tunnel(tmp_path: Path) -> None:
     port = free_port()
     _write_cloudflared(tmp_path)

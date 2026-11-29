@@ -87,6 +87,29 @@ def test_upload_413_names_mib() -> None:
     assert " MB" not in text
 
 
+def test_ci1b_windows_bat_runs_tunnel_tests_and_names_real_windows() -> None:
+    bat = (ROOT / "packaging" / "windows" / "run_tests_windows.bat").read_text(encoding="utf-8")
+    assert "win_tunnel_shutdown.py" in bat
+    assert "test_qa_shutdown_lan.py" in bat
+    assert "test_win_job.py" in bat
+    assert "REAL WINDOWS" in bat
+    assert "fake kernel32" in bat
+
+
+def test_new6c_cap_does_not_evict_a_locked_key() -> None:
+    from host.core.app import _Gate
+
+    gate = _Gate(3, window_s=60)
+    assert gate.hit("victim") is None
+    assert gate.hit("victim") is None
+    assert gate.hit("victim") is None
+    assert gate.hit("victim") is not None
+    for index in range(gate.max_keys + 40):
+        gate.hit(f"fresh-{index}")
+    assert "victim" in gate._hits
+    assert gate.hit("victim") is not None
+
+
 def test_new6b_failure_limiter_drops_expired_keys_and_caps_the_dict() -> None:
     from host.core.app import _Gate
 
@@ -106,5 +129,12 @@ def test_ci_docs_keep_actions_dispatch_only() -> None:
         assert "workflow_dispatch" in document or "manual dispatch" in document
         assert "run_tests_windows.bat" in document
         assert "pytest host backend" in document
-    assert "pull request" not in text.lower() or "do not" in text.lower() or "not" in text.lower()
-    assert "QA gate" in text
+    command = "CI=true STACK_FAKE_CUPY=1 STARPARTY_PLATFORM=fake RAW_DISK_MIN_FREE_GB=0 pytest host backend -q"
+    assert command in text
+    assert "PASS WITH NOTES" in text
+    assert "CHANGES REQUIRED does not count" in text
+    template = (ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    assert command in template
+    assert "QA gate verdict" in template
+    assert "Agent VM" in template
+    assert "Box" in template

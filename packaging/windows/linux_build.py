@@ -80,6 +80,18 @@ BAT_PATHS = (
     "check_gpu.py",
     "tuf_checks.py",
     "app/host/tests/test_busy_port.py",
+    "app/host/network/tests/win_tunnel_shutdown.py",
+    "app/host/network/tests/test_qa_shutdown_lan.py",
+    "app/host/network/tests/test_win_job.py",
+)
+
+EXTRA_APP_FILES = (
+    "host/network/tests/__init__.py",
+    "host/network/tests/conftest.py",
+    "host/network/tests/fakes.py",
+    "host/network/tests/win_tunnel_shutdown.py",
+    "host/network/tests/test_qa_shutdown_lan.py",
+    "host/network/tests/test_win_job.py",
 )
 
 
@@ -394,6 +406,10 @@ def build(out_dir: Path, *, repo: Path | None = None, cache: Path | None = None)
             repo / "host" / "tests" / "test_busy_port.py",
             tests / "test_busy_port.py",
         )
+        for rel in EXTRA_APP_FILES:
+            dest = pkg / "app" / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(repo / rel, dest)
         bench = repo / "backend" / "tools" / "cuda_bench" / "benchmark.py"
         dest = pkg / "app" / "backend" / "tools" / "cuda_bench"
         dest.mkdir(parents=True, exist_ok=True)

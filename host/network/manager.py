@@ -16,7 +16,15 @@ import time
 from collections.abc import Callable, Mapping
 
 from host.contracts.network import LanInfo, TunnelInfo
-from host.core.ports import DEFAULT_PORT, PortError, bind_host_socket, busy_message, chosen_port, parse_port
+from host.core.ports import (
+    DEFAULT_PORT,
+    DEFAULT_UPLOADER_PORT,
+    PortError,
+    bind_host_socket,
+    busy_message,
+    chosen_port,
+    parse_port,
+)
 from host.core.stubs import NoPrivateAddress
 from host.network.clock import RealClock
 from host.network.lan import choose_lan, select_candidates
@@ -313,11 +321,12 @@ def _pinned_origin(config: Mapping[str, object], host_port: int) -> int | None:
     if isinstance(raw, str) and raw.strip() in {"", "0"}:
         return None
     port = parse_port(raw, "tunnel.origin_port")
-    if port in {0, host_port}:
-        _LOG.warning(
-            "tunnel.origin_port %s is the host port. Using an ephemeral port.", port
-        )
+    if port == 0:
         return None
+    if port == host_port or port == DEFAULT_UPLOADER_PORT:
+        raise PortError(
+            f"tunnel.origin_port {port} must not be the host port or the uploader port."
+        )
     return port
 
 

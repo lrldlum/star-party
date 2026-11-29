@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from host.network import create_manager
 from host.network.ports import DEFAULT_PORT
 from host.network.tests.fakes import FakePlatform, free_port
@@ -102,6 +104,17 @@ def test_new21_chosen_origin_is_not_saved_and_a_busy_pin_falls_back(managers, tm
     assert fallback.origin_port not in {None, busy, port, DEFAULT_PORT}
     assert pinned["tunnel"]["origin_port"] == busy
     assert "tunnel.origin_port" in caplog.text
+
+
+def test_new25_origin_pin_cannot_be_the_host_or_uploader_port(managers) -> None:
+    """NEW-25: a pin on the host port or the uploader port is rejected."""
+    from host.core.ports import DEFAULT_UPLOADER_PORT, PortError
+
+    port = free_port()
+    for pinned in (port, DEFAULT_UPLOADER_PORT):
+        config = {"port": port, "tunnel": {"origin_port": pinned}}
+        with pytest.raises(PortError, match="tunnel.origin_port"):
+            create_manager(config, FakePlatform(), port)
 
 
 def test_new24_origin_listens_only_while_the_tunnel_is_up(managers, tmp_path, monkeypatch) -> None:

@@ -115,13 +115,21 @@ class _Gate:
             del self._hits[name]
         while len(self._hits) > self.max_keys:
             oldest = min(
-                (name for name in self._hits if name != keep),
+                (
+                    name
+                    for name in self._hits
+                    if name != keep and not self._is_locked(name, now)
+                ),
                 key=lambda name: self._hits[name][-1] if self._hits[name] else 0,
                 default=None,
             )
             if oldest is None:
                 return
             del self._hits[oldest]
+
+    def _is_locked(self, name: str, now: float) -> bool:
+        stamps = [stamp for stamp in self._hits.get(name, []) if now - stamp < self.window_s]
+        return len(stamps) >= self.limit
 
 
 def build_state(
