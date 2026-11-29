@@ -4,10 +4,6 @@ name: metal tests
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
-      - "host-alpha-*"
 
 concurrency:
   group: metal-tests-${{ github.workflow }}-${{ github.ref }}
