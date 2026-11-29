@@ -1,0 +1,4 @@
+# Test-only. The package itself uses the Python 3.12 standard library.
+pytest==8.3.4
+ruff==0.8.4
+zxing-cpp==2.3.0
