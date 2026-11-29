@@ -72,6 +72,8 @@ def wait_until_stable(stat_fn, peek_fn, *, polls: int, interval_s: float, max_wa
         promised = expected_fits_size(parsed)
     except Exception:
         promised = None
-    if promised is not None and promised != previous.size:
+    # A short file is still being written even when the last polls agreed.
+    # Size may be larger than the header (padding); it may not be smaller.
+    if promised is not None and previous.size < promised:
         return Deferred(f"header promises {promised} bytes, {previous.size} written so far")
     return StableFile(size=previous.size, mtime_ns=previous.mtime_ns)

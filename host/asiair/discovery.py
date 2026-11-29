@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable
 
-from host.asiair.errors import SmbLinkError, SmbLoginError
+from host.asiair.errors import SmbLinkError, SmbLoginError, as_link
 from host.asiair.names import ASIAIR_SHARES, in_hotspot_net, is_asiair_ssid, subnet_hosts
 
 ASIAIR_GATEWAY = "10.0.0.1"
@@ -64,6 +64,7 @@ class FoundAsiair:
     via: str
     shares: list[str]
     connection: object
+    service_name: str = ""
 
 
 @dataclass
@@ -133,7 +134,47 @@ def _probe(env: DiscoveryEnv, host: str, port: int, timeout_s: float) -> bool:
         return False
 
 
-def _verify(env: DiscoveryEnv, steps: list[dict], host: str, port: int, via: str) -> FoundAsiair | None:
+def asiair_named(via: str, host: str, service_name: str = "") -> bool:
+    """True when mDNS/Bonjour itself says this is an ASIAIR, not merely a share name."""
+    if via not in {"bonjour", "mdns"}:
+        return False
+    return "asiair" in f"{service_name} {host}".lower()
+
+
+def share_has_asiair_layout(share) -> bool:
+    """Autorun/ or Plan/ at the share root. A bare share name is not enough."""
+    try:
+        entries = share.scandir("")
+    except (FileNotFoundError, PermissionError):
+        return False
+    except SmbLinkError:
+        raise
+    except Exception as exc:
+        link = as_link(exc)
+        if link is not None:
+            raise link from exc
+        raise
+    for entry in entries:
+        if getattr(entry, "is_dir", False) and str(getattr(entry, "name", "")).lower() in {"autorun", "plan"}:
+            return True
+    return False
+
+
+def shares_that_count(conn, names: list[str], *, via: str, host: str, service_name: str = "") -> list[str]:
+    """ASIAIR share names that also have the folder layout, unless mDNS already named an ASIAIR."""
+    named = asiair_named(via, host, service_name)
+    try:
+        present = list(conn.matching_shares(list(names)))
+    except Exception:
+        raise
+    kept: list[str] = []
+    for name in present:
+        if named or share_has_asiair_layout(conn.open_share(name)):
+            kept.append(name)
+    return kept
+
+
+def _verify(env: DiscoveryEnv, steps: list[dict], host: str, port: int, via: str, service_name: str = "") -> FoundAsiair | None:
     try:
         conn = env.transport.connect(host, port)
     except SmbLoginError as exc:
@@ -143,25 +184,26 @@ def _verify(env: DiscoveryEnv, steps: list[dict], host: str, port: int, via: str
         _step(steps, via, host, False, f"SMB login failed: {exc}")
         return None
     try:
-        shares = list(conn.matching_shares(list(env.share_names)))
+        shares = shares_that_count(conn, list(env.share_names), via=via, host=host, service_name=service_name)
     except SmbLoginError as exc:
         _close(conn)
         _step(steps, via, host, False, f"SMB login failed: {exc}")
         return None
-    except SmbLinkError as exc:
+    except SmbLinkError:
         _close(conn)
-        _step(steps, via, host, False, f"SMB login failed: {exc}")
-        return None
+        raise
     except Exception as exc:
         _close(conn)
-        _step(steps, via, host, False, f"SMB login failed: {exc}")
-        return None
+        link = as_link(exc)
+        if link is not None:
+            raise link from exc
+        raise
     if not shares:
         _close(conn)
-        _step(steps, via, host, False, "SMB answers, but no ASIAIR share (not an ASIAIR)")
+        _step(steps, via, host, False, "SMB answers, but no ASIAIR folder layout (not an ASIAIR)")
         return None
     _step(steps, via, host, True, "ASIAIR shares: " + ", ".join(shares))
-    return FoundAsiair(host=host, port=port, via=via, shares=shares, connection=conn)
+    return FoundAsiair(host=host, port=port, via=via, shares=shares, connection=conn, service_name=service_name)
 
 
 def _close(conn: object) -> None:
@@ -180,6 +222,7 @@ def _attempt(
     host: str,
     via: str,
     port: int | None = None,
+    service_name: str = "",
 ) -> FoundAsiair | None:
     use_port = env.port if port is None else port
     key = f"{host}:{use_port}"
@@ -189,7 +232,7 @@ def _attempt(
     if not _probe(env, host, use_port, env.probe_timeout_s):
         _step(steps, via, host, False, f"nothing on port {use_port}")
         return None
-    return _verify(env, steps, host, use_port, via)
+    return _verify(env, steps, host, use_port, via, service_name)
 
 
 def _sweep(env: DiscoveryEnv, steps: list[dict], tried: set[str]) -> FoundAsiair | None:
@@ -287,12 +330,12 @@ def discover(env: DiscoveryEnv) -> DiscoveryResult:
     for service in services:
         if env.should_stop():
             return DiscoveryResult(None, steps)
-        found = _attempt(env, steps, tried, service.host, "bonjour", service.port or port)
+        found = _attempt(env, steps, tried, service.host, "bonjour", service.port or port, service.name)
         if found is not None:
             return DiscoveryResult(found, steps)
 
     for name in env.mdns_names:
-        found = _attempt(env, steps, tried, name, "mdns")
+        found = _attempt(env, steps, tried, name, "mdns", service_name=name)
         if found is not None or env.should_stop():
             return DiscoveryResult(found, steps)
 

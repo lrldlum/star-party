@@ -12,7 +12,9 @@ from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable
 from host.asiair.clock import Clock, RealClock
 from host.asiair.config import load_config
 from host.asiair.copying import pull_resumable
-from host.asiair.discovery import CANNOT_SEE, DiscoveryEnv, RealTransport, discover
+from host.asiair.discovery import CANNOT_SEE, DiscoveryEnv, RealTransport, discover, shares_that_count
+from host.asiair.names import ASIAIR_SHARES
+from host.asiair.smb_io import drop_smb_cache
 from host.asiair.errors import SmbLinkError, Stopped, as_link
 from host.asiair.fits import HEADER_PEEK
 from host.asiair.identify import identify
@@ -59,7 +61,8 @@ class AsiairSourceImpl:
         self._share = None
         self._share_name: str | None = None
         self._address: str | None = None
-        self._port = 445
+        self._port = int(self._cfg["smb_port"])
+        self._service_name = ""
         self._via = None
         self._folder_mode = False
         self._connect_time: float | None = None
@@ -110,13 +113,20 @@ class AsiairSourceImpl:
     # --- loop --------------------------------------------------------------
 
     def _run(self) -> None:
-        try:
-            self._loop()
-        except Stopped:
-            return
-        except Exception:
-            log.exception("asiair loop stopped")
-            self._update(state="error", last_error="The ASIAIR connection stopped.")
+        while not self._stop.is_set():
+            try:
+                self._loop()
+                return
+            except Stopped:
+                return
+            except Exception as exc:
+                # A dead session must not end the night. Show the error and reconnect.
+                log.exception("asiair loop error")
+                self._note_link(exc)
+                try:
+                    self._on_link(str(exc))
+                except Stopped:
+                    return
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -137,8 +147,9 @@ class AsiairSourceImpl:
                     return
             except Stopped:
                 return
-            except SmbLinkError:
-                self._on_link()
+            except SmbLinkError as exc:
+                self._note_link(exc)
+                self._on_link(str(exc))
 
     def _ensure_connected(self) -> bool:
         folder = self._cfg["folder_fallback"]
@@ -154,6 +165,7 @@ class AsiairSourceImpl:
             local_ips=self._lan_ips(),
             manual_host=self._manual_host,
             manual_only=bool(self._cfg["manual_only"]),
+            port=int(self._cfg["smb_port"]),
             should_stop=self._stop.is_set,
         )
         result = discover(env)
@@ -165,13 +177,11 @@ class AsiairSourceImpl:
                 raise Stopped()
             return False
         found = result.found
-        self._conn = found.connection
         self._address = found.host
         self._port = found.port
         self._via = found.via
-        shares = {name: self._conn.open_share(name) for name in found.shares}
-        self._share_name = pick_active_share(shares)
-        self._share = shares[self._share_name]
+        self._service_name = found.service_name
+        self._bind(found.connection)
         if self._connect_time is None:
             self._connect_time = self._clock.now()
         self._update(
@@ -210,18 +220,25 @@ class AsiairSourceImpl:
         )
         return True
 
-    def _on_link(self) -> None:
-        """Back off, then reopen the same address. After three failures, rediscover."""
+    def _note_link(self, exc: BaseException) -> None:
+        detail = str(exc).strip() or exc.__class__.__name__
+        self._update(state="reconnecting", last_error=f"Lost the connection to the ASIAIR. {detail}")
+
+    def _on_link(self, detail: str = "") -> None:
+        """Back off, drop the dead session, then reopen. After three failures, rediscover."""
         self._drop()
         while not self._stop.is_set():
             self._attempt += 1
             backoff = list(self._cfg["backoff_s"])
             delay = backoff[min(self._attempt - 1, len(backoff) - 1)]
+            message = "Lost the connection to the ASIAIR."
+            if detail:
+                message = f"{message} {detail}"
             self._update(
                 state="reconnecting",
                 reconnect_attempt=self._attempt,
                 next_retry_in_s=delay,
-                last_error="Lost the connection to the ASIAIR. Trying again.",
+                last_error=message,
             )
             if self._clock.sleep(delay, self._stop):
                 raise Stopped()
@@ -234,13 +251,31 @@ class AsiairSourceImpl:
                     self._status.reconnect_attempt = 0
                 return
             try:
-                self._conn = self._transport.connect(self._address, self._port)
-                self._share = self._conn.open_share(self._share_name)
-                self._share.stat("")
-            except Exception:
+                conn = self._transport.connect(self._address, self._port)
+                self._bind(conn)
+            except Exception as exc:
+                detail = str(exc).strip() or exc.__class__.__name__
+                self._note_link(exc)
                 self._drop()
                 continue
             return
+
+    def _bind(self, conn) -> None:
+        """Re-list shares. An eMMC-to-USB swap shows up as a different active share."""
+        names = shares_that_count(
+            conn,
+            list(ASIAIR_SHARES),
+            via=self._via or "",
+            host=self._address or "",
+            service_name=self._service_name,
+        )
+        if not names:
+            raise SmbLinkError("Lost the connection to the ASIAIR. No ASIAIR share after reconnect.")
+        opened = {name: conn.open_share(name) for name in names}
+        self._conn = conn
+        self._share_name = pick_active_share(opened)
+        self._share = opened[self._share_name]
+        self._update(share=self._share_name, shares=list(names))
 
     def _scan(self) -> None:
         assert self._share is not None and self._share_name is not None
@@ -510,15 +545,15 @@ class AsiairSourceImpl:
         conn = self._conn
         self._conn = None
         self._share = None
+        if not self._folder_mode:
+            drop_smb_cache(self._address, self._port)
         if conn is not None and not self._folder_mode:
             closer = getattr(conn, "close", None)
             if closer is not None:
                 try:
                     closer()
-                except Exception:
-                    pass
-        if self._folder_mode:
-            self._share = None
+                except Exception as exc:
+                    log.warning("closing the ASIAIR session failed: %s", exc)
 
     def _paused(self) -> bool:
         with self._lock:

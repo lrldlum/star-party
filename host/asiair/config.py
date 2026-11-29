@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 log = logging.getLogger("host.asiair")
 
@@ -17,6 +18,7 @@ DEFAULTS = {
     "folder_fallback": None,
     "backoff_s": [1, 2, 4, 8, 16, 30, 60],
     "manual_only": False,
+    "smb_port": 445,
 }
 
 
@@ -33,6 +35,7 @@ def load_config(raw: dict | None) -> dict:
         "folder_fallback": None,
         "backoff_s": list(DEFAULTS["backoff_s"]),
         "manual_only": False,
+        "smb_port": 445,
     }
     if "enabled" in src:
         out["enabled"] = bool(src["enabled"])
@@ -52,6 +55,7 @@ def load_config(raw: dict | None) -> dict:
             out["settle_polls"] = polls
         except (TypeError, ValueError):
             log.warning("invalid asiair.settle_polls; using default")
+    out["smb_port"] = resolve_smb_port(src)
     if "backoff_s" in src and src["backoff_s"] is not None:
         try:
             values = [float(item) for item in src["backoff_s"]]
@@ -61,6 +65,24 @@ def load_config(raw: dict | None) -> dict:
         except (TypeError, ValueError):
             log.warning("invalid asiair.backoff_s; using default")
     return out
+
+
+def resolve_smb_port(config: dict | None = None) -> int:
+    """SMB port. Env STARPARTY_ASIAIR_SMB_PORT, then config smb_port, then 445."""
+    src = config or {}
+    candidates = [os.environ.get("STARPARTY_ASIAIR_SMB_PORT"), src.get("smb_port"), 445]
+    for raw in candidates:
+        if raw in (None, ""):
+            continue
+        try:
+            port = int(raw)
+        except (TypeError, ValueError):
+            log.warning("invalid ASIAIR SMB port %r; trying the next", raw)
+            continue
+        if 1 <= port <= 65535:
+            return port
+        log.warning("invalid ASIAIR SMB port %r; trying the next", raw)
+    return 445
 
 
 def _optional_str(src: dict, key: str) -> str | None:

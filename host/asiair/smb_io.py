@@ -7,6 +7,8 @@ directory listing already carries size and mtime.
 
 from __future__ import annotations
 
+import logging
+
 import smbclient
 from smbprotocol.exceptions import SMBAuthenticationError
 from smbprotocol.header import NtStatus
@@ -14,11 +16,35 @@ from smbprotocol.header import NtStatus
 from host.asiair.errors import SmbLinkError, SmbLoginError, is_missing, raise_translated
 from host.asiair.share import DirEnt, ShareStat, safe_relative
 
+log = logging.getLogger("host.asiair")
+
 
 def _unc(host: str, share: str, path: str) -> str:
     rel = safe_relative(path).replace("/", "\\")
     root = f"\\\\{host}\\{share}"
     return root if not rel else root + "\\" + rel
+
+
+def drop_smb_cache(host: str | None, port: int, cache: dict | None = None) -> None:
+    """Forget a dead session. An RST leaves the pool pointing at a closed socket."""
+    delete = getattr(smbclient, "delete_session", None)
+    if delete is not None and host:
+        try:
+            delete(host, port=port, connection_cache=cache)
+        except Exception as exc:
+            log.warning("SMB session drop failed: %s", exc)
+    reset = getattr(smbclient, "reset_connection_cache", None)
+    if reset is None:
+        return
+    try:
+        reset(fail_on_error=False)
+    except TypeError:
+        try:
+            reset()
+        except Exception as exc:
+            log.warning("SMB cache reset failed: %s", exc)
+    except Exception as exc:
+        log.warning("SMB cache reset failed: %s", exc)
 
 
 def _guest_ready() -> None:
@@ -87,13 +113,15 @@ class SmbSession:
     def close(self) -> None:
         key = f"{self.host.lower()}:{self.port}"
         conn = self._cache.pop(key, None)
-        self._cache.clear()
+        cache = self._cache
+        self._cache = {}
         self._ready = False
+        drop_smb_cache(self.host, self.port, cache)
         if conn is not None:
             try:
                 conn.disconnect(close=True, timeout=0.5)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("SMB disconnect failed: %s", exc)
 
     def matching_shares(self, names: list[str]) -> list[str]:
         self._login()

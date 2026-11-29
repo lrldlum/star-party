@@ -93,9 +93,32 @@ class MemorySink:
         self.started = False
 
 
+class _MarkerShare:
+    """Share that only has a name. layout=True means Autorun/ is at the root."""
+
+    def __init__(self, layout: bool) -> None:
+        self._layout = layout
+
+    def scandir(self, path: str):
+        from host.asiair.share import DirEnt
+
+        if path.strip("/") == "" and self._layout:
+            return [DirEnt(name="Autorun", is_dir=True, size=0, mtime_ns=0)]
+        return []
+
+    def stat(self, path: str):
+        from host.asiair.share import ShareStat
+
+        return ShareStat(size=0, mtime_ns=0, is_dir=True)
+
+    def open_rb(self, path: str):
+        raise FileNotFoundError(path)
+
+
 class HostBox:
-    def __init__(self, shares: dict) -> None:
+    def __init__(self, shares: dict, layout: bool = True) -> None:
         self.shares = shares
+        self.layout = layout
         self.login_error = None
 
     def matching_shares(self, names):
@@ -104,7 +127,10 @@ class HostBox:
         return [name for name in names if name in self.shares]
 
     def open_share(self, name):
-        return self.shares[name]
+        share = self.shares[name]
+        if hasattr(share, "scandir"):
+            return share
+        return _MarkerShare(self.layout)
 
     def close(self) -> None:
         return None

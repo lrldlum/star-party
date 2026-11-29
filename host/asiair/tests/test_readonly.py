@@ -24,7 +24,7 @@ from host.asiair.tests.support import FAST, FakePlatform, MemorySink, tree_signa
 ROOT = Path(__file__).resolve().parents[1]
 REPO = Path(__file__).resolve().parents[3]
 FORBIDDEN_WORDS = ("remove", "unlink", "rename", "mkdir", "rmdir", "utime", "chmod", "write")
-ALLOWED_SMB = {"stat", "scandir", "open_file", "register_session"}
+ALLOWED_SMB = {"stat", "scandir", "open_file", "register_session", "delete_session", "reset_connection_cache"}
 WRITE_BITS = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x40000000 | 0x10000000
 DELETE_ON_CLOSE = 0x1000
 FILE_OPEN = 1
@@ -138,14 +138,24 @@ class _Guard:
         return _Scan(entries)
 
     def open_file(self, path, mode="r", **kwargs):
-        self.calls.append(("open_file", mode, path))
+        self.calls.append(("open_file", mode, kwargs.get("share_access"), path))
         if mode != "rb":
             raise AssertionError(f"open_file mode {mode}")
+        if kwargs.get("share_access") != "rwd":
+            raise AssertionError(f"open_file share_access {kwargs.get('share_access')!r} is exclusive")
         local = self._local(path)
         return local.open("rb")
 
     def register_session(self, *args, **kwargs):
         self.calls.append(("register_session",))
+        return None
+
+    def delete_session(self, *args, **kwargs):
+        self.calls.append(("delete_session",))
+        return None
+
+    def reset_connection_cache(self, *args, **kwargs):
+        self.calls.append(("reset_connection_cache",))
         return None
 
     def __getattr__(self, name):
@@ -213,8 +223,8 @@ def test_monkeypatched_smbclient_cannot_be_called_except_to_read(tmp_path: Path,
         source.stop()
     assert tree_signature(share) == before
     assert guard.calls
-    assert {name for name, *_rest in guard.calls} <= {"stat", "scandir", "open_file", "register_session"}
-    assert all(call[1] == "rb" for call in guard.calls if call[0] == "open_file")
+    assert {name for name, *_rest in guard.calls} <= ALLOWED_SMB
+    assert all(call[1] == "rb" and call[2] == "rwd" for call in guard.calls if call[0] == "open_file")
     assert sink.frames[0].sha256 == hashlib.sha256((share / "Autorun/Light/M42/Light_guard_0001.fit").read_bytes()).hexdigest()
 
 
