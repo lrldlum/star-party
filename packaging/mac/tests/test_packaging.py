@@ -412,10 +412,14 @@ def test_extract_refuses_extra_members_and_checks_hash(tmp_path: Path, monkeypat
         member="cloudflared",
         filename="cloudflared-darwin-arm64.tgz",
     )
+    archive = tmp_path / "bad.tgz"
+    fetch_cloudflared.download(spec, archive)
+    assert archive.read_bytes() == b"abc"
+    binary = tmp_path / "cloudflared"
+    binary.write_bytes(b"not-the-pinned-binary")
     with pytest.raises(fetch_cloudflared.HashMismatch):
-        fetch_cloudflared.download(spec, tmp_path / "bad.tgz")
-    assert not (tmp_path / "bad.tgz").exists()
-    assert not any(path.name.endswith(".partial") for path in tmp_path.iterdir())
+        fetch_cloudflared.verify_sha256(binary, spec.sha256)
+    assert not binary.exists()
 
 
 def test_auto_probe_falls_back_without_raising() -> None:

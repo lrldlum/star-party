@@ -15,39 +15,19 @@ import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator, Literal, Optional
 
-try:
-    from host.contracts.platform import DownloadSpec, LanAddress
-except ImportError:  # core has not landed; shapes match DESIGN.md 3.4
-    @dataclass(frozen=True)
-    class LanAddress:
-        ip: str
-        iface: str
-        netmask: str
-        is_private: bool
+from host.contracts.platform import DownloadSpec, LanAddress
+from host.platform.cloudflared import darwin_arm64_download_spec
 
-    @dataclass(frozen=True)
-    class DownloadSpec:
-        url: str
-        sha256: str
-        archive: Literal["none", "tgz", "zip"]
-        member: Optional[str]
-        filename: str
-
-
-# cloudflared 2026.11.2 darwin-arm64 asset, hashed from the GitHub release tarball.
-# Member inside the tarball is the arm64 Mach-O named "cloudflared".
-CLOUDFLARED_VERSION = "2026.11.2"
-CLOUDFLARED_FILENAME = "cloudflared-darwin-arm64.tgz"
-CLOUDFLARED_MEMBER = "cloudflared"
-CLOUDFLARED_SHA256 = "f6d58eeec91ad1ec5fd1f7e4a587303772929b2625be5d24068033851c36ff55"
-CLOUDFLARED_URL = (
-    "https://github.com/cloudflare/cloudflared/releases/download/"
-    f"{CLOUDFLARED_VERSION}/{CLOUDFLARED_FILENAME}"
-)
+# Sha256 of the cloudflared Mach-O inside cloudflared-darwin-arm64.tgz.
+# host/tests/test_cloudflared_pin.py requires this literal to match the pin.
+CLOUDFLARED_SHA256 = "8654fbdc9057f3e13e95f7892f417f8643113bee1b91ee2388fd0acb05210d55"
+_DARWIN = darwin_arm64_download_spec()
+if _DARWIN.sha256 != CLOUDFLARED_SHA256:
+    raise RuntimeError("darwin cloudflared pin does not match host.platform.cloudflared")
+CLOUDFLARED_URL = _DARWIN.url
 
 FIREWALL_HINT = (
     "macOS may ask whether Star Party Host may accept incoming network connections. Click Allow."
@@ -264,13 +244,8 @@ class MacOSPlatform:
         return None
 
     def cloudflared_download(self) -> DownloadSpec:
-        return DownloadSpec(
-            url=CLOUDFLARED_URL,
-            sha256=CLOUDFLARED_SHA256,
-            archive="tgz",
-            member=CLOUDFLARED_MEMBER,
-            filename=CLOUDFLARED_FILENAME,
-        )
+        """Pinned darwin-arm64 asset. The sha256 is of the Mach-O, not the tarball."""
+        return darwin_arm64_download_spec()
 
     def prevent_sleep(self, reason: str) -> CaffeinateGuard:
         """Spawn `caffeinate -i -w <pid>`. `reason` is not placed on the command line."""

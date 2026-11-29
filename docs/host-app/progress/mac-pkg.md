@@ -77,6 +77,11 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
   bundle is ad-hoc signed again. The astropy hook now ships the package data, not
   only `astropy.io`, which is what a frozen import looks up.
 
+- Rebased onto host-app-alpha `a37d340` (core). `cloudflared_download()` uses
+  `darwin_arm64_download_spec()`. The pin is the Mach-O sha256
+  `8654fbdc9057f3e13e95f7892f417f8643113bee1b91ee2388fd0acb05210d55`, not the tarball.
+  A normal launch calls `host.core.run`. CI smoke still sets `STARPARTY_CI_SMOKE=1`.
+
 ## Next
 
 - Rebase onto `host-app-alpha` after `host-core` merges, then the smoke drives `host.core.run`.
