@@ -10,7 +10,7 @@ The host page at `/host/`: Connect to ASIAIR, live status, invites and QR codes,
 - A hash-only `goto` does not reload the document, so the fragment login test leaves the page before opening `#key=`.
 - Playwright treats `<option>` elements as hidden until the menu is open. The LAN test waits for the option to be attached.
 - Rebased onto host-app-alpha `844df03`. Core serves `host/web/static` at `/host/` and keeps `host/core/static/index.html` as the fallback. The page includes `__STARPARTY_PORT__`.
-- `host/web` and `host/web/tests` are packages so pytest imports `host.web.tests.conftest` instead of a bare `conftest` that shadows `backend/tests/conftest.py`. On this base, `host/platform/tests/conftest.py` was imported later and did the same thing, so that directory is a package too. `pytest host backend/tests/test_test_cleanup.py`: 86 passed, 5 skipped.
+- `host/web` and `host/web/tests` are packages so pytest imports `host.web.tests.conftest` instead of a bare `conftest`. `host/platform/tests` must stay a bare conftest: its module installs a fake `fcntl` before `host.platform` imports. That bare module was loaded after the backend conftest and stole `sys.modules["conftest"]`. The web conftest puts the already-loaded backend module back, without importing it again.
 - A bind-after-exit check failed once because the port stayed in TIME_WAIT (`Errno 98`). The smoke test now checks that nothing is still accepting connections.
 
 ## Known
