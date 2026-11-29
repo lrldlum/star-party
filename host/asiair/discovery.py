@@ -162,8 +162,20 @@ def share_has_asiair_layout(share) -> bool:
     return False
 
 
-def shares_that_count(conn, names: list[str], *, via: str, host: str, service_name: str = "") -> list[str]:
-    """ASIAIR share names that also have the folder layout, unless mDNS already named an ASIAIR."""
+def shares_that_count(
+    conn,
+    names: list[str],
+    *,
+    via: str,
+    host: str,
+    service_name: str = "",
+    verified: bool = False,
+) -> list[str]:
+    """ASIAIR share names that also have the folder layout, unless mDNS already named an ASIAIR.
+
+    Once this host has been verified, keep every exported ASIAIR share, including an empty
+    USB stick that does not have Autorun/ yet.
+    """
     named = asiair_named(via, host, service_name)
     try:
         present = list(conn.matching_shares(list(names)))
@@ -171,7 +183,7 @@ def shares_that_count(conn, names: list[str], *, via: str, host: str, service_na
         raise
     kept: list[str] = []
     for name in present:
-        if named or share_has_asiair_layout(conn.open_share(name)):
+        if verified or named or share_has_asiair_layout(conn.open_share(name)):
             kept.append(name)
     return kept
 
