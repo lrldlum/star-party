@@ -6,7 +6,25 @@ import os
 import sys
 import threading
 import time
+import types
 from pathlib import Path
+
+# host.platform imports fcntl at package load. Install a stand-in in this
+# module only. A conftest.py here would shadow backend/tests/conftest.py
+# when pytest collects both trees (`import conftest` in the backend suite).
+if "fcntl" not in sys.modules:
+    try:
+        import fcntl  # noqa: F401
+    except ModuleNotFoundError:
+        _fcntl = types.ModuleType("fcntl")
+        _fcntl.LOCK_SH, _fcntl.LOCK_EX, _fcntl.LOCK_NB, _fcntl.LOCK_UN = 1, 2, 4, 8
+
+        def _flock(fd: int, operation: int) -> None:
+            return None
+
+        _fcntl.flock = _flock
+        _fcntl.lockf = _flock
+        sys.modules["fcntl"] = _fcntl
 
 import pytest
 
