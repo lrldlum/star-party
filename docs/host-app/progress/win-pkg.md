@@ -54,8 +54,15 @@ builds the zip and runs a CPU install plus smoke. Reuse the CUDA bench kit (Pyth
   (https://github.com/lrldlum/star-party/actions/runs/46220062411, 2 failed). The stand-in now
   lives at the top of `test_windows.py`. There is no `host/platform/tests/conftest.py`.
 
+- Linux build `packaging/windows/build_zip_linux.sh` vendors Python 3.12.10 embeddable
+  (`4acbed6d…`), win_amd64 wheels including cupy-cuda12x 14.2.0, and cloudflared
+  `555b46c8…`. The zip is offline after unzip. `start_host.bat` uses the CPU stacker
+  when CuPy does not import. GitHub Actions is not used.
+
 ## Next
-- Justin or QA runs `check_gpu.py` with no flags on the TUF (6 x 6248x4176, real CUDA).
+- Justin unzips the Linux-built zip on the TUF and runs `run_tests_windows.bat`.
+  That file runs the busy-port test, the job-object and console-close checks, and
+  `check_gpu.py` (6 x 6248x4176). Send back `windows-test-results.txt`.
 
 ## Never-touch
 Live server, `app.polaroystarparty.com`, tunnels, secrets, `backend/**` (including the bench kit),

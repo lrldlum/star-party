@@ -50,12 +50,15 @@ def test_scripts_do_not_change_the_system():
         for banned in FORBIDDEN:
             assert banned not in text, f"{name} contains {banned}"
     setup = (WIN / "setup.bat").read_text(encoding="utf-8")
-    assert "ExecutionPolicy Bypass" in setup
-    assert "-File" in setup
+    assert "powershell" not in setup.lower()
+    assert "python\\python.exe" in setup
+    assert "-CpuOnly" in setup
     host = (WIN / "start_host.bat").read_text(encoding="utf-8")
     uploader = (WIN / "start_uploader.bat").read_text(encoding="utf-8")
-    assert "-m host.core.run" in host
+    assert "launch_host.py" in host
+    assert "python\\python.exe" in host
     assert "-m host.uploader.run" in uploader
+    assert "python\\python.exe" in uploader
     assert "pause" in host and "pause" in uploader
     assert "activate" not in host.lower()
     platform = (REPO / "host" / "platform" / "windows.py").read_text(encoding="utf-8")

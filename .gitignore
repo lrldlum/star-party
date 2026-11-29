@@ -58,6 +58,7 @@ venv/
 .venv/
 env/
 dist-host/
+dist-win/
 build-host/
 *.log
 *.pid

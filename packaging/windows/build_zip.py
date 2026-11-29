@@ -23,6 +23,9 @@ ROOT_FILES = (
     "setup.ps1",
     "start_host.bat",
     "start_uploader.bat",
+    "run_tests_windows.bat",
+    "launch_host.py",
+    "tuf_checks.py",
     "README.txt",
     "requirements-host-win.txt",
     "check_gpu.py",
@@ -33,6 +36,7 @@ ROOT_FILES = (
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "tests"}
 TEXT_CRLF = {
     "setup.bat", "setup.ps1", "start_host.bat", "start_uploader.bat",
+    "run_tests_windows.bat",
     "README.txt", "VERSION.txt", "requirements-host-win.txt",
 }
 
