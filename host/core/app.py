@@ -140,7 +140,9 @@ def build_state(
         uploader=load_uploader(root / "uploader", platform, config, stubs=stubs),
         invites=invites,
     )
-    origin = (config.get("tunnel") or {}).get("origin_port")
+    origin = getattr(state.network, "origin_port", None)
+    if not isinstance(origin, int) or isinstance(origin, bool):
+        origin = (config.get("tunnel") or {}).get("origin_port")
     if isinstance(origin, int) and not isinstance(origin, bool):
         state.tunnel_origin_port = origin
     if store is not None:
@@ -156,22 +158,6 @@ def _same(left: str, right: str) -> bool:
     if len(left) != len(right):
         return False
     return hmac.compare_digest(left, right)
-
-
-def _guest_bucket(request: Request, invite_token: str | None = None) -> str:
-    """Rate-limit key: one bucket per invite or device token, not per tunnel IP."""
-    if invite_token:
-        return "invite:" + invite_token
-    header = request.headers.get("authorization") or ""
-    if header.lower().startswith("bearer "):
-        return "device:" + header[7:].strip()
-    cookie = request.cookies.get("st_session") or ""
-    if cookie:
-        return "device:" + cookie
-    query = request.query_params.get("invite") or ""
-    if query:
-        return "invite:" + query
-    return "anonymous"
 
 
 def _client_ip(request: Request) -> str:
@@ -638,9 +624,16 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         response.set_cookie("st_session", redeemed["token"], httponly=True, samesite="lax", path="/", max_age=7 * 86400)
         return response
 
+    # Junk and other unknown tokens share the client IP. They do not spend a
+    # real invite's bucket or the global ceiling that valid redeems use.
+    redeem_failures = _Gate(int(os.environ.get("STARPARTY_REDEEM_PER_TOKEN", "10")))
+
     @app.post("/host/api/public/redeem")
     def redeem(body: RedeemBody, request: Request):
-        retry = redeem_gate.hit(_guest_bucket(request, body.token))
+        if _known_invite(state, body.token):
+            retry = redeem_gate.hit("invite:" + body.token)
+        else:
+            retry = redeem_failures.hit(_ip_rate_key(state, request))
         if retry is not None:
             raise _too_many(retry)
         try:
@@ -678,8 +671,35 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             raise HTTPException(status_code=404, detail="Not found")
         return FileResponse(target)
 
+    def _upload_authorized(token: str) -> bool:
+        """A member device token or user JWT. The host key is not a member token."""
+        if _same(token, state.secrets.get("host_key") or ""):
+            return False
+        if state.invites.token_usable(token):
+            return True
+        try:
+            from starlette.requests import Request as StarletteRequest
+            from app.db import session as open_session
+            from app.security import resolve_user
+            req = StarletteRequest({
+                "type": "http",
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": "/",
+                "raw_path": b"/",
+                "query_string": b"",
+                "headers": [(b"authorization", b"Bearer " + token.encode("latin1"))],
+                "client": ("127.0.0.1", 0),
+                "server": ("127.0.0.1", state.port),
+            })
+            with open_session() as db:
+                return resolve_user(db, req, required=False) is not None
+        except Exception:
+            return False
+
     from host.core.upload_guard import install_upload_guard
-    install_upload_guard(app)
+    install_upload_guard(app, authorize=_upload_authorized)
     return app
 
 

@@ -32,8 +32,8 @@ def load_network(config: dict, platform, port: int, *, stubs: bool = False):
 
     ``port`` is the port ``host.core.ports`` already chose (``resolve_port``,
     then ``chosen_port`` after a bind). The manager uses that value for the
-    localhost bind, the LAN bind, and the tunnel origin. It does not resolve
-    the port again.
+    localhost bind and the LAN bind. The tunnel origin is a separate loopback
+    port (``origin_port``). It does not resolve the public port again.
     """
     if stubs or _force_stubs():
         return StubNetworkManager(port, platform)

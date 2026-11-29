@@ -169,7 +169,9 @@ def test_http_redeem_404_410_and_rate_limit(tmp_path):
 
     fresh = client.post("/host/api/invites", json={"max_uses": 1}).json()["token"]
     repeated = "spi_" + "d" * 32
-    for _ in range(10):
+    # Unknown tokens share this client's IP bucket (the missing redeem above
+    # already took one). They do not spend the real invite's bucket.
+    for _ in range(9):
         assert client.post("/host/api/public/redeem", json={"token": repeated, "device_name": "x"}).status_code == 404
     blocked = client.post("/host/api/public/redeem", json={"token": repeated, "device_name": "x"})
     assert blocked.status_code == 429

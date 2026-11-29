@@ -156,13 +156,14 @@ def test_route_auth_enumeration(tmp_path):
         methods = getattr(route, "methods", None) or set()
         path = getattr(route, "path", "") or ""
         for method in sorted(methods - {"HEAD", "OPTIONS"}):
+            body = {"json": {}} if method in {"POST", "PUT", "PATCH"} else {}
             if path.startswith("/host/{") or (method, path) in allow:
-                response = client.request(method, "/host/" if path.startswith("/host/{") else path)
+                response = client.request(method, "/host/" if path.startswith("/host/{") else path, **body)
                 assert response.status_code < 500, (method, path, response.status_code)
                 continue
             url = path.replace("{invite_id}", "inv_missing")
-            response = client.request(method, url)
-            assert response.status_code in {401, 403, 404, 405, 415, 422}, (method, path, response.status_code)
+            response = client.request(method, url, **body)
+            assert response.status_code in {401, 403, 404, 405, 422}, (method, path, response.status_code)
             checked += 1
     assert checked >= 8
 

@@ -1,23 +1,67 @@
-"""Stop an oversize upload before the framework spools it to disk.
+"""Stop an oversize upload before it is buffered or spooled.
 
 Starlette parses ``File(...)`` into a ``SpooledTemporaryFile`` before the route
-runs. A Content-Length check inside the route is already too late. This guard
-sits in front of the app: a declared length over the cap never reaches the
-parser, and a chunked body is counted and refused at cap+1.
+runs, and ``request.body()`` keeps the whole payload in RAM. This guard sits
+in front of the app. When an authorizer is installed, a missing or unknown
+token is rejected before the body is read. An allowed body is counted onto a
+temporary file in small pieces and replayed in those pieces. One byte past
+the cap is 413, and the route is not called.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import tempfile
 
+_CHUNK = 64 * 1024
 _STREAM_CHUNK = 8 * 1024 * 1024
+_DIAG_CAP = 256 * 1024
+_PHOTO_CAP = 8 * 1024 * 1024
+
+# Filled in by the guard for the request it just handled. Tests read these.
+peak_buffered = 0
+bytes_written = 0
 
 
-def _guarded(method: str, path: str) -> bool:
+def _note_buffered(size: int) -> None:
+    global peak_buffered
+    if size > peak_buffered:
+        peak_buffered = size
+
+
+def _note_written(size: int) -> None:
+    global bytes_written
+    bytes_written += size
+
+
+def _reset_meters() -> None:
+    global peak_buffered, bytes_written
+    peak_buffered = 0
+    bytes_written = 0
+
+
+def _kind(method: str, path: str) -> str | None:
+    """Every POST/PUT that carries an upload body. ``None`` skips the guard."""
     if method not in {"POST", "PUT"}:
-        return False
-    return "/subs" in path and "/jobs/" not in path
+        return None
+    if "/jobs/" in path:
+        return None
+    if method == "PUT" and "/subs/stream/" in path:
+        return "stream"
+    if method == "POST" and "/subs" in path:
+        return "subs"
+    if method == "POST" and path.endswith("/calibration"):
+        return "calibration"
+    if method == "POST" and path.endswith("/quick_preview"):
+        return "preview"
+    if method == "POST" and "/rigs/" in path and path.endswith("/photo"):
+        return "photo"
+    if method == "POST" and path == "/api/diag/events":
+        return "diag"
+    if path.startswith("/api/uploads"):
+        return "upload"
+    return None
 
 
 def _header_map(scope) -> dict[str, str]:
@@ -27,11 +71,26 @@ def _header_map(scope) -> dict[str, str]:
     return out
 
 
-async def _send_too_large(send, max_upload_mb: int) -> None:
-    body = json.dumps({"detail": f"That file is too large. The limit is {max_upload_mb} MB."}).encode()
+def _presented_token(scope) -> str | None:
+    headers = _header_map(scope)
+    auth = headers.get("authorization") or ""
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        return token or None
+    cookie = headers.get("cookie") or ""
+    for part in cookie.split(";"):
+        part = part.strip()
+        if part.startswith("st_session="):
+            value = part.split("=", 1)[1].strip()
+            return value or None
+    return None
+
+
+async def _send_json(send, status: int, detail: str) -> None:
+    body = json.dumps({"detail": detail}).encode()
     await send({
         "type": "http.response.start",
-        "status": 413,
+        "status": status,
         "headers": [
             (b"content-type", b"application/json"),
             (b"content-length", str(len(body)).encode()),
@@ -41,12 +100,15 @@ async def _send_too_large(send, max_upload_mb: int) -> None:
 
 
 class UploadCap:
-    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None) -> None:
+    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None, authorize=None) -> None:
         self.app = app
         self.cap_bytes = cap_bytes
         self.max_upload_mb = max_upload_mb
+        self.authorize = authorize
 
-    def _budget(self, path: str, method: str) -> tuple[int, int] | None:
+    def _cap(self, kind: str) -> tuple[int, int] | None:
+        if kind == "diag":
+            return _DIAG_CAP, 1
         if self.cap_bytes is not None:
             cap, mb = self.cap_bytes, self.max_upload_mb or 1
         else:
@@ -57,10 +119,22 @@ class UploadCap:
             if found is None:
                 return None
             cap, mb = found
-        if method == "PUT" and "/subs/stream/" in path:
-            cap = min(cap, _STREAM_CHUNK)
-            mb = min(mb, 8)
+        if kind == "photo":
+            return _PHOTO_CAP, max(1, _PHOTO_CAP // (1024 * 1024))
+        if kind in {"stream", "preview"}:
+            return min(cap, _STREAM_CHUNK), min(mb, 8)
         return cap, mb
+
+    def _known(self, scope) -> bool:
+        if self.authorize is None:
+            return True
+        token = _presented_token(scope)
+        if not token:
+            return False
+        try:
+            return bool(self.authorize(token))
+        except Exception:
+            return False
 
     async def __call__(self, scope, receive, send) -> None:
         if scope.get("type") != "http":
@@ -68,7 +142,15 @@ class UploadCap:
             return
         method = scope.get("method") or ""
         path = scope.get("path") or ""
-        budget = self._budget(path, method) if _guarded(method, path) else None
+        kind = _kind(method, path)
+        if kind is None:
+            await self.app(scope, receive, send)
+            return
+        _reset_meters()
+        if kind != "diag" and not self._known(scope):
+            await _send_json(send, 401, "Sign in first.")
+            return
+        budget = self._cap(kind)
         if budget is None:
             await self.app(scope, receive, send)
             return
@@ -76,42 +158,70 @@ class UploadCap:
         headers = _header_map(scope)
         from host.core.limits import content_length_over_cap
         if content_length_over_cap(headers.get("content-length"), cap):
-            await _send_too_large(send, mb)
+            await _send_json(send, 413, f"That file is too large. The limit is {mb} MB.")
             return
-        buffered = []
+        fd, path_on_disk = tempfile.mkstemp(prefix="sp-upload-")
+        os.close(fd)
         total = 0
-        while True:
-            message = await receive()
-            if message.get("type") != "http.request":
-                buffered.append(message)
-                break
-            piece = message.get("body") or b""
-            total += len(piece)
+        try:
+            with open(path_on_disk, "wb") as out:
+                while True:
+                    message = await receive()
+                    if message.get("type") != "http.request":
+                        break
+                    piece = message.get("body") or b""
+                    view = memoryview(piece)
+                    offset = 0
+                    while offset < len(view):
+                        room = cap + 1 - total
+                        if room <= 0:
+                            break
+                        size = min(_CHUNK, len(view) - offset, room)
+                        out.write(view[offset:offset + size])
+                        _note_written(size)
+                        _note_buffered(size)
+                        total += size
+                        offset += size
+                    del view
+                    del piece
+                    if total > cap or not message.get("more_body"):
+                        break
             if total > cap:
-                await _send_too_large(send, mb)
+                await _send_json(send, 413, f"That file is too large. The limit is {mb} MB.")
                 return
-            buffered.append(message)
-            if not message.get("more_body"):
-                break
-        cursor = {"i": 0}
+            replay_from = open(path_on_disk, "rb")
 
-        async def replay():
-            i = cursor["i"]
-            cursor["i"] += 1
-            if i < len(buffered):
-                return buffered[i]
-            return {"type": "http.request", "body": b"", "more_body": False}
+            async def replay():
+                data = replay_from.read(_CHUNK)
+                _note_buffered(len(data))
+                if not data:
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                peek = replay_from.read(1)
+                if peek:
+                    replay_from.seek(-1, os.SEEK_CUR)
+                    more = True
+                else:
+                    more = False
+                return {"type": "http.request", "body": data, "more_body": more}
 
-        await self.app(scope, replay, send)
+            try:
+                await self.app(scope, replay, send)
+            finally:
+                replay_from.close()
+        finally:
+            try:
+                os.unlink(path_on_disk)
+            except OSError:
+                pass
 
 
 class UploadCapMiddleware:
-    def __init__(self, app) -> None:
-        self.app = UploadCap(app)
+    def __init__(self, app, authorize=None) -> None:
+        self.app = UploadCap(app, authorize=authorize)
 
     async def __call__(self, scope, receive, send) -> None:
         await self.app(scope, receive, send)
 
 
-def install_upload_guard(app) -> None:
-    app.add_middleware(UploadCapMiddleware)
+def install_upload_guard(app, authorize=None) -> None:
+    app.add_middleware(UploadCapMiddleware, authorize=authorize)

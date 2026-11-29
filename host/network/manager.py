@@ -164,8 +164,18 @@ class NetworkManager:
                 raise
 
     def close(self) -> None:
-        """Stop the tunnel. Same as ``stop_tunnel``."""
+        """Stop the tunnel and release its origin socket."""
         self.stop_tunnel()
+        self._tunnel.close_origin()
+
+    @property
+    def origin_port(self) -> int:
+        """Loopback port cloudflared targets. Read this; do not invent a port."""
+        return self._tunnel.origin_port
+
+    def take_origin_socket(self):
+        """The listening origin socket, for the HTTP server. One take."""
+        return self._tunnel.take_origin_socket()
 
     @property
     def metrics_port(self) -> int | None:

@@ -400,7 +400,6 @@ async def append_upload(upload_id: int, request: Request):
     offset = request.headers.get("upload-offset")
     if offset is None:
         raise HTTPException(status_code=400, detail="Send the Upload-Offset header.")
-    data = await request.body()
     db = session()
     try:
         user = resolve_user(db, request)
@@ -410,9 +409,18 @@ async def append_upload(upload_id: int, request: Request):
         if int(offset) != upload.received:
             raise HTTPException(status_code=409, detail=f"Offset mismatch. Server has {upload.received}.")
         path = get_settings().spool_dir / f"upload-{upload.id}.part"
+        cap = 80_000_000
+        total = 0
         with path.open("ab") as handle:
-            handle.write(data)
-        upload.received += len(data)
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                room = cap - upload.received - total
+                if room <= 0 or len(chunk) > room:
+                    raise HTTPException(status_code=413, detail="That file is over 80 MB.")
+                handle.write(chunk)
+                total += len(chunk)
+        upload.received += total
         db.commit()
         return {"offset": upload.received, "complete": upload.received >= upload.size}
     finally:

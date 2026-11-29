@@ -18,4 +18,4 @@ def managers():
     found = []
     yield found
     for manager in found:
-        manager.stop_tunnel()
+        manager.close()

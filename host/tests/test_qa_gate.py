@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PORT = 32111
 
 
-def _host(tmp_path, monkeypatch):
+def _host(tmp_path, monkeypatch, stubs=True):
     monkeypatch.setenv("STARPARTY_PUBLIC_PER_TOKEN", "2")
     monkeypatch.setenv("STARPARTY_PUBLIC_GLOBAL", "50")
     cfg = default_config()
@@ -29,7 +29,7 @@ def _host(tmp_path, monkeypatch):
     save_config(tmp_path / "config.json", cfg)
     secrets = load_or_create_secrets(tmp_path / "secrets.json")
     state = build_state(
-        root=tmp_path, config=cfg, secrets_data=secrets, port=PORT, platform=FakePlatform(), stubs=True,
+        root=tmp_path, config=cfg, secrets_data=secrets, port=PORT, platform=FakePlatform(), stubs=stubs,
     )
     client = TestClient(create_app(state, mount_backend=False), base_url=f"http://127.0.0.1:{PORT}")
     client.host_key = secrets["host_key"]
@@ -169,9 +169,11 @@ def test_cf_connecting_ip_is_ignored_on_the_main_port(tmp_path, monkeypatch):
 
 
 def test_cf_connecting_ip_is_trusted_only_on_the_tunnel_port(tmp_path, monkeypatch):
-    client = _host(tmp_path, monkeypatch)
-    client.host_state.tunnel_origin_port = 32911
-    tunnel = TestClient(client.app, base_url="http://127.0.0.1:32911")
+    client = _host(tmp_path, monkeypatch, stubs=False)
+    origin = client.host_state.network.origin_port
+    assert client.host_state.tunnel_origin_port == origin
+    assert origin not in {PORT, 8741}
+    tunnel = TestClient(client.app, base_url=f"http://127.0.0.1:{origin}")
 
     def hit(ip):
         return tunnel.get("/health", headers={"Cf-Connecting-Ip": ip}).status_code

@@ -78,16 +78,24 @@ def _prepare(argv: list[str] | None):
     )
     state.log = logger  # type: ignore[attr-defined]
     app = create_app(state, mount_backend=True)
+    origin_sock = None
+    take = getattr(state.network, "take_origin_socket", None)
+    if callable(take):
+        origin_sock = take()
+    state.origin_socket = origin_sock  # type: ignore[attr-defined]
     return args, app, sock, state
 
 
-def serve(app, sock) -> None:
+def serve(app, sock, origin_sock=None) -> None:
     import uvicorn
 
     port = chosen_port(sock)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info", access_log=False)
     server = uvicorn.Server(config)
-    server.run(sockets=[sock])
+    sockets = [sock]
+    if origin_sock is not None:
+        sockets.append(origin_sock)
+    server.run(sockets=sockets)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -105,12 +113,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             state.log.info("Could not open a browser. Use the address printed above.")
     try:
-        serve(app, sock)
+        serve(app, sock, getattr(state, "origin_socket", None))
     finally:
-        try:
-            sock.close()
-        except OSError:
-            pass
+        for held in (sock, getattr(state, "origin_socket", None)):
+            if held is None:
+                continue
+            try:
+                held.close()
+            except OSError:
+                pass
     return 0
 
 

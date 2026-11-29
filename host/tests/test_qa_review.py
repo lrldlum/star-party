@@ -190,14 +190,28 @@ def _client(tmp_path, monkeypatch):
     save_config(tmp_path / "config.json", cfg)
     secrets = load_or_create_secrets(tmp_path / "secrets.json")
     state = build_state(
-        root=tmp_path, config=cfg, secrets_data=secrets, port=32111, platform=FakePlatform(), stubs=True,
+        root=tmp_path, config=cfg, secrets_data=secrets, port=32111, platform=FakePlatform(), stubs=False,
     )
-    return TestClient(create_app(state, mount_backend=False), base_url="http://127.0.0.1:32111")
+    client = TestClient(create_app(state, mount_backend=False), base_url="http://127.0.0.1:32111")
+    client.host_state = state
+    return client
 
 
 def test_tunnel_gets_use_connecting_ip_and_lan_uses_the_client(tmp_path, monkeypatch):
-    """On the main port a rotating Cf-Connecting-IP does not open a new bucket."""
+    """Tunnel guests are keyed by Cf-Connecting-IP. The main port ignores that header."""
     client = _client(tmp_path, monkeypatch)
+    origin = client.host_state.network.origin_port
+    assert client.host_state.tunnel_origin_port == origin
+    assert origin not in {32111, 8741}
+    tunnel = TestClient(client.app, base_url=f"http://127.0.0.1:{origin}")
+
+    def hit(ip):
+        return tunnel.get("/health", headers={"Cf-Connecting-Ip": ip}).status_code
+
+    assert hit("203.0.113.5") == 200
+    assert hit("203.0.113.5") == 200
+    assert hit("203.0.113.5") == 429
+    assert hit("203.0.113.9") == 200
     codes = [
         client.get("/host/api/health", headers={"Cf-Connecting-Ip": f"203.0.113.{n}"}).status_code
         for n in (5, 9, 7)

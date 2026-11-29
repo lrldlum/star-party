@@ -30,7 +30,32 @@ def _require_module(name: str):
     return pytest.importorskip(name)
 
 
-@pytest.fixture(scope="session")
+def _release_playwright_loop() -> None:
+    """Drop the loop Playwright's sync dispatcher leaves on this thread.
+
+    The browser fixture is module-scoped so this runs when the web module
+    ends, before later tests. A session-scoped browser stayed up through
+    backend tests, and asyncio.run() then refused to start.
+    """
+    import asyncio
+
+    try:
+        running = asyncio.events._get_running_loop()
+    except Exception:
+        running = None
+    if running is not None and not running.is_closed():
+        try:
+            running.stop()
+        except Exception:
+            pass
+        try:
+            asyncio.events._set_running_loop(None)
+        except Exception:
+            pass
+    asyncio.set_event_loop(None)
+
+
+@pytest.fixture(scope="module")
 def browser():
     _require_module("playwright.sync_api")
     from playwright.sync_api import sync_playwright
@@ -51,6 +76,7 @@ def browser():
     finally:
         launched.close()
         playwright.stop()
+        _release_playwright_loop()
 
 
 class PageEnv:

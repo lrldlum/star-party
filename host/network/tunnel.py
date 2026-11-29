@@ -1,7 +1,9 @@
 """cloudflared quick-tunnel process manager.
 
-The command is ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>
---metrics 127.0.0.1:<metrics>``. There is no named tunnel, no credentials file,
+The command is ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<origin>
+--metrics 127.0.0.1:<metrics>``. ``<origin>`` is a loopback port of this
+supervisor's, not the host's public port, so the host can tell tunnel
+traffic from a local client. There is no named tunnel, no credentials file,
 and no download. The only line this module logs is the public trycloudflare URL.
 
 Unexpected exits restart with backoff 2, 4, 8, ... seconds, capped at 60.
@@ -23,6 +25,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from host.core.ports import DEFAULT_PORT, PortError, bind_host_socket
 from host.network.clock import RealClock
 from host.network.ports import (
     PortInUseError,
@@ -44,6 +47,37 @@ def backoff_seconds(restarts: int) -> float:
     if restarts < 1:
         return 0.0
     return min(60.0, float(2**restarts))
+
+
+def _configured_origin(config: Mapping[str, object], host_port: int) -> int | None:
+    """``tunnel.origin_port`` when it is a real port and not the public one."""
+    tunnel = config.get("tunnel") if isinstance(config, Mapping) else None
+    if not isinstance(tunnel, Mapping):
+        return None
+    raw = tunnel.get("origin_port")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    if raw <= 0 or raw > 65535 or raw in {host_port, DEFAULT_PORT}:
+        return None
+    return raw
+
+
+def _open_origin(config: Mapping[str, object], host_port: int):
+    """Listen on the tunnel's own loopback port and return ``(socket, port)``."""
+    pinned = _configured_origin(config, host_port)
+    if pinned is not None:
+        try:
+            sock = bind_host_socket("127.0.0.1", pinned, fallback=False)
+            return sock, pinned
+        except (OSError, PortError):
+            pass
+    sock = bind_host_socket("127.0.0.1", 0, fallback=False)
+    port = int(sock.getsockname()[1])
+    if port in {host_port, DEFAULT_PORT}:
+        sock.close()
+        sock = bind_host_socket("127.0.0.1", 0, fallback=False)
+        port = int(sock.getsockname()[1])
+    return sock, port
 
 
 class TunnelSupervisor:
@@ -71,6 +105,7 @@ class TunnelSupervisor:
         self._restarts = 0
         self._backoffs: list[float] = []
         self._metrics_port: int | None = None
+        self._origin_sock, self._origin_port = _open_origin(config, port)
         self._proc: subprocess.Popen[bytes] | None = None
         self._thread: threading.Thread | None = None
         self._queue: queue.Queue[str] = queue.Queue()
@@ -138,6 +173,32 @@ class TunnelSupervisor:
     def snapshot(self) -> tuple[str, str | None, str | None, int]:
         with self._lock:
             return self._state, self._url, self._error, self._restarts
+
+    @property
+    def origin_port(self) -> int:
+        """Loopback port cloudflared is aimed at. Not the host's public port."""
+        return self._origin_port
+
+    def take_origin_socket(self):
+        """Hand the listening origin socket to the HTTP server. One take."""
+        sock = self._origin_sock
+        self._origin_sock = None
+        return sock
+
+    def close_origin(self) -> None:
+        sock = self._origin_sock
+        self._origin_sock = None
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def __del__(self) -> None:
+        try:
+            self.close_origin()
+        except Exception:
+            return
 
     @property
     def metrics_port(self) -> int | None:
@@ -219,7 +280,7 @@ class TunnelSupervisor:
             "tunnel",
             "--no-autoupdate",
             "--url",
-            f"http://127.0.0.1:{self._port}",
+            f"http://127.0.0.1:{self._origin_port}",
             "--metrics",
             f"127.0.0.1:{metrics}",
         ]
