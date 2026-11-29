@@ -39,7 +39,8 @@ def probe_auto() -> dict[str, object]:
         return _result(requested, active, reason, False, False, version)
     version = str(getattr(mx, "__version__", "") or "")
     # The CI runner is not the M1. Import must succeed, then stacking stays on the CPU.
-    if os.environ.get("STARPARTY_CI_SMOKE") == "1":
+    # A local M1 smoke sets STARPARTY_REAL_PROBE=1 and runs the kernel instead.
+    if os.environ.get("STARPARTY_CI_SMOKE") == "1" and os.environ.get("STARPARTY_REAL_PROBE") != "1":
         return _result(requested, "cpu", "metal unavailable, CPU", True, False, version)
     available = False
     kernel_ok = False

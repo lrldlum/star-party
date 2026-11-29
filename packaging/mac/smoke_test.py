@@ -209,7 +209,7 @@ def _redact(text: str) -> str:
     return text
 
 
-def launch_app(app: Path, home: Path) -> subprocess.Popen[bytes]:
+def launch_app(app: Path, home: Path, *, real_probe: bool = False) -> subprocess.Popen[bytes]:
     executable = app / "Contents" / "MacOS" / "StarPartyHost"
     if not executable.is_file():
         raise SmokeFailure(f"app executable is missing: {executable}")
@@ -217,6 +217,10 @@ def launch_app(app: Path, home: Path) -> subprocess.Popen[bytes]:
     env["STARPARTY_HOME"] = str(home)
     env.pop("STACK_BACKEND", None)
     env["STARPARTY_CI_SMOKE"] = "1"
+    if real_probe:
+        env["STARPARTY_REAL_PROBE"] = "1"
+    else:
+        env.pop("STARPARTY_REAL_PROBE", None)
     env.pop("STARPARTY_PLATFORM", None)
     output = (home / "process-output.txt").open("wb")
     try:
@@ -247,12 +251,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CPU smoke test for Star Party Host.app")
     parser.add_argument("--app", required=True, help="Path to Star Party Host.app")
     parser.add_argument("--home", required=True, help="Empty STARPARTY_HOME directory")
+    parser.add_argument(
+        "--allow-metal",
+        action="store_true",
+        help="Run the real Metal probe. CI omits this and requires the CPU fallback.",
+    )
     args = parser.parse_args(argv)
     app = Path(args.app)
     home = Path(args.home)
     home.mkdir(parents=True, exist_ok=True)
     repo_root = Path(__file__).resolve().parents[2]
-    process = launch_app(app, home)
+    process = launch_app(app, home, real_probe=args.allow_metal)
     try:
         run_smoke_flow("http://127.0.0.1:8741", home, process)
         stop_app(home, repo_root)
@@ -268,11 +277,16 @@ def main(argv: list[str] | None = None) -> int:
             raise SmokeFailure("MLX 0.32.5 was not imported inside the app")
         if "ImportError" in log_text:
             raise SmokeFailure("MLX import failed inside the frozen app")
-        if "metal unavailable, CPU" not in log_text:
+        probe_lines = [line for line in log_text.splitlines() if line.startswith("auto probe:")]
+        for line in probe_lines:
+            print(line)
+        metal_ok = any("active=metal" in line and "reason=ok" in line for line in probe_lines)
+        cpu_ok = "metal unavailable, CPU" in log_text
+        if args.allow_metal:
+            if not metal_ok and not cpu_ok:
+                raise SmokeFailure("auto probe was neither Metal nor the CPU fallback")
+        elif not cpu_ok:
             raise SmokeFailure("auto probe did not report metal unavailable, CPU")
-        for line in log_text.splitlines():
-            if line.startswith("auto probe:"):
-                print(line)
     except Exception as exc:  # noqa: BLE001
         log_path = home / "logs" / "host.log"
         log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
@@ -286,7 +300,10 @@ def main(argv: list[str] | None = None) -> int:
         if process.poll() is None:
             process.kill()
         return 1
-    print("CPU smoke passed")
+    if args.allow_metal and metal_ok:
+        print("smoke passed active=metal")
+    else:
+        print("CPU smoke passed")
     return 0
 
 

@@ -10,6 +10,7 @@ data/
 mobile/android/
 mobile/ios/
 mobile/apk-out/
+packaging/mac/out/
 
 # --- secrets and credentials: never commit (Star Party host-app repo) ---
 .env

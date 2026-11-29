@@ -85,28 +85,28 @@ def test_readme_covers_the_mac_notes() -> None:
         "bridge",
         "Venue Wi-Fi",
         "Developer ID",
-        "App Store Connect API",
-        "not use an Apple ID",
-        "app-specific password",
         "TestFlight",
         "Mac App Store",
         "POLAROY TECHNOLOGIES LLC",
-        "Account Holder",
-        "Developer role",
-        "set-mac-signing-secrets.sh",
-        "Keychain Access",
-        "Manage Certificates",
-        "downloaded once",
-        "MACOS_CERT_P12_BASE64",
-        "MACOS_CERT_PASSWORD",
-        "ASC_KEY_ID",
-        "ASC_ISSUER_ID",
-        "ASC_KEY_P8_BASE64",
-        "APPLE_TEAM_ID",
-        "brew install gh",
-        "gh auth login",
+        "build_local.sh",
+        "sign_notarize_local.sh",
+        "docs/MAC_LOCAL_BUILD.md",
+        "mac_signing",
+        "starparty-notary",
+        "Open Anyway",
     ):
         assert phrase in text, phrase
+    guide = (ROOT / "docs" / "MAC_LOCAL_BUILD.md").read_text(encoding="utf-8")
+    for phrase in (
+        "store-credentials",
+        "keychain-profile",
+        "Developer ID Application",
+        "Account Holder",
+        "Manage Certificates",
+        "python@3.12",
+        "smoke passed active=metal",
+    ):
+        assert phrase in guide, phrase
 
 
 def test_pins_match_backend_and_skip_server_deps() -> None:
@@ -144,6 +144,8 @@ def test_product_scripts_make_no_system_changes() -> None:
         MAC / "start_uploader.command",
         MAC / "stop_host.command",
         MAC / "sign_and_notarize.sh",
+        MAC / "sign_notarize_local.sh",
+        MAC / "build_local.sh",
         MAC / "set-mac-signing-secrets.sh",
         MAC / "fetch_cloudflared.py",
         MAC / "StarPartyHost.spec",
@@ -172,7 +174,13 @@ def test_product_scripts_make_no_system_changes() -> None:
 
 
 def test_shell_scripts_do_not_echo_secret_values() -> None:
-    for name in ("sign_and_notarize.sh", "set-mac-signing-secrets.sh", "build_app.sh"):
+    for name in (
+        "sign_and_notarize.sh",
+        "sign_notarize_local.sh",
+        "build_local.sh",
+        "set-mac-signing-secrets.sh",
+        "build_app.sh",
+    ):
         text = (MAC / name).read_text(encoding="utf-8")
         assert "set -x" not in text
         assert "set +x" in text
@@ -236,7 +244,30 @@ def test_sign_skips_when_secrets_are_absent(tmp_path: Path) -> None:
         assert name in proc.stdout
 
 
-def test_set_secrets_requires_gh(tmp_path: Path) -> None:
+def test_mac_workflow_is_dispatch_only() -> None:
+    text = (ROOT / ".github" / "workflows" / "mac.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in text
+    assert "pull_request:" not in text
+    assert "host-alpha-*" not in text
+    assert "github.event_name" not in text
+
+
+def test_local_build_scripts_refuse_this_linux_host() -> None:
+    for name in ("build_local.sh", "sign_notarize_local.sh"):
+        proc = subprocess.run(
+            ["bash", str(MAC / name)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 2, proc.stderr
+        assert "Mac" in proc.stderr
+
+
+def test_set_secrets_is_deprecated(tmp_path: Path) -> None:
+    text = (MAC / "set-mac-signing-secrets.sh").read_text(encoding="utf-8")
+    assert "gh secret set" not in text
+    assert "Deprecated" in text
     proc = subprocess.run(
         ["bash", str(MAC / "set-mac-signing-secrets.sh")],
         check=False,
@@ -244,106 +275,9 @@ def test_set_secrets_requires_gh(tmp_path: Path) -> None:
         text=True,
         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
     )
-    assert proc.returncode != 0
-    assert "brew install gh" in proc.stdout
-    assert "gh auth login" in proc.stdout
-
-
-def test_set_secrets_requires_auth(tmp_path: Path) -> None:
-    fake = tmp_path / "gh"
-    fake.write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
-    fake.chmod(0o755)
-    proc = subprocess.run(
-        ["bash", str(MAC / "set-mac-signing-secrets.sh")],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)},
-    )
-    assert proc.returncode != 0
-    assert "brew install gh" in proc.stdout
-    assert "gh auth login" in proc.stdout
-
-
-def test_set_secrets_prints_names_only(tmp_path: Path) -> None:
-    store = tmp_path / "store"
-    store.mkdir()
-    fake = tmp_path / "gh"
-    fake.write_text(
-        "#!/bin/bash\n"
-        'if [ "$1" = "auth" ]; then exit 0; fi\n'
-        'name="$3"\n'
-        'cat > "$GH_FAKE_DIR/$name.body"\n'
-        'printf "%s\\n" "$@" > "$GH_FAKE_DIR/$name.args"\n'
-        "exit 0\n",
-        encoding="utf-8",
-    )
-    fake.chmod(0o755)
-    p12 = tmp_path / "cert.p12"
-    p8 = tmp_path / "AuthKey.p8"
-    p12.write_bytes(b"not-a-real-certificate")
-    p8.write_bytes(b"not-a-real-api-key")
-    password = "test-password-not-real"
-    key_id = "ABCDE12345"
-    issuer = "00000000-0000-0000-0000-000000000000"
-    team = "TEAMID1234"
-    answers = "\n".join([str(p12), password, str(p8), key_id, issuer, team]) + "\n"
-    proc = subprocess.run(
-        ["bash", str(MAC / "set-mac-signing-secrets.sh")],
-        check=False,
-        capture_output=True,
-        text=True,
-        input=answers,
-        env={
-            "PATH": f"{tmp_path}:/usr/bin:/bin",
-            "HOME": str(tmp_path),
-            "GH_FAKE_DIR": str(store),
-        },
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.splitlines() == [
-        "MACOS_CERT_P12_BASE64",
-        "MACOS_CERT_PASSWORD",
-        "ASC_KEY_ID",
-        "ASC_ISSUER_ID",
-        "ASC_KEY_P8_BASE64",
-        "APPLE_TEAM_ID",
-    ]
-    combined = proc.stdout + proc.stderr
-    for secret in (password, key_id, issuer, team, "not-a-real-certificate", "not-a-real-api-key"):
-        assert secret not in combined
-    import base64
-
-    assert base64.b64decode((store / "MACOS_CERT_P12_BASE64.body").read_text(encoding="utf-8")) == p12.read_bytes()
-    assert (store / "MACOS_CERT_PASSWORD.body").read_text(encoding="utf-8") == password
-    assert (store / "ASC_KEY_ID.body").read_text(encoding="utf-8") == key_id
-    assert (store / "ASC_KEY_P8_BASE64.body").read_text(encoding="utf-8")
-    args = (store / "APPLE_TEAM_ID.args").read_text(encoding="utf-8").splitlines()
-    assert args[:5] == ["secret", "set", "APPLE_TEAM_ID", "-R", "lrldlum/star-party"]
-    assert team not in proc.stdout
-
-
-def test_set_secrets_hides_a_rejected_team_id(tmp_path: Path) -> None:
-    fake = tmp_path / "gh"
-    fake.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
-    fake.chmod(0o755)
-    p12 = tmp_path / "cert.p12"
-    p8 = tmp_path / "AuthKey.p8"
-    p12.write_bytes(b"x")
-    p8.write_bytes(b"y")
-    bad_team = "nope"
-    answers = "\n".join([str(p12), "pw", str(p8), "ABCDE12345", "00000000-0000-0000-0000-000000000000", bad_team]) + "\n"
-    proc = subprocess.run(
-        ["bash", str(MAC / "set-mac-signing-secrets.sh")],
-        check=False,
-        capture_output=True,
-        text=True,
-        input=answers,
-        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)},
-    )
-    assert proc.returncode != 0
-    assert bad_team not in proc.stdout + proc.stderr
-    assert "Team ID must be 10 letters or digits." in proc.stderr
+    assert proc.returncode == 1
+    assert "build_local.sh" in proc.stderr
+    assert "sign_notarize_local.sh" in proc.stderr
 
 
 def test_fetch_finds_host_without_pythonpath() -> None:

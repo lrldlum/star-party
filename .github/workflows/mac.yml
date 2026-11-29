@@ -2,10 +2,6 @@ name: mac
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
-      - "host-alpha-*"
 
 # A push and the pull request for the same branch are different refs. Grouping
 # them together made the two runs cancel each other. A newer commit still

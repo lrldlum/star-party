@@ -96,43 +96,22 @@ python.org macOS installer). No admin password.
 ## 10. Signed and unsigned builds
 
 Signing uses Justin's existing Apple Developer team, **POLAROY TECHNOLOGIES LLC**. There is no
-certificate to buy. CI signs and notarizes only when six repository secrets are set. Until then
-CI still builds the unsigned `.app` and the log says signing was skipped.
-`build_info.json` (in the zip and in `Contents/Resources`) records that:
-`mac_signing` is `unsigned`, or `notarized` after Developer ID signing and notarization.
+certificate to buy, and certificates are not uploaded to GitHub. The `.app` is built and
+notarized on the M1. The steps are in `docs/MAC_LOCAL_BUILD.md`.
 
-Notarization uses an **App Store Connect API key**. It does not use an Apple ID and it does not
-use an app-specific password.
+```
+bash packaging/mac/build_local.sh
+bash packaging/mac/sign_notarize_local.sh "packaging/mac/out/Star Party Host.app"
+```
+
+`build_info.json` (in the zip and in `Contents/Resources`) records `mac_signing`:
+`unsigned` after the build, or `notarized` after Developer ID signing and notarization.
+The sign script uses the login keychain and `notarytool store-credentials` (a keychain
+profile named `starparty-notary`). It does not print passwords.
 
 This app is never submitted to the App Store, TestFlight, or the Mac App Store.
-
-The six secret names are:
-
-- `MACOS_CERT_P12_BASE64`
-- `MACOS_CERT_PASSWORD`
-- `ASC_KEY_ID`
-- `ASC_ISSUER_ID`
-- `ASC_KEY_P8_BASE64`
-- `APPLE_TEAM_ID`
-
-Set them from a checkout of the repo, on the Mac, with `packaging/mac/set-mac-signing-secrets.sh`.
-The script prints the names it stored. It does not print the values.
-
-### How to create the secrets
-
-1. In Xcode, go to Settings > Accounts > the Polaroy team > Manage Certificates > + > Developer ID
-   Application. This needs the Account Holder role.
-2. In Keychain Access, export the certificate plus its key as a .p12 with a new password.
-3. In App Store Connect, go to Users and Access > Integrations > App Store Connect API, generate a
-   key with the Developer role, download the .p8 (it can only be downloaded once), and note the
-   Key ID and Issuer ID.
-4. Run the script:
-
-```
-bash packaging/mac/set-mac-signing-secrets.sh
-```
-
-If `gh` is missing or not logged in, the script prints `brew install gh` and `gh auth login`.
+If the keychain has no Developer ID, the unsigned zip is still usable: System Settings >
+Privacy & Security > Open Anyway.
 
 ## Known limits
 

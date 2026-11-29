@@ -103,7 +103,9 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
 
 - Confirm the next macos-15 run: smoke green, app under 600 MB, zip under 250 MB, probe line
   `mlx=0.32.5` / `metal unavailable, CPU`, sign job skipped.
-- Justin runs `packaging/mac/set-mac-signing-secrets.sh` on his Mac. The sign job then notarizes.
+- Justin builds and notarizes on his M1: `bash packaging/mac/build_local.sh`, then
+  `bash packaging/mac/sign_notarize_local.sh`. GitHub Actions is dispatch-only and does not
+  hold the certificate. `set-mac-signing-secrets.sh` is deprecated. Guide: `docs/MAC_LOCAL_BUILD.md`.
 - Real-hardware check: M1 Gatekeeper, Local Network prompt, firewall prompt, closed-lid sleep, and
   a real ASIAIR. Metal is a later check (`pytest -m metal_real`).
 
