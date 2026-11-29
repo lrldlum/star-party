@@ -18,7 +18,8 @@ Read-only ASIAIR discovery, share pick, watch, pull and reconnect: `host.asiair.
 - Rebased onto `host-app-alpha` `a37d340` (core PR #5). Core's `host/contracts` is the one in the tree. `load_asiair` calls `create_source(asiair_block, platform, data_dir, root)`. `HOST_STUBS=1` still returns the stub.
 - Not ported: `sendToAsiair.ts` (writes; forbidden), the phone upload queue (uploader owns `FrameSink`), `v5Sync.unit.test.ts` (party viewer, not the pull engine), NTLM/MD4 vectors (smbprotocol does that).
 
-- Host conftests are packages so `pytest host backend` does not bind `import conftest` to the wrong module: `host/asiair/tests`, `host/tests`, and `host/platform/tests` each have `__init__.py`. The pull-request CI merges host-metal's bare `host/platform/tests/conftest.py`, which was still winning that name after the asiair tree was packaged.
+- `host/asiair/tests` and `host/tests` are packages so their conftest modules are not the bare name `conftest`. `host/platform/tests/__init__.py` was removed: on Windows it imported `host.platform` (which needs `fcntl`) before the stand-in in that tree. PR #10 deletes `host/platform/tests/conftest.py`; rebase onto alpha after that merge and drop any leftover change under `host/platform/tests`. Keep `host/asiair/tests/test_conftest_package.py` only if alpha has no `host/tests/test_conftest_packages.py`.
+- QA bridge findings are in `d59769f` and locked by `host/asiair/tests/test_qa_findings.py`: BR-2 shared read (`share_access='rwd'`), BR-6 three polls 2.0 s apart plus block size and header size, BR-5 cache reset and backoff, BR-3 Autorun/Plan or an asiair mDNS name, BR-4 Udisk Images and re-list on reconnect, BR-7 header first, BR-1 `require_secure_negotiate=False`, F-01 port precedence, BR-8 resume from the spool offset. The share stays read-only.
 
 ## Next
 - Rebase onto `host-app-alpha` when core's contracts arrive and drop this copy if it differs.
