@@ -69,9 +69,11 @@ def test_core_stubs_serve_the_host_page(tmp_path: Path) -> None:
         assert f"Listening on port {port}" in body
         css = urllib.request.urlopen(url + "css/host.css", timeout=10)
         assert css.status == 200
+        assert css.headers.get("Content-Type", "").startswith("text/css")
         assert b"color-scheme" in css.read()
         script = urllib.request.urlopen(url + "js/app.js", timeout=10)
         assert script.status == 200
+        assert "javascript" in script.headers.get("Content-Type", "")
         assert b"/host/api/status" in script.read()
     finally:
         _stop(proc)

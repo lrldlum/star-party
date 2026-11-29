@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import gc
 import os
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -15,42 +13,6 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from host.web.tests.support import load_server  # noqa: E402
-
-_BACKEND_CONFTEST = (REPO / "backend" / "tests" / "conftest.py").resolve()
-
-
-def _keep_backend_conftest() -> None:
-    """A later bare host conftest can replace sys.modules['conftest'].
-
-    backend/tests/test_test_cleanup.py imports that name. If pytest already
-    loaded the backend conftest, put that module back. Do not import it here:
-    importing it creates the session temp dir and the live-data guard.
-    """
-    current = sys.modules.get("conftest")
-    current_file = getattr(current, "__file__", None)
-    if current_file:
-        try:
-            if Path(current_file).resolve() == _BACKEND_CONFTEST:
-                return
-        except OSError:
-            return
-    if not _BACKEND_CONFTEST.is_file():
-        return
-    for obj in gc.get_objects():
-        if not isinstance(obj, types.ModuleType):
-            continue
-        file = getattr(obj, "__file__", None)
-        if not file:
-            continue
-        try:
-            if Path(file).resolve() == _BACKEND_CONFTEST:
-                sys.modules["conftest"] = obj
-                return
-        except OSError:
-            continue
-
-
-_keep_backend_conftest()
 
 
 @pytest.fixture
