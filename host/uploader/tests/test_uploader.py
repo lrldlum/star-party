@@ -36,7 +36,7 @@ from host.uploader.run import main
 from host.uploader.sent_store import SentStore
 from host.uploader.stream import CHUNK_BYTES
 from host.uploader.tests.cut_proxy import CutProxy
-from host.uploader.tests.fake_host import DEVICE_TOKEN, PARTY_NAME, STACK_ID, FakeHost
+from host.uploader.tests.fake_host import DEVICE_TOKEN, PARTY_ID, PARTY_NAME, STACK_ID, FakeHost
 from host.uploader.tests.fake_platform import FakePlatform
 from host.uploader.tests.fitsutil import REAL_ASIAIR_LIGHT_BYTES, sha256_file, write_fits
 
@@ -216,7 +216,8 @@ def test_six_real_size_frames_arrive_once(rig):
         assert stored["sha256"] == item.sha256
         assert stored["completes"] == 1
     sent = (rig["root"] / "sent-sha256.txt").read_text(encoding="utf-8").splitlines()
-    assert sorted(sent) == sorted(item.sha256 for item in frames)
+    expected = [f"{host.base_url}\t{PARTY_ID}\t{item.sha256}" for item in frames]
+    assert sorted(sent) == sorted(expected)
     metrics = {
         "frames": 6,
         "bytes_each": REAL_ASIAIR_LIGHT_BYTES,

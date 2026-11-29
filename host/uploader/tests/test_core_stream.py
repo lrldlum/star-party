@@ -274,6 +274,15 @@ def _reset_host_process() -> None:
     except Exception:
         pass
     try:
+        import logging
+        app_log = logging.getLogger("stacktogether")
+        for handler in list(app_log.handlers):
+            if getattr(handler, "_stacktogether", False):
+                app_log.removeHandler(handler)
+                handler.close()
+    except Exception:
+        pass
+    try:
         import app.db as db
         db._engine_obj = None
         db.SessionLocal = None

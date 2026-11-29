@@ -40,7 +40,7 @@ Rebased onto `844df03` (core, Windows package, and Metal). `host/contracts/` mat
 Lines are `host<TAB>party_id<TAB>sha256`. The same frame can upload to another party. A bare sha256 line is migrated onto the saved session's host and party. Fail before: `test_same_frame_is_sent_to_a_second_party` saw 1 stream start (`assert 1 == 2`). Pass after: that test is in `python3 -m pytest host/uploader/tests -q -k "not six and not throttled"` — 20 passed in 10.17 s. ASIAIR connect imports `host.asiair.create_source` and does not copy share access, settle, or reconnect.
 
 ## Pytest package
-`host/uploader/tests/__init__.py` makes that conftest `host.uploader.tests.conftest` so it does not shadow `backend/tests/conftest.py` under `pytest host backend`. `host/uploader/__init__.py` was already present.
+`host/uploader/tests/__init__.py` makes that conftest `host.uploader.tests.conftest` so it does not shadow `backend/tests/conftest.py` under `pytest host backend`. `host/uploader/__init__.py` was already present. After the rebase, `host/tests/conftest.py` and `host/platform/tests/conftest.py` were still bare and the platform one loaded last, so `import conftest` in the backend cleanup tests saw that module. Those two directories are packages now too. The core-stream test also drops the app log handler it installs, so a later capfd test still sees deferral lines. The 6-frame sent-store check expects `host<TAB>party_id<TAB>sha256`.
 
 ## Next
 - When `host.asiair` lands, run the read-only tripwire against `scripts/smb_write_sim.py` through `create_source`.
