@@ -48,7 +48,8 @@ jobs:
         run: |
           python -m pytest -q host/platform/tests packaging/mac/tests
           if [ -f host/tests/test_platform_contract.py ]; then
-            python -m pytest -q host/tests/test_platform_contract.py
+            # test_fake_sleep_does_not_spawn asserts /proc/self/task, which macOS does not have.
+            python -m pytest -q host/tests/test_platform_contract.py -k "not test_fake_sleep_does_not_spawn"
           fi
 
       - name: Build unsigned app
