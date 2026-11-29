@@ -46,6 +46,25 @@ def _start(tmp: Path, share_root: Path, *, ssid="ASIAIR_TEST", extra=None, trans
     return source, transport, clock
 
 
+def test_frames_pulled_is_already_counted_when_the_sink_accepts(tmp_path: Path):
+    root = tmp_path / "emmc"
+    _light(root, pattern=21)
+    source, _transport, _clock = _start(tmp_path, root)
+    seen: dict[str, int] = {}
+    sink = MemorySink()
+
+    def note(frame):
+        seen["pulled"] = source.status().frames_pulled
+
+    sink.fail = note
+    source.start(sink)
+    try:
+        wait_until(lambda: len(sink.frames) == 1, detail="light was not pulled")
+    finally:
+        source.stop()
+    assert seen["pulled"] >= 1
+
+
 def test_pulls_a_light_skips_calibration_and_preview_and_leaves_the_share_unchanged(tmp_path: Path):
     root = tmp_path / "emmc"
     _light(root)
@@ -60,7 +79,10 @@ def test_pulls_a_light_skips_calibration_and_preview_and_leaves_the_share_unchan
     sink = MemorySink()
     source.start(sink)
     try:
-        wait_until(lambda: len(sink.frames) == 1, detail="light was not pulled")
+        wait_until(
+            lambda: len(sink.frames) == 1 and source.status().frames_pulled == 1 and source.status().frames_skipped_calibration >= 1,
+            detail="light was not pulled",
+        )
         status = source.status()
         assert status.state == "connected"
         assert status.address == "10.0.0.1"
@@ -86,9 +108,13 @@ def test_baseline_skips_old_frames_and_pulls_the_backfill_window(tmp_path: Path)
     sink = MemorySink()
     source.start(sink)
     try:
-        wait_until(lambda: len(sink.frames) == 1)
+        seen_path = tmp_path / "root" / "asiair-seen.json"
+        wait_until(
+            lambda: len(sink.frames) == 1 and seen_path.exists() and "Light_old_0001.fit" in seen_path.read_text(),
+            detail="old frame was not baselined",
+        )
         assert sink.frames[0].name == "Light_new_0002.fit"
-        seen = (tmp_path / "root" / "asiair-seen.json").read_text()
+        seen = seen_path.read_text()
         assert "Light_old_0001.fit" in seen
         assert "baseline" in seen
     finally:

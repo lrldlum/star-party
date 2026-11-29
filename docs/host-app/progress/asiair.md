@@ -18,12 +18,12 @@ Read-only ASIAIR discovery, share pick, watch, pull and reconnect: `host.asiair.
 - Rebased onto `host-app-alpha` `6035c2f` (network PR #8). `host/tests/test_stubs.py` expects the real ASIAIR source and the real `NetworkManager` (port 9, bind `127.0.0.1`). `HOST_STUBS=1` still returns both stubs. Nothing of ours remains under `host/platform/tests`.
 - Not ported: `sendToAsiair.ts` (writes; forbidden), the phone upload queue (uploader owns `FrameSink`), `v5Sync.unit.test.ts` (party viewer, not the pull engine), NTLM/MD4 vectors (smbprotocol does that).
 
-- `host/asiair/tests` and `host/tests` are packages so their conftest modules are not the bare name `conftest`. `host/platform/tests` is alpha's (`test_windows.py` only). Keep `host/asiair/tests/test_conftest_package.py` until PR #9 lands `host/tests/test_conftest_packages.py`.
+- `host/asiair/tests` is a package. Core's `host/tests/test_conftest_packages.py` (PR #9) is the guard; the ASIAIR copy is gone.
+- The rebase onto network did not change the pull path. Full `pytest host backend` failed because `frames_pulled` was incremented after `sink.accept` returned, and the baseline was written only when that older file was visited. Directory order can deliver the new light first. The count is now visible inside `accept`, and the baseline test waits until the old name is stored.
 - Q-03: a copied Autorun/Plan tree is not an automatic ASIAIR. mDNS/Bonjour names that contain asiair, and the hotspot gateway 10.0.0.1, rank first. A host whose hostname or NetBIOS name is not an ASIAIR name is recorded as "possible ASIAIR, confirm" and is not pulled unless `manual_host` selects it. `test_q03_a_nas_with_a_copied_tree_is_not_auto_picked`.
 - QA bridge findings are in `138504d` and locked by `host/asiair/tests/test_qa_findings.py`: BR-2 shared read (`share_access='rwd'`), BR-6 three polls 2.0 s apart plus block size and header size, BR-5 cache reset and backoff, BR-3 Autorun/Plan or an asiair mDNS name, BR-4 Udisk Images and re-list on reconnect, BR-7 header first, BR-1 `require_secure_negotiate=False`, F-01 port precedence, BR-8 resume from the spool offset. The share stays read-only.
 
 ## Next
-- Drop `host/asiair/tests/test_conftest_package.py` once PR #9 merges `host/tests/test_conftest_packages.py`.
 - Real ASIAIR guest SMB on Justin's TUF and M1 (Local Network permission, hotspot `10.0.0.1` and a LAN address). This VM has no ASIAIR.
 - QA can run `scripts/asiair_sim.py` (real smbd on `10.0.0.1` / `127.0.0.23`, decoy `127.0.0.22`). The fake transport covers that layout here.
 

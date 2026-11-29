@@ -430,23 +430,30 @@ class AsiairSourceImpl:
             remote_key=remote_key,
             mtime=stable.mtime_ns / 1e9,
         )
+        with self._lock:
+            previous_at = self._status.last_frame_at
+            self._status.frames_pulled += 1
+            self._status.last_frame_at = self._clock.now()
         try:
             self._sink.accept(frame)
         except SinkRetryable as exc:
+            with self._lock:
+                self._status.frames_pulled -= 1
+                self._status.last_frame_at = previous_at
             wait = exc.retry_after_s if exc.retry_after_s is not None else float(self._cfg["backoff_s"][0])
             self._retry_at[remote_key] = self._clock.now() + wait
             self._update(last_error=str(exc), current_file=item.name)
             return
         except SinkRejected as exc:
+            with self._lock:
+                self._status.frames_pulled -= 1
+                self._status.last_frame_at = previous_at
             self._seen.remember(share_name, item.path, stable.size, stable.mtime_ns, copied.sha256)
             self._discard(spool, meta)
             self._update(last_error=str(exc), current_file=None, current_bytes=0, current_total=0)
             return
         self._seen.remember(share_name, item.path, stable.size, stable.mtime_ns, copied.sha256)
         self._discard(spool, meta)
-        with self._lock:
-            self._status.frames_pulled += 1
-            self._status.last_frame_at = self._clock.now()
         self._update(last_error=None, current_file=None, current_bytes=0, current_total=0, state="connected")
 
     def _reopen(self) -> None:
