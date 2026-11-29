@@ -39,6 +39,9 @@ The 6×52 MB and throttle tests were not re-run; they do not open the status pag
 ## Sent-store per party (QA F-06)
 Lines are `host<TAB>party_id<TAB>sha256`. The same frame can upload to another party. A bare sha256 line is migrated onto the saved session's host and party. Fail before: `test_same_frame_is_sent_to_a_second_party` saw 1 stream start (`assert 1 == 2`). Pass after: that test is in `python3 -m pytest host/uploader/tests -q -k "not six and not throttled"` — 20 passed in 10.17 s. ASIAIR connect imports `host.asiair.create_source` and does not copy share access, settle, or reconnect.
 
+## Pytest package
+`host/uploader/tests/__init__.py` makes that conftest `host.uploader.tests.conftest` so it does not shadow `backend/tests/conftest.py` under `pytest host backend`. `host/uploader/__init__.py` was already present.
+
 ## Next
 - When `host.asiair` lands, run the read-only tripwire against `scripts/smb_write_sim.py` through `create_source`.
 - Real-hardware check still open: a real ASIAIR share, and the same stream on Justin's TUF or M1. No GPU work in this area.
