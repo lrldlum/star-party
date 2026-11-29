@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import os
 import secrets
 import time
@@ -83,31 +84,58 @@ class HostState:
     version: str = __version__
 
 
+def _coarse_rate_key(key: str) -> str:
+    """Share one lock per IPv4 /24 and per IPv6 /64. Other keys stay as written."""
+    prefix = ""
+    body = key
+    if key.startswith("ip:"):
+        prefix = "ip:"
+        body = key[3:]
+    try:
+        parsed = ipaddress.ip_address(body)
+    except ValueError:
+        return key
+    if parsed.version == 4:
+        network = ipaddress.ip_network(f"{parsed}/24", strict=False)
+    else:
+        network = ipaddress.ip_network(f"{parsed}/64", strict=False)
+    return f"{prefix}{network.network_address}/{network.prefixlen}"
+
+
 class _Gate:
     """A small failure limiter.
 
     Recent misses stay in ``_hits`` (capped). A key that crosses the limit
-    moves to ``_locked``, an insertion-ordered table capped at ``max_keys``.
-    Evicting a lock is O(1) (oldest expiry, which is the oldest insert when
-    every lock uses the same window). A hit never scans the lock table.
+    moves to ``_locked``, an insertion-ordered table. Expired locks leave
+    from the front in O(1). A live lock is never evicted. When every slot
+    is a live lock, further failures share one overflow lock (still a 429)
+    instead of dropping a victim. IP keys are coarsened to an IPv4 /24 or
+    an IPv6 /64 so one prefix uses one slot. A hit never scans the lock table.
     """
 
-    max_keys = 256
+    max_keys = 4096
 
     def __init__(self, limit: int, window_s: float = 60.0) -> None:
         self.limit = limit
         self.window_s = window_s
         self._hits: dict[str, list[float]] = {}
         self._locked: OrderedDict[str, float] = OrderedDict()
+        self._overflow_expiry: Optional[float] = None
 
     def hit(self, key: str) -> Optional[float]:
+        key = _coarse_rate_key(key)
         now = time.monotonic()
         self._expire_locks(now)
+        if self._overflow_expiry is not None and self._overflow_expiry <= now:
+            self._overflow_expiry = None
         expiry = self._locked.get(key)
         if expiry is not None:
             if expiry > now:
                 return max(1.0, expiry - now)
             self._locked.pop(key, None)
+        if len(self._locked) >= self.max_keys:
+            self._overflow_expiry = now + self.window_s
+            return max(1.0, self.window_s)
         hits = [stamp for stamp in self._hits.get(key, []) if now - stamp < self.window_s]
         if len(hits) >= self.limit:
             expiry = (hits[0] if hits else now) + self.window_s
@@ -122,9 +150,13 @@ class _Gate:
     def _remember_lock(self, key: str, expiry: float) -> None:
         if key in self._locked:
             self._locked.pop(key)
+            self._locked[key] = expiry
+            return
+        if len(self._locked) >= self.max_keys:
+            if self._overflow_expiry is None or expiry > self._overflow_expiry:
+                self._overflow_expiry = expiry
+            return
         self._locked[key] = expiry
-        while len(self._locked) > self.max_keys:
-            self._locked.popitem(last=False)
 
     def _expire_locks(self, now: float) -> None:
         while self._locked:

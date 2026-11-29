@@ -119,15 +119,20 @@ def test_new25_origin_pin_cannot_be_the_host_or_uploader_port(managers, caplog) 
     while uploader in {port, DEFAULT_PORT, DEFAULT_UPLOADER_PORT}:
         uploader = free_port()
     cases = [
-        ({"port": port, "tunnel": {"origin_port": port}}, port),
-        ({"port": port, "tunnel": {"origin_port": DEFAULT_UPLOADER_PORT}}, DEFAULT_UPLOADER_PORT),
-        ({"port": port, "tunnel": {"origin_port": DEFAULT_PORT}}, DEFAULT_PORT),
+        ({"port": port, "tunnel": {"origin_port": port}}, port, "host"),
+        (
+            {"port": port, "tunnel": {"origin_port": DEFAULT_UPLOADER_PORT}},
+            DEFAULT_UPLOADER_PORT,
+            "uploader",
+        ),
+        ({"port": port, "tunnel": {"origin_port": DEFAULT_PORT}}, DEFAULT_PORT, str(DEFAULT_PORT)),
         (
             {"port": port, "status_port": uploader, "tunnel": {"origin_port": uploader}},
             uploader,
+            "uploader",
         ),
     ]
-    for config, pinned in cases:
+    for config, pinned, clash in cases:
         caplog.clear()
         caplog.set_level(logging.WARNING, logger="host.network")
         manager = create_manager(config, FakePlatform(), port)
@@ -140,8 +145,14 @@ def test_new25_origin_pin_cannot_be_the_host_or_uploader_port(managers, caplog) 
         else:
             assert manager.origin_port != DEFAULT_UPLOADER_PORT
         assert config["tunnel"]["origin_port"] == pinned
-        assert "tunnel.origin_port" in caplog.text
-        assert "ephemeral" in caplog.text
+        warning = next(
+            record.getMessage()
+            for record in caplog.records
+            if "tunnel.origin_port" in record.getMessage()
+        )
+        assert "ephemeral" in warning
+        assert "clashes" in warning
+        assert clash in warning
 
 
 def test_new24_origin_listens_only_while_the_tunnel_is_up(managers, tmp_path, monkeypatch) -> None:

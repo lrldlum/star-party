@@ -324,6 +324,22 @@ def _reserved_ports(config: Mapping[str, object] | None, host_port: int) -> set[
     return {port for port in reserved if port > 0}
 
 
+def _clash_names(port: int, config: Mapping[str, object] | None, host_port: int) -> str:
+    """Which reserved port a pin collides with: host, uploader, or 8741."""
+    names: list[str] = []
+    if port == DEFAULT_PORT:
+        names.append(str(DEFAULT_PORT))
+    if port == int(host_port):
+        names.append("host")
+    try:
+        uploader = int(resolve_uploader_port(config))
+    except Exception:
+        uploader = DEFAULT_UPLOADER_PORT
+    if port == uploader:
+        names.append("uploader")
+    return ", ".join(names) if names else "a reserved port"
+
+
 def _pinned_origin(config: Mapping[str, object], host_port: int) -> int | None:
     """``tunnel.origin_port`` when the user set a usable pin. None means ephemeral.
 
@@ -344,8 +360,9 @@ def _pinned_origin(config: Mapping[str, object], host_port: int) -> int | None:
         return None
     if port in _reserved_ports(config, host_port):
         _LOG.warning(
-            "tunnel.origin_port %s is reserved. Using an ephemeral port.",
+            "tunnel.origin_port %s clashes with %s. Using an ephemeral port.",
             port,
+            _clash_names(port, config, host_port),
         )
         return None
     return port
