@@ -51,6 +51,44 @@ def test_invalid_env_does_not_fall_through_to_8741():
     assert "config.json" in str(exc.value)
 
 
+def test_fallback_applies_to_the_env_port():
+    requested = 25000
+    assert requested != 8741
+    calls = []
+
+    def opener(host, port, timeout_s):
+        calls.append(port)
+        if port == requested:
+            raise OSError("busy")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind((host, 0))
+        return sock
+
+    cfg = {"port": 1111, "port_fallback": True}
+    env = {"STARPARTY_PORT": str(requested)}
+    assert resolve_port(cfg, env) == requested
+    from host.core.ports import port_fallback_enabled
+    sock = bind_host_socket("127.0.0.1", resolve_port(cfg, env), fallback=port_fallback_enabled(cfg), opener=opener)
+    sock.close()
+    assert calls[0] == requested
+    assert calls[1] == requested + 1
+    assert requested + 10 >= calls[-1] >= requested + 1
+
+
+def test_smb_uploader_and_metrics_precedence():
+    from host.core.ports import resolve_metrics_port, resolve_smb_port, resolve_uploader_port
+    assert resolve_smb_port({}) == 445
+    assert resolve_smb_port({"asiair": {"smb_port": 1445}}) == 1445
+    assert resolve_smb_port({"asiair": {"smb_port": 1445}}, {"STARPARTY_ASIAIR_SMB_PORT": "2445"}) == 2445
+    assert resolve_uploader_port({}) == 8742
+    assert resolve_uploader_port({"uploader": {"status_port": 9000}}) == 9000
+    assert resolve_uploader_port({"status_port": 9001, "uploader": {"status_port": 9000}}) == 9001
+    assert resolve_uploader_port({"status_port": 9001}, {"STARPARTY_UPLOADER_PORT": "9002"}) == 9002
+    assert resolve_metrics_port({"tunnel": {}}) is None
+    assert resolve_metrics_port({"tunnel": {"metrics_port": None}}) is None
+    assert resolve_metrics_port({"tunnel": {"metrics_port": 20391}}) == 20391
+
+
 def test_port_in_use_fails_quickly_and_names_the_override():
     port = _free_port()
     assert port != 8741

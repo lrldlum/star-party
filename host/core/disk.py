@@ -49,9 +49,35 @@ class DiskMonitor:
         self._used = 0
         self._used_at = 0.0
         self._paused = False
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
 
     def note_write(self, nbytes: int) -> None:
         self._used += max(0, int(nbytes))
+
+    def recheck(self) -> dict:
+        """The 30 s tick: rescan when due, and pause or resume ingest from the result."""
+        return self.snapshot()
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="disk-recheck", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval_s):
+            try:
+                self.recheck()
+            except Exception:
+                continue
 
     def snapshot(self, *, now: Optional[float] = None) -> dict:
         moment = self.clock() if now is None else now
@@ -103,7 +129,18 @@ class DiskMonitor:
 def install_monitor(monitor: Optional[DiskMonitor]) -> None:
     global _MONITOR
     with _LOCK:
+        previous = _MONITOR
         _MONITOR = monitor
+    if previous is not None and previous is not monitor:
+        previous.stop()
+    if monitor is not None:
+        monitor.start()
+
+
+def note_host_write(nbytes: int) -> None:
+    monitor = current_monitor()
+    if monitor is not None and nbytes:
+        monitor.note_write(nbytes)
 
 
 def current_monitor() -> Optional[DiskMonitor]:

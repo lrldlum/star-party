@@ -13,7 +13,6 @@ import os
 import sys
 from pathlib import Path
 
-from host.core.app import build_state, create_app
 from host.core.config import load_config
 from host.core.log import configure_host_log
 from host.core.ports import PortError, bind_host_socket, chosen_port, port_fallback_enabled, resolve_port
@@ -67,6 +66,7 @@ def _prepare(argv: list[str] | None):
         slots = platform.default_max_concurrent_stacks()
     os.environ["HOST_MAX_CONCURRENT_STACKS"] = str(int(slots))
     logger = configure_host_log(root / "logs", [secrets_data["host_key"], secrets_data["jwt_secret"]])
+    from host.core.app import build_state, create_app
     state = build_state(
         root=root,
         config=config,
@@ -96,8 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     args, app, sock, state = prepared
     public, admin = console_lines(state.port, state.secrets["host_key"])
-    print(public)
-    print(admin)
+    print(public, flush=True)
+    print(admin, flush=True)
     state.log.info(public)
     if not args.no_browser:
         try:

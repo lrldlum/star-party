@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import uuid
 import struct
 import zlib
@@ -44,7 +45,25 @@ def write_master_fits(path, image: np.ndarray, *, meta: dict) -> Path:
         hdr[str(key)[:8]] = _ascii(v) if isinstance(v, str) else v
     for line in meta.get("history", []):
         hdr.add_history(_ascii(line, 70))
-    fits.writeto(path, payload, hdr, overwrite=True)
+    if not isinstance(path, (str, Path)):
+        fits.writeto(path, payload, hdr, overwrite=True)
+        return path
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # writeto(overwrite=True) truncates the destination first. A reader then sees a
+    # missing or partial FITS (no FILTER card) until the new bytes land.
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        fits.writeto(tmp, payload, hdr, overwrite=True)
+        with open(tmp, "rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     return path
 
 

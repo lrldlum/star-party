@@ -29,7 +29,7 @@ def default_config() -> dict:
         "min_free_gb": 5,
         "lan_mode": False,
         "lan_address": None,
-        "tunnel": {"enabled": False},
+        "tunnel": {"enabled": False, "metrics_port": None},
         "stack_backend": "auto",
         "max_concurrent_stacks": None,
         "party": {"name": None, "target": None},
@@ -42,6 +42,7 @@ def default_config() -> dict:
             "settle_max_wait_s": 120,
             "backfill_minutes": 10,
             "folder_fallback": None,
+            "smb_port": None,
             "backoff_s": [1, 2, 4, 8, 16, 30, 60],
         },
         "limits": {
@@ -51,8 +52,9 @@ def default_config() -> dict:
             "invite_max_ttl_min": 10080,
             "invite_default_max_uses": 10,
             "guest_session_days": 7,
+            "member_uploads_per_min": 60,
         },
-        "uploader": {"target": None, "source": "asiair", "folder": None},
+        "uploader": {"target": None, "source": "asiair", "folder": None, "status_port": None},
     }
 
 

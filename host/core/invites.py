@@ -9,6 +9,7 @@ Both paths hash the token before branching.
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 from base64 import urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
@@ -32,7 +33,20 @@ class InviteError(Exception):
         self.reason = reason
 
 
-def _utcnow() -> datetime:
+def clock_from_env() -> datetime:
+    """Wall clock, unless tests set STARPARTY_TEST_MODE=1 and STARPARTY_TEST_NOW.
+
+    The override is ignored when test mode is off, so a leftover env var cannot
+    shift a real install.
+    """
+    if os.environ.get("STARPARTY_TEST_MODE") == "1":
+        raw = (os.environ.get("STARPARTY_TEST_NOW") or "").strip()
+        if raw:
+            text = raw.replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(text)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(timezone.utc)
     return datetime.now(timezone.utc)
 
 
@@ -55,15 +69,18 @@ def _iso(dt: datetime) -> str:
 
 
 class InviteBook:
-    def __init__(self, now: Optional[Callable[[], datetime]] = None, guest_session_days: int = 7) -> None:
-        self._now = now or _utcnow
+    def __init__(self, now: Optional[Callable[[], datetime]] = None, guest_session_days: int = 7, store=None) -> None:
+        self._now = now or clock_from_env
         self.guest_session_days = guest_session_days
+        self.store = store
         self.party_open = True
         self._party_ended = False
         self._by_id: dict[str, dict] = {}
         self._by_hash: dict[str, str] = {}
         self.devices: dict[str, dict] = {}
         self._next_user = 2
+        if store is not None:
+            self._load_store()
 
     def now(self) -> datetime:
         current = self._now()
@@ -100,6 +117,8 @@ class InviteBook:
             "uses": 0,
             "revoked_at": None,
         }
+        if self.store is not None:
+            self.store.insert_invite(row)
         self._by_id[invite_id] = row
         self._by_hash[row["token_hash"]] = invite_id
         return {
@@ -111,6 +130,15 @@ class InviteBook:
             "uses": 0,
             "party_id": party_id,
         }
+
+    def _load_store(self) -> None:
+        invites, devices = self.store.load()
+        for row in invites:
+            self._by_id[row["id"]] = row
+            self._by_hash[row["token_hash"]] = row["id"]
+        for device in devices:
+            self.devices[device["token_hash"]] = device
+            self._next_user = max(self._next_user, int(device["user_id"]) + 1)
 
     def _row_for(self, token: str) -> Optional[dict]:
         digest = token_hash(token or "")
@@ -137,13 +165,19 @@ class InviteBook:
         reason = self._reason(row)
         if reason is not None:
             raise InviteError(410, GENERIC, reason)
-        row["uses"] += 1
         device = secrets.token_urlsafe(32)
-        user_id = self._next_user
-        self._next_user += 1
-        self.devices[token_hash(device)] = {
+        expires = self.now() + timedelta(days=self.guest_session_days)
+        digest = token_hash(device)
+        if self.store is not None:
+            user_id, uses = self.store.record_redeem(row["id"], device_name, digest, expires, stack_id)
+            row["uses"] = uses
+        else:
+            row["uses"] += 1
+            user_id = self._next_user
+            self._next_user += 1
+        self.devices[digest] = {
             "invite_id": row["id"],
-            "expires_at": self.now() + timedelta(days=self.guest_session_days),
+            "expires_at": expires,
             "revoked": False,
             "display_name": device_name or "Guest",
             "user_id": user_id,
@@ -181,6 +215,7 @@ class InviteBook:
                 "uses": row["uses"],
                 "revoked": row["revoked_at"] is not None or self._party_ended,
                 "state": state,
+                "revoke_url": f"/host/api/invites/{row['id']}",
             })
         return out
 
@@ -192,6 +227,8 @@ class InviteBook:
         for device in self.devices.values():
             if device["invite_id"] == invite_id:
                 device["revoked"] = True
+        if self.store is not None:
+            self.store.revoke_invite(invite_id, row["revoked_at"])
         return True
 
     def end_party(self) -> None:
@@ -203,6 +240,8 @@ class InviteBook:
                 row["revoked_at"] = now
         for device in self.devices.values():
             device["revoked"] = True
+        if self.store is not None:
+            self.store.end_party(now)
 
     def open_party(self) -> None:
         """A new party can issue new invites. Invites already revoked stay revoked."""

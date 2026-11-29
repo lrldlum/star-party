@@ -26,7 +26,18 @@ def assert_host_jwt_secret(secret: str) -> None:
 def load_or_create_secrets(path: Path) -> dict:
     path = Path(path)
     if path.exists():
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise SecretError(
+                "secrets.json is unreadable or not valid JSON. "
+                "Delete it and start Star Party Host again."
+            ) from None
+        if not isinstance(data, dict):
+            raise SecretError(
+                "secrets.json is unreadable or not valid JSON. "
+                "Delete it and start Star Party Host again."
+            )
     else:
         data = {
             "host_key": secrets.token_urlsafe(32),
@@ -42,13 +53,18 @@ def load_or_create_secrets(path: Path) -> dict:
 
 
 def _write_private(path: Path, data: dict) -> None:
+    """Create the temp file as mode 0600. chmod-after-write leaves a window."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    payload = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            fd = -1
+    finally:
+        if fd >= 0:
+            os.close(fd)
     os.replace(tmp, path)
     try:
         os.chmod(path, 0o600)

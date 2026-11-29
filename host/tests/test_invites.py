@@ -109,6 +109,45 @@ def test_unknown_and_expired_both_hash_before_branching(monkeypatch):
     assert calls["n"] > after_known
 
 
+def test_expiry_uses_expires_at_and_the_test_clock(monkeypatch, tmp_path):
+    monkeypatch.setenv("STARPARTY_TEST_NOW", "1999-01-01T00:00:00Z")
+    client, _state = _app(tmp_path)
+    made = client.post("/host/api/invites", json={"ttl_minutes": 5})
+    token = made.json()["token"]
+    assert client.post("/host/api/public/redeem", json={"token": token, "device_name": "Sam"}).status_code == 200
+    monkeypatch.setenv("STARPARTY_TEST_MODE", "1")
+    monkeypatch.setenv("STARPARTY_TEST_NOW", "2026-06-01T00:00:00Z")
+    client, _state = _app(tmp_path)
+    made = client.post("/host/api/invites", json={"ttl_minutes": 5})
+    token = made.json()["token"]
+    assert made.json()["expires_at"] == "2026-06-01T00:05:00Z"
+    monkeypatch.setenv("STARPARTY_TEST_NOW", "2026-06-01T00:05:00Z")
+    expired = client.post("/host/api/public/redeem", json={"token": token, "device_name": "Sam"})
+    assert expired.status_code == 410
+    assert expired.json()["reason"] == "expired"
+
+
+def test_admin_revoke_with_host_key(tmp_path):
+    client, state = _app(tmp_path)
+    made = client.post("/host/api/invites", json={"max_uses": 2})
+    invite_id = made.json()["id"]
+    token = made.json()["token"]
+    listed = client.get("/host/api/invites").json()["invites"][0]
+    assert listed["revoke_url"] == f"/host/api/invites/{invite_id}"
+    bare = TestClient(client.app, base_url="http://127.0.0.1:32111")
+    assert bare.delete(f"/host/api/invites/{invite_id}").status_code == 401
+    revoked = bare.delete(
+        f"/host/api/invites/{invite_id}",
+        headers={"Authorization": f"Bearer {state.secrets['host_key']}"},
+    )
+    assert revoked.status_code == 200
+    assert revoked.json() == {"ok": True}
+    assert not any(row["id"] == invite_id and not row["revoked"] for row in state.invites.list_public())
+    again = client.post("/host/api/public/redeem", json={"token": token, "device_name": "Sam"})
+    assert again.status_code == 410
+    assert again.json()["reason"] == "revoked"
+
+
 def test_http_redeem_404_410_and_rate_limit(tmp_path):
     client, state = _app(tmp_path)
     made = client.post("/host/api/invites", json={"label": "Sam", "ttl_minutes": 30, "max_uses": 1})
@@ -129,13 +168,20 @@ def test_http_redeem_404_410_and_rate_limit(tmp_path):
     assert not state.invites.token_usable(device)
 
     fresh = client.post("/host/api/invites", json={"max_uses": 1}).json()["token"]
-    for _ in range(7):
-        client.post("/host/api/public/redeem", json={"token": "spi_" + "d" * 32, "device_name": "x"})
-    blocked = client.post("/host/api/public/redeem", json={"token": fresh, "device_name": "x"})
+    repeated = "spi_" + "d" * 32
+    for _ in range(10):
+        assert client.post("/host/api/public/redeem", json={"token": repeated, "device_name": "x"}).status_code == 404
+    blocked = client.post("/host/api/public/redeem", json={"token": repeated, "device_name": "x"})
     assert blocked.status_code == 429
     assert blocked.headers.get("retry-after")
-
-    page = client.get("/join", params={"invite": fresh}, follow_redirects=False)
+    other = client.post("/host/api/public/redeem", json={"token": fresh, "device_name": "x"})
+    assert other.status_code == 200
+    joined = client.post("/host/api/invites", json={"max_uses": 1}).json()["token"]
+    preview = client.get("/join", params={"invite": joined}, follow_redirects=False)
+    assert preview.status_code == 200
+    assert "Join" in preview.text
+    assert "st_session" not in preview.headers.get("set-cookie", "")
+    page = client.post("/join", data={"invite": joined}, follow_redirects=False)
     assert page.status_code == 302
     assert page.headers["location"].startswith("/party/")
     assert "st_session" in page.headers["set-cookie"]

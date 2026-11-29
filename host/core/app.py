@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 import secrets
 import time
 from dataclasses import asdict, dataclass, field
@@ -16,6 +17,8 @@ from pydantic import BaseModel, Field
 from host import __version__
 from host.contracts import API_VERSION
 from host.core.disk import DiskMonitor, install_monitor
+from host.core.limits import GuestBuckets
+from host.core.ports import resolve_metrics_port
 from host.core.factories import load_asiair, load_network, load_uploader
 from host.core.invites import GENERIC, InviteBook, InviteError
 from host.core.stubs import NoPrivateAddress
@@ -115,7 +118,12 @@ def build_state(
         mtime = config_path.stat().st_mtime
     except OSError:
         mtime = 0.0
-    invites = InviteBook(guest_session_days=int((config.get("limits") or {}).get("guest_session_days") or 7))
+    from host.core.invite_store import open_sqlite_invite_store
+    store = open_sqlite_invite_store()
+    invites = InviteBook(
+        guest_session_days=int((config.get("limits") or {}).get("guest_session_days") or 7),
+        store=store,
+    )
     state = HostState(
         root=root,
         data_dir=data,
@@ -131,6 +139,8 @@ def build_state(
         uploader=load_uploader(root / "uploader", platform, config, stubs=stubs),
         invites=invites,
     )
+    if store is not None:
+        state.party = store.latest_open_party()
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     install_monitor(monitor)
     state.disk = monitor  # type: ignore[attr-defined]
@@ -143,10 +153,75 @@ def _same(left: str, right: str) -> bool:
     return hmac.compare_digest(left, right)
 
 
+def _guest_bucket(request: Request, invite_token: str | None = None) -> str:
+    """Rate-limit key: one bucket per invite or device token, not per tunnel IP."""
+    if invite_token:
+        return "invite:" + invite_token
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        return "device:" + header[7:].strip()
+    cookie = request.cookies.get("st_session") or ""
+    if cookie:
+        return "device:" + cookie
+    query = request.query_params.get("invite") or ""
+    if query:
+        return "invite:" + query
+    return "anonymous"
+
+
 def _client_ip(request: Request) -> str:
     if request.client and request.client.host:
         return request.client.host
     return "local"
+
+
+def _public_rate_key(request: Request, invite_token: str | None = None) -> str:
+    """Per invite or device token. With no token, the tunnel listener uses
+    Cf-Connecting-IP and the LAN listener uses the client address.
+    """
+    if invite_token:
+        return "invite:" + invite_token
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            return "device:" + token
+    cookie = request.cookies.get("st_session") or ""
+    if cookie:
+        return "device:" + cookie
+    query = request.query_params.get("invite") or ""
+    if query:
+        return "invite:" + query
+    client = _client_ip(request)
+    via_tunnel = client in {"127.0.0.1", "::1", "localhost", "testclient"}
+    connecting = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
+    if via_tunnel and connecting:
+        return "ip:" + connecting
+    return "ip:" + client
+
+
+_REVOKE_HOOK = """
+<script>
+window.starpartyHost = window.starpartyHost || {
+  revokeInvite: function (id) {
+    return fetch("/host/api/invites/" + encodeURIComponent(id), {
+      method: "DELETE",
+      credentials: "same-origin"
+    });
+  }
+};
+</script>
+"""
+
+
+def _with_port(html: str, port: int) -> str:
+    page = html.replace("__STARPARTY_PORT__", str(port))
+    if "revokeInvite" not in page:
+        if "</body>" in page:
+            page = page.replace("</body>", _REVOKE_HOOK + "</body>", 1)
+        else:
+            page += _REVOKE_HOOK
+    return page
 
 
 def _static_index() -> str:
@@ -185,6 +260,7 @@ def _status(state: HostState) -> dict:
     sink = state.uploader.status()
     lan = asdict(state.network.lan_info())
     tunnel = asdict(state.network.tunnel_info())
+    tunnel["metrics_port"] = resolve_metrics_port(state.config)
     paused = asiair.get("paused_reason") or sink.paused_reason
     stacks = []
     if party:
@@ -284,13 +360,20 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         def api_health():
             return {"ok": True, "service": "stacktogether"}
 
-    public = _Gate(30)
+    public = GuestBuckets(
+        int(os.environ.get("STARPARTY_PUBLIC_PER_TOKEN", "30")),
+        int(os.environ.get("STARPARTY_PUBLIC_GLOBAL", "300")),
+    )
     failures = _Gate(3)
-    redeem_gate = _Gate(10)
+    redeem_gate = GuestBuckets(
+        int(os.environ.get("STARPARTY_REDEEM_PER_TOKEN", "10")),
+        int(os.environ.get("STARPARTY_REDEEM_GLOBAL", "100")),
+    )
 
+    @app.get("/health")
     @app.get("/host/api/health")
     def host_health(request: Request):
-        retry = public.hit(_client_ip(request))
+        retry = public.hit(_public_rate_key(request))
         if retry is not None:
             raise _too_many(retry)
         return {
@@ -299,6 +382,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "version": state.version,
             "api_version": API_VERSION,
             "mode": "host",
+            "network": {"port": state.port},
         }
 
     @app.post("/host/api/session")
@@ -344,15 +428,18 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def put_party(body: PartyBody, request: Request):
         _require_admin(state, request)
         if state.party is None or state.party.get("status") == "closed":
-            state.party = {
-                "id": 1 if state.party is None else state.party["id"] + 1,
-                "name": body.name,
-                "target": body.target,
-                "stack_id": secrets.token_hex(6),
-                "status": "open",
-                "members": 1,
-                "subs": 0,
-            }
+            if state.invites.store is not None:
+                state.party = state.invites.store.ensure_party(body.name, body.target)
+            else:
+                state.party = {
+                    "id": 1 if state.party is None else state.party["id"] + 1,
+                    "name": body.name,
+                    "target": body.target,
+                    "stack_id": secrets.token_hex(6),
+                    "status": "open",
+                    "members": 1,
+                    "subs": 0,
+                }
             state.invites.open_party()
         else:
             state.party["name"] = body.name
@@ -433,16 +520,47 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _require_admin(state, request)
         return {"invites": state.invites.list_public()}
 
-    @app.delete("/host/api/invites/{invite_id}")
-    def delete_invite(invite_id: str, request: Request):
+    def _revoke_invite(invite_id: str, request: Request):
         _require_admin(state, request)
         if not state.invites.revoke(invite_id):
             raise HTTPException(status_code=404, detail="Unknown invite")
         return {"ok": True}
 
+    @app.delete("/host/api/invites/{invite_id}")
+    def delete_invite(invite_id: str, request: Request):
+        return _revoke_invite(invite_id, request)
+
+    @app.delete("/api/host/invites/{invite_id}")
+    def delete_invite_for_webui(invite_id: str, request: Request):
+        """Admin revoke the host page button calls. Same host-key check as the other admin routes."""
+        return _revoke_invite(invite_id, request)
+
+    def _join_page(invite: str) -> HTMLResponse:
+        from html import escape
+        safe = escape(invite or "", quote=True)
+        body = (
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<title>Join the party</title></head><body>"
+            "<p>Join this star party on this device.</p>"
+            "<form method=\"post\" action=\"/join\">"
+            f"<input type=\"hidden\" name=\"invite\" value=\"{safe}\">"
+            "<button type=\"submit\">Join</button></form></body></html>"
+        )
+        return HTMLResponse(body)
+
     @app.get("/join")
-    def join(request: Request, invite: str = ""):
-        retry = public.hit(_client_ip(request))
+    def join_page(request: Request, invite: str = ""):
+        """A link preview must not redeem. The page posts to redeem."""
+        retry = public.hit(_public_rate_key(request, invite))
+        if retry is not None:
+            raise _too_many(retry)
+        return _join_page(invite)
+
+    @app.post("/join")
+    async def join_submit(request: Request):
+        form = await request.form()
+        invite = str(form.get("invite") or request.query_params.get("invite") or "")
+        retry = public.hit(_public_rate_key(request, invite))
         if retry is not None:
             raise _too_many(retry)
         try:
@@ -457,8 +575,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
     @app.post("/host/api/public/redeem")
     def redeem(body: RedeemBody, request: Request):
-        ip = _client_ip(request)
-        retry = redeem_gate.hit(ip)
+        retry = redeem_gate.hit(_guest_bucket(request, body.token))
         if retry is not None:
             raise _too_many(retry)
         try:
@@ -480,14 +597,12 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.get("/host")
     @app.get("/host/")
     def host_page():
-        html = _static_index().replace("__STARPARTY_PORT__", str(state.port))
-        return HTMLResponse(html)
+        return HTMLResponse(_with_port(_static_index(), state.port))
 
     @app.get("/host/{asset_path:path}")
     def host_asset(asset_path: str):
         if asset_path in {"", "index.html"}:
-            html = _static_index().replace("__STARPARTY_PORT__", str(state.port))
-            return HTMLResponse(html)
+            return HTMLResponse(_with_port(_static_index(), state.port))
         root = _static_root().resolve()
         target = (root / asset_path).resolve()
         if target != root and root not in target.parents:

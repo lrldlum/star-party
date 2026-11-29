@@ -9,7 +9,6 @@ then, and the implementation CI runs on Linux.
 
 from __future__ import annotations
 
-import fcntl
 import os
 import shutil
 import socket
@@ -35,7 +34,13 @@ from host.platform.cloudflared import (  # noqa: F401  (re-exported for setup pa
 
 @contextmanager
 def posix_file_lock(path: Path) -> Iterator[None]:
-    """Exclusive lock via fcntl.flock. Same process, different fds block."""
+    """Exclusive lock via fcntl.flock. Same process, different fds block.
+
+    Imported here so ``import host.platform`` works on Windows, where fcntl
+    does not exist. Windows uses its own lock.
+    """
+    import fcntl
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fh = open(path, "a+")
