@@ -179,12 +179,7 @@ def run_smoke_flow(base_url: str, home: Path, process: subprocess.Popen[bytes] |
     reason = str(backend.get("reason") or "")
     if backend.get("max_concurrent_stacks") != 1:
         raise SmokeFailure("max concurrent stacks was not 1")
-    if active == "cpu" and not (
-        reason.startswith("no Metal device")
-        or reason.startswith("Metal not usable")
-        or reason.startswith("MLX not available")
-        or reason == "STACK_BACKEND=cpu"
-    ):
+    if active == "cpu" and reason not in {"metal unavailable, CPU", "STACK_BACKEND=cpu"} and not str(reason).startswith("MLX not available"):
         raise SmokeFailure("auto probe did not record a clean CPU fallback")
     if active == "metal" and reason != "ok":
         raise SmokeFailure("auto probe selected Metal without a clean result")
@@ -269,12 +264,12 @@ def main(argv: list[str] | None = None) -> int:
         if (home / "host.pid").exists():
             raise SmokeFailure("pidfile was left behind")
         log_text = (home / "logs" / "host.log").read_text(encoding="utf-8")
-        if "mlx_imported=yes" not in log_text:
-            raise SmokeFailure("MLX was not bundled; the auto probe could not import it")
-        if "cpu fallback: active=cpu reason=no Metal device" not in log_text:
-            raise SmokeFailure("auto probe did not record a clean CPU fallback")
-        if "active=cpu" not in log_text and "active=metal" not in log_text:
-            raise SmokeFailure("auto probe did not record a backend")
+        if "mlx_imported=yes" not in log_text or "mlx=0.32.5" not in log_text:
+            raise SmokeFailure("MLX 0.32.5 was not imported inside the app")
+        if "ImportError" in log_text:
+            raise SmokeFailure("MLX import failed inside the frozen app")
+        if "metal unavailable, CPU" not in log_text:
+            raise SmokeFailure("auto probe did not report metal unavailable, CPU")
     except Exception as exc:  # noqa: BLE001
         log_path = home / "logs" / "host.log"
         log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""

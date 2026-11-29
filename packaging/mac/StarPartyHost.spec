@@ -91,6 +91,12 @@ hiddenimports = [
     "shapely",
     "host.platform.macos",
 ]
+try:
+    from PyInstaller.utils.hooks import collect_submodules
+
+    hiddenimports += [name for name in collect_submodules("mlx") if "test" not in name]
+except Exception:
+    pass
 
 a = Analysis(
     [str(SPECPATH_DIR / "entry.py")],
@@ -101,7 +107,25 @@ a = Analysis(
     hookspath=[str(SPECPATH_DIR / "hooks")],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "pytest", "matplotlib", "PyQt5", "PySide6", "IPython"],
+    excludes=[
+        "tkinter",
+        "pytest",
+        "matplotlib",
+        "PyQt5",
+        "PyQt6",
+        "PySide2",
+        "PySide6",
+        "IPython",
+        "torch",
+        "cupy",
+        "cupyx",
+        "nvidia",
+        "astrometry",
+        "numpy.tests",
+        "scipy.tests",
+        "astropy.tests",
+        "astropy.visualization",
+    ],
     noarchive=False,
 )
 

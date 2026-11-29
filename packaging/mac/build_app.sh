@@ -89,20 +89,7 @@ done
 # beside it, then ad-hoc sign again so dyld accepts the edited binaries.
 # Developer ID signing, when the secrets exist, replaces this signature.
 python3 packaging/mac/fix_mlx_links.py "$APP"
-# MLX loads mlx.metallib from the directory of the running binary and from
-# that directory's Resources folder, and also from beside libmlx.dylib.
-for place in \
-  "$APP/Contents/MacOS/mlx.metallib" \
-  "$APP/Contents/MacOS/Resources/mlx.metallib" \
-  "$APP/Contents/Resources/mlx.metallib" \
-  "$APP/Contents/Frameworks/mlx.metallib" \
-  "$APP/Contents/Frameworks/Resources/mlx.metallib"
-do
-  if ! [ "$METALLIB" -ef "$place" ]; then
-    mkdir -p "$(dirname "$place")"
-    cp "$METALLIB" "$place"
-  fi
-done
+python3 packaging/mac/prune_app.py "$APP"
 codesign --force --deep --sign - "$APP"
 
 python3 packaging/mac/info_plist.py "$APP/Contents/Info.plist" "$VERSION" "$BUILD"

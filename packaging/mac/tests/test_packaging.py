@@ -426,8 +426,8 @@ def test_auto_probe_falls_back_without_raising() -> None:
     from metal_probe import classify_probe, probe_auto, probe_log_line
 
     assert classify_probe(False, False, False, "ImportError") == ("cpu", "MLX not available (ImportError)")
-    assert classify_probe(True, False, False, "") == ("cpu", "no Metal device")
-    assert classify_probe(True, True, False, "RuntimeError") == ("cpu", "Metal not usable (RuntimeError)")
+    assert classify_probe(True, False, False, "") == ("cpu", "metal unavailable, CPU")
+    assert classify_probe(True, True, False, "RuntimeError") == ("cpu", "metal unavailable, CPU")
     assert classify_probe(True, True, True, "") == ("metal", "ok")
     result = probe_auto()
     line = probe_log_line(result)
@@ -441,7 +441,52 @@ def test_auto_probe_falls_back_without_raising() -> None:
         assert result["reason"] == "ok"
     else:
         assert result["active"] == "cpu"
-        assert str(result["reason"]).startswith("no Metal device") or str(result["reason"]).startswith("Metal not usable")
+        assert result["reason"] == "metal unavailable, CPU"
+
+
+def test_host_test_packages_have_init() -> None:
+    root = ROOT / "host"
+    missing = []
+    for conftest in root.rglob("conftest.py"):
+        if not (conftest.parent / "__init__.py").is_file():
+            missing.append(str(conftest.parent.relative_to(ROOT)))
+    assert missing == []
+
+
+def test_prune_drops_tests_cuda_and_static_libs(tmp_path: Path) -> None:
+    from prune_app import duplicate_libraries, prune, should_drop
+
+    app = tmp_path / "Star Party Host.app"
+    (app / "Contents" / "Frameworks" / "scipy" / "tests").mkdir(parents=True)
+    (app / "Contents" / "Frameworks" / "numpy" / "tests").mkdir(parents=True)
+    (app / "Contents" / "Frameworks" / "torch").mkdir(parents=True)
+    (app / "Contents" / "Frameworks" / "nvidia" / "cublas").mkdir(parents=True)
+    (app / "Contents" / "Frameworks").mkdir(parents=True, exist_ok=True)
+    keep = app / "Contents" / "Frameworks" / "libmlx.dylib"
+    extra = app / "Contents" / "Resources" / "libmlx.dylib"
+    extra.parent.mkdir(parents=True)
+    payload = b"same-dylib"
+    keep.write_bytes(payload)
+    extra.write_bytes(payload)
+    (app / "Contents" / "Frameworks" / "scipy" / "tests" / "data.npy").write_bytes(b"t" * 10)
+    (app / "Contents" / "Frameworks" / "numpy" / "tests" / "test_umath.py").write_bytes(b"t")
+    (app / "Contents" / "Frameworks" / "torch" / "libtorch.dylib").write_bytes(b"torch")
+    (app / "Contents" / "Frameworks" / "nvidia" / "cublas" / "libcublas.dylib").write_bytes(b"nv")
+    (app / "Contents" / "Frameworks" / "libfoo.a").write_bytes(b"static")
+    (app / "Contents" / "Resources" / "bin").mkdir(parents=True)
+    (app / "Contents" / "Resources" / "bin" / "cloudflared").write_bytes(payload)
+    assert should_drop(Path("Contents/Frameworks/scipy/tests/data.npy"))
+    assert should_drop(Path("Contents/Frameworks/libfoo.a"))
+    assert not should_drop(Path("Contents/Frameworks/libmlx.dylib"))
+    assert not should_drop(Path("Contents/Resources/bin/cloudflared"))
+    removed_files, removed_bytes = prune(app)
+    assert removed_files >= 5
+    assert removed_bytes > 0
+    assert keep.is_file()
+    assert not extra.exists()
+    assert (app / "Contents" / "Resources" / "bin" / "cloudflared").is_file()
+    assert not (app / "Contents" / "Frameworks" / "torch").exists()
+    assert duplicate_libraries(app) == []
 
 
 def test_mlx_load_path_points_at_the_shipped_library() -> None:

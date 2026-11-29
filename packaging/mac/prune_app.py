@@ -1,0 +1,157 @@
+"""Drop files the Mac host app does not need, then report the largest paths.
+
+The PyInstaller bundle collects whole scientific stacks, including tests and
+static archives, and MLX's metallib is large enough that extra copies dominate
+the .app. This keeps one copy of a duplicated library and removes the rest.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import sys
+from pathlib import Path
+
+_JUNK_PARTS = {
+    "tests",
+    "test",
+    "__pycache__",
+    "testing",
+}
+_JUNK_PREFIXES = (
+    "torch",
+    "cupy",
+    "cupyx",
+    "nvidia",
+    "astrometry",
+    "pyqt",
+    "pyside",
+    "tkinter",
+    "qt",
+)
+
+
+def should_drop(relative: Path) -> bool:
+    """True for test trees, CUDA/Qt leftovers, and static archives."""
+    if relative.suffix == ".a":
+        return True
+    for part in relative.parts:
+        lowered = part.lower()
+        if lowered in _JUNK_PARTS or lowered.endswith(".tests"):
+            return True
+        if lowered.startswith(_JUNK_PREFIXES):
+            return True
+        if "astrometry" in lowered:
+            return True
+    return False
+
+
+def _hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def duplicate_libraries(app: Path) -> list[Path]:
+    """Extra copies of the same .dylib, .so, or .metallib.
+
+    Keep the Frameworks copy. Never remove the bundled cloudflared under
+    Contents/Resources/bin.
+    """
+    groups: dict[tuple[str, str], list[Path]] = {}
+    for path in app.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.suffix not in {".dylib", ".so"}:
+            continue
+        rel = path.relative_to(app)
+        if rel.parts[:3] == ("Contents", "Resources", "bin") and path.name == "cloudflared":
+            continue
+        key = (path.name, _hash(path))
+        groups.setdefault(key, []).append(path)
+    extras: list[Path] = []
+    for copies in groups.values():
+        if len(copies) < 2:
+            continue
+        copies.sort(key=lambda item: (0 if "Frameworks" in item.parts else 1, len(item.parts), str(item)))
+        extras.extend(copies[1:])
+    return extras
+
+
+def largest(root: Path, limit: int = 20) -> list[tuple[int, str]]:
+    """Largest directories directly under Contents/, then the biggest files."""
+    contents = root / "Contents"
+    if not contents.is_dir():
+        contents = root
+    rows: list[tuple[int, str]] = []
+    for child in sorted(contents.iterdir()):
+        if child.is_file():
+            rows.append((child.stat().st_size, str(child.relative_to(root))))
+            continue
+        total = 0
+        for path in child.rglob("*"):
+            if path.is_file():
+                total += path.stat().st_size
+        rows.append((total, str(child.relative_to(root))))
+    rows.sort(reverse=True)
+    return rows[:limit]
+
+
+def tree_bytes(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_file():
+            total += path.stat().st_size
+    return total
+
+
+def prune(app: Path) -> tuple[int, int]:
+    """Delete junk and duplicate libraries. Returns (removed_files, removed_bytes)."""
+    removed_files = 0
+    removed_bytes = 0
+    victims: list[Path] = []
+    for path in app.rglob("*"):
+        if path.is_file() and should_drop(path.relative_to(app)):
+            victims.append(path)
+    victims.extend(duplicate_libraries(app))
+    seen: set[Path] = set()
+    for path in victims:
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        size = path.stat().st_size
+        path.unlink()
+        removed_files += 1
+        removed_bytes += size
+    for directory in sorted((p for p in app.rglob("*") if p.is_dir()), key=lambda item: len(item.parts), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    return removed_files, removed_bytes
+
+
+def report(root: Path, label: str) -> None:
+    print(f"{label}_bytes={tree_bytes(root)}")
+    for size, name in largest(root):
+        print(f"{label}_path\t{size}\t{name}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        raise SystemExit("usage: prune_app.py APP [--report-only]")
+    app = Path(argv[0])
+    if argv[1:] == ["--report-only"]:
+        report(app, "size")
+        return 0
+    report(app, "before")
+    files, nbytes = prune(app)
+    print(f"pruned_files={files}")
+    print(f"pruned_bytes={nbytes}")
+    report(app, "after")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
