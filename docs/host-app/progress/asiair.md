@@ -15,7 +15,7 @@ Read-only ASIAIR discovery, share pick, watch, pull and reconnect: `host.asiair.
   - in-process share, drop after 2 MiB: peak 3,211,109 bytes, 0.13 s, reads of at most 1,048,576 bytes (53 reads), sha256 delivered once, spool empty afterwards
   - through `qa/throttle_proxy.py` at 40 MB/s in front of `scripts/smb_write_sim.py`: peak 10,290,944 bytes, 2.29 s, share tree hash unchanged
 - Read-only proof: a scanner flags `smbclient.remove` / `open_file(mode="wb")`; the package tree is clean; a monkeypatched `smbclient` raises on any other call; the impacket command log has no WRITE, SET_INFO, LOCK, FLUSH, delete-on-close, or non-`FILE_OPEN` create. Guest logon is `register_session` only.
-- Rebased onto `host-app-alpha` `3d7705a` (PR #10). Core's `host/contracts` is the one in the tree. `load_asiair` calls `create_source(asiair_block, platform, data_dir, root)`. `HOST_STUBS=1` still returns the stub. Nothing of ours remains under `host/platform/tests`.
+- Rebased onto `host-app-alpha` `6035c2f` (network PR #8). `host/tests/test_stubs.py` expects the real ASIAIR source and the real `NetworkManager` (port 9, bind `127.0.0.1`). `HOST_STUBS=1` still returns both stubs. Nothing of ours remains under `host/platform/tests`.
 - Not ported: `sendToAsiair.ts` (writes; forbidden), the phone upload queue (uploader owns `FrameSink`), `v5Sync.unit.test.ts` (party viewer, not the pull engine), NTLM/MD4 vectors (smbprotocol does that).
 
 - `host/asiair/tests` and `host/tests` are packages so their conftest modules are not the bare name `conftest`. `host/platform/tests` is alpha's (`test_windows.py` only). Keep `host/asiair/tests/test_conftest_package.py` until PR #9 lands `host/tests/test_conftest_packages.py`.
