@@ -1,0 +1,167 @@
+name: mac
+
+on:
+  pull_request:
+    branches: [host-app-alpha]
+  push:
+    branches: [host-mac-pkg]
+  workflow_dispatch:
+
+# One Mac run per branch. macOS minutes cost 10x on a private repo.
+concurrency:
+  group: mac-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build-and-smoke:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/mac/requirements-mac.txt
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r packaging/mac/requirements-mac.txt 'pyinstaller==6.22.3' 'pytest==9.2.0'
+
+      - name: Unit tests
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pytest -q host/platform/tests packaging/mac/tests
+          if [ -f host/tests/test_platform_contract.py ]; then
+            python -m pytest -q host/tests/test_platform_contract.py
+          fi
+
+      - name: Build unsigned app
+        env:
+          STARPARTY_OUT: ${{ runner.temp }}/starparty-out
+        run: bash packaging/mac/build_app.sh
+
+      - name: Record launch agents and firewall before smoke
+        run: |
+          set +x
+          launchctl list | awk '{print $3}' | sort > "$RUNNER_TEMP/launchctl-before.txt"
+          if /usr/libexec/ApplicationFirewall/socketfilterfw --listapps > "$RUNNER_TEMP/fw-before.txt" 2>/dev/null; then
+            echo "firewall list readable"
+          else
+            echo "firewall rule list not readable" | tee "$RUNNER_TEMP/fw-before.txt"
+          fi
+
+      - name: CPU smoke
+        run: |
+          set +x
+          APP="$RUNNER_TEMP/starparty-out/Star Party Host.app"
+          python packaging/mac/smoke_test.py --app "$APP" --home "$RUNNER_TEMP/starparty-home"
+
+      - name: Assert no launch agent or firewall change
+        run: |
+          set +x
+          launchctl list | awk '{print $3}' | sort > "$RUNNER_TEMP/launchctl-after.txt"
+          if comm -13 "$RUNNER_TEMP/launchctl-before.txt" "$RUNNER_TEMP/launchctl-after.txt" | grep -Ei 'starparty|polaroy|cloudflared|caffeinate'; then
+            echo "a launch agent was added"
+            exit 1
+          fi
+          echo "launchctl labels before=$(wc -l < "$RUNNER_TEMP/launchctl-before.txt") after=$(wc -l < "$RUNNER_TEMP/launchctl-after.txt")"
+          if /usr/libexec/ApplicationFirewall/socketfilterfw --listapps > "$RUNNER_TEMP/fw-after.txt" 2>/dev/null; then
+            if ! cmp -s "$RUNNER_TEMP/fw-before.txt" "$RUNNER_TEMP/fw-after.txt"; then
+              echo "firewall app list changed"
+              exit 1
+            fi
+          else
+            echo "firewall rule list not readable"
+          fi
+
+      - name: Signing command dry run
+        env:
+          SIGN_DRY_RUN: "1"
+          MACOS_CERT_P12_BASE64: dryrun-p12-value-should-not-print
+          MACOS_CERT_PASSWORD: dryrun-password-should-not-print
+          ASC_KEY_ID: dryrun-key-id-should-not-print
+          ASC_ISSUER_ID: dryrun-issuer-should-not-print
+          ASC_KEY_P8_BASE64: dryrun-p8-value-should-not-print
+          APPLE_TEAM_ID: dryrun-team-should-not-print
+        run: |
+          set +x
+          APP="$RUNNER_TEMP/starparty-out/Star Party Host.app"
+          bash packaging/mac/sign_and_notarize.sh "$APP" "$RUNNER_TEMP/dryrun.zip" | tee "$RUNNER_TEMP/dryrun.txt"
+          if grep -q 'should-not-print' "$RUNNER_TEMP/dryrun.txt"; then
+            echo "dry run printed a secret value"
+            exit 1
+          fi
+          grep -q 'notarytool submit' "$RUNNER_TEMP/dryrun.txt"
+          grep -q -- '--key' "$RUNNER_TEMP/dryrun.txt"
+          grep -q -- '--key-id' "$RUNNER_TEMP/dryrun.txt"
+          grep -q -- '--issuer' "$RUNNER_TEMP/dryrun.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StarPartyHost-mac-${{ github.sha }}
+          path: ${{ runner.temp }}/starparty-out/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-notarize:
+    needs: build-and-smoke
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: StarPartyHost-mac-${{ github.sha }}
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Sign and notarize when secrets exist
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          ZIP=$(find "$RUNNER_TEMP/unsigned" -name '*.zip' -type f -print -quit)
+          STAGE="$RUNNER_TEMP/sign-stage"
+          mkdir -p "$STAGE"
+          ditto -x -k "$ZIP" "$STAGE"
+          APP=$(find "$STAGE" -name 'Star Party Host.app' -type d -print -quit)
+          PKG=$(dirname "$APP")
+          bash packaging/mac/sign_and_notarize.sh "$APP" "$RUNNER_TEMP/notarization.zip" | tee "$RUNNER_TEMP/sign-log.txt"
+          if grep -q 'Signing skipped:' "$RUNNER_TEMP/sign-log.txt"; then
+            echo "sign_result=skipped" >> "$GITHUB_ENV"
+          else
+            ditto -c -k --keepParent "$PKG" "$RUNNER_TEMP/StarPartyHost-mac-signed.zip"
+            echo "sign_result=signed" >> "$GITHUB_ENV"
+          fi
+
+      - name: Smoke the signed app
+        if: env.sign_result == 'signed'
+        run: |
+          set +x
+          APP=$(find "$RUNNER_TEMP/sign-stage" -name 'Star Party Host.app' -type d -print -quit)
+          python packaging/mac/smoke_test.py --app "$APP" --home "$RUNNER_TEMP/signed-home"
+
+      - uses: actions/upload-artifact@v4
+        if: env.sign_result == 'signed'
+        with:
+          name: StarPartyHost-mac-signed-${{ github.sha }}
+          path: ${{ runner.temp }}/StarPartyHost-mac-signed.zip
+          retention-days: 14

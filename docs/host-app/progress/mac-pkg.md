@@ -1,0 +1,62 @@
+# mac-pkg progress
+
+Last updated: 2026-11-29
+
+## Goal
+
+Mac alpha for Justin's M1: `Star Party Host.app` (PyInstaller, arm64, macOS 14), Developer ID
+signing and notarization when six secrets are set, unsigned otherwise. CPU only until Metal lands.
+
+## Done
+
+- `host/platform/macos.py` implements Platform (DESIGN.md 3.4): Application Support root,
+  `STARPARTY_HOME`, bundled cloudflared path, pinned 2026.11.2 darwin-arm64 download
+  (`sha256 f6d58eeec91ad1ec5fd1f7e4a587303772929b2625be5d24068033851c36ff55`, member `cloudflared`),
+  `caffeinate -i -w <pid>`, ifconfig / route / networksetup parsing, fcntl lock, `os.replace`,
+  one stack at a time, backends `metal` then `cpu`. No system changes.
+- `packaging/mac/`: spec, entitlements (unsigned executable memory + disable library validation,
+  justified for PyInstaller hardened runtime), build script, portable `.command` fallback,
+  Stop command, README (Gatekeeper including the macOS 15 Control-click change, Local Network,
+  firewall, caffeinate and a closed lid, data folder, 16 GB, three network layouts, signed vs unsigned).
+- Signing uses an App Store Connect API key: `xcrun notarytool submit --key --key-id --issuer`.
+  The `.p8` is a temp file deleted on exit. Secret names: `MACOS_CERT_P12_BASE64`,
+  `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`.
+  `set-mac-signing-secrets.sh` is what Justin runs on his Mac. It prints names only.
+- `.github/workflows/mac.yml` on `macos-14`: unit tests, unsigned `.app` + zip, CPU smoke,
+  launch-agent and firewall before/after, signing dry run, then a sign job that skips cleanly
+  when the secrets are absent.
+- `host/contracts/` is not on `host-app-alpha` yet (core lands Mon Nov 30). `macos.py` imports
+  `DownloadSpec` and `LanAddress` from contracts when that package exists, and uses the same
+  dataclass shapes until then. `host/tests/test_platform_contract.py` is run by CI when it appears.
+
+## Tried
+
+- Notarizing with an Apple ID and an app-specific password. Replaced, with Justin's approval, by
+  the App Store Connect API key and the six secret names above. The brief's signing section and
+  the README use those names. DESIGN.md section 6 still lists the old five names (`APPLE_ID`,
+  `APPLE_APP_PASSWORD`); that file is GDL's, so it was left for a design edit.
+
+## Known
+
+- `host.core` is not on this branch. Double-click logs that and exits. CI sets `STARPARTY_CI_SMOKE=1`
+  so the built executable serves health, a party, an invite, two synthetic FITS, a CPU mean stack
+  (numpy/astropy/Pillow) and a JPEG preview. When `host.core` imports, that stand-in is not used.
+- Real signing cannot be executed here. The secrets are not in the repo. The dry run prints the
+  codesign and notarytool commands with the values redacted. CI will skip notarization until Justin
+  runs the secret script.
+- Measured `.app` and zip sizes come from the `macos-14` job (this VM is Linux).
+- cloudflared 2026.11.2 `cloudflared-darwin-arm64.tgz` is 19889939 bytes, one member `cloudflared`,
+  Mach-O arm64 (`MH_MAGIC_64`, `CPU_TYPE_ARM64`).
+
+## Next
+
+- Rebase onto `host-app-alpha` after `host-core` merges, then the smoke drives `host.core.run`.
+- Justin runs `packaging/mac/set-mac-signing-secrets.sh` on his Mac. The sign job then notarizes.
+- Add the Metal framework pin when that branch lands.
+- Real-hardware check: M1 Gatekeeper, Local Network prompt, firewall prompt, closed-lid sleep, and
+  a real ASIAIR. Metal is a later check (`pytest -m metal_real`).
+
+## Never-touch
+
+Live server, tunnels, user 4, party 3, stack fc32ed885bdb, App Store / TestFlight / Mac App Store,
+and any secret value in the repo or the logs.
