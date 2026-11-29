@@ -18,7 +18,7 @@ Read-only ASIAIR discovery, share pick, watch, pull and reconnect: `host.asiair.
 - Rebased onto `host-app-alpha` `a37d340` (core PR #5). Core's `host/contracts` is the one in the tree. `load_asiair` calls `create_source(asiair_block, platform, data_dir, root)`. `HOST_STUBS=1` still returns the stub.
 - Not ported: `sendToAsiair.ts` (writes; forbidden), the phone upload queue (uploader owns `FrameSink`), `v5Sync.unit.test.ts` (party viewer, not the pull engine), NTLM/MD4 vectors (smbprotocol does that).
 
-- `host/asiair/tests` is a package (`__init__.py`) so its `conftest.py` loads as `host.asiair.tests.conftest` and does not shadow `backend/tests/conftest.py` under `pytest host backend`.
+- Host conftests are packages so `pytest host backend` does not bind `import conftest` to the wrong module: `host/asiair/tests`, `host/tests`, and `host/platform/tests` each have `__init__.py`. The pull-request CI merges host-metal's bare `host/platform/tests/conftest.py`, which was still winning that name after the asiair tree was packaged.
 
 ## Next
 - Rebase onto `host-app-alpha` when core's contracts arrive and drop this copy if it differs.
