@@ -15,14 +15,14 @@ Read-only ASIAIR discovery, share pick, watch, pull and reconnect: `host.asiair.
   - in-process share, drop after 2 MiB: peak 3,211,109 bytes, 0.13 s, reads of at most 1,048,576 bytes (53 reads), sha256 delivered once, spool empty afterwards
   - through `qa/throttle_proxy.py` at 40 MB/s in front of `scripts/smb_write_sim.py`: peak 10,290,944 bytes, 2.29 s, share tree hash unchanged
 - Read-only proof: a scanner flags `smbclient.remove` / `open_file(mode="wb")`; the package tree is clean; a monkeypatched `smbclient` raises on any other call; the impacket command log has no WRITE, SET_INFO, LOCK, FLUSH, delete-on-close, or non-`FILE_OPEN` create. Guest logon is `register_session` only.
-- Rebased onto `host-app-alpha` `a37d340` (core PR #5). Core's `host/contracts` is the one in the tree. `load_asiair` calls `create_source(asiair_block, platform, data_dir, root)`. `HOST_STUBS=1` still returns the stub.
+- Rebased onto `host-app-alpha` `3d7705a` (PR #10). Core's `host/contracts` is the one in the tree. `load_asiair` calls `create_source(asiair_block, platform, data_dir, root)`. `HOST_STUBS=1` still returns the stub. Nothing of ours remains under `host/platform/tests`.
 - Not ported: `sendToAsiair.ts` (writes; forbidden), the phone upload queue (uploader owns `FrameSink`), `v5Sync.unit.test.ts` (party viewer, not the pull engine), NTLM/MD4 vectors (smbprotocol does that).
 
-- `host/asiair/tests` and `host/tests` are packages so their conftest modules are not the bare name `conftest`. `host/platform/tests/__init__.py` was removed: on Windows it imported `host.platform` (which needs `fcntl`) before the stand-in in that tree. PR #10 deletes `host/platform/tests/conftest.py`; rebase onto alpha after that merge and drop any leftover change under `host/platform/tests`. Keep `host/asiair/tests/test_conftest_package.py` only if alpha has no `host/tests/test_conftest_packages.py`.
-- QA bridge findings are in `d59769f` and locked by `host/asiair/tests/test_qa_findings.py`: BR-2 shared read (`share_access='rwd'`), BR-6 three polls 2.0 s apart plus block size and header size, BR-5 cache reset and backoff, BR-3 Autorun/Plan or an asiair mDNS name, BR-4 Udisk Images and re-list on reconnect, BR-7 header first, BR-1 `require_secure_negotiate=False`, F-01 port precedence, BR-8 resume from the spool offset. The share stays read-only.
+- `host/asiair/tests` and `host/tests` are packages so their conftest modules are not the bare name `conftest`. `host/platform/tests` is alpha's (`test_windows.py` only). Keep `host/asiair/tests/test_conftest_package.py` until PR #9 lands `host/tests/test_conftest_packages.py`.
+- QA bridge findings are in `138504d` and locked by `host/asiair/tests/test_qa_findings.py`: BR-2 shared read (`share_access='rwd'`), BR-6 three polls 2.0 s apart plus block size and header size, BR-5 cache reset and backoff, BR-3 Autorun/Plan or an asiair mDNS name, BR-4 Udisk Images and re-list on reconnect, BR-7 header first, BR-1 `require_secure_negotiate=False`, F-01 port precedence, BR-8 resume from the spool offset. The share stays read-only.
 
 ## Next
-- Rebase onto `host-app-alpha` when core's contracts arrive and drop this copy if it differs.
+- Drop `host/asiair/tests/test_conftest_package.py` once PR #9 merges `host/tests/test_conftest_packages.py`.
 - Real ASIAIR guest SMB on Justin's TUF and M1 (Local Network permission, hotspot `10.0.0.1` and a LAN address). This VM has no ASIAIR.
 - QA can run `scripts/asiair_sim.py` (real smbd on `10.0.0.1` / `127.0.0.23`, decoy `127.0.0.22`). The fake transport covers that layout here.
 
