@@ -50,7 +50,13 @@
         .then(function (res) { return res.json().then(function (body) { return { res: res, body: body }; }); })
         .then(function (got) {
           var banner = document.getElementById("banner");
-          if (banner) banner.textContent = (got.body && (got.body.message || got.body.detail)) || "";
+          var alert = document.getElementById("link-error");
+          var message = (got.body && (got.body.message || got.body.detail)) || "";
+          if (banner) banner.textContent = message;
+          if (alert) {
+            alert.hidden = !!got.res.ok;
+            alert.textContent = got.res.ok ? "" : (message || "That is not a link the uploader can use.");
+          }
           poll();
         })
         .catch(function () {});

@@ -401,7 +401,8 @@ def _status(state: HostState) -> dict:
     if slots is None:
         slots = state.platform.default_max_concurrent_stacks()
     asiair = asdict(state.asiair.status())
-    sink = state.uploader.status()
+    sink_obj = getattr(state, "frame_sink", None) or state.uploader
+    sink = sink_obj.status()
     lan = asdict(state.network.lan_info())
     tunnel = asdict(state.network.tunnel_info())
     tunnel["metrics_port"] = resolve_metrics_port(state.config)
@@ -635,8 +636,16 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.post("/host/api/asiair/connect")
     def asiair_connect(request: Request, body: AsiairBody | None = None):
         _require_admin(state, request)
+        if (state.config.get("asiair") or {}).get("enabled") is False:
+            raise HTTPException(
+                status_code=409,
+                detail="ASIAIR pulling is turned off in config.json (asiair.enabled).",
+            )
         manual = body.manual_host if body else None
-        state.asiair.start(state.uploader, manual_host=manual)
+        from host.core.ingest import HostIngest
+        if not isinstance(getattr(state, "frame_sink", None), HostIngest):
+            state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
+        state.asiair.start(state.frame_sink, manual_host=manual)
         return JSONResponse(asdict(state.asiair.status()), status_code=202)
 
     @app.post("/host/api/asiair/disconnect")
@@ -713,18 +722,73 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         """Admin revoke the host page button calls. Same host-key check as the other admin routes."""
         return _revoke_invite(invite_id, request)
 
-    def _join_page(invite: str) -> HTMLResponse:
+    def _party_line(invite: str) -> str | None:
+        """Party name only when this token is known and still usable. Otherwise None."""
+        if not _known_invite(state, invite):
+            return None
+        row = state.invites._row_for(invite)
+        if row is None or state.invites._reason(row) is not None:
+            return None
+        party = state.party or {}
+        if party.get("status") == "closed":
+            return None
+        name = str(party.get("name") or "Star Party")
+        target = str(party.get("target") or "").strip()
+        members = int(party.get("members") or 1)
+        guest_word = "guest" if members == 1 else "guests"
+        line = name
+        if target:
+            line += f" · imaging {target}"
+        line += f" · {members} {guest_word} here"
+        return line
+
+    def _guest_page(invite: str, *, headline: str, lede: str, offer_join: bool) -> HTMLResponse:
         from html import escape
         safe = escape(invite or "", quote=True)
+        title = escape(headline)
+        detail = escape(lede)
+        button = ""
+        if offer_join:
+            button = (
+                "<form method=\"post\" action=\"/join\">"
+                f"<input type=\"hidden\" name=\"invite\" value=\"{safe}\">"
+                "<button type=\"submit\">Join the party</button></form>"
+            )
         body = (
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-            "<title>Join the party</title></head><body>"
-            "<p>Join this star party on this device.</p>"
-            "<form method=\"post\" action=\"/join\">"
-            f"<input type=\"hidden\" name=\"invite\" value=\"{safe}\">"
-            "<button type=\"submit\">Join</button></form></body></html>"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<meta name=\"color-scheme\" content=\"dark\">"
+            "<title>Join the party</title>"
+            "<link rel=\"stylesheet\" href=\"/host/css/host.css\">"
+            "<script>(function(){try{var n=localStorage.getItem('sp-night');"
+            "var h=new Date().getHours();"
+            "if(n==='1'||(n!=='0'&&(h>=18||h<6)))document.documentElement.classList.add('night');"
+            "}catch(e){}})();</script></head><body class=\"join-page\">"
+            "<main class=\"join-card\">"
+            f"<h1>{title}</h1><p>{detail}</p>{button}"
+            "<p class=\"muted\">No account needed. Your phone joins as a guest.</p>"
+            "</main></body></html>"
         )
         return HTMLResponse(body)
+
+    def _join_page(invite: str) -> HTMLResponse:
+        line = _party_line(invite)
+        if line:
+            return _guest_page(invite, headline=line, lede="Join this star party on this device.", offer_join=True)
+        return _guest_page(
+            invite,
+            headline="Join this star party",
+            lede="Ask the host to show you their invite QR if this link does not look right.",
+            offer_join=True,
+        )
+
+    def _join_unusable() -> HTMLResponse:
+        return _guest_page(
+            "",
+            headline="This invite can't be used",
+            lede="This invite can't be used. It may have expired or been used up. Ask the host for a new QR.",
+            offer_join=False,
+        )
 
     @app.get("/join")
     def join_page(request: Request, invite: str = ""):
@@ -744,9 +808,8 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         try:
             redeemed = _redeem(state, invite, "Browser guest")
         except InviteError as exc:
-            if exc.status == 404:
-                return HTMLResponse(exc.detail, status_code=404)
-            return HTMLResponse(GENERIC, status_code=410)
+            status = 404 if exc.status == 404 else 410
+            return HTMLResponse(_join_unusable().body, status_code=status, media_type="text/html")
         response = RedirectResponse(url=f"/party/{redeemed['party_id']}", status_code=302)
         response.set_cookie("st_session", redeemed["token"], httponly=True, samesite="lax", path="/", max_age=7 * 86400)
         return response
@@ -824,6 +887,20 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
                 return resolve_user(db, req, required=False) is not None
         except Exception:
             return False
+
+    @app.middleware("http")
+    async def _host_front_door(request: Request, call_next):
+        if request.method == "GET" and request.url.path == "/":
+            host = request.client.host if request.client else ""
+            if host in {"127.0.0.1", "::1", "localhost", "testclient"}:
+                return RedirectResponse("/host/", status_code=302)
+            return _guest_page(
+                "",
+                headline="Ask the host to show you the invite QR",
+                lede="This address is the party's computer. A guest joins with the invite QR, not this page.",
+                offer_join=False,
+            )
+        return await call_next(request)
 
     from host.core.upload_guard import install_upload_guard
     install_upload_guard(app, authorize=_upload_authorized)

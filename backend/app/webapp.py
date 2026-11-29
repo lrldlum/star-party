@@ -21,7 +21,24 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 WEBAPP_DIR = Path(__file__).resolve().parent / "static" / "webapp"
-MARKER = '<meta name="starparty-api" content="same-origin"><script>window.__STARPARTY_SAME_ORIGIN__=true</script>'
+MARKER = (
+    '<meta name="starparty-api" content="same-origin">'
+    '<script>window.__STARPARTY_SAME_ORIGIN__=true;'
+    '(function(){'
+    'var css="html.night::after{content:\\"\\";position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}";'
+    'var s=document.createElement("style");s.appendChild(document.createTextNode(css));document.head.appendChild(s);'
+    'function apply(){var n=null;try{n=localStorage.getItem("sp-night")}catch(e){}'
+    'var h=new Date().getHours();'
+    'document.documentElement.classList.toggle("night", n==="1"||(n!=="0"&&(h>=18||h<6)));}'
+    'apply();'
+    'document.addEventListener("keydown",function(ev){if(ev.key==="n"||ev.key==="N"){if(ev.target&&/input|textarea/i.test(ev.target.tagName))return;'
+    'var on=!document.documentElement.classList.contains("night");'
+    'try{localStorage.setItem("sp-night", on?"1":"0")}catch(e){}apply();}});'
+    'var orig=window.fetch;window.fetch=function(input,init){'
+    'var profile=false;try{profile=/(?:^|[?&])profile=/.test(location.search)||!!sessionStorage.getItem("sp_active_profile");}catch(e){}'
+    'if(!profile){init=Object.assign({},init||{},{credentials:"include"});} '
+    'return orig.call(this,input,init);};})();</script>'
+)
 
 # Every route of the app (expo-router file routes). Unknown deep links still get the app (+not-found screen).
 SPA_ROUTES = [

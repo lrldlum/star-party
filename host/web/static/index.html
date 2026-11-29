@@ -43,8 +43,19 @@
         <button id="logout" type="button" class="secondary">Log out</button>
       </header>
 
-      <main id="main">
+      <div id="statusbar" class="statusbar" hidden>
+        <a href="#asiair-heading" id="pill-asiair">ASIAIR</a>
+        <a href="#invite-heading" id="pill-guests">Guests</a>
+        <a href="#network-heading" id="pill-link">Link</a>
+        <a href="#stack-heading" id="pill-stack">Stack</a>
+      </div>
+      <fieldset id="main">
         <p id="waiting">Waiting for status...</p>
+        <ol id="checklist" class="checklist">
+          <li id="step-party">1 Name tonight's party</li>
+          <li id="step-asiair">2 Connect your ASIAIR</li>
+          <li id="step-share">3 Invite guests</li>
+        </ol>
 
         <section aria-labelledby="computer-heading">
           <h2 id="computer-heading">This computer</h2>
@@ -150,7 +161,7 @@
           <div id="stack-list"></div>
           <p id="stack-empty">No stacks yet. Create a party and connect the ASIAIR. Previews appear here after frames stack.</p>
         </section>
-      </main>
+      </fieldset>
       <p class="foot">This page talks only to this computer. Nothing is loaded from the internet.</p>
     </div>
   </div>

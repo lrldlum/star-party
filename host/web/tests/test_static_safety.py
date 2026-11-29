@@ -11,7 +11,6 @@ FORBIDDEN = (
     "http://",
     "https://",
     "javascript:",
-    "localStorage",
     "sessionStorage",
     "indexedDB",
     "document.cookie",
@@ -48,6 +47,10 @@ def test_static_files_do_not_reference_the_network_or_unsafe_dom() -> None:
             raise AssertionError(f"{path.name} has an inline event handler")
         if PROTOCOL_RELATIVE.search(text):
             raise AssertionError(f"{path.name} has a protocol-relative URL")
+        if "localStorage" in text:
+            for key in re.findall(r"localStorage\.(?:get|set)Item\(\s*['\"]([^'\"]+)", text):
+                if key not in {"sp-dim", "sp-night"}:
+                    raise AssertionError(f"{path.name} stores {key}")
 
 
 def test_scripts_and_styles_are_external() -> None:

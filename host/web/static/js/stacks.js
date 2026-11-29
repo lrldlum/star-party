@@ -68,7 +68,7 @@ async function saveParty(onSaved) {
   }
 }
 
-export function renderStacks(stacks, nowMs) {
+export function renderStacks(stacks, nowMs, party) {
   const root = byId("stack-list");
   const seen = new Set();
   (stacks || []).forEach((stack) => {
@@ -83,24 +83,36 @@ export function renderStacks(stacks, nowMs) {
       card.className = "stack-card";
       card.setAttribute("data-stack", id);
       const title = document.createElement("h3");
-      title.textContent = `Stack ${id}`;
+      title.className = "stack-title";
       const subs = document.createElement("p");
       subs.className = "stack-subs";
+      const placeholder = document.createElement("p");
+      placeholder.className = "preview-empty";
+      placeholder.textContent = "The first stacked preview appears after 2 frames.";
       const img = document.createElement("img");
       img.className = "preview";
       img.alt = "Latest stack preview";
+      img.hidden = true;
+      img.addEventListener("load", () => {
+        img.hidden = false;
+        placeholder.hidden = true;
+      });
       img.addEventListener("error", () => {
-        img.alt = "Preview is not available yet";
+        img.hidden = true;
+        placeholder.hidden = false;
+        placeholder.textContent = "The first stacked preview appears after 2 frames.";
       });
       const link = document.createElement("a");
       link.className = "viewer";
       link.textContent = "Open full viewer";
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      card.append(title, subs, img, link);
+      card.append(title, subs, placeholder, img, link);
       root.append(card);
     }
     const count = Number(stack.subs) || 0;
+    const heading = (party && party.target) ? String(party.target) : ((party && party.name) ? String(party.name) : "Tonight's stack");
+    card.querySelector(".stack-title").textContent = heading;
     card.querySelector(".stack-subs").textContent = count === 1 ? "1 frame stacked" : `${count} frames stacked`;
     const link = card.querySelector(".viewer");
     if (stack.party_id == null) {

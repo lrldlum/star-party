@@ -6,20 +6,27 @@
 <meta name="uploader-token" content="@@TOKEN@@">
 <title>Star Party uploader</title>
 <style>
-  body { font: 16px/1.4 sans-serif; margin: 1.5rem; max-width: 40rem; color: #1c1c1c; background: #f7f4ee; }
-  h1 { font-size: 1.4rem; }
+  :root { color-scheme: dark; --bg:#140606; --card:#2a1010; --text:#f7d7d1; --muted:#c9a09a; --line:#5c2a28; --accent:#e07a68; --warn:#ffb4a8; }
+  html.night { --bg:#000; --card:#0d0000; --text:#ff2414; --muted:#c43a2c; --line:#4a0000; --accent:#ff2414; }
+  html.night::after { content:""; position:fixed; inset:0; background:#ff0000; mix-blend-mode:multiply; pointer-events:none; z-index:5; }
+  body { font: 18px/1.45 "Segoe UI", system-ui, sans-serif; margin: 0; padding: 1.5rem; background: var(--bg); color: var(--text); }
+  main { max-width: 40rem; }
+  h1 { font-size: 1.6rem; }
   label { display: block; margin-top: 1rem; font-weight: 600; }
-  input { width: 100%; box-sizing: border-box; padding: 0.4rem; margin-top: 0.25rem; }
-  button { margin-top: 0.6rem; margin-right: 0.4rem; padding: 0.4rem 0.8rem; }
-  #banner { padding: 0.6rem 0.8rem; background: #fff; border: 1px solid #ccc; }
-  section { margin-top: 1.2rem; }
-  dt { font-weight: 600; }
-  dd { margin: 0 0 0.35rem 0; }
+  input { width: 100%; box-sizing: border-box; padding: 0.7rem; margin-top: 0.25rem; background: #1a0808; color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+  button { margin-top: 0.6rem; margin-right: 0.4rem; min-height: 48px; padding: 0.6rem 1rem; background: var(--accent); color: #2a0908; border: 0; border-radius: 10px; }
+  #banner, .card { padding: 0.8rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  #link-error { color: var(--warn); font-weight: 700; }
+  .meter { height: 16px; background: #1a0808; border-radius: 8px; overflow: hidden; margin-top: 8px; }
+  .meter > span { display: block; height: 100%; width: 0; background: var(--accent); }
+  details { margin-top: 1rem; color: var(--muted); }
 </style>
 </head>
 <body>
+<script>(function(){try{var n=localStorage.getItem("sp-night");var h=new Date().getHours();if(n==="1"||(n!=="0"&&(h>=18||h<6)))document.documentElement.classList.add("night");}catch(e){}})();</script>
+<main>
 <h1>Star Party uploader</h1>
-<p id="banner">@@MESSAGE@@</p>
+<p id="banner" class="card">@@MESSAGE@@</p>
 <form id="connect-form">
   <label for="host-link">Host address or invite link</label>
   <input id="host-link" name="link" autocomplete="off" placeholder="http://192.168.1.20:8741/join?invite=spi_...">
@@ -29,7 +36,14 @@
   <button type="button" id="connect-asiair">Connect to ASIAIR</button>
   <button type="button" id="retry">Retry failed</button>
 </p>
-<section>
+<p id="link-error" role="alert" hidden></p>
+<section class="card">
+  <h2>Sending</h2>
+  <p id="send-headline">Waiting for frames</p>
+  <div class="meter" aria-hidden="true"><span id="send-meter"></span></div>
+</section>
+<details>
+  <summary>Details</summary>
   <h2>Upload</h2>
   <dl>
     <dt>Host</dt><dd data-field="host">@@HOST@@</dd>
@@ -46,8 +60,6 @@
     <dt>Last error</dt><dd data-field="sink-last_error">@@SINK_LAST_ERROR@@</dd>
     <dt>Paused</dt><dd data-field="sink-paused_reason">@@SINK_PAUSED@@</dd>
   </dl>
-</section>
-<section>
   <h2>ASIAIR</h2>
   <dl>
     <dt>State</dt><dd data-field="asiair-state">@@AIR_STATE@@</dd>
@@ -69,7 +81,8 @@
     <dt>ASIAIR error</dt><dd data-field="asiair-last_error">@@AIR_ERROR@@</dd>
     <dt>Steps</dt><dd data-field="asiair-steps">@@AIR_STEPS@@</dd>
   </dl>
-</section>
+</details>
+</main>
 <script src="/app.js"></script>
 </body>
 </html>

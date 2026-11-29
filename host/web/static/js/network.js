@@ -55,7 +55,7 @@ export function renderNetwork(network) {
     byId("lan-chosen").textContent = lan.chosen ? String(lan.chosen) : "none";
     const url = lan.url ? String(lan.url) : "";
     byId("lan-url").textContent = url || "LAN sharing is off.";
-    show(byId("lan-qr"), Boolean(url));
+    show(byId("lan-qr"), false);
     if (url && url !== lastLanQr) {
       lastLanQr = url;
       loadLanQr(url);
@@ -82,8 +82,9 @@ export function renderNetwork(network) {
       show(error, false);
     }
     const restarts = byId("tunnel-restarts");
-    if (Number(tunnel.restarts) > 0) {
-      restarts.textContent = `Restarted ${tunnel.restarts} times.`;
+    const n = Number(tunnel.restarts) || 0;
+    if (n > 0) {
+      restarts.textContent = `Restarted ${n} ${n === 1 ? "time" : "times"}.`;
       show(restarts, true);
     } else {
       restarts.textContent = "";

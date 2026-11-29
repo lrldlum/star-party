@@ -1,6 +1,16 @@
 // Pure helpers for the party list and target suggestions (no React Native imports, so unit tests can load them).
 import type { PartySummary } from "./parties";
 
+/** LIVE / VOTING / ENDED. An open host party is live. vote_closes_at is not the party's end. */
+export function partyPhase(p: { status?: string; state?: string } | null | undefined): "live" | "voting" | "ended" {
+  const status = p?.status || "";
+  const state = p?.state || "";
+  if (status === "closed" || state === "ended") return "ended";
+  if (status === "voting") return "voting";
+  if (status === "live" || status === "open" || state === "active") return "live";
+  return "ended";
+}
+
 /** What a party is about, for list rows and headers. */
 export function partyTitle(p: Pick<PartySummary, "status" | "target" | "nominations" | "id"> & { name?: string }): string {
   if (p.name?.trim()) return p.name.trim();

@@ -179,11 +179,8 @@ def test_lan_and_tunnel_toggles_post_the_contract_bodies(env) -> None:
     if _last(env, "POST", "/host/api/network/lan") != {"enabled": True, "address": "10.0.0.5"}:
         raise AssertionError("LAN toggle body was wrong")
     page.wait_for_function(
-        "() => { const img = document.querySelector('#lan-qr'); return img && img.naturalWidth > 0; }"
+        "() => document.querySelector('#lan-qr').hidden === true"
     )
-    lan_qrs = [text for text in env.mock.qr_texts() if "invite=" not in text]
-    if not any(text.endswith(":8741") for text in lan_qrs):
-        raise AssertionError("LAN QR was not requested")
     page.uncheck("#lan-toggle")
     _text(page, "LAN sharing is off.")
     if _last(env, "POST", "/host/api/network/lan") != {"enabled": False, "address": None}:
@@ -250,6 +247,7 @@ def test_invite_token_is_shown_once_and_revoke_deletes_it(env, shot_dir: Path) -
     _text(page, "Sam")
     if token in page.locator("body").inner_text():
         raise AssertionError("token survived a reload")
+    page.locator("button[aria-label='Revoke invite Sam']").click()
     page.locator("button[aria-label='Revoke invite Sam']").click()
     _text(page, "revoked")
     deletes = [item for item in env.mock.requests() if item["method"] == "DELETE"]

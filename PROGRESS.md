@@ -231,6 +231,8 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 ## Host app
 Progress logs for the host app live in `docs/host-app/progress/` (core: `docs/host-app/progress/core.md`). Design: `docs/host-app/DESIGN.md`.
 
+host-gui-1 (from 546e203): guest party is live with the cookie session, host ASIAIR frames stack in-process, join page and night mode.
+
 QA delta on host-core-3 (NEW-16, NEW-17, NEW-6 redeem, NEW-18, NEW-19): upload auth runs before the body is read and bodies are spilled in 64 KiB pieces; the Playwright loop is closed at web-module teardown; junk redeems do not burn a real invite; the tunnel origin port comes from the network manager.
 
 QA on PR #16 head 9ab8089 (CHANGES REQUIRED, small): the Mac sign scripts were rewriting `Contents/Resources/build_info.json` after codesign. The bundle now stays `signed`; `notarized` is only the parent file outside the `.app`, and only after notarytool and stapler validate. Forged non-global Cf-Connecting-IP values on the tunnel origin share the no-header counter. Uploader startup deletes leftover `*.partial` spool files. Live was not touched. Detail is in `docs/host-app/progress/network.md` and `docs/host-app/progress/mac-pkg.md`.

@@ -45,6 +45,9 @@ Oversize uploads are refused before Starlette spools them. Config reloads on the
 - NEW-18: the network manager listens on its own loopback origin and cloudflared targets that port. The host copies `origin_port` from the manager. Cf-Connecting-IP is per client only there.
 - NEW-19: auth enumeration sends `{}` and no longer treats 415 as an auth result.
 
+## GUI round host-gui-1
+Guest join uses a dark page with the party name. A host party is `live` for the guest app, and the same-origin page sends the redeem cookie. Pulled ASIAIR frames go through `HostIngest` into the open party's stack. Night mode is a red multiply layer, on after 18:00, toggled with N.
+
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.
 - Point `outputs.py` at `Platform.atomic_replace` once that file is in an owned change.

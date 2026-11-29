@@ -127,6 +127,26 @@ function linkBlock(name, url) {
 
 let listStamp = "";
 
+function friendlyExpiry(iso) {
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return String(iso);
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(when);
+  const left = when.getTime() - Date.now();
+  if (left <= 0) return `ended ${clock}`;
+  const hours = Math.floor(left / 3600000);
+  const mins = Math.floor((left % 3600000) / 60000);
+  return `until ${clock} · ${hours} h ${mins} m left`;
+}
+
+function confirmRevoke(id, button) {
+  if (button.dataset.confirm !== "1") {
+    button.dataset.confirm = "1";
+    button.textContent = "Stop new joins with this invite? Revoke";
+    return;
+  }
+  revoke(id, button);
+}
+
 function renderList(invites) {
   const stamp = JSON.stringify(invites);
   if (stamp === listStamp) {
@@ -135,20 +155,22 @@ function renderList(invites) {
   listStamp = stamp;
   const list = byId("invite-list");
   clear(list);
-  if (!invites.length) {
+  const ended = invites.filter((invite) => invite.state && invite.state !== "active");
+  const active = invites.filter((invite) => !invite.state || invite.state === "active");
+  if (!active.length && !ended.length) {
     const item = document.createElement("li");
     item.textContent = "No invites yet.";
     list.append(item);
     return;
   }
-  invites.forEach((invite) => {
+  active.forEach((invite) => {
     const item = document.createElement("li");
     const text = document.createElement("p");
     const label = invite.label ? String(invite.label) : "Untitled";
     const state = invite.state ? String(invite.state) : "unknown";
     const uses = Number(invite.uses) || 0;
     const maxUses = Number(invite.max_uses) || 0;
-    const expires = invite.expires_at ? String(invite.expires_at) : "";
+    const expires = invite.expires_at ? friendlyExpiry(invite.expires_at) : "";
     text.textContent = `${label} · ${state} · uses ${uses} of ${maxUses} · expires ${expires}`;
     item.append(text);
     if (state === "active" && invite.id) {
@@ -157,11 +179,16 @@ function renderList(invites) {
       button.className = "danger";
       button.textContent = "Revoke";
       button.setAttribute("aria-label", `Revoke invite ${label}`);
-      button.addEventListener("click", () => revoke(String(invite.id), button));
+      button.addEventListener("click", () => confirmRevoke(String(invite.id), button));
       item.append(button);
     }
     list.append(item);
   });
+  if (ended.length) {
+    const note = document.createElement("li");
+    note.textContent = `Show revoked (${ended.length})`;
+    list.append(note);
+  }
 }
 
 async function revoke(id, button) {

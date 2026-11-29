@@ -96,7 +96,31 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
 
   renderSteps(Array.isArray(asiair.steps) ? asiair.steps : []);
   const connected = state === "searching" || state === "connected" || state === "reconnecting" || state === "error";
-  show(byId("disconnect"), connected);
+  const disconnect = byId("disconnect");
+  disconnect.textContent = state === "searching" ? "Stop" : "Disconnect";
+  show(disconnect, connected);
+  const connect = byId("connect");
+  connect.className = state === "idle" || state === "error" ? "primary" : "secondary";
+  if (state === "searching") {
+    if (!badge.dataset.since) badge.dataset.since = String(nowMs);
+    const elapsed = Math.max(0, Math.round((nowMs - Number(badge.dataset.since)) / 1000));
+    badge.textContent = `◌ Searching… ${elapsed} s`;
+    if (elapsed >= 60) {
+      statusError.textContent = "Still searching after 60 s. Check the discovery steps, or type the ASIAIR address.";
+      show(statusError, true);
+      show(byId("discovery"), true);
+    }
+  } else {
+    delete badge.dataset.since;
+    if (state === "connected") badge.textContent = "● Connected";
+    if (state === "error") badge.textContent = "▲ Error";
+  }
+  const waiting = Number(ingest.queue) || 0;
+  if (waiting > 0 && !(Number(ingest.frames_uploaded) > 0)) {
+    const why = ingest.last_error ? `: ${ingest.last_error}` : ".";
+    statusError.textContent = `${waiting} frames are waiting to be stacked${why}`;
+    show(statusError, true);
+  }
 }
 
 function renderSteps(steps) {

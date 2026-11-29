@@ -8,7 +8,7 @@ same token after a restart, must see the rows written here.
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 
@@ -173,9 +173,9 @@ class SqliteInviteStore:
             now = datetime.now(timezone.utc)
             party = Party(
                 host_user_id=host.id,
-                status="open",
+                status="live",
                 night_label=(name or "Star Party")[:80],
-                vote_closes_at=now,
+                vote_closes_at=now + timedelta(hours=12),
                 name=(name or "Star Party")[:80],
                 target_label=(target or None),
             )
