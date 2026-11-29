@@ -313,10 +313,22 @@ def test_file_lock_blocks_another_process(tmp_path):
         holder.wait(timeout=15)
 
 
+_FCNTL = """
+import os, sys, types
+if "fcntl" not in sys.modules:
+    _f = types.ModuleType("fcntl")
+    _f.LOCK_SH, _f.LOCK_EX, _f.LOCK_NB, _f.LOCK_UN = 1, 2, 4, 8
+    def _flock(fd, op):
+        return None
+    _f.flock = _f.lockf = _flock
+    sys.modules["fcntl"] = _f
+"""
+
 HOLD = """
 import sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+""" + _FCNTL + """
 from host.platform.windows import WindowsPlatform
 path, held, release = Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
 with WindowsPlatform().file_lock(path):
@@ -329,6 +341,7 @@ WAIT = """
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+""" + _FCNTL + """
 from host.platform.windows import WindowsPlatform
 path, got = Path(sys.argv[2]), Path(sys.argv[3])
 with WindowsPlatform().file_lock(path):
