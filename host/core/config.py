@@ -52,6 +52,7 @@ def default_config() -> dict:
             "invite_max_ttl_min": 10080,
             "invite_default_max_uses": 10,
             "guest_session_days": 7,
+            "member_uploads_per_min": 60,
         },
         "uploader": {"target": None, "source": "asiair", "folder": None, "status_port": None},
     }

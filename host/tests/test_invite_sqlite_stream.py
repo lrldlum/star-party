@@ -106,7 +106,7 @@ def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
     _stream(restarted, stack_id, device, body)
 
     revoked = restarted.delete(
-        f"/api/host/invites/{invite_id}",
+        f"/host/api/invites/{invite_id}",
         headers={"Authorization": f"Bearer {restarted.host_key}"},
     )
     assert revoked.status_code == 200, revoked.text

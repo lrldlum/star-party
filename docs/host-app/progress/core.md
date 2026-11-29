@@ -24,13 +24,16 @@ Land the host-app contracts, factories, stubs and entry point on `host-core`, in
 `pytest host backend` imported every bare `tests/conftest.py` as `tests.conftest`, so a host conftest shadowed `backend/tests/conftest.py`. `host/tests` is a package. `host/tests/test_conftest_packages.py` fails if a `host/**/tests` directory with a `conftest.py` (or a parent under `host/`) has no `__init__.py`. The Windows fcntl stand-in stays in `test_windows.py`. `host/platform/tests/conftest.py` is gone on alpha (`3d7705a`, PR #10) and this branch does not add it back.
 
 ## QA follow-up (host-core-2)
-- Invite expiry compares `expires_at`. `STARPARTY_TEST_NOW` applies only when `STARPARTY_TEST_MODE=1`. Admin revoke is `DELETE /api/host/invites/{id}` with the host key; the page hook is `starpartyHost.revokeInvite`.
+- Invite expiry compares `expires_at`. `STARPARTY_TEST_NOW` applies only when `STARPARTY_TEST_MODE=1`. Admin revoke is `DELETE /host/api/invites/{id}` with the host key; the page hook is `starpartyHost.revokeInvite`.
 - Tunnel guest rate limits are per invite/device token (public 30/min, redeem 10/min) with global ceilings 300 and 100. They no longer share one IP bucket.
 - `port_fallback` applies to `STARPARTY_PORT` as well (`port+1`..`port+10`). Health reports `network.port`. `tunnel.metrics_port` is null when ephemeral. SMB port: `STARPARTY_ASIAIR_SMB_PORT`, `asiair.smb_port`, 445. Uploader port: `STARPARTY_UPLOADER_PORT`, `status_port`, 8742.
 - Docs: Mac signing secrets are only `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`. Brief 04 says QA uses a fake cloudflared. §10.5 and §10.6 describe `scripts/asiair_sim.py` and `scripts/smb_write_sim.py`.
 
 ## Invite sqlite
 Host mode writes invites, guest device-token hashes and revocations into sqlite (`host/core/invite_store.py`). Redeem joins the engine stack, so `POST /api/stacks/{id}/subs/stream` accepts the device token with no manual insert. A new app on the same database still accepts it; a revoked token is 401 after another restart. `host/tests/test_invite_sqlite_stream.py`.
+
+## QA review (a37d340)
+CORE-4 (sqlite device token and engine stack) is the invite-persistence commit. CORE-2 (`network.port` on `GET /host/api/health`) is the QA-contract commit. The rest of that review (Windows exclusive bind, flushed console lines, config upload limits, disk recheck, capped copy, tunnel `Cf-Connecting-IP`, POST `/join`, private secrets, atomic master FITS, revoke path, `mac_signing`) is on this branch with tests.
 
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.

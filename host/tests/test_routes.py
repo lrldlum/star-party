@@ -135,6 +135,7 @@ def test_route_auth_enumeration(tmp_path):
         ("GET", "/host/api/health"),
         ("POST", "/host/api/session"),
         ("GET", "/join"),
+        ("POST", "/join"),
         ("POST", "/host/api/public/redeem"),
         ("GET", "/api/health"),
         ("GET", "/host"),

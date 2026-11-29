@@ -175,11 +175,36 @@ def _client_ip(request: Request) -> str:
     return "local"
 
 
+def _public_rate_key(request: Request, invite_token: str | None = None) -> str:
+    """Per invite or device token. With no token, the tunnel listener uses
+    Cf-Connecting-IP and the LAN listener uses the client address.
+    """
+    if invite_token:
+        return "invite:" + invite_token
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            return "device:" + token
+    cookie = request.cookies.get("st_session") or ""
+    if cookie:
+        return "device:" + cookie
+    query = request.query_params.get("invite") or ""
+    if query:
+        return "invite:" + query
+    client = _client_ip(request)
+    via_tunnel = client in {"127.0.0.1", "::1", "localhost", "testclient"}
+    connecting = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
+    if via_tunnel and connecting:
+        return "ip:" + connecting
+    return "ip:" + client
+
+
 _REVOKE_HOOK = """
 <script>
 window.starpartyHost = window.starpartyHost || {
   revokeInvite: function (id) {
-    return fetch("/api/host/invites/" + encodeURIComponent(id), {
+    return fetch("/host/api/invites/" + encodeURIComponent(id), {
       method: "DELETE",
       credentials: "same-origin"
     });
@@ -347,7 +372,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
     @app.get("/host/api/health")
     def host_health(request: Request):
-        retry = public.hit(_guest_bucket(request))
+        retry = public.hit(_public_rate_key(request))
         if retry is not None:
             raise _too_many(retry)
         return {
@@ -509,9 +534,32 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         """Admin revoke the host page button calls. Same host-key check as the other admin routes."""
         return _revoke_invite(invite_id, request)
 
+    def _join_page(invite: str) -> HTMLResponse:
+        from html import escape
+        safe = escape(invite or "", quote=True)
+        body = (
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<title>Join the party</title></head><body>"
+            "<p>Join this star party on this device.</p>"
+            "<form method=\"post\" action=\"/join\">"
+            f"<input type=\"hidden\" name=\"invite\" value=\"{safe}\">"
+            "<button type=\"submit\">Join</button></form></body></html>"
+        )
+        return HTMLResponse(body)
+
     @app.get("/join")
-    def join(request: Request, invite: str = ""):
-        retry = public.hit(_guest_bucket(request, invite))
+    def join_page(request: Request, invite: str = ""):
+        """A link preview must not redeem. The page posts to redeem."""
+        retry = public.hit(_public_rate_key(request, invite))
+        if retry is not None:
+            raise _too_many(retry)
+        return _join_page(invite)
+
+    @app.post("/join")
+    async def join_submit(request: Request):
+        form = await request.form()
+        invite = str(form.get("invite") or request.query_params.get("invite") or "")
+        retry = public.hit(_public_rate_key(request, invite))
         if retry is not None:
             raise _too_many(retry)
         try:

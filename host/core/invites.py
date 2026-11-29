@@ -215,7 +215,7 @@ class InviteBook:
                 "uses": row["uses"],
                 "revoked": row["revoked_at"] is not None or self._party_ended,
                 "state": state,
-                "revoke_url": f"/api/host/invites/{row['id']}",
+                "revoke_url": f"/host/api/invites/{row['id']}",
             })
         return out
 

@@ -133,11 +133,11 @@ def test_admin_revoke_with_host_key(tmp_path):
     invite_id = made.json()["id"]
     token = made.json()["token"]
     listed = client.get("/host/api/invites").json()["invites"][0]
-    assert listed["revoke_url"] == f"/api/host/invites/{invite_id}"
+    assert listed["revoke_url"] == f"/host/api/invites/{invite_id}"
     bare = TestClient(client.app, base_url="http://127.0.0.1:32111")
-    assert bare.delete(f"/api/host/invites/{invite_id}").status_code == 401
+    assert bare.delete(f"/host/api/invites/{invite_id}").status_code == 401
     revoked = bare.delete(
-        f"/api/host/invites/{invite_id}",
+        f"/host/api/invites/{invite_id}",
         headers={"Authorization": f"Bearer {state.secrets['host_key']}"},
     )
     assert revoked.status_code == 200
@@ -177,7 +177,11 @@ def test_http_redeem_404_410_and_rate_limit(tmp_path):
     other = client.post("/host/api/public/redeem", json={"token": fresh, "device_name": "x"})
     assert other.status_code == 200
     joined = client.post("/host/api/invites", json={"max_uses": 1}).json()["token"]
-    page = client.get("/join", params={"invite": joined}, follow_redirects=False)
+    preview = client.get("/join", params={"invite": joined}, follow_redirects=False)
+    assert preview.status_code == 200
+    assert "Join" in preview.text
+    assert "st_session" not in preview.headers.get("set-cookie", "")
+    page = client.post("/join", data={"invite": joined}, follow_redirects=False)
     assert page.status_code == 302
     assert page.headers["location"].startswith("/party/")
     assert "st_session" in page.headers["set-cookie"]

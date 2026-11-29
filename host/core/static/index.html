@@ -11,7 +11,7 @@
   <script>
     window.starpartyHost = {
       revokeInvite: function (id) {
-        return fetch("/api/host/invites/" + encodeURIComponent(id), {
+        return fetch("/host/api/invites/" + encodeURIComponent(id), {
           method: "DELETE",
           credentials: "same-origin"
         });

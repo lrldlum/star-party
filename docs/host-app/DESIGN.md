@@ -348,7 +348,7 @@ Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-
     "smb_port": null,
     "backoff_s": [1, 2, 4, 8, 16, 30, 60]
   },
-  "limits": {"max_upload_mb": 400, "allowed_ext": [".fit", ".fits", ".fts"], "invite_default_ttl_min": 240, "invite_max_ttl_min": 10080, "invite_default_max_uses": 10, "guest_session_days": 7},
+  "limits": {"max_upload_mb": 400, "allowed_ext": [".fit", ".fits", ".fts"], "member_uploads_per_min": 60, "invite_default_ttl_min": 240, "invite_max_ttl_min": 10080, "invite_default_max_uses": 10, "guest_session_days": 7},
   "uploader": {"target": null, "source": "asiair", "folder": null, "status_port": null}
 }
 ```
@@ -362,7 +362,7 @@ file is written atomically; the host page may change only `lan_mode`, `lan_addre
 
 JSON everywhere; errors are `{"detail": "plain words"}` (FastAPI style) with the status codes below. Base = any of the bind
 addresses on port 8741. "Admin" = host admin auth (cookie `sp_host` or `Authorization: Bearer <host_key>`, section 8) and the
-tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited **per invite or device token** (30 req/min) with a **global ceiling of 300 req/min** (429 + `Retry-After`). Tunnel guests all arrive from `127.0.0.1`, so they do not share one IP bucket. A request with no token uses the `anonymous` bucket, which also counts toward the ceiling. Redeem is 10/min per invite token with a global ceiling of 100/min.
+tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited **per invite or device token** (30 req/min) with a **global ceiling of 300 req/min** (429 + `Retry-After`). A request with no token is keyed by address: on the tunnel listener (loopback, with `Cf-Connecting-IP`) that header is the key, and on the LAN listener the client IP is the key, so tunnel guests do not share `127.0.0.1`. Redeem is 10/min per invite token with a global ceiling of 100/min.
 "Member" = existing token auth (`Authorization: Bearer <device token or JWT>` or cookie `st_session`).
 
 | Method + path | Auth | Request | Response |
@@ -381,10 +381,10 @@ tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited **per invit
 | `POST /host/api/network/tunnel` | admin | `{"enabled": true}` | `{"tunnel": TunnelInfo}` (202 while starting) |
 | `GET /host/api/qr?text=...` | admin | text <= 512 chars | `image/svg+xml` |
 | `POST /host/api/invites` | admin | `{"label": "Sam", "ttl_minutes": 240, "max_uses": 10}` (all optional) | 201 `{"id": "inv_...", "token": "spi_...", "label": "Sam", "expires_at": "2026-12-04T23:10:00Z", "max_uses": 10, "uses": 0, "links": {"lan": "...\|null", "tunnel": "...\|null"}}`. The token is returned ONLY here. |
-| `GET /host/api/invites` | admin | - | `{"invites": [{"id", "label", "created_at", "expires_at", "max_uses", "uses", "revoked": false, "state": "active\|expired\|revoked\|exhausted", "revoke_url": "/api/host/invites/inv_..."}]}` (no tokens). `revoke_url` is the button hook. |
-| `DELETE /host/api/invites/{id}` | admin | - | `{"ok": true}`; the invite and every device token created from it stop working at once |
-| `DELETE /api/host/invites/{id}` | admin (host key) | - | same as the row above. The host page calls `starpartyHost.revokeInvite(id)`, which sends this DELETE with the `sp_host` cookie. |
-| `GET /join?invite=<token>` | public | - | redeems for a browser guest: sets `st_session` cookie, 302 to `/party/<party_id>` (the existing viewer). 410 page "This invite is no longer valid" if not valid. |
+| `GET /host/api/invites` | admin | - | `{"invites": [{"id", "label", "created_at", "expires_at", "max_uses", "uses", "revoked": false, "state": "active\|expired\|revoked\|exhausted", "revoke_url": "/host/api/invites/inv_..."}]}` (no tokens). `revoke_url` is the button hook. |
+| `DELETE /host/api/invites/{id}` | admin | - | `{"ok": true}`; the invite and every device token created from it stop working at once. The host page calls `starpartyHost.revokeInvite(id)`, which sends this DELETE with the `sp_host` cookie. |
+| `GET /join?invite=<token>` | public | - | HTML page with a Join button. Does not redeem, so a link-preview bot does not use a slot. |
+| `POST /join` | public | form `invite` | redeems for a browser guest: sets `st_session` cookie, 302 to `/party/<party_id>` (the existing viewer). 410 page "This invite is no longer valid" if not valid. |
 | `POST /host/api/public/redeem` | public (10/min per invite token, global ceiling 100/min) | `{"token": "spi_...", "device_name": "Sam's laptop"}` | 200 `{"token": "<device token>", "user": {"id": 2, "display_name": "Sam's laptop"}, "party_id": 1, "stack_id": "ab12...", "expires_at": "..."}`; 404 unknown token; 410 expired/revoked/exhausted/party ended (same generic message for all four, `reason` field carries which: `expired\|revoked\|exhausted\|party_ended`) |
 | `GET /host/` | none (static page; it asks for the host key) | - | the host page (`host/web/static/index.html`) |
 | `GET /api/health` | public | - | existing |
@@ -423,7 +423,7 @@ HostStatus (`GET /host/api/status`):
 - Stored only as `sha256(token)` hex plus metadata (`id`, `label`, `party_id`, `created_at`, `expires_at`, `max_uses`, `uses`, `revoked_at`). Never logged.
 - Expiry uses `expires_at` only: `expires_at = created_at + ttl_minutes`; default 240 min, minimum 5, maximum 10,080 (7 days); out of range is a 422. A redeem is expired when `now >= expires_at`. Tests set the clock with `STARPARTY_TEST_NOW` (ISO-8601). That value is honored only when `STARPARTY_TEST_MODE=1`; otherwise it is ignored.
 - `max_uses` default 10, range 1..100. `uses` increments on each successful redeem; at `uses == max_uses` the invite is `exhausted`.
-- Revocation: `DELETE /host/api/invites/{id}` or `DELETE /api/host/invites/{id}` (host key: `Authorization: Bearer <host_key>` or the `sp_host` cookie) sets `revoked_at`; effective immediately for new redeems AND it revokes the device tokens issued from it (the guest's next request gets 401). The host page button hook is `starpartyHost.revokeInvite(id)` and each list row's `revoke_url`. Ending the party (`POST /host/api/party/end`) behaves like revoking all invites of that party.
+- Revocation: `DELETE /host/api/invites/{id}` (host key: `Authorization: Bearer <host_key>` or the `sp_host` cookie) sets `revoked_at`; effective immediately for new redeems AND it revokes the device tokens issued from it (the guest's next request gets 401). The host page button hook is `starpartyHost.revokeInvite(id)` and each list row's `revoke_url` is that same path. Ending the party (`POST /host/api/party/end`) behaves like revoking all invites of that party.
 - A redeem creates a local guest user (`display_name` = `device_name`, `share_consent=true`; `users.email` is a non-login placeholder because the column is required), a `Device` token (256-bit `secrets.token_urlsafe(32)`, stored hashed) that expires after `guest_session_days` (7), and joins the party. Redeeming does not extend the invite's own expiry.
 - Host mode (`HOST_MODE=1` and a sqlite `DATABASE_URL`) writes that invite, the device token hash, and revocations into sqlite. The engine stream auth reads `devices.token_hash`, so a guest can stream a FITS with no extra insert. Invites, device tokens and revocations survive a process restart. Without those env vars the book stays in memory (unit tests).
 - Failure responses are the generic text "This invite is no longer valid" for expired/revoked/exhausted/party-ended (HTTP 410), "Unknown invite" (404) for a token that never existed; same timing for both.
@@ -506,7 +506,7 @@ Host's own ingest: `core.LocalIngest` implements `FrameSink` and calls the same 
 
 - Platform: macOS 14+ arm64, Python 3.12 arm64 bundled, built into `Star Party Host.app` with PyInstaller (`packaging/mac/`). CPU backend first; Metal comes with `host-metal` (STACK_BACKEND=metal). Default `max_concurrent_stacks = 1` on 16 GB unified memory.
 - Data folder: `~/Library/Application Support/StarPartyHost`.
-- Signing: Developer ID signing + notarization use Justin's existing Apple Developer team, so no purchase. The CI signs and notarizes ONLY when these repository Actions secrets exist, set by Justin himself: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`. Without them the job produces an unsigned `.app`/zip and says so. No secret ever enters the repo or logs. No App Store, no TestFlight.
+- Signing: Developer ID signing + notarization use Justin's existing Apple Developer team, so no purchase. The CI signs and notarizes ONLY when these repository Actions secrets exist, set by Justin himself: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`. Without them the job produces an unsigned `.app`/zip and says so. No secret ever enters the repo or logs. No App Store, no TestFlight. mac-pkg writes `build_info.json` with `"mac_signing": "notarized"` when the build was signed and notarized, or `"mac_signing": "unsigned"` when it was not. The field name is `mac_signing`.
 - Unsigned/quarantine caveats (document in the README): a downloaded zip gets the quarantine flag; first launch is blocked; open System Settings > Privacy & Security and click "Open Anyway" (on macOS 15 Control-click > Open no longer bypasses Gatekeeper); alternative `xattr -dr com.apple.quarantine "Star Party Host.app"`.
 - macOS prompts the user answers themselves: Local Network permission (needed for ASIAIR discovery and LAN mode; if denied discovery fails and the page says how to enable it under Privacy & Security > Local Network), and the firewall "accept incoming connections" prompt. The app makes no system changes (section 8).
 - `caffeinate -i -w <pid>` while a party is open, via `Platform.prevent_sleep`.

@@ -26,6 +26,57 @@ def configure_member_rate(per_minute: int) -> None:
         _MEMBER_HITS.clear()
 
 
+def _set_member_limit(per_minute: int) -> None:
+    """Apply a config value without dropping the current window."""
+    global _MEMBER_LIMIT
+    with _RATE_LOCK:
+        _MEMBER_LIMIT = max(1, int(per_minute))
+
+
+def configured_limits() -> tuple[int, list[str]]:
+    """``limits.max_upload_mb``, ``allowed_ext`` and ``member_uploads_per_min`` from the host config."""
+    mb = 400
+    ext = [".fit", ".fits", ".fts"]
+    from host.core.disk import current_monitor
+    monitor = current_monitor()
+    if monitor is None:
+        return mb, ext
+    limits = dict((monitor.config_getter() or {}).get("limits") or {})
+    if limits.get("max_upload_mb") is not None:
+        mb = max(1, int(limits["max_upload_mb"]))
+    if limits.get("allowed_ext"):
+        ext = [str(item) for item in limits["allowed_ext"]]
+    if limits.get("member_uploads_per_min") is not None:
+        _set_member_limit(int(limits["member_uploads_per_min"]))
+    return mb, ext
+
+
+def host_upload_budget() -> Optional[tuple[int, int]]:
+    """``(cap_bytes, max_upload_mb)`` while HOST_MODE=1, else None."""
+    if os.environ.get("HOST_MODE") != "1":
+        return None
+    mb, _ext = configured_limits()
+    return mb * 1024 * 1024, mb
+
+
+def content_length_over_cap(header: Optional[str], cap_bytes: int) -> bool:
+    if header is None or not str(header).strip():
+        return False
+    try:
+        declared = int(str(header).strip())
+    except ValueError:
+        return False
+    return declared > cap_bytes
+
+
+def too_large(max_upload_mb: int):
+    from fastapi import HTTPException
+    return HTTPException(
+        status_code=413,
+        detail=f"That file is too large. The limit is {max_upload_mb} MB.",
+    )
+
+
 def _allow(member: str, now: float) -> Optional[float]:
     with _RATE_LOCK:
         window = 60.0
@@ -123,6 +174,11 @@ def enforce_host_upload(
 
     if os.environ.get("HOST_MODE") != "1":
         return Path(filename or "sub.fits").name
+    config_mb, config_ext = configured_limits()
+    if max_upload_mb == 400:
+        max_upload_mb = config_mb
+    if allowed_ext is None:
+        allowed_ext = config_ext
     assert_upload_space()
     if count_rate:
         retry = member_rate_retry(member or "member")
@@ -171,9 +227,10 @@ def concurrent_stack_slot(slots: int) -> Iterator[None]:
 
 def reset_limits() -> None:
     """Test helper."""
-    global _STACK_SEM, _STACK_N
+    global _STACK_SEM, _STACK_N, _MEMBER_LIMIT
     with _RATE_LOCK:
         _MEMBER_HITS.clear()
+        _MEMBER_LIMIT = 60
     with _SEM_LOCK:
         _STACK_SEM = None
         _STACK_N = None

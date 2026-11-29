@@ -439,11 +439,52 @@ def _host_stack_slot():
     return concurrent_stack_slot(slots)
 
 
+def _host_budget():
+    if os.environ.get("HOST_MODE") != "1":
+        return None
+    from host.core.limits import host_upload_budget
+    return host_upload_budget()
+
+
+def _reject_declared_length(request: Request) -> None:
+    budget = _host_budget()
+    if budget is None or request is None:
+        return
+    from host.core.limits import content_length_over_cap, too_large
+    cap, mb = budget
+    if content_length_over_cap(request.headers.get("content-length"), cap):
+        raise too_large(mb)
+
+
+def _copy_capped(src, dest, cap: int | None, mb: int | None) -> int:
+    """Copy until cap+1. Delete dest and answer 413 instead of keeping the partial file."""
+    from host.core.limits import too_large
+    written = 0
+    try:
+        with open(dest, "wb") as fh:
+            while True:
+                chunk = src.read(1024 * 1024)
+                if not chunk:
+                    break
+                if cap is not None and written + len(chunk) > cap:
+                    raise too_large(mb or 400)
+                fh.write(chunk)
+                written += len(chunk)
+    except Exception:
+        Path(dest).unlink(missing_ok=True)
+        raise
+    if os.environ.get("HOST_MODE") == "1" and written:
+        from host.core.disk import note_host_write
+        note_host_write(written)
+    return written
+
+
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
                rig_id: int | None = Form(None), frame_type: str = Form("light"),
                upload_id: str | None = Form(None), job_id: str | None = Form(None),
-               who: dict = Depends(current_member)):
+               who: dict = Depends(current_member), request: Request = None):
+    _reject_declared_length(request)
     _host_guards(file.filename, None, str(who["id"]))
     _reject_cancelled(stack_id, str(who["id"]), job_id)
     ftype = (frame_type or "light").strip().lower()
@@ -466,8 +507,12 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
         s = _open(stack_id)  # re-read the manifest the rebuild just updated
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "sub.fits"
-        with open(path, "wb") as fh:
-            shutil.copyfileobj(file.file, fh)
+        budget = _host_budget()
+        if budget is None:
+            with open(path, "wb") as fh:
+                shutil.copyfileobj(file.file, fh)
+        else:
+            _copy_capped(file.file, path, budget[0], budget[1])
         with open(path, "rb") as fh:
             _host_guards(file.filename, path.stat().st_size, str(who["id"]), fh.read(80), count_rate=False)
         _reject_truncated(path, file.filename)
@@ -591,6 +636,9 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
         raise HTTPException(422, f"more bytes than the announced size ({size})")
     with open(data, "ab") as fh:
         fh.write(body)
+    if os.environ.get("HOST_MODE") == "1" and body:
+        from host.core.disk import note_host_write
+        note_host_write(len(body))
     return {"offset": have + len(body), "size": size}
 
 
@@ -681,10 +729,21 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
     h = hashlib.sha256()
     fd, tmp_name = tempfile.mkstemp(dir=inc, suffix=".part")
     try:
+        budget = _host_budget()
+        cap = budget[0] if budget else None
+        mb = budget[1] if budget else None
+        written = 0
         with os.fdopen(fd, "wb") as fh:
             while chunk := file.file.read(1024 * 1024):
+                if cap is not None and written + len(chunk) > cap:
+                    from host.core.limits import too_large
+                    raise too_large(mb or 400)
                 h.update(chunk)
                 fh.write(chunk)
+                written += len(chunk)
+        if written and os.environ.get("HOST_MODE") == "1":
+            from host.core.disk import note_host_write
+            note_host_write(written)
         digest = h.hexdigest()
         with open(tmp_name, "rb") as head_fh:
             _host_guards(file.filename, os.path.getsize(tmp_name), str(who["id"]), head_fh.read(80), count_rate=False)
