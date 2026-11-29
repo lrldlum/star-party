@@ -39,9 +39,10 @@ def test_asiair_stub_script():
 def test_factories_fall_back(tmp_path, monkeypatch):
     monkeypatch.delenv("HOST_STUBS", raising=False)
     platform = FakePlatform()
-    # Both packages are present. HOST_STUBS=1 still returns the stubs.
+    # asiair, network, and the guest uploader have landed. HOST_STUBS=1 still returns the stubs.
     from host.asiair import create_source
     from host.network.manager import NetworkManager
+    from host.uploader.http_uploader import HttpUploader
 
     loaded = load_asiair({}, platform, tmp_path, tmp_path, stubs=False)
     assert type(loaded) is type(create_source({}, platform, tmp_path, tmp_path))
@@ -49,8 +50,9 @@ def test_factories_fall_back(tmp_path, monkeypatch):
     assert isinstance(wired, NetworkManager)
     assert wired.port == 9
     assert wired.bind_addresses() == [("127.0.0.1", 9)]
-    assert isinstance(load_uploader(tmp_path, platform, {}, stubs=False), StubUploader)
+    assert isinstance(load_uploader(tmp_path, platform, {}, stubs=False), HttpUploader)
     monkeypatch.setenv("HOST_STUBS", "1")
     assert isinstance(load_asiair({}, platform, tmp_path, tmp_path, stubs=False), StubAsiairSource)
+    assert isinstance(load_uploader(tmp_path, platform, {}, stubs=False), StubUploader)
     assert isinstance(load_network({}, platform, 9, stubs=False), StubNetworkManager)
     assert isinstance(load_network({}, platform, 9, stubs=True), StubNetworkManager)

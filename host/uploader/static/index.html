@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="uploader-token" content="@@TOKEN@@">
+<title>Star Party uploader</title>
+<style>
+  body { font: 16px/1.4 sans-serif; margin: 1.5rem; max-width: 40rem; color: #1c1c1c; background: #f7f4ee; }
+  h1 { font-size: 1.4rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 0.4rem; margin-top: 0.25rem; }
+  button { margin-top: 0.6rem; margin-right: 0.4rem; padding: 0.4rem 0.8rem; }
+  #banner { padding: 0.6rem 0.8rem; background: #fff; border: 1px solid #ccc; }
+  section { margin-top: 1.2rem; }
+  dt { font-weight: 600; }
+  dd { margin: 0 0 0.35rem 0; }
+</style>
+</head>
+<body>
+<h1>Star Party uploader</h1>
+<p id="banner">@@MESSAGE@@</p>
+<form id="connect-form">
+  <label for="host-link">Host address or invite link</label>
+  <input id="host-link" name="link" autocomplete="off" placeholder="http://192.168.1.20:8741/join?invite=spi_...">
+  <button type="submit">Connect</button>
+</form>
+<p>
+  <button type="button" id="connect-asiair">Connect to ASIAIR</button>
+  <button type="button" id="retry">Retry failed</button>
+</p>
+<section>
+  <h2>Upload</h2>
+  <dl>
+    <dt>Host</dt><dd data-field="host">@@HOST@@</dd>
+    <dt>Path</dt><dd data-field="via">@@VIA@@</dd>
+    <dt>Party</dt><dd data-field="party_name">@@PARTY@@</dd>
+    <dt>Queued</dt><dd data-field="sink-queued">@@SINK_QUEUED@@</dd>
+    <dt>Uploading</dt><dd data-field="sink-uploading">@@SINK_UPLOADING@@</dd>
+    <dt>Uploaded</dt><dd data-field="sink-uploaded">@@SINK_UPLOADED@@</dd>
+    <dt>Failed</dt><dd data-field="sink-failed">@@SINK_FAILED@@</dd>
+    <dt>Sent</dt><dd data-field="sink-bytes_sent_current">@@SINK_SENT@@</dd>
+    <dt>Total</dt><dd data-field="sink-bytes_total_current">@@SINK_TOTAL@@</dd>
+    <dt>Percent</dt><dd data-field="sink-percent">@@SINK_PERCENT@@</dd>
+    <dt>Last success</dt><dd data-field="sink-last_ok_at">@@SINK_LAST_OK@@</dd>
+    <dt>Last error</dt><dd data-field="sink-last_error">@@SINK_LAST_ERROR@@</dd>
+    <dt>Paused</dt><dd data-field="sink-paused_reason">@@SINK_PAUSED@@</dd>
+  </dl>
+</section>
+<section>
+  <h2>ASIAIR</h2>
+  <dl>
+    <dt>State</dt><dd data-field="asiair-state">@@AIR_STATE@@</dd>
+    <dt>Address</dt><dd data-field="asiair-address">@@AIR_ADDRESS@@</dd>
+    <dt>Found via</dt><dd data-field="asiair-via">@@AIR_VIA@@</dd>
+    <dt>Share</dt><dd data-field="asiair-share">@@AIR_SHARE@@</dd>
+    <dt>Shares</dt><dd data-field="asiair-shares">@@AIR_SHARES@@</dd>
+    <dt>Frames seen</dt><dd data-field="asiair-frames_seen_new">@@AIR_SEEN@@</dd>
+    <dt>Frames pulled</dt><dd data-field="asiair-frames_pulled">@@AIR_PULLED@@</dd>
+    <dt>Calibration skipped</dt><dd data-field="asiair-frames_skipped_calibration">@@AIR_CAL@@</dd>
+    <dt>Duplicates skipped</dt><dd data-field="asiair-frames_skipped_duplicate">@@AIR_DUP@@</dd>
+    <dt>Last frame</dt><dd data-field="asiair-last_frame_at">@@AIR_LAST@@</dd>
+    <dt>Current file</dt><dd data-field="asiair-current_file">@@AIR_FILE@@</dd>
+    <dt>Current bytes</dt><dd data-field="asiair-current_bytes">@@AIR_BYTES@@</dd>
+    <dt>Current total</dt><dd data-field="asiair-current_total">@@AIR_TOTAL@@</dd>
+    <dt>Reconnect attempt</dt><dd data-field="asiair-reconnect_attempt">@@AIR_RE@@</dd>
+    <dt>Next retry</dt><dd data-field="asiair-next_retry_in_s">@@AIR_NEXT@@</dd>
+    <dt>ASIAIR paused</dt><dd data-field="asiair-paused_reason">@@AIR_PAUSED@@</dd>
+    <dt>ASIAIR error</dt><dd data-field="asiair-last_error">@@AIR_ERROR@@</dd>
+    <dt>Steps</dt><dd data-field="asiair-steps">@@AIR_STEPS@@</dd>
+  </dl>
+</section>
+<script src="/app.js"></script>
+</body>
+</html>

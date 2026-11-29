@@ -144,7 +144,14 @@ OS temp folder for transient files, which must be inside `<data_dir>/spool` or `
   non-admin routes.
 - No UPnP, no router port mapping, no firewall rule creation, no registry keys, no services, no scheduled tasks, ever
   (section 8, "No system changes").
-- Uploader mode binds nothing except its status page on **`127.0.0.1:8742`**.
+- Uploader mode binds nothing except its status page on **`127.0.0.1`**. Default port **8742**. Precedence, highest first:
+  1. environment variable `STARPARTY_UPLOADER_PORT` (empty or whitespace is ignored)
+  2. config `uploader.status_port`
+  3. **8742**
+  An invalid `STARPARTY_UPLOADER_PORT` is an error. It does not fall through to 8742.
+  If that port is already in use, the uploader exits within 5 seconds. It does not hang, and it does not try another port.
+  The message is: `Port <n> is in use. Set STARPARTY_UPLOADER_PORT or change status_port in config.json.`
+  Port `0` lets the OS pick a free port. Tests must not bind **8741** or **8742**.
 
 ### 3.4 Python interfaces (`host/contracts/`)
 
@@ -315,7 +322,7 @@ host.uploader.create_uploader(root: Path, platform: Platform, config: dict) -> U
 host.platform.get_platform() -> Platform
 ```
 Processes: `python -m host.core.run` (host mode; reads `<root>/config.json`; flags `--root PATH`, `--no-browser`, `--stubs`);
-`python -m host.uploader.run` (uploader mode: its status page on 127.0.0.1:8742, `--root PATH`, `--no-browser`). Both print the
+`python -m host.uploader.run` (uploader mode: its status page on 127.0.0.1, port from `STARPARTY_UPLOADER_PORT` else `uploader.status_port` else 8742, `--root PATH`, `--no-browser`). Both print the
 URL and keep the console open; Ctrl-C stops cleanly. Environment: `STARPARTY_HOME` (root), `STARPARTY_PLATFORM=fake` (tests),
 `HOST_MODE=1` (set by `host.core.run`, switches the backend into host mode), `STACK_BACKEND` (from config).
 Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-specific extras in `packaging/<os>/requirements-*.txt`).
@@ -435,7 +442,7 @@ HostStatus (`GET /host/api/status`):
   `(share, path, size, mtime_ns)` as a known entry is skipped without being read; a different size or mtime is re-read and hashed; if the hash is already
   known it is counted in `frames_skipped_duplicate` and never copied to the sink.
 - AsiairSource seen-store `<root>/asiair-seen.json`: `{"by_key": {"<share>/<path>|<size>|<mtime_ns>": "<sha256>"}, "baseline": ["<remote_key>", ...]}`, written atomically after each frame.
-- Uploader sent-store `<root>/uploader/sent-sha256.txt`: one hex digest per line, append-only, `fsync` after each line, **written only after the host answered `complete` with 2xx**. Loaded into a set at start (not re-read per file). This is the existing `bridge/config.py` digest list with the read-per-file bug fixed.
+- Uploader sent-store `<root>/uploader/sent-sha256.txt`: append-only, `fsync` after each line, **written only after the host answered `complete` with 2xx**. Each line is `host<TAB>party_id<TAB>sha256` (QA F-06), so the same frame can be sent to a different host or party. A bare sha256 line from an older file is migrated onto the saved session's host and party id. Loaded into a set at start (not re-read per file).
 - Server side: `upload_id = sha256`, so a retry after a lost `complete` response is folded into the same sub.
 
 ### 3.9 Light identification (exact)
