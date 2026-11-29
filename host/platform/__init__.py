@@ -21,26 +21,16 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from host.contracts.platform import DownloadSpec, LanAddress
-
-# Pinned cloudflared the setup scripts download. The Windows binary size in
-# DESIGN.md section 5 is release 2026.11.2. The sha256 is filled from that
-# release's checksum file when it is published; an empty string means the pin
-# is not verified yet and setup must refuse to download.
-CLOUDFLARED_VERSION = "2026.11.2"
-CLOUDFLARED_WINDOWS_SHA256 = ""
-
-
-def cloudflared_download_spec() -> DownloadSpec:
-    return DownloadSpec(
-        url=(
-            "https://github.com/cloudflare/cloudflared/releases/download/"
-            f"{CLOUDFLARED_VERSION}/cloudflared-windows-amd64.exe"
-        ),
-        sha256=CLOUDFLARED_WINDOWS_SHA256,
-        archive="none",
-        member=None,
-        filename="cloudflared-windows-amd64.exe",
-    )
+from host.platform.cloudflared import (  # noqa: F401  (re-exported for setup packages)
+    CLOUDFLARED_DARWIN_ARM64_SHA256,
+    CLOUDFLARED_VERSION,
+    CLOUDFLARED_WINDOWS_AMD64_BYTES,
+    CLOUDFLARED_WINDOWS_AMD64_SHA256,
+    CLOUDFLARED_WINDOWS_SHA256,
+    cloudflared_download_spec,
+    darwin_arm64_download_spec,
+    windows_download_spec,
+)
 
 
 @contextmanager
