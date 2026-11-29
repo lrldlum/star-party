@@ -118,7 +118,12 @@ def build_state(
         mtime = config_path.stat().st_mtime
     except OSError:
         mtime = 0.0
-    invites = InviteBook(guest_session_days=int((config.get("limits") or {}).get("guest_session_days") or 7))
+    from host.core.invite_store import open_sqlite_invite_store
+    store = open_sqlite_invite_store()
+    invites = InviteBook(
+        guest_session_days=int((config.get("limits") or {}).get("guest_session_days") or 7),
+        store=store,
+    )
     state = HostState(
         root=root,
         data_dir=data,
@@ -134,6 +139,8 @@ def build_state(
         uploader=load_uploader(root / "uploader", platform, config, stubs=stubs),
         invites=invites,
     )
+    if store is not None:
+        state.party = store.latest_open_party()
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     install_monitor(monitor)
     state.disk = monitor  # type: ignore[attr-defined]
@@ -395,15 +402,18 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def put_party(body: PartyBody, request: Request):
         _require_admin(state, request)
         if state.party is None or state.party.get("status") == "closed":
-            state.party = {
-                "id": 1 if state.party is None else state.party["id"] + 1,
-                "name": body.name,
-                "target": body.target,
-                "stack_id": secrets.token_hex(6),
-                "status": "open",
-                "members": 1,
-                "subs": 0,
-            }
+            if state.invites.store is not None:
+                state.party = state.invites.store.ensure_party(body.name, body.target)
+            else:
+                state.party = {
+                    "id": 1 if state.party is None else state.party["id"] + 1,
+                    "name": body.name,
+                    "target": body.target,
+                    "stack_id": secrets.token_hex(6),
+                    "status": "open",
+                    "members": 1,
+                    "subs": 0,
+                }
             state.invites.open_party()
         else:
             state.party["name"] = body.name

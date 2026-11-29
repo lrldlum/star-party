@@ -2,10 +2,15 @@
 and shadows backend/tests/conftest.py. Every host tests directory that has a
 conftest must be a package, and so must each parent under host/, so pytest
 loads it as host.<area>.tests.conftest.
+
+The Windows fcntl stand-in lives in host/platform/tests/test_windows.py.
+That directory must not grow a conftest.py again: a bare one shadows the
+backend suite.
 """
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,10 +45,15 @@ def test_host_test_dirs_with_conftest_are_packages():
     assert missing == [], "add __init__.py so these load under host.*: " + ", ".join(
         str(path.relative_to(ROOT)) for path in missing
     )
-    import host.platform.tests.conftest as platform_conftest
-    import host.tests.conftest as host_conftest
-    assert host_conftest.__name__ == "host.tests.conftest"
-    assert platform_conftest.__name__ == "host.platform.tests.conftest"
+    found = False
+    for conftest in sorted(HOST.rglob("conftest.py")):
+        if conftest.parent.name != "tests":
+            continue
+        found = True
+        module_name = ".".join(conftest.relative_to(ROOT).with_suffix("").parts)
+        module = importlib.import_module(module_name)
+        assert module.__name__ == module_name
+    assert found, "host/tests/conftest.py should still load as host.tests.conftest"
 
 
 def test_missing_init_is_reported(tmp_path: Path):
