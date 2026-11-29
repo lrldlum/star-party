@@ -18,9 +18,8 @@ builds the zip and runs a CPU install plus smoke. Reuse the CUDA bench kit (Pyth
 - windows-latest unit tests, 2026-11-29: 30 passed, 1 failed. `Get-FileHash` was not a loaded
   cmdlet in Windows PowerShell on that runner, so the cloudflared check always saw an empty hash.
   setup.ps1 now hashes with `System.Security.Cryptography.SHA256` instead.
-- `host-app-alpha` has no `host/contracts` or `host/core` yet (core skeleton is scheduled after this).
-  `host/platform/windows.py` imports the contract types when they exist and otherwise uses the same
-  dataclasses from DESIGN.md 3.4.
+- Core PR #5 is on `host-app-alpha` (`a37d340`). `host/platform/windows.py` imports the
+  contract types from `host/contracts`.
 - cloudflared `2026.11.2` `cloudflared-windows-amd64.exe` was downloaded and hashed:
   55,470,800 bytes, sha256 `555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113`.
   That is the "55.5 MB" figure (decimal). The same hash is in the GitHub release notes.
@@ -29,9 +28,9 @@ builds the zip and runs a CPU install plus smoke. Reuse the CUDA bench kit (Pyth
   `session.py`, which imports `fcntl` and does not load on Windows until core replaces the lock.
 
 ## Known
-- Zip is about 3.72 MB compressed (249 entries, about 7.3 MB uncompressed). The SPA export is
-  157 files, about 6.1 MB uncompressed. No venv, wheels, or cloudflared. The workflow log prints
-  the exact `bytes` count for the artifact.
+- Windows artifact is 3,764,167 bytes (`bytes 3764167`). No venv, wheels, or cloudflared.
+  `VERSION.txt` embeds the checkout's short sha, so a pull-request merge commit can change the
+  zip name without changing that byte count.
 - Zip layout: `StarPartyHost-<sha>\{setup.bat, setup.ps1, start_host.bat, start_uploader.bat, README.txt, VERSION.txt, requirements-host-win.txt, check_gpu.py, cuda_check.py, engine_loader.py, app\backend\app, app\host, app\backend\tools\cuda_bench\benchmark.py, bin\}`.
   Scripts and text files are CRLF.
 - Local fake-CuPy check (`check_gpu.py --fake-cupy --frames 2 --width 640 --height 480`): startup_check cuda,
@@ -43,12 +42,19 @@ builds the zip and runs a CPU install plus smoke. Reuse the CUDA bench kit (Pyth
 - CI smoke (`packaging/windows/smoke_test.py`) installs with `-CpuOnly`, checks the platform object,
   runs `check_gpu.py --fake-cupy` at 640x480 (the CUDA path, no GPU), and compares firewall-rule count,
   service count, and `HKCU/HKLM\Software\StarPartyHost` before and after.
-- HTTP smoke (health, party, invite redeem, two FITS, preview) runs only when `host.core` imports.
-  On this commit it is skipped: core is not on `host-app-alpha` yet. The steps are in `smoke_test.py`.
+- HTTP smoke ran on windows-latest against `host.core.run`: health, party, invite, redeem, engine
+  stack, two FITS (`stack counts={'accepted': 2}`). The 8x8 live JPEG was 404; the smoke logs that
+  and does not fail. Guest invite tokens are not engine members, so the upload uses a JWT for a
+  user row the smoke inserts.
+- Windows CI green: https://github.com/lrldlum/star-party/actions/runs/46219442783 (PR) and
+  https://github.com/lrldlum/star-party/actions/runs/46220262896 (push of the conftest fix).
+  Both logs print `bytes 3764167` (3,764,167). PR #1 merged as e2dab66.
+- `host/platform/tests/conftest.py` shadowed `backend/tests/conftest.py` under `pytest host backend`
+  (`import conftest` lost `SESSION_TMP`). That failed Linux CI on the merge
+  (https://github.com/lrldlum/star-party/actions/runs/46220062411, 2 failed). The stand-in now
+  lives at the top of `test_windows.py`. There is no `host/platform/tests/conftest.py`.
 
 ## Next
-- Rebase onto `host-app-alpha` once core lands, drop the local contract dataclasses, and let the HTTP
-  smoke run for real.
 - Justin or QA runs `check_gpu.py` with no flags on the TUF (6 x 6248x4176, real CUDA).
 
 ## Never-touch
