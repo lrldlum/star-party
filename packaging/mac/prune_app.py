@@ -139,7 +139,7 @@ def report(root: Path, label: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
+    if not argv:
         raise SystemExit("usage: prune_app.py APP [--report-only]")
     app = Path(argv[0])
     if argv[1:] == ["--report-only"]:
