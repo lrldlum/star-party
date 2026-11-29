@@ -10,6 +10,7 @@ Read-only ASIAIR discovery, share pick, watch, pull and reconnect: `host.asiair.
 
 ## Known
 - Tests, 2026-11-29: `python3 -m pytest host/asiair/tests -q -p no:cacheprovider` → 45 passed, 1 skipped. The skip is the phone's public `M13_blue_0001.fits` sample, which is not in this checkout.
+- CI `pytest host backend` failed collection because `test_pipeline.py` exists in both trees. The ASIAIR file is `test_asiair_pipeline.py`.
 - 52,188,480-byte synthetic light (6248×4176, 16-bit, one 2,880-byte header):
   - in-process share, drop after 2 MiB: peak 3,211,109 bytes, 0.13 s, reads of at most 1,048,576 bytes (53 reads), sha256 delivered once, spool empty afterwards
   - through `qa/throttle_proxy.py` at 40 MB/s in front of `scripts/smb_write_sim.py`: peak 10,290,944 bytes, 2.29 s, share tree hash unchanged
