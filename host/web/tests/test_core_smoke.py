@@ -16,17 +16,21 @@ REPO = Path(__file__).resolve().parents[3]
 
 
 def test_core_prefers_the_web_page() -> None:
-    for entry in (REPO, REPO / "backend"):
-        if str(entry) not in sys.path:
-            sys.path.insert(0, str(entry))
-    from host.core.app import _static_index, _static_root
+    saved = list(sys.path)
+    try:
+        for entry in (str(REPO), str(REPO / "backend")):
+            if entry not in sys.path:
+                sys.path.insert(0, entry)
+        from host.core.app import _static_index, _static_root
 
-    assert _static_root().resolve() == (REPO / "host" / "web" / "static").resolve()
-    html = _static_index()
-    assert "Connect to ASIAIR" in html
-    assert "Open this page with the link the Star Party Host console printed" in html
-    assert "__STARPARTY_PORT__" in html
-    assert "This host is running on port" not in html
+        assert _static_root().resolve() == (REPO / "host" / "web" / "static").resolve()
+        html = _static_index()
+        assert "Connect to ASIAIR" in html
+        assert "Open this page with the link the Star Party Host console printed" in html
+        assert "__STARPARTY_PORT__" in html
+        assert "This host is running on port" not in html
+    finally:
+        sys.path[:] = saved
 
 
 def test_core_stubs_serve_the_host_page(tmp_path: Path) -> None:

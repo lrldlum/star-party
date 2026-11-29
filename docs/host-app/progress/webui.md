@@ -9,11 +9,12 @@ The host page at `/host/`: Connect to ASIAIR, live status, invites and QR codes,
 - `formatAgo(null)` first rendered as "19676 d ago" because `Number(null)` is 0. `tests/format.test.mjs` failed on that. Null and blank values now say "no frames yet", and the test passes.
 - A hash-only `goto` does not reload the document, so the fragment login test leaves the page before opening `#key=`.
 - Playwright treats `<option>` elements as hidden until the menu is open. The LAN test waits for the option to be attached.
-- Rebased onto host-app-alpha `a37d340` (core PR #5). Core already serves `host/web/static` when that directory exists and keeps `host/core/static/index.html` as the fallback. The real page includes `__STARPARTY_PORT__` so core's "page shows the port" check still passes. The fallback file says it is used only when the web page is absent.
+- Rebased onto host-app-alpha `844df03`. Core serves `host/web/static` at `/host/` and keeps `host/core/static/index.html` as the fallback. The page includes `__STARPARTY_PORT__`.
+- `host/web` and `host/web/tests` are packages so pytest imports `host.web.tests.conftest` instead of a bare `conftest` that shadows `backend/tests/conftest.py`. On this base, `host/platform/tests/conftest.py` was imported later and did the same thing, so that directory is a package too. `pytest host backend/tests/test_test_cleanup.py`: 86 passed, 5 skipped.
 - A bind-after-exit check failed once because the port stayed in TIME_WAIT (`Errno 98`). The smoke test now checks that nothing is still accepting connections.
 
 ## Known
-- `PYTHONPATH=.:backend STACK_FAKE_CUPY=1 STARPARTY_PLATFORM=fake pytest host -q`: **65 passed, 2 skipped** (Windows and macOS platform contracts on Linux), 38s. The core smoke test is included and not skipped. It starts `python -m host.core.run --stubs --no-browser` with `STARPARTY_PORT=0` and checks `/host/`, `/host/css/host.css`, and `/host/js/app.js`.
+- `PYTHONPATH=.:backend STACK_FAKE_CUPY=1 STARPARTY_PLATFORM=fake pytest host backend/tests/test_test_cleanup.py -q`: **86 passed, 5 skipped**, 37s. The core smoke test runs. It starts `python -m host.core.run --stubs --no-browser` with `STARPARTY_PORT=0` and checks `/host/`, `/host/css/host.css`, and `/host/js/app.js`. The cleanup tests see `backend/tests/conftest.py`.
 - `node --test host/web/tests/format.test.mjs`: 4 passed.
 - `ruff check host/web/mock host/web/tests`: clean.
 - Browser tests skip when Playwright or Chromium is not installed, so core's CI (no Playwright) still runs the smoke test.

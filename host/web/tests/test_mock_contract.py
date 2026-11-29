@@ -5,7 +5,7 @@ from __future__ import annotations
 import socket
 from typing import Any
 
-from support import as_json, call, load_server, sign_in
+from host.web.tests.support import as_json, call, load_server, sign_in
 
 SCENARIOS = (
     "idle",
