@@ -17,6 +17,7 @@ Land the host-app contracts, factories, stubs and entry point on `host-core`, in
 - `outputs.py` `os.replace` sites are outside this area's owned paths. `session.py` uses `Platform.atomic_replace` for the replaces that can race with readers.
 - Invites are enforced by `host/core/invites.py` (format, hash, expiry, revoke, max uses, 410/404, rate limit). The `Invite` table and nullable `Device.expires_at` are on the models. A full engine upload of three synthetic lights through a running host process is not in this PR yet.
 - Cloudflared 2026.11.2 pins live in `host/platform/cloudflared.py`. Windows amd64 is `555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113` (55,470,800 bytes, from host-win-pkg and the release checksum). Darwin arm64 tgz is `8654fbdc9057f3e13e95f7892f417f8643113bee1b91ee2388fd0acb05210d55` from the official release checksums. A test checks `setup.ps1`, `windows.py` and `macos.py` against those pins when those files are in the tree.
+- The host signup test runs in a child process. Importing `app.main` in the same pytest process left the hub's event loop closed and broke later backend tests. CI sets `RAW_DISK_MIN_FREE_GB=0` because a runner with under 15 GB free would skip saving the raw lights those tests expect.
 - No GPU on this VM. `backend.active` stays `cpu`. CUDA and Metal still need Justin's TUF and M1.
 
 ## Next
