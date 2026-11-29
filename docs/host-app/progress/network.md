@@ -22,9 +22,11 @@ No Cloudflare account, no named tunnel, no DNS, no system changes.
 
 ## Known
 
-- Listen port: `STARPARTY_PORT`, then `config["port"]`, then the `port`
-  argument, then 8741. Used for localhost, the LAN socket, the tunnel origin,
-  and the LAN URL.
+- Listen port comes from `host.core.ports` (`STARPARTY_PORT`, then config
+  `port`, then 8741, then `port_fallback`). `load_network` passes that chosen
+  port through. This package does not resolve it again, so a fallback port
+  is not replaced by `config["port"]`. `host.network.resolve_port` is the
+  core function. A missing LAN address raises `NoPrivateAddress` (HTTP 409).
 - `check_listen_port()` fails within 5 seconds when the port is taken and
   does not keep the socket. Core should call it before binding the HTTP server.
 - `on_change(callback)` is a no-argument observer for bind-list changes.
@@ -35,7 +37,8 @@ No Cloudflare account, no named tunnel, no DNS, no system changes.
   2, 4, 8, ... capped at 60. `stop_tunnel()` kills the process group.
 - The only log line is the public URL. No download of cloudflared.
 - Tests use OS-assigned ports and clean up their processes.
-- `python -m pytest host/network/tests -q`: 45 passed in 1.81s (repeated, same result). `ruff check host/network` is clean.
+- Network port tests live in `host/network/tests/test_network_port.py` so they do not collide with core's `host/tests/test_port.py` when CI runs `pytest host`.
+- `python -m pytest host/network/tests host/tests/test_stubs.py host/tests/test_routes.py host/tests/test_port.py -q`: 61 passed. `pytest host --collect-only`: 92 tests, no module-name clash.
 - QR SVG (byte mode, level M): "Star Party" 13,108 bytes in 2.3 ms; a 100-character invite link 47,997 bytes in 6.9 ms; 512 characters 228,655 bytes in 29.8 ms. zxing-cpp decoded each one, including `café party`.
 
 ## Next

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from host.core.stubs import NoPrivateAddress
 from host.network import create_manager
 from host.network.lan import LINK_LOCAL_ONLY, NO_LAN_ADDRESS
 from host.network.tests.fakes import FakePlatform, Lan, free_port
@@ -75,7 +76,7 @@ def test_link_local_is_not_auto_selected_and_can_be_picked() -> None:
             Lan("169.254.1.2", "eth1"),
         ]
     )
-    with pytest.raises(ValueError, match="link-local"):
+    with pytest.raises(NoPrivateAddress, match="link-local"):
         manager.set_lan_mode(True)
     assert manager.lan_info().enabled is False
     info = manager.set_lan_mode(True, "169.254.1.2")
@@ -93,7 +94,7 @@ def test_link_local_is_dropped_when_a_private_address_exists() -> None:
     )
     info = manager.set_lan_mode(True)
     assert info.addresses == ["10.0.0.8"]
-    with pytest.raises(ValueError, match="not one of the available"):
+    with pytest.raises(NoPrivateAddress, match="not one of the available"):
         manager.set_lan_mode(True, "169.254.1.1")
 
 
@@ -109,14 +110,14 @@ def test_no_address_raises() -> None:
         [Lan("::1", "lo")],
     ):
         manager, _port = _mgr(addresses)
-        with pytest.raises(ValueError) as caught:
+        with pytest.raises(NoPrivateAddress) as caught:
             manager.set_lan_mode(True)
         assert str(caught.value) == NO_LAN_ADDRESS
 
 
 def test_explicit_address_must_be_a_candidate() -> None:
     manager, _port = _mgr([Lan("192.168.1.20", "eth0")])
-    with pytest.raises(ValueError, match="not one of the available"):
+    with pytest.raises(NoPrivateAddress, match="not one of the available"):
         manager.set_lan_mode(True, "10.1.1.1")
     assert manager.lan_info().enabled is False
 

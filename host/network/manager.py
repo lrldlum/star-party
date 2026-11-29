@@ -14,21 +14,14 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 
+from host.contracts.network import LanInfo, TunnelInfo
+from host.core.ports import busy_message, parse_port
+from host.core.stubs import NoPrivateAddress
 from host.network.clock import RealClock
 from host.network.lan import choose_lan, select_candidates
-from host.network.ports import (
-    DEFAULT_PORT,
-    PortInUseError,
-    probe_bind,
-    resolve_port,
-)
+from host.network.ports import PortInUseError, probe_bind
 from host.network.qr import qr_svg
 from host.network.tunnel import DEFAULT_STARTUP_TIMEOUT_S, TunnelSupervisor
-
-try:
-    from host.contracts.network import LanInfo, TunnelInfo
-except ImportError:  # core has not landed the frozen contracts yet
-    from host.network.types import LanInfo, TunnelInfo
 
 
 class NetworkManager:
@@ -74,7 +67,11 @@ class NetworkManager:
         return addresses
 
     def set_lan_mode(self, enabled: bool, address: str | None = None) -> LanInfo:
-        """Turn the extra LAN socket on or off. Raises ``ValueError`` if it cannot."""
+        """Turn the extra LAN socket on or off.
+
+        Raises ``NoPrivateAddress`` when LAN mode cannot be enabled. Core maps
+        that exception to HTTP 409.
+        """
         with self._lock:
             candidates = select_candidates(self._platform.lan_addresses())
             if not enabled:
@@ -83,7 +80,10 @@ class NetworkManager:
                 self._chosen = None
                 self._candidates = candidates
             else:
-                chosen = choose_lan(candidates, address)
+                try:
+                    chosen = choose_lan(candidates, address)
+                except ValueError as exc:
+                    raise NoPrivateAddress(str(exc)) from exc
                 changed = (not self._lan_on) or self._chosen != chosen
                 self._lan_on = True
                 self._chosen = chosen
@@ -155,10 +155,7 @@ class NetworkManager:
         for host in hosts:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise PortInUseError(
-                    f"Port {self.port} is in use. Close the other Star Party "
-                    "or set port in config.json"
-                )
+                raise PortInUseError(busy_message(self.port, False))
             try:
                 probe_bind(host, self.port, timeout_s=left)
             except OSError as exc:
@@ -210,7 +207,9 @@ def build_manager(
     """Construct a manager and apply ``lan_mode`` from config when it is on."""
     if config is None:
         config = {}
-    resolved = resolve_port(config, fallback=port)
+    # ``port`` is the port core already resolved and, if needed, fell back to.
+    # Do not read config["port"] again: that would undo the fallback.
+    resolved = parse_port(port, "port")
     manager = NetworkManager(
         config=config,
         platform=platform,
@@ -225,5 +224,4 @@ def build_manager(
     return manager
 
 
-# Re-exported so callers can mention the default without importing ports.
-__all__ = ["DEFAULT_PORT", "NetworkManager", "PortInUseError", "build_manager"]
+__all__ = ["NetworkManager", "build_manager"]

@@ -1,51 +1,36 @@
-"""Listen-port resolution and a bounded bind probe.
+"""Bind probe and the tunnel metrics port.
 
-Precedence, highest first: ``STARPARTY_PORT``, then ``config["port"]``, then
-the port argument the caller already resolved, then 8741.
+The listen port is not resolved here. Core does that in ``host.core.ports``
+(``STARPARTY_PORT``, then config ``port``, then 8741, then the optional
+fallback) and passes the chosen port into ``create_manager``. Re-resolving
+from config would undo a fallback port core already bound.
 
-The probe is how core fails fast before it binds the HTTP server. It never
-waits longer than the timeout (5 seconds by default) and it does not keep
-the socket.
+This module only checks that a port can be bound, and picks the tunnel's
+local metrics port. The probe never keeps the socket.
 """
 
 from __future__ import annotations
 
 import errno
-import os
 import socket
 import threading
 from collections.abc import Mapping
 
-DEFAULT_PORT = 8741
-_MIN_PORT = 1
-_MAX_PORT = 65535
+from host.core.ports import DEFAULT_PORT, PortError, busy_message, parse_port
 
+# Same error core raises. Kept under the old name so callers can import either.
+PortInUseError = PortError
 
-class PortInUseError(RuntimeError):
-    """The listen port is already taken. The message is safe to show as-is."""
-
-
-def resolve_port(
-    config: Mapping[str, object] | None = None,
-    *,
-    fallback: object | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> int:
-    """Resolve the host listen port.
-
-    ``STARPARTY_PORT`` wins, then ``config["port"]`` when the key is present
-    and not null, then ``fallback`` (the ``port`` argument core passes in),
-    then 8741. An empty ``STARPARTY_PORT`` is treated as unset.
-    """
-    env = os.environ if environ is None else environ
-    raw_env = env.get("STARPARTY_PORT")
-    if raw_env is not None and str(raw_env).strip() != "":
-        return parse_port(str(raw_env).strip(), "STARPARTY_PORT")
-    if config is not None and "port" in config and config.get("port") is not None:
-        return parse_port(config.get("port"), "config port")
-    if fallback is not None:
-        return parse_port(fallback, "port")
-    return DEFAULT_PORT
+__all__ = [
+    "DEFAULT_PORT",
+    "PortError",
+    "PortInUseError",
+    "busy_message",
+    "ephemeral_port",
+    "parse_port",
+    "probe_bind",
+    "resolve_metrics_port",
+]
 
 
 def resolve_metrics_port(config: Mapping[str, object] | None) -> int | None:
@@ -62,22 +47,12 @@ def resolve_metrics_port(config: Mapping[str, object] | None) -> int | None:
     raw = tunnel.get("metrics_port")
     if raw is None or raw in (0, "0", ""):
         return None
-    return parse_port(raw, "tunnel.metrics_port")
-
-
-def parse_port(value: object, source: str) -> int:
-    """Return ``value`` as a TCP port, or raise ``ValueError``."""
-    if isinstance(value, bool):
-        raise ValueError(f"{source} must be an integer from 1 to 65535.")
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, str) and value.strip().isdigit():
-        number = int(value.strip())
-    else:
-        raise ValueError(f"{source} must be an integer from 1 to 65535.")
-    if number < _MIN_PORT or number > _MAX_PORT:
-        raise ValueError(f"{source} must be an integer from 1 to 65535.")
-    return number
+    if isinstance(raw, str) and raw.strip() in {"", "0"}:
+        return None
+    port = parse_port(raw, "tunnel.metrics_port")
+    if port == 0:
+        return None
+    return port
 
 
 def ephemeral_port() -> int:
@@ -93,12 +68,12 @@ def ephemeral_port() -> int:
 def probe_bind(host: str, port: int, timeout_s: float = 5.0) -> None:
     """Bind ``host:port`` and release it, or raise within ``timeout_s``.
 
-    ``PortInUseError`` means the address is already taken. Any other OS error
-    (for example the address is not assigned on this computer) propagates.
-    The socket is closed on every path. Nothing is left listening.
+    ``PortError`` means the address is already taken. The message is core's
+    ``busy_message``. Any other OS error (for example the address is not
+    assigned on this computer) propagates. The socket is always closed.
     """
     if timeout_s <= 0:
-        raise PortInUseError(_in_use_message(port))
+        raise PortError(busy_message(port, False))
     box: list[BaseException | None] = [None]
     done = threading.Event()
 
@@ -118,19 +93,13 @@ def probe_bind(host: str, port: int, timeout_s: float = 5.0) -> None:
     )
     worker.start()
     if not done.wait(timeout_s):
-        raise PortInUseError(_in_use_message(port))
+        raise PortError(busy_message(port, False))
     err = box[0]
     if err is None:
         return
     if isinstance(err, OSError) and err.errno in _addr_in_use_errnos():
-        raise PortInUseError(_in_use_message(port)) from err
+        raise PortError(busy_message(port, False)) from err
     raise err
-
-
-def _in_use_message(port: int) -> str:
-    return (
-        f"Port {port} is in use. Close the other Star Party or set port in config.json"
-    )
 
 
 def _addr_in_use_errnos() -> set[int]:

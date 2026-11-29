@@ -9,12 +9,13 @@ Bind addresses
     for every socket.
 
 Listen port
-    Highest precedence first: the ``STARPARTY_PORT`` environment variable,
-    then ``config["port"]``, then the ``port`` argument, then 8741.
-    ``check_listen_port()`` tries the bind and raises ``PortInUseError``
-    within 5 seconds when the port is taken. It does not keep the socket.
-    Call it before the HTTP server binds. This package does not bind the
-    HTTP server; core does.
+    Core resolves it in ``host.core.ports``: ``STARPARTY_PORT``, then
+    ``config["port"]``, then 8741. ``port_fallback`` may move to one of the
+    next 10 ports. ``create_manager`` uses the port core passes in and does
+    not resolve it again. ``check_listen_port()`` tries the bind and raises
+    core's ``PortError`` within 5 seconds when the port is taken. It does
+    not keep the socket. Call it before the HTTP server binds. This package
+    does not bind the HTTP server.
 
 LAN choice
     ``set_lan_mode(True, address=None)`` picks the first private address from
@@ -24,7 +25,7 @@ LAN choice
     ``utun``, or ``awdl`` are ignored when a physical adapter has a usable
     address. 169.254.0.0/16 is offered only when it is the only kind of
     address, and only if the caller passes it. An explicit address that is
-    not a candidate raises ``ValueError`` (core maps that to HTTP 409).
+    not a candidate raises ``NoPrivateAddress`` (core maps that to HTTP 409).
 
 on_change
     ``on_change(callback)`` registers a plain observer. The callback is
@@ -68,8 +69,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from host.core.ports import DEFAULT_PORT, PortError, resolve_port
 from host.network.manager import NetworkManager, build_manager
-from host.network.ports import DEFAULT_PORT, PortInUseError, resolve_port
+
+# Same object as host.core.ports.resolve_port. Not a second implementation.
+PortInUseError = PortError
 
 __all__ = [
     "DEFAULT_PORT",
@@ -90,9 +94,10 @@ def create_manager(
 ) -> NetworkManager:
     """Return a network manager for ``config`` (the whole config.json).
 
-    ``port`` is the caller's resolved port. ``STARPARTY_PORT`` and
-    ``config["port"]`` still win, in that order, so a stale argument cannot
-    hide them. Extra keywords are for tests: ``clock`` injects the restart
+    ``port`` is the port core already chose with ``host.core.ports``
+    (``resolve_port``, then ``chosen_port`` if ``port_fallback`` moved it).
+    This function does not read ``STARPARTY_PORT`` or ``config["port"]``
+    again. Extra keywords are for tests: ``clock`` injects the restart
     backoff clock, and ``startup_timeout_s`` is how long to wait for the
     public URL (default 30).
     """

@@ -9,22 +9,19 @@ whole `config.json`.
 
 ## Listen port
 
-Highest precedence first:
+Core resolves the port in `host.core.ports`: `STARPARTY_PORT`, then
+`config["port"]`, then 8741. With `port_fallback: true`, a busy port may
+move to one of the next 10 ports. `host.core.factories.load_network` passes
+that chosen port to `create_manager`. This package uses it for `127.0.0.1`,
+the optional LAN address, the tunnel origin (`http://127.0.0.1:<port>`),
+and the LAN URL / invite link. It does not resolve the port a second time,
+because that would undo the fallback.
 
-1. `STARPARTY_PORT`
-2. `config["port"]`
-3. the `port` argument (what core already resolved)
-4. `8741`
+`host.network.resolve_port` is `host.core.ports.resolve_port`. There is one
+implementation.
 
-The same port is used for `127.0.0.1`, the optional LAN address, the tunnel
-origin (`http://127.0.0.1:<port>`), and the LAN URL / invite link / QR text
-core builds from `lan_info()` and `invite_links()`.
-
-`check_listen_port()` tries the bind and raises `PortInUseError` within 5
-seconds when the port is taken. The message is safe to show:
-
-`Port <port> is in use. Close the other Star Party or set port in config.json`
-
+`check_listen_port()` tries the bind and raises core's `PortError` within 5
+seconds when the port is taken. The message is `busy_message` from core.
 Call it **before** the HTTP server binds. The probe closes the socket. It
 does not change the firewall. A LAN address that is not assigned on this
 computer is skipped.
@@ -40,7 +37,7 @@ while LAN mode is on. Never `0.0.0.0`, never IPv6, never a public address.
 containing `vEthernet`, `docker`, `utun`, or `awdl` are ignored when a
 physical adapter has a usable address. 169.254.0.0/16 is listed only when
 it is the only kind of address, and only if the caller passes it.
-`ValueError` means core should answer HTTP 409.
+`NoPrivateAddress` means core should answer HTTP 409.
 
 `config["lan_mode"]` is applied when the manager is created. The tunnel is
 not started from `config["tunnel"]["enabled"]`; core calls `start_tunnel()`.
