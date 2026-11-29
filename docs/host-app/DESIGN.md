@@ -442,7 +442,7 @@ HostStatus (`GET /host/api/status`):
   `(share, path, size, mtime_ns)` as a known entry is skipped without being read; a different size or mtime is re-read and hashed; if the hash is already
   known it is counted in `frames_skipped_duplicate` and never copied to the sink.
 - AsiairSource seen-store `<root>/asiair-seen.json`: `{"by_key": {"<share>/<path>|<size>|<mtime_ns>": "<sha256>"}, "baseline": ["<remote_key>", ...]}`, written atomically after each frame.
-- Uploader sent-store `<root>/uploader/sent-sha256.txt`: one hex digest per line, append-only, `fsync` after each line, **written only after the host answered `complete` with 2xx**. Loaded into a set at start (not re-read per file). This is the existing `bridge/config.py` digest list with the read-per-file bug fixed.
+- Uploader sent-store `<root>/uploader/sent-sha256.txt`: append-only, `fsync` after each line, **written only after the host answered `complete` with 2xx**. Each line is `host<TAB>party_id<TAB>sha256` (QA F-06), so the same frame can be sent to a different host or party. A bare sha256 line from an older file is migrated onto the saved session's host and party id. Loaded into a set at start (not re-read per file).
 - Server side: `upload_id = sha256`, so a retry after a lost `complete` response is folded into the same sub.
 
 ### 3.9 Light identification (exact)

@@ -64,6 +64,8 @@ class _Item:
     error: Optional[str] = None
     permanent: bool = False
     added_at: float = 0.0
+    host: str = ""
+    party_id: str = ""
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -84,6 +86,8 @@ class _Item:
             error=raw.get("error"),
             permanent=bool(raw.get("permanent")),
             added_at=float(raw.get("added_at") or 0),
+            host=str(raw.get("host") or ""),
+            party_id=str(raw.get("party_id") or ""),
         )
 
 
@@ -178,8 +182,9 @@ class HttpUploader:
             "restart_flags": [],
         }
         self._device_name = _device_name(self.config)
-        self._load_queue()
         self._load_session()
+        self._migrate_sent_store()
+        self._load_queue()
 
     def set_clock(self, now: Callable[[], float], sleep: Callable[[float], None], random_fn: Optional[Callable[[], float]] = None) -> None:
         """Test hook. `sleep` should advance `now` by the same amount."""
@@ -270,7 +275,10 @@ class HttpUploader:
         if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
             raise SinkRejected("This frame has no checksum. It was not sent.")
         with self._lock:
-            if digest in self.sent or any(item.sha256 == digest for item in self._items):
+            host, party = self._scope_locked()
+            if host and self.sent.contains(host, party, digest):
+                return
+            if any(item.sha256 == digest and item.host == host and item.party_id == party for item in self._items):
                 return
             item = _Item(
                 sha256=digest,
@@ -282,6 +290,8 @@ class HttpUploader:
                 remote_key=frame.remote_key or "",
                 state="queued",
                 added_at=self._now(),
+                host=host,
+                party_id=party,
             )
             self._items.append(item)
         try:
@@ -469,10 +479,15 @@ class HttpUploader:
         soonest: Optional[float] = None
         drop: list[_Item] = []
         with self._lock:
+            host, party = self._scope_locked()
             for item in self._items:
                 if item.state != "queued":
                     continue
-                if item.sha256 in self.sent:
+                item_host = item.host or host
+                item_party = item.party_id or party
+                if item.host and (item.host != host or item.party_id != party):
+                    continue
+                if item_host and self.sent.contains(item_host, item_party, item.sha256):
                     drop.append(item)
                     continue
                 if item.next_at > now:
@@ -580,7 +595,11 @@ class HttpUploader:
         hook = self.before_sent_flush
         if hook is not None:
             hook(item.sha256)
-        self.sent.add(item.sha256)
+        with self._lock:
+            scope_host, scope_party = self._scope_locked()
+        host = item.host or scope_host
+        party = item.party_id or scope_party
+        self.sent.add(host, party, item.sha256)
         after = self.after_sent_flush
         if after is not None:
             after(item.sha256)
@@ -759,6 +778,7 @@ class HttpUploader:
         return str(name)[:80] if name else str(party_id)
 
     def _make_source(self):
+        """The ASIAIR source is host.asiair. This package does not copy that code."""
         cfg = dict(self.config.get("asiair") or {})
         uploader_cfg = self.config.get("uploader") or {}
         if uploader_cfg.get("source") == "folder":
@@ -790,13 +810,26 @@ class HttpUploader:
                 item = _Item.from_json(entry)
             except (KeyError, TypeError, ValueError):
                 continue
-            if item.sha256 in self.sent:
+            host, party = self._scope_locked()
+            item_host = item.host or host
+            item_party = item.party_id or party
+            if item_host and self.sent.contains(item_host, item_party, item.sha256):
                 self._unlink_spool(item.local_path)
                 continue
             if item.state == "uploading":
                 item.state = "queued"
             items.append(item)
         self._items = items
+
+    def _migrate_sent_store(self) -> None:
+        if self._session is None:
+            return
+        self.sent.migrate_legacy(self._session.base_url, self._session.party_id)
+
+    def _scope_locked(self) -> tuple[str, str]:
+        if self._session is None:
+            return "", ""
+        return self._session.base_url.rstrip("/"), str(self._session.party_id)
 
     def _load_session(self) -> None:
         path = self.root / "secrets.json"

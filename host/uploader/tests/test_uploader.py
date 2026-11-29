@@ -144,13 +144,14 @@ def test_sent_store_fsyncs_and_loads_once(tmp_path, monkeypatch):
     path = tmp_path / "sent-sha256.txt"
     store = SentStore(path)
     digest = "ab" * 32
-    store.add(digest)
-    store.add(digest)
+    store.add("http://127.0.0.1:9", 1, digest)
+    store.add("http://127.0.0.1:9", 1, digest)
     assert calls, "sent-store must fsync after the line"
     lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines == [digest]
+    assert lines == [f"http://127.0.0.1:9\t1\t{digest}"]
     again = SentStore(path)
-    assert digest in again
+    assert again.contains("http://127.0.0.1:9", 1, digest)
+    assert not again.contains("http://127.0.0.1:9", 2, digest)
     assert len(again) == 1
 
 
@@ -277,7 +278,7 @@ def test_no_duplicates_across_restart_and_rename(rig):
         assert host.sub_count == 1
         assert host.subs[item.sha256]["completes"] == 2
         lines = sent_path.read_text(encoding="utf-8").splitlines()
-        assert lines == [item.sha256]
+        assert len(lines) == 1 and lines[0].endswith(item.sha256)
         assert host.redeems == 1
     finally:
         restarted.stop()
@@ -314,6 +315,50 @@ def test_no_duplicates_across_restart_and_rename(rig):
     time.sleep(0.4)
     assert len(host.stream_starts) == starts_after
     fourth.stop()
+
+
+def test_legacy_sent_store_migrates_onto_the_saved_party(tmp_path):
+    digest = "cd" * 32
+    path = tmp_path / "sent-sha256.txt"
+    path.write_text(digest + "\n", encoding="utf-8")
+    store = SentStore(path)
+    store.migrate_legacy("http://192.168.1.20:8741", 3)
+    assert store.contains("http://192.168.1.20:8741", 3, digest)
+    assert not store.contains("http://192.168.1.20:8741", 9, digest)
+    reloaded = SentStore(path)
+    assert reloaded.contains("http://192.168.1.20:8741", "3", digest)
+    assert not reloaded.contains("http://192.168.1.20:8741", "9", digest)
+    assert "\t" in path.read_text(encoding="utf-8")
+
+
+def test_uploader_imports_the_asiair_source():
+    """Share access, settle polls, and reconnect live in host.asiair. Do not copy them here."""
+    text = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "host" / "uploader").glob("*.py"))
+    assert "from host.asiair import create_source" in text
+    for banned in ("share_access", "smbclient", "smbprotocol"):
+        assert banned not in text
+
+
+def test_same_frame_is_sent_to_a_second_party(rig):
+    """QA F-06: a sha256 already sent to party 1 must still upload to party 2."""
+    up, host = rig["up"], rig["host"]
+    token = invite(14)
+    host.allow(token)
+    up.configure(UploadTarget(host.base_url, token))
+    path = rig["home"] / "second-party.fit"
+    write_fits(path, SMALL, "second-party")
+    item = frame_for(path)
+    up.start()
+    up.accept(item)
+    wait_uploaded(up, 1, timeout=20)
+    assert len(host.stream_starts) == 1
+    up._session.party_id = 2
+    up._session.stack_id = "bb22cd34ef567890"
+    up.accept(item)
+    deadline = time.time() + 10
+    while time.time() < deadline and len(host.stream_starts) < 2:
+        time.sleep(0.02)
+    assert len(host.stream_starts) == 2
 
 
 def test_preseeded_sent_store_skips_network(rig):

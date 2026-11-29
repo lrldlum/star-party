@@ -36,6 +36,9 @@ The 6×52 MB and throttle tests were not re-run; they do not open the status pag
 ## Rebase onto core (a37d340)
 `host-uploader` is rebased onto `host-app-alpha` at a37d340 (core PR #5). `host/contracts/` is core's copy; this branch does not carry its own. One test, `test_core_stream.py`, redeems on `host.core` and streams a 2×2 FITS through the mounted engine on a free port. It passed in 2.15 s. The engine still authorizes sqlite device rows, so the test registers the redeemed token there before the upload. The in-memory invite book does not write that row.
 
+## Sent-store per party (QA F-06)
+Lines are `host<TAB>party_id<TAB>sha256`. The same frame can upload to another party. A bare sha256 line is migrated onto the saved session's host and party. Fail before: `test_same_frame_is_sent_to_a_second_party` saw 1 stream start (`assert 1 == 2`). Pass after: that test is in `python3 -m pytest host/uploader/tests -q -k "not six and not throttled"` — 20 passed in 10.17 s. ASIAIR connect imports `host.asiair.create_source` and does not copy share access, settle, or reconnect.
+
 ## Next
 - When `host.asiair` lands, run the read-only tripwire against `scripts/smb_write_sim.py` through `create_source`.
 - Real-hardware check still open: a real ASIAIR share, and the same stream on Justin's TUF or M1. No GPU work in this area.
