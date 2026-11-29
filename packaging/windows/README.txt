@@ -14,22 +14,21 @@ Steps
 -----
 1. Plug in the charger. In Armoury Crate pick Performance or Turbo, and set GPU Mode to
    Ultimate or Standard (not Eco). Eco mode hides the NVIDIA GPU from CUDA.
-2. Python 3.12 (64-bit). If you don't have it, download
-     https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe
-   and run it: tick "Add python.exe to PATH", then Install Now (installs for your user
-   only, no admin). Python 3.11 and 3.13 also work. Python 3.14 will NOT work (the
-   pinned NumPy 2.1.3 has no build for 3.14).
+2. Python is already in the zip: the official embeddable package for 3.12.10
+   (python\python.exe), the same minor line as the full installer
+   python-3.12.10-amd64.exe. You do not download Python and you do not need a network
+   after unzip. Python 3.14 will NOT work (the pinned NumPy 2.1.3 has no build for 3.14).
 3. Unblock the zip before unzipping: right-click the zip > Properties > tick "Unblock"
    (at the bottom) > OK. Then unzip it, for example to C:\StarPartyHost. A path with
    spaces is fine.
 4. Double-click setup.bat. If Windows shows "Windows protected your PC" (SmartScreen,
    because this alpha is unsigned), click "More info" and then "Run anyway".
-   Setup checks the NVIDIA driver and Python, creates a venv inside this folder, and
-   downloads the pinned packages plus cloudflared (about 55 MB). The first run with the
-   GPU packages is about 2 GB and takes several minutes.
-   It must end with "CUDA OK: NVIDIA GeForce RTX ..." (or a CPU-only notice if the GPU
-   is not available) and "Setup finished". If it says SETUP STOPPED, send a screenshot
-   of the window.
+   Setup does not install anything and does not need admin or the internet. It checks
+   that python\python.exe, the import path, and bin\cloudflared.exe are in this folder.
+   It must end with "Setup finished". Optional: setup.bat -CpuOnly tells start_host.bat
+   to skip CuPy. Otherwise start_host.bat tries CuPy and uses the CPU stacker if that
+   import fails. The tunnel is the only part that needs the internet, and only when
+   you turn it on.
 5. Recommended, 1 minute, so Windows does not quietly move GPU memory into normal RAM:
    right-click the desktop > NVIDIA Control Panel > Manage 3D settings. Either:
    a) Simplest: on the "Global Settings" tab set "CUDA - Sysmem Fallback Policy" to

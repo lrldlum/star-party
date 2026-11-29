@@ -3,9 +3,11 @@
 name: metal tests
 
 on:
-  pull_request:
+  workflow_dispatch:
   push:
-    branches: [host-metal]
+    tags:
+      - "v*"
+      - "host-alpha-*"
 
 jobs:
   fake-shim:

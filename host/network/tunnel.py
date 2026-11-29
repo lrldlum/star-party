@@ -1,7 +1,10 @@
 """cloudflared quick-tunnel process manager.
 
-The command is ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>
---metrics 127.0.0.1:<metrics>``. There is no named tunnel, no credentials file,
+The command is ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<origin>
+--metrics 127.0.0.1:<metrics>``. ``port`` is the origin ``NetworkManager``
+keeps in memory (a ``tunnel.origin_port`` pin, or an ephemeral loopback
+port). It is not written to config.json and it is not the host's public
+port. There is no named tunnel, no credentials file,
 and no download. The only line this module logs is the public trycloudflare URL.
 
 Unexpected exits restart with backoff 2, 4, 8, ... seconds, capped at 60.
@@ -11,6 +14,7 @@ CTRL_BREAK_EVENT then terminate on Windows.
 
 from __future__ import annotations
 
+import atexit
 import logging
 import os
 import queue
@@ -76,6 +80,10 @@ class TunnelSupervisor:
         self._queue: queue.Queue[str] = queue.Queue()
         self._pumps: list[threading.Thread] = []
 
+    def use_port(self, port: int) -> None:
+        """Aim cloudflared at the origin port the manager is serving."""
+        self._port = int(port)
+
     def start(self) -> None:
         """Begin starting the tunnel. Returns after the state is ``starting`` or ``error``."""
         with self._lock:
@@ -129,6 +137,7 @@ class TunnelSupervisor:
             self._error = None
         if proc is not None:
             _terminate_process_tree(proc)
+        _stop_watchers(proc)
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=8)
         self._join_pumps()
@@ -225,6 +234,7 @@ class TunnelSupervisor:
         ]
         try:
             proc = _spawn(cmd)
+            _arm_parent_death(proc)
         except OSError:
             self._set_error(_SPAWN)
             return "spawn-error"
@@ -366,12 +376,18 @@ def _spawn(cmd: list[str]) -> subprocess.Popen[bytes]:
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True
-    return subprocess.Popen(cmd, **kwargs)
+        kwargs["preexec_fn"] = _posix_child_setup
+    proc = subprocess.Popen(cmd, **kwargs)
+    if sys.platform == "win32":
+        job = _assign_windows_job(proc)
+        if job is not None:
+            _remember_job(proc, job)
+    return proc
 
 
 def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
-    if proc.poll() is not None:
-        return
+    # Still tear down the group when the leader has already exited. A forked
+    # child keeps the metrics listener open after the parent pid is gone.
     if sys.platform == "win32":
         _terminate_windows(proc)
     else:
@@ -392,7 +408,14 @@ def _terminate_posix(proc: subprocess.Popen[bytes]) -> None:
         _wait(proc, 2.0)
 
 
-def _terminate_windows(proc: subprocess.Popen[bytes]) -> None:
+def _terminate_windows(proc: subprocess.Popen[bytes], kernel32=None) -> None:
+    job = _pop_job(proc)
+    if job is not None and _terminate_job(job, kernel32=kernel32):
+        if proc.poll() is None:
+            _wait(proc, 2.0)
+        return
+    if proc.poll() is not None:
+        return
     break_event = getattr(signal, "CTRL_BREAK_EVENT", None)
     if break_event is not None:
         try:
@@ -413,3 +436,211 @@ def _wait(proc: subprocess.Popen[bytes], seconds: float) -> None:
         proc.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
         return
+
+
+_JOBS: dict[int, object] = {}
+_WATCHERS: dict[int, subprocess.Popen[bytes]] = {}
+
+_WATCH_CODE = """
+import os, signal, sys, time
+target = int(sys.argv[1])
+parent = int(sys.argv[2])
+
+def die(*_args):
+    try:
+        os.killpg(target, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(target, signal.SIGKILL)
+        except OSError:
+            pass
+    os._exit(0)
+
+signal.signal(signal.SIGTERM, die)
+signal.signal(signal.SIGHUP, die)
+if sys.platform.startswith("linux"):
+    import ctypes
+    ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)
+while True:
+    if os.getppid() != parent:
+        die()
+    try:
+        os.kill(target, 0)
+    except OSError:
+        die()
+    time.sleep(0.2)
+"""
+
+
+def _remember_job(proc: subprocess.Popen[bytes], job: object) -> None:
+    _JOBS[proc.pid] = job
+
+
+def _pop_job(proc: subprocess.Popen[bytes]) -> object | None:
+    return _JOBS.pop(getattr(proc, "pid", -1), None)
+
+
+def _bind_kernel32(kernel32):
+    """Set restype and argtypes on every job-object call. A missing restype truncates HANDLEs."""
+    import ctypes
+    from ctypes import wintypes
+
+    handle = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = handle
+    kernel32.SetInformationJobObject.argtypes = [
+        handle,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [handle, handle]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.TerminateJobObject.argtypes = [handle, wintypes.UINT]
+    kernel32.TerminateJobObject.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [handle]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
+
+
+def _kernel32():
+    import ctypes
+
+    return _bind_kernel32(ctypes.WinDLL("kernel32", use_last_error=True))
+
+
+def _close_job_handle(kernel32, job) -> bool:
+    if not job:
+        return True
+    closed = bool(kernel32.CloseHandle(job))
+    if not closed:
+        _LOG.warning("CloseHandle failed for the cloudflared job")
+    return closed
+
+
+def _terminate_job(job: object, kernel32=None) -> bool:
+    """Kill every process in a Windows job and close its handle."""
+    if job is None:
+        return False
+    if kernel32 is None:
+        if sys.platform != "win32":
+            return False
+        kernel32 = _kernel32()
+    killed = bool(kernel32.TerminateJobObject(job, 1))
+    closed = _close_job_handle(kernel32, job)
+    if not killed:
+        _LOG.warning("TerminateJobObject failed for the cloudflared job")
+    return killed and closed
+
+
+def _assign_windows_job(proc: subprocess.Popen[bytes], kernel32=None) -> object | None:
+    """Put ``proc`` in a job that dies when this process closes the job handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = kernel32 or _kernel32()
+    _bind_kernel32(kernel32)
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        _LOG.warning("CreateJobObjectW failed; cloudflared will not die with the host")
+        return None
+
+    class BasicLimit(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class ExtendedLimit(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", BasicLimit),
+            ("IoInfo", ctypes.c_ulonglong * 6),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    info = ExtendedLimit()
+    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        _LOG.warning("SetInformationJobObject failed; the cloudflared job was not armed")
+        _close_job_handle(kernel32, job)
+        return None
+    handle = getattr(proc, "_handle", None)
+    if not handle or not kernel32.AssignProcessToJobObject(job, handle):
+        _LOG.warning("AssignProcessToJobObject failed; cloudflared was not added to the job")
+        _close_job_handle(kernel32, job)
+        return None
+    return job
+
+
+def _posix_child_setup() -> None:
+    """Ask Linux to kill this child if the host dies before stop_tunnel runs."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        # PR_SET_PDEATHSIG = 1. SIGKILL cannot be caught by cloudflared.
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, int(signal.SIGKILL))
+        if os.getppid() == 1:
+            os.kill(os.getpid(), signal.SIGKILL)
+    except Exception:
+        return
+
+
+def _arm_parent_death(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the cloudflared process group if the host dies without calling stop."""
+    if sys.platform == "win32":
+        return
+    watcher = subprocess.Popen(
+        [sys.executable, "-c", _WATCH_CODE, str(proc.pid), str(os.getpid())],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    _WATCHERS[proc.pid] = watcher
+
+
+def _stop_watchers(proc: subprocess.Popen[bytes] | None) -> None:
+    if proc is None:
+        watchers = list(_WATCHERS.values())
+        _WATCHERS.clear()
+    else:
+        watcher = _WATCHERS.pop(proc.pid, None)
+        watchers = [watcher] if watcher is not None else []
+    for watcher in watchers:
+        if watcher.poll() is not None:
+            continue
+        try:
+            watcher.terminate()
+            watcher.wait(timeout=2)
+        except Exception:
+            try:
+                watcher.kill()
+            except Exception:
+                pass
+
+
+def _stop_all_watchers() -> None:
+    for pid in list(_WATCHERS):
+        watcher = _WATCHERS.pop(pid, None)
+        if watcher is None or watcher.poll() is not None:
+            continue
+        try:
+            watcher.terminate()
+        except Exception:
+            pass
+
+
+atexit.register(_stop_all_watchers)

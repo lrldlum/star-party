@@ -35,6 +35,16 @@ Host mode writes invites, guest device-token hashes and revocations into sqlite 
 ## QA review (a37d340)
 CORE-4 (sqlite device token, `resolve_user`, and the engine stack from `PUT /host/api/party`) is the invite-persistence commit; the stream test checks the frame file inside that stack. CORE-2 is `GET /health`, the same handler as `GET /host/api/health`, and the test requests `/health`. The rest of that review (Windows exclusive bind, flushed console lines, config upload limits, disk recheck, capped copy, tunnel `Cf-Connecting-IP`, POST `/join`, private secrets, atomic master FITS, revoke path, `mac_signing`) is on this branch with tests.
 
+## QA gate 58b0953 (host-core-3)
+Oversize uploads are refused before Starlette spools them. Config reloads on the disk tick. Cf-Connecting-IP is trusted only on the tunnel origin port. Unknown tokens share the client bucket. Admin POST/PUT require JSON and a same-origin Origin. The login page and session refuse tunnel headers. CI installs Playwright and impacket. Copy text says "on this computer", sizes say MiB, and the connect form accepts bracketed IPv6.
+
+## QA delta 06de5dd (still host-core-3)
+- NEW-16: upload routes check the member token before reading the body, then spill to a temp file in 64 KiB pieces. Calibration, rig photos, subs, stream PUT, quick preview, `/api/uploads` and diag are covered. Diag caps at 256 KiB while streaming. A missing token writes nothing.
+- NEW-17: the Playwright browser fixture is module-scoped and clears the loop it leaves on the thread, so `asyncio.run` in the live-preview test works after the web tests.
+- NEW-6: unknown redeem tokens share the client IP and do not spend the real invite's bucket or the global redeem ceiling.
+- NEW-18: the network manager listens on its own loopback origin and cloudflared targets that port. The host copies `origin_port` from the manager. Cf-Connecting-IP is per client only there.
+- NEW-19: auth enumeration sends `{}` and no longer treats 415 as an auth result.
+
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.
 - Point `outputs.py` at `Platform.atomic_replace` once that file is in an owned change.

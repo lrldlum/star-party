@@ -42,7 +42,7 @@ def verify_local_copy(path: Path, source_size: int | None) -> str | None:
     """None when the local copy is whole. Otherwise a plain sentence."""
     name = path.name
     if not path.exists():
-        return f"{name} is missing on the phone; re-copying it from the ASIAIR"
+        return f"{name} is missing on this computer; re-copying it from the ASIAIR"
     have = path.stat().st_size
 
     def mb(n: int) -> str:
@@ -50,7 +50,7 @@ def verify_local_copy(path: Path, source_size: int | None) -> str | None:
 
     if source_size and have != source_size:
         return (
-            f"{name} is truncated on the phone ({mb(have)} of {mb(source_size)} MB); "
+            f"{name} is truncated on this computer ({mb(have)} of {mb(source_size)} MB); "
             "re-copying it from the ASIAIR"
         )
     try:
@@ -61,7 +61,7 @@ def verify_local_copy(path: Path, source_size: int | None) -> str | None:
         promised = None
     if promised is not None and promised != have:
         return (
-            f"{name} is truncated (the FITS header promises {mb(promised)} MB, the phone has {mb(have)} MB); "
+            f"{name} is truncated (the FITS header promises {mb(promised)} MB, this computer has {mb(have)} MB); "
             "re-copying it from the ASIAIR"
         )
     return None

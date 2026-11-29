@@ -41,6 +41,9 @@ def configured_limits() -> tuple[int, list[str]]:
     monitor = current_monitor()
     if monitor is None:
         return mb, ext
+    hook = getattr(monitor, "before_recheck", None)
+    if hook is not None:
+        hook()
     limits = dict((monitor.config_getter() or {}).get("limits") or {})
     if limits.get("max_upload_mb") is not None:
         mb = max(1, int(limits["max_upload_mb"]))
@@ -73,7 +76,7 @@ def too_large(max_upload_mb: int):
     from fastapi import HTTPException
     return HTTPException(
         status_code=413,
-        detail=f"That file is too large. The limit is {max_upload_mb} MB.",
+        detail=f"That file is too large. The limit is {max_upload_mb} MiB.",
     )
 
 
@@ -106,6 +109,7 @@ class GuestBuckets:
     def hit(self, token: str, now: Optional[float] = None) -> Optional[float]:
         import time
         moment = time.monotonic() if now is None else now
+        self._prune(moment)
         key = token or "anonymous"
         global_hits = [stamp for stamp in self._hits.get("__global__", []) if moment - stamp < self.window_s]
         token_hits = [stamp for stamp in self._hits.get(key, []) if moment - stamp < self.window_s]
@@ -120,6 +124,24 @@ class GuestBuckets:
         self._hits["__global__"] = global_hits
         self._hits[key] = token_hits
         return None
+
+    def _prune(self, moment: float) -> None:
+        for key, stamps in list(self._hits.items()):
+            live = [stamp for stamp in stamps if moment - stamp < self.window_s]
+            if live:
+                self._hits[key] = live
+            else:
+                del self._hits[key]
+        if len(self._hits) <= 512:
+            return
+        ranked = sorted(
+            (key for key in self._hits if key != "__global__"),
+            key=lambda key: self._hits[key][0],
+        )
+        for key in ranked:
+            self._hits.pop(key, None)
+            if len(self._hits) <= 512:
+                return
 
 
 def member_rate_retry(member: str, now: Optional[float] = None) -> Optional[float]:
@@ -198,7 +220,7 @@ def enforce_host_upload(
         if size < 1 or size > limit:
             raise HTTPException(
                 status_code=413,
-                detail=f"That file is too large. The limit is {max_upload_mb} MB.",
+                detail=f"That file is too large. The limit is {max_upload_mb} MiB.",
             )
     if head is not None and not head.startswith(FITS_MAGIC):
         raise HTTPException(status_code=415, detail="That file is not a FITS image.")

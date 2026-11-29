@@ -231,6 +231,8 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 ## Host app
 Progress logs for the host app live in `docs/host-app/progress/` (core: `docs/host-app/progress/core.md`). Design: `docs/host-app/DESIGN.md`.
 
+QA delta on host-core-3 (NEW-16, NEW-17, NEW-6 redeem, NEW-18, NEW-19): upload auth runs before the body is read and bodies are spilled in 64 KiB pieces; the Playwright loop is closed at web-module teardown; junk redeems do not burn a real invite; the tunnel origin port comes from the network manager.
+
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.
   Don't stop, restart or reconfigure them.

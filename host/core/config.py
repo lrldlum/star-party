@@ -29,7 +29,7 @@ def default_config() -> dict:
         "min_free_gb": 5,
         "lan_mode": False,
         "lan_address": None,
-        "tunnel": {"enabled": False, "metrics_port": None},
+        "tunnel": {"enabled": False, "metrics_port": None, "origin_port": None},
         "stack_backend": "auto",
         "max_concurrent_stacks": None,
         "party": {"name": None, "target": None},

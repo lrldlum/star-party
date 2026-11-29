@@ -56,7 +56,10 @@ class DiskMonitor:
         self._used += max(0, int(nbytes))
 
     def recheck(self) -> dict:
-        """The 30 s tick: rescan when due, and pause or resume ingest from the result."""
+        """The 30 s tick: reload config, then rescan and pause or resume ingest."""
+        hook = getattr(self, "before_recheck", None)
+        if hook is not None:
+            hook()
         return self.snapshot()
 
     def start(self) -> None:

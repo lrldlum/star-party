@@ -37,8 +37,14 @@ on_change
 
 Quick tunnel
     ``start_tunnel()`` is non-blocking. It runs
-    ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>
+    ``cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<origin>
     --metrics 127.0.0.1:<metrics>`` using ``platform.cloudflared_path()``.
+    ``<origin>`` is ``config["tunnel"]["origin_port"]`` when that is a pin,
+    otherwise an ephemeral ``127.0.0.1`` port kept only in
+    ``manager.origin_port``. It is not written into config.json. The
+    listener is open only while the tunnel is up. Core copies
+    ``manager.origin_port`` onto ``state.tunnel_origin_port`` and trusts
+    ``Cf-Connecting-IP`` only on that port.
     If that path is missing the state is ``error`` and the message is
     "cloudflared is not installed. Run setup again." Nothing is downloaded.
     The public URL is parsed with ``https://[a-z0-9-]+.trycloudflare.com``.

@@ -2,16 +2,17 @@
 rem Star Party Host. No admin. Does not create firewall rules, registry keys, services or scheduled tasks.
 setlocal
 cd /d "%~dp0"
-if not exist "venv\Scripts\python.exe" (
-  echo Run setup.bat first.
+set "ROOT=%~dp0"
+set "PY=%ROOT%python\python.exe"
+if not exist "%PY%" (
+  echo Run setup.bat first. python\python.exe is missing.
   if not defined STARPARTY_NO_PAUSE pause
   exit /b 1
 )
-set "PYTHONPATH=%~dp0app;%~dp0app\backend"
-set "STARPARTY_APP=%~dp0"
-rem STARPARTY_HOME, when set, is the data root. Otherwise the app uses %%LOCALAPPDATA%%\StarPartyHost.
-rem The host opens the browser itself (http://127.0.0.1:8741/host/#key=...).
-"venv\Scripts\python.exe" -m host.core.run %*
+set "STARPARTY_APP=%ROOT%"
+set "PYTHONNOUSERSITE=1"
+rem The embeddable ._pth already lists the app and site-packages. PYTHONPATH is ignored while that file exists.
+"%PY%" "%ROOT%launch_host.py" %*
 set RC=%ERRORLEVEL%
 echo.
 if not "%RC%"=="0" echo Star Party Host ended with exit code %RC%.

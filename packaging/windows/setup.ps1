@@ -31,6 +31,18 @@ $CloudflaredSha = "555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2
 if ($env:STARPARTY_CLOUDFLARED_URL) { $CloudflaredUrl = $env:STARPARTY_CLOUDFLARED_URL }
 if ($env:STARPARTY_CLOUDFLARED_SHA256) { $CloudflaredSha = $env:STARPARTY_CLOUDFLARED_SHA256.ToLower() }
 
+# The Linux-built zip already contains python\python.exe, the wheels, and cloudflared.
+# Do not download anything over that. setup.bat is what Justin runs.
+$Embedded = Join-Path $PSScriptRoot "python\python.exe"
+if (Test-Path -LiteralPath $Embedded) {
+    Say "Python is already in this folder (embeddable). Run setup.bat. Nothing to download."
+    if ($CpuOnly) {
+        Set-Content -LiteralPath (Join-Path $PSScriptRoot "cpu-only.flag") -Value "cpu-only" -Encoding ascii
+    }
+    Say "Setup finished"
+    exit 0
+}
+
 Say "== Star Party Host setup =="
 
 $cpuOnly = [bool]$CpuOnly
