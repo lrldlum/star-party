@@ -33,10 +33,12 @@ Pass after: that test, plus precedence and the non-hanging bind, are in
 `python3 -m pytest host/uploader/tests -q -k "not six and not throttled"` — **16 passed** in 7.68 s.
 The 6×52 MB and throttle tests were not re-run; they do not open the status page.
 
+## Rebase onto core (a37d340)
+`host-uploader` is rebased onto `host-app-alpha` at a37d340 (core PR #5). `host/contracts/` is core's copy; this branch does not carry its own. One test, `test_core_stream.py`, redeems on `host.core` and streams a 2×2 FITS through the mounted engine on a free port. It passed in 2.15 s. The engine still authorizes sqlite device rows, so the test registers the redeemed token there before the upload. The in-memory invite book does not write that row.
+
 ## Next
-- Rebase onto `host-app-alpha` when core lands `host/contracts/` and keep core's copy.
-- When `host.asiair` lands, run the same read-only tripwire against `scripts/smb_write_sim.py` through `create_source`.
-- Real-hardware check still open: a real ASIAIR share (read-only), and the host's stream endpoint on Justin's machine (this suite uses the in-test fake host). No TUF GPU or M1 Metal work in this area.
+- When `host.asiair` lands, run the read-only tripwire against `scripts/smb_write_sim.py` through `create_source`.
+- Real-hardware check still open: a real ASIAIR share, and the same stream on Justin's TUF or M1. No GPU work in this area.
 
 ## Never-touch
 Live server, `deploy/`, `mobile/`, user 4, party 3, stack `fc32ed885bdb`. No secrets in this tree.
