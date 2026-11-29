@@ -38,6 +38,39 @@ def _allow(member: str, now: float) -> Optional[float]:
         return None
 
 
+class GuestBuckets:
+    """Per invite/device token, plus one global ceiling.
+
+    Tunnel guests all arrive from 127.0.0.1, so a single IP bucket would make
+    them share one limit. Each token has its own bucket. The global ceiling
+    still caps the sum.
+    """
+
+    def __init__(self, per_token: int, global_ceiling: int, window_s: float = 60.0) -> None:
+        self.per_token = max(1, int(per_token))
+        self.global_ceiling = max(1, int(global_ceiling))
+        self.window_s = window_s
+        self._hits: dict[str, list[float]] = {}
+
+    def hit(self, token: str, now: Optional[float] = None) -> Optional[float]:
+        import time
+        moment = time.monotonic() if now is None else now
+        key = token or "anonymous"
+        global_hits = [stamp for stamp in self._hits.get("__global__", []) if moment - stamp < self.window_s]
+        token_hits = [stamp for stamp in self._hits.get(key, []) if moment - stamp < self.window_s]
+        if len(global_hits) >= self.global_ceiling:
+            self._hits["__global__"] = global_hits
+            return max(1.0, self.window_s - (moment - global_hits[0]))
+        if len(token_hits) >= self.per_token:
+            self._hits[key] = token_hits
+            return max(1.0, self.window_s - (moment - token_hits[0]))
+        global_hits.append(moment)
+        token_hits.append(moment)
+        self._hits["__global__"] = global_hits
+        self._hits[key] = token_hits
+        return None
+
+
 def member_rate_retry(member: str, now: Optional[float] = None) -> Optional[float]:
     import time
     return _allow(member or "member", time.monotonic() if now is None else now)

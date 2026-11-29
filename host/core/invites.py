@@ -9,6 +9,7 @@ Both paths hash the token before branching.
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 from base64 import urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
@@ -32,7 +33,20 @@ class InviteError(Exception):
         self.reason = reason
 
 
-def _utcnow() -> datetime:
+def clock_from_env() -> datetime:
+    """Wall clock, unless tests set STARPARTY_TEST_MODE=1 and STARPARTY_TEST_NOW.
+
+    The override is ignored when test mode is off, so a leftover env var cannot
+    shift a real install.
+    """
+    if os.environ.get("STARPARTY_TEST_MODE") == "1":
+        raw = (os.environ.get("STARPARTY_TEST_NOW") or "").strip()
+        if raw:
+            text = raw.replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(text)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(timezone.utc)
     return datetime.now(timezone.utc)
 
 
@@ -56,7 +70,7 @@ def _iso(dt: datetime) -> str:
 
 class InviteBook:
     def __init__(self, now: Optional[Callable[[], datetime]] = None, guest_session_days: int = 7) -> None:
-        self._now = now or _utcnow
+        self._now = now or clock_from_env
         self.guest_session_days = guest_session_days
         self.party_open = True
         self._party_ended = False
@@ -181,6 +195,7 @@ class InviteBook:
                 "uses": row["uses"],
                 "revoked": row["revoked_at"] is not None or self._party_ended,
                 "state": state,
+                "revoke_url": f"/api/host/invites/{row['id']}",
             })
         return out
 

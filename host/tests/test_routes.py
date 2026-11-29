@@ -52,10 +52,12 @@ def test_public_health_and_start_page_show_the_port(tmp_path):
         "version": "0.1.0",
         "api_version": 1,
         "mode": "host",
+        "network": {"port": PORT},
     }
     page = client.get("/host/")
     assert page.status_code == 200
     assert str(PORT) in page.text
+    assert "revokeInvite" in page.text
     assert client.get("/api/health").json()["ok"] is True
 
 

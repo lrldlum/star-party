@@ -8,5 +8,15 @@
   <h1>Star Party Host</h1>
   <p>This host is running on port <strong id="port">__STARPARTY_PORT__</strong>.</p>
   <p>The host page asks for the host key. It is never put in the log.</p>
+  <script>
+    window.starpartyHost = {
+      revokeInvite: function (id) {
+        return fetch("/api/host/invites/" + encodeURIComponent(id), {
+          method: "DELETE",
+          credentials: "same-origin"
+        });
+      }
+    };
+  </script>
 </body>
 </html>

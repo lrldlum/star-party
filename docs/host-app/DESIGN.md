@@ -119,8 +119,9 @@ OS temp folder for transient files, which must be inside `<data_dir>/spool` or `
   An invalid `port` in the config file falls back to 8741 with a log line (3.5).
 - If that port is already in use, the app exits within 5 seconds. It does not hang, and it does not try another port.
   The message is: `Port <n> is in use. Set STARPARTY_PORT or change the port in config.json.`
-- `port_fallback` in config defaults to **false**. Only `port_fallback: true` may try the next 10 ports (`n+1` through `n+10`)
-  and bind the first that is free. The port that was actually bound is reported in `GET /host/api/status` as `network.port`
+- `port_fallback` in config defaults to **false**. When it is **true** it applies to whatever source set the port, including
+  `STARPARTY_PORT`. The window is `port+1` through `port+10` (the requested port is tried first). The chosen port is
+  reported on the console, in `GET /host/api/health` as `network.port`, in `GET /host/api/status` as `network.port`,
   and on the start page (`GET /host/`). If all 11 are busy, the app still exits within 5 seconds and the message names
   `STARPARTY_PORT` and `config.json`. The app never silently picks another port.
 - Port `0` means the OS picks a free port (tests and tools). It is not the installed default. Fallback is not applied to port 0.
@@ -130,9 +131,12 @@ OS temp folder for transient files, which must be inside `<data_dir>/spool` or `
   a public interface address. The chosen address is one of `Platform.lan_addresses()` (private ranges only:
   10/8, 172.16/12, 192.168/16, 169.254/16 excluded unless it is the only one and the user picks it).
   LAN mode OFF closes that socket again without restarting the app.
-- Quick tunnel (when ON): `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8741 --metrics 127.0.0.1:20391`. The tunnel's
-  only local ports are the origin 8741 (already bound) and the metrics port **127.0.0.1:20391**. The public URL is parsed from
+- Quick tunnel (when ON): `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port> --metrics 127.0.0.1:<metrics>`.
+  The metrics port is config `tunnel.metrics_port`. Unset (`null`) means ephemeral: the OS picks a free port on `127.0.0.1`.
+  The status key is `tunnel.metrics_port` (null while it is still ephemeral and not bound). The public URL is parsed from
   cloudflared's output with `https://[a-z0-9-]+\.trycloudflare\.com`.
+- ASIAIR SMB port, highest first: `STARPARTY_ASIAIR_SMB_PORT`, then config `asiair.smb_port`, then **445**.
+- Uploader status port, highest first: `STARPARTY_UPLOADER_PORT`, then config `status_port` (or `uploader.status_port`), then **8742**.
 - IMPORTANT: tunnel traffic reaches the app from `127.0.0.1`. So loopback is NOT trusted. Host-admin routes (`/host/api/*`
   except the public ones in 3.6) reject any request that carries `Cf-Connecting-Ip`, `Cf-Ray`, `Cf-Visitor` or
   `X-Forwarded-For`, or whose `Host` header is not one of: `127.0.0.1:<port>`, `localhost:<port>`, `<lan ip>:<port>` (only in
@@ -328,7 +332,7 @@ Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-
   "min_free_gb": 5,
   "lan_mode": false,
   "lan_address": null,
-  "tunnel": {"enabled": false},
+  "tunnel": {"enabled": false, "metrics_port": null},
   "stack_backend": "auto",
   "max_concurrent_stacks": null,
   "party": {"name": null, "target": null},
@@ -341,10 +345,11 @@ Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-
     "settle_max_wait_s": 120,
     "backfill_minutes": 10,
     "folder_fallback": null,
+    "smb_port": null,
     "backoff_s": [1, 2, 4, 8, 16, 30, 60]
   },
   "limits": {"max_upload_mb": 400, "allowed_ext": [".fit", ".fits", ".fts"], "invite_default_ttl_min": 240, "invite_max_ttl_min": 10080, "invite_default_max_uses": 10, "guest_session_days": 7},
-  "uploader": {"target": null, "source": "asiair", "folder": null}
+  "uploader": {"target": null, "source": "asiair", "folder": null, "status_port": null}
 }
 ```
 Rules: unknown keys are kept and ignored; invalid values fall back to the default with a log line; `disk_cap_gb: 0` = no
@@ -357,12 +362,12 @@ file is written atomically; the host page may change only `lan_mode`, `lan_addre
 
 JSON everywhere; errors are `{"detail": "plain words"}` (FastAPI style) with the status codes below. Base = any of the bind
 addresses on port 8741. "Admin" = host admin auth (cookie `sp_host` or `Authorization: Bearer <host_key>`, section 8) and the
-tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited (30 req/min per client IP, 429 + `Retry-After`).
+tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited **per invite or device token** (30 req/min) with a **global ceiling of 300 req/min** (429 + `Retry-After`). Tunnel guests all arrive from `127.0.0.1`, so they do not share one IP bucket. A request with no token uses the `anonymous` bucket, which also counts toward the ceiling. Redeem is 10/min per invite token with a global ceiling of 100/min.
 "Member" = existing token auth (`Authorization: Bearer <device token or JWT>` or cookie `st_session`).
 
 | Method + path | Auth | Request | Response |
 |---|---|---|---|
-| `GET /host/api/health` | public | - | `{"ok": true, "app": "starparty-host", "version": "0.1.0", "api_version": 1, "mode": "host"}` |
+| `GET /host/api/health` | public | - | `{"ok": true, "app": "starparty-host", "version": "0.1.0", "api_version": 1, "mode": "host", "network": {"port": 8741}}`. `network.port` is the bound port. |
 | `POST /host/api/session` | public (3 failures/min per IP) | `{"key": "<host_key>"}` | 200 sets `sp_host` cookie (HttpOnly, SameSite=Strict, Path=/host, 12 h) + `{"ok": true}`; 401 bad key |
 | `POST /host/api/logout` | admin | - | `{"ok": true}` |
 | `GET /host/api/status` | admin | - | HostStatus (below) |
@@ -376,10 +381,11 @@ tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited (30 req/min
 | `POST /host/api/network/tunnel` | admin | `{"enabled": true}` | `{"tunnel": TunnelInfo}` (202 while starting) |
 | `GET /host/api/qr?text=...` | admin | text <= 512 chars | `image/svg+xml` |
 | `POST /host/api/invites` | admin | `{"label": "Sam", "ttl_minutes": 240, "max_uses": 10}` (all optional) | 201 `{"id": "inv_...", "token": "spi_...", "label": "Sam", "expires_at": "2026-12-04T23:10:00Z", "max_uses": 10, "uses": 0, "links": {"lan": "...\|null", "tunnel": "...\|null"}}`. The token is returned ONLY here. |
-| `GET /host/api/invites` | admin | - | `{"invites": [{"id", "label", "created_at", "expires_at", "max_uses", "uses", "revoked": false, "state": "active\|expired\|revoked\|exhausted"}]}` (no tokens) |
+| `GET /host/api/invites` | admin | - | `{"invites": [{"id", "label", "created_at", "expires_at", "max_uses", "uses", "revoked": false, "state": "active\|expired\|revoked\|exhausted", "revoke_url": "/api/host/invites/inv_..."}]}` (no tokens). `revoke_url` is the button hook. |
 | `DELETE /host/api/invites/{id}` | admin | - | `{"ok": true}`; the invite and every device token created from it stop working at once |
+| `DELETE /api/host/invites/{id}` | admin (host key) | - | same as the row above. The host page calls `starpartyHost.revokeInvite(id)`, which sends this DELETE with the `sp_host` cookie. |
 | `GET /join?invite=<token>` | public | - | redeems for a browser guest: sets `st_session` cookie, 302 to `/party/<party_id>` (the existing viewer). 410 page "This invite is no longer valid" if not valid. |
-| `POST /host/api/public/redeem` | public (10/min per IP) | `{"token": "spi_...", "device_name": "Sam's laptop"}` | 200 `{"token": "<device token>", "user": {"id": 2, "display_name": "Sam's laptop"}, "party_id": 1, "stack_id": "ab12...", "expires_at": "..."}`; 404 unknown token; 410 expired/revoked/exhausted/party ended (same generic message for all four, `reason` field carries which: `expired\|revoked\|exhausted\|party_ended`) |
+| `POST /host/api/public/redeem` | public (10/min per invite token, global ceiling 100/min) | `{"token": "spi_...", "device_name": "Sam's laptop"}` | 200 `{"token": "<device token>", "user": {"id": 2, "display_name": "Sam's laptop"}, "party_id": 1, "stack_id": "ab12...", "expires_at": "..."}`; 404 unknown token; 410 expired/revoked/exhausted/party ended (same generic message for all four, `reason` field carries which: `expired\|revoked\|exhausted\|party_ended`) |
 | `GET /host/` | none (static page; it asks for the host key) | - | the host page (`host/web/static/index.html`) |
 | `GET /api/health` | public | - | existing |
 | Existing, UNCHANGED, Member auth: `GET /api/stacks`, `GET /api/stacks/{id}`, `GET /api/stacks/{id}/live/preview.jpg`, `/live/full.jpg`, `/outputs/{kind}`, `GET /api/parties`, `GET /api/parties/{id}`, `POST /api/parties/{id}/join`, `POST /api/stacks/{id}/subs` (multipart `file, rig, frame_type, upload_id`), `POST /api/stacks/{id}/subs/stream`, `PUT /api/stacks/{id}/subs/stream/{token}` (`Upload-Offset`), `POST /api/stacks/{id}/subs/stream/{token}/complete`, `/ws/parties/{id}` | Member | per `docs/STAR_PARTY.md`, `engine_routes.py` | as today |
@@ -400,7 +406,7 @@ HostStatus (`GET /host/api/status`):
   "backend": {"requested": "auto", "active": "cuda", "gpu_name": "NVIDIA GeForce RTX 4060 Laptop GPU", "reason": null, "max_concurrent_stacks": 2},
   "storage": {"data_dir": "C:\\Users\\x\\AppData\\Local\\StarPartyHost\\data", "used_bytes": 1234567890, "cap_bytes": 107374182400, "free_bytes": 500000000000, "full": false, "full_reason": null},
   "network": {"port": 8741, "lan": {"enabled": true, "addresses": ["192.168.1.20"], "chosen": "192.168.1.20", "url": "http://192.168.1.20:8741"},
-              "tunnel": {"state": "up", "url": "https://abc-def.trycloudflare.com", "error": null, "restarts": 0},
+              "tunnel": {"state": "up", "url": "https://abc-def.trycloudflare.com", "error": null, "restarts": 0, "metrics_port": null},
               "hints": {"firewall": "Windows may ask to allow Star Party Host on private networks. Click Allow access.", "local_network": null}},
   "asiair": { "...AsiairStatus as in 3.4..." },
   "ingest": {"frames_pulled": 12, "frames_uploaded": 12, "frames_received_from_guests": 30, "last_frame_at": 1796350000.0, "queue": 0, "paused_reason": null, "last_error": null},
@@ -409,16 +415,15 @@ HostStatus (`GET /host/api/status`):
 ```
 `backend.active` is `cpu|cuda|metal`; `reason` is why a requested GPU is not in use (plain words). Timestamps are epoch seconds in
 `ingest`/`asiair`, ISO-8601 UTC strings in `invites`.
-`network.port` is the port that was actually bound. With `port_fallback: true` it may be higher than the requested port
-(3.3). The start page shows that same port. The health body does not change.
+`network.port` is the port that was actually bound (console, `GET /host/api/health` field `network.port`, status, and the start page). With `port_fallback: true` it may be higher than the requested port, including when `STARPARTY_PORT` set that port (3.3). `tunnel.metrics_port` is null when the metrics port is ephemeral.
 
 ### 3.7 Invite tokens (exact)
 
 - Format: `spi_` + base64url (no padding) of 24 random bytes = 36 chars total, e.g. `spi_Zk3x...`. Generated with `secrets.token_bytes(24)`.
 - Stored only as `sha256(token)` hex plus metadata (`id`, `label`, `party_id`, `created_at`, `expires_at`, `max_uses`, `uses`, `revoked_at`). Never logged.
-- Expiry: `expires_at = created_at + ttl_minutes`; default 240 min, minimum 5, maximum 10,080 (7 days); out of range is a 422.
+- Expiry uses `expires_at` only: `expires_at = created_at + ttl_minutes`; default 240 min, minimum 5, maximum 10,080 (7 days); out of range is a 422. A redeem is expired when `now >= expires_at`. Tests set the clock with `STARPARTY_TEST_NOW` (ISO-8601). That value is honored only when `STARPARTY_TEST_MODE=1`; otherwise it is ignored.
 - `max_uses` default 10, range 1..100. `uses` increments on each successful redeem; at `uses == max_uses` the invite is `exhausted`.
-- Revocation: `DELETE /host/api/invites/{id}` sets `revoked_at`; effective immediately for new redeems AND it revokes the device tokens issued from it (the guest's next request gets 401). Ending the party (`POST /host/api/party/end`) behaves like revoking all invites of that party.
+- Revocation: `DELETE /host/api/invites/{id}` or `DELETE /api/host/invites/{id}` (host key: `Authorization: Bearer <host_key>` or the `sp_host` cookie) sets `revoked_at`; effective immediately for new redeems AND it revokes the device tokens issued from it (the guest's next request gets 401). The host page button hook is `starpartyHost.revokeInvite(id)` and each list row's `revoke_url`. Ending the party (`POST /host/api/party/end`) behaves like revoking all invites of that party.
 - A redeem creates a local guest user (no email, no password: `display_name` = `device_name`, `share_consent=true`), a `Device` token (256-bit `secrets.token_urlsafe(32)`, stored hashed) that expires after `guest_session_days` (7), and joins the party. Redeeming does not extend the invite's own expiry.
 - Failure responses are the generic text "This invite is no longer valid" for expired/revoked/exhausted/party-ended (HTTP 410), "Unknown invite" (404) for a token that never existed; same timing for both.
 
@@ -449,6 +454,7 @@ A file is pulled only when ALL hold, checked by polling its `stat` (read-only):
 - size is a whole number of 2,880-byte FITS blocks;
 - when the header parses, size equals what the header promises (NAXIS x BITPIX/8, padded to 2,880) (`mobile/src/asiair/fits.ts:expectedFitsSize`);
 - after the copy, the local size equals the remote size and the remote `stat` is unchanged (else discard the spool file and retry next scan).
+Note: a frame is still partial until **3 polls 2.0 s apart** show the same size and mtime, `size % 2880 == 0`, and (when the header parses) the size equals the header-promised size.
 If it is still changing after `settle_max_wait_s` = 120 s it is deferred (status says "still being written") and checked again on the next scan (`scan_interval_s` = 12 s). Baseline: at the first connect of a party, frames already on the share with `mtime < connect_time - backfill_minutes (10 min)` are recorded as `baseline` (never pulled); newer ones are pulled. Resume after a link drop re-reads the partial spool file from the byte already held when remote size+mtime are unchanged, else starts over.
 
 ### 3.11 Disk cap and disk-full behaviour (exact)
@@ -499,7 +505,7 @@ Host's own ingest: `core.LocalIngest` implements `FrameSink` and calls the same 
 
 - Platform: macOS 14+ arm64, Python 3.12 arm64 bundled, built into `Star Party Host.app` with PyInstaller (`packaging/mac/`). CPU backend first; Metal comes with `host-metal` (STACK_BACKEND=metal). Default `max_concurrent_stacks = 1` on 16 GB unified memory.
 - Data folder: `~/Library/Application Support/StarPartyHost`.
-- Signing: Developer ID signing + notarization use Justin's existing Apple Developer team, so no purchase. The CI signs and notarizes ONLY when the repository Actions secrets (names in `packaging/mac/README.md`: `APPLE_CERT_P12_BASE64`, `APPLE_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`) exist, set by Justin himself in the repo settings; without them the job produces an unsigned `.app`/zip and says so. No secret ever enters the repo or logs. No App Store, no TestFlight.
+- Signing: Developer ID signing + notarization use Justin's existing Apple Developer team, so no purchase. The CI signs and notarizes ONLY when these repository Actions secrets exist, set by Justin himself: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`. Without them the job produces an unsigned `.app`/zip and says so. No secret ever enters the repo or logs. No App Store, no TestFlight.
 - Unsigned/quarantine caveats (document in the README): a downloaded zip gets the quarantine flag; first launch is blocked; open System Settings > Privacy & Security and click "Open Anyway" (on macOS 15 Control-click > Open no longer bypasses Gatekeeper); alternative `xattr -dr com.apple.quarantine "Star Party Host.app"`.
 - macOS prompts the user answers themselves: Local Network permission (needed for ASIAIR discovery and LAN mode; if denied discovery fails and the page says how to enable it under Privacy & Security > Local Network), and the firewall "accept incoming connections" prompt. The app makes no system changes (section 8).
 - `caffeinate -i -w <pid>` while a party is open, via `Platform.prevent_sleep`.
@@ -555,8 +561,8 @@ All gates need: real-size ASIAIR frames (the box has a 52,188,480-byte ASIAIR-fo
 2. Install: unzip the artifact into a clean folder, `setup.bat` (or Mac `.app` first launch) then `start_host` gives a healthy `/host/api/health`; the process makes no firewall/registry/service change (inspect with a before/after listing in CI on Windows: `netsh advfirewall firewall show rule name=all` count and `reg query` of the app key unchanged).
 3. Real-size upload through a throttled link (2 MB/s, 5 MB/s) of 6 x 52 MB frames via the stream API: all arrive, sha256 matches, one sub each; a drop injected mid-upload resumes from the server offset without re-sending the whole file and without duplicates; stack produced; preview fetchable.
 4. Invite: create, redeem (browser `/join` and uploader), expiry (clock-forwarded), revoke (device token 401 after), max_uses, rate limits, generic 410 text.
-5. ASIAIR: against `scripts/asiair_sim.py` on the fake hotspot address `10.0.0.1` and on a LAN address (`127.0.0.23` alias), discovery picks the sim; a NAS-like SMB host (the `127.0.0.22` decoy) is never picked; share auto-pick (eMMC vs USB); lights pulled, calibration/preview skipped; partial-file rule (a file growing in place is not pulled until stable; numbers from 3.10); a mid-pull drop (kill/restart smbd) gives `reconnecting`, backoff, resume, no duplicates; status fields all populated.
-6. **Read-only tripwire:** with the writable `scripts/smb_write_sim.py` (impacket) as the ASIAIR and a server hook that records every SMB2 command, any CREATE with write/delete/append access, `delete on close`, or any WRITE/SET_INFO/IOCTL(other than read-only queries)/rename fails the test; the share tree hash and mtimes are identical before and after; an AST/grep test forbids `smbclient.(remove|rename|mkdir|rmdir|open_file with non-rb)` in `host/asiair` and `host/uploader`.
+5. ASIAIR: against the current `scripts/asiair_sim.py` (real Samba, read-only guest, SMB2). `start` builds the share tree under `ASIAIR_SIM_DIR` (default `/tmp/asiair-sim`), adds `10.0.0.1`, `127.0.0.23` and `127.0.0.22` on `lo`, and runs `smbd`. The main server listens on `10.0.0.1:445` (hotspot) and `127.0.0.23:445` (subnet probe) with shares `EMMC Images`, `Udisk Images`, `Images` and `Samba` (`read only = yes`, `guest ok`). `EMMC Images` holds `Autorun/Light/M13` lights, a `Preview` and a `Stacked` file (both must be skipped), `Autorun/{Dark,Flat,Bias}`, and `Plan/Light/M42` lights. `Udisk Images` holds one HorseHead light. The decoy on `127.0.0.22:445` has only a `Public` share and must never be picked. `stop` kills that smbd and removes the aliases. Discovery picks the sim; calibration and preview are skipped; partial-file rule from 3.10; a mid-pull drop (kill/restart smbd) gives `reconnecting`, backoff, resume, no duplicates.
+6. **Read-only tripwire:** `scripts/smb_write_sim.py <port> <dir>` is impacket's `SimpleSMBServer` on `127.0.0.1:<port>`, one writable share named `EMMC Images`, SMB 2.0.2, guest (`setSMBChallenge("")`). It does not record SMB2 commands itself. The test supplies the hook (or a monkeypatched `smbclient`) that records every command. Any CREATE with write/delete/append access, `delete on close`, or any WRITE/SET_INFO/IOCTL(other than read-only queries)/rename fails the test; the share tree hash and mtimes are identical before and after; an AST/grep test forbids `smbclient.(remove|rename|mkdir|rmdir|open_file with non-rb)` in `host/asiair` and `host/uploader`.
 7. Uploader mode: guest uploader pulls from the sim, uploads over LAN and over the throttled link and over the quick tunnel (when cloudflared can run in QA), survives a link drop, never sends a frame twice across restarts (sent-store), status page fields.
 8. Disk cap: with a tiny cap (e.g. `disk_cap_gb` 0.05), ingest pauses, status shows `disk_full`, guests get 507, nothing is deleted (tree hash of stacks before/after), ingest resumes when the cap is raised.
 9. Binding: default only `127.0.0.1:8741` listens; LAN mode adds exactly `<lan ip>:8741`; tunnel origin 8741 + metrics `127.0.0.1:20391`; admin routes refused with a `Cf-Connecting-Ip` header or a foreign `Host`.

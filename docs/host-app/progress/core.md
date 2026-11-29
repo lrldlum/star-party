@@ -20,6 +20,12 @@ Land the host-app contracts, factories, stubs and entry point on `host-core`, in
 - The host signup test runs in a child process. Importing `app.main` in the same pytest process left the hub's event loop closed and broke later backend tests. CI sets `RAW_DISK_MIN_FREE_GB=0` because a runner with under 15 GB free would skip saving the raw lights those tests expect.
 - No GPU on this VM. `backend.active` stays `cpu`. CUDA and Metal still need Justin's TUF and M1.
 
+## QA follow-up (host-core-2)
+- Invite expiry compares `expires_at`. `STARPARTY_TEST_NOW` applies only when `STARPARTY_TEST_MODE=1`. Admin revoke is `DELETE /api/host/invites/{id}` with the host key; the page hook is `starpartyHost.revokeInvite`.
+- Tunnel guest rate limits are per invite/device token (public 30/min, redeem 10/min) with global ceilings 300 and 100. They no longer share one IP bucket.
+- `port_fallback` applies to `STARPARTY_PORT` as well (`port+1`..`port+10`). Health reports `network.port`. `tunnel.metrics_port` is null when ephemeral. SMB port: `STARPARTY_ASIAIR_SMB_PORT`, `asiair.smb_port`, 445. Uploader port: `STARPARTY_UPLOADER_PORT`, `status_port`, 8742.
+- Docs: Mac signing secrets are only `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`. Brief 04 says QA uses a fake cloudflared. §10.5 and §10.6 describe `scripts/asiair_sim.py` and `scripts/smb_write_sim.py`.
+
 ## Next
 - Persist invites in the sqlite `invites` table from the HTTP handlers (the book is in-memory today; the table is created).
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.

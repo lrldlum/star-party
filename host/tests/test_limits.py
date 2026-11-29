@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from host.core.limits import (
+    GuestBuckets,
     concurrent_stack_slot,
     configure_member_rate,
     confine,
@@ -58,6 +59,15 @@ def test_symlink_and_dotdot_stay_inside(tmp_path):
         confine(root, root / ".." / "outside" / "x")
     inside = confine(root, root / "stacks" / "ab" / "in.fits")
     assert root.resolve() in inside.parents
+
+
+def test_tunnel_guests_do_not_share_one_bucket():
+    buckets = GuestBuckets(per_token=2, global_ceiling=3)
+    assert buckets.hit("invite-a", 0) is None
+    assert buckets.hit("invite-a", 1) is None
+    assert buckets.hit("invite-a", 2) is not None
+    assert buckets.hit("invite-b", 3) is None
+    assert buckets.hit("invite-c", 4) is not None
 
 
 def test_member_rate_limit():

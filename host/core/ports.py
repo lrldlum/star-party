@@ -16,6 +16,8 @@ from typing import Callable, Mapping, Optional
 
 DEFAULT_PORT = 8741
 DEFAULT_BIND_HOST = "127.0.0.1"
+DEFAULT_SMB_PORT = 445
+DEFAULT_UPLOADER_PORT = 8742
 FALLBACK_SPAN = 10
 BIND_TIMEOUT_S = 5.0
 
@@ -57,7 +59,61 @@ def resolve_port(config: Optional[Mapping] = None, env: Optional[Mapping[str, st
 
 
 def port_fallback_enabled(config: Optional[Mapping]) -> bool:
+    """True for every source of the port, including STARPARTY_PORT."""
     return bool(config) and config.get("port_fallback") is True
+
+
+def _env_port(environ: Mapping[str, str], name: str) -> Optional[int]:
+    raw = environ.get(name)
+    if raw is None or not str(raw).strip():
+        return None
+    return parse_port(str(raw).strip(), name)
+
+
+def _configured_port(value: object, source: str) -> Optional[int]:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        return parse_port(value, source)
+    except PortError:
+        return None
+
+
+def resolve_metrics_port(config: Optional[Mapping] = None) -> Optional[int]:
+    """``tunnel.metrics_port``. None means ephemeral (the OS picks the port)."""
+    tunnel = dict((config or {}).get("tunnel") or {})
+    if "metrics_port" not in tunnel or tunnel.get("metrics_port") is None:
+        return None
+    parsed = _configured_port(tunnel.get("metrics_port"), "tunnel.metrics_port")
+    return parsed
+
+
+def resolve_smb_port(config: Optional[Mapping] = None, env: Optional[Mapping[str, str]] = None) -> int:
+    """STARPARTY_ASIAIR_SMB_PORT, then asiair.smb_port, then 445."""
+    environ = os.environ if env is None else env
+    chosen = _env_port(environ, "STARPARTY_ASIAIR_SMB_PORT")
+    if chosen is not None:
+        return chosen
+    asiair = dict((config or {}).get("asiair") or {})
+    parsed = _configured_port(asiair.get("smb_port"), "asiair.smb_port")
+    if parsed is not None:
+        return parsed
+    return DEFAULT_SMB_PORT
+
+
+def resolve_uploader_port(config: Optional[Mapping] = None, env: Optional[Mapping[str, str]] = None) -> int:
+    """STARPARTY_UPLOADER_PORT, then status_port, then 8742."""
+    environ = os.environ if env is None else env
+    chosen = _env_port(environ, "STARPARTY_UPLOADER_PORT")
+    if chosen is not None:
+        return chosen
+    cfg = dict(config or {})
+    uploader = dict(cfg.get("uploader") or {})
+    for value, source in ((cfg.get("status_port"), "status_port"), (uploader.get("status_port"), "uploader.status_port")):
+        parsed = _configured_port(value, source)
+        if parsed is not None:
+            return parsed
+    return DEFAULT_UPLOADER_PORT
 
 
 def candidate_ports(port: int, fallback: bool) -> list[int]:
