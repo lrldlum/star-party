@@ -1,0 +1,30 @@
+# Uploader
+
+Last updated: 2026-11-29
+
+## Goal
+Guest uploader (`host.uploader.create_uploader` and `python -m host.uploader.run`): redeem an invite, stream each new light to the host, resume after a dropped link, never send the same frame twice. Status page on `127.0.0.1:8742` only. Read-only toward the ASIAIR share.
+
+## Tried
+- Coded against DESIGN.md 3.4. `host/contracts/` is not on `host-app-alpha` yet, so this branch carries a verbatim copy. On rebase, take core's copy and drop this one if they differ.
+- `host.asiair` is not on the branch. Connect calls `host.asiair.create_source` when that import works. Tests inject a read-only source. The uploader never writes a share path (open mode, link destination, unlink, rename, mkdir are tripwired).
+- Upload client speaks DESIGN.md 3.6: `upload_id` = sha256, 4 MiB `Upload-Offset` chunks, `restart: true` only after the server reports a different stored size. A dropped PUT resumes from the next start's `offset`.
+- Sent-store is append-only and fsync'd only after `complete` returns 2xx. The queue is `queue.json`, written with `Platform.atomic_replace`. A sha256 already in the sent-store is dropped before any stream call.
+- Retries follow `uploadQueue.ts`: classify, `Retry-After` (cap 600 s), exponential backoff 2 s..30 s with 0.75–1.25 jitter, `GET /host/api/health` before the next file after a failure. 507 waits 60 s with `paused_reason=disk_full`. 413/415 are not retried. 401/410 stop the session.
+
+## Known
+- Measured on this VM (no GPU, synthetic FITS, fake host):
+  - 6 × 52,188,480-byte frames: one sub each, sha256 matched, wall clock 88.0 s including writing the files.
+  - Throttled drop (`qa/throttle_proxy.py` + a one-shot close after 6.5 MB) of a 9,000,000-byte frame:
+    - 2 MB/s: 7.6 s, resume offset 4,194,304, 3,448,779 body bytes on the dropped chunk (under one 4 MiB chunk).
+    - 5 MB/s: 5.4 s, same resume offset, 2,728,466 body bytes on the dropped chunk.
+- `python -m pytest host/uploader/tests -q` — 14 passed (2026-11-29).
+- Tests use `STARPARTY_HOME` under pytest `tmp_path`. No repo files left behind.
+
+## Next
+- Rebase onto `host-app-alpha` when core lands `host/contracts/` and keep core's copy.
+- When `host.asiair` lands, run the same read-only tripwire against `scripts/smb_write_sim.py` through `create_source`.
+- Real-hardware check still open: a real ASIAIR share (read-only), and the host's stream endpoint on Justin's machine (this suite uses the in-test fake host). No TUF GPU or M1 Metal work in this area.
+
+## Never-touch
+Live server, `deploy/`, `mobile/`, user 4, party 3, stack `fc32ed885bdb`. No secrets in this tree.
