@@ -9,7 +9,10 @@ and reported as ``network.port``.
 from __future__ import annotations
 
 import argparse
+import atexit
+import asyncio
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -81,13 +84,45 @@ def _prepare(argv: list[str] | None):
     return args, app, sock, state
 
 
-def serve(app, sock) -> None:
+def _stop_network(state) -> None:
+    network = getattr(state, "network", None)
+    close = getattr(network, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception:
+        return
+
+
+def serve(app, sock, state=None) -> None:
     import uvicorn
+
+    from host.core.lan_bind import LanListener
 
     port = chosen_port(sock)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info", access_log=False)
     server = uvicorn.Server(config)
-    server.run(sockets=[sock])
+    listener = None
+    sockets = [sock]
+    if state is not None:
+        listener = LanListener(state, server)
+        listener.install()
+        sockets.extend(listener.handoff())
+        original = server.startup
+
+        async def startup(sockets=None):  # noqa: A002 — matches uvicorn.Server.startup
+            await original(sockets=sockets)
+            listener.set_loop(asyncio.get_running_loop())
+
+        server.startup = startup  # type: ignore[method-assign]
+    try:
+        server.run(sockets=sockets)
+    finally:
+        if listener is not None:
+            listener.close()
+        if state is not None:
+            _stop_network(state)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -104,14 +139,55 @@ def main(argv: list[str] | None = None) -> int:
             state.platform.open_browser(admin)
         except Exception:
             state.log.info("Could not open a browser. Use the address printed above.")
+    _install_shutdown(state)
     try:
-        serve(app, sock)
+        serve(app, sock, state)
     finally:
+        _stop_network(state)
         try:
             sock.close()
         except OSError:
             pass
     return 0
+
+
+def _install_shutdown(state) -> None:
+    """Stop the tunnel on normal exit, Ctrl+C, SIGTERM, and a Windows console close."""
+
+    def stop(*_args) -> None:
+        _stop_network(state)
+
+    atexit.register(stop)
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        try:
+            previous = signal.getsignal(signum)
+
+            def _handler(received, frame, earlier=previous):
+                stop()
+                if callable(earlier) and earlier not in (signal.SIG_DFL, signal.SIG_IGN):
+                    earlier(received, frame)
+
+            signal.signal(signum, _handler)
+        except (OSError, ValueError):
+            continue
+    if sys.platform == "win32":
+        _install_windows_console_close(stop)
+
+
+def _install_windows_console_close(stop) -> None:
+    import ctypes
+
+    handler_type = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+
+    def _console(ctrl_type: int) -> int:
+        # CLOSE, LOGOFF, and SHUTDOWN are the console-window paths.
+        if ctrl_type in {0, 1, 2, 5, 6}:
+            stop()
+        return 0
+
+    callback = handler_type(_console)
+    if ctypes.windll.kernel32.SetConsoleCtrlHandler(callback, 1):
+        _install_windows_console_close.callback = callback  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":

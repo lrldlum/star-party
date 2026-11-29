@@ -1,6 +1,6 @@
 # Network progress
 
-Last updated: 2026-11-29
+Last updated: 2026-11-29 (QA NEW-1, NEW-2, NEW-7)
 
 ## Goal
 
@@ -40,6 +40,9 @@ No Cloudflare account, no named tunnel, no DNS, no system changes.
 - Network port tests live in `host/network/tests/test_network_port.py` so they do not collide with core's `host/tests/test_port.py` when CI runs `pytest host`.
 - `host/network/tests` is a package so its `conftest.py` is `host.network.tests.conftest`, not the bare `conftest` module the backend cleanup tests import. PR #10 removed `host/platform/tests/conftest.py`; this branch does not add `host/platform/tests/__init__.py`.
 - `python -m pytest host/network/tests host/tests/test_stubs.py host/tests/test_routes.py host/tests/test_port.py -q`: 61 passed. `pytest host --collect-only`: 92 tests, no module-name clash.
+- QA NEW-1: `host.core.run` calls `network.close()` on the way out (serve finally, main finally, atexit, SIGINT/SIGTERM, and a Windows console-close handler). cloudflared is still its own session. Linux sets `PR_SET_PDEATHSIG` on the child, and a sibling watcher `killpg`s that group if the host dies without running shutdown (SIGKILL, or a console close the handler missed). Windows puts the child in a job with `KILL_ON_JOB_CLOSE` and `TerminateJobObject` (NEW-7), so stop kills the tree rather than only the cloudflared PID.
+- QA NEW-2: `host.core.lan_bind.LanListener` subscribes to `on_change`, binds the chosen private address with `bind_host_socket` (exclusive on Windows), and either hands that socket to uvicorn at startup or adopts it on the running loop. Turning LAN mode off closes that listener and leaves `127.0.0.1` up.
+- Repro tests are `host/network/tests/test_qa_shutdown_lan.py`. On 58b0953 they fail: shutdown and parent-death leave the fake cloudflared group alive (`test_qa_shutdown_lan.py:196` and `:219`), LAN never accepts (`:247`), and `_remember_job` is missing (`:271`). After the fix, 4 passed.
 - QR SVG (byte mode, level M): "Star Party" 13,108 bytes in 2.3 ms; a 100-character invite link 47,997 bytes in 6.9 ms; 512 characters 228,655 bytes in 29.8 ms. zxing-cpp decoded each one, including `café party`.
 
 ## Next
@@ -49,7 +52,10 @@ No Cloudflare account, no named tunnel, no DNS, no system changes.
 - QA runs a real quick tunnel on a non-live machine with the pinned
   cloudflared binary. Commands are in `host/network/README.md`.
 - Windows `CTRL_BREAK_EVENT` and macOS SIGTERM were not executed here (Linux
-  CI uses the POSIX path).
+  CI uses the POSIX path). The job-object kill is covered by
+  `test_new7_windows_stop_kills_the_job`, which stubs `TerminateJobObject`.
+  The LAN socket was checked with a real TCP connection to this machine's
+  route address.
 
 ## Never-touch
 
