@@ -12,7 +12,14 @@ from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable
 from host.asiair.clock import Clock, RealClock
 from host.asiair.config import load_config
 from host.asiair.copying import pull_resumable
-from host.asiair.discovery import CANNOT_SEE, DiscoveryEnv, RealTransport, discover, shares_that_count
+from host.asiair.discovery import (
+    CANNOT_SEE,
+    POSSIBLE_ASIAIR,
+    DiscoveryEnv,
+    RealTransport,
+    discover,
+    shares_that_count,
+)
 from host.asiair.names import ASIAIR_SHARES
 from host.asiair.smb_io import drop_smb_cache
 from host.asiair.errors import SmbLinkError, Stopped, as_link
@@ -172,7 +179,8 @@ class AsiairSourceImpl:
         self._discovery_steps = list(result.steps)
         self._refresh_steps()
         if result.found is None:
-            self._update(state="error", last_error=CANNOT_SEE, steps=self._status.steps)
+            possible = any(step.get("detail") == POSSIBLE_ASIAIR for step in result.steps)
+            self._update(state="error", last_error=POSSIBLE_ASIAIR if possible else CANNOT_SEE, steps=self._status.steps)
             if self._clock.sleep(float(self._cfg["scan_interval_s"]), self._stop):
                 raise Stopped()
             return False

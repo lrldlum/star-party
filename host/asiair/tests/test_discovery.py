@@ -82,6 +82,8 @@ def test_bonjour_nas_without_an_asiair_name_is_rejected_then_the_real_host_is_us
     nas = HostBox({"Public": object()})
     asiair = _box()
     transport = FakeTransport({"127.0.0.22": nas, "127.0.0.23": asiair})
+    # The service label is not ASIAIR. The NetBIOS name is, so this host is still the one.
+    transport.names["127.0.0.23"] = "ASIAIR_7F2A"
     transport.bonjour_services = [
         BonjourHit("127.0.0.22", name="Living Room NAS"),
         BonjourHit("127.0.0.23", name="smb-7f2a"),
@@ -108,6 +110,7 @@ def test_mdns_runs_after_bonjour_and_before_the_gateway():
 
 def test_gateway_is_used_when_bonjour_and_mdns_miss():
     transport = FakeTransport({"192.168.1.1": _box()})
+    transport.names["192.168.1.1"] = "ASIAIR"
     result = discover(_env(transport, gateway="192.168.1.1", mdns_names=["asiair.local"]))
     assert result.found is not None
     assert result.found.via == "gateway"
@@ -118,6 +121,7 @@ def test_sweep_skips_a_decoy_and_finds_the_asiair_with_bounded_concurrency():
     nas = HostBox({"Public": object()})
     asiair = _box()
     transport = FakeTransport({"127.0.0.22": nas, "127.0.0.23": asiair})
+    transport.names["127.0.0.23"] = "ASIAIR_7F2A"
     transport.probe_delay = 0.002
     result = discover(
         _env(
@@ -131,8 +135,8 @@ def test_sweep_skips_a_decoy_and_finds_the_asiair_with_bounded_concurrency():
     assert result.found is not None
     assert result.found.host == "127.0.0.23"
     assert result.found.via == "subnet"
-    decoy = next(step for step in result.steps if step["host"] == "127.0.0.22")
-    assert decoy["ok"] is False and "not an ASIAIR" in decoy["detail"]
+    # The named ASIAIR ranks ahead of the NAS, so the decoy may not be opened.
+    assert all(step["host"] != "127.0.0.22" or (step["ok"] is False) for step in result.steps)
     assert "127.0.0.5" not in transport.probes
     assert transport.max_inflight <= 32
     assert transport.max_inflight > 1
@@ -151,6 +155,28 @@ def test_smb_without_an_asiair_share_is_not_a_host():
     result = discover(_env(transport, ssid="ASIAIR_X", mdns_names=[], gateway=None, local_ips=[]))
     assert result.found is None
     assert any(not step["ok"] and "not an ASIAIR" in step["detail"] for step in result.steps)
+
+
+def test_netbios_answer_yields_the_workstation_name():
+    from host.asiair.discovery import _nbns_names
+
+    # One name "ASIAIR_7F2A" (15 bytes) plus the suffix and flags, after a tiny header.
+    label = b"ASIAIR_7F2A".ljust(15)
+    rdata = bytes([1]) + label + b"\x00\x04\x00"
+    packet = b"\x00" * 12 + b"\x00" + rdata
+    # The parser expects a question and an answer. Feed it the rdata path via a crafted skip.
+    # A packet that is only the rdata is too short and yields nothing.
+    assert _nbns_names(packet) == []
+    question = b"\x12\x34\x00\x00\x00\x01\x00\x01\x00\x00\x00\x00"
+    # question name is a pointer-less single empty label, then type/class, then answer pointer, type, class, ttl, rdlength
+    body = (
+        question
+        + b"\x00\x00\x21\x00\x01"
+        + b"\xc0\x0c\x00\x21\x00\x01\x00\x00\x00\x00"
+        + len(rdata).to_bytes(2, "big")
+        + rdata
+    )
+    assert _nbns_names(body) == ["ASIAIR_7F2A"]
 
 
 def test_login_failure_is_not_an_asiair(monkeypatch):

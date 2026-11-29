@@ -17,6 +17,8 @@ ASIAIR_GATEWAY = "10.0.0.1"
 CANNOT_SEE = (
     "Cannot see an ASIAIR on this network. Join its Wi-Fi (ASIAIR_...) or check the address."
 )
+# A copied Autorun/Plan tree is not proof. Say this and do not pull.
+POSSIBLE_ASIAIR = "possible ASIAIR, confirm"
 
 
 @dataclass(frozen=True)
@@ -202,8 +204,35 @@ def _verify(env: DiscoveryEnv, steps: list[dict], host: str, port: int, via: str
         _close(conn)
         _step(steps, via, host, False, "SMB answers, but no ASIAIR folder layout (not an ASIAIR)")
         return None
+    if not _may_auto_pick(env, via, host, service_name):
+        _close(conn)
+        _step(steps, via, host, False, POSSIBLE_ASIAIR)
+        return None
     _step(steps, via, host, True, "ASIAIR shares: " + ", ".join(shares))
     return FoundAsiair(host=host, port=port, via=via, shares=shares, connection=conn, service_name=service_name)
+
+
+def _may_auto_pick(env: DiscoveryEnv, via: str, host: str, service_name: str) -> bool:
+    """Named ASIAIR and the hotspot gateway outrank a folder tree on a NAS.
+
+    A host the user typed in config is pulled even when the name is not ASIAIR.
+    Layout alone, with a hostname or NetBIOS name that is not an ASIAIR name, is not.
+    """
+    if via == "manual" or via == "hotspot" or host == ASIAIR_GATEWAY:
+        return True
+    if "asiair" in f"{service_name} {host}".lower():
+        return True
+    return "asiair" in _identity_blob(env, host).lower()
+
+
+def _identity_blob(env: DiscoveryEnv, host: str) -> str:
+    lookup = getattr(env.transport, "identity_name", None)
+    if not callable(lookup):
+        return ""
+    try:
+        return str(lookup(host) or "")
+    except Exception:
+        return ""
 
 
 def _close(conn: object) -> None:
@@ -269,7 +298,7 @@ def _sweep(env: DiscoveryEnv, steps: list[dict], tried: set[str]) -> FoundAsiair
         futures = [pool.submit(worker) for _ in range(workers)]
         for future in futures:
             future.result()
-    open_hosts.sort(key=_ip_key)
+    open_hosts.sort(key=lambda host: (_auto_rank(env, host), _ip_key(host)))
     if not open_hosts:
         label = f"{env.local_ips[0]}/24" if env.local_ips else "/24"
         _step(steps, "subnet", label, False, f"no host with port {env.port} open")
@@ -282,6 +311,13 @@ def _sweep(env: DiscoveryEnv, steps: list[dict], tried: set[str]) -> FoundAsiair
         if found is not None:
             return found
     return None
+
+
+def _auto_rank(env: DiscoveryEnv, host: str) -> int:
+    """0 if this address is an ASIAIR by name or is the hotspot gateway."""
+    if host == ASIAIR_GATEWAY or "asiair" in _identity_blob(env, host).lower():
+        return 0
+    return 1
 
 
 def _ip_key(host: str) -> tuple:
@@ -369,6 +405,19 @@ class RealTransport(Transport):
     def bonjour(self, timeout_s: float) -> list[BonjourHit]:
         return browse_smb(timeout_s)
 
+    def identity_name(self, host: str) -> str:
+        """Reverse DNS and NetBIOS names. Empty when neither answers."""
+        parts: list[str] = []
+        try:
+            hostname, aliases, _addrs = socket.gethostbyaddr(host)
+        except OSError:
+            hostname, aliases = "", []
+        if hostname:
+            parts.append(hostname)
+        parts.extend(str(alias) for alias in aliases if alias)
+        parts.extend(netbios_names(host))
+        return " ".join(parts)
+
 
 def browse_smb(timeout_s: float, should_stop: Callable[[], bool] | None = None) -> list[BonjourHit]:
     try:
@@ -410,6 +459,71 @@ def browse_smb(timeout_s: float, should_stop: Callable[[], bool] | None = None) 
                 pass
         zc.close()
     return found
+
+
+def netbios_names(host: str, timeout_s: float = 0.3) -> list[str]:
+    """NetBIOS node-status names. Empty on timeout or a short reply. Never raises."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return []
+    try:
+        sock.settimeout(timeout_s)
+        sock.sendto(_nbns_query(), (host, 137))
+        packet, _addr = sock.recvfrom(1024)
+    except OSError:
+        return []
+    finally:
+        sock.close()
+    return _nbns_names(packet)
+
+
+def _nbns_query() -> bytes:
+    """NBSTAT for the wildcard name. 16 bytes: '*' then NULs."""
+    wildcard = b"*" + b"\x00" * 15
+    encoded = bytearray()
+    for byte in wildcard:
+        encoded.append((byte >> 4) + 0x41)
+        encoded.append((byte & 0x0F) + 0x41)
+    return b"\x12\x34\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" + bytes(encoded) + b"\x00\x00\x21\x00\x01"
+
+
+def _nbns_names(packet: bytes) -> list[str]:
+    """Names in an NBSTAT answer. A short or odd packet yields none."""
+    if len(packet) < 12 or int.from_bytes(packet[6:8], "big") < 1:
+        return []
+    pos = _skip_nb_name(packet, 12)
+    pos += 4  # type, class
+    pos = _skip_nb_name(packet, pos)
+    pos += 8  # type, class, ttl
+    if pos + 2 > len(packet):
+        return []
+    rdlength = int.from_bytes(packet[pos : pos + 2], "big")
+    rdata = packet[pos + 2 : pos + 2 + rdlength]
+    if len(rdata) < 1:
+        return []
+    count = rdata[0]
+    names: list[str] = []
+    off = 1
+    for _ in range(count):
+        if off + 18 > len(rdata):
+            break
+        text = rdata[off : off + 15].decode("ascii", "replace").strip(" \x00")
+        if text and text != "*":
+            names.append(text)
+        off += 18
+    return names
+
+
+def _skip_nb_name(packet: bytes, pos: int) -> int:
+    while pos < len(packet):
+        length = packet[pos]
+        if length == 0:
+            return pos + 1
+        if length & 0xC0:
+            return pos + 2
+        pos += 1 + length
+    return pos
 
 
 def _ipv4_of(info: object) -> str | None:

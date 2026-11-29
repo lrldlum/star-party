@@ -504,7 +504,9 @@ def test_nas_on_the_lan_is_not_the_one_we_pull_from(tmp_path: Path):
         transport=transport,
         clock=clock,
     )
-    # No SSID, so no hotspot. mdns asiair.local misses. Gateway misses. Sweep finds .23, not .22.
+    # No SSID, so no hotspot. mdns asiair.local misses. Gateway misses.
+    # Sweep finds .23 because its NetBIOS name is ASIAIR, and skips the NAS at .22.
+    transport.names["127.0.0.23"] = "ASIAIR_7F2A"
     transport.bonjour_services = []
     sink = MemorySink()
     source.start(sink)

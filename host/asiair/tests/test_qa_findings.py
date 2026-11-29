@@ -9,6 +9,7 @@ from host.asiair import create_source
 from host.asiair.config import resolve_smb_port
 from host.asiair.copying import pull_resumable
 from host.asiair.discovery import BonjourHit, DiscoveryEnv, discover
+from host.asiair.share import DirEnt
 from host.asiair.identify import identify
 from host.asiair.names import ASIAIR_SHARES
 from host.asiair.settle import Deferred, StableFile, wait_until_stable
@@ -192,6 +193,72 @@ def test_br3_bare_share_name_is_not_an_asiair_but_an_asiair_mdns_name_is():
     via_name = discover(DiscoveryEnv(transport=bonjour, mdns_names=[], gateway=None, bonjour_timeout_s=0, local_ips=[]))
     assert via_name.found is not None
     assert via_name.found.via == "bonjour"
+
+
+class _CopiedAsiairShare:
+    """Autorun/ and Plan/ at the share root, the way a NAS looks after a folder copy."""
+
+    def scandir(self, path: str):
+        if path.strip("/") == "":
+            return [
+                DirEnt(name="Autorun", is_dir=True, size=0, mtime_ns=0),
+                DirEnt(name="Plan", is_dir=True, size=0, mtime_ns=0),
+            ]
+        return []
+
+    def stat(self, path: str):
+        from host.asiair.share import ShareStat
+
+        return ShareStat(size=0, mtime_ns=0, is_dir=True)
+
+    def open_rb(self, path: str):
+        raise FileNotFoundError(path)
+
+
+def _nas_with_copied_tree() -> HostBox:
+    return HostBox({"Images": _CopiedAsiairShare(), "Samba": _CopiedAsiairShare()})
+
+
+def test_q03_a_nas_with_a_copied_tree_is_not_auto_picked():
+    """Layout is not enough. An ASIAIR name or the hotspot ranks first; a NAS is only a maybe."""
+    nas = _nas_with_copied_tree()
+    asiair = HostBox({"EMMC Images": object()})
+    both = FakeTransport({"nas.local": nas, "asiair.local": asiair})
+    both.names["nas.local"] = "NAS"
+    both.bonjour_services = [BonjourHit("nas.local", name="NAS")]
+    picked = discover(
+        DiscoveryEnv(transport=both, mdns_names=["asiair.local"], gateway=None, bonjour_timeout_s=0, local_ips=[])
+    )
+    assert picked.found is not None
+    assert picked.found.host == "asiair.local"
+    assert picked.found.via == "mdns"
+    assert any(step["host"] == "nas.local" and step["detail"] == "possible ASIAIR, confirm" for step in picked.steps)
+
+    alone = FakeTransport({"nas.local": nas})
+    alone.names["nas.local"] = "NAS"
+    alone.bonjour_services = [BonjourHit("nas.local", name="NAS")]
+    missed = discover(
+        DiscoveryEnv(transport=alone, mdns_names=["asiair.local"], gateway=None, bonjour_timeout_s=0, local_ips=[])
+    )
+    assert missed.found is None
+    assert any(step["detail"] == "possible ASIAIR, confirm" for step in missed.steps)
+
+    chosen = FakeTransport({"nas.local": nas})
+    chosen.names["nas.local"] = "NAS"
+    manual = discover(
+        DiscoveryEnv(
+            transport=chosen,
+            manual_host="nas.local",
+            manual_only=True,
+            mdns_names=[],
+            gateway=None,
+            bonjour_timeout_s=0,
+            local_ips=[],
+        )
+    )
+    assert manual.found is not None
+    assert manual.found.host == "nas.local"
+    assert manual.found.via == "manual"
 
 
 def test_br4_udisk_is_a_share_and_reconnect_relists(tmp_path: Path):

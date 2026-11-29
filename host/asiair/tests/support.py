@@ -145,6 +145,7 @@ def _login(message: str):
 class FakeTransport:
     def __init__(self, hosts: dict | None = None) -> None:
         self.hosts = dict(hosts or {})
+        self.names: dict[str, str] = {}
         self.probes: list[str] = []
         self.bonjour_services = []
         self.bonjour_error = None
@@ -181,6 +182,9 @@ class FakeTransport:
         if self.bonjour_error:
             raise RuntimeError(self.bonjour_error)
         return list(self.bonjour_services)
+
+    def identity_name(self, host: str) -> str:
+        return str(self.names.get(host, ""))
 
 
 def card(key: str, value) -> str:
