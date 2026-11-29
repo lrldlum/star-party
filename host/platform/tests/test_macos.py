@@ -214,6 +214,7 @@ def test_open_browser_rejects_non_http() -> None:
         platform.open_browser("http://example.com/; rm -rf")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="fcntl.flock is the macOS lock; Windows has its own")
 def test_file_lock_is_exclusive(tmp_path: Path) -> None:
     lock = tmp_path / "locks" / "host.lock"
     code = (
