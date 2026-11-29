@@ -41,9 +41,8 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
   "The configuration 'macos-14-arm64-us-xl' is not supported". The image was retired.
   CI uses `macos-15` (arm64) instead. The app still declares macOS 14.0 as its minimum.
 - Notarizing with an Apple ID and an app-specific password. Replaced, with Justin's approval, by
-  the App Store Connect API key and the six secret names above. The brief's signing section and
-  the README use those names. DESIGN.md section 6 still lists the old five names (`APPLE_ID`,
-  `APPLE_APP_PASSWORD`); that file is GDL's, so it was left for a design edit.
+  the App Store Connect API key and the six secret names above. The brief's signing section,
+  the README, and DESIGN.md section 6 use those names.
 
 ## Known
 
