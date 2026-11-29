@@ -22,7 +22,9 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
   The `.p8` is a temp file deleted on exit. Secret names: `MACOS_CERT_P12_BASE64`,
   `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`.
   `set-mac-signing-secrets.sh` is what Justin runs on his Mac. It prints names only.
-- `.github/workflows/mac.yml` on `macos-14`: unit tests, unsigned `.app` + zip, CPU smoke,
+- `.github/workflows/mac.yml` on `macos-15` (GitHub no longer runs the `macos-14` label; the
+  job is cancelled with "macos-14-arm64-us-xl is not supported"). The runner is still arm64.
+  `LSMinimumSystemVersion` stays 14.0. Unit tests, unsigned `.app` + zip, CPU smoke,
   launch-agent and firewall before/after, signing dry run, then a sign job that skips cleanly
   when the secrets are absent.
 - `host/contracts/` is not on `host-app-alpha` yet (core lands Mon Nov 30). `macos.py` imports
@@ -31,6 +33,9 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
 
 ## Tried
 
+- GitHub `macos-14`: the job is cancelled in about two seconds with
+  "The configuration 'macos-14-arm64-us-xl' is not supported". The image was retired.
+  CI uses `macos-15` (arm64) instead. The app still declares macOS 14.0 as its minimum.
 - Notarizing with an Apple ID and an app-specific password. Replaced, with Justin's approval, by
   the App Store Connect API key and the six secret names above. The brief's signing section and
   the README use those names. DESIGN.md section 6 still lists the old five names (`APPLE_ID`,

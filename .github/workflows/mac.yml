@@ -22,7 +22,11 @@ jobs:
   build-and-smoke:
     # pull_request already builds the same commit. Skip the duplicate push run.
     if: github.event_name != 'push'
-    runs-on: macos-14
+    # GitHub retired the macos-14 image (jobs die at once with
+    # "The configuration 'macos-14-arm64-us-xl' is not supported").
+    # macos-15 is arm64 and is the supported replacement. The app's
+    # LSMinimumSystemVersion stays 14.0.
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -117,7 +121,7 @@ jobs:
 
   sign-notarize:
     needs: build-and-smoke
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

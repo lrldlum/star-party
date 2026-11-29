@@ -59,6 +59,10 @@ fi
 chmod 755 "$DEST"
 file "$APP/Contents/MacOS/StarPartyHost" | grep -q 'arm64'
 file "$APP/Contents/Resources/bin/cloudflared" | grep -q 'arm64'
+if command -v vtool >/dev/null 2>&1; then
+  echo "bootloader build version:"
+  vtool -show-build "$APP/Contents/MacOS/StarPartyHost" || true
+fi
 
 python3 packaging/mac/info_plist.py "$APP/Contents/Info.plist" "$VERSION" "$BUILD"
 
