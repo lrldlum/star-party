@@ -1,0 +1,598 @@
+"""AsiairSource: discover, watch, pull, reconnect. Read-only on the share."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from pathlib import Path
+
+from host.contracts.asiair import AsiairStatus
+from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable
+from host.asiair.clock import Clock, RealClock
+from host.asiair.config import load_config
+from host.asiair.copying import pull_resumable
+from host.asiair.discovery import CANNOT_SEE, DiscoveryEnv, RealTransport, discover
+from host.asiair.errors import SmbLinkError, Stopped, as_link
+from host.asiair.fits import HEADER_PEEK
+from host.asiair.identify import identify
+from host.asiair.names import is_derived_product
+from host.asiair.pick import pick_active_share
+from host.asiair.seen import SeenStore
+from host.asiair.settle import Deferred, StableFile, wait_until_stable
+from host.asiair.share import DirShare, list_candidates
+from host.asiair.tuner import ReadTuner
+
+log = logging.getLogger("host.asiair")
+
+_PAUSE_OK = {"disk_full", "user"}
+
+
+class _SettleClock:
+    def __init__(self, clock: Clock, stop: threading.Event) -> None:
+        self._clock = clock
+        self._stop = stop
+
+    def now(self) -> float:
+        return self._clock.now()
+
+    def sleep(self, seconds: float) -> bool:
+        return self._clock.sleep(seconds, self._stop)
+
+
+class AsiairSourceImpl:
+    def __init__(self, config: dict, platform, data_dir: Path, root: Path, transport=None, clock: Clock | None = None) -> None:
+        self._cfg = load_config(config)
+        self._platform = platform
+        self._data_dir = Path(data_dir)
+        self._root = Path(root)
+        self._transport = transport if transport is not None else RealTransport()
+        self._clock = clock if clock is not None else RealClock()
+        self._seen = SeenStore(self._root / "asiair-seen.json", self._replace)
+        self._status = AsiairStatus()
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._sink = None
+        self._manual_host: str | None = self._cfg["manual_host"]
+        self._conn = None
+        self._share = None
+        self._share_name: str | None = None
+        self._address: str | None = None
+        self._port = 445
+        self._via = None
+        self._folder_mode = False
+        self._connect_time: float | None = None
+        self._attempt = 0
+        self._ignored: set[str] = set()
+        self._counted: set[str] = set()
+        self._conflicted: set[str] = set()
+        self._conflict_steps: list[dict] = []
+        self._discovery_steps: list[dict] = []
+        self._retry_at: dict[str, float] = {}
+        self._state_log: list[str] = []
+        self.status_history: list[AsiairStatus] = []
+
+    # --- contract ----------------------------------------------------------
+
+    def start(self, sink, manual_host: str | None = None) -> None:
+        if not self._cfg["enabled"]:
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._sink = sink
+        if manual_host is not None:
+            self._manual_host = manual_host or None
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="asiair", daemon=False)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2)
+        self._thread = None
+        self._drop()
+
+    def status(self) -> AsiairStatus:
+        with self._lock:
+            return self._copy_status()
+
+    def pause(self, reason: str = "user") -> None:
+        with self._lock:
+            self._status.paused_reason = reason if reason in _PAUSE_OK else "user"
+
+    def resume(self) -> None:
+        with self._lock:
+            self._status.paused_reason = None
+
+    # --- loop --------------------------------------------------------------
+
+    def _run(self) -> None:
+        try:
+            self._loop()
+        except Stopped:
+            return
+        except Exception:
+            log.exception("asiair loop stopped")
+            self._update(state="error", last_error="The ASIAIR connection stopped.")
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            if self._paused():
+                # Wall-clock wait so a test clock cannot run away while paused, and stop() still wakes us.
+                if self._stop.wait(0.05):
+                    return
+                continue
+            try:
+                if not self._ensure_connected():
+                    continue
+                self._update(state="connected", next_retry_in_s=None, last_error=self._status.last_error)
+                self._scan()
+                self._attempt = 0
+                with self._lock:
+                    self._status.reconnect_attempt = 0
+                if self._clock.sleep(float(self._cfg["scan_interval_s"]), self._stop):
+                    return
+            except Stopped:
+                return
+            except SmbLinkError:
+                self._on_link()
+
+    def _ensure_connected(self) -> bool:
+        folder = self._cfg["folder_fallback"]
+        if folder:
+            return self._ensure_folder(Path(folder))
+        if self._conn is not None and self._share is not None:
+            return True
+        self._update(state="searching")
+        env = DiscoveryEnv(
+            transport=self._transport,
+            ssid=self._call(self._platform, "wifi_ssid"),
+            gateway=self._call(self._platform, "default_gateway"),
+            local_ips=self._lan_ips(),
+            manual_host=self._manual_host,
+            manual_only=bool(self._cfg["manual_only"]),
+            should_stop=self._stop.is_set,
+        )
+        result = discover(env)
+        self._discovery_steps = list(result.steps)
+        self._refresh_steps()
+        if result.found is None:
+            self._update(state="error", last_error=CANNOT_SEE, steps=self._status.steps)
+            if self._clock.sleep(float(self._cfg["scan_interval_s"]), self._stop):
+                raise Stopped()
+            return False
+        found = result.found
+        self._conn = found.connection
+        self._address = found.host
+        self._port = found.port
+        self._via = found.via
+        shares = {name: self._conn.open_share(name) for name in found.shares}
+        self._share_name = pick_active_share(shares)
+        self._share = shares[self._share_name]
+        if self._connect_time is None:
+            self._connect_time = self._clock.now()
+        self._update(
+            state="connected",
+            address=found.host,
+            via=found.via,
+            share=self._share_name,
+            shares=list(found.shares),
+            last_error=None,
+        )
+        return True
+
+    def _ensure_folder(self, folder: Path) -> bool:
+        self._folder_mode = True
+        if not folder.is_dir():
+            self._update(state="error", last_error="That folder is not on this computer.", address=str(folder))
+            if self._clock.sleep(float(self._cfg["scan_interval_s"]), self._stop):
+                raise Stopped()
+            return False
+        if self._share is None:
+            self._share = DirShare(folder)
+            self._share_name = folder.name or str(folder)
+            self._address = str(folder)
+            self._discovery_steps = [
+                {"method": "manual", "host": str(folder), "ok": True, "detail": "folder fallback"}
+            ]
+            self._refresh_steps()
+            if self._connect_time is None:
+                self._connect_time = self._clock.now()
+        self._update(
+            state="connected",
+            address=str(folder),
+            share=self._share_name,
+            shares=[self._share_name] if self._share_name else [],
+            last_error=None,
+        )
+        return True
+
+    def _on_link(self) -> None:
+        """Back off, then reopen the same address. After three failures, rediscover."""
+        self._drop()
+        while not self._stop.is_set():
+            self._attempt += 1
+            backoff = list(self._cfg["backoff_s"])
+            delay = backoff[min(self._attempt - 1, len(backoff) - 1)]
+            self._update(
+                state="reconnecting",
+                reconnect_attempt=self._attempt,
+                next_retry_in_s=delay,
+                last_error="Lost the connection to the ASIAIR. Trying again.",
+            )
+            if self._clock.sleep(delay, self._stop):
+                raise Stopped()
+            self._update(next_retry_in_s=None)
+            if self._folder_mode:
+                return
+            if self._attempt >= 3:
+                self._attempt = 0
+                with self._lock:
+                    self._status.reconnect_attempt = 0
+                return
+            try:
+                self._conn = self._transport.connect(self._address, self._port)
+                self._share = self._conn.open_share(self._share_name)
+                self._share.stat("")
+            except Exception:
+                self._drop()
+                continue
+            return
+
+    def _scan(self) -> None:
+        assert self._share is not None and self._share_name is not None
+        try:
+            files = list_candidates(self._share)
+        except Exception as exc:
+            link = as_link(exc)
+            if link is not None:
+                raise link
+            raise
+        for item in files:
+            if self._stop.is_set():
+                raise Stopped()
+            if self._paused():
+                return
+            self._consider(item)
+
+    def _consider(self, item) -> None:
+        share = self._share
+        share_name = self._share_name or ""
+        remote_key = f"{share_name}/{item.path}"
+        if remote_key in self._ignored or remote_key in self._seen.baseline:
+            return
+        if self._clock.now() < self._retry_at.get(remote_key, 0):
+            return
+        if self._seen.has_prefilter(share_name, item.path, item.size, item.mtime_ns):
+            self._discard(*self._spool_paths(remote_key))
+            return
+        if is_derived_product(item.path):
+            self._ignored.add(remote_key)
+            return
+        try:
+            header = self._peek(share, item.path)
+        except FileNotFoundError:
+            return
+        except SmbLinkError:
+            raise
+        decision = identify(item.path, header)
+        if decision.conflict:
+            self._note_conflict(remote_key, decision.header, decision.fallback)
+        if decision.frame_type is None:
+            self._ignored.add(remote_key)
+            return
+        if decision.frame_type != "light":
+            self._count_once(remote_key, calibration=True)
+            self._ignored.add(remote_key)
+            return
+        cutoff = (self._connect_time or self._clock.now()) - float(self._cfg["backfill_minutes"]) * 60
+        if (item.mtime_ns / 1e9) < cutoff:
+            self._seen.add_baseline(remote_key)
+            self._ignored.add(remote_key)
+            return
+        self._count_once(remote_key, calibration=False)
+        outcome = wait_until_stable(
+            lambda: self._stat(share, item.path),
+            lambda: self._peek(share, item.path),
+            polls=int(self._cfg["settle_polls"]),
+            interval_s=float(self._cfg["settle_interval_s"]),
+            max_wait_s=float(self._cfg["settle_max_wait_s"]),
+            clock=_SettleClock(self._clock, self._stop),
+            stop=lambda: self._stop.is_set() or self._paused(),
+        )
+        if isinstance(outcome, Deferred):
+            if outcome.reason == "stopped":
+                if self._stop.is_set():
+                    raise Stopped()
+                return
+            self._update(last_error=outcome.reason if "header promises" in outcome.reason else "still being written")
+            return
+        self._pull(item, outcome, remote_key)
+
+    def _pull(self, item, stable: StableFile, remote_key: str) -> None:
+        share_name = self._share_name or ""
+        spool, meta = self._spool_paths(remote_key)
+        spool.parent.mkdir(parents=True, exist_ok=True)
+        if not self._meta_matches(meta, stable, remote_key) and spool.exists():
+            spool.unlink()
+        self._write_meta(meta, stable, remote_key)
+        self._update(current_file=item.name, current_bytes=spool.stat().st_size if spool.exists() else 0, current_total=stable.size)
+
+        def open_remote():
+            current = self._share
+            if current is None:
+                raise SmbLinkError("Lost the connection to the ASIAIR")
+            return current.open_rb(item.path)
+
+        def on_progress(got: int, total: int) -> None:
+            self._update(current_file=item.name, current_bytes=got, current_total=total)
+
+        def on_reconnect(delay: float, _timeout: bool) -> None:
+            self._attempt += 1
+            self._update(
+                state="reconnecting",
+                reconnect_attempt=self._attempt,
+                next_retry_in_s=delay,
+                last_error="Lost the connection to the ASIAIR. Trying again.",
+                current_file=item.name,
+            )
+            if not self._folder_mode:
+                self._reopen()
+
+        def sleep(seconds: float) -> bool:
+            stopped = self._clock.sleep(seconds, self._stop)
+            self._update(next_retry_in_s=None, state="connected")
+            return stopped
+
+        try:
+            copied = pull_resumable(
+                open_remote,
+                spool,
+                size=stable.size,
+                tuner=ReadTuner(1 << 20),
+                backoff_s=list(self._cfg["backoff_s"]),
+                sleep=sleep,
+                on_reconnect=on_reconnect,
+                on_progress=on_progress,
+                stop=self._stop.is_set,
+            )
+        except Stopped:
+            raise
+        except SmbLinkError:
+            raise
+        try:
+            again = self._stat(self._share, item.path)
+        except SmbLinkError:
+            raise
+        if again.size != stable.size or again.mtime_ns != stable.mtime_ns or spool.stat().st_size != again.size:
+            self._discard(spool, meta)
+            self._update(last_error="still being written", current_file=None, current_bytes=0, current_total=0)
+            return
+        if self._seen.known_hash(copied.sha256):
+            with self._lock:
+                self._status.frames_skipped_duplicate += 1
+            self._seen.remember(share_name, item.path, stable.size, stable.mtime_ns, copied.sha256)
+            self._discard(spool, meta)
+            self._update(current_file=None, current_bytes=0, current_total=0)
+            return
+        frame = PulledFrame(
+            local_path=spool,
+            name=item.name,
+            size=copied.size,
+            sha256=copied.sha256,
+            frame_type="light",
+            remote_key=remote_key,
+            mtime=stable.mtime_ns / 1e9,
+        )
+        try:
+            self._sink.accept(frame)
+        except SinkRetryable as exc:
+            wait = exc.retry_after_s if exc.retry_after_s is not None else float(self._cfg["backoff_s"][0])
+            self._retry_at[remote_key] = self._clock.now() + wait
+            self._update(last_error=str(exc), current_file=item.name)
+            return
+        except SinkRejected as exc:
+            self._seen.remember(share_name, item.path, stable.size, stable.mtime_ns, copied.sha256)
+            self._discard(spool, meta)
+            self._update(last_error=str(exc), current_file=None, current_bytes=0, current_total=0)
+            return
+        self._seen.remember(share_name, item.path, stable.size, stable.mtime_ns, copied.sha256)
+        self._discard(spool, meta)
+        with self._lock:
+            self._status.frames_pulled += 1
+            self._status.last_frame_at = self._clock.now()
+        self._update(last_error=None, current_file=None, current_bytes=0, current_total=0, state="connected")
+
+    def _reopen(self) -> None:
+        self._drop()
+        try:
+            self._conn = self._transport.connect(self._address, self._port)
+            self._share = self._conn.open_share(self._share_name)
+        except SmbLinkError:
+            raise
+        except Exception as exc:
+            link = as_link(exc)
+            raise (link if link is not None else SmbLinkError("Lost the connection to the ASIAIR")) from exc
+
+    # --- helpers -----------------------------------------------------------
+
+    def _peek(self, share, path: str) -> bytes:
+        try:
+            with share.open_rb(path) as handle:
+                data = handle.read(HEADER_PEEK)
+        except SmbLinkError:
+            raise
+        except Exception as exc:
+            link = as_link(exc)
+            if link is not None:
+                raise link from exc
+            if isinstance(exc, FileNotFoundError):
+                raise
+            raise
+        return data or b""
+
+    def _stat(self, share, path: str):
+        try:
+            return share.stat(path)
+        except SmbLinkError:
+            raise
+        except Exception as exc:
+            link = as_link(exc)
+            if link is not None:
+                raise link from exc
+            raise
+
+    def _note_conflict(self, remote_key: str, header: str | None, fallback: str | None) -> None:
+        if remote_key in self._conflicted:
+            return
+        self._conflicted.add(remote_key)
+        log.info("type_conflict %s header=%s path=%s", remote_key, header, fallback)
+        self._conflict_steps.append(
+            {
+                "method": "identify",
+                "host": remote_key,
+                "ok": True,
+                "detail": f"type_conflict header {header} vs path {fallback}",
+            }
+        )
+        self._refresh_steps()
+
+    def _count_once(self, remote_key: str, *, calibration: bool) -> None:
+        if remote_key in self._counted:
+            return
+        self._counted.add(remote_key)
+        with self._lock:
+            if calibration:
+                self._status.frames_skipped_calibration += 1
+            else:
+                self._status.frames_seen_new += 1
+
+    def _spool_paths(self, remote_key: str) -> tuple[Path, Path]:
+        import hashlib
+
+        token = hashlib.sha256(remote_key.encode()).hexdigest()[:32]
+        directory = self._data_dir / "spool" / "asiair"
+        return directory / f"{token}.part", directory / f"{token}.meta.json"
+
+    def _meta_matches(self, meta: Path, stable: StableFile, remote_key: str) -> bool:
+        if not meta.exists():
+            return False
+        try:
+            raw = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        return (
+            raw.get("remote_key") == remote_key
+            and int(raw.get("size", -1)) == stable.size
+            and int(raw.get("mtime_ns", -1)) == stable.mtime_ns
+        )
+
+    def _write_meta(self, meta: Path, stable: StableFile, remote_key: str) -> None:
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            {"remote_key": remote_key, "size": stable.size, "mtime_ns": stable.mtime_ns}
+        ).encode()
+        tmp = meta.with_suffix(".json.tmp")
+        tmp.write_bytes(payload)
+        self._replace(tmp, meta)
+
+    def _discard(self, spool: Path, meta: Path) -> None:
+        for path in (spool, meta):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+
+    def _drop(self) -> None:
+        conn = self._conn
+        self._conn = None
+        self._share = None
+        if conn is not None and not self._folder_mode:
+            closer = getattr(conn, "close", None)
+            if closer is not None:
+                try:
+                    closer()
+                except Exception:
+                    pass
+        if self._folder_mode:
+            self._share = None
+
+    def _paused(self) -> bool:
+        with self._lock:
+            return self._status.paused_reason is not None
+
+    def _replace(self, src: Path, dst: Path) -> None:
+        fn = getattr(self._platform, "atomic_replace", None)
+        if callable(fn):
+            fn(Path(src), Path(dst))
+        else:
+            import os
+
+            os.replace(src, dst)
+
+    def _lan_ips(self) -> list[str]:
+        try:
+            rows = self._platform.lan_addresses() or []
+        except Exception:
+            return []
+        ips = []
+        for row in rows:
+            ip = getattr(row, "ip", None) or (row.get("ip") if isinstance(row, dict) else None)
+            if ip:
+                ips.append(str(ip))
+        return ips
+
+    def _call(self, obj, name: str):
+        fn = getattr(obj, name, None)
+        if not callable(fn):
+            return None
+        try:
+            return fn()
+        except Exception:
+            log.warning("platform.%s failed", name)
+            return None
+
+    def _refresh_steps(self) -> None:
+        with self._lock:
+            self._status.steps = list(self._discovery_steps) + list(self._conflict_steps)
+
+    def _update(self, **fields) -> None:
+        with self._lock:
+            state = fields.pop("state", None)
+            steps = fields.pop("steps", None)
+            for key, value in fields.items():
+                setattr(self._status, key, value)
+            if steps is not None:
+                self._status.steps = list(steps)
+            if state is not None and self._status.state != state:
+                self._status.state = state
+                self._state_log.append(state)
+            elif state is not None:
+                self._status.state = state
+            self.status_history.append(self._copy_status())
+
+    def _copy_status(self) -> AsiairStatus:
+        src = self._status
+        return AsiairStatus(
+            state=src.state,
+            address=src.address,
+            via=src.via,
+            share=src.share,
+            shares=list(src.shares),
+            frames_seen_new=src.frames_seen_new,
+            frames_pulled=src.frames_pulled,
+            frames_skipped_calibration=src.frames_skipped_calibration,
+            frames_skipped_duplicate=src.frames_skipped_duplicate,
+            last_frame_at=src.last_frame_at,
+            current_file=src.current_file,
+            current_bytes=src.current_bytes,
+            current_total=src.current_total,
+            reconnect_attempt=src.reconnect_attempt,
+            next_retry_in_s=src.next_retry_in_s,
+            paused_reason=src.paused_reason,
+            last_error=src.last_error,
+            steps=[dict(step) for step in src.steps],
+        )
