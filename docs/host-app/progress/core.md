@@ -21,7 +21,7 @@ Land the host-app contracts, factories, stubs and entry point on `host-core`, in
 - No GPU on this VM. `backend.active` stays `cpu`. CUDA and Metal still need Justin's TUF and M1.
 
 ## Conftest packages
-`pytest host backend` imported every bare `tests/conftest.py` as `tests.conftest`, so a host conftest shadowed `backend/tests/conftest.py`. `host/tests` is a package. `host/tests/test_conftest_packages.py` fails if a `host/**/tests` directory with a `conftest.py` (or a parent under `host/`) has no `__init__.py`. The Windows fcntl stand-in stays in `test_windows.py`; `host/platform/tests/conftest.py` is not part of this branch once alpha has PR #10.
+`pytest host backend` imported every bare `tests/conftest.py` as `tests.conftest`, so a host conftest shadowed `backend/tests/conftest.py`. `host/tests` is a package. `host/tests/test_conftest_packages.py` fails if a `host/**/tests` directory with a `conftest.py` (or a parent under `host/`) has no `__init__.py`. The Windows fcntl stand-in stays in `test_windows.py`. `host/platform/tests/conftest.py` is gone on alpha (`3d7705a`, PR #10) and this branch does not add it back.
 
 ## QA follow-up (host-core-2)
 - Invite expiry compares `expires_at`. `STARPARTY_TEST_NOW` applies only when `STARPARTY_TEST_MODE=1`. Admin revoke is `DELETE /api/host/invites/{id}` with the host key; the page hook is `starpartyHost.revokeInvite`.
