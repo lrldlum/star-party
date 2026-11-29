@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Star Party host page. No dependencies and no build step."
+}

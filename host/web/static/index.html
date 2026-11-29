@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Star Party Host</title>
+  <link rel="icon" href="favicon.svg">
+  <link rel="stylesheet" href="css/host.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div id="reconnect" class="banner" role="status" hidden>Reconnecting...</div>
+  <p id="live" class="sr" aria-live="polite"></p>
+
+  <div id="login-view">
+    <section class="card">
+      <h1>Star Party Host</h1>
+      <p id="login-lead">Open this page with the link the Star Party Host console printed</p>
+      <form id="login-form" method="post" action="/host/api/session" autocomplete="off">
+        <label for="host-key">Host key</label>
+        <input id="host-key" name="key" type="password" autocomplete="off" spellcheck="false" required>
+        <button id="login-submit" type="submit" class="primary">Unlock</button>
+        <p id="login-error" role="alert"></p>
+      </form>
+    </section>
+  </div>
+
+  <div id="app-view" hidden>
+    <div class="wrap">
+      <header class="top">
+        <div>
+          <h1>Star Party Host</h1>
+          <p id="version">Version —</p>
+          <p id="party-line">—</p>
+        </div>
+        <div class="dimmer-control">
+          <label for="dimmer">Brightness</label>
+          <input id="dimmer" type="range" min="40" max="100" step="10" value="100" aria-describedby="dimmer-value">
+          <span id="dimmer-value">100%</span>
+        </div>
+        <button id="logout" type="button" class="secondary">Log out</button>
+      </header>
+
+      <main id="main">
+        <p id="waiting">Waiting for status...</p>
+
+        <section aria-labelledby="computer-heading">
+          <h2 id="computer-heading">This computer</h2>
+          <p id="backend-line">—</p>
+          <p id="backend-reason" hidden></p>
+          <p id="storage-line">—</p>
+          <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
+          <p id="storage-reason" hidden></p>
+        </section>
+
+        <section aria-labelledby="asiair-heading">
+          <h2 id="asiair-heading">ASIAIR</h2>
+          <button id="connect" type="button" class="primary">Connect to ASIAIR</button>
+          <details id="asiair-advanced">
+            <summary>Advanced</summary>
+            <label for="manual-host">ASIAIR address (optional)</label>
+            <input id="manual-host" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="64" placeholder="10.0.0.1">
+            <p id="folder-note">If automatic discovery does not find the ASIAIR, type its address above. A local folder or USB drive can be set as asiair.folder_fallback in the host config. This page does not ask for a share path, and the app only reads that folder.</p>
+          </details>
+          <p id="asiair-form-error" class="warn" role="alert"></p>
+          <p><span id="asiair-badge" class="badge badge-idle">Idle</span></p>
+          <dl class="facts">
+            <div><dt>Address</dt><dd id="asiair-address">none</dd></div>
+            <div><dt>Found via</dt><dd id="asiair-via">not found yet</dd></div>
+            <div><dt>Share</dt><dd id="asiair-share">none</dd></div>
+          </dl>
+          <dl class="stats">
+            <div><dt>Pulled</dt><dd id="frames-pulled">—</dd></div>
+            <div><dt>Uploaded</dt><dd id="frames-uploaded">—</dd></div>
+            <div><dt>Stacked</dt><dd id="frames-stacked">—</dd></div>
+            <div><dt>Last frame</dt><dd id="last-frame">no frames yet</dd></div>
+          </dl>
+          <p id="asiair-skipped" class="muted" hidden></p>
+          <p id="current-file">No file in progress</p>
+          <div id="file-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Current file progress"></div>
+          <p id="reconnect-line" hidden></p>
+          <p id="asiair-paused" class="warn" hidden></p>
+          <p id="asiair-error" class="warn" hidden></p>
+          <details id="discovery" hidden>
+            <summary>Discovery steps</summary>
+            <ul id="discovery-steps"></ul>
+          </details>
+          <button id="disconnect" type="button" class="secondary" hidden>Disconnect</button>
+        </section>
+
+        <section aria-labelledby="invite-heading">
+          <h2 id="invite-heading">Invites</h2>
+          <form id="invite-form" method="post" action="/host/api/invites" autocomplete="off">
+            <label for="invite-label">Label</label>
+            <input id="invite-label" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+            <label for="invite-ttl">Expiry minutes</label>
+            <input id="invite-ttl" type="number" min="5" max="10080" value="240" inputmode="numeric" required>
+            <label for="invite-uses">Max uses</label>
+            <input id="invite-uses" type="number" min="1" max="100" value="10" inputmode="numeric" required>
+            <button id="invite-create" type="submit">Create invite</button>
+          </form>
+          <p id="invite-error" class="warn" role="alert"></p>
+          <div id="invite-reveal" hidden></div>
+          <ul id="invite-list">
+            <li>No invites yet.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="network-heading">
+          <h2 id="network-heading">Network</h2>
+          <div class="toggle-row">
+            <input id="lan-toggle" type="checkbox" role="switch">
+            <label for="lan-toggle">LAN sharing</label>
+          </div>
+          <label for="lan-address">LAN address</label>
+          <select id="lan-address">
+            <option value="">Automatic</option>
+          </select>
+          <dl class="facts">
+            <div><dt>Chosen address</dt><dd id="lan-chosen">none</dd></div>
+          </dl>
+          <p id="lan-url" class="url">LAN sharing is off.</p>
+          <img id="lan-qr" class="qr" alt="QR code for the LAN address" width="180" height="180" hidden>
+          <div class="toggle-row">
+            <input id="tunnel-toggle" type="checkbox" role="switch">
+            <label for="tunnel-toggle">Tunnel</label>
+          </div>
+          <p>Tunnel <span id="tunnel-state">Off</span></p>
+          <p id="tunnel-url" class="url" hidden></p>
+          <button id="tunnel-copy" type="button" class="secondary" hidden>Copy</button>
+          <p id="tunnel-restarts" class="muted" hidden></p>
+          <p id="tunnel-error" class="warn" hidden></p>
+          <p id="hint-firewall" class="note" hidden></p>
+          <p id="hint-local-network" class="note" hidden></p>
+          <p id="network-error" class="warn" role="alert"></p>
+        </section>
+
+        <section aria-labelledby="stack-heading">
+          <h2 id="stack-heading">Party and stacks</h2>
+          <form id="party-form" method="post" action="/host/api/party" autocomplete="off">
+            <label for="party-name">Party name</label>
+            <input id="party-name" type="text" maxlength="80" autocomplete="off" required>
+            <label for="party-target">Target</label>
+            <input id="party-target" type="text" maxlength="80" autocomplete="off">
+            <button id="party-save" type="submit">Save party</button>
+          </form>
+          <p id="party-error" class="warn" role="alert"></p>
+          <div id="stack-list"></div>
+          <p id="stack-empty">No stacks yet. Create a party and connect the ASIAIR. Previews appear here after frames stack.</p>
+        </section>
+      </main>
+      <p class="foot">This page talks only to this computer. Nothing is loaded from the internet.</p>
+    </div>
+  </div>
+
+  <div class="veil" aria-hidden="true"></div>
+  <noscript><p class="noscript">This page needs JavaScript. It does not load anything from the internet.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
