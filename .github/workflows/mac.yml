@@ -7,9 +7,11 @@ on:
     branches: [host-mac-pkg]
   workflow_dispatch:
 
-# One Mac run per branch. macOS minutes cost 10x on a private repo.
+# A push and the pull request for the same branch are different refs. Grouping
+# them together made the two runs cancel each other. A newer commit still
+# cancels the older run of that same ref. macOS minutes cost 10x on a private repo.
 concurrency:
-  group: mac-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: mac-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -18,6 +20,8 @@ permissions:
 
 jobs:
   build-and-smoke:
+    # pull_request already builds the same commit. Skip the duplicate push run.
+    if: github.event_name != 'push'
     runs-on: macos-14
     timeout-minutes: 60
     steps:
