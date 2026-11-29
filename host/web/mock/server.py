@@ -1005,7 +1005,10 @@ class MockApp:
         if not candidate.is_file():
             raise MockProblem(404, "That page is not available.")
         mime = MIME.get(candidate.suffix.lower(), "application/octet-stream")
-        return Response(200, mime, candidate.read_bytes())
+        payload = candidate.read_bytes()
+        if candidate.name == "index.html":
+            payload = payload.replace(b"__STARPARTY_PORT__", str(ADVERTISED_PORT).encode("ascii"))
+        return Response(200, mime, payload)
 
 
 class Handler(BaseHTTPRequestHandler):

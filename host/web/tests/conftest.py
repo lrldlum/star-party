@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
-from support import load_server
+
+TESTS = Path(__file__).resolve().parent
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+
+from support import load_server  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -22,13 +28,18 @@ def mock():
 
 @pytest.fixture(scope="session")
 def browser():
+    pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
     playwright = sync_playwright().start()
-    launched = playwright.chromium.launch(
-        headless=True,
-        args=["--no-sandbox", "--disable-dev-shm-usage"],
-    )
+    try:
+        launched = playwright.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        )
+    except Exception as exc:
+        playwright.stop()
+        pytest.skip(f"Chromium is not available ({type(exc).__name__})")
     try:
         yield launched
     finally:

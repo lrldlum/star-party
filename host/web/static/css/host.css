@@ -36,6 +36,13 @@ body {
 
 .skip:focus { top: 8px; }
 
+.listen {
+  margin: 0;
+  padding: 6px 16px 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 h1, h2, h3 { line-height: 1.2; }
 
 h1 { margin: 0 0 4px; font-size: 1.7rem; }
