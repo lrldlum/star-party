@@ -219,6 +219,18 @@ class InviteBook:
             })
         return out
 
+    def restore(self, invite_id: str) -> bool:
+        """Undo a revoke. Old device sessions stay ended; the link can be used again."""
+        if self._party_ended:
+            return False
+        row = self._by_id.get(invite_id)
+        if row is None or row["revoked_at"] is None:
+            return False
+        row["revoked_at"] = None
+        if self.store is not None:
+            self.store.restore_invite(invite_id)
+        return True
+
     def revoke(self, invite_id: str) -> bool:
         row = self._by_id.get(invite_id)
         if row is None:

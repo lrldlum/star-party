@@ -21,7 +21,7 @@ import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, guestWatchLine, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
@@ -245,8 +245,20 @@ export default function PartyRoom() {
   const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
   const isLandscape = resolveIsLandscape(win.width, win.height, keyboardOpen, orient.current);
   if (!keyboardOpen) orient.current = { isLandscape, width: win.width };
+  const phoneGuest = Platform.OS === "web" && isSameOriginWeb();
+  const previewMark = data?.party?.stack?.preview_url || "";
+  const acceptedNow = data?.party?.stack?.accepted_count ?? 0;
+  const [watchMark, setWatchMark] = useState(() => Date.now());
+  const [watchNow, setWatchNow] = useState(() => Date.now());
+  useEffect(() => { setWatchMark(Date.now()); }, [previewMark, acceptedNow]);
+  useEffect(() => {
+    if (!phoneGuest) return undefined;
+    const timer = setInterval(() => setWatchNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [phoneGuest]);
   const layout = computeLiveStageLayout(win.width, win.height, ins, {
     keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
+    watch: phoneGuest,
   });
   const stageH = useSharedValue(layout.imageHeight);
   useEffect(() => { stageH.value = withTiming(layout.imageHeight, { duration: motion.medium }); }, [layout.imageHeight]);
@@ -289,8 +301,7 @@ export default function PartyRoom() {
   // CDS 75b2656 must-fix 7: badges from the frames actually applied (+ kinds the server skipped).
   const myBadges = calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
   // CDS must-fix 6 (design 11): two lines, t1 the rig name (15/600 ink), t2 the badges (11.5 ink3).
-  const phoneGuest = Platform.OS === "web" && isSameOriginWeb();
-  const calBarT1 = phoneGuest ? "Watching live · the stack updates as frames arrive" : job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : (myRig?.name ?? "Your rig");
+  const calBarT1 = job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : (myRig?.name ?? "Your rig");
   const calBarT2 = myBadges.map((b) => b.label).join(" · ");
   const offer = recalibrationOffer(myStack?.calibration_state, data.viewer_id ?? null);
   const calList = (asiairState as any).calibration ?? {};
@@ -312,9 +323,12 @@ export default function PartyRoom() {
   };
   const openTools = () => { setPanel(null); setToolsOpen(true); };
 
+  const watchLine = phoneGuest
+    ? guestWatchLine(stack?.accepted_count ?? 0, (watchNow - watchMark) / 1000)
+    : null;
   const emptyAction = closed ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
     : !isMember ? { label: membershipBusy ? "Joining…" : "Join the party", onPress: handleJoin, testID: "stage-join" }
-    : phoneGuest ? { label: "Watching live · the stack updates as frames arrive", onPress: () => {}, testID: "watching-live" }
+    : phoneGuest ? null
     : { label: "Upload from ASIAIR", onPress: openWizard, testID: "open-wizard" };
 
   const meta = (
@@ -371,6 +385,7 @@ export default function PartyRoom() {
         onToggleChrome={() => setChromeHidden((h) => !h)}
         onZoomedChange={onZoomedChange}
         emptyAction={emptyAction}
+        statusLine={watchLine}
       />
       {calDone && stack?.before_url ? (
         <>
@@ -426,8 +441,8 @@ export default function PartyRoom() {
                 events={calEvents} version={calRun.version} filter={rigFilter} count={calRun.matches} onCancel={() => { setCalRun(null); asiair.cancelJob?.(); }} />
             ) : (
               <>
-                <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />
-                {isMember && party.status === "live" && engineId ? (
+                {phoneGuest ? null : <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />}
+                {!phoneGuest && isMember && party.status === "live" && engineId ? (
                   <View style={styles.calBar} testID="live-cal-bar">
                     <View style={styles.calBarDot} />
                     <View style={{ flex: 1, minWidth: 0 }}>

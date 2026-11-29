@@ -138,21 +138,65 @@ function friendlyExpiry(iso) {
   return `until ${clock} · ${hours} h ${mins} m left`;
 }
 
+function resetRevoke(button, label) {
+  button.dataset.confirm = "";
+  button.textContent = "Revoke";
+  button.classList.remove("danger-fill");
+  button.setAttribute("aria-label", `Revoke invite ${label}`);
+  const cancel = button.parentElement && button.parentElement.querySelector(".revoke-cancel");
+  if (cancel) cancel.remove();
+}
+
 function confirmRevoke(id, button, label) {
   if (button.dataset.confirm !== "1") {
     button.dataset.confirm = "1";
-    button.textContent = "Revoke";
-    button.setAttribute("aria-label", `Confirm revoke invite ${label}`);
+    button.textContent = "Tap again to revoke";
+    button.classList.add("danger-fill");
+    button.setAttribute("aria-label", `Tap again to revoke invite ${label}`);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "secondary revoke-cancel";
+    cancel.textContent = "Cancel";
+    cancel.setAttribute("aria-label", `Cancel revoke invite ${label}`);
+    cancel.addEventListener("click", () => resetRevoke(button, label));
+    button.after(cancel);
     window.setTimeout(() => {
-      if (button.dataset.confirm === "1") {
-        button.dataset.confirm = "";
-        button.textContent = "Revoke";
-        button.setAttribute("aria-label", `Revoke invite ${label}`);
-      }
+      if (button.dataset.confirm === "1") resetRevoke(button, label);
     }, 5000);
     return;
   }
-  revoke(id, button);
+  revoke(id, button, label);
+}
+
+function showUndo(id, label) {
+  const toast = byId("invite-undo");
+  if (!toast) return;
+  clear(toast);
+  const text = document.createElement("span");
+  text.textContent = `Invite revoked (${label}). `;
+  const undo = document.createElement("button");
+  undo.type = "button";
+  undo.className = "secondary";
+  undo.textContent = "Undo";
+  undo.setAttribute("aria-label", `Undo revoke invite ${label}`);
+  undo.addEventListener("click", () => restoreInvite(id, undo));
+  toast.append(text, undo);
+  show(toast, true);
+}
+
+async function restoreInvite(id, button) {
+  button.disabled = true;
+  try {
+    await postJson(`/host/api/invites/${encodeURIComponent(id)}/restore`);
+    const toast = byId("invite-undo");
+    clear(toast);
+    show(toast, false);
+    listStamp = "";
+    await refreshInvites();
+  } catch (error) {
+    byId("invite-error").textContent = error.message;
+    button.disabled = false;
+  }
 }
 
 function refreshExpiry() {
@@ -226,20 +270,25 @@ function appendToggle(list, kind, rows) {
     row.textContent = `${label} · ${invite.state}`;
     extra.append(row);
   });
+  button.setAttribute("aria-expanded", "false");
   button.addEventListener("click", () => {
     extra.hidden = !extra.hidden;
+    const open = !extra.hidden;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    button.textContent = `${open ? "Hide" : "Show"} ${kind} (${rows.length})`;
   });
   item.append(button, extra);
   list.append(item);
 }
 
-async function revoke(id, button) {
+async function revoke(id, button, label) {
   button.disabled = true;
   try {
     await deleteJson(`/host/api/invites/${encodeURIComponent(id)}`);
     byId("invite-error").textContent = "";
     listStamp = "";
     await refreshInvites();
+    showUndo(id, label);
   } catch (error) {
     byId("invite-error").textContent = error.message;
     button.disabled = false;

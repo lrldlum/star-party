@@ -44,7 +44,7 @@ export default function RootLayout() {
         if (!doc.getElementById("sp-night-style")) {
           const style = doc.createElement("style");
           style.id = "sp-night-style";
-          style.textContent = "html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}";
+          style.textContent = "html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}html.night [data-testid=live-badge]{background:transparent!important;border:1px solid #ff2414!important}html.night [data-testid=live-badge] *{color:#ff2414!important;background:transparent!important}";
           doc.head.appendChild(style);
         }
         const applyNight = () => {

@@ -364,3 +364,44 @@ def test_rotating_forwarded_for_does_not_reset_the_lockout(tmp_path, monkeypatch
         thread.join(timeout=3)
     assert codes[:2] == [200, 200], codes
     assert 429 in codes[2:], codes
+
+
+def test_a_browser_gets_a_night_html_error_and_an_api_client_gets_json(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    page = client.get("/api/nope", headers={"Accept": "text/html"})
+    assert page.status_code == 404
+    assert "text/html" in page.headers["content-type"]
+    assert "sp-night" in page.text
+    assert "Something went wrong" in page.text
+    api = client.get("/api/nope", headers={"Accept": "application/json"})
+    assert "application/json" in api.headers["content-type"]
+    assert api.json()["detail"]
+    plain = client.get("/api/nope")
+    assert "application/json" in plain.headers["content-type"]
+
+
+def test_revoke_can_be_undone_and_the_host_says_live(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 2})
+    assert created.status_code == 201, created.text
+    invite_id = created.json()["id"]
+    gone = client.delete(f"/host/api/invites/{invite_id}")
+    assert gone.status_code == 200, gone.text
+    listed = client.get("/host/api/invites").json()["invites"]
+    assert any(row["id"] == invite_id and row["state"] == "revoked" for row in listed)
+    restored = client.post(f"/host/api/invites/{invite_id}/restore", json={})
+    assert restored.status_code == 200, restored.text
+    again = client.get("/host/api/invites").json()["invites"]
+    assert any(row["id"] == invite_id and row["state"] == "active" for row in again)
+    status = client.get("/host/api/status").json()
+    assert status["party"]["status"] == "open"
+    assert party["id"]
+
+
+def test_status_reports_when_asiair_pulling_is_off(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    client.host_state.config["asiair"]["enabled"] = False
+    body = client.get("/host/api/status").json()
+    assert body["asiair"]["pulling_enabled"] is False

@@ -401,6 +401,7 @@ def _status(state: HostState) -> dict:
     if slots is None:
         slots = state.platform.default_max_concurrent_stacks()
     asiair = asdict(state.asiair.status())
+    asiair["pulling_enabled"] = (state.config.get("asiair") or {}).get("enabled") is not False
     sink_obj = getattr(state, "frame_sink", None) or state.uploader
     sink = sink_obj.status()
     lan = asdict(state.network.lan_info())
@@ -744,6 +745,13 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def delete_invite(invite_id: str, request: Request):
         return _revoke_invite(invite_id, request)
 
+    @app.post("/host/api/invites/{invite_id}/restore")
+    def restore_invite(invite_id: str, request: Request):
+        _require_admin(state, request)
+        if not state.invites.restore(invite_id):
+            raise HTTPException(status_code=404, detail="Unknown invite")
+        return {"ok": True}
+
     @app.delete("/api/host/invites/{invite_id}")
     def delete_invite_for_webui(invite_id: str, request: Request):
         """Admin revoke the host page button calls. Same host-key check as the other admin routes."""
@@ -931,16 +939,17 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             )
         return await call_next(request)
 
-    @app.exception_handler(HTTPException)
-    async def _browser_error_page(request: Request, exc: HTTPException):
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _browser_error_page(request: Request, exc: StarletteHTTPException):
         accept = (request.headers.get("accept") or "").lower()
-        path = request.url.path
-        api = path.startswith("/api") or path.startswith("/host/api") or path.startswith("/ws")
         headers = exc.headers
-        if api or "text/html" not in accept or "application/json" in accept:
-            detail = exc.detail if isinstance(exc.detail, str) else "Something went wrong."
-            return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=headers)
+        # A browser navigation sends text/html. API clients send application/json or */*.
+        wants_html = "text/html" in accept and "application/json" not in accept
         detail = exc.detail if isinstance(exc.detail, str) else "Something went wrong."
+        if not wants_html:
+            return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=headers)
         page = _guest_page("", headline="Something went wrong", lede=detail, offer_join=False, status_code=exc.status_code)
         if headers:
             page.headers.update(headers)

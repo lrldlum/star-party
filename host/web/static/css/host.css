@@ -36,9 +36,7 @@ body {
 
 .skip:focus { top: 8px; }
 
-.listen {
-  margin: 0;
-  padding: 6px 16px 0;
+.listen, #listen-port {
   color: var(--muted);
   font-size: 0.85rem;
 }
@@ -61,10 +59,18 @@ p { margin: 8px 0; }
 .top {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 20px;
+  gap: 8px 16px;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+}
+
+@media (max-width: 720px) {
+  .top h1 { font-size: 1.2rem; }
+  .top .dimmer-control { flex: 1 1 140px; }
+  #logout { margin-left: auto; }
+  .statusbar { flex-wrap: nowrap; overflow-x: auto; }
+  .statusbar a { flex: 0 0 auto; }
 }
 
 .dimmer-control {
@@ -151,6 +157,12 @@ button.danger {
 
 button.danger { border-color: var(--accent); }
 
+button.danger-fill {
+  background: #ff2414;
+  color: #14080a;
+  border-color: #ff2414;
+}
+
 button:disabled { opacity: 0.55; }
 
 :focus-visible {
@@ -236,18 +248,23 @@ dd { margin: 0; font-variant-numeric: tabular-nums; font-size: 1.15rem; }
 
 .preview {
   display: block;
-  width: min(100%, 360px);
+  width: 100%;
+  max-height: 70vh;
   height: auto;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  background: var(--sunken);
-  border-radius: 10px;
+  aspect-ratio: 3 / 2;
+  object-fit: contain;
+  background: #000;
+  border-radius: 12px;
+}
+
+#stack-hero {
+  margin: 0 0 18px;
 }
 
 .stack-card {
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .viewer { display: inline-block; margin: 8px 0; min-height: 48px; color: #ffc7bc; }
@@ -262,7 +279,7 @@ html.night {
   --sunken: #050000;
   --line: #4a0000;
   --text: #ff2414;
-  --muted: #e04030;
+  --muted: #f03a2a;
   --accent: #ff2414;
   --accent-ink: #1a0000;
   --warn: #ff6a55;

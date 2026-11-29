@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
+import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -104,4 +104,15 @@ test("v5 polish: Tools sheet date is short (Tue 24 Nov) and the docked reconnect
   assert.match(room, /shortNightLabel\(party\.night_label\)/);
   const banner = fs.readFileSync(path.join(ROOT, "src/ReconnectBanner.tsx"), "utf8");
   assert.match(banner, /RECONNECTING_SHORT = "Reconnecting…"/);
+});
+
+test("a phone guest gets a taller picture and a plain live line", () => {
+  const hero = computeLiveStageLayout(390, 844, NO_INSETS, { watch: true });
+  assert.equal(hero.imageHeight, Math.round(844 * 0.78));
+  assert.equal(guestWatchLine(1, 10), "Live · 1 sub · updated 10s ago");
+  assert.equal(guestWatchLine(7, 0), "Live · 7 subs · updated 0s ago");
+  const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
+  assert.match(room, /phoneGuest \? null/);
+  assert.match(room, /statusLine=\{watchLine\}/);
+  assert.doesNotMatch(room, /Watching live · the stack updates/);
 });

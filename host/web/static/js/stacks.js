@@ -105,7 +105,7 @@ export function renderStacks(stacks, nowMs, party) {
       });
       const link = document.createElement("a");
       link.className = "viewer";
-      link.textContent = "Open full viewer";
+      link.textContent = "Open full screen";
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       card.append(title, subs, placeholder, img, link);

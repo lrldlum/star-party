@@ -13,7 +13,8 @@ export function renderHeader(status) {
     partyLine.textContent = "No party yet";
   } else {
     const name = party.name || "Untitled party";
-    const state = party.status || "unknown";
+    const raw = party.status || "unknown";
+    const state = raw === "open" || raw === "live" ? "Live now" : raw;
     partyLine.textContent = `${name} · ${state} · ${memberLabel(party.members)}`;
   }
 

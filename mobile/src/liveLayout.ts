@@ -38,7 +38,7 @@ export function computeLiveStageLayout(
   W: number,
   H: number,
   ins: Insets = NO_INSETS,
-  opts: { keyboardOpen?: boolean; keyboardHeight?: number; isLandscape?: boolean; chatCollapsed?: boolean } = {},
+  opts: { keyboardOpen?: boolean; keyboardHeight?: number; isLandscape?: boolean; chatCollapsed?: boolean; watch?: boolean } = {},
 ): LiveStageLayout {
   const w = Math.max(1, Math.round(W));
   const h = Math.max(1, Math.round(H));
@@ -51,7 +51,7 @@ export function computeLiveStageLayout(
       chatPadR: Math.max(12, ins.right), hudPadL: Math.max(12, ins.left), bottomPad: ins.bottom,
     };
   }
-  const ratio = h < 740 ? 0.475 : 0.54; // SE 375x667 -> 317 pt ; 390x844 -> 456 pt
+  const ratio = opts.watch ? 0.78 : (h < 740 ? 0.475 : 0.54); // SE 375x667 -> 317 pt ; 390x844 -> 456 pt ; phone guest 0.78
   let imageHeight = Math.round(h * ratio);
   if (opts.keyboardOpen) {
     const kb = Math.max(0, opts.keyboardHeight ?? 0);
@@ -80,6 +80,13 @@ export function liveMetaParts(opts: { accepted?: number | null; totalExposureSec
     parts.push(mins >= 60 ? `${(sec / 3600).toFixed(1)} h` : `${mins} min`);
   }
   return parts;
+}
+
+/** Phone guest status. Plain text, not a button. */
+export function guestWatchLine(subs: number, updatedSecondsAgo: number): string {
+  const n = Math.max(0, Math.round(subs));
+  const ago = Math.max(0, Math.round(updatedSecondsAgo));
+  return `Live · ${n} ${n === 1 ? "sub" : "subs"} · updated ${ago}s ago`;
 }
 
 /** Compact one-line status (LIVE · 15 subs · 1.0 h). */

@@ -50,6 +50,8 @@ Guest join uses a dark page with the party name. A host party is `live` for the 
 
 The second pass counts `stacks[].subs` from the stack manifest and increments `frames_received_from_guests` on a guest upload. The uploader takes an flock before it sweeps `.partial` files and binds its port before the worker starts. `sign_notarize_local.sh` picks `StarPartyHost-mac-<git>.zip` and rewrites the parent `build_info` from the bundle. uvicorn runs with `proxy_headers` off, so a rotating `X-Forwarded-For` stays on the loopback lockout. The Mac seal hash is taken at `codesign --force` and ignores the stapled ticket.
 
+The third pass serves a night HTML error page when the browser asks for `text/html`, confirms revoke with "Tap again to revoke" plus Undo, and uses one night muted colour (`#f03a2a`) on the host and the uploader. The host page leads with the stack, then party, ASIAIR, and invites. A phone guest sees the live picture and a plain "Live · N subs" line.
+
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.
 - Point `outputs.py` at `Platform.atomic_replace` once that file is in an owned change.

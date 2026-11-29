@@ -52,11 +52,12 @@ type Props = {
   onZoomedChange?: (zoomed: boolean) => void;
   /** Empty stage: primary action (Upload from ASIAIR / Join). */
   emptyAction?: { label: string; onPress: () => void; testID?: string } | null;
+  statusLine?: string | null;
 };
 
 export function ZoomableLiveImage({
   stack, server, partyId, width, height, title = "", scale, hudPadL = 12, hudBottom = 12, isLandscape = false,
-  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction,
+  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine,
 }: Props) {
   const s = useAsiair();
   const uri = stack?.preview_url ? server + stack.preview_url : null;
@@ -279,6 +280,7 @@ export function ZoomableLiveImage({
               <Text style={styles.emptyBtnText}>{emptyAction.label}</Text>
             </Pressable>
           ) : null}
+          {statusLine ? <Text style={styles.empty} testID="watching-live">{statusLine}</Text> : null}
         </View>
       )}
 

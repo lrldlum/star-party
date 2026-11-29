@@ -28,7 +28,8 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
   const dup = Number(asiair.frames_skipped_duplicate) || 0;
   const skipped = byId("asiair-skipped");
   if (cal || dup) {
-    skipped.textContent = `Skipped ${cal} calibration, ${dup} duplicates.`;
+    const dupWord = dup === 1 ? "duplicate" : "duplicates";
+    skipped.textContent = `Skipped ${cal} calibration, ${dup} ${dupWord}.`;
     show(skipped, true);
   } else {
     skipped.textContent = "";
@@ -100,7 +101,17 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
   disconnect.textContent = state === "searching" ? "Stop" : "Disconnect";
   show(disconnect, connected);
   const connect = byId("connect");
-  connect.className = state === "idle" || state === "error" ? "primary" : "secondary";
+  const pullingOff = asiair.pulling_enabled === false;
+  connect.disabled = pullingOff;
+  const quiet = pullingOff || (state !== "idle" && state !== "error");
+  connect.className = quiet ? "secondary" : "primary";
+  const off = byId("asiair-off");
+  if (off) {
+    off.textContent = pullingOff
+      ? "ASIAIR pulling is off. Turn asiair.enabled on in the host config, then try again."
+      : "";
+    show(off, pullingOff);
+  }
   if (state === "searching") {
     if (!badge.dataset.since) badge.dataset.since = String(nowMs);
     const elapsed = Math.max(0, Math.round((nowMs - Number(badge.dataset.since)) / 1000));

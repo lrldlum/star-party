@@ -21,7 +21,6 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <p id="listen-port" class="listen">Listening on port __STARPARTY_PORT__</p>
   <div id="reconnect" class="banner" role="status" hidden>Reconnecting...</div>
   <p id="live" class="sr" aria-live="polite"></p>
 
@@ -43,7 +42,6 @@
       <header class="top">
         <div>
           <h1>Star Party Host</h1>
-          <p id="version">Version —</p>
           <p id="party-line">—</p>
         </div>
         <div class="dimmer-control">
@@ -63,23 +61,33 @@
       <fieldset id="main">
         <p id="waiting">Waiting for status...</p>
         <ol id="checklist" class="checklist">
-          <li id="step-party">Name tonight's party</li>
-          <li id="step-asiair">Connect your ASIAIR</li>
-          <li id="step-share">Invite guests</li>
+          <li id="step-party"><a href="#party-heading">Name tonight's party</a></li>
+          <li id="step-asiair"><a href="#asiair-heading">Connect your ASIAIR</a></li>
+          <li id="step-share"><a href="#invite-heading">Invite guests</a></li>
         </ol>
 
-        <section aria-labelledby="computer-heading">
-          <h2 id="computer-heading">This computer</h2>
-          <p id="backend-line">—</p>
-          <p id="backend-reason" hidden></p>
-          <p id="storage-line">—</p>
-          <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
-          <p id="storage-reason" hidden></p>
+        <section id="stack-hero" aria-labelledby="stack-heading">
+          <h2 id="stack-heading">Tonight's stack</h2>
+          <div id="stack-list"></div>
+          <p id="stack-empty">No frames stacked yet. Name the party, connect the ASIAIR, and the preview fills this space.</p>
+        </section>
+
+        <section aria-labelledby="party-heading">
+          <h2 id="party-heading">Party</h2>
+          <form id="party-form" method="post" action="/host/api/party" autocomplete="off">
+            <label for="party-name">Party name</label>
+            <input id="party-name" type="text" maxlength="80" autocomplete="off" required>
+            <label for="party-target">Target</label>
+            <input id="party-target" type="text" maxlength="80" autocomplete="off">
+            <button id="party-save" type="submit">Save party</button>
+          </form>
+          <p id="party-error" class="warn" role="alert"></p>
         </section>
 
         <section aria-labelledby="asiair-heading">
           <h2 id="asiair-heading">ASIAIR</h2>
           <button id="connect" type="button" class="primary">Connect to ASIAIR</button>
+          <p id="asiair-off" class="note" hidden></p>
           <details id="asiair-advanced">
             <summary>Advanced</summary>
             <label for="manual-host">ASIAIR address (optional)</label>
@@ -124,6 +132,7 @@
             <button id="invite-create" type="submit">Create invite</button>
           </form>
           <p id="invite-error" class="warn" role="alert"></p>
+          <p id="invite-undo" class="note" hidden></p>
           <div id="invite-reveal" hidden></div>
           <ul id="invite-list">
             <li>No invites yet.</li>
@@ -160,21 +169,17 @@
           <p id="network-error" class="warn" role="alert"></p>
         </section>
 
-        <section aria-labelledby="stack-heading">
-          <h2 id="stack-heading">Party and stacks</h2>
-          <form id="party-form" method="post" action="/host/api/party" autocomplete="off">
-            <label for="party-name">Party name</label>
-            <input id="party-name" type="text" maxlength="80" autocomplete="off" required>
-            <label for="party-target">Target</label>
-            <input id="party-target" type="text" maxlength="80" autocomplete="off">
-            <button id="party-save" type="submit">Save party</button>
-          </form>
-          <p id="party-error" class="warn" role="alert"></p>
-          <div id="stack-list"></div>
-          <p id="stack-empty">No stacks yet. Create a party and connect the ASIAIR. Previews appear here after frames stack.</p>
+        <section aria-labelledby="computer-heading">
+          <h2 id="computer-heading">This computer</h2>
+          <p id="backend-line">—</p>
+          <p id="backend-reason" hidden></p>
+          <p id="storage-line">—</p>
+          <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
+          <p id="storage-reason" hidden></p>
         </section>
+
       </fieldset>
-      <p class="foot">This page talks only to this computer. Nothing is loaded from the internet.</p>
+      <p class="foot"><span id="listen-port">Listening on port __STARPARTY_PORT__</span> · <span id="version">Version —</span> · This page talks only to this computer. Nothing is loaded from the internet.</p>
     </div>
   </div>
 

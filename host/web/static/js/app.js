@@ -159,7 +159,13 @@ function startPolling() {
       byId("reconnect").textContent = pollMisses >= 2
         ? `Reconnecting. Star Party Host isn't answering. If you closed it, start it again. This page reconnects by itself (last contact ${when}).`
         : "Reconnecting...";
-      if (pollMisses >= 2) byId("main").disabled = true;
+      if (pollMisses >= 2) {
+        byId("main").disabled = true;
+        byId("pill-asiair").textContent = "ASIAIR ○ Host not answering";
+        const badge = byId("asiair-badge");
+        badge.textContent = "Host not answering";
+        badge.className = "badge badge-error";
+      }
       if (!latest) {
         show(byId("waiting"), true);
       }

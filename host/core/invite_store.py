@@ -141,6 +141,20 @@ class SqliteInviteStore:
         finally:
             db.close()
 
+    def restore_invite(self, invite_id: str) -> None:
+        from app.db import session
+        from app.models import Invite
+
+        db = session()
+        try:
+            invite = db.get(Invite, invite_id)
+            if invite is None:
+                return
+            invite.revoked_at = None
+            db.commit()
+        finally:
+            db.close()
+
     def ensure_party(self, name: str, target: Optional[str]) -> dict:
         """Host user, party row, and engine stack. Reuses an open party."""
         from sqlalchemy import select
