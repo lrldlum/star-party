@@ -8,6 +8,7 @@ the .app. This keeps one copy of a duplicated library and removes the rest.
 from __future__ import annotations
 
 import hashlib
+import shutil
 import sys
 from pathlib import Path
 
@@ -30,10 +31,26 @@ _JUNK_PREFIXES = (
 )
 
 
+def _astropy_tests_package(relative: Path) -> bool:
+    """True for astropy/tests itself, which astropy/__init__.py imports."""
+    parts = [part.lower() for part in relative.parts]
+    for index in range(len(parts) - 1):
+        if parts[index] == "astropy" and parts[index + 1] == "tests":
+            return True
+    return False
+
+
 def should_drop(relative: Path) -> bool:
-    """True for test trees, CUDA/Qt leftovers, and static archives."""
+    """True for test trees, CUDA/Qt leftovers, and static archives.
+
+    astropy/__init__.py imports astropy.tests.runner while loading, so that
+    package stays. numpy, scipy, and nested astropy test data still go.
+    """
     if relative.suffix == ".a":
         return True
+    if _astropy_tests_package(relative):
+        name = relative.name.lower()
+        return name.startswith("test_") or relative.suffix.lower() in {".fits", ".npy", ".dat"}
     for part in relative.parts:
         lowered = part.lower()
         if lowered in _JUNK_PARTS or lowered.endswith(".tests"):
@@ -98,17 +115,56 @@ def tree_bytes(root: Path) -> int:
     return total
 
 
+def _real_libmlx(directory: Path) -> bool:
+    dylib = directory / "libmlx.dylib"
+    return dylib.is_file() and not dylib.is_symlink()
+
+
+def anchor_metallib(app: Path) -> Path | None:
+    """Put one mlx.metallib beside each real libmlx.dylib.
+
+    The loader looks in the dylib's own directory. PyInstaller stores the
+    metallib as data and the dylib as a binary, so those directories differ.
+    """
+    sources = [path for path in app.rglob("mlx.metallib") if path.is_file() and not path.is_symlink()]
+    dylibs = [path for path in app.rglob("libmlx.dylib") if path.is_file() and not path.is_symlink()]
+    if not sources or not dylibs:
+        return None
+    source = max(sources, key=lambda path: path.stat().st_size)
+    for dylib in dylibs:
+        dest = dylib.parent / "mlx.metallib"
+        if dest.is_file() and not dest.is_symlink():
+            continue
+        if dest.is_symlink():
+            dest.unlink()
+        shutil.copyfile(source, dest)
+    beside = [path for path in app.rglob("mlx.metallib") if path.is_file() and not path.is_symlink() and _real_libmlx(path.parent)]
+    if not beside:
+        return None
+    beside.sort(key=lambda item: (0 if "Frameworks" in item.parts else 1, len(item.parts)))
+    return beside[0]
+
+
 def extra_metallibs(app: Path) -> list[Path]:
-    """Keep a single mlx.metallib. Further copies are the same 150 MB file."""
+    """Keep the metallib next to libmlx.dylib. Further copies are the same file."""
     found = [path for path in app.rglob("mlx.metallib") if path.is_file() and not path.is_symlink()]
     if len(found) < 2:
         return []
-    found.sort(key=lambda item: (0 if "Resources" in item.parts and "lib" in item.parts else 1, len(item.parts)))
+    found.sort(
+        key=lambda item: (
+            0 if _real_libmlx(item.parent) else 1,
+            0 if "Frameworks" in item.parts else 1,
+            len(item.parts),
+        )
+    )
     return found[1:]
 
 
 def prune(app: Path) -> tuple[int, int]:
     """Delete junk and extra metallibs. Returns (removed_files, removed_bytes)."""
+    kept = anchor_metallib(app)
+    if kept is not None:
+        print(f"metallib_kept={kept.relative_to(app)}")
     removed_files = 0
     removed_bytes = 0
     victims: list[Path] = []

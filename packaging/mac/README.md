@@ -98,6 +98,8 @@ python.org macOS installer). No admin password.
 Signing uses Justin's existing Apple Developer team, **POLAROY TECHNOLOGIES LLC**. There is no
 certificate to buy. CI signs and notarizes only when six repository secrets are set. Until then
 CI still builds the unsigned `.app` and the log says signing was skipped.
+`build_info.json` (in the zip and in `Contents/Resources`) records that:
+`mac_signing` is `unsigned`, or `notarized` after Developer ID signing and notarization.
 
 Notarization uses an **App Store Connect API key**. It does not use an Apple ID and it does not
 use an app-specific password.

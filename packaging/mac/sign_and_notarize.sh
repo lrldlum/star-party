@@ -126,6 +126,14 @@ sign_metallib() {
     "$1"
 }
 
+# Q-19: seal mac_signing=notarized into the bundle before codesign. The unsigned
+# artifact already says unsigned. This runs only after the secrets check.
+python3 "$SCRIPT_DIR/build_info.py" --set notarized "$APP/Contents/Resources/build_info.json"
+PARENT_INFO="$(dirname "$APP")/build_info.json"
+if [ -f "$PARENT_INFO" ]; then
+  python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
+fi
+
 # Inside-out: deepest path first, then the app bundle. .so and .dylib are Mach-O.
 # .metallib is signed in the same pass so it is sealed before its parent.
 find "$APP" -type f -print | awk '{ print length($0) "\t" $0 }' | sort -nr | cut -f 2- | while IFS= read -r target; do

@@ -90,6 +90,8 @@ done
 # Developer ID signing, when the secrets exist, replaces this signature.
 python3 packaging/mac/fix_mlx_links.py "$APP"
 python3 packaging/mac/prune_app.py "$APP"
+python3 packaging/mac/build_info.py --write "$APP/Contents/Resources/build_info.json" \
+  --mac-signing unsigned --version "$VERSION" --git "$SHA" --arch arm64
 codesign --force --deep --sign - "$APP"
 
 python3 packaging/mac/info_plist.py "$APP/Contents/Info.plist" "$VERSION" "$BUILD"
@@ -97,6 +99,8 @@ python3 packaging/mac/info_plist.py "$APP/Contents/Info.plist" "$VERSION" "$BUIL
 STAGE="$WORK/StarPartyHost-mac-$SHA"
 mkdir -p "$STAGE/app/backend" "$STAGE/bin"
 cp -R "$APP" "$STAGE/Star Party Host.app"
+python3 packaging/mac/build_info.py --write "$STAGE/build_info.json" \
+  --mac-signing unsigned --version "$VERSION" --git "$SHA" --arch arm64
 cp packaging/mac/README.md "$STAGE/README.md"
 cp packaging/mac/requirements-mac.txt "$STAGE/requirements-mac.txt"
 cp packaging/mac/fetch_cloudflared.py "$STAGE/fetch_cloudflared.py"

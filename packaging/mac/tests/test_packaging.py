@@ -463,12 +463,20 @@ def test_prune_drops_tests_cuda_and_static_libs(tmp_path: Path) -> None:
     (app / "Contents" / "Frameworks" / "nvidia" / "cublas").mkdir(parents=True)
     (app / "Contents" / "Frameworks").mkdir(parents=True, exist_ok=True)
     payload = b"same-dylib"
-    metal_keep = app / "Contents" / "Resources" / "mlx" / "lib" / "mlx.metallib"
-    metal_extra = app / "Contents" / "Frameworks" / "mlx" / "lib" / "mlx.metallib"
-    metal_keep.parent.mkdir(parents=True, exist_ok=True)
+    # The metallib starts next to the data copy, not next to libmlx.dylib.
+    metal_extra = app / "Contents" / "Resources" / "mlx" / "mlx.metallib"
+    metal_keep = app / "Contents" / "Frameworks" / "mlx" / "lib" / "mlx.metallib"
     metal_extra.parent.mkdir(parents=True, exist_ok=True)
-    metal_keep.write_bytes(b"metal" * 10)
+    metal_keep.parent.mkdir(parents=True, exist_ok=True)
     metal_extra.write_bytes(b"metal" * 10)
+    (metal_keep.parent / "libmlx.dylib").write_bytes(b"dylib")
+    runner = app / "Contents" / "Frameworks" / "astropy" / "tests" / "runner.py"
+    runner.parent.mkdir(parents=True, exist_ok=True)
+    runner.write_bytes(b"runner")
+    (app / "Contents" / "Frameworks" / "astropy" / "tests" / "test_logger.py").write_bytes(b"t")
+    fits_test = app / "Contents" / "Frameworks" / "astropy" / "io" / "fits" / "tests" / "data.fits"
+    fits_test.parent.mkdir(parents=True, exist_ok=True)
+    fits_test.write_bytes(b"fits")
     (app / "Contents" / "Frameworks" / "scipy" / "tests" / "data.npy").write_bytes(b"t" * 10)
     (app / "Contents" / "Frameworks" / "numpy" / "tests" / "test_umath.py").write_bytes(b"t")
     (app / "Contents" / "Frameworks" / "torch" / "libtorch.dylib").write_bytes(b"torch")
@@ -478,16 +486,94 @@ def test_prune_drops_tests_cuda_and_static_libs(tmp_path: Path) -> None:
     (app / "Contents" / "Resources" / "bin" / "cloudflared").write_bytes(payload)
     assert should_drop(Path("Contents/Frameworks/scipy/tests/data.npy"))
     assert should_drop(Path("Contents/Frameworks/libfoo.a"))
+    assert should_drop(Path("Contents/Frameworks/astropy/io/fits/tests/data.fits"))
+    assert not should_drop(Path("Contents/Frameworks/astropy/tests/runner.py"))
+    assert should_drop(Path("Contents/Frameworks/astropy/tests/test_logger.py"))
     assert not should_drop(Path("Contents/Frameworks/libmlx.dylib"))
     assert not should_drop(Path("Contents/Resources/bin/cloudflared"))
     removed_files, removed_bytes = prune(app)
     assert removed_files >= 5
     assert removed_bytes > 0
     assert metal_keep.is_file()
+    assert metal_keep.read_bytes() == b"metal" * 10
     assert not metal_extra.exists()
+    assert runner.is_file()
+    assert not fits_test.exists()
     assert (app / "Contents" / "Resources" / "bin" / "cloudflared").is_file()
     assert not (app / "Contents" / "Frameworks" / "torch").exists()
     assert duplicate_libraries(app) == []
+
+
+def test_build_info_mac_signing_unsigned_and_notarized(tmp_path: Path) -> None:
+    from build_info import main, read_build_info, set_mac_signing, write_build_info
+
+    path = tmp_path / "Contents" / "Resources" / "build_info.json"
+    assert main([
+        "--write", str(path),
+        "--mac-signing", "unsigned",
+        "--version", "0.1.0",
+        "--git", "abc123",
+        "--arch", "arm64",
+    ]) == 0
+    write_build_info(path, mac_signing="unsigned", version="0.1.0", git="abc123", arch="arm64")
+    unsigned = read_build_info(path)
+    assert unsigned["mac_signing"] == "unsigned"
+    assert unsigned["version"] == "0.1.0"
+    assert unsigned["git"] == "abc123"
+    assert main(["--set", "notarized", str(path)]) == 0
+    set_mac_signing(path, "notarized")
+    notarized = read_build_info(path)
+    assert notarized["mac_signing"] == "notarized"
+    assert notarized["version"] == "0.1.0"
+    assert notarized["git"] == "abc123"
+    with pytest.raises(ValueError):
+        set_mac_signing(path, "signed")
+    with pytest.raises(ValueError):
+        write_build_info(tmp_path / "other.json", mac_signing="skipped", version="0", git="x")
+
+
+def test_build_and_sign_scripts_record_both_mac_signing_modes() -> None:
+    build = (MAC / "build_app.sh").read_text(encoding="utf-8")
+    sign = (MAC / "sign_and_notarize.sh").read_text(encoding="utf-8")
+    assert "build_info.py" in build
+    assert "--mac-signing unsigned" in build
+    assert "Contents/Resources/build_info.json" in build
+    assert "$STAGE/build_info.json" in build
+    skip_at = sign.index("Signing skipped:")
+    notarized_at = sign.index("--set notarized")
+    seal_at = sign.index("sign_macho \"$APP\"")
+    assert "build_info.py" not in sign[: sign.index("if [ \"${SIGN_DRY_RUN:-}\" = \"1\" ]; then")]
+    assert skip_at < notarized_at < seal_at
+
+
+def test_host_conftest_installs_fcntl_before_platform() -> None:
+    """The package conftest loads host.platform before its own body runs."""
+    script = r"""
+import sys
+
+class Block:
+    def find_spec(self, name, path=None, target=None):
+        if name == "fcntl":
+            raise ModuleNotFoundError(name)
+        return None
+
+sys.meta_path.insert(0, Block())
+sys.modules.pop("fcntl", None)
+import host.conftest
+import host.platform
+assert hasattr(sys.modules["fcntl"], "flock")
+print("ok")
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "ok" in completed.stdout
 
 
 def test_mlx_load_path_points_at_the_shipped_library() -> None:

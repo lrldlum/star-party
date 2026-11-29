@@ -82,15 +82,25 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
   `8654fbdc9057f3e13e95f7892f417f8643113bee1b91ee2388fd0acb05210d55`, not the tarball.
   A normal launch calls `host.core.run`. CI smoke still sets `STARPARTY_CI_SMOKE=1`.
 
-- Green run https://github.com/lrldlum/star-party/actions/runs/46219503147
-  app_bytes=1731703031 zip_bytes=413965753. CPU smoke passed. The sign job ran and
-  skipped: no Apple secrets. Bootloader minos 11.0, sdk 12.1. Plist minimum stays 14.0.
+- Green run https://github.com/lrldlum/star-party/actions/runs/46219503147 (before the size cut)
+  app_bytes=1731703031 (1.61 GiB) zip_bytes=413965753 (395 MiB). CPU smoke passed. The sign job
+  ran and skipped: no Apple secrets. Bootloader minos 11.0, sdk 12.1. Plist minimum stays 14.0.
+- Rebased onto host-app-alpha `844df03` (Metal PR #6). Slim build
+  https://github.com/lrldlum/star-party/actions/runs/46221894021 imported mlx 0.32.5 and the
+  probe logged `metal unavailable, CPU`. Prune left app_bytes=376820210 and zip_bytes=140464083.
+  The stack then failed with `No module named 'astropy.tests'` because `astropy/__init__.py`
+  imports `astropy.tests.runner` at startup. That package is kept; numpy, scipy, and nested
+  astropy test data are still removed. The metallib kept is the copy beside `libmlx.dylib`.
+- QA Q-19: `build_info.json` has `mac_signing` `unsigned` or `notarized`. The sign script writes
+  `notarized` only after the secrets check and before the bundle is sealed.
+- `host/platform/tests` and `host/tests` have `__init__.py` so their conftest does not shadow
+  `backend/tests/conftest.py`. `host/conftest.py` installs the Windows fcntl stand-in first.
 
 ## Next
 
-- Rebase onto `host-app-alpha` after `host-core` merges, then the smoke drives `host.core.run`.
+- Confirm the next macos-15 run: smoke green, app under 600 MB, zip under 250 MB, probe line
+  `mlx=0.32.5` / `metal unavailable, CPU`, sign job skipped.
 - Justin runs `packaging/mac/set-mac-signing-secrets.sh` on his Mac. The sign job then notarizes.
-- Add the Metal framework pin when that branch lands.
 - Real-hardware check: M1 Gatekeeper, Local Network prompt, firewall prompt, closed-lid sleep, and
   a real ASIAIR. Metal is a later check (`pytest -m metal_real`).
 
