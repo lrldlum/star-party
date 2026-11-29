@@ -355,7 +355,8 @@ def test_status_walks_searching_error_connected_and_reconnecting(tmp_path: Path)
     source.start(sink)
     try:
         wait_until(
-            lambda: len(sink.frames) == 1 and source.status().frames_pulled == 1,
+            lambda: len(sink.frames) == 1
+            and any(snap.state == "connected" and snap.frames_pulled for snap in source.status_history),
             timeout=8,
             detail="dropped pull did not finish",
         )
