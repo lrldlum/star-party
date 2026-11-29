@@ -33,7 +33,7 @@ Land the host-app contracts, factories, stubs and entry point on `host-core`, in
 Host mode writes invites, guest device-token hashes and revocations into sqlite (`host/core/invite_store.py`). Redeem joins the engine stack, so `POST /api/stacks/{id}/subs/stream` accepts the device token with no manual insert. A new app on the same database still accepts it; a revoked token is 401 after another restart. `host/tests/test_invite_sqlite_stream.py`.
 
 ## QA review (a37d340)
-CORE-4 (sqlite device token and engine stack) is the invite-persistence commit. CORE-2 (`network.port` on `GET /host/api/health`) is the QA-contract commit. The rest of that review (Windows exclusive bind, flushed console lines, config upload limits, disk recheck, capped copy, tunnel `Cf-Connecting-IP`, POST `/join`, private secrets, atomic master FITS, revoke path, `mac_signing`) is on this branch with tests.
+CORE-4 (sqlite device token, `resolve_user`, and the engine stack from `PUT /host/api/party`) is the invite-persistence commit; the stream test checks the frame file inside that stack. CORE-2 is `GET /health`, the same handler as `GET /host/api/health`, and the test requests `/health`. The rest of that review (Windows exclusive bind, flushed console lines, config upload limits, disk recheck, capped copy, tunnel `Cf-Connecting-IP`, POST `/join`, private secrets, atomic master FITS, revoke path, `mac_signing`) is on this branch with tests.
 
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.

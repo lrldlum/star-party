@@ -7,6 +7,7 @@ a Device row itself.
 
 from __future__ import annotations
 
+import json
 import secrets
 
 from fastapi.testclient import TestClient
@@ -61,7 +62,7 @@ def _client(tmp_path, monkeypatch):
     return client
 
 
-def _stream(client: TestClient, stack_id: str, device: str, body: bytes) -> None:
+def _stream(client: TestClient, stack_id: str, device: str, body: bytes) -> str:
     upload_id = secrets.token_hex(16)
     started = client.post(
         f"/api/stacks/{stack_id}/subs/stream",
@@ -77,6 +78,21 @@ def _stream(client: TestClient, stack_id: str, device: str, body: bytes) -> None
     )
     assert appended.status_code == 200, appended.text
     assert appended.json()["offset"] == len(body)
+    return token
+
+
+def _assert_frame_in_party_stack(stack_id: str, party_id: int, token: str, body: bytes, guest_name: str) -> None:
+    """The party stack_id is an engine session, and the streamed bytes are in it."""
+    from app.engine_routes import stacks_root
+
+    root = stacks_root() / stack_id
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest.get("id") == stack_id
+    assert manifest.get("party_id") == party_id
+    assert any(member.get("name") == guest_name for member in manifest.get("members", {}).values())
+    landed = root / "incoming" / f"stream-{token}.stream"
+    assert landed.is_file()
+    assert landed.read_bytes() == body
 
 
 def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
@@ -86,6 +102,11 @@ def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
     party = client.put("/host/api/party", json={"name": "Friday", "target": "M42"})
     assert party.status_code == 200, party.text
     stack_id = party.json()["party"]["stack_id"]
+    party_id = party.json()["party"]["id"]
+    from app.engine_routes import stacks_root
+    created = stacks_root() / stack_id / "manifest.json"
+    assert created.is_file(), "PUT /host/api/party did not create the engine stack"
+    assert json.loads(created.read_text(encoding="utf-8")).get("party_id") == party_id
     made = client.post("/host/api/invites", json={"max_uses": 2, "label": "Sam"})
     assert made.status_code == 201, made.text
     invite_id = made.json()["id"]
@@ -96,14 +117,16 @@ def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
     assert redeemed.status_code == 200, redeemed.text
     device = redeemed.json()["token"]
 
-    _stream(client, stack_id, device, body)
+    token = _stream(client, stack_id, device, body)
+    _assert_frame_in_party_stack(stack_id, party_id, token, body, "Sam's laptop")
 
     restarted = _client(tmp_path, monkeypatch)
     assert restarted.post("/host/api/session", json={"key": restarted.host_key}).status_code == 200
     listed = restarted.get("/host/api/invites")
     assert listed.status_code == 200
     assert listed.json()["invites"][0]["id"] == invite_id
-    _stream(restarted, stack_id, device, body)
+    again = _stream(restarted, stack_id, device, body)
+    _assert_frame_in_party_stack(stack_id, party_id, again, body, "Sam's laptop")
 
     revoked = restarted.delete(
         f"/host/api/invites/{invite_id}",

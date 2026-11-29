@@ -121,7 +121,7 @@ OS temp folder for transient files, which must be inside `<data_dir>/spool` or `
   The message is: `Port <n> is in use. Set STARPARTY_PORT or change the port in config.json.`
 - `port_fallback` in config defaults to **false**. When it is **true** it applies to whatever source set the port, including
   `STARPARTY_PORT`. The window is `port+1` through `port+10` (the requested port is tried first). The chosen port is
-  reported on the console, in `GET /host/api/health` as `network.port`, in `GET /host/api/status` as `network.port`,
+  reported on the console, in `GET /health` as `network.port` (the same handler as `GET /host/api/health`), in `GET /host/api/status` as `network.port`,
   and on the start page (`GET /host/`). If all 11 are busy, the app still exits within 5 seconds and the message names
   `STARPARTY_PORT` and `config.json`. The app never silently picks another port.
 - Port `0` means the OS picks a free port (tests and tools). It is not the installed default. Fallback is not applied to port 0.
@@ -367,7 +367,8 @@ tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited **per invit
 
 | Method + path | Auth | Request | Response |
 |---|---|---|---|
-| `GET /host/api/health` | public | - | `{"ok": true, "app": "starparty-host", "version": "0.1.0", "api_version": 1, "mode": "host", "network": {"port": 8741}}`. `network.port` is the bound port. |
+| `GET /health` | public | - | Same handler as `GET /host/api/health`. `{"ok": true, "app": "starparty-host", "version": "0.1.0", "api_version": 1, "mode": "host", "network": {"port": 8741}}`. `network.port` is the bound port. |
+| `GET /host/api/health` | public | - | Same handler as `GET /health`, including `network.port`. |
 | `POST /host/api/session` | public (3 failures/min per IP) | `{"key": "<host_key>"}` | 200 sets `sp_host` cookie (HttpOnly, SameSite=Strict, Path=/host, 12 h) + `{"ok": true}`; 401 bad key |
 | `POST /host/api/logout` | admin | - | `{"ok": true}` |
 | `GET /host/api/status` | admin | - | HostStatus (below) |
@@ -415,7 +416,7 @@ HostStatus (`GET /host/api/status`):
 ```
 `backend.active` is `cpu|cuda|metal`; `reason` is why a requested GPU is not in use (plain words). Timestamps are epoch seconds in
 `ingest`/`asiair`, ISO-8601 UTC strings in `invites`.
-`network.port` is the port that was actually bound (console, `GET /host/api/health` field `network.port`, status, and the start page). With `port_fallback: true` it may be higher than the requested port, including when `STARPARTY_PORT` set that port (3.3). `tunnel.metrics_port` is null when the metrics port is ephemeral.
+`network.port` is the port that was actually bound (console, `GET /health` and `GET /host/api/health` field `network.port`, status, and the start page). With `port_fallback: true` it may be higher than the requested port, including when `STARPARTY_PORT` set that port (3.3). `tunnel.metrics_port` is null when the metrics port is ephemeral.
 
 ### 3.7 Invite tokens (exact)
 
@@ -530,7 +531,7 @@ Two ingest paths:
 
 ## 8. Security
 
-- **Auth on every request.** Everything except `GET /host/api/health`, `POST /host/api/session`, `GET /join`, `POST /host/api/public/redeem`, `GET /api/health`, the static host page (`/host/` assets) and the viewer's static files requires a valid token. A test enumerates `app.routes` and fails if a new route is reachable without a token unless it is on this allow-list.
+- **Auth on every request.** Everything except `GET /health`, `GET /host/api/health`, `POST /host/api/session`, `GET /join`, `POST /host/api/public/redeem`, `GET /api/health`, the static host page (`/host/` assets) and the viewer's static files requires a valid token. A test enumerates `app.routes` and fails if a new route is reachable without a token unless it is on this allow-list.
 - Host admin key: random 32 bytes (urlsafe) in `secrets.json` (created at first start, file mode user-only where the OS supports it). `start_host` opens `http://127.0.0.1:8741/host/#key=<key>` (fragment, so it is never sent or logged); the page posts it to `/host/api/session` and gets the `sp_host` cookie. The key is never in a URL query, a log or an invite.
 - Per-install random `jwt_secret`; the default `dev-only-change-me` is refused in host mode. CORS: `allow_origins` = the bind origins + tunnel origin only, no `*`.
 - Upload limits: size (`max_upload_mb`, 413), type (extension + FITS magic, 415), count/rate (HTTP 429 + `Retry-After`, per member), disk (507).

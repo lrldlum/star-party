@@ -370,6 +370,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         int(os.environ.get("STARPARTY_REDEEM_GLOBAL", "100")),
     )
 
+    @app.get("/health")
     @app.get("/host/api/health")
     def host_health(request: Request):
         retry = public.hit(_public_rate_key(request))

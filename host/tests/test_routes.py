@@ -44,9 +44,9 @@ def _auth(client: TestClient) -> TestClient:
 
 def test_public_health_and_start_page_show_the_port(tmp_path):
     client = _client(tmp_path)
-    health = client.get("/host/api/health")
+    health = client.get("/health")
     assert health.status_code == 200
-    assert health.json() == {
+    body = {
         "ok": True,
         "app": "starparty-host",
         "version": "0.1.0",
@@ -54,6 +54,15 @@ def test_public_health_and_start_page_show_the_port(tmp_path):
         "mode": "host",
         "network": {"port": PORT},
     }
+    assert health.json() == body
+    same = client.get("/host/api/health")
+    assert same.json() == body
+    handlers = [
+        route.endpoint
+        for route in client.app.routes
+        if getattr(route, "path", None) in {"/health", "/host/api/health"}
+    ]
+    assert len(handlers) == 2 and handlers[0] is handlers[1]
     page = client.get("/host/")
     assert page.status_code == 200
     assert str(PORT) in page.text
@@ -132,6 +141,7 @@ def test_route_shapes(tmp_path):
 def test_route_auth_enumeration(tmp_path):
     client = _client(tmp_path)
     allow = {
+        ("GET", "/health"),
         ("GET", "/host/api/health"),
         ("POST", "/host/api/session"),
         ("GET", "/join"),
