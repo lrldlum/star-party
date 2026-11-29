@@ -134,6 +134,23 @@ if ($skipInstall) {
     }
 }
 
+# session.py imports fcntl at load time. Copy a small shim into this venv only (not a system change).
+if (Test-Path -LiteralPath $vpy) {
+    $compat = Join-Path $PSScriptRoot "fcntl_compat.py"
+    if (Test-Path -LiteralPath $compat) {
+        $site = (& $vpy -c "import sysconfig; print(sysconfig.get_path('purelib'))" | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $site) {
+            New-Item -ItemType Directory -Force -Path $site | Out-Null
+            Copy-Item -LiteralPath $compat -Destination (Join-Path $site "fcntl.py") -Force
+            $shims = Join-Path $PSScriptRoot "import_shims"
+            if (Test-Path -LiteralPath $shims) {
+                Copy-Item -Path (Join-Path $shims "*") -Destination $site -Recurse -Force
+            }
+            Say "Installed the Windows import shims into the venv."
+        }
+    }
+}
+
 # The venv python.exe is a launcher. An NVIDIA per-program setting must name the base interpreter.
 # Written from Python as UTF-8 with a BOM so a non-ASCII user name is not turned into "?".
 if (Test-Path -LiteralPath $vpy) {

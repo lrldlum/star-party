@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ CLOUDFLARED_URL = (
     "https://github.com/cloudflare/cloudflared/releases/download/"
     "2026.11.2/cloudflared-windows-amd64.exe"
 )
+# Literal required by host/tests/test_cloudflared_pin.py. Must equal host.platform.cloudflared.
 CLOUDFLARED_SHA256 = "555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113"
 CLOUDFLARED_FILENAME = "cloudflared.exe"
 FIREWALL_HINT = (
@@ -224,13 +226,11 @@ class WindowsPlatform:
         return None
 
     def cloudflared_download(self) -> DownloadSpec:
-        return DownloadSpec(
-            url=CLOUDFLARED_URL,
-            sha256=CLOUDFLARED_SHA256,
-            archive="none",
-            member=None,
-            filename=CLOUDFLARED_FILENAME,
-        )
+        from host.platform.cloudflared import windows_download_spec
+        spec = windows_download_spec()
+        if spec.sha256 != CLOUDFLARED_SHA256:
+            raise RuntimeError("cloudflared pin drifted from host.platform.cloudflared")
+        return spec
 
     def prevent_sleep(self, reason: str) -> WindowsSleepGuard:
         return WindowsSleepGuard(reason, self._set_execution_state)
@@ -339,9 +339,12 @@ class WindowsPlatform:
 
     @contextmanager
     def file_lock(self, path: Path) -> Iterator[None]:
-        """Cross-process exclusive lock via msvcrt.locking on a lock file."""
+        """Exclusive lock. msvcrt covers other processes; a thread lock covers other threads
+        in this process (msvcrt locks are per process, and the platform contract waits on a second thread)."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        thread_lock = _thread_lock(path)
+        thread_lock.acquire()
         fh = open(path, "a+b")
         try:
             if path.stat().st_size < 1:
@@ -356,6 +359,7 @@ class WindowsPlatform:
                 self._unlock_fd(fh.fileno())
         finally:
             fh.close()
+            thread_lock.release()
 
     def _lock_fd(self, fileno: int) -> None:
         import msvcrt
@@ -387,6 +391,20 @@ class WindowsPlatform:
 
     def gpu_backends(self) -> list[str]:
         return ["cuda", "cpu"]
+
+
+_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_lock(path: Path) -> threading.Lock:
+    key = str(path.resolve()).lower()
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _THREAD_LOCKS[key] = lock
+        return lock
 
 
 def _win32_available_memory() -> Optional[int]:

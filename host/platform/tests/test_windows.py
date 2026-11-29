@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -116,7 +117,8 @@ def test_cloudflared_spec_and_path(tmp_path, monkeypatch):
     assert spec.sha256 == CLOUDFLARED_SHA256
     assert spec.archive == "none"
     assert spec.member is None
-    assert spec.filename == "cloudflared.exe"
+    assert spec.filename == "cloudflared-windows-amd64.exe"
+    assert spec.sha256 == CLOUDFLARED_SHA256
     assert "2026.11.2" in spec.url
     monkeypatch.setenv("STARPARTY_APP", str(tmp_path))
     assert WindowsPlatform().cloudflared_path() is None
@@ -180,6 +182,38 @@ def test_free_disk_bytes(tmp_path):
     assert WindowsPlatform().free_disk_bytes(tmp_path) > 0
     missing = tmp_path / "does" / "not" / "exist"
     assert WindowsPlatform().free_disk_bytes(missing) > 0
+
+
+def test_file_lock_blocks_another_thread(tmp_path):
+    platform = WindowsPlatform()
+    platform._lock_fd = lambda _fd: None
+    platform._unlock_fd = lambda _fd: None
+    path = tmp_path / "thread.lock"
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold():
+        with platform.file_lock(path):
+            held.set()
+            assert release.wait(2)
+
+    owner = threading.Thread(target=hold)
+    owner.start()
+    assert held.wait(2)
+    blocked = threading.Event()
+
+    def other():
+        with platform.file_lock(path):
+            blocked.set()
+
+    waiter = threading.Thread(target=other)
+    waiter.start()
+    waiter.join(0.05)
+    assert not blocked.is_set()
+    release.set()
+    waiter.join(2)
+    owner.join(2)
+    assert blocked.is_set()
 
 
 def test_file_lock_acquires_and_releases_on_error(tmp_path):

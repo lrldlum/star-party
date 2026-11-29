@@ -9,6 +9,12 @@ builds the zip and runs a CPU install plus smoke. Reuse the CUDA bench kit (Pyth
 `cupy-cuda12x[ctk]==14.2.0`, `cuda-toolkit==12.9.2`).
 
 ## Tried
+- Rebased onto host-app-alpha a37d340 (core PR #5). setup.ps1 CloudflaredSha stays
+  `555b46c8…`, the pin in `host/platform/cloudflared.py`. HTTP smoke now starts
+  `host.core.run` (health, party, invite, redeem, two FITS through the stream API).
+  `session.py` still imports `fcntl` at load time, so setup copies `fcntl_compat.py`
+  into the venv as `fcntl.py`. The host then locks with `Platform.file_lock`.
+
 - windows-latest unit tests, 2026-11-29: 30 passed, 1 failed. `Get-FileHash` was not a loaded
   cmdlet in Windows PowerShell on that runner, so the cloudflared check always saw an empty hash.
   setup.ps1 now hashes with `System.Security.Cryptography.SHA256` instead.

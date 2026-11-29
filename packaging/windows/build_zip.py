@@ -28,6 +28,7 @@ ROOT_FILES = (
     "check_gpu.py",
     "cuda_check.py",
     "engine_loader.py",
+    "fcntl_compat.py",
 )
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "tests"}
 TEXT_CRLF = {
@@ -99,6 +100,9 @@ def build(out_dir: Path, repo: Path | None = None) -> Path:
             if name in TEXT_CRLF:
                 data = to_crlf(data)
             (pkg / name).write_bytes(data)
+        shims = win / "import_shims"
+        if shims.is_dir():
+            copy_tree(shims, pkg / "import_shims")
         built = git_built_stamp(repo)
         version = (
             f"Star Party Host\ncommit {sha}\nbuilt {built}\n"

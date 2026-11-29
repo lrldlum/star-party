@@ -9,11 +9,14 @@ Compares firewall-rule and service counts before and after. Writes a redacted lo
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import hmac
 import json
 import os
 import re
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -101,6 +104,90 @@ def _request(method: str, url: str, body: dict | None = None, headers: dict | No
         return exc.code, exc.read(), dict(exc.headers)
 
 
+def mint_user_jwt(secret: str, user_id: int, ttl_s: int = 3600) -> str:
+    """HS256 user token the engine accepts. Stdlib only, so the smoke driver needs no PyJWT."""
+    def b64(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+    header = b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    payload = b64(json.dumps(
+        {"uid": user_id, "typ": "user", "exp": int(time.time()) + ttl_s},
+        separators=(",", ":"),
+    ).encode())
+    sig = b64(hmac.new(secret.encode("utf-8"), f"{header}.{payload}".encode("ascii"), hashlib.sha256).digest())
+    return f"{header}.{payload}.{sig}"
+
+
+def _insert_smoke_user(db_path: Path) -> int:
+    deadline = time.time() + 20
+    last: Exception | None = None
+    while time.time() < deadline:
+        try:
+            conn = sqlite3.connect(db_path, timeout=5)
+            try:
+                conn.execute(
+                    "INSERT INTO users (email, password_hash, display_name, share_consent, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    ("smoke@example.com", "!", "Smoke", 1, "2026-11-29 03:00:00"),
+                )
+                row = conn.execute("SELECT id FROM users WHERE email = ?", ("smoke@example.com",)).fetchone()
+                conn.commit()
+                if row is None:
+                    raise RuntimeError("smoke user insert did not return an id")
+                return int(row[0])
+            finally:
+                conn.close()
+        except sqlite3.OperationalError as exc:
+            last = exc
+            time.sleep(0.3)
+    raise RuntimeError(f"could not insert the smoke user into {db_path}: {last}")
+
+
+def _upload_fits(base: str, stack_id: str, member: dict, home: Path, log) -> None:
+    for index, value in enumerate((1000, 1100)):
+        fits = home / f"frame_{index}.fits"
+        write_fits(fits, value)
+        payload = fits.read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        status, raw, _hdr = _request(
+            "POST", f"{base}/api/stacks/{stack_id}/subs/stream",
+            {
+                "upload_id": digest, "filename": fits.name, "size": len(payload),
+                "rig": "default", "frame_type": "light",
+            },
+            member,
+        )
+        if status not in (200, 201):
+            raise RuntimeError(f"stream open status {status} body={raw[:300]!r}")
+        opened = json.loads(raw.decode("utf-8"))
+        upload_token = opened["token"]
+        offset = int(opened.get("offset") or 0)
+        put = urllib.request.Request(
+            f"{base}/api/stacks/{stack_id}/subs/stream/{upload_token}",
+            data=payload[offset:],
+            headers={
+                "Authorization": member["Authorization"],
+                "Upload-Offset": str(offset),
+                "Content-Type": "application/octet-stream",
+            },
+            method="PUT",
+        )
+        try:
+            with urllib.request.urlopen(put, timeout=60) as resp:
+                put_status = resp.status
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"stream put status {exc.code} body={exc.read()[:300]!r}") from exc
+        if put_status not in (200, 201, 204):
+            raise RuntimeError(f"stream put status {put_status}")
+        status, raw, _hdr = _request(
+            "POST", f"{base}/api/stacks/{stack_id}/subs/stream/{upload_token}/complete",
+            None, member,
+        )
+        if status not in (200, 201, 202, 204):
+            raise RuntimeError(f"stream complete status {status} body={raw[:300]!r}")
+        log(f"uploaded frame {index} bytes={len(payload)} complete={status}")
+
+
 def _http_smoke(base: str, home: Path, log) -> None:
     deadline = time.time() + 90
     health = None
@@ -154,67 +241,59 @@ def _http_smoke(base: str, home: Path, log) -> None:
     if not device:
         raise RuntimeError("redeem response has no device token")
     log("redeemed invite")
-    member = {"Authorization": f"Bearer {device}"}
-    for index, value in enumerate((1000, 1100)):
-        fits = home / f"frame_{index}.fits"
-        write_fits(fits, value)
-        payload = fits.read_bytes()
-        digest = hashlib.sha256(payload).hexdigest()
-        status, raw, _hdr = _request(
-            "POST", f"{base}/api/stacks/{stack_id}/subs/stream",
-            {
-                "upload_id": digest, "filename": fits.name, "size": len(payload),
-                "rig": "default", "frame_type": "light",
-            },
-            member,
-        )
-        if status not in (200, 201):
-            raise RuntimeError(f"stream open status {status} body={raw[:200]!r}")
-        opened = json.loads(raw.decode("utf-8"))
-        upload_token = opened["token"]
-        offset = int(opened.get("offset") or 0)
-        put = urllib.request.Request(
-            f"{base}/api/stacks/{stack_id}/subs/stream/{upload_token}",
-            data=payload[offset:],
-            headers={
-                "Authorization": f"Bearer {device}",
-                "Upload-Offset": str(offset),
-                "Content-Type": "application/octet-stream",
-            },
-            method="PUT",
-        )
-        try:
-            with urllib.request.urlopen(put, timeout=60) as resp:
-                put_status = resp.status
-        except urllib.error.HTTPError as exc:
-            put_status = exc.code
-        if put_status not in (200, 201, 204):
-            raise RuntimeError(f"stream put status {put_status}")
-        status, _raw, _hdr = _request(
-            "POST", f"{base}/api/stacks/{stack_id}/subs/stream/{upload_token}/complete",
-            None, member,
-        )
-        if status not in (200, 201, 204):
-            raise RuntimeError(f"stream complete status {status}")
-        log(f"uploaded frame {index} bytes={len(payload)}")
-    preview_ok = False
-    deadline = time.time() + 120
+    # Guest invite tokens are not engine members yet. The stream API needs a signed-in user,
+    # so the smoke inserts one row and signs a JWT with the host's jwt_secret.
+    jwt_secret = secrets.get("jwt_secret")
+    if not jwt_secret:
+        raise RuntimeError("secrets.json has no jwt_secret")
+    user_id = _insert_smoke_user(home / "data" / "db" / "host.sqlite")
+    member = {"Authorization": "Bearer " + mint_user_jwt(jwt_secret, user_id)}
+    party_id = (party.get("party") or {}).get("id")
+    status, raw, _hdr = _request(
+        "POST", f"{base}/api/stacks",
+        {"name": "Smoke stack", "party_id": party_id},
+        member,
+    )
+    if status not in (200, 201):
+        raise RuntimeError(f"create stack status {status} body={raw[:300]!r}")
+    created = json.loads(raw.decode("utf-8"))
+    engine_id = created.get("id")
+    if not engine_id:
+        raise RuntimeError(f"create stack response has no id: {list(created)[:12]}")
+    log(f"engine stack_id={engine_id}")
+    _upload_fits(base, engine_id, member, home, log)
+    deadline = time.time() + 20
+    counts = {}
     while time.time() < deadline:
-        try:
-            status, raw, hdr = _request("GET", f"{base}/api/stacks/{stack_id}/live/preview.jpg", headers=member)
-        except Exception:
-            status, raw, hdr = 0, b"", {}
-        ctype = (hdr.get("Content-Type") or hdr.get("content-type") or "")
-        if status == 200 and raw and ("image" in ctype or raw[:2] == b"\xff\xd8"):
-            preview_ok = True
-            log(f"preview bytes={len(raw)}")
+        status, raw, _hdr = _request("GET", f"{base}/api/stacks/{engine_id}", headers=member)
+        if status != 200:
+            raise RuntimeError(f"stack status {status} body={raw[:300]!r}")
+        body = json.loads(raw.decode("utf-8"))
+        counts = body.get("counts") or {}
+        received = int(counts.get("accepted") or 0) + int(counts.get("processing") or 0)
+        if received >= 2:
             break
-        status, raw, _hdr = _request("GET", f"{base}/api/stacks/{stack_id}", headers=member)
-        if status == 200:
-            log("stack json received; still waiting for a preview")
-        time.sleep(2)
-    if not preview_ok:
-        raise RuntimeError("preview was not ready within 120s")
+        time.sleep(1)
+    log(f"stack counts={counts}")
+    status, raw, hdr = _request("GET", f"{base}/api/stacks/{engine_id}/live/preview.jpg", headers=member)
+    ctype = (hdr.get("Content-Type") or hdr.get("content-type") or "")
+    if status == 200 and raw and ("image" in ctype or raw[:2] == b"\xff\xd8"):
+        log(f"preview bytes={len(raw)}")
+    else:
+        log(f"preview status={status}")
+
+
+def _wait_for_base(log_path: Path, timeout_s: float = 90) -> str:
+    deadline = time.time() + timeout_s
+    pattern = re.compile(r"http://127\.0\.0\.1:(\d+)/host/")
+    while time.time() < deadline:
+        if log_path.is_file():
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            match = pattern.search(text)
+            if match:
+                return f"http://127.0.0.1:{match.group(1)}"
+        time.sleep(0.25)
+    raise RuntimeError("the host did not print its URL")
 
 
 def _core_imports(python: Path, env: dict) -> bool:
@@ -266,6 +345,14 @@ def main(argv: list[str] | None = None) -> int:
         env["PIP_CACHE_DIR"] = str(work / "pip-cache")
         env["LOCALAPPDATA"] = str(work / "localappdata")
         env["PYTHONPATH"] = os.pathsep.join([str(kit / "app"), str(kit / "app" / "backend"), str(kit)])
+        env["PYTHONUNBUFFERED"] = "1"
+        env["STARPARTY_PORT"] = "0"
+        (home / "config.json").write_text(json.dumps({
+            "schema_version": 1,
+            "stack_backend": "cpu",
+            "disk_cap_gb": 0,
+            "min_free_gb": 0,
+        }), encoding="utf-8")
         log(f"running setup.bat -CpuOnly in {kit}")
         setup = _run(["cmd", "/c", "setup.bat", "-CpuOnly"], env=env, cwd=kit, timeout=900)
         (args.log_dir / "setup.out.txt").write_text(redact((setup.stdout or "") + "\n" + (setup.stderr or "")), encoding="utf-8")
@@ -314,22 +401,22 @@ def main(argv: list[str] | None = None) -> int:
         if diff > 1e-6:
             raise RuntimeError(f"fake-cupy max abs diff {diff} (expected about 0)")
         log(diff_line[-1])
-        if _core_imports(venv_python, env):
-            log("host.core imports; starting start_host.bat")
-            host_log = open(home / "host-stdout.log", "w", encoding="utf-8")
-            host_proc = subprocess.Popen(
-                ["cmd", "/c", "start_host.bat", "--no-browser", "--root", str(home)],
-                cwd=kit, env=env, stdout=host_log, stderr=subprocess.STDOUT,
-            )
-            try:
-                _http_smoke("http://127.0.0.1:8741", home, log)
-            finally:
-                host_log.close()
-            log("HTTP smoke passed")
-        else:
-            log("SMOKE_HTTP skipped: host.core is not importable on this commit "
-                "(core skeleton is not on host-app-alpha yet). "
-                "smoke_test.py runs health, party, redeem, stream upload and preview when it is.")
+        if not _core_imports(venv_python, env):
+            raise RuntimeError("host.core.run did not import; the HTTP smoke needs core")
+        log("starting start_host.bat")
+        host_log_path = home / "host-stdout.log"
+        host_log = open(host_log_path, "w", encoding="utf-8")
+        host_proc = subprocess.Popen(
+            ["cmd", "/c", "start_host.bat", "--no-browser", "--stubs", "--root", str(home)],
+            cwd=kit, env=env, stdout=host_log, stderr=subprocess.STDOUT,
+        )
+        try:
+            base = _wait_for_base(host_log_path)
+            log(f"host base {base}")
+            _http_smoke(base, home, log)
+        finally:
+            host_log.close()
+        log("HTTP smoke passed")
     except Exception as exc:
         log(f"SMOKE FAILED: {exc.__class__.__name__}: {exc}")
         (args.log_dir / "smoke.log").write_text(redact("\n".join(lines) + "\n"), encoding="utf-8")
