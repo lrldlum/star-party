@@ -1,11 +1,11 @@
 name: mac
 
 on:
-  pull_request:
-    branches: [host-app-alpha]
-  push:
-    branches: [host-mac-pkg]
   workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+      - "host-alpha-*"
 
 # A push and the pull request for the same branch are different refs. Grouping
 # them together made the two runs cancel each other. A newer commit still
@@ -20,8 +20,6 @@ permissions:
 
 jobs:
   build-and-smoke:
-    # pull_request already builds the same commit. Skip the duplicate push run.
-    if: github.event_name != 'push'
     # GitHub retired the macos-14 image (jobs die at once with
     # "The configuration 'macos-14-arm64-us-xl' is not supported").
     # macos-15 is arm64 and is the supported replacement. The app's
