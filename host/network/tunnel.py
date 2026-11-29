@@ -401,9 +401,9 @@ def _terminate_posix(proc: subprocess.Popen[bytes]) -> None:
         _wait(proc, 2.0)
 
 
-def _terminate_windows(proc: subprocess.Popen[bytes]) -> None:
+def _terminate_windows(proc: subprocess.Popen[bytes], kernel32=None) -> None:
     job = _pop_job(proc)
-    if job is not None and _terminate_job(job):
+    if job is not None and _terminate_job(job, kernel32=kernel32):
         if proc.poll() is None:
             _wait(proc, 2.0)
         return
@@ -473,24 +473,70 @@ def _pop_job(proc: subprocess.Popen[bytes]) -> object | None:
     return _JOBS.pop(getattr(proc, "pid", -1), None)
 
 
-def _terminate_job(job: object) -> bool:
-    """Kill every process in a Windows job. False when this is not Windows."""
-    if sys.platform != "win32" or job is None:
-        return False
-    kernel32 = __import__("ctypes").WinDLL("kernel32", use_last_error=True)
-    if not kernel32.TerminateJobObject(job, 1):
-        return False
-    return True
+def _bind_kernel32(kernel32):
+    """Set restype and argtypes on every job-object call. A missing restype truncates HANDLEs."""
+    import ctypes
+    from ctypes import wintypes
+
+    handle = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = handle
+    kernel32.SetInformationJobObject.argtypes = [
+        handle,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [handle, handle]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.TerminateJobObject.argtypes = [handle, wintypes.UINT]
+    kernel32.TerminateJobObject.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [handle]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
 
 
-def _assign_windows_job(proc: subprocess.Popen[bytes]) -> object | None:
+def _kernel32():
+    import ctypes
+
+    return _bind_kernel32(ctypes.WinDLL("kernel32", use_last_error=True))
+
+
+def _close_job_handle(kernel32, job) -> bool:
+    if not job:
+        return True
+    closed = bool(kernel32.CloseHandle(job))
+    if not closed:
+        _LOG.warning("CloseHandle failed for the cloudflared job")
+    return closed
+
+
+def _terminate_job(job: object, kernel32=None) -> bool:
+    """Kill every process in a Windows job and close its handle."""
+    if job is None:
+        return False
+    if kernel32 is None:
+        if sys.platform != "win32":
+            return False
+        kernel32 = _kernel32()
+    killed = bool(kernel32.TerminateJobObject(job, 1))
+    closed = _close_job_handle(kernel32, job)
+    if not killed:
+        _LOG.warning("TerminateJobObject failed for the cloudflared job")
+    return killed and closed
+
+
+def _assign_windows_job(proc: subprocess.Popen[bytes], kernel32=None) -> object | None:
     """Put ``proc`` in a job that dies when this process closes the job handle."""
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = kernel32 or _kernel32()
+    _bind_kernel32(kernel32)
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
+        _LOG.warning("CreateJobObjectW failed; cloudflared will not die with the host")
         return None
 
     class BasicLimit(ctypes.Structure):
@@ -518,14 +564,14 @@ def _assign_windows_job(proc: subprocess.Popen[bytes]) -> object | None:
 
     info = ExtendedLimit()
     info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    if not kernel32.SetInformationJobObject(
-        job, 9, ctypes.byref(info), ctypes.sizeof(info)
-    ):
-        kernel32.CloseHandle(job)
+    if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        _LOG.warning("SetInformationJobObject failed; the cloudflared job was not armed")
+        _close_job_handle(kernel32, job)
         return None
     handle = getattr(proc, "_handle", None)
     if not handle or not kernel32.AssignProcessToJobObject(job, handle):
-        kernel32.CloseHandle(job)
+        _LOG.warning("AssignProcessToJobObject failed; cloudflared was not added to the job")
+        _close_job_handle(kernel32, job)
         return None
     return job
 

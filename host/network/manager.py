@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Mapping
 
 from host.contracts.network import LanInfo, TunnelInfo
-from host.core.ports import busy_message, parse_port
+from host.core.ports import PortError, bind_host_socket, busy_message, chosen_port, parse_port
 from host.core.stubs import NoPrivateAddress
 from host.network.clock import RealClock
 from host.network.lan import choose_lan, select_candidates
@@ -44,8 +44,11 @@ class NetworkManager:
         self._candidates: list[str] = []
         self._listeners: list[Callable[[], None]] = []
         self._lock = threading.RLock()
+        self._origin_sock = None
+        self._origin_port: int | None = None
+        self._open_origin()
         self._tunnel = TunnelSupervisor(
-            port=port,
+            port=self._origin_port if self._origin_port is not None else port,
             config=config,
             cloudflared_path=self._cloudflared_path,
             clock=clock,
@@ -164,8 +167,54 @@ class NetworkManager:
                 raise
 
     def close(self) -> None:
-        """Stop the tunnel. Same as ``stop_tunnel``."""
+        """Stop the tunnel and release the origin listener if core did not take it."""
         self.stop_tunnel()
+        self._release_origin_socket()
+
+    def __del__(self) -> None:
+        self._release_origin_socket()
+
+    @property
+    def origin_port(self) -> int | None:
+        """Loopback port cloudflared targets. Core reads the same value at ``tunnel.origin_port``."""
+        return self._origin_port
+
+    def take_origin_socket(self):
+        """Hand the listening origin socket to the HTTP server. One caller."""
+        sock = self._origin_sock
+        self._origin_sock = None
+        return sock
+
+    def _open_origin(self) -> None:
+        pinned = _pinned_origin(self._config, self.port)
+        if pinned is not None:
+            sock = bind_host_socket("127.0.0.1", pinned, fallback=False)
+            chosen = chosen_port(sock)
+        else:
+            sock = None
+            chosen = None
+            for _ in range(8):
+                candidate = bind_host_socket("127.0.0.1", 0, fallback=False)
+                chosen = chosen_port(candidate)
+                if chosen not in {self.port, 8741}:
+                    sock = candidate
+                    break
+                candidate.close()
+            if sock is None or chosen is None:
+                raise PortError("Could not choose a tunnel origin port.")
+        self._origin_sock = sock
+        self._origin_port = chosen
+        _publish_origin(self._config, chosen)
+
+    def _release_origin_socket(self) -> None:
+        sock = self._origin_sock
+        self._origin_sock = None
+        if sock is None:
+            return
+        try:
+            sock.close()
+        except OSError:
+            return
 
     @property
     def metrics_port(self) -> int | None:
@@ -194,6 +243,33 @@ class NetworkManager:
             chosen=chosen,
             url=url,
         )
+
+
+def _pinned_origin(config: Mapping[str, object], host_port: int) -> int | None:
+    """``tunnel.origin_port`` when it is a real pin. None means ephemeral."""
+    tunnel = config.get("tunnel") if isinstance(config, Mapping) else None
+    if not isinstance(tunnel, Mapping) or "origin_port" not in tunnel:
+        return None
+    raw = tunnel.get("origin_port")
+    if raw is None or raw in (0, "0", ""):
+        return None
+    if isinstance(raw, str) and raw.strip() in {"", "0"}:
+        return None
+    port = parse_port(raw, "tunnel.origin_port")
+    if port in {0, host_port}:
+        raise PortError("tunnel.origin_port must be a free port other than the host port.")
+    return port
+
+
+def _publish_origin(config: Mapping[str, object], port: int) -> None:
+    """Store the bound port where core reads it: ``config["tunnel"]["origin_port"]``."""
+    if not isinstance(config, dict):
+        return
+    tunnel = config.get("tunnel")
+    if not isinstance(tunnel, dict):
+        tunnel = {}
+        config["tunnel"] = tunnel
+    tunnel["origin_port"] = port
 
 
 def build_manager(

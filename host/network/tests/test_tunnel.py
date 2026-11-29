@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from host.network import create_manager
+from host.network.ports import DEFAULT_PORT
 from host.network.tests.fakes import (
     FakePlatform,
     Lan,
@@ -138,11 +139,12 @@ def test_url_on_stderr_becomes_up_and_logs_only_the_url(
         "tunnel",
         "--no-autoupdate",
         "--url",
-        f"http://127.0.0.1:{port}",
+        f"http://127.0.0.1:{manager.origin_port}",
         "--metrics",
         f"127.0.0.1:{manager.metrics_port}",
     ]
-    assert manager.metrics_port not in {None, port}
+    assert manager.origin_port not in {None, port, DEFAULT_PORT}
+    assert manager.metrics_port not in {None, port, manager.origin_port}
     assert "SECRET-DO-NOT-LOG" not in caplog.text
     assert url in caplog.text
     assert platform.downloads == 0

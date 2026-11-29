@@ -27,7 +27,9 @@ noise = os.environ.get("FAKE_NOISE", "SECRET-DO-NOT-LOG")
 
 
 def hold() -> None:
-    while True:
+    # A failed test used to leave this process running. Die even if nobody kills it.
+    deadline = time.monotonic() + float(os.environ.get("STARPARTY_FAKE_CLOUDFLARED_TIMEOUT", "120"))
+    while time.monotonic() < deadline:
         time.sleep(0.2)
 
 

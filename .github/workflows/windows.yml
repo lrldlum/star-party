@@ -5,6 +5,9 @@ on:
     branches: [host-app-alpha]
   push:
     branches: [host-win-pkg]
+    tags:
+      - "v*"
+      - "host-alpha-*"
   workflow_dispatch:
 
 permissions:
@@ -67,3 +70,28 @@ jobs:
           name: windows-smoke-logs-${{ github.sha }}
           path: ${{ runner.temp }}\smoke-logs
           if-no-files-found: ignore
+
+  # Dispatch or a release tag only, same triggers as PR #11. A pull request skips this job.
+  tunnel-shutdown:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/host-alpha-')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -r host/requirements-host.txt
+
+      - name: Host kill leaves no cloudflared.exe
+        shell: pwsh
+        env:
+          STACK_FAKE_CUPY: "1"
+          STARPARTY_PLATFORM: windows
+          PYTHONPATH: ${{ github.workspace }};${{ github.workspace }}/backend
+        run: python host/network/tests/win_tunnel_shutdown.py

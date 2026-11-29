@@ -261,6 +261,7 @@ def _status(state: HostState) -> dict:
     lan = asdict(state.network.lan_info())
     tunnel = asdict(state.network.tunnel_info())
     tunnel["metrics_port"] = resolve_metrics_port(state.config)
+    tunnel["origin_port"] = getattr(state.network, "origin_port", None)
     paused = asiair.get("paused_reason") or sink.paused_reason
     stacks = []
     if party:

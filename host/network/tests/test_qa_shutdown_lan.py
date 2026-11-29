@@ -39,9 +39,11 @@ for index, arg in enumerate(args):
         metrics = args[index + 1]
 pids = os.environ["STARPARTY_TEST_PIDS"]
 child = os.fork()
+deadline = time.monotonic() + float(os.environ.get("STARPARTY_FAKE_CLOUDFLARED_TIMEOUT", "120"))
 if child == 0:
-    while True:
+    while time.monotonic() < deadline:
         time.sleep(0.2)
+    os._exit(0)
 listener = None
 if metrics and metrics.startswith("127.0.0.1:"):
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -52,19 +54,82 @@ Path = __import__("pathlib").Path
 Path(pids).write_text(json.dumps({"parent": os.getpid(), "child": child}), encoding="utf-8")
 sys.stderr.write("https://shutdown-test.trycloudflare.com\n")
 sys.stderr.flush()
-while True:
+deadline = time.monotonic() + float(os.environ.get("STARPARTY_FAKE_CLOUDFLARED_TIMEOUT", "120"))
+while time.monotonic() < deadline:
     time.sleep(0.2)
 '''
 
 
-def _pid_alive(pid: int) -> bool:
+_WATCHED_ROOTS: list[Path] = []
+
+
+def _watch_root(root: Path) -> None:
+    _WATCHED_ROOTS.append(root)
+
+
+def _kill_pid(pid: int) -> None:
+    if pid <= 0 or not _pid_alive(pid):
+        return
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        return
+
+
+def _reap_recorded_cloudflared(root: Path) -> None:
+    """Kill a leftover fake cloudflared and the child it forked."""
+    root = Path(root)
+    pid_path = root / "pids.json"
+    if pid_path.is_file():
+        try:
+            recorded = json.loads(pid_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            recorded = {}
+        for key in ("parent", "child"):
+            try:
+                _kill_pid(int(recorded[key]))
+            except (KeyError, TypeError, ValueError):
+                continue
+    marker = str(root)
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if marker in command and "cloudflared" in command:
+            _kill_pid(int(entry.name))
+
+
+@pytest.fixture(autouse=True)
+def _reap_fake_cloudflared_after_the_test():
+    _WATCHED_ROOTS.clear()
+    yield
+    for root in list(_WATCHED_ROOTS):
+        _reap_recorded_cloudflared(root)
+
+
+def _pid_alive(pid: int) -> bool:
+    stat_path = Path(f"/proc/{pid}/stat")
+    try:
+        text = stat_path.read_text(encoding="utf-8")
+    except OSError:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
         return True
-    return True
+    try:
+        state = text.rsplit(")", 1)[1].split()[0]
+    except IndexError:
+        return True
+    return state != "Z"
 
 
 def _port_accepts(host: str, port: int) -> bool:
@@ -121,6 +186,7 @@ def _host_env(root: Path, port: int) -> dict[str, str]:
 
 def _start_host(root: Path, port: int) -> subprocess.Popen[bytes]:
     assert port != DEFAULT_PORT
+    _watch_root(root)
     return subprocess.Popen(
         [sys.executable, "-m", "host.core.run", "--root", str(root), "--no-browser"],
         env=_host_env(root, port),
@@ -179,6 +245,14 @@ def test_new1_host_shutdown_stops_the_tunnel(tmp_path: Path) -> None:
         jar = urllib.request.HTTPCookieProcessor()
         opener = urllib.request.build_opener(jar)
         _session(port, tmp_path, opener)
+        with opener.open(f"http://127.0.0.1:{port}/host/api/status", timeout=5) as response:
+            status = json.loads(response.read().decode("utf-8"))
+        origin = status["network"]["tunnel"]["origin_port"]
+        assert isinstance(origin, int) and origin not in {port, DEFAULT_PORT}
+        assert _port_accepts("127.0.0.1", origin)
+        with urllib.request.urlopen(f"http://127.0.0.1:{origin}/host/api/health", timeout=5) as response:
+            health = json.loads(response.read().decode("utf-8"))
+        assert health["ok"] is True
         body = _post_json(port, "/host/api/network/tunnel", {"enabled": True}, opener)
         assert body["tunnel"]["state"] in {"starting", "up"}
         pid_path = tmp_path / "pids.json"
@@ -256,25 +330,84 @@ def test_new2_lan_mode_serves_the_chosen_address(tmp_path: Path) -> None:
         _stop_host(proc)
 
 
-def test_new7_windows_stop_kills_the_job() -> None:
+def test_new7_windows_stop_kills_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop must kill the process, and the patch must not leak past the test."""
     from host.network import tunnel as tunnel_mod
 
-    killed: list[object] = []
+    original = tunnel_mod._terminate_job
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
 
-    def kill_job(job: object) -> bool:
-        killed.append(job)
+    def kill_job(job: object, kernel32: object = None) -> bool:
+        del job, kernel32
+        if proc.poll() is None:
+            proc.kill()
         return True
 
-    tunnel_mod._terminate_job = kill_job  # type: ignore[attr-defined]
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    monkeypatch.setattr(tunnel_mod, "_terminate_job", kill_job)
     try:
         tunnel_mod._remember_job(proc, "job-handle")
         tunnel_mod._terminate_windows(proc)
+        assert proc.wait(timeout=5) is not None or proc.poll() is not None
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
-    assert killed == ["job-handle"]
+    assert tunnel_mod._terminate_job is kill_job
+    monkeypatch.undo()
+    assert tunnel_mod._terminate_job is original
+
+
+def test_new19_fake_cloudflared_exits_at_its_deadline(tmp_path: Path) -> None:
+    """The stand-in must die by itself so a failed run cannot leave it forever."""
+    port = free_port()
+    _watch_root(tmp_path)
+    script = tmp_path / "cloudflared"
+    script.write_text(_SHUTDOWN_FAKE, encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    pid_path = tmp_path / "pids.json"
+    proc = subprocess.Popen(
+        [sys.executable, str(script), "--metrics", f"127.0.0.1:{port}"],
+        env={**os.environ, "STARPARTY_TEST_PIDS": str(pid_path), "STARPARTY_FAKE_CLOUDFLARED_TIMEOUT": "1"},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert _wait_until(lambda: proc.poll() is not None, timeout=4)
+        if pid_path.is_file():
+            pids = json.loads(pid_path.read_text(encoding="utf-8"))
+            assert not _pid_alive(pids["parent"])
+            assert not _pid_alive(pids["child"])
+    finally:
+        if proc.poll() is None:
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
+
+
+def test_new19_finalizer_kills_a_leftover_fake(tmp_path: Path) -> None:
+    _watch_root(tmp_path)
+    port = free_port()
+    script = tmp_path / "cloudflared"
+    script.write_text(_SHUTDOWN_FAKE, encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    pid_path = tmp_path / "pids.json"
+    proc = subprocess.Popen(
+        [sys.executable, str(script), "--metrics", f"127.0.0.1:{port}"],
+        env={**os.environ, "STARPARTY_TEST_PIDS": str(pid_path), "STARPARTY_FAKE_CLOUDFLARED_TIMEOUT": "30"},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert _wait_until(pid_path.is_file, timeout=5)
+        pids = json.loads(pid_path.read_text(encoding="utf-8"))
+        assert _pid_alive(pids["parent"])
+        _reap_recorded_cloudflared(tmp_path)
+        proc.poll()
+        assert _wait_until(lambda: not _pid_alive(pids["parent"]), timeout=3)
+        assert not _pid_alive(pids["child"])
+    finally:
+        if proc.poll() is None:
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
 
 
 def _metrics_port(root: Path) -> int | None:

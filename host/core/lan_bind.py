@@ -27,10 +27,33 @@ class LanListener:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def install(self) -> None:
+        self._take_origin()
         register = getattr(self._state.network, "on_change", None)
         if callable(register):
             register(self.on_change)
         self.on_change()
+
+    def _take_origin(self) -> None:
+        network = self._state.network
+        take = getattr(network, "take_origin_socket", None)
+        if not callable(take):
+            return
+        sock = take()
+        if sock is None:
+            return
+        try:
+            port = int(sock.getsockname()[1])
+        except OSError:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            return
+        try:
+            sock.setblocking(False)
+        except OSError:
+            pass
+        self._socks[("127.0.0.1", port)] = sock
 
     def handoff(self) -> list:
         """Sockets uvicorn should own from startup. Later binds are adopted."""
@@ -42,56 +65,59 @@ class LanListener:
         self._loop = loop
         with self._lock:
             pending = [
-                (host, sock)
-                for host, sock in self._socks.items()
-                if host not in self._initial and host not in self._owned
+                (key, sock)
+                for key, sock in self._socks.items()
+                if key not in self._initial and key not in self._owned
             ]
-        for host, sock in pending:
-            self._adopt_one(host, sock)
+        for key, sock in pending:
+            self._adopt_one(key, sock)
 
     def sockets(self) -> list:
         with self._lock:
             return list(self._socks.values())
 
     def on_change(self) -> None:
-        wanted = [
-            host
-            for host, _port in self._state.network.bind_addresses()
-            if host != "127.0.0.1"
-        ]
+        wanted: dict[tuple[str, int], tuple[str, int]] = {}
+        for host, port in self._state.network.bind_addresses():
+            if host == "127.0.0.1" and int(port) == int(self._state.port):
+                continue
+            wanted[(host, int(port))] = (host, int(port))
+        origin = getattr(self._state.network, "origin_port", None)
+        if isinstance(origin, int) and origin not in {0, int(self._state.port)}:
+            wanted[("127.0.0.1", origin)] = ("127.0.0.1", origin)
         with self._lock:
-            for host in list(self._socks):
-                if host not in wanted:
-                    self._drop_locked(host)
-            for host in wanted:
-                if host in self._socks:
+            for key in list(self._socks):
+                if key not in wanted:
+                    self._drop_locked(key)
+            for key, (host, port) in wanted.items():
+                if key in self._socks:
                     continue
                 try:
-                    sock = bind_host_socket(host, self._state.port, fallback=False)
+                    sock = bind_host_socket(host, port, fallback=False)
                 except PortError:
                     raise
                 except OSError as exc:
                     raise PortError(
-                        f"Cannot listen on {host}:{self._state.port}. {exc.strerror or exc}"
+                        f"Cannot listen on {host}:{port}. {exc.strerror or exc}"
                     ) from exc
                 try:
                     sock.setblocking(False)
                 except OSError:
                     pass
-                self._socks[host] = sock
-                self._adopt_one(host, sock)
+                self._socks[key] = sock
+                self._adopt_one(key, sock)
 
     def close(self) -> None:
         with self._lock:
             for host in list(self._socks):
                 self._drop_locked(host)
 
-    def _adopt_one(self, host: str, sock) -> None:
+    def _adopt_one(self, key: tuple[str, int], sock) -> None:
         loop = self._loop
         server = self._server
         if loop is None or server is None or not loop.is_running():
             return
-        if host in self._owned or host in self._initial:
+        if key in self._owned or key in self._initial:
             return
 
         async def listen() -> None:
@@ -112,7 +138,7 @@ class LanListener:
                 backlog=config.backlog,
             )
             server.servers.append(created)
-            self._owned[host] = created
+            self._owned[key] = created
 
         try:
             asyncio.get_running_loop()
@@ -124,16 +150,16 @@ class LanListener:
             return
         asyncio.run_coroutine_threadsafe(listen(), loop).result(timeout=5)
 
-    def _drop_locked(self, host: str) -> None:
-        owned = self._owned.pop(host, None)
-        sock = self._socks.pop(host, None)
+    def _drop_locked(self, key: tuple[str, int]) -> None:
+        owned = self._owned.pop(key, None)
+        sock = self._socks.pop(key, None)
         server = self._server
         loop = self._loop
+        host, port = key
 
         async def shutdown() -> None:
             target = owned
             if target is None and server is not None:
-                port = self._state.port
                 for candidate in list(getattr(server, "servers", []) or []):
                     for existing in list(getattr(candidate, "sockets", None) or []):
                         try:
