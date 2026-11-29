@@ -133,8 +133,9 @@ sign_metallib() {
     "$1"
 }
 
-# Seal mac_signing=signed before codesign. The notarized value is written
-# only after notarytool and the stapler check both succeed.
+# Seal mac_signing=signed before codesign. Do not modify the bundle after this.
+# The parent file, outside the .app, becomes notarized only after notarytool
+# and stapler validate both succeed.
 python3 "$SCRIPT_DIR/build_info.py" --set signed "$APP/Contents/Resources/build_info.json"
 PARENT_INFO="$(dirname "$APP")/build_info.json"
 if [ -f "$PARENT_INFO" ]; then
@@ -163,10 +164,12 @@ xcrun notarytool submit "$ZIP" --key "$P8_FILE" --key-id "$ASC_KEY_ID" --issuer 
 xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
 spctl --assess --type execute -vv "$APP"
-python3 "$SCRIPT_DIR/build_info.py" --set notarized "$APP/Contents/Resources/build_info.json"
-if [ -f "$PARENT_INFO" ]; then
-  python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
+# The bundle was sealed as signed. notarized lives only in the parent file,
+# outside the .app, so the signature stays intact.
+if [ ! -f "$PARENT_INFO" ]; then
+  cp "$APP/Contents/Resources/build_info.json" "$PARENT_INFO"
 fi
+python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 echo "Signing and notarization finished."

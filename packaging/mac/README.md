@@ -104,8 +104,10 @@ bash packaging/mac/build_local.sh
 bash packaging/mac/sign_notarize_local.sh "packaging/mac/out/Star Party Host.app"
 ```
 
-`build_info.json` (in the zip and in `Contents/Resources`) records `mac_signing`:
-`unsigned` after the build, or `notarized` after Developer ID signing and notarization.
+`build_info.json` records `mac_signing` in three states:
+`unsigned` after the build, `signed` inside `Contents/Resources` (sealed before
+codesign and never rewritten), and `notarized` only in the parent file next to
+the `.app`, after notarization and `stapler validate` succeed.
 The sign script uses the login keychain and `notarytool store-credentials` (a keychain
 profile named `starparty-notary`). It does not print passwords.
 

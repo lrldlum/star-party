@@ -50,5 +50,6 @@ def test_design_names_the_smb_sims_and_partial_frame_rule():
     assert "STARPARTY_UPLOADER_PORT" in design
     assert "tunnel.metrics_port" in design
     assert '"mac_signing": "notarized"' in design
+    assert '"mac_signing": "signed"' in design
     assert '"mac_signing": "unsigned"' in design
     assert "/api/host/invites" not in design

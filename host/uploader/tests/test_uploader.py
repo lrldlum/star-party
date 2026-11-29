@@ -191,6 +191,37 @@ def test_redeem_and_messages(rig):
     assert up.public_status()["message"] == MSG_INVITE_DEAD
 
 
+def test_upl2_startup_sweeps_only_partial_spool_files(tmp_path):
+    """UPL-2: a restart deletes leftover .partial files and leaves queued frames."""
+    root = tmp_path / "uploader"
+    spool = root / "spool"
+    spool.mkdir(parents=True)
+    digest = "ab" * 32
+    frame = spool / digest
+    frame.write_bytes(b"fits-bytes")
+    partial = spool / f".{digest}.partial"
+    partial.write_bytes(b"half")
+    other = spool / "notes.txt"
+    other.write_bytes(b"keep")
+    queue = {
+        "items": [{
+            "sha256": digest,
+            "local_path": str(frame),
+            "name": "Light.fit",
+            "size": frame.stat().st_size,
+            "frame_type": "light",
+            "rig": "default",
+            "remote_key": "EMMC Images/Light.fit",
+            "state": "queued",
+        }]
+    }
+    (root / "queue.json").write_text(json.dumps(queue), encoding="utf-8")
+    create_uploader(root, FakePlatform(tmp_path), {"schema_version": 1})
+    assert frame.is_file()
+    assert other.is_file()
+    assert not partial.exists()
+
+
 def test_upl1_copy_lands_before_the_frame_is_queued(rig, monkeypatch):
     """UPL-1: a delay between the spool copy and enqueue must not mark the frame missing."""
     up, host = rig["up"], rig["host"]

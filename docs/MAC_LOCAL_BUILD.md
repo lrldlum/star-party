@@ -73,9 +73,10 @@ It finds the Developer ID in the login keychain (or uses `STARPARTY_SIGN_IDENTIT
 set that to the identity name). It signs inside-out with the hardened runtime and
 `packaging/mac/entitlements.plist`, submits with
 `xcrun notarytool submit --keychain-profile starparty-notary --wait`, staples, and
-runs `stapler validate`. It sets `mac_signing` to `signed` before codesign, and to
-`notarized` in both build_info.json files only after notarytool and stapler validate
-succeed. Then it checks `spctl -a -vv` and `codesign --verify --deep --strict` and re-zips.
+runs `stapler validate`, then `spctl` and `codesign --verify`. The copy inside the
+app stays `signed` (it was sealed before codesign and is not rewritten). The
+parent `build_info.json` next to the app becomes `notarized` only after notarytool
+and stapler validate succeed. Then it re-zips.
 
 If the keychain has no Developer ID, the script stops and leaves the unsigned zip usable.
 Gatekeeper then needs System Settings > Privacy & Security > Open Anyway.

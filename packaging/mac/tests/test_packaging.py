@@ -555,6 +555,147 @@ def test_mac1_notarytool_failure_does_not_say_notarized(tmp_path: Path) -> None:
     assert "test-p12-secret" not in proc.stderr
 
 
+def _tree_hash(root: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    for path in sorted(item for item in root.rglob("*") if item.is_file()):
+        digest.update(path.relative_to(root).as_posix().encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _signing_fakes(tmp_path: Path, *, notary_fails: bool) -> dict[str, str]:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "base64").write_text(
+        "#!/bin/sh\npython3 -c 'import sys,base64; sys.stdout.buffer.write(base64.b64decode(sys.stdin.buffer.read()))'\n",
+        encoding="utf-8",
+    )
+    (bindir / "security").write_text(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SECURITY_ARGV\"\n"
+        "if [ \"$1\" = \"find-identity\" ]; then\n"
+        "  echo \"  1) ABC \\\"Developer ID Application: Test ($APPLE_TEAM_ID)\\\"\"\n"
+        "fi\nexit 0\n",
+        encoding="utf-8",
+    )
+    (bindir / "file").write_text("#!/bin/sh\necho data\nexit 0\n", encoding="utf-8")
+    (bindir / "codesign").write_text(
+        "#!/bin/bash\ntarget=\"${@: -1}\"\n"
+        "if [ -d \"$target\" ]; then python3 \"$HASH_TOOL\" \"$target\" > \"$SEAL_HASH\"; fi\nexit 0\n",
+        encoding="utf-8",
+    )
+    (bindir / "ditto").write_text("#!/bin/bash\ntouch \"${@: -1}\"\nexit 0\n", encoding="utf-8")
+    fail = "echo 'notarytool failed' >&2; exit 1" if notary_fails else "exit 0"
+    (bindir / "xcrun").write_text(
+        f"#!/bin/sh\nif [ \"$1\" = \"notarytool\" ]; then {fail}; fi\nexit 0\n",
+        encoding="utf-8",
+    )
+    (bindir / "spctl").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bindir / "mktemp").write_text(
+        "#!/bin/bash\nif [ \"$1\" = \"-t\" ]; then /usr/bin/mktemp; exit 0; fi\nexec /usr/bin/mktemp \"$@\"\n",
+        encoding="utf-8",
+    )
+    (bindir / "uname").write_text(
+        "#!/bin/sh\nif [ \"$1\" = \"-s\" ]; then echo Darwin; exit 0; fi\nexec /usr/bin/uname \"$@\"\n",
+        encoding="utf-8",
+    )
+    hasher = tmp_path / "hash_tree.py"
+    hasher.write_text(
+        "import hashlib, sys\nfrom pathlib import Path\n"
+        "root = Path(sys.argv[1])\n"
+        "digest = hashlib.sha256()\n"
+        "for path in sorted(item for item in root.rglob('*') if item.is_file()):\n"
+        "    digest.update(path.relative_to(root).as_posix().encode())\n"
+        "    digest.update(path.read_bytes())\n"
+        "sys.stdout.write(digest.hexdigest())\n",
+        encoding="utf-8",
+    )
+    for tool in bindir.iterdir():
+        tool.chmod(0o755)
+    return {"bindir": str(bindir), "hasher": str(hasher)}
+
+
+def test_mac2_signed_bundle_is_not_rewritten(tmp_path: Path) -> None:
+    """MAC-2: post-sign steps must not change any file inside the .app."""
+    import json
+
+    app = tmp_path / "Star Party Host.app"
+    info = app / "Contents" / "Resources" / "build_info.json"
+    info.parent.mkdir(parents=True)
+    info.write_text(
+        json.dumps({"version": "0.1.0", "git": "abc", "arch": "arm64", "mac_signing": "unsigned"}) + "\n",
+        encoding="utf-8",
+    )
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    (app / "Contents" / "MacOS" / "host").write_bytes(b"binary")
+    parent = tmp_path / "build_info.json"
+    parent.write_text(info.read_text(encoding="utf-8"), encoding="utf-8")
+    fakes = _signing_fakes(tmp_path, notary_fails=False)
+    key = tmp_path / "key.pem"
+    cert = tmp_path / "cert.pem"
+    p12 = tmp_path / "cert.p12"
+    subprocess.run(
+        ["openssl", "req", "-new", "-x509", "-nodes", "-keyout", str(key), "-out", str(cert), "-subj", "/CN=Test", "-days", "1"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["openssl", "pkcs12", "-export", "-inkey", str(key), "-in", str(cert), "-out", str(p12), "-passout", "pass:test-p12-secret"],
+        check=True,
+        capture_output=True,
+    )
+    encoded = subprocess.run(
+        ["python3", "-c", "import sys,base64; sys.stdout.buffer.write(base64.b64encode(sys.stdin.buffer.read()))"],
+        check=True,
+        capture_output=True,
+        input=p12.read_bytes(),
+    )
+    certificate = encoded.stdout.decode("ascii")
+    seal = tmp_path / "seal-hash.txt"
+    env = {
+        "PATH": f"{fakes['bindir']}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "SECURITY_ARGV": str(tmp_path / "security-argv.txt"),
+        "HASH_TOOL": fakes["hasher"],
+        "SEAL_HASH": str(seal),
+        "MACOS_CERT_P12_BASE64": certificate,
+        "MACOS_CERT_PASSWORD": "test-p12-secret",
+        "ASC_KEY_ID": "KEYID",
+        "ASC_ISSUER_ID": "ISSUER",
+        "ASC_KEY_P8_BASE64": certificate,
+        "APPLE_TEAM_ID": "TEAMID1234",
+        "STARPARTY_SIGN_IDENTITY": "Developer ID Application: Test",
+    }
+    proc = subprocess.run(
+        ["bash", str(MAC / "sign_and_notarize.sh"), str(app), str(tmp_path / "out.zip")],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert seal.is_file(), proc.stdout + proc.stderr
+    assert seal.read_text(encoding="utf-8") == _tree_hash(app)
+    assert json.loads(info.read_text(encoding="utf-8"))["mac_signing"] == "signed"
+    assert json.loads(parent.read_text(encoding="utf-8"))["mac_signing"] == "notarized"
+    unsigned = json.dumps({"version": "0.1.0", "git": "abc", "arch": "arm64", "mac_signing": "unsigned"}) + "\n"
+    info.write_text(unsigned, encoding="utf-8")
+    parent.write_text(unsigned, encoding="utf-8")
+    seal.unlink()
+    local = subprocess.run(
+        ["bash", str(MAC / "sign_notarize_local.sh"), str(app), str(tmp_path / "local.zip")],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert local.returncode == 0, local.stdout + local.stderr
+    assert seal.read_text(encoding="utf-8") == _tree_hash(app)
+    assert json.loads(info.read_text(encoding="utf-8"))["mac_signing"] == "signed"
+    assert json.loads(parent.read_text(encoding="utf-8"))["mac_signing"] == "notarized"
+
+
 def test_ci_signing_does_not_put_the_p12_password_on_the_command_line() -> None:
     text = (MAC / "sign_and_notarize.sh").read_text(encoding="utf-8")
     assert '-P "$MACOS_CERT_PASSWORD"' not in text
@@ -564,6 +705,7 @@ def test_ci_signing_does_not_put_the_p12_password_on_the_command_line() -> None:
 
 
 def test_build_and_sign_scripts_record_both_mac_signing_modes() -> None:
+    """MAC-2: the bundle is sealed as signed. notarized is only the parent file, after validate."""
     build = (MAC / "build_app.sh").read_text(encoding="utf-8")
     sign = (MAC / "sign_and_notarize.sh").read_text(encoding="utf-8")
     assert "build_info.py" in build
@@ -571,16 +713,14 @@ def test_build_and_sign_scripts_record_both_mac_signing_modes() -> None:
     assert "Contents/Resources/build_info.json" in build
     assert "$STAGE/build_info.json" in build
     local = (MAC / "sign_notarize_local.sh").read_text(encoding="utf-8")
-    skip_at = sign.index("Signing skipped:")
-    signed_at = sign.index("--set signed")
-    notarized_at = sign.index("--set notarized")
-    seal_at = sign.index("sign_macho \"$APP\"")
-    notary_at = sign.index('xcrun notarytool submit "$ZIP"')
-    validate_at = sign.index('xcrun stapler validate "$APP"')
-    assert "build_info.py" not in sign[: sign.index("if [ \"${SIGN_DRY_RUN:-}\" = \"1\" ]; then")]
-    assert skip_at < signed_at < seal_at < notary_at < validate_at < notarized_at
+    bundle = '"$APP/Contents/Resources/build_info.json"'
+    assert f"--set notarized {bundle}" not in sign
+    assert "--set notarized \"$INFO\"" not in local
+    assert sign.index(f"--set signed {bundle}") < sign.index('sign_macho "$APP"')
+    assert sign.index('xcrun stapler validate "$APP"') < sign.index('--set notarized "$PARENT_INFO"')
     assert local.index("--set signed") < local.index("notarytool submit")
-    assert local.index("stapler validate") < local.index("--set notarized")
+    assert local.index("stapler validate") < local.index('--set notarized "$PARENT_INFO"')
+    assert "build_info.py" not in sign[: sign.index("if [ \"${SIGN_DRY_RUN:-}\" = \"1\" ]; then")]
 
 
 def test_host_conftest_installs_fcntl_before_platform() -> None:

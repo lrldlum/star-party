@@ -90,8 +90,11 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
   The stack then failed with `No module named 'astropy.tests'` because `astropy/__init__.py`
   imports `astropy.tests.runner` at startup. That package is kept; numpy, scipy, and nested
   astropy test data are still removed. The metallib kept is the copy beside `libmlx.dylib`.
-- QA Q-19: `build_info.json` has `mac_signing` `unsigned` or `notarized`. The sign script writes
-  `notarized` only after the secrets check and before the bundle is sealed.
+- `build_info.json` `mac_signing` is `unsigned` after the build, `signed` inside the
+  bundle (written before codesign and never changed after), and `notarized` only in
+  the parent file outside the `.app`, after notarytool and stapler validate succeed.
+  A failed notarization does not say `notarized`. GitHub Actions does not sign;
+  `sign_notarize_local.sh` on the M1 does. `.github/workflows/mac.yml` is dispatch-only.
 - `host/tests` and `host/network/tests` have `__init__.py` so their conftest modules are
   not the bare name `conftest`. `host/platform/tests` has no conftest: host-network removed
   it, and a package marker there imports `host.platform` before the Windows fcntl stand-in

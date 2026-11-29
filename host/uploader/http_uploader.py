@@ -185,6 +185,7 @@ class HttpUploader:
         self._load_session()
         self._migrate_sent_store()
         self._load_queue()
+        self._sweep_partials()
 
     def set_clock(self, now: Callable[[], float], sleep: Callable[[float], None], random_fn: Optional[Callable[[], float]] = None) -> None:
         """Test hook. `sleep` should advance `now` by the same amount."""
@@ -800,6 +801,28 @@ class HttpUploader:
             self._last_error = error
             self._paused_reason = reason
             self.pause_log.append(reason)
+
+    def _sweep_partials(self) -> None:
+        """Drop leftover spool copies from a crash. Queued frames are not .partial files."""
+        spool = self.root / "spool"
+        if not spool.is_dir():
+            return
+        kept: set[Path] = set()
+        for item in self._items:
+            if item.local_path:
+                try:
+                    kept.add(Path(item.local_path).resolve())
+                except OSError:
+                    continue
+        for path in spool.iterdir():
+            if not path.is_file() or not path.name.endswith(".partial"):
+                continue
+            try:
+                if path.resolve() in kept:
+                    continue
+                path.unlink()
+            except OSError:
+                continue
 
     def _load_queue(self) -> None:
         path = self.root / "queue.json"

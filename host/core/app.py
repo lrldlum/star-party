@@ -287,11 +287,25 @@ def _on_tunnel_origin(state: HostState, request: Request) -> bool:
     return origin is not None and port == int(origin)
 
 
+def _global_unicast(text: str) -> str | None:
+    """A Cf-Connecting-IP we will trust: global unicast, after IPv4-mapped unmap."""
+    try:
+        parsed: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(text.strip())
+    except ValueError:
+        return None
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    if not parsed.is_global or parsed.is_multicast or parsed.is_unspecified:
+        return None
+    return str(parsed)
+
+
 def _ip_rate_key(state: HostState, request: Request) -> str:
     if _on_tunnel_origin(state, request):
         connecting = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
-        if connecting:
-            return "ip:" + connecting
+        trusted = _global_unicast(connecting) if connecting else None
+        if trusted:
+            return "ip:" + trusted
     return "ip:" + _client_ip(request)
 
 
@@ -311,7 +325,8 @@ def _public_rate_key(state: HostState, request: Request, invite_token: str | Non
     """A per-token bucket only when the token is one this host issued.
 
     Anything else, including a random bearer, shares the client IP bucket.
-    Cf-Connecting-IP is used only for connections on the tunnel origin port.
+    Cf-Connecting-IP is used only on the tunnel origin, and only when it is a
+    global unicast address. Anything else shares the no-header origin counter.
     """
     if invite_token and _known_invite(state, invite_token):
         return "invite:" + invite_token

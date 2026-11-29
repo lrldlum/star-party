@@ -101,10 +101,11 @@ if ! xcrun stapler validate "$APP"; then
 fi
 spctl -a -vv "$APP"
 codesign --verify --deep --strict "$APP"
-python3 "$SCRIPT_DIR/build_info.py" --set notarized "$INFO"
-if [ -f "$PARENT_INFO" ]; then
-  python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
+# Leave the sealed bundle at mac_signing=signed. Record notarized only beside it.
+if [ ! -f "$PARENT_INFO" ]; then
+  cp "$INFO" "$PARENT_INFO"
 fi
+python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
 
 if [ "$#" -eq 2 ]; then
   ZIP=$2

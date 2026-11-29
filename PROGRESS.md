@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-28 03:00 UTC (cuda-stacker QA eb4ece1 M1-M3 nits, off-live, not deployed)
+Last updated: 2026-11-29 (host-app QA on 9ab8089: MAC-2, NEW-6h, UPL-2; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -232,6 +232,8 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 Progress logs for the host app live in `docs/host-app/progress/` (core: `docs/host-app/progress/core.md`). Design: `docs/host-app/DESIGN.md`.
 
 QA delta on host-core-3 (NEW-16, NEW-17, NEW-6 redeem, NEW-18, NEW-19): upload auth runs before the body is read and bodies are spilled in 64 KiB pieces; the Playwright loop is closed at web-module teardown; junk redeems do not burn a real invite; the tunnel origin port comes from the network manager.
+
+QA on PR #16 head 9ab8089 (CHANGES REQUIRED, small): the Mac sign scripts were rewriting `Contents/Resources/build_info.json` after codesign. The bundle now stays `signed`; `notarized` is only the parent file outside the `.app`, and only after notarytool and stapler validate. Forged non-global Cf-Connecting-IP values on the tunnel origin share the no-header counter. Uploader startup deletes leftover `*.partial` spool files. Live was not touched. Detail is in `docs/host-app/progress/network.md` and `docs/host-app/progress/mac-pkg.md`.
 
 ## Never-touch
 - **CoS's OTA install-page tunnel:** cloudflared 1836272 (`--url http://127.0.0.1:8892`) and HTTP server 1771185.

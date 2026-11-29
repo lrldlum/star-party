@@ -113,57 +113,5 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  sign-notarize:
-    needs: build-and-smoke
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: StarPartyHost-mac-${{ github.sha }}
-          path: ${{ runner.temp }}/unsigned
-
-      - name: Sign and notarize when secrets exist
-        env:
-          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set +x
-          set -euo pipefail
-          ZIP=$(find "$RUNNER_TEMP/unsigned" -name '*.zip' -type f -print -quit)
-          STAGE="$RUNNER_TEMP/sign-stage"
-          mkdir -p "$STAGE"
-          ditto -x -k "$ZIP" "$STAGE"
-          APP=$(find "$STAGE" -name 'Star Party Host.app' -type d -print -quit)
-          PKG=$(dirname "$APP")
-          bash packaging/mac/sign_and_notarize.sh "$APP" "$RUNNER_TEMP/notarization.zip" | tee "$RUNNER_TEMP/sign-log.txt"
-          if grep -q 'Signing skipped:' "$RUNNER_TEMP/sign-log.txt"; then
-            echo "sign_result=skipped" >> "$GITHUB_ENV"
-          else
-            ditto -c -k --keepParent "$PKG" "$RUNNER_TEMP/StarPartyHost-mac-signed.zip"
-            echo "sign_result=signed" >> "$GITHUB_ENV"
-          fi
-
-      - name: Smoke the signed app
-        if: env.sign_result == 'signed'
-        run: |
-          set +x
-          APP=$(find "$RUNNER_TEMP/sign-stage" -name 'Star Party Host.app' -type d -print -quit)
-          python packaging/mac/smoke_test.py --app "$APP" --home "$RUNNER_TEMP/signed-home"
-
-      - uses: actions/upload-artifact@v4
-        if: env.sign_result == 'signed'
-        with:
-          name: StarPartyHost-mac-signed-${{ github.sha }}
-          path: ${{ runner.temp }}/StarPartyHost-mac-signed.zip
-          retention-days: 14
+# Signing and notarization run on Justin's M1 (packaging/mac/sign_notarize_local.sh).
+# This workflow stays manual dispatch only and does not sign.
