@@ -88,6 +88,7 @@ export function renderStacks(stacks, nowMs, party) {
       subs.className = "stack-subs";
       const placeholder = document.createElement("p");
       placeholder.className = "preview-empty";
+      placeholder.dataset.waiting = "1";
       placeholder.textContent = "The first stacked preview appears after 2 frames.";
       const img = document.createElement("img");
       img.className = "preview";
@@ -114,6 +115,12 @@ export function renderStacks(stacks, nowMs, party) {
     const heading = (party && party.target) ? String(party.target) : ((party && party.name) ? String(party.name) : "Tonight's stack");
     card.querySelector(".stack-title").textContent = heading;
     card.querySelector(".stack-subs").textContent = count === 1 ? "1 frame stacked" : `${count} frames stacked`;
+    const placeholder = card.querySelector(".preview-empty");
+    if (placeholder && placeholder.dataset.waiting === "1") {
+      placeholder.textContent = count >= 2
+        ? "Rendering the first preview…"
+        : "The first stacked preview appears after 2 frames.";
+    }
     const link = card.querySelector(".viewer");
     if (stack.party_id == null) {
       show(link, false);

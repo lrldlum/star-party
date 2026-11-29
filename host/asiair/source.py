@@ -385,6 +385,14 @@ class AsiairSourceImpl:
                 if self._stop.is_set():
                     raise Stopped()
                 return
+            stalls = getattr(self, "_stalls", None)
+            if stalls is None:
+                stalls = {}
+                self._stalls = stalls
+            stalls[remote_key] = stalls.get(remote_key, 0) + 1
+            if stalls[remote_key] >= 2:
+                self._ignored.add(remote_key)
+                return
             self._update(last_error=outcome.reason if "header promises" in outcome.reason else "still being written")
             return
         self._pull(item, outcome, remote_key)
@@ -446,6 +454,14 @@ class AsiairSourceImpl:
             raise
         if again.size != stable.size or again.mtime_ns != stable.mtime_ns or spool.stat().st_size != again.size:
             self._discard(spool, meta)
+            stalls = getattr(self, "_stalls", None)
+            if stalls is None:
+                stalls = {}
+                self._stalls = stalls
+            stalls[remote_key] = stalls.get(remote_key, 0) + 1
+            if stalls[remote_key] >= 2:
+                self._ignored.add(remote_key)
+                return
             self._update(last_error="still being written", current_file=None, current_bytes=0, current_total=0)
             return
         if self._seen.known_hash(copied.sha256):

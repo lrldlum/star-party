@@ -231,7 +231,7 @@ class TunnelSupervisor:
                 count = len(self._restart_marks)
                 self._error = (
                     f"The internet link keeps dropping ({count} restarts in 2 min). "
-                    "Guests on this Wi-Fi are not affected."
+                    "Try again when the connection is steady."
                 )
             else:
                 self._state = "starting"

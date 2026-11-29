@@ -104,5 +104,5 @@ export function cacheBust(url, subs, nowMs) {
     return "";
   }
   const join = path.includes("?") ? "&" : "?";
-  return `${path}${join}v=${Number(subs) || 0}&t=${Number(nowMs) || 0}`;
+  return `${path}${join}_=${Number(subs) || 0}-${Number(nowMs) || 0}`;
 }

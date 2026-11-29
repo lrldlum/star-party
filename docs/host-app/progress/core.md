@@ -48,6 +48,8 @@ Oversize uploads are refused before Starlette spools them. Config reloads on the
 ## GUI round host-gui-1
 Guest join uses a dark page with the party name. A host party is `live` for the guest app, and the same-origin page sends the redeem cookie. Pulled ASIAIR frames go through `HostIngest` into the open party's stack. Night mode is a red multiply layer, on after 18:00, toggled with N.
 
+The second pass counts `stacks[].subs` from the stack manifest and increments `frames_received_from_guests` on a guest upload. The uploader takes an flock before it sweeps `.partial` files and binds its port before the worker starts. `sign_notarize_local.sh` picks `StarPartyHost-mac-<git>.zip` and rewrites the parent `build_info` from the bundle. uvicorn runs with `proxy_headers` off, so a rotating `X-Forwarded-For` stays on the loopback lockout. The Mac seal hash is taken at `codesign --force` and ignores the stapled ticket.
+
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.
 - Point `outputs.py` at `Platform.atomic_replace` once that file is in an owned change.

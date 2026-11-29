@@ -25,6 +25,12 @@ export function bindNetwork(onLan, onTunnel) {
     }
     onTunnel(byId("tunnel-toggle").checked);
   });
+  const retry = byId("tunnel-retry");
+  if (retry) {
+    retry.addEventListener("click", () => {
+      if (!rendering) onTunnel(true);
+    });
+  }
   byId("tunnel-copy").addEventListener("click", async () => {
     const url = byId("tunnel-url").textContent;
     const button = byId("tunnel-copy");
@@ -77,9 +83,11 @@ export function renderNetwork(network) {
     if (tunnel.error) {
       error.textContent = String(tunnel.error);
       show(error, true);
+      show(byId("tunnel-retry"), true);
     } else {
       error.textContent = "";
       show(error, false);
+      show(byId("tunnel-retry"), false);
     }
     const restarts = byId("tunnel-restarts");
     const n = Number(tunnel.restarts) || 0;

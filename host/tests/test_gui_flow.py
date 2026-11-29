@@ -95,9 +95,49 @@ def test_browser_guest_sees_a_live_party_not_ended(tmp_path, monkeypatch):
     assert "Join the party" in page.text
 
 
-def test_pulled_frame_is_stacked_in_process(tmp_path, monkeypatch):
+def test_connect_wires_pulled_frames_into_the_stack(tmp_path, monkeypatch):
+    """GUI-3: Connect installs the in-process sink. A fake ASIAIR folder then stacks."""
+    from host.asiair import create_source
+    from host.asiair.tests.support import FAST, write_fits
+
     client = _client(tmp_path, monkeypatch)
     party = _open(client)
+    folder = tmp_path / "usb" / "Autorun" / "Light" / "M42"
+    write_fits(folder / "Light_M42_60.0s_Bin1_gain100_0001.fit", naxis1=16, naxis2=16, pattern=4)
+    data = tmp_path / "home" / "data"
+    client.host_state.asiair = create_source(
+        {**FAST, "folder_fallback": str(tmp_path / "usb"), "manual_only": True},
+        FakePlatform(),
+        data,
+        tmp_path / "home",
+    )
+    connected = client.post("/host/api/asiair/connect", json={})
+    assert connected.status_code == 202, connected.text
+    deadline = __import__("time").time() + 8
+    status = {}
+    while __import__("time").time() < deadline:
+        status = client.get("/host/api/status").json()
+        if (
+            status["ingest"]["frames_pulled"] >= 1
+            and status["ingest"]["frames_uploaded"] >= 1
+            and status["stacks"][0]["subs"] >= 1
+        ):
+            break
+        __import__("time").sleep(0.05)
+    else:
+        raise AssertionError(status["ingest"])
+    client.host_state.asiair.stop()
+    assert status["ingest"]["frames_uploaded"] >= 1
+    assert status["stacks"][0]["stack_id"] == party["stack_id"]
+    from host.core.ingest import guest_frame_count
+    assert status["ingest"]["frames_received_from_guests"] == guest_frame_count()
+
+
+def test_waiting_frames_are_counted_once_and_stacked_survives(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    from host.core.ingest import HostIngest
+    sink = HostIngest(client.host_state)
+    client.host_state.frame_sink = sink
     body = _fits()
     path = Path(tmp_path) / "light.fits"
     path.write_bytes(body)
@@ -110,12 +150,217 @@ def test_pulled_frame_is_stacked_in_process(tmp_path, monkeypatch):
         remote_key="EMMC/light.fits",
         mtime=0.0,
     )
-    from host.core.ingest import HostIngest
-    sink = HostIngest(client.host_state)
-    client.host_state.frame_sink = sink
     sink.accept(frame)
+    sink.accept(frame)
+    waiting = sink.status()
+    assert waiting.queued == 1
+    assert "Open a party" in (waiting.last_error or "")
+    party = _open(client)
+    drained = sink.status()
+    assert drained.queued == 0
+    assert drained.uploaded >= 1
+    again = client.get("/host/api/status").json()
+    assert again["stacks"][0]["subs"] >= 1
+    assert again["stacks"][0]["stack_id"] == party["stack_id"]
+    fresh = HostIngest(client.host_state)
+    client.host_state.frame_sink = fresh
+    restarted = client.get("/host/api/status").json()
+    assert restarted["stacks"][0]["subs"] >= 1
+
+
+def test_preview_url_returns_a_jpeg(tmp_path, monkeypatch):
+    from PIL import Image
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    out = tmp_path / "home" / "data" / "stacks" / party["stack_id"] / "outputs"
+    out.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (8, 8), (180, 40, 40)).save(out / "preview.png")
     status = client.get("/host/api/status").json()
-    assert status["ingest"]["frames_uploaded"] >= 1
-    assert status["ingest"]["last_error"] in {None, ""}
-    assert status["stacks"][0]["subs"] >= 1
-    assert status["stacks"][0]["stack_id"] == party["stack_id"]
+    url = status["stacks"][0]["preview_url"]
+    assert "t=" in url
+    assert "&t=" not in url.split("?", 1)[-1].replace("t=", "", 1)
+    image = client.get(url + "&_=1")
+    assert image.status_code == 200, image.text
+    assert image.headers["content-type"].startswith("image/jpeg")
+    assert image.content[:2] == b"\xff\xd8"
+
+
+def test_open_party_is_migrated_and_a_guest_does_not_create_another(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.db import session
+    from app.models import Device, Party, User
+    from app.security import hash_token
+
+    client = _client(tmp_path, monkeypatch)
+    db = session()
+    host = User(email="legacy-host@localhost", password_hash="!", display_name="Host", share_consent=True)
+    guest = User(email="guest-legacy@localhost", password_hash="!", display_name="Browser guest", share_consent=True)
+    db.add(host)
+    db.add(guest)
+    db.flush()
+    party = Party(
+        host_user_id=host.id,
+        status="open",
+        night_label="Old night",
+        vote_closes_at=datetime.now(timezone.utc),
+        name="Old night",
+    )
+    db.add(party)
+    db.flush()
+    token = "legacy-guest-token"
+    db.add(Device(
+        user_id=guest.id,
+        name="Browser guest",
+        token_hash=hash_token(token),
+        invite_id="inv_legacy",
+        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+    ))
+    db.commit()
+    party_id = party.id
+    db.close()
+    before = client.get("/api/parties/current", headers={"Authorization": f"Bearer {token}"})
+    assert before.status_code == 200, before.text
+    assert before.json()["party"] is None
+    db = session()
+    assert db.get(Party, party_id).status == "open"
+    assert db.query(Party).count() == 1
+    db.close()
+    assert client.host_state.invites.store.migrate_open_parties() == 1
+    listed = client.get("/api/parties", params={"status": "open"}).json()["parties"]
+    assert [row["id"] for row in listed] == [party_id]
+    assert listed[0]["status"] == "live"
+    db = session()
+    assert db.query(Party).count() == 1
+    assert db.get(Party, party_id).host_user_id != guest.id
+    db.close()
+
+
+def test_tunnel_root_is_an_html_page_and_https_cookie_is_secure(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    created = client.post("/host/api/invites", json={"label": "Sam"})
+    token = created.json()["token"]
+    door = client.get("/", headers={"Cf-Connecting-IP": "8.8.8.8", "Accept": "text/html"})
+    assert door.status_code == 200
+    assert "text/html" in door.headers["content-type"]
+    assert "invite QR" in door.text
+    assert "detail" not in door.text
+    dead = client.get("/join", params={"invite": "spi_" + "a" * 32})
+    assert "Ask the host for a new QR" in dead.text
+    assert "Join the party</button>" not in dead.text
+    joined = client.post(
+        "/join",
+        data={"invite": token},
+        headers={"X-Forwarded-Proto": "https"},
+        follow_redirects=False,
+    )
+    assert joined.status_code == 302
+    assert "secure" in joined.headers.get("set-cookie", "").lower()
+    assert party["id"]
+
+
+def test_guest_upload_counts_subs_and_frames_received(tmp_path, monkeypatch):
+    """GUI-3b: stacks[].subs comes from the manifest, and a guest upload increments the counter."""
+    import json
+    import secrets
+
+    from host.core.ingest import guest_frame_count
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    before = guest_frame_count()
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 2})
+    assert created.status_code == 201, created.text
+    token = created.json()["token"]
+    guest = TestClient(client.app, base_url="http://127.0.0.1:32111")
+    joined = guest.post("/join", data={"invite": token}, follow_redirects=False)
+    assert joined.status_code == 302, joined.text
+    body = _fits()
+    upload_id = secrets.token_hex(16)
+    started = guest.post(
+        f"/api/stacks/{party['stack_id']}/subs/stream",
+        json={"upload_id": upload_id, "filename": "light.fits", "size": len(body), "frame_type": "light"},
+    )
+    assert started.status_code == 200, started.text
+    stream = started.json()["token"]
+    appended = guest.put(
+        f"/api/stacks/{party['stack_id']}/subs/stream/{stream}",
+        content=body,
+        headers={"Upload-Offset": "0"},
+    )
+    assert appended.status_code == 200, appended.text
+    done = guest.post(f"/api/stacks/{party['stack_id']}/subs/stream/{stream}/complete")
+    assert done.status_code in {200, 202}, done.text
+    deadline = __import__("time").time() + 8
+    status = {}
+    while __import__("time").time() < deadline:
+        status = client.get("/host/api/status").json()
+        if status["stacks"] and status["stacks"][0]["subs"] >= 1:
+            break
+        __import__("time").sleep(0.05)
+    else:
+        raise AssertionError(status)
+    assert status["ingest"]["frames_received_from_guests"] == before + 1
+    manifest = json.loads(
+        (tmp_path / "home" / "data" / "stacks" / party["stack_id"] / "manifest.json").read_text(encoding="utf-8")
+    )
+    subs = manifest.get("subs") or {}
+    rows = subs.values() if isinstance(subs, dict) else subs
+    accepted = sum(1 for sub in rows if isinstance(sub, dict) and sub.get("status") == "accepted")
+    assert status["stacks"][0]["subs"] == accepted
+
+
+def test_rotating_forwarded_for_does_not_reset_the_lockout(tmp_path, monkeypatch):
+    """NEW-6i: uvicorn must not trust X-Forwarded-For, so rotating it shares one loopback bucket."""
+    import socket
+    import threading
+    import urllib.error
+    import urllib.request
+
+    import uvicorn
+
+    monkeypatch.setenv("STARPARTY_PUBLIC_PER_TOKEN", "2")
+    client = _client(tmp_path, monkeypatch)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    assert port != 8741
+    holder: dict = {}
+    real_init = uvicorn.Server.__init__
+
+    def _init(self, config, *args, **kwargs):
+        real_init(self, config, *args, **kwargs)
+        holder["server"] = self
+        holder["proxy_headers"] = config.proxy_headers
+        holder["forwarded_allow_ips"] = getattr(config, "forwarded_allow_ips", None)
+
+    monkeypatch.setattr(uvicorn.Server, "__init__", _init)
+    from host.core.run import serve
+
+    thread = threading.Thread(target=lambda: serve(client.app, sock), daemon=True)
+    thread.start()
+    deadline = __import__("time").time() + 5
+    while __import__("time").time() < deadline and not getattr(holder.get("server"), "started", False):
+        __import__("time").sleep(0.02)
+    server = holder["server"]
+    assert holder["proxy_headers"] is False
+    codes = []
+    addresses = ("8.8.8.1", "1.1.1.1", "9.9.9.9", "208.67.222.222")
+    try:
+        for address in addresses:
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/host/api/health",
+                headers={"X-Forwarded-For": address},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    codes.append(response.status)
+            except urllib.error.HTTPError as exc:
+                codes.append(exc.code)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+    assert codes[:2] == [200, 200], codes
+    assert 429 in codes[2:], codes

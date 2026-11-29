@@ -220,26 +220,50 @@ class SqliteInviteStore:
         finally:
             db.close()
 
+    def migrate_open_parties(self) -> int:
+        """Parties opened before the live-status change stay usable after an upgrade."""
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.models import Party
+
+        db = session()
+        try:
+            rows = list(db.scalars(select(Party).where(Party.status == "open")).all())
+            for party in rows:
+                party.status = "live"
+            if rows:
+                db.commit()
+            return len(rows)
+        finally:
+            db.close()
+
     def latest_open_party(self) -> Optional[dict]:
         from sqlalchemy import select
 
         from app.db import session
         from app.models import Party, PartyMember
 
+        self.migrate_open_parties()
         db = session()
         try:
             party = db.scalar(select(Party).where(Party.status != "closed").order_by(Party.id.desc()))
             if party is None:
                 return None
             count = len(db.scalars(select(PartyMember).where(PartyMember.party_id == party.id)).all())
+            stack_id = _stack_for_party(party.id)
+            subs = 0
+            if stack_id:
+                from host.core.ingest import stack_accepted
+                subs = stack_accepted(stack_id)
             return {
                 "id": party.id,
                 "name": party.name,
                 "target": party.target_label,
-                "stack_id": _stack_for_party(party.id),
-                "status": "open",
+                "stack_id": stack_id,
+                "status": "open" if party.status != "closed" else "closed",
                 "members": count or 1,
-                "subs": 0,
+                "subs": subs,
             }
         finally:
             db.close()

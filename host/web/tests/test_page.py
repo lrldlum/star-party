@@ -248,7 +248,7 @@ def test_invite_token_is_shown_once_and_revoke_deletes_it(env, shot_dir: Path) -
     if token in page.locator("body").inner_text():
         raise AssertionError("token survived a reload")
     page.locator("button[aria-label='Revoke invite Sam']").click()
-    page.locator("button[aria-label='Revoke invite Sam']").click()
+    page.locator("button[aria-label='Confirm revoke invite Sam']").click()
     _text(page, "revoked")
     deletes = [item for item in env.mock.requests() if item["method"] == "DELETE"]
     if not deletes or "/host/api/invites/" not in deletes[-1]["path"]:

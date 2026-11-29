@@ -101,16 +101,25 @@ if ! xcrun stapler validate "$APP"; then
 fi
 spctl -a -vv "$APP"
 codesign --verify --deep --strict "$APP"
-# Leave the sealed bundle at mac_signing=signed. Record notarized only beside it.
-if [ ! -f "$PARENT_INFO" ]; then
-  cp "$INFO" "$PARENT_INFO"
-fi
+# Leave the sealed bundle at mac_signing=signed. The parent file is a copy of
+# the bundle's build_info, then marked notarized, so version and git stay current.
+cp "$INFO" "$PARENT_INFO"
 python3 "$SCRIPT_DIR/build_info.py" --set notarized "$PARENT_INFO"
 
 if [ "$#" -eq 2 ]; then
   ZIP=$2
 else
-  ZIP=$(find "$(dirname "$APP")" -maxdepth 1 -name 'StarPartyHost-mac-*.zip' -type f -print | head -n 1)
+  GIT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["git"])' "$INFO")
+  ZIP_DIR=$(dirname "$APP")
+  MATCHES=()
+  while IFS= read -r found; do
+    [ -n "$found" ] && MATCHES+=("$found")
+  done < <(find "$ZIP_DIR" -maxdepth 1 -name "StarPartyHost-mac-${GIT}.zip" -type f -print)
+  if [ "${#MATCHES[@]}" -ne 1 ]; then
+    echo "Need exactly one StarPartyHost-mac-${GIT}.zip next to the app (found ${#MATCHES[@]})." >&2
+    exit 1
+  fi
+  ZIP=${MATCHES[0]}
 fi
 if [ -n "${ZIP:-}" ]; then
   STAGE=$(mktemp -d)

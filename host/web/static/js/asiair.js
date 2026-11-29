@@ -116,9 +116,10 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
     if (state === "error") badge.textContent = "▲ Error";
   }
   const waiting = Number(ingest.queue) || 0;
-  if (waiting > 0 && !(Number(ingest.frames_uploaded) > 0)) {
-    const why = ingest.last_error ? `: ${ingest.last_error}` : ".";
-    statusError.textContent = `${waiting} frames are waiting to be stacked${why}`;
+  if (waiting > 0) {
+    const noun = waiting === 1 ? "1 frame is" : `${waiting} frames are`;
+    const why = ingest.last_error ? ` ${ingest.last_error}` : "";
+    statusError.textContent = `${noun} waiting to be stacked.${why}`;
     show(statusError, true);
   }
 }

@@ -22,8 +22,8 @@ def main(argv: list[str] | None = None, *, serve: bool = True) -> HttpUploader:
     home = Path(args.root) if args.root else platform.root_dir()
     home.mkdir(parents=True, exist_ok=True)
     uploader = create_uploader(home / "uploader", platform, _load_config(home))
-    uploader.start()
     url = uploader.open_page()
+    uploader.start()
     print(f"Star Party uploader: {url}", flush=True)
     if not args.no_browser:
         try:

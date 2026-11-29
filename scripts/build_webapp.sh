@@ -22,6 +22,19 @@ unset EXPO_PUBLIC_SMB_BRIDGE
 echo "web export: API=${EXPO_PUBLIC_API_URL:-unset} CONFIG=${EXPO_PUBLIC_CONFIG_URL:-unset}"
 npx expo export --platform web --output-dir "$TMP/export" --clear
 test -f "$TMP/export/index.html"
+python3 - "$TMP/export/index.html" << 'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+html = path.read_text(encoding="utf-8")
+boot = (
+    "<script>try{var n=localStorage.getItem('sp-night');var h=new Date().getHours();"
+    "if(n==='1'||(n!=='0'&&(h>=18||h<6)))document.documentElement.classList.add('night');}"
+    "catch(e){}</script>"
+)
+if "sp-night" not in html and "</head>" in html:
+    html = html.replace("</head>", boot + "</head>", 1)
+    path.write_text(html, encoding="utf-8")
+PY
 rm -rf "$DEST.new"
 cp -a "$TMP/export" "$DEST.new"
 rm -f "$DEST.new/metadata.json"

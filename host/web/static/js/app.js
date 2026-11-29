@@ -302,10 +302,12 @@ function paintPills(status) {
   const lan = status.network && status.network.lan && status.network.lan.enabled;
   const tunnel = status.network && status.network.tunnel && status.network.tunnel.state;
   const subs = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
-  byId("pill-asiair").textContent = `ASIAIR ${air === "connected" ? "●" : "○"} ${air}`;
+  const diskFull = (status.storage && status.storage.full) || (status.asiair && status.asiair.paused_reason === "disk_full") || (status.ingest && status.ingest.paused_reason === "disk_full");
+  const waiting = Number((status.ingest || {}).queue) || 0;
+  byId("pill-asiair").textContent = diskFull ? "ASIAIR ● disk full" : `ASIAIR ${air === "connected" ? "●" : "○"} ${air}`;
   byId("pill-guests").textContent = `Guests ${guests}`;
   byId("pill-link").textContent = `Wi-Fi ${lan ? "● On" : "○ Off"} / Internet ${tunnel === "up" ? "● On" : "○ Off"}`;
-  byId("pill-stack").textContent = `Stack ${subs} subs`;
+  byId("pill-stack").textContent = waiting > 0 ? `Stack ${subs} subs · ${waiting} waiting` : `Stack ${subs} subs`;
 }
 
 function restoreDim() {

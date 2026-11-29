@@ -10,6 +10,7 @@ import json
 import os
 import random
 import socket
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -132,12 +133,32 @@ def _via(base_url: str) -> str:
     return "lan"
 
 
+def _acquire_instance_lock(root: Path):
+    """One uploader per root. Held until stop(). A second launch exits before the spool sweep."""
+    handle = open(root / "uploader.lock", "a+", encoding="utf-8")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            handle.seek(0)
+            handle.write(" ")
+            handle.flush()
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise SystemExit("Star Party uploader is already running.") from None
+    return handle
+
+
 class HttpUploader:
     """FrameSink that uploads to a host. `accept` copies into the spool, then enqueues."""
 
     def __init__(self, root: Path, platform: object, config: Optional[dict] = None) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._instance_lock = _acquire_instance_lock(self.root)
         self.platform = platform
         self.config = dict(config or {})
         self.home = self.root.parent
@@ -346,6 +367,7 @@ class HttpUploader:
         if page is not None and page is not threading.current_thread():
             page.join(timeout=2)
         self._save_queue()
+        self._release_instance_lock()
 
     def connect_asiair(self, manual_host: Optional[str] = None) -> None:
         """Start the read-only ASIAIR source (or the folder fallback) with this uploader as the sink."""
@@ -801,6 +823,25 @@ class HttpUploader:
             self._last_error = error
             self._paused_reason = reason
             self.pause_log.append(reason)
+
+    def _release_instance_lock(self) -> None:
+        handle = getattr(self, "_instance_lock", None)
+        self._instance_lock = None
+        if handle is None:
+            return
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
 
     def _sweep_partials(self) -> None:
         """Drop leftover spool copies from a crash. Queued frames are not .partial files."""

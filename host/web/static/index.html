@@ -7,6 +7,17 @@
   <title>Star Party Host</title>
   <link rel="icon" href="favicon.svg">
   <link rel="stylesheet" href="css/host.css">
+  <script>
+    try {
+      var night = localStorage.getItem("sp-night");
+      var hour = new Date().getHours();
+      if (night === "1" || (night !== "0" && (hour >= 18 || hour < 6))) {
+        document.documentElement.classList.add("night");
+      }
+      var dim = localStorage.getItem("sp-dim");
+      if (dim) document.documentElement.classList.add("dim-" + dim);
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -52,9 +63,9 @@
       <fieldset id="main">
         <p id="waiting">Waiting for status...</p>
         <ol id="checklist" class="checklist">
-          <li id="step-party">1 Name tonight's party</li>
-          <li id="step-asiair">2 Connect your ASIAIR</li>
-          <li id="step-share">3 Invite guests</li>
+          <li id="step-party">Name tonight's party</li>
+          <li id="step-asiair">Connect your ASIAIR</li>
+          <li id="step-share">Invite guests</li>
         </ol>
 
         <section aria-labelledby="computer-heading">
@@ -143,6 +154,7 @@
           <button id="tunnel-copy" type="button" class="secondary" hidden>Copy</button>
           <p id="tunnel-restarts" class="muted" hidden></p>
           <p id="tunnel-error" class="warn" hidden></p>
+          <button id="tunnel-retry" type="button" class="secondary" hidden>Try again</button>
           <p id="hint-firewall" class="note" hidden></p>
           <p id="hint-local-network" class="note" hidden></p>
           <p id="network-error" class="warn" role="alert"></p>

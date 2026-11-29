@@ -408,13 +408,19 @@ def _status(state: HostState) -> dict:
     tunnel["metrics_port"] = resolve_metrics_port(state.config)
     tunnel["origin_port"] = getattr(state.network, "origin_port", None)
     paused = asiair.get("paused_reason") or sink.paused_reason
+    from host.core.ingest import guest_frame_count, stack_accepted
     stacks = []
-    if party:
+    if party and party.get("stack_id"):
+        from app.engine_routes import live_preview_token
+        stack_id = str(party["stack_id"])
+        accepted = stack_accepted(stack_id)
+        if isinstance(state.party, dict):
+            state.party["subs"] = accepted
         stacks.append({
-            "stack_id": party["stack_id"],
+            "stack_id": stack_id,
             "party_id": party["id"],
-            "subs": state.party.get("subs", 0) if state.party else 0,
-            "preview_url": f"/api/stacks/{party['stack_id']}/live/preview.jpg",
+            "subs": accepted,
+            "preview_url": f"/api/stacks/{stack_id}/live/preview.jpg?t={live_preview_token(stack_id)}",
         })
     return {
         "version": state.version,
@@ -443,7 +449,7 @@ def _status(state: HostState) -> dict:
         "ingest": {
             "frames_pulled": asiair.get("frames_pulled", 0),
             "frames_uploaded": sink.uploaded,
-            "frames_received_from_guests": state.guest_frames,
+            "frames_received_from_guests": guest_frame_count(),
             "last_frame_at": asiair.get("last_frame_at"),
             "queue": sink.queued,
             "paused_reason": paused,
@@ -473,6 +479,27 @@ def _host_names(state: HostState) -> set[str]:
         allowed.add(f"127.0.0.1:{state.tunnel_origin_port}")
         allowed.add(f"localhost:{state.tunnel_origin_port}")
     return allowed
+
+
+def _browser_is_on_this_computer(state: HostState, request: Request) -> bool:
+    """Loopback, and not a tunnel hop. cloudflared connects from 127.0.0.1."""
+    if _on_tunnel_origin(state, request):
+        return False
+    for name in TUNNEL_HEADERS:
+        if request.headers.get(name):
+            return False
+    host = request.client.host if request.client else ""
+    return host in {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _request_is_https(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if forwarded == "https":
+        return True
+    visitor = (request.headers.get("cf-visitor") or "").lower()
+    return "https" in visitor
 
 
 def _refuse_off_machine(state: HostState, request: Request) -> None:
@@ -742,7 +769,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         line += f" · {members} {guest_word} here"
         return line
 
-    def _guest_page(invite: str, *, headline: str, lede: str, offer_join: bool) -> HTMLResponse:
+    def _guest_page(invite: str, *, headline: str, lede: str, offer_join: bool, status_code: int = 200) -> HTMLResponse:
         from html import escape
         safe = escape(invite or "", quote=True)
         title = escape(headline)
@@ -758,7 +785,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             "<meta name=\"color-scheme\" content=\"dark\">"
-            "<title>Join the party</title>"
+            f"<title>{title}</title>"
             "<link rel=\"stylesheet\" href=\"/host/css/host.css\">"
             "<script>(function(){try{var n=localStorage.getItem('sp-night');"
             "var h=new Date().getHours();"
@@ -769,18 +796,13 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "<p class=\"muted\">No account needed. Your phone joins as a guest.</p>"
             "</main></body></html>"
         )
-        return HTMLResponse(body)
+        return HTMLResponse(body, status_code=status_code)
 
     def _join_page(invite: str) -> HTMLResponse:
         line = _party_line(invite)
         if line:
             return _guest_page(invite, headline=line, lede="Join this star party on this device.", offer_join=True)
-        return _guest_page(
-            invite,
-            headline="Join this star party",
-            lede="Ask the host to show you their invite QR if this link does not look right.",
-            offer_join=True,
-        )
+        return _join_unusable()
 
     def _join_unusable() -> HTMLResponse:
         return _guest_page(
@@ -811,7 +833,15 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             status = 404 if exc.status == 404 else 410
             return HTMLResponse(_join_unusable().body, status_code=status, media_type="text/html")
         response = RedirectResponse(url=f"/party/{redeemed['party_id']}", status_code=302)
-        response.set_cookie("st_session", redeemed["token"], httponly=True, samesite="lax", path="/", max_age=7 * 86400)
+        response.set_cookie(
+            "st_session",
+            redeemed["token"],
+            httponly=True,
+            samesite="lax",
+            path="/",
+            max_age=7 * 86400,
+            secure=_request_is_https(request),
+        )
         return response
 
     # Junk and other unknown tokens share the client IP. They do not spend a
@@ -891,8 +921,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.middleware("http")
     async def _host_front_door(request: Request, call_next):
         if request.method == "GET" and request.url.path == "/":
-            host = request.client.host if request.client else ""
-            if host in {"127.0.0.1", "::1", "localhost", "testclient"}:
+            if _browser_is_on_this_computer(state, request):
                 return RedirectResponse("/host/", status_code=302)
             return _guest_page(
                 "",
@@ -901,6 +930,21 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
                 offer_join=False,
             )
         return await call_next(request)
+
+    @app.exception_handler(HTTPException)
+    async def _browser_error_page(request: Request, exc: HTTPException):
+        accept = (request.headers.get("accept") or "").lower()
+        path = request.url.path
+        api = path.startswith("/api") or path.startswith("/host/api") or path.startswith("/ws")
+        headers = exc.headers
+        if api or "text/html" not in accept or "application/json" in accept:
+            detail = exc.detail if isinstance(exc.detail, str) else "Something went wrong."
+            return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=headers)
+        detail = exc.detail if isinstance(exc.detail, str) else "Something went wrong."
+        page = _guest_page("", headline="Something went wrong", lede=detail, offer_join=False, status_code=exc.status_code)
+        if headers:
+            page.headers.update(headers)
+        return page
 
     from host.core.upload_guard import install_upload_guard
     install_upload_guard(app, authorize=_upload_authorized)

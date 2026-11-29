@@ -52,7 +52,7 @@ signing and notarization when six secrets are set, unsigned otherwise. CPU only 
 - Real signing cannot be executed here. The secrets are not in the repo. The dry run prints the
   codesign and notarytool commands with the values redacted. CI will skip notarization until Justin
   runs the secret script.
-- Measured `.app` and zip sizes come from the `macos-14` job (this VM is Linux).
+- Measured `.app` and zip sizes come from the manual `macos-15` job (this VM is Linux). The workflow is `workflow_dispatch` only. GitHub retired the `macos-14` image.
 - cloudflared 2026.11.2 `cloudflared-darwin-arm64.tgz` is 19889939 bytes, one member `cloudflared`,
   Mach-O arm64 (`MH_MAGIC_64`, `CPU_TYPE_ARM64`).
 

@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { api, getServer, getToken } from "../../src/api";
+import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
@@ -289,7 +289,8 @@ export default function PartyRoom() {
   // CDS 75b2656 must-fix 7: badges from the frames actually applied (+ kinds the server skipped).
   const myBadges = calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
   // CDS must-fix 6 (design 11): two lines, t1 the rig name (15/600 ink), t2 the badges (11.5 ink3).
-  const calBarT1 = job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : (myRig?.name ?? "Your rig");
+  const phoneGuest = Platform.OS === "web" && isSameOriginWeb();
+  const calBarT1 = phoneGuest ? "Watching live · the stack updates as frames arrive" : job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : (myRig?.name ?? "Your rig");
   const calBarT2 = myBadges.map((b) => b.label).join(" · ");
   const offer = recalibrationOffer(myStack?.calibration_state, data.viewer_id ?? null);
   const calList = (asiairState as any).calibration ?? {};
@@ -313,6 +314,7 @@ export default function PartyRoom() {
 
   const emptyAction = closed ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
     : !isMember ? { label: membershipBusy ? "Joining…" : "Join the party", onPress: handleJoin, testID: "stage-join" }
+    : phoneGuest ? { label: "Watching live · the stack updates as frames arrive", onPress: () => {}, testID: "watching-live" }
     : { label: "Upload from ASIAIR", onPress: openWizard, testID: "open-wizard" };
 
   const meta = (

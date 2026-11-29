@@ -138,26 +138,42 @@ function friendlyExpiry(iso) {
   return `until ${clock} · ${hours} h ${mins} m left`;
 }
 
-function confirmRevoke(id, button) {
+function confirmRevoke(id, button, label) {
   if (button.dataset.confirm !== "1") {
     button.dataset.confirm = "1";
-    button.textContent = "Stop new joins with this invite? Revoke";
+    button.textContent = "Revoke";
+    button.setAttribute("aria-label", `Confirm revoke invite ${label}`);
+    window.setTimeout(() => {
+      if (button.dataset.confirm === "1") {
+        button.dataset.confirm = "";
+        button.textContent = "Revoke";
+        button.setAttribute("aria-label", `Revoke invite ${label}`);
+      }
+    }, 5000);
     return;
   }
   revoke(id, button);
 }
 
+function refreshExpiry() {
+  document.querySelectorAll(".invite-expiry").forEach((node) => {
+    if (node.dataset.expires) node.textContent = ` · ${friendlyExpiry(node.dataset.expires)}`;
+  });
+}
+
 function renderList(invites) {
   const stamp = JSON.stringify(invites);
   if (stamp === listStamp) {
+    refreshExpiry();
     return;
   }
   listStamp = stamp;
   const list = byId("invite-list");
   clear(list);
-  const ended = invites.filter((invite) => invite.state && invite.state !== "active");
+  const revoked = invites.filter((invite) => invite.state === "revoked");
+  const expired = invites.filter((invite) => invite.state && invite.state !== "active" && invite.state !== "revoked");
   const active = invites.filter((invite) => !invite.state || invite.state === "active");
-  if (!active.length && !ended.length) {
+  if (!active.length && !revoked.length && !expired.length) {
     const item = document.createElement("li");
     item.textContent = "No invites yet.";
     list.append(item);
@@ -171,7 +187,14 @@ function renderList(invites) {
     const uses = Number(invite.uses) || 0;
     const maxUses = Number(invite.max_uses) || 0;
     const expires = invite.expires_at ? friendlyExpiry(invite.expires_at) : "";
-    text.textContent = `${label} · ${state} · uses ${uses} of ${maxUses} · expires ${expires}`;
+    text.textContent = `${label} · ${state} · uses ${uses} of ${maxUses}`;
+    if (expires) {
+      const when = document.createElement("span");
+      when.className = "invite-expiry";
+      when.dataset.expires = String(invite.expires_at);
+      when.textContent = ` · ${expires}`;
+      text.append(when);
+    }
     item.append(text);
     if (state === "active" && invite.id) {
       const button = document.createElement("button");
@@ -179,16 +202,35 @@ function renderList(invites) {
       button.className = "danger";
       button.textContent = "Revoke";
       button.setAttribute("aria-label", `Revoke invite ${label}`);
-      button.addEventListener("click", () => confirmRevoke(String(invite.id), button));
+      button.addEventListener("click", () => confirmRevoke(String(invite.id), button, label));
       item.append(button);
     }
     list.append(item);
   });
-  if (ended.length) {
-    const note = document.createElement("li");
-    note.textContent = `Show revoked (${ended.length})`;
-    list.append(note);
-  }
+  appendToggle(list, "revoked", revoked);
+  appendToggle(list, "expired", expired);
+}
+
+function appendToggle(list, kind, rows) {
+  if (!rows.length) return;
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  button.textContent = `Show ${kind} (${rows.length})`;
+  const extra = document.createElement("ul");
+  extra.hidden = true;
+  rows.forEach((invite) => {
+    const row = document.createElement("li");
+    const label = invite.label ? String(invite.label) : "Untitled";
+    row.textContent = `${label} · ${invite.state}`;
+    extra.append(row);
+  });
+  button.addEventListener("click", () => {
+    extra.hidden = !extra.hidden;
+  });
+  item.append(button, extra);
+  list.append(item);
 }
 
 async function revoke(id, button) {

@@ -560,7 +560,10 @@ def _tree_hash(root: Path) -> str:
 
     digest = hashlib.sha256()
     for path in sorted(item for item in root.rglob("*") if item.is_file()):
-        digest.update(path.relative_to(root).as_posix().encode())
+        rel = path.relative_to(root).as_posix()
+        if rel == "Contents/CodeResources" or rel.startswith("Contents/_CodeSignature/"):
+            continue
+        digest.update(rel.encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -581,14 +584,34 @@ def _signing_fakes(tmp_path: Path, *, notary_fails: bool) -> dict[str, str]:
     )
     (bindir / "file").write_text("#!/bin/sh\necho data\nexit 0\n", encoding="utf-8")
     (bindir / "codesign").write_text(
-        "#!/bin/bash\ntarget=\"${@: -1}\"\n"
-        "if [ -d \"$target\" ]; then python3 \"$HASH_TOOL\" \"$target\" > \"$SEAL_HASH\"; fi\nexit 0\n",
+        "#!/bin/bash\n"
+        "target=\"${@: -1}\"\n"
+        "case \" $* \" in\n"
+        "  *\" --force \"*)\n"
+        "    if [ -d \"$target\" ]; then python3 \"$HASH_TOOL\" \"$target\" > \"$SEAL_HASH\"; fi\n"
+        "    ;;\n"
+        "esac\n"
+        "exit 0\n",
         encoding="utf-8",
     )
-    (bindir / "ditto").write_text("#!/bin/bash\ntouch \"${@: -1}\"\nexit 0\n", encoding="utf-8")
+    (bindir / "ditto").write_text(
+        "#!/bin/bash\n"
+        "if [ -n \"$DITTO_LOG\" ]; then printf '%s\\n' \"$*\" >> \"$DITTO_LOG\"; fi\n"
+        "if [ \"$1\" = \"-x\" ]; then mkdir -p \"${@: -1}/Star Party Host.app\"; exit 0; fi\n"
+        "touch \"${@: -1}\"\nexit 0\n",
+        encoding="utf-8",
+    )
     fail = "echo 'notarytool failed' >&2; exit 1" if notary_fails else "exit 0"
     (bindir / "xcrun").write_text(
-        f"#!/bin/sh\nif [ \"$1\" = \"notarytool\" ]; then {fail}; fi\nexit 0\n",
+        "#!/bin/bash\n"
+        f"if [ \"$1\" = \"notarytool\" ]; then {fail}; fi\n"
+        "if [ \"$1\" = \"stapler\" ]; then\n"
+        "  app=\"${@: -1}\"\n"
+        "  mkdir -p \"$app/Contents/_CodeSignature\"\n"
+        "  printf ticket > \"$app/Contents/CodeResources\"\n"
+        "  printf ticket > \"$app/Contents/_CodeSignature/CodeResources\"\n"
+        "fi\n"
+        "exit 0\n",
         encoding="utf-8",
     )
     (bindir / "spctl").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -606,7 +629,10 @@ def _signing_fakes(tmp_path: Path, *, notary_fails: bool) -> dict[str, str]:
         "root = Path(sys.argv[1])\n"
         "digest = hashlib.sha256()\n"
         "for path in sorted(item for item in root.rglob('*') if item.is_file()):\n"
-        "    digest.update(path.relative_to(root).as_posix().encode())\n"
+        "    rel = path.relative_to(root).as_posix()\n"
+        "    if rel == 'Contents/CodeResources' or rel.startswith('Contents/_CodeSignature/'):\n"
+        "        continue\n"
+        "    digest.update(rel.encode())\n"
         "    digest.update(path.read_bytes())\n"
         "sys.stdout.write(digest.hexdigest())\n",
         encoding="utf-8",
@@ -694,6 +720,146 @@ def test_mac2_signed_bundle_is_not_rewritten(tmp_path: Path) -> None:
     assert seal.read_text(encoding="utf-8") == _tree_hash(app)
     assert json.loads(info.read_text(encoding="utf-8"))["mac_signing"] == "signed"
     assert json.loads(parent.read_text(encoding="utf-8"))["mac_signing"] == "notarized"
+
+
+def _local_sign_env(tmp_path: Path, fakes: dict[str, str]) -> dict[str, str]:
+    key = tmp_path / "key.pem"
+    cert = tmp_path / "cert.pem"
+    p12 = tmp_path / "cert.p12"
+    subprocess.run(
+        ["openssl", "req", "-new", "-x509", "-nodes", "-keyout", str(key), "-out", str(cert), "-subj", "/CN=Test", "-days", "1"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["openssl", "pkcs12", "-export", "-inkey", str(key), "-in", str(cert), "-out", str(p12), "-passout", "pass:test-p12-secret"],
+        check=True,
+        capture_output=True,
+    )
+    encoded = subprocess.run(
+        ["python3", "-c", "import sys,base64; sys.stdout.buffer.write(base64.b64encode(sys.stdin.buffer.read()))"],
+        check=True,
+        capture_output=True,
+        input=p12.read_bytes(),
+    )
+    return {
+        "PATH": f"{fakes['bindir']}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "SECURITY_ARGV": str(tmp_path / "security-argv.txt"),
+        "HASH_TOOL": fakes["hasher"],
+        "SEAL_HASH": str(tmp_path / "seal-hash.txt"),
+        "MACOS_CERT_P12_BASE64": encoded.stdout.decode("ascii"),
+        "MACOS_CERT_PASSWORD": "test-p12-secret",
+        "ASC_KEY_ID": "KEYID",
+        "ASC_ISSUER_ID": "ISSUER",
+        "ASC_KEY_P8_BASE64": encoded.stdout.decode("ascii"),
+        "APPLE_TEAM_ID": "TEAMID1234",
+        "STARPARTY_SIGN_IDENTITY": "Developer ID Application: Test",
+    }
+
+
+def test_local_sign_picks_the_zip_for_this_git_and_rewrites_parent_info(tmp_path: Path) -> None:
+    """MAC-3: no zip argument selects StarPartyHost-mac-<git>.zip, and the parent build_info is rewritten."""
+    import json
+
+    app = tmp_path / "Star Party Host.app"
+    info = app / "Contents" / "Resources" / "build_info.json"
+    info.parent.mkdir(parents=True)
+    info.write_text(
+        json.dumps({"version": "0.1.0", "git": "abc123", "arch": "arm64", "mac_signing": "unsigned"}) + "\n",
+        encoding="utf-8",
+    )
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    (app / "Contents" / "MacOS" / "host").write_bytes(b"binary")
+    parent = tmp_path / "build_info.json"
+    parent.write_text(
+        json.dumps({"version": "9.9.9", "git": "stale", "arch": "arm64", "mac_signing": "notarized"}) + "\n",
+        encoding="utf-8",
+    )
+    current = tmp_path / "StarPartyHost-mac-abc123.zip"
+    old = tmp_path / "StarPartyHost-mac-stale.zip"
+    current.write_bytes(b"current")
+    old.write_bytes(b"old")
+    fakes = _signing_fakes(tmp_path, notary_fails=False)
+    env = _local_sign_env(tmp_path, fakes)
+    log = tmp_path / "ditto.log"
+    env["DITTO_LOG"] = str(log)
+    proc = subprocess.run(
+        ["bash", str(MAC / "sign_notarize_local.sh"), str(app)],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    written = json.loads(parent.read_text(encoding="utf-8"))
+    assert written["git"] == "abc123"
+    assert written["version"] == "0.1.0"
+    assert written["mac_signing"] == "notarized"
+    assert old.read_bytes() == b"old"
+    assert f"zip={current}" in proc.stdout
+
+    # find -name treats the git field as a pattern, so two archives must fail closed.
+    info.write_text(
+        json.dumps({"version": "0.1.0", "git": "*", "arch": "arm64", "mac_signing": "unsigned"}) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "StarPartyHost-mac-one.zip").write_bytes(b"a")
+    (tmp_path / "StarPartyHost-mac-two.zip").write_bytes(b"b")
+    log.write_text("", encoding="utf-8")
+    many = subprocess.run(
+        ["bash", str(MAC / "sign_notarize_local.sh"), str(app)],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert many.returncode == 1, many.stdout + many.stderr
+    assert "exactly one" in many.stderr
+    assert (tmp_path / "StarPartyHost-mac-one.zip").read_bytes() == b"a"
+    assert (tmp_path / "StarPartyHost-mac-two.zip").read_bytes() == b"b"
+    assert "StarPartyHost-mac-one.zip" not in log.read_text(encoding="utf-8")
+
+
+def test_a_write_after_signing_fails_the_seal(tmp_path: Path) -> None:
+    """QA-TEST-MAC2: the seal is the tree at codesign --force. A later write no longer matches."""
+    import json
+
+    app = tmp_path / "Star Party Host.app"
+    info = app / "Contents" / "Resources" / "build_info.json"
+    info.parent.mkdir(parents=True)
+    info.write_text(
+        json.dumps({"version": "0.1.0", "git": "abc", "arch": "arm64", "mac_signing": "unsigned"}) + "\n",
+        encoding="utf-8",
+    )
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    (app / "Contents" / "MacOS" / "host").write_bytes(b"binary")
+    parent = tmp_path / "build_info.json"
+    parent.write_text(info.read_text(encoding="utf-8"), encoding="utf-8")
+    fakes = _signing_fakes(tmp_path, notary_fails=False)
+    script = (MAC / "sign_notarize_local.sh").read_text(encoding="utf-8")
+    mutated = script.replace(
+        'sign_macho "$APP"\n',
+        'sign_macho "$APP"\nprintf mutated >> "$APP/Contents/MacOS/host"\n',
+        1,
+    )
+    path = tmp_path / "sign_notarize_local.sh"
+    path.write_text(mutated, encoding="utf-8")
+    path.chmod(0o755)
+    (tmp_path / "build_info.py").symlink_to(MAC / "build_info.py")
+    (tmp_path / "entitlements.plist").symlink_to(MAC / "entitlements.plist")
+    env = _local_sign_env(tmp_path, fakes)
+    proc = subprocess.run(
+        ["bash", str(path), str(app), str(tmp_path / "local.zip")],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    seal = (tmp_path / "seal-hash.txt").read_text(encoding="utf-8")
+    assert seal != _tree_hash(app)
+    assert b"mutated" in (app / "Contents" / "MacOS" / "host").read_bytes()
 
 
 def test_ci_signing_does_not_put_the_p12_password_on_the_command_line() -> None:

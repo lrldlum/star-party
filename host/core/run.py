@@ -101,7 +101,14 @@ def serve(app, sock, state=None) -> None:
     from host.core.lan_bind import LanListener
 
     port = chosen_port(sock)
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        access_log=False,
+        proxy_headers=False,
+    )
     server = uvicorn.Server(config)
     listener = None
     sockets = [sock]

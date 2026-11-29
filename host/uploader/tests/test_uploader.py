@@ -328,6 +328,37 @@ def test_restart_false_unless_size_disagrees(rig):
     assert host.subs[item.sha256]["sha256"] == item.sha256
 
 
+def test_second_launch_leaves_the_live_partial_alone(tmp_path):
+    """UPL-3: the instance lock is taken before the spool sweep."""
+    root = tmp_path / "uploader"
+    first = create_uploader(root, FakePlatform(tmp_path), {"schema_version": 1})
+    partial = root / "spool" / "live.partial"
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_bytes(b"keep-me")
+    with pytest.raises(SystemExit, match="already running"):
+        create_uploader(root, FakePlatform(tmp_path), {"schema_version": 1})
+    assert partial.read_bytes() == b"keep-me"
+    first.stop()
+    second = create_uploader(root, FakePlatform(tmp_path), {"schema_version": 1})
+    second.stop()
+
+
+def test_the_status_port_is_bound_before_the_worker_starts(tmp_path, monkeypatch):
+    started: list[str] = []
+
+    def _start(self) -> None:
+        started.append("start")
+
+    def _busy(self, port=None) -> str:
+        raise SystemExit("port busy")
+
+    monkeypatch.setattr("host.uploader.http_uploader.HttpUploader.start", _start)
+    monkeypatch.setattr("host.uploader.http_uploader.HttpUploader.open_page", _busy)
+    with pytest.raises(SystemExit, match="port busy"):
+        main(["--root", str(tmp_path), "--no-browser"], serve=False)
+    assert started == []
+
+
 def test_no_duplicates_across_restart_and_rename(rig):
     up, host, root = rig["up"], rig["host"], rig["root"]
     token = invite(5)

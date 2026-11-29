@@ -528,6 +528,9 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
                 raise HTTPException(exc.code, str(exc))
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
         _schedule_integrate(stack_id, rec["id"])
+    if rec.get("status") not in {"failed", "rejected"} and not rec.get("duplicate"):
+        from host.core.ingest import note_guest_frame
+        note_guest_frame(who)
     return {"sub": rec, "version": s.m["version"]}
 
 
@@ -796,6 +799,8 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
             _inflight[stack_id][digest] = pending
             version = s.m["version"]
         _enqueue_ingest(stack_id, digest)
+        from host.core.ingest import note_guest_frame
+        note_guest_frame(who)
         return JSONResponse({"sub": pending, "version": version, "processing": True}, status_code=202)
     finally:
         if tmp_name and os.path.exists(tmp_name):
