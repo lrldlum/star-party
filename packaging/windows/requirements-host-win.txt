@@ -1,0 +1,28 @@
+# Star Party Host (Windows x64, Python 3.11-3.13).
+# Backend requirements minus psycopg and boto3, plus SMB, discovery, and the CUDA wheels.
+# numpy/scipy/astropy/sep/CuPy pins match backend/requirements.txt and
+# backend/tools/cuda_bench/requirements-win.txt. setup.bat -CpuOnly skips the CUDA lines.
+fastapi==0.162.7
+uvicorn==0.54.0
+websockets==15.0.1
+python-multipart==0.0.33
+SQLAlchemy==2.1.8
+bcrypt==5.0.0
+PyJWT==2.15.1
+astropy==8.0.2
+numpy==2.1.3
+scipy==1.18.1 ; python_version >= "3.12"
+scipy==1.15.3 ; python_version < "3.12"
+sep==1.4.1
+reproject==0.21.0
+shapely==2.2.0
+pillow==13.0.0
+httpx==0.28.1
+Jinja2==3.1.6
+pytest==9.2.0
+tifffile==2026.11.12
+smbprotocol==1.17.0
+zeroconf==0.154.0
+# CuPy for CUDA 12.x. [ctk] pulls NVIDIA's CUDA runtime wheels, so no CUDA Toolkit install.
+cupy-cuda12x[ctk]==14.2.0
+cuda-toolkit==12.9.2

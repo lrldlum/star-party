@@ -1,0 +1,69 @@
+name: windows
+
+on:
+  pull_request:
+    branches: [host-app-alpha]
+  push:
+    branches: [host-win-pkg]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  win-pkg:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/windows/requirements-host-win.txt
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\pip-cache
+          key: ${{ runner.os }}-pip-hostwin-${{ hashFiles('packaging/windows/requirements-host-win.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-hostwin-
+
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pytest==9.2.0
+          python -m pytest host/platform/tests packaging/windows/tests -q --tb=short
+
+      - name: Build the zip
+        shell: pwsh
+        run: python packaging/windows/build_zip.py --out "$env:RUNNER_TEMP\starparty-zip"
+
+      - name: Upload the zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarPartyHost-win-${{ github.sha }}
+          path: ${{ runner.temp }}\starparty-zip\*.zip
+          if-no-files-found: error
+
+      - name: CPU install and smoke
+        shell: pwsh
+        env:
+          PIP_CACHE_DIR: ${{ runner.temp }}\pip-cache
+        run: |
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\starparty-zip\*.zip" | Select-Object -First 1
+          python packaging/windows/smoke_test.py --zip $zip.FullName --log-dir "$env:RUNNER_TEMP\smoke-logs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-logs-${{ github.sha }}
+          path: ${{ runner.temp }}\smoke-logs
+          if-no-files-found: ignore
