@@ -1,0 +1,227 @@
+"""The only module that calls smbclient.
+
+Guest logon is register_session. File operations are scandir and open_file(mode="rb").
+smbclient.stat is not used: its compound query resets the impacket test server, and the
+directory listing already carries size and mtime.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import smbclient
+from smbprotocol.exceptions import SMBAuthenticationError
+from smbprotocol.header import NtStatus
+
+from host.asiair.errors import SmbLinkError, SmbLoginError, is_missing, raise_translated
+from host.asiair.share import DirEnt, ShareStat, safe_relative
+
+log = logging.getLogger("host.asiair")
+
+
+def _unc(host: str, share: str, path: str) -> str:
+    rel = safe_relative(path).replace("/", "\\")
+    root = f"\\\\{host}\\{share}"
+    return root if not rel else root + "\\" + rel
+
+
+def drop_smb_cache(host: str | None, port: int, cache: dict | None = None) -> None:
+    """Forget a dead session. An RST leaves the pool pointing at a closed socket."""
+    delete = getattr(smbclient, "delete_session", None)
+    if delete is not None and host:
+        try:
+            delete(host, port=port, connection_cache=cache)
+        except Exception as exc:
+            log.warning("SMB session drop failed: %s", exc)
+    reset = getattr(smbclient, "reset_connection_cache", None)
+    if reset is None:
+        return
+    try:
+        reset(fail_on_error=False)
+    except TypeError:
+        try:
+            reset()
+        except Exception as exc:
+            log.warning("SMB cache reset failed: %s", exc)
+    except Exception as exc:
+        log.warning("SMB cache reset failed: %s", exc)
+
+
+def _guest_ready() -> None:
+    config = getattr(smbclient, "ClientConfig", None)
+    if not isinstance(config, type):
+        return
+    cfg = config()
+    # Guest sessions have no signing key. This flag is client-local.
+    cfg.require_secure_negotiate = False
+
+
+class SmbSession:
+    """One guest session. Closing it drops the cached connection."""
+
+    def __init__(self, host: str, port: int = 445) -> None:
+        self.host = host
+        self.port = port
+        self._cache: dict = {}
+        self._ready = False
+
+    def kwargs(self) -> dict:
+        return {
+            "username": "guest",
+            "password": "",
+            "port": self.port,
+            "require_signing": False,
+            "auth_protocol": "ntlm",
+            "connection_cache": self._cache,
+            "connection_timeout": 8,
+        }
+
+    def _login(self) -> None:
+        if self._ready:
+            return
+        _guest_ready()
+        register = getattr(smbclient, "register_session", None)
+        if register is None:
+            self._ready = True
+            return
+        try:
+            register(
+                self.host,
+                username="guest",
+                password="",
+                port=self.port,
+                require_signing=False,
+                auth_protocol="ntlm",
+                connection_cache=self._cache,
+            )
+        except SMBAuthenticationError as exc:
+            raise SmbLoginError("SMB login failed") from exc
+        except Exception as exc:
+            if getattr(exc, "ntstatus", None) == NtStatus.STATUS_LOGON_FAILURE:
+                raise SmbLoginError("SMB login failed") from exc
+            link = exc
+            try:
+                raise_translated(exc)
+            except SmbLoginError:
+                raise
+            except FileNotFoundError:
+                raise SmbLoginError("SMB login failed") from link
+            except SmbLinkError:
+                raise
+        self._ready = True
+
+    def close(self) -> None:
+        key = f"{self.host.lower()}:{self.port}"
+        conn = self._cache.pop(key, None)
+        cache = self._cache
+        self._cache = {}
+        self._ready = False
+        drop_smb_cache(self.host, self.port, cache)
+        if conn is not None:
+            try:
+                conn.disconnect(close=True, timeout=0.5)
+            except Exception as exc:
+                log.warning("SMB disconnect failed: %s", exc)
+
+    def matching_shares(self, names: list[str]) -> list[str]:
+        self._login()
+        found: list[str] = []
+        for name in names:
+            try:
+                SmbShare(self, name).scandir("")
+            except SmbLoginError:
+                raise
+            except FileNotFoundError:
+                continue
+            except SmbLinkError:
+                if found:
+                    return found
+                raise
+            else:
+                found.append(name)
+        return found
+
+    def open_share(self, name: str) -> "SmbShare":
+        self._login()
+        return SmbShare(self, name)
+
+
+class SmbShare:
+    def __init__(self, session: SmbSession, name: str) -> None:
+        self._session = session
+        self.name = name
+
+    def _path(self, path: str) -> str:
+        return _unc(self._session.host, self.name, path)
+
+    def stat(self, path: str) -> ShareStat:
+        rel = safe_relative(path)
+        if not rel:
+            self.scandir("")
+            return ShareStat(size=0, mtime_ns=0, is_dir=True)
+        parent, _, name = rel.rpartition("/")
+        for entry in self.scandir(parent):
+            if entry.name == name:
+                return entry_to_stat(entry)
+        raise FileNotFoundError(path)
+
+    def scandir(self, path: str) -> list[DirEnt]:
+        self._session._login()
+        try:
+            handle = smbclient.scandir(self._path(path), **self._session.kwargs())
+            out: list[DirEnt] = []
+            try:
+                for entry in handle:
+                    out.append(_dirent(entry))
+            finally:
+                closer = getattr(handle, "close", None)
+                if closer is not None:
+                    closer()
+            return out
+        except (SmbLinkError, SmbLoginError, FileNotFoundError):
+            raise
+        except Exception as exc:
+            raise_translated(exc)
+            raise
+
+    def open_rb(self, path: str):
+        self._session._login()
+        try:
+            return smbclient.open_file(
+                self._path(path),
+                mode="rb",
+                share_access="rwd",
+                buffering=0,
+                **self._session.kwargs(),
+            )
+        except Exception as exc:
+            raise_translated(exc)
+            raise
+
+
+def entry_to_stat(entry: DirEnt) -> ShareStat:
+    return ShareStat(size=entry.size, mtime_ns=entry.mtime_ns, is_dir=entry.is_dir)
+
+
+def _dirent(entry) -> DirEnt:
+    info = getattr(entry, "_dir_info", None)
+    if info is None:
+        st = entry.stat()
+        return DirEnt(
+            name=entry.name,
+            is_dir=bool(entry.is_dir()),
+            size=int(st.st_size),
+            mtime_ns=int(getattr(st, "st_mtime_ns", 0) or 0),
+        )
+    attrs = int(getattr(info, "file_attributes", 0) or 0)
+    when = getattr(info, "last_write_time", None)
+    if hasattr(when, "timestamp"):
+        mtime_ns = int(when.timestamp() * 1_000_000_000)
+    else:
+        mtime_ns = 0
+    return DirEnt(
+        name=entry.name,
+        is_dir=bool(attrs & 0x10),
+        size=int(getattr(info, "end_of_file", 0) or 0),
+        mtime_ns=mtime_ns,
+    )

@@ -39,16 +39,18 @@ def test_asiair_stub_script():
 def test_factories_fall_back(tmp_path, monkeypatch):
     monkeypatch.delenv("HOST_STUBS", raising=False)
     platform = FakePlatform()
-    assert isinstance(
-        load_asiair({}, platform, tmp_path, tmp_path, stubs=False), StubAsiairSource
-    )
+    # Both packages are present. HOST_STUBS=1 still returns the stubs.
+    from host.asiair import create_source
     from host.network.manager import NetworkManager
 
+    loaded = load_asiair({}, platform, tmp_path, tmp_path, stubs=False)
+    assert type(loaded) is type(create_source({}, platform, tmp_path, tmp_path))
     wired = load_network({}, platform, 9, stubs=False)
     assert isinstance(wired, NetworkManager)
     assert wired.port == 9
     assert wired.bind_addresses() == [("127.0.0.1", 9)]
     assert isinstance(load_uploader(tmp_path, platform, {}, stubs=False), StubUploader)
     monkeypatch.setenv("HOST_STUBS", "1")
+    assert isinstance(load_asiair({}, platform, tmp_path, tmp_path, stubs=False), StubAsiairSource)
     assert isinstance(load_network({}, platform, 9, stubs=False), StubNetworkManager)
     assert isinstance(load_network({}, platform, 9, stubs=True), StubNetworkManager)
