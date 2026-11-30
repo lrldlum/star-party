@@ -142,7 +142,7 @@ class InviteBook:
         }
 
     def _load_store(self) -> None:
-        invites, devices = self.store.load()
+        invites, devices = self.store.load(session_days=self.guest_session_days)
         for row in invites:
             self._by_id[row["id"]] = row
             self._by_hash[row["token_hash"]] = row["id"]
@@ -200,12 +200,18 @@ class InviteBook:
             "expires_at": _iso(self.devices[token_hash(device)]["expires_at"]),
         }
 
-    def token_usable(self, device_token: str) -> bool:
-        row = self.devices.get(token_hash(device_token or ""))
-        if row is None or row["revoked"]:
+    def device_ok(self, row: dict) -> bool:
+        """A guest device is usable only until its real expiry. None is not forever."""
+        if row.get("revoked"):
             return False
         expires = row.get("expires_at")
-        if expires is not None and self.now() >= expires:
+        if expires is None:
+            return False
+        return self.now() < expires
+
+    def token_usable(self, device_token: str) -> bool:
+        row = self.devices.get(token_hash(device_token or ""))
+        if row is None or not self.device_ok(row):
             return False
         invite = self._by_id.get(row.get("invite_id"))
         if invite is not None and self._sessions_ended(invite):
@@ -259,7 +265,9 @@ class InviteBook:
             self._drop_devices(invite_id)
         row["revoked_at"] = None
         if self.store is not None:
-            self.store.restore_invite(invite_id, drop_devices=ended)
+            self.store.restore_invite(
+                invite_id, drop_devices=ended, session_days=self.guest_session_days,
+            )
         return True
 
     def _drop_devices(self, invite_id: str) -> None:

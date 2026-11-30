@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import secrets
 
+import pytest
 from fastapi.testclient import TestClient
 
 from host.core.app import build_state, create_app
@@ -239,3 +240,145 @@ def test_undo_clears_the_expiry_stamped_by_a_refused_upload(tmp_path, monkeypatc
     assert restarted.post("/host/api/session", json={"key": restarted.host_key}).status_code == 200
     assert restarted.get("/api/me", headers=headers).status_code == 200
     _stream(restarted, stack_id, device, body)
+
+
+def _device_expiry(token: str):
+    from sqlalchemy import select
+
+    from app.db import session
+    from app.models import Device
+    from app.security import hash_token
+
+    db = session()
+    try:
+        row = db.scalar(select(Device).where(Device.token_hash == hash_token(token)))
+        assert row is not None
+        value = row.expires_at
+        if value is not None and value.tzinfo is None:
+            from datetime import timezone
+            value = value.replace(tzinfo=timezone.utc)
+        return value
+    finally:
+        db.close()
+
+
+def test_undo_keeps_the_original_device_expiry(tmp_path, monkeypatch):
+    """Revoke must not replace the guest's expiry, and Undo must put that same value back."""
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "60")
+    client = _client(tmp_path, monkeypatch)
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    party = client.put("/host/api/party", json={"name": "Friday", "target": "M42"})
+    assert party.status_code == 200, party.text
+    stack_id = party.json()["party"]["stack_id"]
+    made = client.post("/host/api/invites", json={"max_uses": 2, "label": "Sam"})
+    assert made.status_code == 201, made.text
+    redeemed = client.post(
+        "/host/api/public/redeem",
+        json={"token": made.json()["token"], "device_name": "Sam"},
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    device = redeemed.json()["token"]
+    original = _device_expiry(device)
+    assert original is not None
+    assert client.delete(f"/host/api/invites/{made.json()['id']}").status_code == 200
+    refused = client.post(
+        f"/api/stacks/{stack_id}/subs/stream",
+        json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": 10, "frame_type": "light"},
+        headers={"Authorization": f"Bearer {device}"},
+    )
+    assert refused.status_code == 401
+    assert _device_expiry(device) == original
+    assert client.post(f"/host/api/invites/{made.json()['id']}/restore", json={}).status_code == 200
+    assert _device_expiry(device) == original
+    restarted = _client(tmp_path, monkeypatch)
+    assert restarted.post("/host/api/session", json={"key": restarted.host_key}).status_code == 200
+    assert _device_expiry(device) == original
+
+
+def test_a_passed_expiry_stays_refused_during_undo(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.main import me
+
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "60")
+    client = _client(tmp_path, monkeypatch)
+    client.app.add_api_route("/api/me", me, methods=["GET"])
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    party = client.put("/host/api/party", json={"name": "Friday", "target": "M42"})
+    assert party.status_code == 200, party.text
+    made = client.post("/host/api/invites", json={"max_uses": 2, "label": "Sam"})
+    assert made.status_code == 201, made.text
+    redeemed = client.post(
+        "/host/api/public/redeem",
+        json={"token": made.json()["token"], "device_name": "Sam"},
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    device = redeemed.json()["token"]
+    from app.db import session
+    from app.models import Device
+    from app.security import hash_token
+    from sqlalchemy import select
+    db = session()
+    try:
+        live = db.scalar(select(Device).where(Device.token_hash == hash_token(device)))
+        live.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+    finally:
+        db.close()
+    assert client.delete(f"/host/api/invites/{made.json()['id']}").status_code == 200
+    me_resp = client.get("/api/me", headers={"Authorization": f"Bearer {device}"})
+    assert me_resp.status_code == 401, me_resp.text
+
+
+def test_a_guest_with_no_expiry_does_not_resolve(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.db import session
+    from app.models import Device, User
+    from app.security import hash_token, resolve_user
+    from starlette.requests import Request
+
+    monkeypatch.setenv("HOST_MODE", "1")
+    client = _client(tmp_path, monkeypatch)
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    client.put("/host/api/party", json={"name": "Friday", "target": "M42"})
+    db = session()
+    try:
+        user = User(email="guest@example.com", password_hash="!", display_name="Guest", share_consent=True)
+        db.add(user)
+        db.flush()
+        db.add(Device(
+            user_id=user.id, name="phone", token_hash=hash_token("bare-token"),
+            invite_id="inv_legacy", expires_at=None,
+        ))
+        db.commit()
+    finally:
+        db.close()
+    scope = {
+        "type": "http", "http_version": "1.1", "method": "GET", "scheme": "http",
+        "path": "/api/me", "raw_path": b"/api/me", "query_string": b"",
+        "headers": [(b"authorization", b"Bearer bare-token")],
+        "client": ("127.0.0.1", 1), "server": ("test", 80),
+    }
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as denied:
+        db = session()
+        try:
+            resolve_user(db, Request(scope))
+        finally:
+            db.close()
+    assert denied.value.status_code == 401
+    from host.core.invite_store import SqliteInviteStore
+    assert SqliteInviteStore().migrate_null_guest_expiry(7) == 1
+    row = session()
+    try:
+        from sqlalchemy import select
+        device = row.scalar(select(Device).where(Device.token_hash == hash_token("bare-token")))
+        assert device.expires_at is not None
+        expiry = device.expires_at
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        assert expiry > datetime.now(timezone.utc)
+        assert expiry < datetime.now(timezone.utc) + timedelta(days=8)
+    finally:
+        row.close()

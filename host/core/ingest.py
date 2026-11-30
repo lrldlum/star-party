@@ -20,6 +20,34 @@ log = logging.getLogger("stacktogether.host")
 _RETRY = {429, 500, 502, 503, 507}
 
 
+def _spooled_name(sha: str, remote_key: str, name: str) -> str:
+    """`<sha>__<origin>.fits`. Slashes become ~ so a lost sidecar can still name the light."""
+    raw = (remote_key or name or "frame.fits").replace("\\", "/")
+    safe = raw.replace("/", "~").replace("__", "_")
+    safe = "".join(ch if ch.isalnum() or ch in "._~-" else "_" for ch in safe)
+    if not safe.lower().endswith((".fit", ".fits", ".fts")):
+        safe += ".fits"
+    if len(safe) > 160:
+        safe = safe[-160:]
+    return f"{sha}__{safe}"
+
+
+def _origin_from_spool_name(filename: str) -> tuple[str | None, str]:
+    ext = ""
+    stem = filename
+    for candidate in (".fits", ".fit", ".fts"):
+        if filename.lower().endswith(candidate):
+            ext = filename[-len(candidate):]
+            stem = filename[: -len(candidate)]
+            break
+    if "__" not in stem:
+        return None, filename
+    sha, encoded = stem.split("__", 1)
+    if len(sha) == 64 and all(ch in "0123456789abcdef" for ch in sha):
+        return sha, encoded.replace("~", "/") + ext
+    return None, filename
+
+
 def _shutdown_error(exc: BaseException) -> bool:
     """An executor or interpreter that is already closing is not a bad frame."""
     text = str(exc).lower()
@@ -124,6 +152,7 @@ class HostIngest:
 
     def _drop_spool(self, frame: PulledFrame) -> None:
         frame.local_path.unlink(missing_ok=True)
+        frame.local_path.with_name(frame.local_path.name + ".json").unlink(missing_ok=True)
         frame.local_path.with_suffix(".json").unlink(missing_ok=True)
 
     def start(self) -> None:
@@ -385,7 +414,7 @@ class HostIngest:
         }
         partial = dest.with_name(dest.name + ".json.partial")
         partial.write_text(json.dumps(payload), encoding="utf-8")
-        os.replace(partial, dest.with_suffix(".json"))
+        os.replace(partial, dest.with_name(dest.name + ".json"))
 
     def _quarantine(self, *paths: Path, reason: str) -> None:
         folder = self._spool_dir().parent / "quarantine"
@@ -399,36 +428,78 @@ class HostIngest:
             except OSError as exc:
                 log.warning("host ingest could not quarantine %s: %s", path.name, exc)
 
+    def _ensure_light_keyword(self, path: Path) -> bool:
+        """Put IMAGETYP in the first header block, in front of END, without moving the image."""
+        try:
+            blob = bytearray(path.read_bytes())
+        except OSError:
+            return False
+        if len(blob) < 2880 or not bytes(blob).startswith(b"SIMPLE"):
+            return False
+        if b"IMAGETYP" in bytes(blob[:2880]):
+            return True
+        end_at = bytes(blob[:2880]).find(b"END")
+        if end_at < 0 or end_at % 80 != 0 or end_at + 160 > 2880:
+            return False
+        card = b"IMAGETYP= 'Light'".ljust(80)
+        blob[end_at:2880] = card + bytes(blob[end_at:2880 - 80])
+        try:
+            path.write_bytes(blob)
+        except OSError:
+            return False
+        return True
+
+    def _light_from_origin(self, origin: str, header: bytes) -> bool:
+        """Header, then Light_ (and the other name rules), then an ASIAIR light folder."""
+        try:
+            from host.asiair.identify import identify
+            from host.asiair.names import calibration_kind_of
+        except Exception:
+            return False
+        decision = identify(origin, header)
+        if decision.header == "light":
+            return True
+        if decision.header not in (None, ""):
+            return False
+        name = Path(origin).name.lower()
+        if name.startswith("light"):
+            return True
+        if calibration_kind_of(origin):
+            return False
+        parts = [part.lower() for part in origin.replace("\\", "/").split("/")[:-1]]
+        return "light" in parts or "lights" in parts
+
     def _frame_from_file(self, path: Path) -> PulledFrame | None:
-        """Rebuild a spool record from the FITS header, or from the filename when the header has no type."""
+        """Rebuild a spool record from the header, the saved original name, or an ASIAIR light folder."""
         try:
             blob = path.read_bytes()
         except OSError:
             return None
         if len(blob) < 80 or not blob.startswith(b"SIMPLE"):
             return None
-        try:
-            from host.asiair.identify import identify
-        except Exception:
-            return None
+        named_sha, origin = _origin_from_spool_name(path.name)
         header = blob[:5760]
-        decision = identify(path.name, header)
-        # The engine stacks a light only when the header says so. The filename
-        # still supplies the name when the sidecar is gone.
-        if decision.header != "light":
+        if not self._light_from_origin(origin, header):
+            return None
+        if b"IMAGETYP" not in header and not self._ensure_light_keyword(path):
+            return None
+        try:
+            blob = path.read_bytes()
+        except OSError:
             return None
         digest = hashlib.sha256(blob).hexdigest()
         try:
             mtime = path.stat().st_mtime
         except OSError:
             mtime = time.time()
+        display = Path(origin).name or path.name
         return PulledFrame(
             local_path=path,
-            name=path.name,
+            name=display,
             size=len(blob),
             sha256=digest,
             frame_type="light",
-            remote_key=path.name,
+            remote_key=origin,
             mtime=mtime,
         )
 
@@ -453,7 +524,11 @@ class HostIngest:
             if sidecar.name.endswith(".partial"):
                 self._quarantine(sidecar, reason="sidecar was only half written")
                 continue
-            fits = folder / f"{sidecar.stem}.fits"
+            bare = sidecar.name[:-5] if sidecar.name.endswith(".json") else sidecar.stem
+            if bare.lower().endswith((".fits", ".fit", ".fts")):
+                fits = folder / bare
+            else:
+                fits = folder / f"{bare}.fits"
             try:
                 meta = json.loads(sidecar.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -463,7 +538,7 @@ class HostIngest:
                 self._quarantine(sidecar, fits, reason="sidecar is not valid json")
                 continue
             digest = str(meta.get("sha256") or "")
-            frame_path = folder / f"{digest}.fits" if digest else fits
+            frame_path = fits if fits.is_file() else (folder / f"{digest}.fits" if digest else fits)
             if not digest or not frame_path.is_file():
                 sibling = fits if fits.is_file() else None
                 if sibling is not None and self._requeue_rebuilt(sibling):
@@ -494,7 +569,11 @@ class HostIngest:
                 if fits.name in seen_names:
                     continue
                 seen_names.add(fits.name)
-                if fits.stem in claimed or (folder / f"{fits.stem}.json").is_file():
+                if (
+                    fits.stem in claimed
+                    or (folder / f"{fits.stem}.json").is_file()
+                    or (folder / f"{fits.name}.json").is_file()
+                ):
                     continue
                 if self._requeue_rebuilt(fits):
                     continue
@@ -507,7 +586,7 @@ class HostIngest:
         root = getattr(self._state, "data_dir", None) or frame.local_path.parent
         folder = Path(root) / "spool" / "queued"
         folder.mkdir(parents=True, exist_ok=True)
-        dest = folder / f"{frame.sha256}.fits"
+        dest = folder / _spooled_name(frame.sha256, frame.remote_key, frame.name)
         src = frame.local_path
         if src.resolve() != dest.resolve():
             if not dest.exists():

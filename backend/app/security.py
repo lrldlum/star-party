@@ -76,7 +76,6 @@ def resolve_user(db: Session, request: Request, required: bool = True, *, grace:
     device = db.scalar(select(Device).where(Device.token_hash == hash_token(token)))
     if device:
         now = datetime.now(timezone.utc)
-        in_undo = False
         if os.environ.get("HOST_MODE") == "1" and getattr(device, "invite_id", None):
             from .models import Invite
             from host.core.invites import INVITE_OFF, clock_from_env, revoke_grace
@@ -87,24 +86,20 @@ def resolve_user(db: Session, request: Request, required: bool = True, *, grace:
                 if revoked.tzinfo is None:
                     revoked = revoked.replace(tzinfo=timezone.utc)
                 # Uploads stop the moment the invite is revoked. The page may
-                # keep showing the guest until the undo window ends.
+                # keep showing the guest until the undo window ends. The device's
+                # own expires_at is left alone so Undo can put the same expiry back.
                 ended = (not grace) or now >= revoked + revoke_grace()
-                if not ended:
-                    # An upload during Undo stamps expires_at into the past. Ignore
-                    # that stamp until the window ends. restore() clears it.
-                    in_undo = True
                 if ended:
-                    cutoff = now - timedelta(seconds=1)
-                    current = getattr(device, "expires_at", None)
-                    if current is not None and current.tzinfo is None:
-                        current = current.replace(tzinfo=timezone.utc)
-                    if current is None or current > cutoff:
-                        device.expires_at = cutoff
-                        db.commit()
                     if required:
                         raise HTTPException(status_code=401, detail=INVITE_OFF)
                     return None
-        expires = None if in_undo else getattr(device, "expires_at", None)
+        expires = getattr(device, "expires_at", None)
+        # A guest token with no expiry is not forever. The undo window still
+        # honors a real expiry, including one that has already passed.
+        if getattr(device, "invite_id", None) and expires is None:
+            if required:
+                raise HTTPException(status_code=401, detail="Sign in first.")
+            return None
         if expires is not None:
             if expires.tzinfo is None:
                 expires = expires.replace(tzinfo=timezone.utc)

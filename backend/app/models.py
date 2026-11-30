@@ -32,7 +32,7 @@ class Device(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Host mode: guest devices expire (guest_session_days). Null means no expiry (existing rows).
+    # Host mode: guest devices expire (guest_session_days). Null is not a forever token.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Host mode: set when the device token was issued from an invite, so revoke can find it.
     invite_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)

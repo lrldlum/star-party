@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-30 (host-followups-1: disk-full resumes with an empty queue; Quit cleans up before any hard exit; live not touched)
+Last updated: 2026-11-30 (host-followups-1: undo keeps the real device expiry; long bodies keep the gate status; sidecar names survive; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -8,7 +8,8 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 
 ## Tried
 - **Joining the in-flight register on every shutdown path, and treating "cannot schedule new futures" as a bad frame.** Quit now stops the puller once, keeps the fits file and sidecar, and exits even if a pool thread is still running.
-- **Undo left the device expiry a 401 had stamped.** restore() clears it, so /api/me and an upload work again, including after a restart.
+- **Undo left the device expiry a 401 had stamped, then cleared it to NULL.** Revoke no longer writes expires_at. Undo restores the original expiry. A missing guest expiry becomes now plus the session length, and a past expiry is still refused during the undo window.
+- **A body longer than Content-Length answered 400.** Only the declared bytes are kept. The route then answers 413 or 422, and the connection closes.
 - **A short Content-Length on a keep-alive connection.** The 400 closes the connection instead of letting the leftover bytes become another request.
 - **Quarantine of every light that had no usable sidecar.** A FITS header that says light is rebuilt into a sidecar and stacked. Anything else is still quarantined.
 - **Joining the in-flight register on every shutdown path: Quit stayed up for about 9 seconds after disconnect, and never exited while the ASIAIR thread was running.** One stop of the puller, and the register is left on disk instead of joined again. SIGTERM is within 2 seconds either way. The next start stacks the sidecar.

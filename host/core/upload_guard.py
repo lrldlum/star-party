@@ -125,7 +125,7 @@ def _announced_length(declared: str | None) -> int | None:
 
 
 def _pipelined_body(blob: bytes) -> bool:
-    """True when a keep-alive neighbor was pulled into this body."""
+    """True when a short body was padded with the next keep-alive request."""
     marker = blob.find(b" HTTP/1.")
     if marker < 0:
         return False
@@ -220,7 +220,7 @@ class UploadCap:
         headers = _header_map(scope)
         from host.core.limits import content_length_over_cap
         if content_length_over_cap(headers.get("content-length"), cap):
-            await _send_json(send, 413, too_large_detail(cap))
+            await _send_json(send, 413, too_large_detail(cap), close=True)
             return
         fd, path_on_disk = tempfile.mkstemp(prefix="sp-upload-")
         os.close(fd)
@@ -230,7 +230,9 @@ class UploadCap:
             with open(path_on_disk, "wb") as out:
                 while True:
                     try:
-                        short_wait = kind == "diag" and declared is not None and 0 < total < declared
+                        short_wait = (
+                            declared is not None and 0 < total < declared and declared <= 256 * 1024
+                        )
                         if short_wait:
                             message = await asyncio.wait_for(receive(), timeout=0.5)
                         else:
@@ -243,10 +245,16 @@ class UploadCap:
                     view = memoryview(piece)
                     offset = 0
                     while offset < len(view):
+                        if declared is not None and total >= declared:
+                            break
                         room = cap + 1 - total
                         if room <= 0:
                             break
                         size = min(_CHUNK, len(view) - offset, room)
+                        if declared is not None:
+                            size = min(size, declared - total)
+                        if size <= 0:
+                            break
                         out.write(view[offset:offset + size])
                         _note_written(size)
                         _note_buffered(size)
@@ -257,14 +265,14 @@ class UploadCap:
                     if total > cap or not message.get("more_body"):
                         break
                     if declared is not None and total >= declared:
+                        # Bytes past Content-Length are not this body. Close so they
+                        # are not parsed as the next keep-alive request.
                         break
             if total > cap:
-                await _send_json(send, 413, too_large_detail(cap))
+                await _send_json(send, 413, too_large_detail(cap), close=True)
                 return
-            # POST /api/diag/events was the flaky row: a lying Content-Length sometimes
-            # became 400 in the HTTP stack and sometimes reached the route as a short
-            # body (200 or 422). A keep-alive neighbor can also be read as the rest of
-            # the body, and the leftover then looks like a second request with an empty 400.
+            # A short body, or one padded with the next request, is 400. A longer
+            # body is cut at the declared length and answered by the route.
             sample = b""
             if declared is not None and total <= 65536:
                 try:
@@ -273,12 +281,19 @@ class UploadCap:
                 except OSError:
                     sample = b""
             mismatch = _content_length_mismatch(headers.get("content-length"), total)
-            if mismatch is None and _pipelined_body(sample):
-                mismatch = "Content-Length does not match the body."
-            if mismatch is not None:
-                await _send_json(send, 400, mismatch, close=True)
+            padded = declared is not None and total == declared and _pipelined_body(sample)
+            if padded or (mismatch is not None and (declared is None or total < declared)):
+                await _send_json(send, 400, mismatch or "Content-Length does not match the body.", close=True)
                 return
             replay_from = open(path_on_disk, "rb")
+
+            async def send_closed(message):
+                if declared is not None and message.get("type") == "http.response.start":
+                    headers_out = list(message.get("headers") or [])
+                    if not any(key.lower() == b"connection" for key, _value in headers_out):
+                        headers_out.append((b"connection", b"close"))
+                    message = {**message, "headers": headers_out}
+                await send(message)
 
             async def replay():
                 data = replay_from.read(_CHUNK)
@@ -294,7 +309,7 @@ class UploadCap:
                 return {"type": "http.request", "body": data, "more_body": more}
 
             try:
-                await self.app(scope, replay, send)
+                await self.app(scope, replay, send_closed)
             finally:
                 replay_from.close()
         finally:

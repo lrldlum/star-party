@@ -269,9 +269,10 @@ def test_sigterm_with_the_puller_running_exits_within_2s(tmp_path: Path):
         assert flag.is_file()
         left = _sidecars(tmp_path / "home")
         assert left, "the in-flight light has no sidecar"
-        digest = left[0].stem
+        digest = json.loads(left[0].read_text(encoding="utf-8"))["sha256"]
         before = _spool_snapshot(tmp_path / "home")
-        assert f"{digest}.fits" in before and f"{digest}.json" in before
+        assert any(name.startswith(digest) and not name.endswith(".json") for name in before)
+        assert any(name.startswith(digest) and name.endswith(".json") for name in before)
         assert all(size > 0 for size in before.values())
         elapsed = _quit(proc)
         proc = None
@@ -307,9 +308,10 @@ def test_sigterm_during_register_exits_within_2s_and_keeps_the_light(tmp_path: P
         assert status == 200, raw
         left = _sidecars(tmp_path / "home")
         assert left, "the in-flight light has no sidecar"
-        digest = left[0].stem
+        digest = json.loads(left[0].read_text(encoding="utf-8"))["sha256"]
         before = _spool_snapshot(tmp_path / "home")
-        assert f"{digest}.fits" in before and f"{digest}.json" in before
+        assert any(name.startswith(digest) and not name.endswith(".json") for name in before)
+        assert any(name.startswith(digest) and name.endswith(".json") for name in before)
         elapsed = _quit(proc)
         proc = None
         assert elapsed <= 2.0
@@ -341,7 +343,7 @@ def test_sigterm_with_a_stuck_pool_thread_still_cleans_up(tmp_path: Path):
             time.sleep(0.05)
         assert flag.is_file()
         left = _sidecars(tmp_path / "home")
-        digest = left[0].stem
+        digest = json.loads(left[0].read_text(encoding="utf-8"))["sha256"]
         before = _spool_snapshot(tmp_path / "home")
         elapsed = _quit(proc)
         proc = None

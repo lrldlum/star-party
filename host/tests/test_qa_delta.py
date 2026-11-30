@@ -485,3 +485,80 @@ def test_a_short_body_does_not_become_an_empty_400_on_the_next_request():
     finally:
         server.should_exit = True
         thread.join(timeout=3)
+
+
+def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
+    """A body longer than Content-Length is the route's 413 or 422, thirty times, and the connection closes."""
+    import socket
+    import threading
+
+    import uvicorn
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    from app.diag_routes import router
+    from host.core.upload_guard import UploadCap
+
+    api = FastAPI()
+    api.include_router(router)
+    app = UploadCap(api)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
+    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
+    thread.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not server.started:
+        time.sleep(0.02)
+    big = b"x" * (1024 * 1024 + 128)
+    over = b"y" * (2 * 1024 * 1024)
+    cases = (
+        [(80, b"abcd", 400)] * 10
+        + [(128, b"x" * 4096, 422)] * 10
+        + [(200 * 1024, big, 422)] * 5
+        + [(len(over) - 64, over, 413)] * 5
+    )
+    assert len(cases) == 30
+    try:
+        assert server.started
+        for declared, body, expect in cases:
+            raw = (
+                "POST /api/diag/events HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n"
+                f"Content-Length: {declared}\r\n"
+                "Connection: keep-alive\r\n"
+                "\r\n"
+            ).encode() + body
+            client = socket.create_connection(("127.0.0.1", port), timeout=5)
+            try:
+                try:
+                    client.sendall(raw)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                client.settimeout(5)
+                data = b""
+                while True:
+                    try:
+                        piece = client.recv(65536)
+                    except (socket.timeout, ConnectionResetError):
+                        break
+                    if not piece:
+                        break
+                    data += piece
+                    if b"\r\n\r\n" in data and len(_http_responses(data)) >= 1:
+                        break
+            finally:
+                client.close()
+            responses = _http_responses(data)
+            assert responses, data[:200]
+            assert responses[0][0] == expect, (declared, len(body), responses[0][0], responses[0][1][:120])
+            head = data.split(b"\r\n\r\n", 1)[0].lower()
+            assert b"connection: close" in head
+            assert all(payload != b"" for status, payload in responses if status == 400)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)

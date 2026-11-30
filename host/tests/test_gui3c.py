@@ -33,6 +33,20 @@ def _gui3c_database(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
+def _queued_named(client, digest: str, *, sidecar: bool = False) -> list:
+    folder = client.host_state.data_dir / "spool" / "queued"
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in folder.iterdir():
+        if not path.is_file() or not path.name.startswith(digest):
+            continue
+        is_sidecar = path.name.endswith(".json")
+        if is_sidecar == sidecar:
+            found.append(path)
+    return found
+
+
 def _frame(path: Path, body: bytes, name: str) -> PulledFrame:
     import hashlib
 
@@ -512,7 +526,7 @@ def test_a_retryable_failure_is_queued_again(tmp_path, monkeypatch):
         time.sleep(0.05)
     assert calls["n"] >= 2
     assert sink.status().uploaded == 1
-    assert not (client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits").exists()
+    assert not _queued_named(client, frame.sha256)
 
 
 def test_disk_full_keeps_the_frame_until_the_pause_lifts(tmp_path, monkeypatch):
@@ -549,11 +563,11 @@ def test_disk_full_keeps_the_frame_until_the_pause_lifts(tmp_path, monkeypatch):
     client.host_state.asiair = air
     sink = HostIngest(client.host_state)
     frame = _frame(tmp_path / "full.fits", _fits(), "full.fits")
-    spool = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
     sink.accept(frame)
     time.sleep(0.3)
     assert calls["n"] == 1
-    assert spool.is_file()
+    spool = _queued_named(client, frame.sha256)
+    assert spool and spool[0].is_file()
     assert sink.status().paused_reason == "disk_full"
     air.resume()
     deadline = time.monotonic() + 3
@@ -561,7 +575,7 @@ def test_disk_full_keeps_the_frame_until_the_pause_lifts(tmp_path, monkeypatch):
         time.sleep(0.05)
     assert calls["n"] == 2
     assert sink.status().uploaded == 1
-    assert not spool.exists()
+    assert not _queued_named(client, frame.sha256)
 
 
 def test_a_rejected_frame_is_logged_and_the_spool_is_removed(tmp_path, monkeypatch, caplog):
@@ -580,14 +594,13 @@ def test_a_rejected_frame_is_logged_and_the_spool_is_removed(tmp_path, monkeypat
     _open(client)
     sink = HostIngest(client.host_state)
     frame = _frame(tmp_path / "bad.fits", _fits(), "bad.fits")
-    spool = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
     with caplog.at_level(logging.WARNING, logger="stacktogether.host"):
         sink.accept(frame)
         deadline = time.monotonic() + 2
-        while time.monotonic() < deadline and spool.exists():
+        while time.monotonic() < deadline and _queued_named(client, frame.sha256):
             time.sleep(0.05)
     assert calls["n"] == 1
-    assert not spool.exists()
+    assert not _queued_named(client, frame.sha256)
     assert "not a light" in (sink.status().last_error or "")
     assert any("rejected" in record.message for record in caplog.records)
 
@@ -633,13 +646,12 @@ def test_give_up_logs_and_forgets_the_attempt(tmp_path, monkeypatch, caplog):
     _open(client)
     sink = HostIngest(client.host_state)
     frame = _frame(tmp_path / "down.fits", _fits(), "down.fits")
-    spool = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
     with caplog.at_level(logging.WARNING, logger="stacktogether.host"):
         sink.accept(frame)
         deadline = time.monotonic() + 2
-        while time.monotonic() < deadline and spool.exists():
+        while time.monotonic() < deadline and _queued_named(client, frame.sha256):
             time.sleep(0.05)
-    assert not spool.exists()
+    assert not _queued_named(client, frame.sha256)
     assert frame.sha256 not in sink._attempts
     assert any("gave up" in record.message and "down.fits" in record.message for record in caplog.records)
 
@@ -778,9 +790,8 @@ def test_a_restart_stacks_a_spooled_light_once(tmp_path, monkeypatch):
     client.host_state.frame_sink = sink
     sink.accept(frame)
     assert entered.wait(3), "the first ingest never started"
-    sidecar = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.json"
-    fits = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
-    assert sidecar.is_file() and fits.is_file()
+    assert _queued_named(client, frame.sha256, sidecar=True)
+    assert _queued_named(client, frame.sha256)
     with routes._ingest_lock:
         routes._inflight.get(party["stack_id"], {}).pop(frame.sha256, None)
     restarted = HostIngest(client.host_state)
@@ -1049,13 +1060,13 @@ def test_executor_shutdown_keeps_the_spooled_light(tmp_path, monkeypatch):
     sink.accept(frame)
     deadline = time.monotonic() + 3
     queued = client.host_state.data_dir / "spool" / "queued"
-    fits = queued / f"{frame.sha256}.fits"
-    sidecar = queued / f"{frame.sha256}.json"
-    while time.monotonic() < deadline and not sidecar.is_file():
+    while time.monotonic() < deadline and not _queued_named(client, frame.sha256, sidecar=True):
         time.sleep(0.02)
     time.sleep(0.3)
-    assert fits.is_file() and sidecar.is_file()
-    assert fits.stat().st_size > 0 and sidecar.stat().st_size > 0
+    fits = _queued_named(client, frame.sha256)
+    sidecar = _queued_named(client, frame.sha256, sidecar=True)
+    assert fits and sidecar
+    assert fits[0].stat().st_size > 0 and sidecar[0].stat().st_size > 0
 
 
 def test_a_light_without_a_sidecar_is_rebuilt_from_its_name(tmp_path, monkeypatch):
@@ -1098,6 +1109,71 @@ def test_a_light_without_a_sidecar_is_rebuilt_from_its_header(tmp_path, monkeypa
     quarantine = client.host_state.data_dir / "spool" / "quarantine"
     assert not (quarantine / "aabbcc.fits").exists()
     assert not (quarantine / "aabbcc.json").exists()
+
+
+def _bare_fits() -> bytes:
+    cards = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                    8",
+        "NAXIS   =                    2",
+        "NAXIS1  =                    8",
+        "NAXIS2  =                    8",
+        "END",
+    ]
+    header = "".join(card.ljust(80) for card in cards).encode("ascii")
+    header = header + b" " * (2880 - len(header))
+    return header + b"\x10" * 64 + b"\x00" * (2880 - 64)
+
+
+def test_a_light_name_without_imagetyp_is_rebuilt_from_the_spool_filename(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    body = _bare_fits()
+    digest = __import__("hashlib").sha256(body).hexdigest()
+    name = "Light_M42_60.0s_Bin1_gain100_0001.fit"
+    (queued / f"{digest}__{name}").write_bytes(body)
+    sink = HostIngest(client.host_state)
+    sink.start()
+    deadline = time.monotonic() + 8
+    filename = None
+    while time.monotonic() < deadline and not filename:
+        from app.engine.session import StackSession
+        import app.engine_routes as routes
+        manifest = StackSession(routes.stacks_root() / party["stack_id"]).m
+        for sub in manifest["subs"].values():
+            if sub.get("status") == "accepted" and sub.get("filename") == name:
+                filename = sub.get("filename")
+                break
+        time.sleep(0.05)
+    assert filename == name
+    assert not (client.host_state.data_dir / "spool" / "quarantine" / f"{digest}__{name}").exists()
+
+
+def test_an_asiair_light_folder_without_imagetyp_is_still_a_light(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    body = _bare_fits()
+    digest = __import__("hashlib").sha256(body).hexdigest()
+    stored = f"{digest}__Autorun~Light~M42~IMG_0001.fit"
+    (queued / stored).write_bytes(body)
+    sink = HostIngest(client.host_state)
+    sink.start()
+    deadline = time.monotonic() + 8
+    filename = None
+    while time.monotonic() < deadline and not filename:
+        from app.engine.session import StackSession
+        import app.engine_routes as routes
+        manifest = StackSession(routes.stacks_root() / party["stack_id"]).m
+        for sub in manifest["subs"].values():
+            if sub.get("status") == "accepted" and sub.get("filename") == "IMG_0001.fit":
+                filename = sub.get("filename")
+                break
+        time.sleep(0.05)
+    assert filename == "IMG_0001.fit"
 
 
 def test_a_frame_that_cannot_be_rebuilt_is_still_quarantined(tmp_path, monkeypatch):
