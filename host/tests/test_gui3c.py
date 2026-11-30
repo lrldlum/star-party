@@ -1279,6 +1279,80 @@ def test_an_asiair_light_folder_without_imagetyp_is_still_a_light(tmp_path, monk
     assert filename == "IMG_0001.fit"
 
 
+def test_rebuilding_a_light_without_imagetyp_keeps_one_sub_and_the_bytes(tmp_path, monkeypatch):
+    """A lost sidecar must not rewrite the FITS file. The same bytes pulled again stay one sub."""
+    import hashlib
+
+    import app.engine.session as session_mod
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    body = _bare_fits()
+    digest = hashlib.sha256(body).hexdigest()
+    name = "Light_M42_60.0s_Bin1_gain100_0001.fit"
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    (queued / f"{digest}__{name}").write_bytes(body)
+    seen = {}
+    real = session_mod.StackSession.add_sub
+
+    def wrapped(self, member_id, path, *args, **kwargs):
+        seen["bytes"] = Path(path).read_bytes()
+        return real(self, member_id, path, *args, **kwargs)
+
+    monkeypatch.setattr(session_mod.StackSession, "add_sub", wrapped)
+    sink = HostIngest(client.host_state)
+    sink.start()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and _same_sha_count(party, digest) < 1:
+        time.sleep(0.05)
+    assert seen.get("bytes") == body
+    assert _same_sha_count(party, digest) == 1
+    sink.accept(_frame(tmp_path / "again.fit", body, name))
+    time.sleep(0.4)
+    assert _same_sha_count(party, digest) == 1
+    from app.engine.session import StackSession
+    import app.engine_routes as routes
+    manifest = StackSession(routes.stacks_root() / party["stack_id"]).m
+    assert len(manifest["subs"]) == 1
+
+
+def test_migrating_an_old_spool_name_leaves_nothing_to_quarantine(tmp_path, monkeypatch):
+    """The old <sha>.json is removed when the frame moves to the new spool name, including after a restart."""
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    body = bytearray(_fits())
+    body[-1] = 11
+    frame = _frame(tmp_path / "old.fits", bytes(body), "old.fits")
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    (queued / f"{frame.sha256}.fits").write_bytes(bytes(body))
+    sidecar = {
+        "name": frame.name,
+        "size": frame.size,
+        "sha256": frame.sha256,
+        "frame_type": "light",
+        "remote_key": "Autorun/Light/old.fits",
+        "mtime": time.time(),
+        "rig": "default",
+    }
+    (queued / f"{frame.sha256}.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    sink = HostIngest(client.host_state)
+    sink.start()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and _same_sha_count(party, frame.sha256) < 1:
+        time.sleep(0.05)
+    assert _same_sha_count(party, frame.sha256) == 1
+    sink.shutdown(timeout=2)
+    HostIngest(client.host_state).start()
+    time.sleep(0.3)
+    quarantine = queued.parent / "quarantine"
+    left = sorted(path.name for path in quarantine.iterdir()) if quarantine.is_dir() else []
+    assert left == []
+    assert not (queued / f"{frame.sha256}.json").exists()
+    assert _same_sha_count(party, frame.sha256) == 1
+
+
 def test_a_frame_that_cannot_be_rebuilt_is_still_quarantined(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     _open(client)

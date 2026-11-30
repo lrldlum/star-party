@@ -428,27 +428,6 @@ class HostIngest:
             except OSError as exc:
                 log.warning("host ingest could not quarantine %s: %s", path.name, exc)
 
-    def _ensure_light_keyword(self, path: Path) -> bool:
-        """Put IMAGETYP in the first header block, in front of END, without moving the image."""
-        try:
-            blob = bytearray(path.read_bytes())
-        except OSError:
-            return False
-        if len(blob) < 2880 or not bytes(blob).startswith(b"SIMPLE"):
-            return False
-        if b"IMAGETYP" in bytes(blob[:2880]):
-            return True
-        end_at = bytes(blob[:2880]).find(b"END")
-        if end_at < 0 or end_at % 80 != 0 or end_at + 160 > 2880:
-            return False
-        card = b"IMAGETYP= 'Light'".ljust(80)
-        blob[end_at:2880] = card + bytes(blob[end_at:2880 - 80])
-        try:
-            path.write_bytes(blob)
-        except OSError:
-            return False
-        return True
-
     def _light_from_origin(self, origin: str, header: bytes) -> bool:
         """Header, then Light_ (and the other name rules), then an ASIAIR light folder."""
         try:
@@ -481,13 +460,9 @@ class HostIngest:
         header = blob[:5760]
         if not self._light_from_origin(origin, header):
             return None
-        if b"IMAGETYP" not in header and not self._ensure_light_keyword(path):
-            return None
-        try:
-            blob = path.read_bytes()
-        except OSError:
-            return None
-        digest = hashlib.sha256(blob).hexdigest()
+        # The spool name already holds the sha of these bytes. Do not write IMAGETYP
+        # into the file: that would change the sha and the same light would stack twice.
+        digest = named_sha or hashlib.sha256(blob).hexdigest()
         try:
             mtime = path.stat().st_mtime
         except OSError:
@@ -599,7 +574,28 @@ class HostIngest:
                 src.unlink(missing_ok=True)
         owned = replace(frame, local_path=dest)
         self._write_sidecar(dest, owned)
+        self._drop_legacy_sidecar(src, dest)
         return owned
+
+    def _drop_legacy_sidecar(self, src: Path, dest: Path) -> None:
+        """An older spool file is `<sha>.fits` plus `<sha>.json`. The new name replaces it.
+
+        Leaving `<sha>.json` behind makes the next start quarantine it.
+        """
+        suffix = src.suffix.lower()
+        if suffix not in {".fits", ".fit", ".fts"}:
+            return
+        stem = src.name[: -len(src.suffix)]
+        if len(stem) != 64 or any(ch not in "0123456789abcdef" for ch in stem):
+            return
+        legacy = src.with_name(stem + ".json")
+        current = dest.with_name(dest.name + ".json")
+        try:
+            if legacy.resolve() == current.resolve() or legacy.parent != dest.parent:
+                return
+        except OSError:
+            return
+        legacy.unlink(missing_ok=True)
 
     def _remember_subs(self) -> None:
         party = getattr(self._state, "party", None)
@@ -693,6 +689,8 @@ def _engine_upload(stack_id: str, member: dict, frame: PulledFrame) -> None:
             rig_id=None,
             who=member,
             upload_id=frame.sha256,
+            content_sha=frame.sha256,
+            frame_type=frame.frame_type,
         )
     if isinstance(result, HTTPException):
         raise result

@@ -401,6 +401,19 @@ def test_tunnel_origin_port_comes_from_the_manager_and_keys_per_client(tmp_path,
     assert main == [200, 200, 429]
 
 
+def _response_ready(blob: bytes) -> bool:
+    """True once the first response has its Content-Length body, not merely its headers."""
+    if not blob.startswith(b"HTTP/1.1 "):
+        return False
+    head, sep, tail = blob.partition(b"\r\n\r\n")
+    if not sep:
+        return False
+    for line in head.split(b"\r\n")[1:]:
+        if line.lower().startswith(b"content-length:"):
+            return len(tail) >= int(line.split(b":", 1)[1].strip())
+    return False
+
+
 def _http_responses(blob: bytes) -> list[tuple[int, bytes]]:
     found = []
     rest = blob
@@ -539,7 +552,8 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
                     client.sendall(raw)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
-                client.settimeout(5)
+                # A short body stays open until the idle timeout, then 400. The longer rows answer at once.
+                client.settimeout(40 if expect == 400 else 5)
                 data = b""
                 while True:
                     try:
@@ -559,6 +573,195 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
             head = data.split(b"\r\n\r\n", 1)[0].lower()
             assert b"connection: close" in head
             assert all(payload != b"" for status, payload in responses if status == 400)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+
+
+def _serve(app):
+    import socket
+    import threading
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
+    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
+    thread.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not server.started:
+        time.sleep(0.02)
+    return server, thread, port
+
+
+def _exchange(port: int, raw: bytes, *, pause_at: int | None = None, pause_s: float = 0.0) -> bytes:
+    import socket
+
+    client = socket.create_connection(("127.0.0.1", port), timeout=10)
+    try:
+        if pause_at is None:
+            try:
+                client.sendall(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        else:
+            client.sendall(raw[:pause_at])
+            time.sleep(pause_s)
+            try:
+                client.sendall(raw[pause_at:])
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        client.settimeout(10)
+        data = b""
+        while True:
+            try:
+                piece = client.recv(65536)
+            except (socket.timeout, ConnectionResetError):
+                break
+            if not piece:
+                break
+            data += piece
+            if _response_ready(data):
+                break
+        return data
+    finally:
+        client.close()
+
+
+def test_a_slow_two_part_body_on_a_normal_route_returns_200():
+    """A guest stream-init split by 1, 2 or 5 s is the route's 200, not a 400 from a short wait."""
+    from fastapi import FastAPI, Request
+
+    from host.core.upload_guard import UploadCap
+
+    api = FastAPI()
+
+    @api.post("/api/stacks/abc/subs/stream")
+    async def start(request: Request):
+        body = await request.body()
+        return {"n": len(body)}
+
+    app = UploadCap(api, cap_bytes=8 * 1024 * 1024)
+    server, thread, port = _serve(app)
+    payload = b'{"upload_id":"slow","filename":"Light_M42.fit","size":128}'
+    try:
+        assert server.started
+        for pause in (1, 2, 5):
+            raw = (
+                "POST /api/stacks/abc/subs/stream HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n"
+                f"Content-Length: {len(payload)}\r\n"
+                "Content-Type: application/json\r\n"
+                "Connection: close\r\n"
+                "\r\n"
+            ).encode() + payload
+            split = raw.index(b"\r\n\r\n") + 4 + len(payload) // 2
+            data = _exchange(port, raw, pause_at=split, pause_s=pause)
+            responses = _http_responses(data)
+            assert responses, data[:200]
+            assert responses[0][0] == 200, (pause, responses[0][0], responses[0][1][:160])
+            assert str(len(payload)).encode() in responses[0][1]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+
+
+def test_a_slow_diag_body_is_not_cut_off_before_the_declared_length(tmp_path, monkeypatch):
+    """The diag lying-low row stays 422 when the body pauses. A short wall clock must not answer 400."""
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    from app.diag_routes import router
+    from host.core.upload_guard import UploadCap
+
+    api = FastAPI()
+    api.include_router(router)
+    app = UploadCap(api)
+    server, thread, port = _serve(app)
+    declared = 200 * 1024
+    body = b"x" * (declared + 4096)
+    raw = (
+        "POST /api/diag/events HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        f"Content-Length: {declared}\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+    ).encode() + body
+    split = raw.index(b"\r\n\r\n") + 4 + (64 * 1024)
+    try:
+        assert server.started
+        data = _exchange(port, raw, pause_at=split, pause_s=0.7)
+        responses = _http_responses(data)
+        assert responses, data[:200]
+        assert responses[0][0] == 422, (responses[0][0], responses[0][1][:160])
+        head = data.split(b"\r\n\r\n", 1)[0].lower()
+        assert b"connection: close" in head
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+
+
+def test_content_length_and_chunked_together_is_400():
+    """Both body headers, in either order, are 400 on a stream PUT and on a normal POST."""
+    from host.core.upload_guard import UploadCap
+
+    called = {"n": 0}
+
+    async def inner(scope, receive, send):
+        called["n"] += 1
+        total = 0
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                break
+            total += len(message.get("body") or b"")
+            if not message.get("more_body"):
+                break
+        body = b'{"n":%d}' % total
+        await send({
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+        })
+        await send({"type": "http.response.body", "body": body})
+
+    app = UploadCap(inner, cap_bytes=8 * 1024 * 1024)
+    server, thread, port = _serve(app)
+    chunk = b"A" * 100 + b"B" * 40
+    encoded = f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n0\r\n\r\n"
+    orders = (
+        ("Content-Length: 100", "Transfer-Encoding: chunked"),
+        ("Transfer-Encoding: chunked", "Content-Length: 100"),
+    )
+    targets = (
+        ("PUT", "/api/stacks/abc/subs/stream/tok"),
+        ("POST", "/api/stacks/abc/subs"),
+    )
+    try:
+        assert server.started
+        for method, path in targets:
+            for first, second in orders:
+                raw = (
+                    f"{method} {path} HTTP/1.1\r\n"
+                    "Host: 127.0.0.1\r\n"
+                    f"{first}\r\n"
+                    f"{second}\r\n"
+                    "Connection: close\r\n"
+                    "\r\n"
+                ).encode() + encoded
+                called["n"] = 0
+                data = _exchange(port, raw)
+                responses = _http_responses(data)
+                assert responses, (method, first, data[:200])
+                assert responses[0][0] == 400, (method, first, responses[0][0], responses[0][1][:160])
+                head = data.split(b"\r\n\r\n", 1)[0].lower()
+                assert b"connection: close" in head
+                assert called["n"] == 0
     finally:
         server.should_exit = True
         thread.join(timeout=3)

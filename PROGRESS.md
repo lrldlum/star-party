@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-30 (host-followups-1: a disk pause lifts on a config change or deleted files with no page open; live not touched)
+Last updated: 2026-11-30 (host-followups-1: a slow body is not a 400, both length headers are refused, a rebuilt light keeps its bytes; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -14,6 +14,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - **Quarantine of every light that had no usable sidecar.** A FITS header that says light is rebuilt into a sidecar and stacked. Anything else is still quarantined.
 - **Joining the in-flight register on every shutdown path: Quit stayed up for about 9 seconds after disconnect, and never exited while the ASIAIR thread was running.** One stop of the puller, and the register is left on disk instead of joined again. SIGTERM is within 2 seconds either way. The next start stacks the sidecar.
 - **Disk-full resume that waited for the 30 second folder walk unless a page polled status.** The disk loop checks free space and the saved config every second while paused, and still recounts files on the usual interval, so a cap change or deleted files lift the pause with an empty queue.
+- **A slow small body answered 400, and a rebuilt light was stacked twice.** A normal upload waits up to 30 s between chunks. Content-Length together with Transfer-Encoding is 400. Rebuilding a light does not edit the file, and an old `<sha>.json` is deleted when the spool name changes.
 - **Quit called os._exit while the ASIAIR thread was still up, so the tunnel was not stopped.** The puller is joined and Quit returns. A stuck pool thread may still os._exit, but only after the tunnel is stopped, the spool is fsynced, and the log is flushed.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).

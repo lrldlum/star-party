@@ -20,6 +20,9 @@ _JSON_CAP = 64 * 1024
 _STREAM_CHUNK = 8 * 1024 * 1024
 _DIAG_CAP = 256 * 1024
 _PHOTO_CAP = 8 * 1024 * 1024
+# A phone on a weak link can pause for several seconds between two halves of a small body.
+# Only a body that is still short at EOF, or after this idle gap, is a 400.
+_BODY_IDLE_S = 30.0
 
 # Filled in by the guard for the request it just handled. Tests read these.
 peak_buffered = 0
@@ -124,6 +127,18 @@ def _announced_length(declared: str | None) -> int | None:
         return None
 
 
+def _length_and_chunked(headers: dict) -> bool:
+    """True when Content-Length and Transfer-Encoding: chunked are both set.
+
+    Keeping both lets a parser honor one and a second parser honor the other.
+    That is request smuggling. The request is refused unread.
+    """
+    length = headers.get("content-length")
+    if length is None or not str(length).strip():
+        return False
+    return "chunked" in (headers.get("transfer-encoding") or "").lower()
+
+
 def _pipelined_body(blob: bytes) -> bool:
     """True when a short body was padded with the next keep-alive request."""
     marker = blob.find(b" HTTP/1.")
@@ -192,6 +207,12 @@ class UploadCap:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
+        early = _header_map(scope)
+        if _length_and_chunked(early):
+            await _send_json(
+                send, 400, "Content-Length and Transfer-Encoding cannot both be set.", close=True,
+            )
+            return
         method = scope.get("method") or ""
         path = scope.get("path") or ""
         kind = _kind(method, path)
@@ -230,11 +251,11 @@ class UploadCap:
             with open(path_on_disk, "wb") as out:
                 while True:
                     try:
-                        short_wait = (
-                            declared is not None and 0 < total < declared and declared <= 256 * 1024
-                        )
-                        if short_wait:
-                            message = await asyncio.wait_for(receive(), timeout=0.5)
+                        # Idle timeout, not a short wall clock. A pause of a few seconds
+                        # between chunks is a slow client. Diag uses the same wait: a
+                        # 0.5 s cut was answering 400 before a 200 KiB body had arrived.
+                        if declared is not None and 0 < total < declared:
+                            message = await asyncio.wait_for(receive(), timeout=_BODY_IDLE_S)
                         else:
                             message = await receive()
                     except asyncio.TimeoutError:

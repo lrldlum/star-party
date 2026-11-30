@@ -541,7 +541,7 @@ def _clear_pending(stack_id: str, key: str) -> None:
 
 
 def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
-                 upload_id: str | None):
+                 upload_id: str | None, content_sha: str | None = None, frame_type: str | None = None):
     """The synchronous light path. Host pulls call this directly so ASYNC_INGEST stays as it is.
 
     The sha is claimed before the slow register, same as a guest upload. The mark is cleared when
@@ -557,7 +557,9 @@ def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, 
             version = None
         return {"sub": duplicate, "version": version}
     try:
-        return _ingest_sync_body(stack_id, file, rig, rig_id, who, upload_id, pending_key)
+        return _ingest_sync_body(
+            stack_id, file, rig, rig_id, who, upload_id, pending_key, content_sha, frame_type,
+        )
     finally:
         # Always, including errors, rejected frames, and a live view that never runs.
         # Leaving the mark set makes the full restack wait forever. A duplicate claim
@@ -566,7 +568,8 @@ def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, 
 
 
 def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
-                      upload_id: str | None, pending_key: str) -> dict:
+                      upload_id: str | None, pending_key: str, content_sha: str | None = None,
+                      frame_type: str | None = None) -> dict:
     s = _open(stack_id)
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
@@ -590,7 +593,8 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
                 rec = s.add_sub(who["id"], path, rig=s.rig_key(who["id"], rig, (profile or {}).get("rig_id")),
                                 filename=file.filename or "sub.fits", rig_profile=profile,
-                                integrate_now=None if not background else False, upload_id=upload_id)
+                                integrate_now=None if not background else False, upload_id=upload_id,
+                                content_sha=content_sha, frame_type=frame_type)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
