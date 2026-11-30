@@ -834,6 +834,109 @@ def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypat
         configure_member_rate(60)
 
 
+class _ResumeAir:
+    def __init__(self) -> None:
+        self.reason = None
+        self.resumed = threading.Event()
+
+    def status(self):
+        from host.contracts.asiair import AsiairStatus
+        return AsiairStatus(paused_reason=self.reason)
+
+    def pause(self, reason: str = "user") -> None:
+        self.reason = "disk_full" if reason == "disk_full" else "user"
+
+    def resume(self) -> None:
+        self.reason = None
+        self.resumed.set()
+
+
+def _config_monitor(path, live: dict, free_fn, air, *, interval_s: float):
+    """The getter sees config only after before_recheck, the same way the host reloads config.json."""
+    from host.core.disk import DiskMonitor
+
+    loaded = dict(live)
+
+    def reload() -> None:
+        loaded.clear()
+        loaded.update(live)
+
+    monitor = DiskMonitor(path, lambda: loaded, free_fn, air, interval_s=interval_s)
+    monitor.before_recheck = reload
+    return monitor
+
+
+def test_raising_min_free_resumes_pulling_without_a_page(tmp_path):
+    """A saved config that lowers the free-space reserve must lift a pause with nothing queued."""
+    air = _ResumeAir()
+    live = {"disk_cap_gb": 0, "min_free_gb": 1}
+    monitor = _config_monitor(tmp_path, live, lambda _path: 0, air, interval_s=30)
+    monitor.snapshot()
+    assert air.reason == "disk_full"
+    monitor.start()
+    try:
+        time.sleep(1.5)
+        assert air.reason == "disk_full"
+        live["min_free_gb"] = 0
+        started = time.monotonic()
+        assert air.resumed.wait(2.0)
+        assert time.monotonic() - started < 2.0
+        assert air.reason is None
+    finally:
+        monitor.stop()
+
+
+def test_raising_the_disk_cap_resumes_pulling_without_a_page(tmp_path):
+    """Raising the saved disk cap must lift a cap pause. Free space never changed."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "big.bin").write_bytes(b"x" * 1000)
+    air = _ResumeAir()
+    live = {"disk_cap_gb": 100 / (2 ** 30), "min_free_gb": 0}
+    monitor = _config_monitor(data, live, lambda _path: 10 ** 15, air, interval_s=30)
+    assert monitor.snapshot()["full"] is True
+    assert air.reason == "disk_full"
+    monitor.start()
+    try:
+        time.sleep(1.5)
+        assert air.reason == "disk_full"
+        live["disk_cap_gb"] = 10
+        started = time.monotonic()
+        assert air.resumed.wait(2.0)
+        assert time.monotonic() - started < 2.0
+        assert air.reason is None
+    finally:
+        monitor.stop()
+
+
+def test_deleting_files_resumes_a_cap_pause_without_a_page(tmp_path):
+    """A cap pause must notice deleted files on the full recheck, with nothing queued."""
+    data = tmp_path / "data"
+    data.mkdir()
+    blob = data / "big.bin"
+    blob.write_bytes(b"x" * 1000)
+    air = _ResumeAir()
+    interval = 1.0
+    live = {"disk_cap_gb": 100 / (2 ** 30), "min_free_gb": 0}
+    monitor = _config_monitor(data, live, lambda _path: 10 ** 15, air, interval_s=interval)
+    assert monitor.snapshot()["full"] is True
+    assert air.reason == "disk_full"
+    seen = monitor._used_at
+    monitor.start()
+    try:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and monitor._used_at <= seen and air.reason == "disk_full":
+            time.sleep(0.05)
+        assert air.reason == "disk_full"
+        blob.unlink()
+        started = time.monotonic()
+        assert air.resumed.wait(interval + 1.0)
+        assert time.monotonic() - started < interval + 1.0
+        assert air.reason is None
+    finally:
+        monitor.stop()
+
+
 def test_disk_full_resumes_pulling_with_an_empty_queue(tmp_path):
     """Nothing is queued, so no ingest worker exists. The disk loop itself must resume pulling."""
     import threading

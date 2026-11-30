@@ -63,7 +63,14 @@ class DiskMonitor:
         return self.snapshot()
 
     def recheck_free(self) -> bool:
-        """Free space only, no directory walk. True when ingest is not paused for a full disk."""
+        """Free space and the saved config, no directory walk.
+
+        True when ingest is not paused for a full disk. Config is reloaded here so a
+        change to the cap or the free-space reserve lifts a pause without the 30 s walk.
+        """
+        hook = getattr(self, "before_recheck", None)
+        if hook is not None:
+            hook()
         cfg = self.config_getter() or {}
         cap_gb = cfg.get("disk_cap_gb")
         try:
@@ -104,18 +111,27 @@ class DiskMonitor:
             thread.join(timeout=2)
 
     def _loop(self) -> None:
-        """While pulling is paused, free space is checked every second, even with an empty queue."""
-        next_full = 0.0
+        """Free space every second while paused, and a full rescan on the usual interval.
+
+        The full rescan reloads config and recounts files. It still runs during a pause,
+        so deleting files under a cap, or a config change the cheap tick did not see,
+        lifts the pause. An empty ingest queue does not matter: this loop is not a worker.
+        """
+        next_full = self.clock()
         while not self._stop.is_set():
-            if self._stop.wait(1.0):
+            until_full = next_full - self.clock()
+            if self._paused:
+                delay = 1.0 if until_full <= 0 else min(1.0, until_full)
+            else:
+                delay = until_full if until_full > 0 else self.interval_s
+            if delay > 0 and self._stop.wait(delay):
                 return
             try:
-                if self._paused:
-                    self.recheck_free()
-                    continue
                 if self.clock() >= next_full:
                     self.recheck()
                     next_full = self.clock() + self.interval_s
+                elif self._paused:
+                    self.recheck_free()
             except Exception:
                 continue
 

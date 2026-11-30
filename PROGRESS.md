@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-30 (host-followups-1: undo keeps the real device expiry; long bodies keep the gate status; sidecar names survive; live not touched)
+Last updated: 2026-11-30 (host-followups-1: a disk pause lifts on a config change or deleted files with no page open; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -13,7 +13,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - **A short Content-Length on a keep-alive connection.** The 400 closes the connection instead of letting the leftover bytes become another request.
 - **Quarantine of every light that had no usable sidecar.** A FITS header that says light is rebuilt into a sidecar and stacked. Anything else is still quarantined.
 - **Joining the in-flight register on every shutdown path: Quit stayed up for about 9 seconds after disconnect, and never exited while the ASIAIR thread was running.** One stop of the puller, and the register is left on disk instead of joined again. SIGTERM is within 2 seconds either way. The next start stacks the sidecar.
-- **Disk-full resume that waited for the 30 second folder walk unless a page polled status.** The disk loop itself checks free space every second while pulling is paused, including when the ingest queue is empty.
+- **Disk-full resume that waited for the 30 second folder walk unless a page polled status.** The disk loop checks free space and the saved config every second while paused, and still recounts files on the usual interval, so a cap change or deleted files lift the pause with an empty queue.
 - **Quit called os._exit while the ASIAIR thread was still up, so the tunnel was not stopped.** The puller is joined and Quit returns. A stuck pool thread may still os._exit, but only after the tunnel is stopped, the spool is fsynced, and the log is flushed.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).
