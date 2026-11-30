@@ -123,19 +123,12 @@ def _stop_asiair(state, timeout: float) -> None:
         return
 
 
-def _asiair_still_running(state) -> bool:
-    air = getattr(state, "asiair", None)
-    thread = getattr(air, "_thread", None)
-    alive = getattr(thread, "is_alive", None)
-    return bool(callable(alive) and alive())
-
-
 def _quit(state, timeout: float = 2.0) -> None:
     """Stop the puller once and leave an in-flight register on disk.
 
-    The register runs on a daemon worker. Joining it from every shutdown path
-    stacked the waits, so Quit took as long as the register. The puller thread
-    is not a daemon: if it is still inside a call that ignores stop, exit anyway.
+    The register runs on a daemon worker. The puller is stopped and joined so
+    Quit can return normally. A thread that will not die is handled later,
+    after tunnel, spool, and log cleanup.
     """
     global _quit_done
     with _quit_lock:
@@ -148,12 +141,90 @@ def _quit(state, timeout: float = 2.0) -> None:
     _stop_ingest(state, timeout=0.0)
     remaining = deadline - time.monotonic()
     stopper.join(max(0.0, remaining))
-    if _asiair_still_running(state):
-        os._exit(0)
 
 
-def _abandon_blocked_threads() -> None:
-    """Thread-pool workers are not daemons. They keep the process up after SIGTERM."""
+_cleanup_done = False
+
+
+def _flush_spool(state) -> None:
+    root = getattr(state, "data_dir", None)
+    if root is None:
+        return
+    spool = Path(root) / "spool"
+    if not spool.is_dir():
+        return
+    for path in spool.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _flush_logs(state) -> None:
+    import logging
+
+    loggers = []
+    own = getattr(state, "log", None)
+    if own is not None:
+        loggers.append(own)
+    loggers.append(logging.getLogger("starparty.host"))
+    seen: set[int] = set()
+    for logger in loggers:
+        if id(logger) in seen:
+            continue
+        seen.add(id(logger))
+        for handler in list(getattr(logger, "handlers", ())):
+            try:
+                handler.flush()
+                stream = getattr(handler, "stream", None)
+                fileno = getattr(stream, "fileno", None)
+                if callable(fileno):
+                    os.fsync(fileno())
+            except Exception:
+                continue
+
+
+def _quit_cleanup(state) -> None:
+    """Tunnel stop, spool fsync, and a flushed log line. Safe to call twice."""
+    global _cleanup_done
+    if state is None:
+        return
+    with _quit_lock:
+        if _cleanup_done:
+            return
+        _cleanup_done = True
+    _stop_network(state)
+    _flush_spool(state)
+    log = getattr(state, "log", None)
+    if log is not None:
+        try:
+            log.info("host quit cleanup: tunnel stopped, spool flushed")
+        except Exception:
+            pass
+    _flush_logs(state)
+    root = getattr(state, "root", None)
+    if root is None:
+        return
+    path = Path(root) / "logs" / "quit-cleanup"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    except OSError:
+        return
+    try:
+        os.write(fd, b"tunnel\nspool\nlog\n")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _blocked_threads() -> list[str]:
     blocked = []
     for thread in threading.enumerate():
         if not thread.is_alive() or thread.daemon or thread is threading.main_thread():
@@ -162,8 +233,15 @@ def _abandon_blocked_threads() -> None:
         if name.startswith("asyncio") or name.startswith("AnyIO"):
             continue
         blocked.append(name)
-    if blocked:
-        os._exit(0)
+    return blocked
+
+
+def _abandon_blocked_threads(state=None) -> None:
+    """Last resort when a non-daemon pool thread will not die. Cleanup runs first."""
+    if not _blocked_threads():
+        return
+    _quit_cleanup(state)
+    os._exit(0)
 
 
 def serve(app, sock, state=None) -> None:
@@ -212,7 +290,7 @@ def serve(app, sock, state=None) -> None:
         if listener is not None:
             listener.close()
         if state is not None:
-            _stop_network(state)
+            _quit_cleanup(state)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -233,12 +311,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         serve(app, sock, state)
     finally:
-        _stop_network(state)
+        _quit_cleanup(state)
         try:
             sock.close()
         except OSError:
             pass
-        _abandon_blocked_threads()
+        _abandon_blocked_threads(state)
     return 0
 
 
@@ -247,8 +325,8 @@ def _install_shutdown(state) -> None:
 
     def stop(*_args) -> None:
         _quit(state, timeout=2.0)
-        _stop_network(state)
-        _abandon_blocked_threads()
+        _quit_cleanup(state)
+        _abandon_blocked_threads(state)
 
     atexit.register(stop)
     for signum in (signal.SIGINT, signal.SIGTERM):

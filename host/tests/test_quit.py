@@ -17,11 +17,20 @@ from host.tests.test_gui_flow import _fits
 ROOT = Path(__file__).resolve().parents[2]
 _CHILD = textwrap.dedent(
     r"""
-    import os, sys, threading, time
+    import atexit, os, sys, threading, time
     from pathlib import Path
 
     root = Path(sys.argv[1])
     block = sys.argv[2] == "block"
+    stuck = sys.argv[2] == "stuck"
+
+    def _atexit_mark():
+        try:
+            (root / "atexit-ran").write_text("1", encoding="utf-8")
+        except Exception:
+            pass
+
+    atexit.register(_atexit_mark)
     os.chdir("/workspace")
     sys.path[:0] = ["/workspace", "/workspace/backend"]
     os.environ["HOST_MODE"] = "1"
@@ -30,14 +39,15 @@ _CHILD = textwrap.dedent(
     os.environ["STACK_FAKE_CUPY"] = "1"
     os.environ["STACK_BACKEND"] = "cpu"
     os.environ["BACKGROUND_INTEGRATE"] = "1"
-    if block:
+    if block or stuck:
         import app.engine.session as session_mod
         real = session_mod.StackSession.add_sub
 
         def blocked(self, *args, **kwargs):
             Path(sys.argv[3]).write_text(threading.current_thread().name)
-            # A pool thread is not a daemon. It used to hold the process after SIGTERM.
-            threading.Thread(target=time.sleep, args=(60,), name="ThreadPoolExecutor-0_0").start()
+            if stuck:
+                # A pool thread is not a daemon. Quit may os._exit only after cleanup.
+                threading.Thread(target=time.sleep, args=(60,), name="ThreadPoolExecutor-0_0").start()
             time.sleep(30)
             return real(self, *args, **kwargs)
 
@@ -134,7 +144,7 @@ def _call(base: str, path: str, method: str = "GET", body: dict | None = None, c
         return exc.code, exc.read().decode(), exc.headers.get("Set-Cookie")
 
 
-def _start(tmp_path: Path, *, block: bool) -> tuple[subprocess.Popen, str, str]:
+def _start(tmp_path: Path, *, mode: str) -> tuple[subprocess.Popen, str, str]:
     root = tmp_path / "home"
     folder = tmp_path / "usb"
     root.mkdir()
@@ -145,7 +155,7 @@ def _start(tmp_path: Path, *, block: bool) -> tuple[subprocess.Popen, str, str]:
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "backend")])
     env["STARPARTY_PLATFORM"] = "fake"
     proc = subprocess.Popen(
-        [sys.executable, "-c", _CHILD, str(root), "block" if block else "off", str(flag)],
+        [sys.executable, "-c", _CHILD, str(root), mode, str(flag)],
         cwd=str(ROOT),
         env=env,
         stdout=subprocess.PIPE,
@@ -216,6 +226,17 @@ def _recover(root: Path, stack_id: str, digest: str) -> int:
     return int(done.stdout.strip().splitlines()[-1])
 
 
+def _assert_cleanup(root: Path, *, normal: bool) -> None:
+    marker = root / "logs" / "quit-cleanup"
+    assert marker.is_file(), "Quit did not record tunnel, spool, and log cleanup"
+    text = marker.read_text(encoding="utf-8")
+    assert "tunnel" in text and "spool" in text and "log" in text
+    logged = (root / "logs" / "host.log").read_text(encoding="utf-8")
+    assert "host quit cleanup" in logged
+    if normal:
+        assert (root / "atexit-ran").is_file(), "Quit used os._exit and skipped normal cleanup"
+
+
 def _quit(proc: subprocess.Popen) -> float:
     started = time.monotonic()
     proc.send_signal(15)
@@ -230,7 +251,7 @@ def _quit(proc: subprocess.Popen) -> float:
 
 def test_sigterm_with_the_puller_running_exits_within_2s(tmp_path: Path):
     """A connected ASIAIR keeps a non-daemon thread. Quit has to stop it."""
-    proc, base, text = _start(tmp_path, block=True)
+    proc, base, text = _start(tmp_path, mode="block")
     try:
         cookie = _sign_in(base, text)
         status, raw, _ = _call(base, "/host/api/party", "PUT", {"name": "Cherry", "target": "M42"}, cookie)
@@ -256,6 +277,7 @@ def test_sigterm_with_the_puller_running_exits_within_2s(tmp_path: Path):
         proc = None
         assert elapsed <= 2.0
         assert _spool_snapshot(tmp_path / "home") == before
+        _assert_cleanup(tmp_path / "home", normal=True)
         assert _recover(tmp_path / "home", stack_id, digest) == 1
     finally:
         if proc is not None and proc.poll() is None:
@@ -265,7 +287,7 @@ def test_sigterm_with_the_puller_running_exits_within_2s(tmp_path: Path):
 
 def test_sigterm_during_register_exits_within_2s_and_keeps_the_light(tmp_path: Path):
     """Disconnect stops the puller, but an in-flight register must not hold Quit."""
-    proc, base, text = _start(tmp_path, block=True)
+    proc, base, text = _start(tmp_path, mode="block")
     try:
         cookie = _sign_in(base, text)
         status, raw, _ = _call(base, "/host/api/party", "PUT", {"name": "Cherry", "target": "M42"}, cookie)
@@ -292,6 +314,40 @@ def test_sigterm_during_register_exits_within_2s_and_keeps_the_light(tmp_path: P
         proc = None
         assert elapsed <= 2.0
         assert _spool_snapshot(tmp_path / "home") == before
+        _assert_cleanup(tmp_path / "home", normal=True)
+        assert _recover(tmp_path / "home", stack_id, digest) == 1
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_sigterm_with_a_stuck_pool_thread_still_cleans_up(tmp_path: Path):
+    """A non-daemon pool thread may force os._exit, but only after tunnel, spool, and log cleanup."""
+    proc, base, text = _start(tmp_path, mode="stuck")
+    try:
+        cookie = _sign_in(base, text)
+        status, raw, _ = _call(base, "/host/api/party", "PUT", {"name": "Cherry", "target": "M42"}, cookie)
+        assert status == 200, raw
+        stack_id = json.loads(raw)["party"]["stack_id"]
+        status, raw, _ = _call(base, "/host/api/asiair/connect", "POST", {}, cookie)
+        assert status == 202, raw
+        _light(tmp_path / "usb")
+        flag = tmp_path / "in-register"
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and not flag.exists():
+            if proc.poll() is not None:
+                raise AssertionError("host exited before the frame registered")
+            time.sleep(0.05)
+        assert flag.is_file()
+        left = _sidecars(tmp_path / "home")
+        digest = left[0].stem
+        before = _spool_snapshot(tmp_path / "home")
+        elapsed = _quit(proc)
+        proc = None
+        assert elapsed <= 2.0
+        assert _spool_snapshot(tmp_path / "home") == before
+        _assert_cleanup(tmp_path / "home", normal=False)
         assert _recover(tmp_path / "home", stack_id, digest) == 1
     finally:
         if proc is not None and proc.poll() is None:

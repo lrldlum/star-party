@@ -823,6 +823,57 @@ def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypat
         configure_member_rate(60)
 
 
+def test_disk_full_resumes_pulling_with_an_empty_queue(tmp_path):
+    """Nothing is queued, so no ingest worker exists. The disk loop itself must resume pulling."""
+    import threading
+
+    from host.contracts.asiair import AsiairStatus
+    from host.core.disk import DiskMonitor
+
+    class Air:
+        def __init__(self) -> None:
+            self.reason = None
+            self.resumed = threading.Event()
+
+        def status(self):
+            return AsiairStatus(paused_reason=self.reason)
+
+        def pause(self, reason: str = "user") -> None:
+            self.reason = "disk_full" if reason == "disk_full" else "user"
+
+        def resume(self) -> None:
+            self.reason = None
+            self.resumed.set()
+
+    air = Air()
+    free = {"n": 0}
+    monitor = DiskMonitor(
+        tmp_path,
+        lambda: {"disk_cap_gb": 0, "min_free_gb": 1},
+        lambda _path: free["n"],
+        air,
+        interval_s=30,
+    )
+    monitor.snapshot()
+    assert air.reason == "disk_full"
+    # Other tests may have left a daemon worker. This pause must not start one.
+    already = {thread.ident for thread in threading.enumerate() if thread.name == "host-ingest"}
+    monitor.start()
+    try:
+        free["n"] = 10 * (2 ** 30)
+        started = time.monotonic()
+        assert air.resumed.wait(2.0)
+        assert time.monotonic() - started < 2.0
+        assert air.reason is None
+        fresh = [
+            thread for thread in threading.enumerate()
+            if thread.name == "host-ingest" and thread.ident not in already and thread.is_alive()
+        ]
+        assert fresh == []
+    finally:
+        monitor.stop()
+
+
 def test_disk_full_resumes_on_the_one_second_tick_without_a_status_poll(tmp_path, monkeypatch):
     """Free space coming back is noticed on the pause tick. Nobody has to open the page."""
     from host.contracts.asiair import AsiairStatus

@@ -104,9 +104,18 @@ class DiskMonitor:
             thread.join(timeout=2)
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.interval_s):
+        """While pulling is paused, free space is checked every second, even with an empty queue."""
+        next_full = 0.0
+        while not self._stop.is_set():
+            if self._stop.wait(1.0):
+                return
             try:
-                self.recheck()
+                if self._paused:
+                    self.recheck_free()
+                    continue
+                if self.clock() >= next_full:
+                    self.recheck()
+                    next_full = self.clock() + self.interval_s
             except Exception:
                 continue
 
