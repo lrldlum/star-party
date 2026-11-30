@@ -140,6 +140,8 @@ class AsiairSourceImpl:
     def pause(self, reason: str = "user") -> None:
         with self._lock:
             self._status.paused_reason = reason if reason in _PAUSE_OK else "user"
+            if self._status.paused_reason == "disk_full" and self._status.last_error and "still being saved" in self._status.last_error:
+                self._status.last_error = None
 
     def resume(self) -> None:
         with self._lock:

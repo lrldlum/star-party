@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -156,7 +157,11 @@ def test_waiting_frames_are_counted_once_and_stacked_survives(tmp_path, monkeypa
     assert waiting.queued == 1
     assert "Open a party" in (waiting.last_error or "")
     party = _open(client)
+    deadline = time.monotonic() + 8
     drained = sink.status()
+    while time.monotonic() < deadline and not (drained.queued == 0 and drained.uploaded >= 1):
+        time.sleep(0.05)
+        drained = sink.status()
     assert drained.queued == 0
     assert drained.uploaded >= 1
     again = client.get("/host/api/status").json()
@@ -249,6 +254,7 @@ def test_tunnel_root_is_an_html_page_and_https_cookie_is_secure(tmp_path, monkey
     assert "detail" not in door.text
     dead = client.get("/join", params={"invite": "spi_" + "a" * 32})
     assert "Ask the host for a new QR" in dead.text
+    assert dead.text.count("Ask the host for a new QR") == 1
     assert "Join the party</button>" not in dead.text
     joined = client.post(
         "/join",

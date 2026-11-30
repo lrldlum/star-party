@@ -7,6 +7,7 @@ import shutil
 import threading
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Optional
 
 from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable, SinkStatus
@@ -63,11 +64,17 @@ class LocalIngest:
         self._status.last_error = None
 
 
+# Two lights register at once, matching the async ingest workers. The pull thread only queues.
+_INGEST_WORKERS = 2
+
+
 class HostIngest:
     """The sink the host's ASIAIR pull uses. Frames go straight into the open party's stack.
 
     With no party open, each distinct frame is held once. That does not raise, so the
     pull is still counted. Opening a party drains the held frames into the stack.
+    The pull thread queues a frame and returns. Ingest runs on a worker, so the next
+    file can be pulled while this one is still being registered.
     """
 
     def __init__(self, state) -> None:
@@ -75,6 +82,8 @@ class HostIngest:
         self._inner: LocalIngest | None = None
         self._status = SinkStatus()
         self._waiting: dict[str, PulledFrame] = {}
+        self._queue: list[PulledFrame] = []
+        self._workers = 0
         self._drain_lock = threading.Lock()
 
     def start(self) -> None:
@@ -85,28 +94,26 @@ class HostIngest:
             self._inner.stop()
 
     def status(self) -> SinkStatus:
-        self._drain()
+        with self._drain_lock:
+            self._enqueue_waiting_locked()
+            self._ensure_workers_locked()
+            queued = len(self._waiting) + len(self._queue)
         base = self._inner.status() if self._inner is not None else self._status
-        error = self._status.last_error if self._waiting else base.last_error
-        return replace(base, queued=len(self._waiting), last_error=error)
+        error = self._status.last_error if queued else base.last_error
+        return replace(base, queued=queued, last_error=error)
 
     def accept(self, frame: PulledFrame) -> None:
-        self._drain()
-        inner = self._bind()
-        if inner is None:
-            self._hold(frame)
-            self._status.last_error = "Open a party so frames can be stacked."
-            self._status.queued = len(self._waiting)
-            return
-        try:
-            inner.accept(frame)
-        except Exception:
-            self._status = inner.status()
-            self._remember_subs()
-            raise
-        self._status = inner.status()
-        self._status.last_error = None
-        self._remember_subs()
+        """Queue one pulled frame and return. The next pull does not wait for ingest."""
+        owned = self._own(frame)
+        with self._drain_lock:
+            self._enqueue_waiting_locked()
+            if self._bind() is None:
+                self._waiting[owned.sha256] = owned
+                self._status.last_error = "Open a party so frames can be stacked."
+                self._status.queued = len(self._waiting) + len(self._queue)
+                return
+            self._queue.append(owned)
+            self._ensure_workers_locked()
 
     def _hold(self, frame: PulledFrame) -> None:
         if frame.sha256 in self._waiting:
@@ -129,22 +136,68 @@ class HostIngest:
         )
 
     def _drain(self) -> None:
+        """Move held frames onto the worker queue. The lock keeps two polls from queueing the same frame."""
         with self._drain_lock:
-            inner = self._bind()
-            if inner is None or not self._waiting:
-                return
-            for sha, held in list(self._waiting.items()):
-                try:
-                    inner.accept(held)
-                except Exception:
-                    self._status = inner.status()
-                    break
-                else:
-                    self._waiting.pop(sha, None)
-                    held.local_path.unlink(missing_ok=True)
-            if not self._waiting:
-                self._status.last_error = None
+            self._enqueue_waiting_locked()
+            self._ensure_workers_locked()
+
+    def _enqueue_waiting_locked(self) -> None:
+        if self._bind() is None or not self._waiting:
+            return
+        for held in list(self._waiting.values()):
+            self._queue.append(held)
+        self._waiting.clear()
+
+    def _ensure_workers_locked(self) -> None:
+        while self._workers < _INGEST_WORKERS and (self._queue or (self._waiting and self._bind() is not None)):
+            self._workers += 1
+            threading.Thread(target=self._worker, daemon=True, name="host-ingest").start()
+
+    def _worker(self) -> None:
+        while True:
+            with self._drain_lock:
+                self._enqueue_waiting_locked()
+                if not self._queue:
+                    self._workers -= 1
+                    return
+                frame = self._queue.pop(0)
+            self._ingest_queued(frame)
+
+    def _ingest_queued(self, frame: PulledFrame) -> None:
+        inner = self._bind()
+        if inner is None:
+            with self._drain_lock:
+                self._waiting[frame.sha256] = frame
+                self._status.last_error = "Open a party so frames can be stacked."
+            return
+        try:
+            inner.accept(frame)
+        except Exception:
+            self._status = inner.status()
             self._remember_subs()
+            return
+        self._status = inner.status()
+        self._status.last_error = None
+        self._remember_subs()
+        frame.local_path.unlink(missing_ok=True)
+
+    def _own(self, frame: PulledFrame) -> PulledFrame:
+        """Take the file before the pull deletes its spool. A rename on the same disk is the fast path."""
+        root = getattr(self._state, "data_dir", None) or frame.local_path.parent
+        folder = Path(root) / "spool" / "queued"
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / f"{frame.sha256}.fits"
+        src = frame.local_path
+        if src.resolve() != dest.resolve():
+            if not dest.exists():
+                try:
+                    os.replace(src, dest)
+                except OSError:
+                    shutil.copyfile(src, dest)
+                    src.unlink(missing_ok=True)
+            else:
+                src.unlink(missing_ok=True)
+        return replace(frame, local_path=dest)
 
     def _remember_subs(self) -> None:
         party = getattr(self._state, "party", None)

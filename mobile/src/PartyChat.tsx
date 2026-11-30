@@ -120,7 +120,7 @@ export function PartyChat({
   };
 
   const catchUp = useCallback(async () => {
-    if (!isMember) return;
+    if (!isMember || hideSignIn) return;
     try {
       for (let i = 0; i < 5; i++) {
         const after = lastId(msgsRef.current);
@@ -135,9 +135,9 @@ export function PartyChat({
       void markRead();
     } catch (e) {
       // a network failure shows as "Reconnecting…" in the top bar; only server answers are shown here
-      setError(e instanceof ApiError ? e.message : "");
+      if (!hideSignIn) setError(e instanceof ApiError ? e.message : "");
     }
-  }, [partyId, isMember, apply, markRead]);
+  }, [partyId, isMember, hideSignIn, apply, markRead]);
 
   const fullTail = useCallback(async () => {
     if (!isMember) return;
@@ -286,7 +286,7 @@ export function PartyChat({
               )}
             </>
           )}
-          {error ? <Text style={s.error}>{error}</Text> : null}
+          {hideSignIn || !error ? null : <Text style={s.error}>{error}</Text>}
         </View>
       </View>
     );
@@ -335,7 +335,7 @@ export function PartyChat({
           </Pressable>
         ) : null}
       </View>
-      {error ? <Text style={[s.error, { paddingHorizontal: padLeft }]} numberOfLines={2}>{error}</Text> : null}
+      {hideSignIn || !error ? null : <Text style={[s.error, { paddingHorizontal: padLeft }]} numberOfLines={2}>{error}</Text>}
       {notice ? <Text style={[s.notice, { paddingHorizontal: padLeft }]}>{notice}</Text> : null}
       {canPost ? (
         <View style={[s.composer, { paddingLeft: isLandscape ? 14 : 12, paddingRight: isLandscape ? Math.max(12, padRight) : 12, paddingBottom: 8 + bottomPad }]} testID="chat-composer">

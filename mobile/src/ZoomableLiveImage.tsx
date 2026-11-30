@@ -56,11 +56,13 @@ type Props = {
   hideVersion?: boolean;
   fit?: boolean;
   onFrameAspect?: (aspect: number) => void;
+  /** Pixels to keep clear under a floating top bar. */
+  topInset?: number;
 };
 
 export function ZoomableLiveImage({
   stack, server, partyId, width, height, title = "", scale, hudPadL = 12, hudBottom = 12, isLandscape = false,
-  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false, onFrameAspect,
+  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false, onFrameAspect, topInset = 0,
 }: Props) {
   const s = useAsiair();
   const uri = stack?.preview_url ? server + stack.preview_url : null;
@@ -85,8 +87,10 @@ export function ZoomableLiveImage({
 
   const W = Math.max(1, width);
   const H = Math.max(1, height);
-  // Phone guests letterbox (contain, never wider than the stage). Everyone else covers the stage.
-  const cover = fit ? fitSize(W, H, aspect) : coverSize(W, H, aspect);
+  const inset = fit ? Math.max(0, topInset) : 0;
+  const stageH = Math.max(1, H - inset);
+  // Phone guests letterbox under the top bar (contain, never wider than the stage).
+  const cover = fit ? fitSize(W, stageH, aspect) : coverSize(W, H, aspect);
   const resize = fit ? "contain" as const : "cover" as const;
 
   const own = useSharedValue(1);
@@ -260,7 +264,7 @@ export function ZoomableLiveImage({
       {shown || uri ? (
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} testID="live-gesture-area">
-            <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: (H - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
+            <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: inset + (stageH - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
               {shown ? <Image source={{ uri: shown }} style={imageBox} resizeMode={resize} testID="live-preview" /> : null}
               {uri && uri !== shown ? (
                 <Image

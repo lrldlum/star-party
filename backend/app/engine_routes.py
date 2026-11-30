@@ -519,23 +519,22 @@ def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, 
                  upload_id: str | None):
     """The synchronous light path. Host pulls call this directly so ASYNC_INGEST stays as it is.
 
-    The light is pending from the start of this call until its live view, same as an async upload.
-    A full restack waits while a light is pending and gives the stack lock back, so the last pulled
-    frame is not stuck behind the restack of the frames before it.
+    The light is pending for this call only. The mark is cleared when the call returns, including
+    when the frame is rejected or the live view never starts, so a restack cannot wait on it forever.
+    A full restack still yields while the mark is set and gives the stack lock back.
     """
     pending_key = (upload_id or "")[:UPLOAD_ID_MAX] or uuid.uuid4().hex
     _note_pending(stack_id, pending_key)
-    handed = False
     try:
-        result, handed = _ingest_sync_body(stack_id, file, rig, rig_id, who, upload_id, pending_key)
-        return result
+        return _ingest_sync_body(stack_id, file, rig, rig_id, who, upload_id, pending_key)
     finally:
-        if not handed:
-            _clear_pending(stack_id, pending_key)
+        # Always, including errors, rejected frames, and a live view that never runs.
+        # Leaving the mark set makes the full restack wait forever.
+        _clear_pending(stack_id, pending_key)
 
 
 def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
-                      upload_id: str | None, pending_key: str):
+                      upload_id: str | None, pending_key: str) -> dict:
     s = _open(stack_id)
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
@@ -552,7 +551,8 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
             _host_guards(file.filename, path.stat().st_size, str(who["id"]), fh.read(80), count_rate=False)
         _reject_truncated(path, file.filename)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
-        with _lock(stack_id):
+        # Shared, like the async ingest path, so two host lights can register at once.
+        with _lock(stack_id).shared():
             s = _open(stack_id)  # inside the lock: a retry's sha256 duplicate check sees the first copy
             try:
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
@@ -561,14 +561,16 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
                                 integrate_now=None if not background else False, upload_id=upload_id)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
-    handed = False
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
-        _schedule_live(stack_id, rec["id"], pending_key)
-        handed = True
+        try:
+            _schedule_live(stack_id, rec["id"], pending_key)
+        finally:
+            # The restack must be queued even when the live view is skipped or its thread never starts.
+            _schedule_integrate(stack_id, rec["id"])
     if rec.get("status") not in {"failed", "rejected"} and not rec.get("duplicate"):
         from host.core.ingest import note_guest_frame
         note_guest_frame(who)
-    return {"sub": rec, "version": s.m["version"]}, handed
+    return {"sub": rec, "version": s.m["version"]}
 
 
 
@@ -1020,9 +1022,9 @@ def _live_worker(stack_id: str) -> None:
         except Exception as exc:
             log.warning("live preview failed for %s: %s", stack_id, exc)
         finally:
+            # Skipped, failed, or finished: this light must not stay in progress.
             _last_light_at[stack_id] = _time.monotonic()
-            with _ingest_lock:
-                _inflight.get(stack_id, {}).pop(digest, None)
+            _clear_pending(stack_id, digest)
         _schedule_integrate(stack_id, sid)  # full-resolution master later, when no light is waiting
 
 
@@ -1263,11 +1265,23 @@ def _integrate_worker(stack_id: str) -> None:
                         if sub and sub["status"] == "accepted":
                             s.integrate(channel=s._channel(sub))
             _notify_party(stack_id, "stack")
+            with _integrate_state_lock:
+                st["fails"] = 0
         except preempt.Preempted:
-            with _integrate_state_lock:  # a light came in: restack after it (it set pending itself)
-                st["pending"] = None if stopping(stack_id) else (st["pending"] or sid)
-        except Exception as exc:  # keep the worker alive; the next sub integrates again
+            with _integrate_state_lock:  # a light came in: this pass is not finished, so run it again
+                if stopping(stack_id):
+                    st["pending"], st["running"] = None, False
+                    return
+                st["pending"] = st["pending"] or sid or "*"
+        except Exception as exc:  # keep the worker alive and run the restack again
             log.warning("background integrate failed for %s: %s", stack_id, exc)
+            with _integrate_state_lock:
+                fails = int(st.get("fails") or 0) + 1
+                st["fails"] = fails
+                if stopping(stack_id) or fails >= 3:
+                    st["pending"] = None
+                else:
+                    st["pending"] = st["pending"] or sid or "*"
 
 
 def _schedule_integrate(stack_id: str, sid: str) -> None:

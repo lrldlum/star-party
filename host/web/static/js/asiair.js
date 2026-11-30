@@ -91,7 +91,10 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
   }
 
   const statusError = byId("asiair-error");
-  const serverError = asiair.last_error || ingest.last_error || "";
+  let serverError = asiair.last_error || ingest.last_error || "";
+  if ((asiair.paused_reason === "disk_full" || ingest.paused_reason === "disk_full") && /still being saved/i.test(String(serverError))) {
+    serverError = "";
+  }
   statusError.textContent = serverError ? String(serverError) : "";
   show(statusError, Boolean(serverError));
 

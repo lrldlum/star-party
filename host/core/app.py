@@ -877,6 +877,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             f"<h1>{title}</h1><p>{detail}</p>{button}"
             + ("<p class=\"muted\">No account needed. Your phone joins as a guest.</p>" if offer_join else
                "<p><a href=\"/host/\">Open the host page</a></p>" if show_host_link else
+               "" if "new QR" in lede else
                "<p class=\"muted\">Ask the host for a new QR code.</p>")
             + "</main></body></html>"
         )

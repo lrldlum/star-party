@@ -272,12 +272,14 @@ export default function PartyRoom() {
     keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
     watch: phoneGuest,
   });
+  const topInset = phoneGuest && !layoutBase.isLandscape ? ins.top + 56 : 0;
   const pictureHeight = phoneGuest && !layoutBase.isLandscape
     ? frameStageHeight(layoutBase.imageWidth, frameAspect)
     : layoutBase.imageHeight;
-  const layout = { ...layoutBase, imageHeight: pictureHeight };
-  const stageH = useSharedValue(pictureHeight);
-  useEffect(() => { stageH.value = withTiming(pictureHeight, { duration: motion.medium }); }, [pictureHeight]);
+  const stageHeight = pictureHeight + topInset;
+  const layout = { ...layoutBase, imageHeight: stageHeight };
+  const stageH = useSharedValue(stageHeight);
+  useEffect(() => { stageH.value = withTiming(stageHeight, { duration: motion.medium }); }, [stageHeight]);
   const stageStyle = useAnimatedStyle(() => ({ height: stageH.value }));
 
   if (!data) {
@@ -409,6 +411,7 @@ export default function PartyRoom() {
         statusLine={watchLine}
         hideVersion={phoneGuest}
         fit={phoneGuest}
+        topInset={topInset}
         onFrameAspect={setFrameAspect}
       />
       {calDone && stack?.before_url ? (

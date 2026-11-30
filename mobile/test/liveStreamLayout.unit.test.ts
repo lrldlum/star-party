@@ -130,4 +130,8 @@ test("a phone guest gets a taller picture and a plain live line", () => {
   assert.equal(fitted, 277);
   assert.ok(fitted < Math.round(844 * 0.78));
   assert.match(room, /frameStageHeight\(/);
+  assert.match(room, /topInset=\{topInset\}/);
+  assert.match(stage, /top: inset \+ \(stageH - cover\.h\) \/ 2/);
+  const chat = fs.readFileSync(path.join(ROOT, "src/PartyChat.tsx"), "utf8");
+  assert.match(chat, /if \(!isMember \|\| hideSignIn\) return/);
 });

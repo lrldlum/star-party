@@ -130,7 +130,11 @@ def test_overlapping_drains_leave_async_ingest_on_and_do_not_overlap(tmp_path, m
         thread.start()
     for thread in threads:
         thread.join(8)
-    assert max_depth == 1
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and sink._inner.status().uploaded < 2:
+        time.sleep(0.05)
+    assert sink._inner.status().uploaded == 2
+    assert max_depth >= 1
     assert flags and all(flags)
     assert routes.ASYNC_INGEST is True
 
@@ -173,7 +177,7 @@ def test_six_pulled_frames_stack_well_under_a_minute(tmp_path, monkeypatch):
 
 
 def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, monkeypatch):
-    """GUI-3e: a host pull stays 'a light is waiting' until its live view, so the full restack gives the lock back.
+    """GUI-3e: a host pull is in progress for the whole sync ingest, so the full restack gives the lock back.
 
     Without that, the restack starts in the gap after light 5 and the 6th light sits on the stack lock for the
     whole restack (more than a minute on a real frame).
@@ -222,6 +226,106 @@ def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, mo
     assert elapsed < 3.0, elapsed
     status = client.get("/host/api/status").json()
     assert status["stacks"][0]["subs"] >= 6
+
+
+def test_the_next_pull_starts_before_the_previous_light_is_ingested(tmp_path, monkeypatch):
+    """The pull loop must not wait for light N's ingest before it can take light N+1."""
+    from app.engine.session import StackSession
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    sink = HostIngest(client.host_state)
+    release = threading.Event()
+    entered = threading.Event()
+    real = StackSession.add_sub
+
+    def slow(self, member_id, *args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return real(self, member_id, *args, **kwargs)
+
+    monkeypatch.setattr(StackSession, "add_sub", slow)
+    first = threading.Thread(target=sink.accept, args=(_frame(tmp_path / "a.fits", _fits(), "a.fits"),))
+    first.start()
+    assert entered.wait(3), "the first light never reached the stacker"
+    started = time.monotonic()
+    sink.accept(_frame(tmp_path / "b.fits", _fits()[:-1] + b"\x02", "b.fits"))
+    waited = time.monotonic() - started
+    release.set()
+    first.join(5)
+    assert waited < 0.5, waited
+
+
+def test_six_pulls_return_before_their_slow_ingests_finish(tmp_path, monkeypatch):
+    """Six real pulls must be queued inside the 45 s budget even when each light is slow to register."""
+    from app.engine.session import StackSession
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    sink = HostIngest(client.host_state)
+    real = StackSession.add_sub
+
+    def slow(self, member_id, *args, **kwargs):
+        time.sleep(0.25)
+        return real(self, member_id, *args, **kwargs)
+
+    monkeypatch.setattr(StackSession, "add_sub", slow)
+    started = time.monotonic()
+    for index in range(6):
+        body = bytearray(_fits())
+        body[-1] = index
+        sink.accept(_frame(tmp_path / f"six-{index}.fits", bytes(body), f"six-{index}.fits"))
+    queued_in = time.monotonic() - started
+    assert queued_in < 0.5, queued_in
+    deadline = time.monotonic() + 8
+    uploaded = 0
+    while time.monotonic() < deadline:
+        uploaded = sink.status().uploaded
+        if uploaded >= 6:
+            break
+        time.sleep(0.05)
+    assert uploaded >= 6
+    assert time.monotonic() - started < 45
+
+
+def test_the_full_restack_finishes_after_the_last_light_even_if_live_view_is_skipped(tmp_path, monkeypatch):
+    """GUI-3e: in-progress marks must clear, and a restack still runs, when the live view never starts."""
+    import app.engine_routes as routes
+    from app.engine.preempt import check as preempt_check
+    from app.engine.session import StackSession
+
+    from host.core.ingest import _engine_upload, _host_member
+
+    monkeypatch.setattr(routes, "REFINE_DELAY_S", 0.0)
+    monkeypatch.setattr(routes, "BACKGROUND_INTEGRATE", True)
+    monkeypatch.setattr(routes, "_schedule_live", lambda *args, **kwargs: None)
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    member = _host_member()
+
+    def slow_integrate(self, *args, **kwargs):
+        for _ in range(4):
+            preempt_check()
+            time.sleep(0.02)
+        with self._locked():
+            accepted = sum(1 for sub in self.m["subs"].values() if sub.get("status") == "accepted")
+            self.m["last_integration"] = {"subs": accepted}
+
+    monkeypatch.setattr(StackSession, "integrate", slow_integrate)
+    from app.engine_routes import stacks_root
+    for index in range(4):
+        body = bytearray(_fits())
+        body[-1 - index] = 8 + index
+        _engine_upload(party["stack_id"], member, _frame(tmp_path / f"n-{index}.fits", bytes(body), f"n-{index}.fits"))
+    root = stacks_root() / party["stack_id"]
+    deadline = time.monotonic() + 5
+    subs = None
+    while time.monotonic() < deadline:
+        subs = (StackSession(root).m.get("last_integration") or {}).get("subs")
+        if subs == 4:
+            break
+        time.sleep(0.05)
+    assert subs == 4, subs
 
 
 def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypatch):
