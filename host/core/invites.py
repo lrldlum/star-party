@@ -204,7 +204,8 @@ class InviteBook:
         row = self.devices.get(token_hash(device_token or ""))
         if row is None or row["revoked"]:
             return False
-        if self.now() >= row["expires_at"]:
+        expires = row.get("expires_at")
+        if expires is not None and self.now() >= expires:
             return False
         invite = self._by_id.get(row.get("invite_id"))
         if invite is not None and self._sessions_ended(invite):

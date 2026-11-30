@@ -10,6 +10,7 @@ the cap is 413, and the route is not called.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -114,15 +115,37 @@ def too_large_detail(n_bytes: int, *, kind: str = "file") -> str:
     return f"That {noun} is too large. The limit is {size_phrase(n_bytes)}."
 
 
-async def _send_json(send, status: int, detail: str) -> None:
+def _announced_length(declared: str | None) -> int | None:
+    if declared is None or not str(declared).strip():
+        return None
+    try:
+        return int(str(declared).strip())
+    except ValueError:
+        return None
+
+
+def _pipelined_body(blob: bytes) -> bool:
+    """True when a keep-alive neighbor was pulled into this body."""
+    marker = blob.find(b" HTTP/1.")
+    if marker < 0:
+        return False
+    window = blob[max(0, marker - 80):marker]
+    return any(method in window for method in (b"POST ", b"GET ", b"PUT ", b"PATCH "))
+
+
+async def _send_json(send, status: int, detail: str, *, close: bool = False) -> None:
     body = json.dumps({"detail": detail}).encode()
+    headers = [
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode()),
+    ]
+    if close:
+        # A short body must not leave leftover bytes for the next keep-alive request.
+        headers.append((b"connection", b"close"))
     await send({
         "type": "http.response.start",
         "status": status,
-        "headers": [
-            (b"content-type", b"application/json"),
-            (b"content-length", str(len(body)).encode()),
-        ],
+        "headers": headers,
     })
     await send({"type": "http.response.body", "body": body})
 
@@ -202,10 +225,18 @@ class UploadCap:
         fd, path_on_disk = tempfile.mkstemp(prefix="sp-upload-")
         os.close(fd)
         total = 0
+        declared = _announced_length(headers.get("content-length"))
         try:
             with open(path_on_disk, "wb") as out:
                 while True:
-                    message = await receive()
+                    try:
+                        short_wait = kind == "diag" and declared is not None and 0 < total < declared
+                        if short_wait:
+                            message = await asyncio.wait_for(receive(), timeout=0.5)
+                        else:
+                            message = await receive()
+                    except asyncio.TimeoutError:
+                        break
                     if message.get("type") != "http.request":
                         break
                     piece = message.get("body") or b""
@@ -225,15 +256,27 @@ class UploadCap:
                     del piece
                     if total > cap or not message.get("more_body"):
                         break
+                    if declared is not None and total >= declared:
+                        break
             if total > cap:
                 await _send_json(send, 413, too_large_detail(cap))
                 return
             # POST /api/diag/events was the flaky row: a lying Content-Length sometimes
             # became 400 in the HTTP stack and sometimes reached the route as a short
-            # body (200 or 422). Compare the bytes we actually read and answer 400 here.
+            # body (200 or 422). A keep-alive neighbor can also be read as the rest of
+            # the body, and the leftover then looks like a second request with an empty 400.
+            sample = b""
+            if declared is not None and total <= 65536:
+                try:
+                    with open(path_on_disk, "rb") as look:
+                        sample = look.read(65536)
+                except OSError:
+                    sample = b""
             mismatch = _content_length_mismatch(headers.get("content-length"), total)
+            if mismatch is None and _pipelined_body(sample):
+                mismatch = "Content-Length does not match the body."
             if mismatch is not None:
-                await _send_json(send, 400, mismatch)
+                await _send_json(send, 400, mismatch, close=True)
                 return
             replay_from = open(path_on_disk, "rb")
 

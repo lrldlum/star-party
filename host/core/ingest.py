@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -17,6 +18,14 @@ from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable, SinkS
 log = logging.getLogger("stacktogether.host")
 
 _RETRY = {429, 500, 502, 503, 507}
+
+
+def _shutdown_error(exc: BaseException) -> bool:
+    """An executor or interpreter that is already closing is not a bad frame."""
+    text = str(exc).lower()
+    if "cannot schedule new futures" in text or "interpreter shutdown" in text:
+        return True
+    return "executor" in text and ("shutdown" in text or "closed" in text)
 
 
 class LocalIngest:
@@ -57,7 +66,7 @@ class LocalIngest:
             self._status.last_error = detail
             with self._gate:
                 self._busy.discard(frame.sha256)
-            if status in _RETRY or status is None and _retryable_text(detail):
+            if _shutdown_error(exc) or status in _RETRY or status is None and _retryable_text(detail):
                 retry = 60.0 if status == 507 else None
                 header = getattr(exc, "headers", None) or {}
                 if header.get("Retry-After"):
@@ -109,6 +118,8 @@ class HostIngest:
         self._threads: list[threading.Thread] = []
         self._stopping = False
         self._started = False
+        self._recovered = 0
+        self._recovered_at: float | None = None
         self._wake = threading.Condition()
 
     def _drop_spool(self, frame: PulledFrame) -> None:
@@ -129,7 +140,7 @@ class HostIngest:
             self._inner.stop()
 
     def shutdown(self, timeout: float = 2.0) -> None:
-        """Stop waiting workers. In-flight register is not aborted, and sidecars stay for the next start."""
+        """Stop waiting workers. An in-flight register is left on disk for the next start."""
         with self._wake:
             self._stopping = True
             self._wake.notify_all()
@@ -213,6 +224,14 @@ class HostIngest:
             thread.start()
             pending = self._queue or self._deferred or (self._waiting and self._bind() is not None)
 
+    @property
+    def recovered(self) -> int:
+        return self._recovered
+
+    @property
+    def recovered_at(self) -> float | None:
+        return self._recovered_at
+
     def _disk_full_paused(self) -> bool:
         asiair = getattr(self._state, "asiair", None)
         status = getattr(asiair, "status", None)
@@ -245,6 +264,17 @@ class HostIngest:
         soonest = min(ready for ready, _frame in self._deferred)
         return max(0.0, soonest - time.monotonic())
 
+    def _recheck_disk_space(self) -> None:
+        """While a disk-full pause is held, look at free space. The 30 s walk stays on the monitor."""
+        monitor = getattr(self._state, "disk", None)
+        recheck = getattr(monitor, "recheck_free", None)
+        if not callable(recheck):
+            return
+        try:
+            recheck()
+        except Exception:
+            return
+
     def _worker(self) -> None:
         while True:
             with self._wake:
@@ -253,6 +283,12 @@ class HostIngest:
                         self._workers -= 1
                         return
                     self._enqueue_waiting_locked()
+                    if self._disk_full_paused():
+                        self._wake.release()
+                        try:
+                            self._recheck_disk_space()
+                        finally:
+                            self._wake.acquire()
                     frame = self._next_frame_locked()
                     if frame is not None:
                         break
@@ -279,6 +315,8 @@ class HostIngest:
         try:
             owned = inner.accept(frame)
         except SinkRetryable as exc:
+            if self._stopping or _shutdown_error(exc):
+                return
             self._status = inner.status()
             self._remember_subs()
             now = time.monotonic()
@@ -308,12 +346,16 @@ class HostIngest:
             self._defer(frame, delay)
             return
         except SinkRejected as exc:
+            if self._stopping or _shutdown_error(exc):
+                return
             log.warning("host ingest rejected %s: %s", frame.name, exc)
             self._status = inner.status()
             self._remember_subs()
             self._drop_spool(frame)
             return
         except Exception as exc:
+            if self._stopping or _shutdown_error(exc):
+                return
             log.warning("host ingest failed for %s: %s", frame.name, exc)
             self._status.last_error = str(exc)
             self._remember_subs()
@@ -357,6 +399,50 @@ class HostIngest:
             except OSError as exc:
                 log.warning("host ingest could not quarantine %s: %s", path.name, exc)
 
+    def _frame_from_file(self, path: Path) -> PulledFrame | None:
+        """Rebuild a spool record from the FITS header, or from the filename when the header has no type."""
+        try:
+            blob = path.read_bytes()
+        except OSError:
+            return None
+        if len(blob) < 80 or not blob.startswith(b"SIMPLE"):
+            return None
+        try:
+            from host.asiair.identify import identify
+        except Exception:
+            return None
+        header = blob[:5760]
+        decision = identify(path.name, header)
+        # The engine stacks a light only when the header says so. The filename
+        # still supplies the name when the sidecar is gone.
+        if decision.header != "light":
+            return None
+        digest = hashlib.sha256(blob).hexdigest()
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = time.time()
+        return PulledFrame(
+            local_path=path,
+            name=path.name,
+            size=len(blob),
+            sha256=digest,
+            frame_type="light",
+            remote_key=path.name,
+            mtime=mtime,
+        )
+
+    def _requeue_rebuilt(self, path: Path) -> bool:
+        frame = self._frame_from_file(path)
+        if frame is None:
+            return False
+        stamp = frame.mtime if frame.mtime > 0 else time.time()
+        self._recovered += 1
+        if self._recovered_at is None or stamp > self._recovered_at:
+            self._recovered_at = stamp
+        self.accept(frame)
+        return True
+
     def _recover(self) -> None:
         """Register spool files a crash or Quit left behind. Each sha is claimed once."""
         folder = self._spool_dir()
@@ -371,14 +457,27 @@ class HostIngest:
             try:
                 meta = json.loads(sidecar.read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                if fits.is_file() and self._requeue_rebuilt(fits):
+                    sidecar.unlink(missing_ok=True)
+                    continue
                 self._quarantine(sidecar, fits, reason="sidecar is not valid json")
                 continue
             digest = str(meta.get("sha256") or "")
             frame_path = folder / f"{digest}.fits" if digest else fits
             if not digest or not frame_path.is_file():
+                sibling = fits if fits.is_file() else None
+                if sibling is not None and self._requeue_rebuilt(sibling):
+                    sidecar.unlink(missing_ok=True)
+                    continue
                 self._quarantine(sidecar, frame_path, reason="sidecar has no frame file")
                 continue
             claimed.add(digest)
+            stamp = float(meta.get("mtime") or 0)
+            if stamp <= 0:
+                stamp = time.time()
+            self._recovered += 1
+            if self._recovered_at is None or stamp > self._recovered_at:
+                self._recovered_at = stamp
             self.accept(PulledFrame(
                 local_path=frame_path,
                 name=str(meta.get("name") or frame_path.name),
@@ -389,10 +488,17 @@ class HostIngest:
                 mtime=float(meta.get("mtime") or 0.0),
                 rig=str(meta.get("rig") or "default"),
             ))
-        for fits in sorted(folder.glob("*.fits")):
-            if fits.stem in claimed or (folder / f"{fits.stem}.json").is_file():
-                continue
-            self._quarantine(fits, reason="frame has no sidecar")
+        seen_names: set[str] = set()
+        for pattern in ("*.fits", "*.fit", "*.fts"):
+            for fits in sorted(folder.glob(pattern)):
+                if fits.name in seen_names:
+                    continue
+                seen_names.add(fits.name)
+                if fits.stem in claimed or (folder / f"{fits.stem}.json").is_file():
+                    continue
+                if self._requeue_rebuilt(fits):
+                    continue
+                self._quarantine(fits, reason="frame has no sidecar")
         for partial in sorted(folder.glob("*.partial")):
             self._quarantine(partial, reason="file was only half written")
 

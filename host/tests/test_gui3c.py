@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -822,6 +823,101 @@ def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypat
         configure_member_rate(60)
 
 
+def test_disk_full_resumes_on_the_one_second_tick_without_a_status_poll(tmp_path, monkeypatch):
+    """Free space coming back is noticed on the pause tick. Nobody has to open the page."""
+    from host.contracts.asiair import AsiairStatus
+    from host.core.disk import DiskMonitor
+
+    class Air:
+        def __init__(self) -> None:
+            self.reason = None
+
+        def status(self):
+            return AsiairStatus(paused_reason=self.reason)
+
+        def pause(self, reason: str = "user") -> None:
+            self.reason = "disk_full" if reason == "disk_full" else "user"
+
+        def resume(self) -> None:
+            self.reason = None
+
+    calls = {"n": 0}
+    air = Air()
+    free = {"n": 0}
+
+    def upload(stack_id, member, frame):
+        calls["n"] += 1
+        return None
+
+    monkeypatch.setattr("host.core.ingest._engine_upload", upload)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    monitor = DiskMonitor(
+        client.host_state.data_dir,
+        lambda: {"disk_cap_gb": 0, "min_free_gb": 1},
+        lambda _path: free["n"],
+        air,
+        interval_s=30,
+    )
+    monitor.snapshot()
+    assert air.reason == "disk_full"
+    client.host_state.asiair = air
+    client.host_state.disk = monitor
+    sink = HostIngest(client.host_state)
+    sink.accept(_frame(tmp_path / "full.fits", _fits(), "full.fits"))
+    time.sleep(0.3)
+    assert calls["n"] == 0
+    free["n"] = 10 * (2 ** 30)
+    started = time.monotonic()
+    deadline = started + 3
+    while time.monotonic() < deadline and calls["n"] < 1:
+        time.sleep(0.02)
+    elapsed = time.monotonic() - started
+    assert calls["n"] >= 1
+    assert elapsed < 2.0, elapsed
+    assert air.reason is None
+
+
+def test_recovered_frames_line_up_with_uploaded_and_last_frame(tmp_path, monkeypatch):
+    """After a restart, Pulled is not 0 while Uploaded counts the same lights and Last frame is blank."""
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    body = bytearray(_fits())
+    body[-1] = 9
+    frame = _frame(tmp_path / "kept.fits", bytes(body), "kept.fits")
+    when = time.time()
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    dest = queued / f"{frame.sha256}.fits"
+    dest.write_bytes(bytes(body))
+    sidecar = {
+        "name": frame.name,
+        "size": frame.size,
+        "sha256": frame.sha256,
+        "frame_type": "light",
+        "remote_key": frame.remote_key,
+        "mtime": when,
+        "rig": "default",
+    }
+    (queued / f"{frame.sha256}.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    sink = HostIngest(client.host_state)
+    client.host_state.frame_sink = sink
+    sink.start()
+    deadline = time.monotonic() + 8
+    status = {}
+    while time.monotonic() < deadline:
+        status = client.get("/host/api/status").json()["ingest"]
+        if status.get("frames_uploaded", 0) >= 1 and _same_sha_count(party, frame.sha256) >= 1:
+            break
+        time.sleep(0.05)
+    assert _same_sha_count(party, frame.sha256) == 1
+    assert status["frames_uploaded"] >= 1
+    assert status["frames_recovered"] == 1
+    assert status["frames_pulled"] == 0
+    assert status["last_frame_at"] == pytest.approx(when, abs=1)
+    assert status["frames_recovered"] <= status["frames_uploaded"]
+
+
 def test_disk_full_resumes_without_a_status_poll(tmp_path, monkeypatch):
     from fastapi import HTTPException
 
@@ -887,6 +983,84 @@ def test_a_bad_sidecar_is_quarantined(tmp_path, monkeypatch, caplog):
     assert (quarantine / "def.fits").is_file()
     assert not orphan.exists()
     assert any("quarantined" in record.message for record in caplog.records)
+
+
+def test_executor_shutdown_keeps_the_spooled_light(tmp_path, monkeypatch):
+    """'cannot schedule new futures' during Quit is not a rejected frame."""
+    def closed(stack_id, member, frame):
+        raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+
+    monkeypatch.setattr("host.core.ingest._engine_upload", closed)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    frame = _frame(tmp_path / "held.fits", _fits(), "held.fits")
+    sink = HostIngest(client.host_state)
+    sink.accept(frame)
+    deadline = time.monotonic() + 3
+    queued = client.host_state.data_dir / "spool" / "queued"
+    fits = queued / f"{frame.sha256}.fits"
+    sidecar = queued / f"{frame.sha256}.json"
+    while time.monotonic() < deadline and not sidecar.is_file():
+        time.sleep(0.02)
+    time.sleep(0.3)
+    assert fits.is_file() and sidecar.is_file()
+    assert fits.stat().st_size > 0 and sidecar.stat().st_size > 0
+
+
+def test_a_light_without_a_sidecar_is_rebuilt_from_its_name(tmp_path, monkeypatch):
+    from host.asiair.tests.support import write_fits
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    path = queued / "Light_M42_60.0s_Bin1_gain100_0001.fit"
+    write_fits(path, image_type="Light", naxis1=8, naxis2=8, pattern=5)
+    digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+    sink = HostIngest(client.host_state)
+    sink.start()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and _same_sha_count(party, digest) < 1:
+        time.sleep(0.05)
+    assert _same_sha_count(party, digest) == 1
+    assert not (client.host_state.data_dir / "spool" / "quarantine" / path.name).exists()
+
+
+def test_a_light_without_a_sidecar_is_rebuilt_from_its_header(tmp_path, monkeypatch):
+    from host.asiair.tests.support import write_fits
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    path = queued / "aabbcc.fits"
+    write_fits(path, image_type="Light", naxis1=8, naxis2=8, pattern=3)
+    broken = queued / "aabbcc.json"
+    broken.write_text("{", encoding="utf-8")
+    digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+    sink = HostIngest(client.host_state)
+    sink.start()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and _same_sha_count(party, digest) < 1:
+        time.sleep(0.05)
+    assert _same_sha_count(party, digest) == 1
+    quarantine = client.host_state.data_dir / "spool" / "quarantine"
+    assert not (quarantine / "aabbcc.fits").exists()
+    assert not (quarantine / "aabbcc.json").exists()
+
+
+def test_a_frame_that_cannot_be_rebuilt_is_still_quarantined(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    orphan = queued / "blob.fits"
+    orphan.write_bytes(b"this is not a fits file")
+    sink = HostIngest(client.host_state)
+    sink.start()
+    quarantine = client.host_state.data_dir / "spool" / "quarantine"
+    assert (quarantine / "blob.fits").is_file()
+    assert not orphan.exists()
 
 
 def test_shutdown_returns_quickly_and_the_next_start_stacks_every_light(tmp_path, monkeypatch):

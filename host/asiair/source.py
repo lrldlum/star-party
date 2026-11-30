@@ -115,12 +115,13 @@ class AsiairSourceImpl:
         self._thread = threading.Thread(target=self._run, name="asiair", daemon=False)
         self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 2.0) -> None:
         self._stop.set()
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=2)
-        self._thread = None
+            thread.join(timeout=max(0.0, float(timeout)))
+        if thread is None or not thread.is_alive():
+            self._thread = None
         self._drop()
         # Disconnect must not leave the badge on Connected. The page hides
         # Connect while the state is "connected", so a stuck state has no way back.

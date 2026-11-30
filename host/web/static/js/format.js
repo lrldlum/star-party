@@ -81,6 +81,18 @@ const VIA_WORDS = {
   subnet: "network scan",
 };
 
+export function pulledCount(live, recovered) {
+  const pulled = Number(live) || 0;
+  const back = Number(recovered) || 0;
+  if (back > 0 && pulled === 0) {
+    return { label: "Recovered", value: String(back) };
+  }
+  if (back > 0) {
+    return { label: "Pulled", value: `${pulled} (${back} recovered)` };
+  }
+  return { label: "Pulled", value: String(pulled) };
+}
+
 export function viaWords(via) {
   if (!via) {
     return "not found yet";

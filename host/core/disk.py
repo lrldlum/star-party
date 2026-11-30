@@ -62,6 +62,34 @@ class DiskMonitor:
             hook()
         return self.snapshot()
 
+    def recheck_free(self) -> bool:
+        """Free space only, no directory walk. True when ingest is not paused for a full disk."""
+        cfg = self.config_getter() or {}
+        cap_gb = cfg.get("disk_cap_gb")
+        try:
+            cap_gb_n = float(cap_gb if cap_gb is not None else 0)
+        except (TypeError, ValueError):
+            cap_gb_n = 0
+        min_free_gb = cfg.get("min_free_gb")
+        try:
+            min_free_n = float(5 if min_free_gb is None else min_free_gb)
+        except (TypeError, ValueError):
+            min_free_n = 5
+        cap_bytes = int(cap_gb_n * (2 ** 30)) if cap_gb_n > 0 else 0
+        min_free = int(min_free_n * (2 ** 30))
+        try:
+            free = int(self.free_fn(self.data_dir))
+        except Exception:
+            return not self._paused
+        full = (cap_bytes > 0 and self._used >= cap_bytes) or free < min_free
+        if full and not self._paused:
+            self.asiair.pause("disk_full")
+            self._paused = True
+        elif not full and self._paused:
+            self.asiair.resume()
+            self._paused = False
+        return not self._paused
+
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return

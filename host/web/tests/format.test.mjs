@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatAgo, formatBytes, usedPercent } from "../static/js/format.js";
+import { formatAgo, formatBytes, pulledCount, usedPercent } from "../static/js/format.js";
 import { POLL_BACKOFF_MS, POLL_OK_MS, nextDelay } from "../static/js/poll.js";
 
 test("relative time uses the host page wording", () => {
@@ -27,6 +27,12 @@ test("storage percent stays on the bar", () => {
   assert.equal(usedPercent(50, 0), 0);
   assert.equal(usedPercent(50, 100), 50);
   assert.equal(usedPercent(150, 100), 100);
+});
+
+test("recovered frames replace a zero Pulled count and keep a mixed count labeled", () => {
+  assert.deepEqual(pulledCount(0, 0), { label: "Pulled", value: "0" });
+  assert.deepEqual(pulledCount(0, 4), { label: "Recovered", value: "4" });
+  assert.deepEqual(pulledCount(2, 4), { label: "Pulled", value: "2 (4 recovered)" });
 });
 
 test("status polling backs off from 2s to 10s", () => {

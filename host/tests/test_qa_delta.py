@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -398,3 +399,89 @@ def test_tunnel_origin_port_comes_from_the_manager_and_keys_per_client(tmp_path,
         for n in (1, 2, 3)
     ]
     assert main == [200, 200, 429]
+
+
+def _http_responses(blob: bytes) -> list[tuple[int, bytes]]:
+    found = []
+    rest = blob
+    while rest.startswith(b"HTTP/1.1 "):
+        head, sep, tail = rest.partition(b"\r\n\r\n")
+        if not sep:
+            break
+        status = int(head.split(b" ", 2)[1])
+        length = 0
+        for line in head.split(b"\r\n")[1:]:
+            if line.lower().startswith(b"content-length:"):
+                length = int(line.split(b":", 1)[1].strip())
+        found.append((status, tail[:length]))
+        rest = tail[length:]
+    return found
+
+
+def test_a_short_body_does_not_become_an_empty_400_on_the_next_request():
+    """A lying Content-Length must not leave the next keep-alive request as an empty 400."""
+    import socket
+    import threading
+
+    import uvicorn
+
+    from host.core.upload_guard import UploadCap
+
+    async def inner(scope, receive, send):
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request" or not message.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b'{"ok":true}'})
+
+    app = UploadCap(inner, authorize=lambda _token: True)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
+    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
+    thread.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not server.started:
+        time.sleep(0.02)
+    raw = (
+        "POST /api/diag/events HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Length: 80\r\n"
+        "Connection: keep-alive\r\n"
+        "\r\n"
+        "abcd"
+        "POST /api/diag/events HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Length: 2\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "{}"
+    ).encode()
+    try:
+        assert server.started
+        for _ in range(20):
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            try:
+                client.sendall(raw)
+                client.settimeout(2)
+                data = b""
+                while True:
+                    try:
+                        piece = client.recv(4096)
+                    except socket.timeout:
+                        break
+                    if not piece:
+                        break
+                    data += piece
+            finally:
+                client.close()
+            responses = _http_responses(data)
+            assert responses, data
+            assert all(body != b"" for status, body in responses if status == 400), responses
+            assert responses[0][0] == 400
+            assert b"Content-Length" in responses[0][1]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)

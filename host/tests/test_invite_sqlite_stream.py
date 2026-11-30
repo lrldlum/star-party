@@ -196,3 +196,46 @@ def test_revoke_grace_follows_the_test_clock_not_the_wall_clock(tmp_path, monkey
     )
     assert dead.status_code == 401
     assert "This invite was turned off" in dead.text
+
+
+def test_undo_clears_the_expiry_stamped_by_a_refused_upload(tmp_path, monkeypatch):
+    """A 401 during Undo used to leave expires_at set, so restore still returned 401."""
+    from app.main import me
+
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "60")
+    client = _client(tmp_path, monkeypatch)
+    client.app.add_api_route("/api/me", me, methods=["GET"])
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    party = client.put("/host/api/party", json={"name": "Friday", "target": "M42"})
+    assert party.status_code == 200, party.text
+    stack_id = party.json()["party"]["stack_id"]
+    made = client.post("/host/api/invites", json={"max_uses": 2, "label": "Sam"})
+    assert made.status_code == 201, made.text
+    invite_id = made.json()["id"]
+    redeemed = client.post(
+        "/host/api/public/redeem",
+        json={"token": made.json()["token"], "device_name": "Sam"},
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    device = redeemed.json()["token"]
+    headers = {"Authorization": f"Bearer {device}"}
+    body = _fits()
+    assert client.delete(f"/host/api/invites/{invite_id}").status_code == 200
+    refused = client.post(
+        f"/api/stacks/{stack_id}/subs/stream",
+        json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
+        headers=headers,
+    )
+    assert refused.status_code == 401, refused.text
+    assert "This invite was turned off" in refused.text
+    still = client.get("/api/me", headers=headers)
+    assert still.status_code == 200, still.text
+    assert client.post(f"/host/api/invites/{invite_id}/restore", json={}).status_code == 200
+    assert client.get("/api/me", headers=headers).status_code == 200
+    _stream(client, stack_id, device, body)
+
+    restarted = _client(tmp_path, monkeypatch)
+    restarted.app.add_api_route("/api/me", me, methods=["GET"])
+    assert restarted.post("/host/api/session", json={"key": restarted.host_key}).status_code == 200
+    assert restarted.get("/api/me", headers=headers).status_code == 200
+    _stream(restarted, stack_id, device, body)

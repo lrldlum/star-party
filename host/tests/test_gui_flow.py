@@ -434,6 +434,45 @@ def test_undo_keeps_the_guest_signed_in_until_the_window_ends(tmp_path, monkeypa
     assert guest.get(room).json()["party"]["viewer_signed_in"] is False
 
 
+def test_reload_during_undo_keeps_the_guest_on_screen(tmp_path, monkeypatch):
+    """A fresh /api/me during the undo window is the same signed-in guest. Writes stay 401."""
+    from fastapi import FastAPI
+
+    from app.main import me
+
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "60")
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 2})
+    assert created.status_code == 201, created.text
+    token = created.json()["token"]
+    invite_id = created.json()["id"]
+    guest = TestClient(client.app, base_url="http://127.0.0.1:32111")
+    joined = guest.post("/join", data={"invite": token}, follow_redirects=False)
+    assert joined.status_code == 302, joined.text
+    assert client.delete(f"/host/api/invites/{invite_id}").status_code == 200
+    probe = FastAPI()
+    probe.add_api_route("/api/me", me, methods=["GET"])
+    reloaded = TestClient(probe, base_url="http://127.0.0.1:32111")
+    reloaded.cookies.set("st_session", guest.cookies.get("st_session"))
+    who = reloaded.get("/api/me")
+    assert who.status_code == 200, who.text
+    assert who.json()["user"]["id"]
+    assert "turned off" not in who.text
+    room = guest.get(f"/api/parties/{party['id']}")
+    assert room.status_code == 200, room.text
+    body = room.json()
+    assert body["party"]["viewer_signed_in"] is True
+    assert isinstance(body["messages"], list)
+    blocked = guest.post(f"/api/stacks/{party['stack_id']}/subs")
+    assert blocked.status_code == 401
+    assert "This invite was turned off" in blocked.text
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "0")
+    ended = reloaded.get("/api/me")
+    assert ended.status_code == 401
+    assert "This invite was turned off" in ended.text
+
+
 def test_undo_at_five_seconds_keeps_the_session_and_a_late_restore_does_not(tmp_path, monkeypatch):
     monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "60")
     client = _client(tmp_path, monkeypatch)

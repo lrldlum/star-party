@@ -151,10 +151,15 @@ class SqliteInviteStore:
             invite = db.get(Invite, invite_id)
             if invite is None:
                 return
+            devices = db.scalars(select(Device).where(Device.invite_id == invite_id)).all()
             if drop_devices:
                 cutoff = datetime.now(timezone.utc) - timedelta(seconds=1)
-                for device in db.scalars(select(Device).where(Device.invite_id == invite_id)).all():
+                for device in devices:
                     device.expires_at = cutoff
+            else:
+                # A 401 during the undo window stamps expiry. Undo puts the device back.
+                for device in devices:
+                    device.expires_at = None
             invite.revoked_at = None
             db.commit()
         finally:

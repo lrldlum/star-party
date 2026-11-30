@@ -14,6 +14,8 @@ import asyncio
 import os
 import signal
 import sys
+import threading
+import time
 from pathlib import Path
 
 from host.core.config import load_config
@@ -106,6 +108,64 @@ def _stop_ingest(state, timeout: float = 2.0) -> None:
         return
 
 
+_quit_lock = threading.Lock()
+_quit_done = False
+
+
+def _stop_asiair(state, timeout: float) -> None:
+    air = getattr(state, "asiair", None)
+    stop = getattr(air, "stop", None)
+    if not callable(stop):
+        return
+    try:
+        stop(timeout=timeout)
+    except Exception:
+        return
+
+
+def _asiair_still_running(state) -> bool:
+    air = getattr(state, "asiair", None)
+    thread = getattr(air, "_thread", None)
+    alive = getattr(thread, "is_alive", None)
+    return bool(callable(alive) and alive())
+
+
+def _quit(state, timeout: float = 2.0) -> None:
+    """Stop the puller once and leave an in-flight register on disk.
+
+    The register runs on a daemon worker. Joining it from every shutdown path
+    stacked the waits, so Quit took as long as the register. The puller thread
+    is not a daemon: if it is still inside a call that ignores stop, exit anyway.
+    """
+    global _quit_done
+    with _quit_lock:
+        if _quit_done:
+            return
+        _quit_done = True
+    deadline = time.monotonic() + max(0.0, timeout)
+    stopper = threading.Thread(target=_stop_asiair, args=(state, timeout), name="quit-asiair", daemon=True)
+    stopper.start()
+    _stop_ingest(state, timeout=0.0)
+    remaining = deadline - time.monotonic()
+    stopper.join(max(0.0, remaining))
+    if _asiair_still_running(state):
+        os._exit(0)
+
+
+def _abandon_blocked_threads() -> None:
+    """Thread-pool workers are not daemons. They keep the process up after SIGTERM."""
+    blocked = []
+    for thread in threading.enumerate():
+        if not thread.is_alive() or thread.daemon or thread is threading.main_thread():
+            continue
+        name = thread.name or ""
+        if name.startswith("asyncio") or name.startswith("AnyIO"):
+            continue
+        blocked.append(name)
+    if blocked:
+        os._exit(0)
+
+
 def serve(app, sock, state=None) -> None:
     import uvicorn
 
@@ -119,13 +179,15 @@ def serve(app, sock, state=None) -> None:
         log_level="warning",
         access_log=False,
         proxy_headers=False,
+        timeout_graceful_shutdown=1,
     )
     server = uvicorn.Server(config)
     if state is not None:
         original_exit = server.handle_exit
 
         def handle_exit(sig, frame) -> None:
-            _stop_ingest(state, timeout=2.0)
+            _quit(state, timeout=2.0)
+            server.force_exit = True
             original_exit(sig, frame)
 
         server.handle_exit = handle_exit  # type: ignore[method-assign]
@@ -146,7 +208,7 @@ def serve(app, sock, state=None) -> None:
         server.run(sockets=sockets)
     finally:
         if state is not None:
-            _stop_ingest(state)
+            _quit(state)
         if listener is not None:
             listener.close()
         if state is not None:
@@ -176,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
             sock.close()
         except OSError:
             pass
+        _abandon_blocked_threads()
     return 0
 
 
@@ -183,8 +246,9 @@ def _install_shutdown(state) -> None:
     """Stop the tunnel on normal exit, Ctrl+C, SIGTERM, and a Windows console close."""
 
     def stop(*_args) -> None:
-        _stop_ingest(state, timeout=2.0)
+        _quit(state, timeout=2.0)
         _stop_network(state)
+        _abandon_blocked_threads()
 
     atexit.register(stop)
     for signum in (signal.SIGINT, signal.SIGTERM):
