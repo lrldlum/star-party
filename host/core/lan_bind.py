@@ -8,10 +8,13 @@ mode is turned off.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from typing import Optional
 
 from host.core.ports import PortError, bind_host_socket
+
+_log = logging.getLogger("starparty.host")
 
 
 def _on_running_loop(loop: asyncio.AbstractEventLoop) -> bool:
@@ -231,6 +234,9 @@ class LanListener:
                 return
             except RuntimeError:
                 pass
+            except TimeoutError:
+                _log.warning("a listener on %s:%s did not close within 5s", host, port)
+                return
         # Already on the loop thread (SIGTERM/Ctrl-C). Waiting on that loop
         # blocks until the timeout. Close the listener here instead.
         _close_listener_now(owned, sock, server, host, port)

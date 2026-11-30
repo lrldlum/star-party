@@ -6,10 +6,12 @@ forward a partial header. Loopback on the main port is also uncapped per address
 so the host's own browser is never refused. The header watchdog still runs on
 every port, and again for each request on a kept-alive connection.
 
-Every connection counts toward a global cap of the soft open-file limit minus 64.
-Past that, the newest connections that have not finished their headers are closed
-first. A reserve of those global slots is kept for loopback so the host page still
-connects when the LAN is full.
+Every connection counts toward a global cap of the soft open-file limit minus 64,
+and so does each upload temp file. Past that, the oldest connection that has not
+finished its headers is closed first. A reserve of those slots is kept for
+loopback on the main port only, so cloudflared cannot spend it. The tunnel origin
+has its own ceiling, well below the global cap. A kept-alive connection is
+unheaded again after each response, so an idle one can be closed.
 """
 
 from __future__ import annotations
@@ -85,6 +87,21 @@ def loopback_reserve() -> int:
     return min(16, max(1, cap // 8))
 
 
+def tunnel_connection_cap() -> int:
+    """How many cloudflared origin connections may be open at once.
+
+    Well below the global cap, so a keep-alive crowd on the tunnel cannot
+    crowd out the host page or a LAN guest.
+    """
+    raw = os.environ.get("STARPARTY_TUNNEL_CONN_CAP")
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return min(64, max(4, global_connection_cap() // 4))
+
+
 def _live_port(name: str) -> int | None:
     state = _limits_state
     if state is None:
@@ -96,6 +113,18 @@ def _live_port(name: str) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _port_is(name: str, local_port: int | None) -> bool:
+    if local_port is None:
+        return False
+    found = _live_port(name)
+    return found is not None and local_port == found
+
+
+def _main_loopback(local_port: int | None, peer: str) -> bool:
+    """Loopback on the host's own port. The tunnel origin is not this."""
+    return _port_is("port", local_port) and not _port_is("tunnel_origin_port", local_port) and _loopback(peer)
 
 
 def peer_cap_applies(local_port: int | None, peer: str) -> bool:
@@ -115,10 +144,11 @@ def peer_cap_applies(local_port: int | None, peer: str) -> bool:
 
 
 class _Tracked:
-    def __init__(self, protocol, key: str | None, loopback: bool, when: float) -> None:
+    def __init__(self, protocol, key: str | None, *, main_loopback: bool, on_tunnel: bool, when: float) -> None:
         self.protocol = protocol
         self.key = key
-        self.loopback = loopback
+        self.main_loopback = main_loopback
+        self.on_tunnel = on_tunnel
         self.when = when
         self.headed = False
         self.gone = False
@@ -129,56 +159,73 @@ class _OpenConnections:
         self._sync = threading.Lock()
         self._items: list[_Tracked] = []
         self._by_key: dict[str, int] = {}
+        self._spool = 0
 
     def _live(self) -> list[_Tracked]:
         return [item for item in self._items if not item.gone]
 
+    def _used_locked(self) -> int:
+        """Sockets plus temp files. Each stalled body holds both."""
+        return len(self._live()) + self._spool
+
+    def _limit_locked(self, main_loopback: bool) -> int:
+        cap = global_connection_cap()
+        if main_loopback:
+            return cap
+        return max(0, cap - loopback_reserve())
+
     def add(self, protocol, local_port: int | None, peer: str) -> _Tracked | None:
         """Admit this connection, or return None when it must be closed."""
-        loopback = _loopback(peer)
+        on_tunnel = _port_is("tunnel_origin_port", local_port)
+        main_loopback = _main_loopback(local_port, peer)
         capped = peer_cap_applies(local_port, peer)
         key = None if not capped else f"{local_port}|{address_key(peer)}"
         closing: list[_Tracked] = []
         admitted: _Tracked | None = None
         with self._sync:
             if key is not None and self._by_key.get(key, 0) >= conn_per_address():
-                refused = True
+                pass
             else:
-                refused = False
-                room = max(0, global_connection_cap() - loopback_reserve())
-                if not loopback and len([item for item in self._live() if not item.loopback]) >= room:
-                    victim = self._pick_locked(prefer_non_loopback=True)
-                    if victim is not None:
-                        self._drop_locked(victim)
-                        closing.append(victim)
-                    if len([item for item in self._live() if not item.loopback]) >= room:
-                        refused = True
-                if not refused:
-                    while len(self._live()) >= global_connection_cap():
-                        victim = self._pick_locked(prefer_non_loopback=not loopback)
+                if on_tunnel:
+                    while self._tunnel_count_locked() >= tunnel_connection_cap():
+                        victim = self._oldest_locked(on_tunnel=True)
                         if victim is None:
-                            refused = True
                             break
                         self._drop_locked(victim)
                         closing.append(victim)
-                if not refused:
-                    admitted = _Tracked(protocol, key, loopback, time.monotonic())
-                    self._items.append(admitted)
-                    if key is not None:
-                        self._by_key[key] = self._by_key.get(key, 0) + 1
+                over_tunnel = on_tunnel and self._tunnel_count_locked() >= tunnel_connection_cap()
+                if not over_tunnel:
+                    if self._used_locked() >= self._limit_locked(main_loopback):
+                        victim = self._oldest_locked(spare_main=True)
+                        if victim is not None:
+                            self._drop_locked(victim)
+                            closing.append(victim)
+                    if self._used_locked() < self._limit_locked(main_loopback):
+                        admitted = _Tracked(
+                            protocol, key, main_loopback=main_loopback, on_tunnel=on_tunnel, when=time.monotonic(),
+                        )
+                        self._items.append(admitted)
+                        if key is not None:
+                            self._by_key[key] = self._by_key.get(key, 0) + 1
         for victim in closing:
             self._close(victim)
         return admitted
 
-    def _pick_locked(self, *, prefer_non_loopback: bool) -> _Tracked | None:
+    def _tunnel_count_locked(self) -> int:
+        return sum(1 for item in self._live() if item.on_tunnel)
+
+    def _oldest_locked(self, *, on_tunnel: bool = False, spare_main: bool = False) -> _Tracked | None:
+        """The oldest connection that is between requests. An in-flight one stays."""
         victims = [item for item in self._live() if not item.headed]
-        if prefer_non_loopback:
-            non_loop = [item for item in victims if not item.loopback]
-            if non_loop:
-                victims = non_loop
+        if on_tunnel:
+            victims = [item for item in victims if item.on_tunnel]
+        if spare_main:
+            others = [item for item in victims if not item.main_loopback]
+            if others:
+                victims = others
         if not victims:
             return None
-        return max(victims, key=lambda item: item.when)
+        return min(victims, key=lambda item: item.when)
 
     def _close(self, item: _Tracked) -> None:
         transport = getattr(item.protocol, "transport", None)
@@ -195,6 +242,30 @@ class _OpenConnections:
                 if item.protocol is protocol and not item.gone:
                     item.headed = True
                     return
+
+    def mark_unheaded(self, protocol) -> None:
+        """The response is done. An idle keep-alive can be closed if the cap is full."""
+        with self._sync:
+            for item in self._items:
+                if item.protocol is protocol and not item.gone:
+                    item.headed = False
+                    return
+
+    def spool_room(self, *, privileged: bool) -> bool:
+        with self._sync:
+            return self._used_locked() < self._limit_locked(privileged)
+
+    def note_spool_fd(self) -> None:
+        with self._sync:
+            self._spool += 1
+
+    def release_spool_fd(self) -> None:
+        with self._sync:
+            self._spool = max(0, self._spool - 1)
+
+    def spool_fds(self) -> int:
+        with self._sync:
+            return self._spool
 
     def drop(self, protocol) -> None:
         with self._sync:
@@ -229,6 +300,7 @@ class _OpenConnections:
                 item.gone = True
             self._items.clear()
             self._by_key.clear()
+            self._spool = 0
 
 
 _OPEN = _OpenConnections()
@@ -244,6 +316,22 @@ def connection_count(key: str) -> int:
 
 def connection_total() -> int:
     return _OPEN.total()
+
+
+def spool_room(*, privileged: bool) -> bool:
+    return _OPEN.spool_room(privileged=privileged)
+
+
+def note_spool_fd() -> None:
+    _OPEN.note_spool_fd()
+
+
+def release_spool_fd() -> None:
+    _OPEN.release_spool_fd()
+
+
+def spool_fd_count() -> int:
+    return _OPEN.spool_fds()
 
 
 class HeaderWatchProtocol(H11Protocol):
@@ -282,6 +370,8 @@ class HeaderWatchProtocol(H11Protocol):
             self._cancel_timer()
             return
         self._headers_done = False
+        if self._tracked is not None:
+            _OPEN.mark_unheaded(self)
         self._arm_header_timer()
 
     def connection_lost(self, exc: Exception | None) -> None:

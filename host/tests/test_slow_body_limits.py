@@ -600,3 +600,393 @@ def test_six_megabytes_at_150_kib_per_second_is_not_cut(monkeypatch):
         server.should_exit = True
         thread.join(timeout=3)
         reset_body_slots()
+
+
+def test_a_live_body_keeps_its_slot_and_an_abandoned_one_does_not(monkeypatch):
+    """Reclaim must not free a slot that is still receiving. A quiet one still goes."""
+    monkeypatch.setenv("STARPARTY_LAN_SLOTS", "1")
+    monkeypatch.setenv("STARPARTY_BODY_PER_ADDRESS", "8")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.15")
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "0.45")
+    monkeypatch.setenv("STARPARTY_SLOT_MARGIN_S", "0.1")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
+    monkeypatch.setenv("STARPARTY_BODY_TOTAL_S", "8")
+    api = FastAPI()
+
+    @api.post("/api/diag/events")
+    async def diag(request: Request):
+        await request.body()
+        return {"ok": True}
+
+    reset_body_slots()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server, thread = _serve(UploadCap(api, cap_bytes=1024 * 1024), [sock])
+    first = None
+    try:
+        assert server.started
+        first = socket.create_connection(("127.0.0.1", port), timeout=2)
+        first.sendall(
+            b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Content-Length: 80\r\nConnection: close\r\n\r\n"
+        )
+
+        def drip() -> None:
+            for _ in range(12):
+                try:
+                    first.sendall(b"x")
+                except OSError:
+                    return
+                time.sleep(0.2)
+
+        threading.Thread(target=drip, daemon=True).start()
+        time.sleep(0.9)
+        second = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            second.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 2\r\nConnection: close\r\n\r\n"
+            )
+            time.sleep(0.35)
+            assert _responses(_read(second, 1.5))[0][0] == 503
+        finally:
+            second.close()
+        first.close()
+        time.sleep(0.8)
+        third = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            body = b'{"events":[]}'
+            third.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+            )
+            time.sleep(0.35)
+            third.sendall(body)
+            assert _responses(_read(third, 2.0))[0][0] == 200
+        finally:
+            third.close()
+    finally:
+        if first is not None:
+            first.close()
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_body_slots()
+
+
+def test_a_drip_below_the_minimum_rate_is_cut_and_a_faster_trickle_finishes(monkeypatch):
+    """Idle re-arms on each byte. A byte every half second is still too slow.
+
+    A faster trickle, one byte every tenth of a second, is not cut by that rule.
+    """
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "3")
+    monkeypatch.setenv("STARPARTY_BODY_TOTAL_S", "8")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_WINDOW_S", "0.6")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "4")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "5")
+    api = FastAPI()
+
+    @api.post("/host/api/public/redeem")
+    async def redeem(request: Request):
+        await request.body()
+        return {"ok": True}
+
+    reset_body_slots()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server, thread = _serve(UploadCap(api), [sock])
+    try:
+        assert server.started
+        slow = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            slow.sendall(
+                b"POST /host/api/public/redeem HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 40\r\nConnection: close\r\n\r\n"
+            )
+            started = time.monotonic()
+            for _ in range(6):
+                time.sleep(0.5)
+                try:
+                    slow.sendall(b"x")
+                except OSError:
+                    break
+            assert _responses(_read(slow, 2.0))[0][0] == 400
+            assert time.monotonic() - started < 4.0
+        finally:
+            slow.close()
+        fast = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            fast.sendall(
+                b"POST /host/api/public/redeem HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 16\r\nConnection: close\r\n\r\n"
+            )
+            for _ in range(16):
+                time.sleep(0.1)
+                fast.sendall(b"y")
+            assert _responses(_read(fast, 2.0))[0][0] == 200
+        finally:
+            fast.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_body_slots()
+
+
+def test_default_minimum_rate_cuts_a_large_drip_and_spares_a_small_trickle():
+    from host.core.upload_guard import _BodyClock
+
+    attack = _BodyClock(200_000)
+    attack.bump(1)
+    attack.window_started -= 30
+    assert attack.expired(time.monotonic()) == "slow"
+    small = _BodyClock(180)
+    small.bump(120)
+    small.window_started -= 30
+    assert small.expired(time.monotonic()) is None
+    quiet = _BodyClock(180)
+    quiet.idle_until = time.monotonic() - 1
+    assert quiet.expired(time.monotonic()) == "timeout"
+    moving = _BodyClock(6 * 1024 * 1024)
+    moving.bump(150 * 1024)
+    moving.window_started -= 30
+    assert moving.expired(time.monotonic()) is None
+
+
+def test_temp_files_count_and_a_released_one_frees_the_budget(monkeypatch):
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "4")
+    monkeypatch.setenv("STARPARTY_CONN_LOOPBACK_RESERVE", "2")
+    from host.core.http_limits import note_spool_fd, release_spool_fd, reset_connection_caps, spool_room
+
+    reset_connection_caps()
+    try:
+        note_spool_fd()
+        note_spool_fd()
+        assert spool_room(privileged=False) is False
+        assert spool_room(privileged=True) is True
+        release_spool_fd()
+        assert spool_room(privileged=False) is True
+    finally:
+        reset_connection_caps()
+
+
+def test_a_full_temp_budget_is_503_and_the_next_upload_works(monkeypatch):
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "1")
+    monkeypatch.setenv("STARPARTY_CONN_LOOPBACK_RESERVE", "0")
+    from host.core.http_limits import note_spool_fd, release_spool_fd, reset_connection_caps
+
+    api = FastAPI()
+
+    @api.post("/api/diag/events")
+    async def diag(request: Request):
+        await request.body()
+        return {"ok": True}
+
+    reset_connection_caps()
+    reset_body_slots()
+    note_spool_fd()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server, thread = _serve(UploadCap(api, cap_bytes=1024 * 1024, host_port=1), [sock])
+    try:
+        assert server.started
+        blocked = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            blocked.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 2\r\nConnection: close\r\n\r\n{}"
+            )
+            assert _responses(_read(blocked, 2.0))[0][0] == 503
+        finally:
+            blocked.close()
+        release_spool_fd()
+        again = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            body = b'{"events":[]}'
+            again.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+                + body
+            )
+            assert _responses(_read(again, 2.0))[0][0] == 200
+        finally:
+            again.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_connection_caps()
+        reset_body_slots()
+
+
+def test_the_oldest_unfinished_connection_is_closed_not_the_one_in_flight(monkeypatch):
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "3")
+    monkeypatch.setenv("STARPARTY_CONN_PER_ADDRESS", "8")
+    monkeypatch.setenv("STARPARTY_CONN_LOOPBACK_RESERVE", "0")
+    from host.core.http_limits import _OPEN, reset_connection_caps
+
+    class _Sock:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    class _Proto:
+        def __init__(self) -> None:
+            self.transport = _Sock()
+
+    reset_connection_caps()
+    bind_connection_limits(None)
+    try:
+        oldest, middle, busy = _Proto(), _Proto(), _Proto()
+        first = _OPEN.add(oldest, 80, "10.1.1.1")
+        second = _OPEN.add(middle, 80, "10.1.1.2")
+        third = _OPEN.add(busy, 80, "10.1.1.3")
+        assert first is not None and second is not None and third is not None
+        first.when -= 30
+        second.when -= 10
+        third.headed = True
+        newer = _Proto()
+        assert _OPEN.add(newer, 80, "10.1.1.4") is not None
+        assert oldest.transport.closed
+        assert not middle.transport.closed
+        assert not busy.transport.closed
+    finally:
+        reset_connection_caps()
+
+
+def test_tunnel_keepalives_leave_room_for_the_host(monkeypatch):
+    """Cloudflared is loopback, but it must not spend the main-port reserve."""
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "4")
+    monkeypatch.setenv("STARPARTY_CONN_LOOPBACK_RESERVE", "2")
+    monkeypatch.setenv("STARPARTY_TUNNEL_CONN_CAP", "8")
+    monkeypatch.setenv("STARPARTY_CONN_PER_ADDRESS", "100")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "5")
+
+    class State:
+        port = 0
+        tunnel_origin_port = 0
+
+    state = State()
+    api = FastAPI()
+
+    @api.get("/health")
+    def health():
+        return {"ok": True}
+
+    @api.get("/api/me")
+    def me():
+        return {"ok": True}
+
+    main = socket.socket()
+    main.bind(("127.0.0.1", 0))
+    origin = socket.socket()
+    origin.bind(("127.0.0.1", 0))
+    state.port = main.getsockname()[1]
+    state.tunnel_origin_port = origin.getsockname()[1]
+    bind_connection_limits(state)
+    reset_connection_caps()
+    server, thread = _serve(api, [main, origin], protocol=HeaderWatchProtocol)
+    held = []
+    try:
+        assert server.started
+        for _ in range(4):
+            client = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+            client.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n")
+            assert _responses(_read(client, 2.0))[0][0] == 200
+            held.append(client)
+        time.sleep(0.1)
+        started = time.monotonic()
+        guest = socket.create_connection(("127.0.0.1", state.port), timeout=2)
+        try:
+            guest.sendall(b"GET /api/me HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            page = _read(guest, 2.0)
+            assert time.monotonic() - started < 1.0
+            assert _responses(page)[0][0] == 200
+        finally:
+            guest.close()
+    finally:
+        for client in held:
+            client.close()
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_connection_caps()
+        bind_connection_limits(None)
+
+
+def test_the_hosts_own_address_is_allowed_and_a_phone_is_not():
+    import asyncio
+
+    from host.core.upload_guard import UploadCap, client_is_this_computer
+
+    assert client_is_this_computer("192.168.77.10", on_tunnel=False, interfaces={"192.168.77.10"})
+    assert client_is_this_computer("::ffff:192.168.77.10", on_tunnel=False, interfaces={"192.168.77.10"})
+    assert not client_is_this_computer("10.1.1.8", on_tunnel=False, interfaces={"192.168.77.10"})
+    assert not client_is_this_computer("127.0.0.1", on_tunnel=True, interfaces={"192.168.77.10"})
+
+    reads = {"n": 0}
+
+    async def inner(scope, receive, send):
+        await receive()
+        reads["n"] += 1
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    guard = UploadCap(inner, host_port=80, interfaces={"192.168.77.10"})
+
+    async def call(peer: str):
+        scope = {
+            "type": "http", "method": "POST", "path": "/host/api/invites",
+            "headers": [(b"content-length", b"2"), (b"authorization", b"Bearer host-key")],
+            "query_string": b"", "client": (peer, 1), "server": ("192.168.77.10", 80),
+        }
+        sent = []
+
+        async def receive():
+            reads["n"] += 1
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        before = reads["n"]
+        await guard(scope, receive, send)
+        return sent, reads["n"] - before
+
+    async def both():
+        return await call("192.168.77.10"), await call("10.1.1.8")
+
+    own, phone = asyncio.run(both())
+    assert own[0][0]["status"] == 200
+    assert own[1] >= 1
+    assert phone[0][0]["status"] == 403
+    assert phone[1] == 0
+
+
+def test_tunnel_off_still_reports_off_when_the_origin_close_raises():
+    from host.network.manager import NetworkManager
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    class Platform:
+        def cloudflared_path(self):
+            return None
+
+        def lan_addresses(self):
+            return []
+
+    manager = NetworkManager(config={"port": port}, platform=Platform(), port=port)
+
+    def boom() -> None:
+        raise TimeoutError("stalled origin connections")
+
+    manager._quiet_origin = boom  # type: ignore[method-assign]
+    try:
+        info = manager.stop_tunnel()
+    finally:
+        manager._release_origin_socket()
+    assert info.state == "off"
