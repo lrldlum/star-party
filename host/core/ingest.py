@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import threading
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import Optional
 
 from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable, SinkStatus
+
+log = logging.getLogger("stacktogether.host")
 
 _RETRY = {429, 500, 502, 503, 507}
 
@@ -22,6 +25,8 @@ class LocalIngest:
         self._upload = upload or _engine_upload
         self._status = SinkStatus()
         self._seen: set[str] = set()
+        self._busy: set[str] = set()
+        self._gate = threading.Lock()
         self._running = False
 
     def start(self) -> None:
@@ -33,9 +38,12 @@ class LocalIngest:
     def status(self) -> SinkStatus:
         return self._status
 
-    def accept(self, frame: PulledFrame) -> None:
-        if frame.sha256 in self._seen:
-            return
+    def accept(self, frame: PulledFrame) -> bool:
+        """Register one frame. A second caller for the same sha is a no-op and returns False."""
+        with self._gate:
+            if frame.sha256 in self._seen or frame.sha256 in self._busy:
+                return False
+            self._busy.add(frame.sha256)
         self._status.uploading = 1
         self._status.bytes_total_current = frame.size
         try:
@@ -46,6 +54,8 @@ class LocalIngest:
             self._status.uploading = 0
             self._status.failed += 1
             self._status.last_error = detail
+            with self._gate:
+                self._busy.discard(frame.sha256)
             if status in _RETRY or status is None and _retryable_text(detail):
                 retry = 60.0 if status == 507 else None
                 header = getattr(exc, "headers", None) or {}
@@ -56,16 +66,22 @@ class LocalIngest:
                         pass
                 raise SinkRetryable(detail, retry_after_s=retry) from exc
             raise SinkRejected(detail) from exc
-        self._seen.add(frame.sha256)
+        with self._gate:
+            self._busy.discard(frame.sha256)
+            self._seen.add(frame.sha256)
         self._status.uploading = 0
         self._status.uploaded += 1
         self._status.bytes_sent_current = frame.size
         self._status.last_ok_at = time.time()
         self._status.last_error = None
+        self._status.paused_reason = None
+        return True
 
 
 # Two lights register at once, matching the async ingest workers. The pull thread only queues.
 _INGEST_WORKERS = 2
+# A disk-full or 5xx answer is tried again. After this many real attempts the spool is dropped.
+_INGEST_ATTEMPTS = 5
 
 
 class HostIngest:
@@ -83,6 +99,8 @@ class HostIngest:
         self._status = SinkStatus()
         self._waiting: dict[str, PulledFrame] = {}
         self._queue: list[PulledFrame] = []
+        self._deferred: list[tuple[float, PulledFrame]] = []
+        self._attempts: dict[str, int] = {}
         self._workers = 0
         self._drain_lock = threading.Lock()
 
@@ -97,10 +115,11 @@ class HostIngest:
         with self._drain_lock:
             self._enqueue_waiting_locked()
             self._ensure_workers_locked()
-            queued = len(self._waiting) + len(self._queue)
+            queued = len(self._waiting) + len(self._queue) + len(self._deferred)
         base = self._inner.status() if self._inner is not None else self._status
         error = self._status.last_error if queued else base.last_error
-        return replace(base, queued=queued, last_error=error)
+        paused = self._status.paused_reason or base.paused_reason
+        return replace(base, queued=queued, last_error=error, paused_reason=paused)
 
     def accept(self, frame: PulledFrame) -> None:
         """Queue one pulled frame and return. The next pull does not wait for ingest."""
@@ -110,7 +129,7 @@ class HostIngest:
             if self._bind() is None:
                 self._waiting[owned.sha256] = owned
                 self._status.last_error = "Open a party so frames can be stacked."
-                self._status.queued = len(self._waiting) + len(self._queue)
+                self._status.queued = len(self._waiting) + len(self._queue) + len(self._deferred)
                 return
             self._queue.append(owned)
             self._ensure_workers_locked()
@@ -149,19 +168,53 @@ class HostIngest:
         self._waiting.clear()
 
     def _ensure_workers_locked(self) -> None:
-        while self._workers < _INGEST_WORKERS and (self._queue or (self._waiting and self._bind() is not None)):
+        pending = self._queue or self._deferred or (self._waiting and self._bind() is not None)
+        while self._workers < _INGEST_WORKERS and pending:
             self._workers += 1
             threading.Thread(target=self._worker, daemon=True, name="host-ingest").start()
+            pending = self._queue or self._deferred or (self._waiting and self._bind() is not None)
+
+    def _disk_full_paused(self) -> bool:
+        asiair = getattr(self._state, "asiair", None)
+        status = getattr(asiair, "status", None)
+        if status is None:
+            return False
+        try:
+            return status().paused_reason == "disk_full"
+        except Exception:
+            return False
+
+    def _next_frame_locked(self) -> PulledFrame | None:
+        """The next frame to register. A disk-full pause holds the queue instead of spinning."""
+        if self._disk_full_paused():
+            return None
+        now = time.monotonic()
+        for index, (ready, frame) in enumerate(self._deferred):
+            if ready <= now:
+                self._deferred.pop(index)
+                return frame
+        if self._queue:
+            return self._queue.pop(0)
+        return None
 
     def _worker(self) -> None:
         while True:
             with self._drain_lock:
                 self._enqueue_waiting_locked()
-                if not self._queue:
-                    self._workers -= 1
-                    return
-                frame = self._queue.pop(0)
+                frame = self._next_frame_locked()
+                if frame is None:
+                    if not self._queue and not self._deferred and not self._waiting:
+                        self._workers -= 1
+                        return
+            if frame is None:
+                time.sleep(0.05)
+                continue
             self._ingest_queued(frame)
+
+    def _defer(self, frame: PulledFrame, delay: float) -> None:
+        with self._drain_lock:
+            self._deferred.append((time.monotonic() + max(0.0, delay), frame))
+            self._ensure_workers_locked()
 
     def _ingest_queued(self, frame: PulledFrame) -> None:
         inner = self._bind()
@@ -171,15 +224,47 @@ class HostIngest:
                 self._status.last_error = "Open a party so frames can be stacked."
             return
         try:
-            inner.accept(frame)
-        except Exception:
+            owned = inner.accept(frame)
+        except SinkRetryable as exc:
             self._status = inner.status()
             self._remember_subs()
+            attempts = self._attempts.get(frame.sha256, 0) + 1
+            self._attempts[frame.sha256] = attempts
+            disk_full = "disk is full" in str(exc).lower() or exc.retry_after_s == 60.0
+            if attempts >= _INGEST_ATTEMPTS:
+                log.warning("host ingest gave up on %s after %s tries: %s", frame.name, attempts, exc)
+                frame.local_path.unlink(missing_ok=True)
+                return
+            if disk_full and self._disk_full_paused():
+                # The disk monitor has paused the pull. Hold this frame until that lifts.
+                self._status.paused_reason = "disk_full"
+                self._defer(frame, 0.0)
+                return
+            if disk_full:
+                self._status.paused_reason = "disk_full"
+            delay = exc.retry_after_s if exc.retry_after_s is not None else min(0.05 * (2 ** (attempts - 1)), 2.0)
+            log.warning("host ingest will retry %s (%s/%s): %s", frame.name, attempts, _INGEST_ATTEMPTS, exc)
+            self._defer(frame, delay)
+            return
+        except SinkRejected as exc:
+            log.warning("host ingest rejected %s: %s", frame.name, exc)
+            self._status = inner.status()
+            self._remember_subs()
+            frame.local_path.unlink(missing_ok=True)
+            return
+        except Exception as exc:
+            log.warning("host ingest failed for %s: %s", frame.name, exc)
+            self._status.last_error = str(exc)
+            self._remember_subs()
+            frame.local_path.unlink(missing_ok=True)
             return
         self._status = inner.status()
         self._status.last_error = None
+        self._status.paused_reason = None
+        self._attempts.pop(frame.sha256, None)
         self._remember_subs()
-        frame.local_path.unlink(missing_ok=True)
+        if owned:
+            frame.local_path.unlink(missing_ok=True)
 
     def _own(self, frame: PulledFrame) -> PulledFrame:
         """Take the file before the pull deletes its spool. A rename on the same disk is the fast path."""

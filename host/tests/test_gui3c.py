@@ -328,6 +328,250 @@ def test_the_full_restack_finishes_after_the_last_light_even_if_live_view_is_ski
     assert subs == 4, subs
 
 
+def _same_sha_count(party, digest: str) -> int:
+    import app.engine_routes as routes
+    from app.engine.session import StackSession
+
+    manifest = StackSession(routes.stacks_root() / party["stack_id"]).m
+    return sum(1 for sub in manifest["subs"].values() if sub.get("sha256") == digest)
+
+
+def test_store_sub_keeps_one_record_for_one_sha(tmp_path, monkeypatch):
+    """The store lock is the backstop when two registers already passed the early check."""
+    import app.engine_routes as routes
+    from app.engine.session import StackSession
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    session = StackSession(routes.stacks_root() / party["stack_id"])
+    first = {"id": "a" * 12, "member": "1", "sha256": "abc", "status": "accepted", "reason": None, "filename": "a.fits"}
+    session._store_sub(first)
+    second = session._store_sub(dict(first, id="b" * 12, filename="b.fits"))
+    assert second.get("duplicate") is True
+    assert _same_sha_count(party, "abc") == 1
+
+
+def test_a_host_pull_and_a_guest_upload_of_the_same_file_are_one_sub(tmp_path, monkeypatch):
+    """Force the window after the guest has claimed the sha and before it is stored."""
+    import app.engine.session as session_mod
+    import app.engine_routes as routes
+    from app.engine.session import StackSession
+
+    from host.core.ingest import _engine_upload, _host_member
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    monkeypatch.setattr(routes, "ASYNC_INGEST", True)
+    monkeypatch.setattr(routes, "_schedule_live", lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes, "_schedule_integrate", lambda *args, **kwargs: None)
+    StackSession(routes.stacks_root() / party["stack_id"]).join("99", "Sam", host=False)
+    body = _fits()
+    frame = _frame(tmp_path / "light.fits", body, "Light_0006.fits")
+    guest_path = tmp_path / "guest.fits"
+    guest_path.write_bytes(body)
+    first = threading.Event()
+    release = threading.Event()
+    loads = {"n": 0}
+    gate = threading.Lock()
+    real_load = session_mod.load_fits
+
+    def slow_load(path, *args, **kwargs):
+        with gate:
+            loads["n"] += 1
+            n = loads["n"]
+        if n == 1:
+            first.set()
+            assert release.wait(5)
+        return real_load(path, *args, **kwargs)
+
+    monkeypatch.setattr(session_mod, "load_fits", slow_load)
+    box: dict = {}
+
+    def guest():
+        with guest_path.open("rb") as handle:
+            box["guest"] = routes.upload_sub(
+                party["stack_id"],
+                file=UploadFile(file=handle, filename="Light_0006.fits"),
+                rig="default",
+                rig_id=None,
+                frame_type="light",
+                upload_id="guest-same",
+                job_id=None,
+                who={"id": "99", "name": "Sam"},
+            )
+
+    threading.Thread(target=guest, daemon=True).start()
+    assert first.wait(5), "the guest upload never reached the stacker"
+    host = threading.Thread(
+        target=lambda: box.setdefault("host", _engine_upload(party["stack_id"], _host_member(), frame) or True),
+        daemon=True,
+    )
+    host.start()
+    host.join(3)
+    assert not host.is_alive(), "the host pull stayed inside register instead of seeing the guest's claim"
+    assert loads["n"] == 1
+    release.set()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and _same_sha_count(party, frame.sha256) < 1:
+        time.sleep(0.05)
+    assert _same_sha_count(party, frame.sha256) == 1
+    status = client.get("/host/api/status").json()
+    assert status["stacks"][0]["subs"] == 1
+    assert loads["n"] == 1
+
+
+def test_two_host_workers_register_one_copy_of_the_same_sha(tmp_path, monkeypatch):
+    import app.engine.session as session_mod
+    import app.engine_routes as routes
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    monkeypatch.setattr(routes, "_schedule_live", lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes, "_schedule_integrate", lambda *args, **kwargs: None)
+    body = _fits()
+    first_frame = _frame(tmp_path / "a.fits", body, "Light_0006.fits")
+    second_frame = _frame(tmp_path / "b.fits", body, "Light_0007.fits")
+    entered = threading.Event()
+    release = threading.Event()
+    loads = {"n": 0}
+    gate = threading.Lock()
+    real_load = session_mod.load_fits
+
+    def slow_load(path, *args, **kwargs):
+        with gate:
+            loads["n"] += 1
+            n = loads["n"]
+        if n == 1:
+            entered.set()
+            assert release.wait(5)
+        return real_load(path, *args, **kwargs)
+
+    monkeypatch.setattr(session_mod, "load_fits", slow_load)
+    sink = HostIngest(client.host_state)
+    client.host_state.frame_sink = sink
+    sink.accept(first_frame)
+    assert entered.wait(5), "the first worker never reached the stacker"
+    sink.accept(second_frame)
+    time.sleep(0.3)
+    assert loads["n"] == 1
+    release.set()
+    deadline = time.monotonic() + 5
+    uploaded = 0
+    while time.monotonic() < deadline:
+        uploaded = sink.status().uploaded
+        if uploaded >= 1 and _same_sha_count(party, first_frame.sha256) >= 1:
+            break
+        time.sleep(0.05)
+    assert loads["n"] == 1
+    assert _same_sha_count(party, first_frame.sha256) == 1
+    assert uploaded == 1
+    status = client.get("/host/api/status").json()
+    assert status["stacks"][0]["subs"] == 1
+    assert status["ingest"]["frames_uploaded"] == 1
+
+
+def test_a_retryable_failure_is_queued_again(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    calls = {"n": 0}
+
+    def flaky(stack_id, member, frame):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise HTTPException(503, "try again")
+        return None
+
+    monkeypatch.setattr("host.core.ingest._engine_upload", flaky)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    sink = HostIngest(client.host_state)
+    frame = _frame(tmp_path / "retry.fits", _fits(), "retry.fits")
+    sink.accept(frame)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not (calls["n"] >= 2 and sink.status().uploaded >= 1):
+        time.sleep(0.05)
+    assert calls["n"] >= 2
+    assert sink.status().uploaded == 1
+    assert not (client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits").exists()
+
+
+def test_disk_full_keeps_the_frame_until_the_pause_lifts(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from host.contracts.asiair import AsiairStatus
+
+    class Air:
+        def __init__(self) -> None:
+            self.reason = None
+
+        def status(self):
+            return AsiairStatus(paused_reason=self.reason)
+
+        def pause(self, reason: str = "user") -> None:
+            self.reason = reason
+
+        def resume(self) -> None:
+            self.reason = None
+
+    calls = {"n": 0}
+    air = Air()
+
+    def flaky(stack_id, member, frame):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            air.pause("disk_full")
+            raise HTTPException(507, "The host's disk is full. Ask the host to free space.")
+        return None
+
+    monkeypatch.setattr("host.core.ingest._engine_upload", flaky)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    client.host_state.asiair = air
+    sink = HostIngest(client.host_state)
+    frame = _frame(tmp_path / "full.fits", _fits(), "full.fits")
+    spool = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
+    sink.accept(frame)
+    time.sleep(0.3)
+    assert calls["n"] == 1
+    assert spool.is_file()
+    assert sink.status().paused_reason == "disk_full"
+    air.resume()
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not (calls["n"] >= 2 and sink.status().uploaded >= 1):
+        time.sleep(0.05)
+    assert calls["n"] == 2
+    assert sink.status().uploaded == 1
+    assert not spool.exists()
+
+
+def test_a_rejected_frame_is_logged_and_the_spool_is_removed(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from fastapi import HTTPException
+
+    calls = {"n": 0}
+
+    def reject(stack_id, member, frame):
+        calls["n"] += 1
+        raise HTTPException(422, "not a light")
+
+    monkeypatch.setattr("host.core.ingest._engine_upload", reject)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    sink = HostIngest(client.host_state)
+    frame = _frame(tmp_path / "bad.fits", _fits(), "bad.fits")
+    spool = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
+    with caplog.at_level(logging.WARNING, logger="stacktogether.host"):
+        sink.accept(frame)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and spool.exists():
+            time.sleep(0.05)
+    assert calls["n"] == 1
+    assert not spool.exists()
+    assert "not a light" in (sink.status().last_error or "")
+    assert any("rejected" in record.message for record in caplog.records)
+
+
 def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypatch):
     from fastapi import HTTPException
 

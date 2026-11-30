@@ -505,9 +505,27 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     return _ingest_sync(stack_id, file, rig, rig_id, who, upload_id)
 
 
-def _note_pending(stack_id: str, key: str) -> None:
+def _claim_pending(stack_id: str, key: str) -> dict | None:
+    """Reserve this sha in the in-flight registry the guest path already uses.
+
+    Returns the existing record when the sha is already stored or already claimed, and does not
+    replace that claim. The caller must not clear a claim it does not own.
+    """
     with _ingest_lock:
-        _inflight.setdefault(stack_id, {})[key] = {"id": key, "status": "sync"}
+        try:
+            stored = _open(stack_id)
+        except Exception:
+            stored = None
+        if stored is not None:
+            for sub in stored.m["subs"].values():
+                if sub.get("sha256") == key and not sub.get("ingest_error"):
+                    return {**sub, "duplicate": True}
+        bucket = _inflight.setdefault(stack_id, {})
+        existing = bucket.get(key)
+        if existing:
+            return {**existing, "duplicate": True}
+        bucket[key] = {"id": key, "status": "sync", "sha256": key}
+        return None
 
 
 def _clear_pending(stack_id: str, key: str) -> None:
@@ -519,17 +537,24 @@ def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, 
                  upload_id: str | None):
     """The synchronous light path. Host pulls call this directly so ASYNC_INGEST stays as it is.
 
-    The light is pending for this call only. The mark is cleared when the call returns, including
-    when the frame is rejected or the live view never starts, so a restack cannot wait on it forever.
-    A full restack still yields while the mark is set and gives the stack lock back.
+    The sha is claimed before the slow register, same as a guest upload. The mark is cleared when
+    this call returns, including when the frame is rejected or the live view never starts, so a
+    restack cannot wait on it forever. A full restack still yields while the mark is set.
     """
     pending_key = (upload_id or "")[:UPLOAD_ID_MAX] or uuid.uuid4().hex
-    _note_pending(stack_id, pending_key)
+    duplicate = _claim_pending(stack_id, pending_key)
+    if duplicate is not None:
+        try:
+            version = _open(stack_id).m["version"]
+        except Exception:
+            version = None
+        return {"sub": duplicate, "version": version}
     try:
         return _ingest_sync_body(stack_id, file, rig, rig_id, who, upload_id, pending_key)
     finally:
         # Always, including errors, rejected frames, and a live view that never runs.
-        # Leaving the mark set makes the full restack wait forever.
+        # Leaving the mark set makes the full restack wait forever. A duplicate claim
+        # belongs to the other caller and is not cleared here.
         _clear_pending(stack_id, pending_key)
 
 
