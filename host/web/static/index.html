@@ -67,11 +67,52 @@
         </ol>
 
         <div id="app-columns">
+        <div id="main-column">
         <section id="stack-hero" aria-labelledby="stack-heading">
           <h2 id="stack-heading" tabindex="-1">Tonight's stack</h2>
           <div id="stack-list"></div>
           <p id="stack-empty">Waiting for the first frames.</p>
         </section>
+
+        <section id="network-section" aria-labelledby="network-heading">
+          <h2 id="network-heading">Network</h2>
+          <div class="toggle-row">
+            <input id="lan-toggle" type="checkbox" role="switch">
+            <label for="lan-toggle">LAN sharing</label>
+          </div>
+          <label for="lan-address">LAN address</label>
+          <select id="lan-address">
+            <option value="">Automatic</option>
+          </select>
+          <dl class="facts">
+            <div><dt>Chosen address</dt><dd id="lan-chosen">none</dd></div>
+          </dl>
+          <p id="lan-url" class="url">LAN sharing is off.</p>
+          <img id="lan-qr" class="qr" alt="QR code for the LAN address" width="180" height="180" hidden>
+          <div class="toggle-row">
+            <input id="tunnel-toggle" type="checkbox" role="switch">
+            <label for="tunnel-toggle">Tunnel</label>
+          </div>
+          <p>Tunnel <span id="tunnel-state">Off</span></p>
+          <p id="tunnel-url" class="url" hidden></p>
+          <button id="tunnel-copy" type="button" class="secondary" hidden>Copy</button>
+          <p id="tunnel-restarts" class="muted" hidden></p>
+          <p id="tunnel-error" class="warn" hidden></p>
+          <button id="tunnel-retry" type="button" class="secondary" hidden>Try again</button>
+          <p id="hint-firewall" class="note" hidden></p>
+          <p id="hint-local-network" class="note" hidden></p>
+          <p id="network-error" class="warn" role="alert"></p>
+        </section>
+
+        <section id="computer-section" aria-labelledby="computer-heading">
+          <h2 id="computer-heading">This computer</h2>
+          <p id="backend-line">—</p>
+          <p id="backend-reason" hidden></p>
+          <p id="storage-line">—</p>
+          <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
+          <p id="storage-reason" hidden></p>
+        </section>
+        </div>
 
         <div id="side-rail">
         <section aria-labelledby="party-heading">
@@ -142,45 +183,8 @@
         </section>
         </div>
 
-        <section id="network-section" aria-labelledby="network-heading">
-          <h2 id="network-heading">Network</h2>
-          <div class="toggle-row">
-            <input id="lan-toggle" type="checkbox" role="switch">
-            <label for="lan-toggle">LAN sharing</label>
-          </div>
-          <label for="lan-address">LAN address</label>
-          <select id="lan-address">
-            <option value="">Automatic</option>
-          </select>
-          <dl class="facts">
-            <div><dt>Chosen address</dt><dd id="lan-chosen">none</dd></div>
-          </dl>
-          <p id="lan-url" class="url">LAN sharing is off.</p>
-          <img id="lan-qr" class="qr" alt="QR code for the LAN address" width="180" height="180" hidden>
-          <div class="toggle-row">
-            <input id="tunnel-toggle" type="checkbox" role="switch">
-            <label for="tunnel-toggle">Tunnel</label>
-          </div>
-          <p>Tunnel <span id="tunnel-state">Off</span></p>
-          <p id="tunnel-url" class="url" hidden></p>
-          <button id="tunnel-copy" type="button" class="secondary" hidden>Copy</button>
-          <p id="tunnel-restarts" class="muted" hidden></p>
-          <p id="tunnel-error" class="warn" hidden></p>
-          <button id="tunnel-retry" type="button" class="secondary" hidden>Try again</button>
-          <p id="hint-firewall" class="note" hidden></p>
-          <p id="hint-local-network" class="note" hidden></p>
-          <p id="network-error" class="warn" role="alert"></p>
-        </section>
-
-        <section id="computer-section" aria-labelledby="computer-heading">
-          <h2 id="computer-heading">This computer</h2>
-          <p id="backend-line">—</p>
-          <p id="backend-reason" hidden></p>
-          <p id="storage-line">—</p>
-          <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
-          <p id="storage-reason" hidden></p>
-        </section>
         </div>
+
 
       </fieldset>
       <p class="foot"><span id="listen-port">Listening on port __STARPARTY_PORT__</span> · <span id="version">Version —</span> · This page talks only to this computer. Nothing is loaded from the internet.</p>

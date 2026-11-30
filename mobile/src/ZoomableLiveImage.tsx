@@ -55,11 +55,12 @@ type Props = {
   statusLine?: string | null;
   hideVersion?: boolean;
   fit?: boolean;
+  onFrameAspect?: (aspect: number) => void;
 };
 
 export function ZoomableLiveImage({
   stack, server, partyId, width, height, title = "", scale, hudPadL = 12, hudBottom = 12, isLandscape = false,
-  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false,
+  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false, onFrameAspect,
 }: Props) {
   const s = useAsiair();
   const uri = stack?.preview_url ? server + stack.preview_url : null;
@@ -106,8 +107,13 @@ export function ZoomableLiveImage({
   }, [W, H, cover.w, cover.h]);
 
   useEffect(() => {
-    if (uri) Image.getSize(uri, (w, h) => h && setAspect(w / h), () => {});
-  }, [uri]);
+    if (uri) Image.getSize(uri, (w, h) => {
+      if (!h) return;
+      const next = w / h;
+      setAspect(next);
+      onFrameAspect?.(next);
+    }, () => {});
+  }, [uri, onFrameAspect]);
 
   const commit = useCallback((v: number) => setCommitted(Math.round(v * 100) / 100), []);
   const zoomedRef = useRef(false);

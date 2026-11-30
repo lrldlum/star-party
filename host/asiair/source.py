@@ -35,6 +35,13 @@ from host.asiair.tuner import ReadTuner
 log = logging.getLogger("host.asiair")
 
 
+def _visible_error(reason: str) -> str:
+    """What the host page may say. The settle helper's raw reason is not that sentence."""
+    if reason == "still being written":
+        return "This frame is still being saved. It will be pulled when it is finished."
+    return reason
+
+
 def _public_link_detail(exc: BaseException | str) -> str:
     """What the host page may say. A restart's guest-login miss is not a bad password."""
     if isinstance(exc, SmbLoginError):
@@ -403,7 +410,7 @@ class AsiairSourceImpl:
             if stalls[remote_key] >= 2:
                 self._ignored.add(remote_key)
                 return
-            self._update(last_error=outcome.reason if "header promises" in outcome.reason else "still being written")
+            self._update(last_error=_visible_error(outcome.reason))
             return
         self._pull(item, outcome, remote_key)
 
@@ -472,7 +479,7 @@ class AsiairSourceImpl:
             if stalls[remote_key] >= 2:
                 self._ignored.add(remote_key)
                 return
-            self._update(last_error="still being written", current_file=None, current_bytes=0, current_total=0)
+            self._update(last_error=_visible_error("still being written"), current_file=None, current_bytes=0, current_total=0)
             return
         if self._seen.known_hash(copied.sha256):
             with self._lock:

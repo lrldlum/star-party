@@ -45,6 +45,8 @@ type Props = {
   onSignIn?: () => void;
   /** When set, the signed-out chat shows this sentence and no Sign in button. */
   blockedMessage?: string | null;
+  /** Hide the signed-out prompt. The picture already says why. */
+  hideSignIn?: boolean;
   isLandscape?: boolean;
   padLeft?: number;
   padRight?: number;
@@ -62,7 +64,7 @@ async function fetchMessages(partyId: string, q: string) {
 
 export function PartyChat({
   partyId, isHost, isMember, onJoin, onRead, variant = "stream", myUserId = null, hostUserId = null, memberCount = 0,
-  signedIn = true, onSignIn, blockedMessage = null, isLandscape = false, padLeft = 16, padRight = 16, bottomPad = 0, onMore, topSlot, onComposerFocus, onRoomEvent,
+  signedIn = true, onSignIn, blockedMessage = null, hideSignIn = false, isLandscape = false, padLeft = 16, padRight = 16, bottomPad = 0, onMore, topSlot, onComposerFocus, onRoomEvent,
 }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
@@ -274,11 +276,15 @@ export function PartyChat({
         {topSlot}
         {header}
         <View style={s.empty}>
-          <Text style={s.emptyText}>{blockedMessage ? blockedMessage : signedIn ? "Join the party to chat live." : "Sign in to join the party and chat live."}</Text>
-          {blockedMessage ? null : (
-            <Pressable style={s.joinBtn} onPress={() => (signedIn ? onJoin().catch((e) => setError(e.message)) : onSignIn?.())} testID={signedIn ? "chat-join" : "chat-signin"} accessibilityRole="button">
-              <Text style={s.joinText}>{signedIn ? "Join the party" : "Sign in"}</Text>
-            </Pressable>
+          {hideSignIn ? null : (
+            <>
+              <Text style={s.emptyText}>{blockedMessage ? blockedMessage : signedIn ? "Join the party to chat live." : "Sign in to join the party and chat live."}</Text>
+              {blockedMessage ? null : (
+                <Pressable style={s.joinBtn} onPress={() => (signedIn ? onJoin().catch((e) => setError(e.message)) : onSignIn?.())} testID={signedIn ? "chat-join" : "chat-signin"} accessibilityRole="button">
+                  <Text style={s.joinText}>{signedIn ? "Join the party" : "Sign in"}</Text>
+                </Pressable>
+              )}
+            </>
           )}
           {error ? <Text style={s.error}>{error}</Text> : null}
         </View>

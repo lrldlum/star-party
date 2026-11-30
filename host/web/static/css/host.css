@@ -417,11 +417,19 @@ html.dim-40 .veil { opacity: 0.6; }
   * { scroll-behavior: auto; }
 }
 
-/* After the base .statusbar rule, so a phone stays one scrolling row. */
+/* After the base .statusbar rule, so a phone stays one scrolling row.
+   The left column is display:contents here so the phone order stays stack, party, network. */
 @media (max-width: 720px) {
   .statusbar { flex-wrap: nowrap; overflow-x: auto; }
   .statusbar a { flex: 0 0 auto; }
 }
+
+#app-columns { display: flex; flex-direction: column; }
+#main-column { display: contents; }
+#stack-hero { order: 1; }
+#side-rail { order: 2; }
+#network-section { order: 3; }
+#computer-section { order: 4; }
 
 @media (min-width: 1200px) {
   .wrap { max-width: 1180px; }
@@ -431,10 +439,10 @@ html.dim-40 .veil { opacity: 0.6; }
     column-gap: 16px;
     align-items: start;
   }
-  #stack-hero { margin: 0; grid-column: 1; grid-row: 1; }
-  #network-section { grid-column: 1; grid-row: 2; }
-  #computer-section { grid-column: 1; grid-row: 3; }
-  #side-rail { grid-column: 2; grid-row: 1 / span 3; display: flex; flex-direction: column; gap: 0; }
+  #main-column { display: flex; flex-direction: column; order: 0; min-width: 0; }
+  #side-rail { order: 0; display: flex; flex-direction: column; gap: 0; }
+  #stack-hero, #network-section, #computer-section { order: 0; }
+  #stack-hero { margin: 0 0 16px; }
 }
 
 #invite-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

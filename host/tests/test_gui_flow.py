@@ -451,27 +451,92 @@ def test_undo_at_five_seconds_keeps_the_session_and_a_late_restore_does_not(tmp_
     assert again.status_code == 200, again.text
 
 
-def test_the_host_link_is_only_on_this_computer(tmp_path, monkeypatch):
+def _pages(client, headers=None):
+    extra = {"Accept": "text/html"}
+    if headers:
+        extra.update(headers)
+    door = client.get("/", headers=extra)
+    missing = client.get("/api/nope", headers=extra)
+    bad = client.get("/join", params={"invite": "spi_" + "b" * 32}, headers=extra)
+    return door, missing, bad
+
+
+def _no_host_link(*pages):
+    for page in pages:
+        assert "Open the host page" not in page.text
+        assert "Ask the host for a new QR" in page.text
+
+
+def test_a_lan_guest_does_not_see_the_host_link(tmp_path, monkeypatch):
+    """A phone on the LAN connects to the host's own address. The client IP decides, not that Host header."""
     client = _client(tmp_path, monkeypatch)
     _open(client)
-    here = client.get("/api/nope", headers={"Accept": "text/html"})
-    assert "Open the host page" in here.text
-    assert "Ask the host for a new QR code." not in here.text
     client.host_state.network.set_lan_mode(True)
-    lan = TestClient(client.app, base_url="http://192.168.1.50:32111", client=("203.0.113.9", 4000))
-    lan_page = lan.get("/join", params={"invite": "spi_" + "b" * 32}, headers={"Accept": "text/html"})
-    assert "Open the host page" in lan_page.text
-    guest = TestClient(client.app, base_url="http://guest.example", client=("203.0.113.9", 4000))
-    door = guest.get("/", headers={"Accept": "text/html", "Cf-Connecting-IP": "203.0.113.9"})
-    assert "Open the host page" not in door.text
-    assert "Ask the host for a new QR code." in door.text
-    missing = guest.get("/api/nope", headers={"Accept": "text/html"})
-    assert "That page isn" in missing.text
-    assert "Open the host page" not in missing.text
-    assert "Ask the host for a new QR code." in missing.text
-    unusable = guest.get("/join", params={"invite": "spi_" + "a" * 32}, headers={"Accept": "text/html"})
-    assert "Open the host page" not in unusable.text
-    assert "Ask the host for a new QR" in unusable.text
+    guest = TestClient(client.app, base_url="http://192.168.1.50:32111", client=("10.0.0.50", 4000))
+    door, missing, bad = _pages(guest)
+    _no_host_link(door, missing, bad)
+    made = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 1})
+    assert made.status_code == 201, made.text
+    assert client.delete(f"/host/api/invites/{made.json()['id']}").status_code == 200
+    revoked = guest.get("/join", params={"invite": made.json()["token"]}, headers={"Accept": "text/html"})
+    _no_host_link(revoked)
+
+
+def test_loopback_sees_the_host_link(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    here = TestClient(client.app, base_url="http://guest.example", client=("127.0.0.1", 4000))
+    page = here.get("/api/nope", headers={"Accept": "text/html", "Host": "guest.example"})
+    assert "Open the host page" in page.text
+    mapped = TestClient(client.app, base_url="http://guest.example", client=("::ffff:127.0.0.1", 4000))
+    mapped_page = mapped.get("/api/nope", headers={"Accept": "text/html", "Host": "guest.example"})
+    assert "Open the host page" in mapped_page.text
+    v6 = TestClient(client.app, base_url="http://guest.example", client=("::1", 4000))
+    v6_page = v6.get("/api/nope", headers={"Accept": "text/html", "Host": "guest.example"})
+    assert "Open the host page" in v6_page.text
+
+
+def test_the_hosts_own_interface_sees_the_host_link(tmp_path, monkeypatch):
+    from host.contracts.platform import LanAddress
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    client.host_state.platform.lan_addresses = lambda: [
+        LanAddress("192.168.1.50", "fake0", "255.255.255.0", True),
+        LanAddress("2001:db8::20", "fake0", "ffff:ffff:ffff:ffff::", False),
+    ]
+    own = TestClient(client.app, base_url="http://guest.example", client=("192.168.1.50", 5000))
+    page = own.get("/api/nope", headers={"Accept": "text/html", "Host": "guest.example"})
+    assert "Open the host page" in page.text
+    mapped = TestClient(client.app, base_url="http://guest.example", client=("::ffff:192.168.1.50", 5000))
+    mapped_page = mapped.get("/api/nope", headers={"Accept": "text/html", "Host": "guest.example"})
+    assert "Open the host page" in mapped_page.text
+    v6 = TestClient(client.app, base_url="http://guest.example", client=("2001:db8::20", 5000))
+    v6_page = v6.get("/api/nope", headers={"Accept": "text/html", "Host": "guest.example"})
+    assert "Open the host page" in v6_page.text
+
+
+def test_a_forged_host_header_does_not_show_the_host_link(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    client.host_state.network.set_lan_mode(True)
+    guest = TestClient(client.app, base_url="http://10.0.0.50:32111", client=("10.0.0.50", 4000))
+    page = guest.get(
+        "/api/nope",
+        headers={"Accept": "text/html", "Host": "192.168.1.50:32111"},
+    )
+    assert "Open the host page" not in page.text
+    assert "Ask the host for a new QR code." in page.text
+    forwarded = guest.get(
+        "/api/nope",
+        headers={
+            "Accept": "text/html",
+            "Host": "192.168.1.50:32111",
+            "X-Forwarded-For": "192.168.1.50",
+            "Cf-Connecting-IP": "192.168.1.50",
+        },
+    )
+    assert "Open the host page" not in forwarded.text
 
 
 def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):

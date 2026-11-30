@@ -19,6 +19,12 @@ export type LiveStageLayout = {
   bottomPad: number;
 };
 
+/** Phone picture height for a frame of the given aspect (width/height). The stage is the frame, not a tall box around it. */
+export function frameStageHeight(width: number, aspect: number): number {
+  const safe = aspect > 0.2 && aspect < 8 ? aspect : 1.5;
+  return Math.max(120, Math.round(Math.max(1, width) / safe));
+}
+
 /** Chat pane minimum while typing in portrait: header 34 + composer 56 + >= 4 rows of feed. */
 export const CHAT_MIN_WITH_KEYBOARD = 200;
 export const KEYBOARD_IMAGE_RATIO = 0.3;

@@ -21,7 +21,7 @@ import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
@@ -260,6 +260,7 @@ export default function PartyRoom() {
   const isLandscape = resolveIsLandscape(win.width, win.height, keyboardOpen, orient.current);
   if (!keyboardOpen) orient.current = { isLandscape, width: win.width };
   const phoneGuest = Platform.OS === "web" && isSameOriginWeb();
+  const [frameAspect, setFrameAspect] = useState(1.5);
   const updatedAt = data?.party?.stack?.preview_updated_at || "";
   const [watchNow, setWatchNow] = useState(() => Date.now());
   useEffect(() => {
@@ -267,12 +268,16 @@ export default function PartyRoom() {
     const timer = setInterval(() => setWatchNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [phoneGuest, updatedAt]);
-  const layout = computeLiveStageLayout(win.width, win.height, ins, {
+  const layoutBase = computeLiveStageLayout(win.width, win.height, ins, {
     keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
     watch: phoneGuest,
   });
-  const stageH = useSharedValue(layout.imageHeight);
-  useEffect(() => { stageH.value = withTiming(layout.imageHeight, { duration: motion.medium }); }, [layout.imageHeight]);
+  const pictureHeight = phoneGuest && !layoutBase.isLandscape
+    ? frameStageHeight(layoutBase.imageWidth, frameAspect)
+    : layoutBase.imageHeight;
+  const layout = { ...layoutBase, imageHeight: pictureHeight };
+  const stageH = useSharedValue(pictureHeight);
+  useEffect(() => { stageH.value = withTiming(pictureHeight, { duration: motion.medium }); }, [pictureHeight]);
   const stageStyle = useAnimatedStyle(() => ({ height: stageH.value }));
 
   if (!data) {
@@ -404,6 +409,7 @@ export default function PartyRoom() {
         statusLine={watchLine}
         hideVersion={phoneGuest}
         fit={phoneGuest}
+        onFrameAspect={setFrameAspect}
       />
       {calDone && stack?.before_url ? (
         <>
@@ -476,7 +482,7 @@ export default function PartyRoom() {
             )}
           </View>
         )}
-        blockedMessage={inviteOff ? turnedOffLine : null}
+        hideSignIn={inviteOff}
         onJoin={handleJoin}
         onRead={() => setRoom((r) => (r.data && r.data.chat_unread ? { ...r, data: { ...r.data, chat_unread: 0 } } : r))}
       />

@@ -511,17 +511,60 @@ def _browser_is_on_this_computer(state: HostState, request: Request) -> bool:
     return host in {"127.0.0.1", "::1", "localhost", "testclient"}
 
 
+_LOOPBACK_NAMES = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _canonical_ip(text: str) -> str:
+    """Unwrap IPv4-mapped IPv6 so ::ffff:192.168.1.50 is the same address as 192.168.1.50."""
+    raw = (text or "").strip().lower()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    try:
+        parsed = ipaddress.ip_address(raw)
+    except ValueError:
+        return raw
+    mapped = getattr(parsed, "ipv4_mapped", None)
+    if mapped is not None:
+        return str(mapped)
+    return str(parsed)
+
+
+def _interface_addresses(state: HostState) -> set[str]:
+    """This machine's own interface addresses. A LAN guest's address is not in this set."""
+    found: set[str] = set()
+    try:
+        rows = state.platform.lan_addresses() or []
+    except Exception:
+        rows = []
+    for row in rows:
+        ip = getattr(row, "ip", None)
+        if ip is None and isinstance(row, dict):
+            ip = row.get("ip")
+        if ip:
+            found.add(_canonical_ip(str(ip)))
+    return found
+
+
 def _on_host_machine(state: HostState, request: Request) -> bool:
-    """This computer: loopback, or a browser aimed at the host's own LAN address. Never the tunnel."""
-    if _browser_is_on_this_computer(state, request):
-        return True
+    """The browser is on this computer when its TCP address is loopback or one of our interfaces.
+
+    The Host header and X-Forwarded-* / CF headers are ignored. uvicorn does not trust proxy headers,
+    so request.client.host is the address that connected. A phone on the LAN uses our LAN address as
+    Host and must not see the host page link. cloudflared's own loopback hop is not this computer.
+    """
     if _on_tunnel_origin(state, request):
         return False
-    for name in TUNNEL_HEADERS:
-        if request.headers.get(name):
-            return False
-    host = (request.headers.get("host") or "").split(",")[0].strip().lower()
-    return host in _host_names(state)
+    client = _canonical_ip(request.client.host if request.client else "")
+    if not client:
+        return False
+    if client in _LOOPBACK_NAMES:
+        return True
+    try:
+        if ipaddress.ip_address(client).is_loopback:
+            return True
+    except ValueError:
+        pass
+    return client in _interface_addresses(state)
 
 
 def _request_is_https(request: Request) -> bool:

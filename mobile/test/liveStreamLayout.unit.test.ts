@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
+import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -119,10 +119,15 @@ test("a phone guest gets a taller picture and a plain live line", () => {
   assert.match(room, /statusLine=\{watchLine\}/);
   assert.match(room, /api\("\/api\/me"\)/);
   assert.match(room, /inviteTurnedOff\(meDetail\)/);
-  assert.match(room, /blockedMessage=\{inviteOff/);
+  assert.match(room, /hideSignIn=\{inviteOff\}/);
+  assert.doesNotMatch(room, /blockedMessage=\{inviteOff/);
   assert.doesNotMatch(room, /Watching live · the stack updates/);
   const stage = fs.readFileSync(path.join(ROOT, "src/ZoomableLiveImage.tsx"), "utf8");
   assert.match(stage, /fit \? fitSize/);
   assert.match(stage, /width: "100%"/);
   assert.match(stage, /contain/);
+  const fitted = frameStageHeight(390, 900 / 640);
+  assert.equal(fitted, 277);
+  assert.ok(fitted < Math.round(844 * 0.78));
+  assert.match(room, /frameStageHeight\(/);
 });
