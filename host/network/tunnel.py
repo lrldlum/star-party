@@ -73,6 +73,8 @@ class TunnelSupervisor:
         self._url: str | None = None
         self._error: str | None = None
         self._restarts = 0
+        self._restart_marks: list[float] = []
+        self._storm = False
         self._backoffs: list[float] = []
         self._metrics_port: int | None = None
         self._proc: subprocess.Popen[bytes] | None = None
@@ -102,6 +104,8 @@ class TunnelSupervisor:
         path = self._cloudflared_path()
         with self._lock:
             self._stop.clear()
+            self._storm = False
+            self._restart_marks = []
             self._url = None
             self._error = None
             if path is None:
@@ -205,6 +209,8 @@ class TunnelSupervisor:
                     return
                 delay = self._note_restart()
                 self._clock.sleep(delay, cancel=self._stop)
+                if self._storm:
+                    return
                 continue
             return
 
@@ -212,12 +218,24 @@ class TunnelSupervisor:
         with self._lock:
             if self._stop.is_set():
                 return 0.0
+            now = self._clock.monotonic() if hasattr(self._clock, "monotonic") else time.monotonic()
+            self._restart_marks = [stamp for stamp in self._restart_marks if now - stamp <= 120]
+            self._restart_marks.append(now)
             self._restarts += 1
             delay = backoff_seconds(self._restarts)
             self._backoffs.append(delay)
-            self._state = "starting"
             self._url = None
-            self._error = None
+            if len(self._restart_marks) >= 3:
+                self._storm = True
+                self._state = "error"
+                count = len(self._restart_marks)
+                self._error = (
+                    f"The internet link keeps dropping ({count} restarts in 2 min). "
+                    "Try again when the connection is steady."
+                )
+            else:
+                self._state = "starting"
+                self._error = None
             return delay
 
     def _run_once(self, path: Path, metrics: int) -> str:

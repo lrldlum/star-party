@@ -7,10 +7,20 @@
   <title>Star Party Host</title>
   <link rel="icon" href="favicon.svg">
   <link rel="stylesheet" href="css/host.css">
+  <script>
+    try {
+      var night = localStorage.getItem("sp-night");
+      var hour = new Date().getHours();
+      if (night === "1" || (night !== "0" && (hour >= 18 || hour < 6))) {
+        document.documentElement.classList.add("night");
+      }
+      var dim = localStorage.getItem("sp-dim");
+      if (dim) document.documentElement.classList.add("dim-" + dim);
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <p id="listen-port" class="listen">Listening on port __STARPARTY_PORT__</p>
   <div id="reconnect" class="banner" role="status" hidden>Reconnecting...</div>
   <p id="live" class="sr" aria-live="polite"></p>
 
@@ -32,7 +42,6 @@
       <header class="top">
         <div>
           <h1>Star Party Host</h1>
-          <p id="version">Version —</p>
           <p id="party-line">—</p>
         </div>
         <div class="dimmer-control">
@@ -43,10 +52,59 @@
         <button id="logout" type="button" class="secondary">Log out</button>
       </header>
 
-      <main id="main">
+      <div id="statusbar" class="statusbar" hidden>
+        <a href="#asiair-heading" id="pill-asiair">ASIAIR</a>
+        <a href="#invite-heading" id="pill-guests">Guests</a>
+        <a href="#network-heading" id="pill-link">Link</a>
+        <a href="#stack-heading" id="pill-stack">Stack</a>
+      </div>
+      <fieldset id="main">
         <p id="waiting">Waiting for status...</p>
+        <ol id="checklist" class="checklist">
+          <li id="step-party"><a href="#party-heading">Name tonight's party</a></li>
+          <li id="step-asiair"><a href="#asiair-heading">Connect your ASIAIR</a></li>
+          <li id="step-share"><a href="#invite-heading">Invite guests</a></li>
+        </ol>
 
-        <section aria-labelledby="computer-heading">
+        <div id="app-columns">
+        <div id="main-column">
+        <section id="stack-hero" aria-labelledby="stack-heading">
+          <h2 id="stack-heading" tabindex="-1">Tonight's stack</h2>
+          <div id="stack-list"></div>
+          <p id="stack-empty">Waiting for the first frames.</p>
+        </section>
+
+        <section id="network-section" aria-labelledby="network-heading">
+          <h2 id="network-heading">Network</h2>
+          <div class="toggle-row">
+            <input id="lan-toggle" type="checkbox" role="switch">
+            <label for="lan-toggle">LAN sharing</label>
+          </div>
+          <label for="lan-address">LAN address</label>
+          <select id="lan-address">
+            <option value="">Automatic</option>
+          </select>
+          <dl class="facts">
+            <div><dt>Chosen address</dt><dd id="lan-chosen">none</dd></div>
+          </dl>
+          <p id="lan-url" class="url">LAN sharing is off.</p>
+          <img id="lan-qr" class="qr" alt="QR code for the LAN address" width="180" height="180" hidden>
+          <div class="toggle-row">
+            <input id="tunnel-toggle" type="checkbox" role="switch">
+            <label for="tunnel-toggle">Tunnel</label>
+          </div>
+          <p>Tunnel <span id="tunnel-state">Off</span></p>
+          <p id="tunnel-url" class="url" hidden></p>
+          <button id="tunnel-copy" type="button" class="secondary" hidden>Copy</button>
+          <p id="tunnel-restarts" class="muted" hidden></p>
+          <p id="tunnel-error" class="warn" hidden></p>
+          <button id="tunnel-retry" type="button" class="secondary" hidden>Try again</button>
+          <p id="hint-firewall" class="note" hidden></p>
+          <p id="hint-local-network" class="note" hidden></p>
+          <p id="network-error" class="warn" role="alert"></p>
+        </section>
+
+        <section id="computer-section" aria-labelledby="computer-heading">
           <h2 id="computer-heading">This computer</h2>
           <p id="backend-line">—</p>
           <p id="backend-reason" hidden></p>
@@ -54,10 +112,25 @@
           <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
           <p id="storage-reason" hidden></p>
         </section>
+        </div>
+
+        <div id="side-rail">
+        <section aria-labelledby="party-heading">
+          <h2 id="party-heading" tabindex="-1">Party</h2>
+          <form id="party-form" method="post" action="/host/api/party" autocomplete="off">
+            <label for="party-name">Party name</label>
+            <input id="party-name" type="text" maxlength="80" autocomplete="off" required>
+            <label for="party-target">Target</label>
+            <input id="party-target" type="text" maxlength="80" autocomplete="off">
+            <button id="party-save" type="submit">Save party</button>
+          </form>
+          <p id="party-error" class="warn" role="alert"></p>
+        </section>
 
         <section aria-labelledby="asiair-heading">
-          <h2 id="asiair-heading">ASIAIR</h2>
+          <h2 id="asiair-heading" tabindex="-1">ASIAIR</h2>
           <button id="connect" type="button" class="primary">Connect to ASIAIR</button>
+          <p id="asiair-off" class="note" hidden></p>
           <details id="asiair-advanced">
             <summary>Advanced</summary>
             <label for="manual-host">ASIAIR address (optional)</label>
@@ -91,7 +164,7 @@
         </section>
 
         <section aria-labelledby="invite-heading">
-          <h2 id="invite-heading">Invites</h2>
+          <h2 id="invite-heading" tabindex="-1">Invites</h2>
           <form id="invite-form" method="post" action="/host/api/invites" autocomplete="off">
             <label for="invite-label">Label</label>
             <input id="invite-label" type="text" maxlength="80" autocomplete="off" spellcheck="false">
@@ -102,56 +175,19 @@
             <button id="invite-create" type="submit">Create invite</button>
           </form>
           <p id="invite-error" class="warn" role="alert"></p>
+          <p id="invite-undo" class="note" hidden></p>
           <div id="invite-reveal" hidden></div>
           <ul id="invite-list">
             <li>No invites yet.</li>
           </ul>
         </section>
+        </div>
 
-        <section aria-labelledby="network-heading">
-          <h2 id="network-heading">Network</h2>
-          <div class="toggle-row">
-            <input id="lan-toggle" type="checkbox" role="switch">
-            <label for="lan-toggle">LAN sharing</label>
-          </div>
-          <label for="lan-address">LAN address</label>
-          <select id="lan-address">
-            <option value="">Automatic</option>
-          </select>
-          <dl class="facts">
-            <div><dt>Chosen address</dt><dd id="lan-chosen">none</dd></div>
-          </dl>
-          <p id="lan-url" class="url">LAN sharing is off.</p>
-          <img id="lan-qr" class="qr" alt="QR code for the LAN address" width="180" height="180" hidden>
-          <div class="toggle-row">
-            <input id="tunnel-toggle" type="checkbox" role="switch">
-            <label for="tunnel-toggle">Tunnel</label>
-          </div>
-          <p>Tunnel <span id="tunnel-state">Off</span></p>
-          <p id="tunnel-url" class="url" hidden></p>
-          <button id="tunnel-copy" type="button" class="secondary" hidden>Copy</button>
-          <p id="tunnel-restarts" class="muted" hidden></p>
-          <p id="tunnel-error" class="warn" hidden></p>
-          <p id="hint-firewall" class="note" hidden></p>
-          <p id="hint-local-network" class="note" hidden></p>
-          <p id="network-error" class="warn" role="alert"></p>
-        </section>
+        </div>
 
-        <section aria-labelledby="stack-heading">
-          <h2 id="stack-heading">Party and stacks</h2>
-          <form id="party-form" method="post" action="/host/api/party" autocomplete="off">
-            <label for="party-name">Party name</label>
-            <input id="party-name" type="text" maxlength="80" autocomplete="off" required>
-            <label for="party-target">Target</label>
-            <input id="party-target" type="text" maxlength="80" autocomplete="off">
-            <button id="party-save" type="submit">Save party</button>
-          </form>
-          <p id="party-error" class="warn" role="alert"></p>
-          <div id="stack-list"></div>
-          <p id="stack-empty">No stacks yet. Create a party and connect the ASIAIR. Previews appear here after frames stack.</p>
-        </section>
-      </main>
-      <p class="foot">This page talks only to this computer. Nothing is loaded from the internet.</p>
+
+      </fieldset>
+      <p class="foot"><span id="listen-port">Listening on port __STARPARTY_PORT__</span> · <span id="version">Version —</span> · This page talks only to this computer. Nothing is loaded from the internet.</p>
     </div>
   </div>
 

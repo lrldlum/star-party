@@ -43,6 +43,10 @@ type Props = {
   memberCount?: number;
   signedIn?: boolean;
   onSignIn?: () => void;
+  /** When set, the signed-out chat shows this sentence and no Sign in button. */
+  blockedMessage?: string | null;
+  /** Hide the signed-out prompt. The picture already says why. */
+  hideSignIn?: boolean;
   isLandscape?: boolean;
   padLeft?: number;
   padRight?: number;
@@ -60,7 +64,7 @@ async function fetchMessages(partyId: string, q: string) {
 
 export function PartyChat({
   partyId, isHost, isMember, onJoin, onRead, variant = "stream", myUserId = null, hostUserId = null, memberCount = 0,
-  signedIn = true, onSignIn, isLandscape = false, padLeft = 16, padRight = 16, bottomPad = 0, onMore, topSlot, onComposerFocus, onRoomEvent,
+  signedIn = true, onSignIn, blockedMessage = null, hideSignIn = false, isLandscape = false, padLeft = 16, padRight = 16, bottomPad = 0, onMore, topSlot, onComposerFocus, onRoomEvent,
 }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
@@ -116,7 +120,7 @@ export function PartyChat({
   };
 
   const catchUp = useCallback(async () => {
-    if (!isMember) return;
+    if (!isMember || hideSignIn) return;
     try {
       for (let i = 0; i < 5; i++) {
         const after = lastId(msgsRef.current);
@@ -131,9 +135,9 @@ export function PartyChat({
       void markRead();
     } catch (e) {
       // a network failure shows as "Reconnecting…" in the top bar; only server answers are shown here
-      setError(e instanceof ApiError ? e.message : "");
+      if (!hideSignIn) setError(e instanceof ApiError ? e.message : "");
     }
-  }, [partyId, isMember, apply, markRead]);
+  }, [partyId, isMember, hideSignIn, apply, markRead]);
 
   const fullTail = useCallback(async () => {
     if (!isMember) return;
@@ -272,11 +276,17 @@ export function PartyChat({
         {topSlot}
         {header}
         <View style={s.empty}>
-          <Text style={s.emptyText}>{signedIn ? "Join the party to chat live." : "Sign in to join the party and chat live."}</Text>
-          <Pressable style={s.joinBtn} onPress={() => (signedIn ? onJoin().catch((e) => setError(e.message)) : onSignIn?.())} testID={signedIn ? "chat-join" : "chat-signin"} accessibilityRole="button">
-            <Text style={s.joinText}>{signedIn ? "Join the party" : "Sign in"}</Text>
-          </Pressable>
-          {error ? <Text style={s.error}>{error}</Text> : null}
+          {hideSignIn ? null : (
+            <>
+              <Text style={s.emptyText}>{blockedMessage ? blockedMessage : signedIn ? "Join the party to chat live." : "Sign in to join the party and chat live."}</Text>
+              {blockedMessage ? null : (
+                <Pressable style={s.joinBtn} onPress={() => (signedIn ? onJoin().catch((e) => setError(e.message)) : onSignIn?.())} testID={signedIn ? "chat-join" : "chat-signin"} accessibilityRole="button">
+                  <Text style={s.joinText}>{signedIn ? "Join the party" : "Sign in"}</Text>
+                </Pressable>
+              )}
+            </>
+          )}
+          {hideSignIn || !error ? null : <Text style={s.error}>{error}</Text>}
         </View>
       </View>
     );
@@ -325,7 +335,7 @@ export function PartyChat({
           </Pressable>
         ) : null}
       </View>
-      {error ? <Text style={[s.error, { paddingHorizontal: padLeft }]} numberOfLines={2}>{error}</Text> : null}
+      {hideSignIn || !error ? null : <Text style={[s.error, { paddingHorizontal: padLeft }]} numberOfLines={2}>{error}</Text>}
       {notice ? <Text style={[s.notice, { paddingHorizontal: padLeft }]}>{notice}</Text> : null}
       {canPost ? (
         <View style={[s.composer, { paddingLeft: isLandscape ? 14 : 12, paddingRight: isLandscape ? Math.max(12, padRight) : 12, paddingBottom: 8 + bottomPad }]} testID="chat-composer">

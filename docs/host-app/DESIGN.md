@@ -144,7 +144,14 @@ OS temp folder for transient files, which must be inside `<data_dir>/spool` or `
   non-admin routes.
 - No UPnP, no router port mapping, no firewall rule creation, no registry keys, no services, no scheduled tasks, ever
   (section 8, "No system changes").
-- Uploader mode binds nothing except its status page on **`127.0.0.1:8742`**.
+- Uploader mode binds nothing except its status page on **`127.0.0.1`**. Default port **8742**. Precedence, highest first:
+  1. environment variable `STARPARTY_UPLOADER_PORT` (empty or whitespace is ignored)
+  2. config `uploader.status_port`
+  3. **8742**
+  An invalid `STARPARTY_UPLOADER_PORT` is an error. It does not fall through to 8742.
+  If that port is already in use, the uploader exits within 5 seconds. It does not hang, and it does not try another port.
+  The message is: `Port <n> is in use. Set STARPARTY_UPLOADER_PORT or change status_port in config.json.`
+  Port `0` lets the OS pick a free port. Tests must not bind **8741** or **8742**.
 
 ### 3.4 Python interfaces (`host/contracts/`)
 
@@ -315,7 +322,7 @@ host.uploader.create_uploader(root: Path, platform: Platform, config: dict) -> U
 host.platform.get_platform() -> Platform
 ```
 Processes: `python -m host.core.run` (host mode; reads `<root>/config.json`; flags `--root PATH`, `--no-browser`, `--stubs`);
-`python -m host.uploader.run` (uploader mode: its status page on 127.0.0.1:8742, `--root PATH`, `--no-browser`). Both print the
+`python -m host.uploader.run` (uploader mode: its status page on 127.0.0.1, port from `STARPARTY_UPLOADER_PORT` else `uploader.status_port` else 8742, `--root PATH`, `--no-browser`). Both print the
 URL and keep the console open; Ctrl-C stops cleanly. Environment: `STARPARTY_HOME` (root), `STARPARTY_PLATFORM=fake` (tests),
 `HOST_MODE=1` (set by `host.core.run`, switches the backend into host mode), `STACK_BACKEND` (from config).
 Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-specific extras in `packaging/<os>/requirements-*.txt`).
@@ -435,7 +442,7 @@ HostStatus (`GET /host/api/status`):
   `(share, path, size, mtime_ns)` as a known entry is skipped without being read; a different size or mtime is re-read and hashed; if the hash is already
   known it is counted in `frames_skipped_duplicate` and never copied to the sink.
 - AsiairSource seen-store `<root>/asiair-seen.json`: `{"by_key": {"<share>/<path>|<size>|<mtime_ns>": "<sha256>"}, "baseline": ["<remote_key>", ...]}`, written atomically after each frame.
-- Uploader sent-store `<root>/uploader/sent-sha256.txt`: one hex digest per line, append-only, `fsync` after each line, **written only after the host answered `complete` with 2xx**. Loaded into a set at start (not re-read per file). This is the existing `bridge/config.py` digest list with the read-per-file bug fixed.
+- Uploader sent-store `<root>/uploader/sent-sha256.txt`: append-only, `fsync` after each line, **written only after the host answered `complete` with 2xx**. Each line is `host<TAB>party_id<TAB>sha256` (QA F-06), so the same frame can be sent to a different host or party. A bare sha256 line from an older file is migrated onto the saved session's host and party id. Loaded into a set at start (not re-read per file).
 - Server side: `upload_id = sha256`, so a retry after a lost `complete` response is folded into the same sub.
 
 ### 3.9 Light identification (exact)
@@ -507,11 +514,11 @@ Host's own ingest: `core.LocalIngest` implements `FrameSink` and calls the same 
 
 - Platform: macOS 14+ arm64, Python 3.12 arm64 bundled, built into `Star Party Host.app` with PyInstaller (`packaging/mac/`). CPU backend first; Metal comes with `host-metal` (STACK_BACKEND=metal). Default `max_concurrent_stacks = 1` on 16 GB unified memory.
 - Data folder: `~/Library/Application Support/StarPartyHost`.
-- Signing: Developer ID signing + notarization use Justin's existing Apple Developer team, so no purchase. The CI signs and notarizes ONLY when these repository Actions secrets exist, set by Justin himself: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`. Without them the job produces an unsigned `.app`/zip and says so. No secret ever enters the repo or logs. No App Store, no TestFlight. mac-pkg writes `build_info.json` with `"mac_signing": "notarized"` when the build was signed and notarized, or `"mac_signing": "unsigned"` when it was not. The field name is `mac_signing`.
+- Signing: Developer ID signing + notarization use Justin's existing Apple Developer team, so no purchase. They run on Justin's M1 with `packaging/mac/sign_notarize_local.sh` (login-keychain identity and a notarytool keychain profile). They do not run in GitHub Actions and they do not run on pull requests. The build writes `build_info.json` with `"mac_signing": "unsigned"`. Before the bundle is sealed the copy inside the app becomes `"mac_signing": "signed"` and is never rewritten, so the signature stays valid. The parent `build_info.json` next to the app (outside the bundle) becomes `"mac_signing": "notarized"` only after `notarytool` succeeds and `stapler validate` passes. A failed notarization leaves `"signed"` or `"unsigned"`. The field name is `mac_signing`. No secret ever enters the repo or logs. No App Store, no TestFlight.
 - Unsigned/quarantine caveats (document in the README): a downloaded zip gets the quarantine flag; first launch is blocked; open System Settings > Privacy & Security and click "Open Anyway" (on macOS 15 Control-click > Open no longer bypasses Gatekeeper); alternative `xattr -dr com.apple.quarantine "Star Party Host.app"`.
 - macOS prompts the user answers themselves: Local Network permission (needed for ASIAIR discovery and LAN mode; if denied discovery fails and the page says how to enable it under Privacy & Security > Local Network), and the firewall "accept incoming connections" prompt. The app makes no system changes (section 8).
 - `caffeinate -i -w <pid>` while a party is open, via `Platform.prevent_sleep`.
-- CI: `macos-14` (arm64) runner: build + CPU smoke test. GitHub-hosted runners have no usable Metal/MPS GPU, so the real Metal check runs on Justin's M1.
+- CI: `.github/workflows/mac.yml` is manual dispatch only, on `macos-15`. It builds the unsigned app and runs the CPU smoke test. It does not sign. GitHub-hosted runners have no usable Metal/MPS GPU, so the real Metal check runs on Justin's M1.
 - Metal (`host-metal`, stacker only): `STACK_BACKEND=metal` for debayer, warp and integrate through the same xp seam as CuPy; PyTorch MPS vs MLX chosen by a short spike (warp needs spline-prefiltered cubic resampling; scipy `affine_transform(order=3, prefilter=False)` on spline coefficients; integrate needs sort/nanmedian along axis 0). float32 parity tolerances vs CPU defined in the brief; CPU fallback stays; `STACK_FAKE_*` shim for tests as for CuPy.
 
 ## 7. ASIAIR connect and auto-pull (host page and guest uploader)
@@ -562,12 +569,12 @@ All gates need: real-size ASIAIR frames (the box has a 52,188,480-byte ASIAIR-fo
 1. Contracts: every route in 3.6 exists with the stated shapes/status codes; route-auth enumeration test passes; `Platform` contract test passes on the real OS in CI.
 2. Install: unzip the artifact into a clean folder, `setup.bat` (or Mac `.app` first launch) then `start_host` gives a healthy `/host/api/health`; the process makes no firewall/registry/service change (inspect with a before/after listing in CI on Windows: `netsh advfirewall firewall show rule name=all` count and `reg query` of the app key unchanged).
 3. Real-size upload through a throttled link (2 MB/s, 5 MB/s) of 6 x 52 MB frames via the stream API: all arrive, sha256 matches, one sub each; a drop injected mid-upload resumes from the server offset without re-sending the whole file and without duplicates; stack produced; preview fetchable.
-4. Invite: create, redeem (browser `/join` and uploader), expiry (clock-forwarded), revoke (device token 401 after), max_uses, rate limits, generic 410 text.
+4. Invite: create, redeem (browser `/join` and uploader), expiry (clock-forwarded), revoke (device token 401 after), max_uses, rate limits, generic 410 text. Failure lockouts never drop a live lock. The lock table holds about 4096 live keys; when it is full, further failures share one overflow lock. Public IP locks are keyed by IPv4 /24 or IPv6 /64. RFC 1918, IPv6 ULA (`fc00::/7`), link-local, and loopback (including `::1`) are counted by the exact address. An IPv4-mapped IPv6 address is unmapped to IPv4 first. A hit does not scan the lock table.
 5. ASIAIR: against the current `scripts/asiair_sim.py` (real Samba, read-only guest, SMB2). `start` builds the share tree under `ASIAIR_SIM_DIR` (default `/tmp/asiair-sim`), adds `10.0.0.1`, `127.0.0.23` and `127.0.0.22` on `lo`, and runs `smbd`. The main server listens on `10.0.0.1:445` (hotspot) and `127.0.0.23:445` (subnet probe) with shares `EMMC Images`, `Udisk Images`, `Images` and `Samba` (`read only = yes`, `guest ok`). `EMMC Images` holds `Autorun/Light/M13` lights, a `Preview` and a `Stacked` file (both must be skipped), `Autorun/{Dark,Flat,Bias}`, and `Plan/Light/M42` lights. `Udisk Images` holds one HorseHead light. The decoy on `127.0.0.22:445` has only a `Public` share and must never be picked. `stop` kills that smbd and removes the aliases. Discovery picks the sim; calibration and preview are skipped; partial-file rule from 3.10; a mid-pull drop (kill/restart smbd) gives `reconnecting`, backoff, resume, no duplicates.
 6. **Read-only tripwire:** `scripts/smb_write_sim.py <port> <dir>` is impacket's `SimpleSMBServer` on `127.0.0.1:<port>`, one writable share named `EMMC Images`, SMB 2.0.2, guest (`setSMBChallenge("")`). It does not record SMB2 commands itself. The test supplies the hook (or a monkeypatched `smbclient`) that records every command. Any CREATE with write/delete/append access, `delete on close`, or any WRITE/SET_INFO/IOCTL(other than read-only queries)/rename fails the test; the share tree hash and mtimes are identical before and after; an AST/grep test forbids `smbclient.(remove|rename|mkdir|rmdir|open_file with non-rb)` in `host/asiair` and `host/uploader`.
 7. Uploader mode: guest uploader pulls from the sim, uploads over LAN and over the throttled link and over the quick tunnel (when cloudflared can run in QA), survives a link drop, never sends a frame twice across restarts (sent-store), status page fields.
 8. Disk cap: with a tiny cap (e.g. `disk_cap_gb` 0.05), ingest pauses, status shows `disk_full`, guests get 507, nothing is deleted (tree hash of stacks before/after), ingest resumes when the cap is raised.
-9. Binding: by default only `127.0.0.1` listens, on `STARPARTY_PORT`, else config `port`, else 8741. LAN mode adds exactly the chosen private LAN IP on that same port. The quick tunnel does not reuse that port. `config["tunnel"]["origin_port"]` may pin a different loopback port; null means ephemeral. The chosen port stays in `NetworkManager.origin_port` and `state.tunnel_origin_port` and is not written back into config.json. A pin of 8741, the host port actually in use, or the uploader port actually in use is reserved: the host logs a warning that names `tunnel.origin_port` and uses an ephemeral port. It does not crash. A busy pin does the same. The origin socket listens only while the tunnel is up; cloudflared `--url` targets it. `Cf-Connecting-IP` is trusted only on that origin port. The main port ignores it. Metrics listen on `tunnel.metrics_port` or an ephemeral `127.0.0.1` port, not a fixed 20391. Admin routes are refused with a `Cf-Connecting-Ip` header or a foreign `Host`.
+9. Binding: by default only `127.0.0.1` listens, on `STARPARTY_PORT`, else config `port`, else 8741. LAN mode adds exactly the chosen private LAN IP on that same port. The quick tunnel does not reuse that port. `config["tunnel"]["origin_port"]` may pin a different loopback port; null means ephemeral. The chosen port stays in `NetworkManager.origin_port` and `state.tunnel_origin_port` and is not written back into config.json. A pin of 8741, the host port actually in use, or the uploader port actually in use is reserved: the host logs a warning that names `tunnel.origin_port` and the port it clashes with (`host`, `uploader`, or `the default host port 8741`) and uses an ephemeral port. It does not crash. A busy pin does the same. The origin socket listens only while the tunnel is up; cloudflared `--url` targets it. `Cf-Connecting-IP` is trusted only on that origin port. The main port ignores it. Metrics listen on `tunnel.metrics_port` or an ephemeral `127.0.0.1` port, not a fixed 20391. Admin routes are refused with a `Cf-Connecting-Ip` header or a foreign `Host`.
 10. GPU: Windows: on the TUF `STACK_BACKEND=auto` reports `cuda` and stacks the 6 real frames with float32 parity to CPU within the bench kit's tolerance (QA/Justin run on real hardware; CI uses `STACK_FAKE_CUPY=1`). Mac: CPU path in CI; Metal (host-metal) parity tests with the fake shim in CI and the real check on Justin's M1.
 11. Cleanup: every test and CI job leaves no files outside its temp dir; `<root>` is removed by tests.
 
@@ -582,7 +589,7 @@ All gates need: real-size ASIAIR frames (the box has a 52,188,480-byte ASIAIR-fo
 - Windows file semantics (locks, replace-while-open, memmap delete): isolated behind `Platform`.
 - SQLite vs Postgres differences in `party_logic.py`/`engine_routes.py` queries: the existing 60-file test suite already runs on sqlite for most paths; core must run the whole suite in host mode.
 - Real-GPU behaviour is unverified until Justin's bench run.
-- Private-repo Actions minutes (Windows 2x, macOS 10x multipliers on the free plan): keep CI jobs lean; the macOS job runs on PRs to `host-mac-pkg`/`host-app-alpha` only.
+- Private-repo Actions minutes (Windows 2x, macOS 10x multipliers on the free plan): keep CI jobs lean. The Mac workflow is manual dispatch only.
 
 ## 12. Repo and secret audit (P0 result)
 

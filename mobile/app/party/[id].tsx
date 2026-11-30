@@ -17,14 +17,15 @@ import {
 } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { api, getServer, getToken } from "../../src/api";
+import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
+import { partyPhase } from "../../src/partyUtils";
 import { reconnectNow, subscribeParty } from "../../src/partySocket";
 import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
 import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
@@ -80,7 +81,21 @@ export default function PartyRoom() {
   const [renaming, setRenaming] = useState("");
   const [membershipBusy, setMembershipBusy] = useState(false);
   const [meId, setMeId] = useState<number | null>(null);
-  useEffect(() => { api("/api/me").then((m) => setMeId(m?.user?.id ?? null)).catch(() => {}); }, []);
+  const [meDetail, setMeDetail] = useState("");
+  const [meChecked, setMeChecked] = useState(false);
+  const refreshMe = useCallback(() => {
+    api("/api/me").then((m) => {
+      setMeId(m?.user?.id ?? null);
+      setMeDetail("");
+    }).catch((err) => {
+      setMeDetail(err instanceof Error ? err.message : "");
+    }).finally(() => setMeChecked(true));
+  }, []);
+  useEffect(() => { refreshMe(); }, [refreshMe]);
+  // The party poll is public, so a kicked guest only learns the reason from their own /api/me.
+  useEffect(() => {
+    if (data?.party?.viewer_signed_in === false) refreshMe();
+  }, [data?.party?.viewer_signed_in, refreshMe]);
   const [boardOpen, setBoardOpen] = useState(false);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
@@ -110,7 +125,7 @@ export default function PartyRoom() {
 
   // Inline error: a toast line in the title pill for 6 s, never a row that pushes the stage.
   useEffect(() => {
-    if (!error) return;
+    if (!error || /turned off/i.test(error)) return;
     const t = setTimeout(() => setError(""), 6000);
     return () => clearTimeout(t);
   }, [error]);
@@ -244,11 +259,27 @@ export default function PartyRoom() {
   const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
   const isLandscape = resolveIsLandscape(win.width, win.height, keyboardOpen, orient.current);
   if (!keyboardOpen) orient.current = { isLandscape, width: win.width };
-  const layout = computeLiveStageLayout(win.width, win.height, ins, {
+  const phoneGuest = Platform.OS === "web" && isSameOriginWeb();
+  const [frameAspect, setFrameAspect] = useState(1.5);
+  const updatedAt = data?.party?.stack?.preview_updated_at || "";
+  const [watchNow, setWatchNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!phoneGuest || !updatedAt) return undefined;
+    const timer = setInterval(() => setWatchNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [phoneGuest, updatedAt]);
+  const layoutBase = computeLiveStageLayout(win.width, win.height, ins, {
     keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
+    watch: phoneGuest,
   });
-  const stageH = useSharedValue(layout.imageHeight);
-  useEffect(() => { stageH.value = withTiming(layout.imageHeight, { duration: motion.medium }); }, [layout.imageHeight]);
+  const topInset = phoneGuest && !layoutBase.isLandscape ? ins.top + 56 : 0;
+  const pictureHeight = phoneGuest && !layoutBase.isLandscape
+    ? frameStageHeight(layoutBase.imageWidth, frameAspect)
+    : layoutBase.imageHeight;
+  const stageHeight = pictureHeight + topInset;
+  const layout = { ...layoutBase, imageHeight: stageHeight };
+  const stageH = useSharedValue(stageHeight);
+  useEffect(() => { stageH.value = withTiming(stageHeight, { duration: motion.medium }); }, [stageHeight]);
   const stageStyle = useAnimatedStyle(() => ({ height: stageH.value }));
 
   if (!data) {
@@ -268,7 +299,8 @@ export default function PartyRoom() {
   const members: PartyMemberInfo[] = data.members || party.members || [];
   const memberCount = party.member_count ?? members.length;
   const signedIn = party.viewer_signed_in !== false;
-  const closed = party.status === "closed";
+  const phase = partyPhase(party);
+  const closed = phase === "ended";
   const job = asiairState.job && asiairState.job.partyId === String(id) ? asiairState.job : null;
   const progress = job ? asiairState.progress : null;
   const shortName = displayName(party);
@@ -309,8 +341,17 @@ export default function PartyRoom() {
   };
   const openTools = () => { setPanel(null); setToolsOpen(true); };
 
-  const emptyAction = closed ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
+  const inviteOff = inviteTurnedOff(error) || inviteTurnedOff(meDetail);
+  const turnedOffLine = "This invite was turned off. Ask the host for a new QR code.";
+  const stamp = stack?.preview_updated_at ? Date.parse(stack.preview_updated_at) : NaN;
+  const watchLine = inviteOff
+    ? turnedOffLine
+    : phoneGuest
+      ? guestWatchLine(stack?.accepted_count ?? 0, Number.isFinite(stamp) ? (watchNow - stamp) / 1000 : null)
+      : null;
+  const emptyAction = inviteOff || closed || (phoneGuest && !meChecked) ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
     : !isMember ? { label: membershipBusy ? "Joining…" : "Join the party", onPress: handleJoin, testID: "stage-join" }
+    : phoneGuest ? null
     : { label: "Upload from ASIAIR", onPress: openWizard, testID: "open-wizard" };
 
   const meta = (
@@ -323,7 +364,7 @@ export default function PartyRoom() {
       <View style={styles.metaRow}><Text style={[styles.metaText, { color: colors.err }]} numberOfLines={1} testID="party-error">{error}</Text></View>
     ) : (
       <View style={styles.metaRow}>
-        {party.status === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]}>{party.status === "voting" ? "VOTING" : "ENDED"}</Text>}
+        {phase === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]}>{phase === "voting" ? "VOTING" : "ENDED"}</Text>}
         <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{liveMetaParts({ accepted: stack?.accepted_count ?? 0, totalExposureSec: stack?.total_exposure ?? 0 }).join("  ·  ")}</Text>
       </View>
     )
@@ -367,6 +408,11 @@ export default function PartyRoom() {
         onToggleChrome={() => setChromeHidden((h) => !h)}
         onZoomedChange={onZoomedChange}
         emptyAction={emptyAction}
+        statusLine={watchLine}
+        hideVersion={phoneGuest}
+        fit={phoneGuest}
+        topInset={topInset}
+        onFrameAspect={setFrameAspect}
       />
       {calDone && stack?.before_url ? (
         <>
@@ -422,8 +468,8 @@ export default function PartyRoom() {
                 events={calEvents} version={calRun.version} filter={rigFilter} count={calRun.matches} onCancel={() => { setCalRun(null); asiair.cancelJob?.(); }} />
             ) : (
               <>
-                <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />
-                {isMember && party.status === "live" && engineId ? (
+                {phoneGuest ? null : <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />}
+                {!phoneGuest && isMember && party.status === "live" && engineId ? (
                   <View style={styles.calBar} testID="live-cal-bar">
                     <View style={styles.calBarDot} />
                     <View style={{ flex: 1, minWidth: 0 }}>
@@ -439,6 +485,7 @@ export default function PartyRoom() {
             )}
           </View>
         )}
+        hideSignIn={inviteOff}
         onJoin={handleJoin}
         onRead={() => setRoom((r) => (r.data && r.data.chat_unread ? { ...r, data: { ...r.data, chat_unread: 0 } } : r))}
       />
@@ -516,7 +563,7 @@ export default function PartyRoom() {
 
                   <WatchCard partyId={String(id)} />
 
-                  {!signedIn ? (
+                  {inviteOff || !meChecked ? null : !signedIn ? (
                     <PrimaryButton title="Sign in to join" height={50} onPress={() => { setToolsOpen(false); signIn(); }} testID="sheet-signin" />
                   ) : !isMember && !closed ? (
                     <PrimaryButton title={membershipBusy ? "Joining…" : "Join the party"} height={50} onPress={handleJoin} busy={membershipBusy} testID="sheet-join" />

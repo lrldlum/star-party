@@ -11,7 +11,6 @@ FORBIDDEN = (
     "http://",
     "https://",
     "javascript:",
-    "localStorage",
     "sessionStorage",
     "indexedDB",
     "document.cookie",
@@ -48,6 +47,10 @@ def test_static_files_do_not_reference_the_network_or_unsafe_dom() -> None:
             raise AssertionError(f"{path.name} has an inline event handler")
         if PROTOCOL_RELATIVE.search(text):
             raise AssertionError(f"{path.name} has a protocol-relative URL")
+        if "localStorage" in text:
+            for key in re.findall(r"localStorage\.(?:get|set)Item\(\s*['\"]([^'\"]+)", text):
+                if key not in {"sp-dim", "sp-night"}:
+                    raise AssertionError(f"{path.name} stores {key}")
 
 
 def test_scripts_and_styles_are_external() -> None:
@@ -55,11 +58,15 @@ def test_scripts_and_styles_are_external() -> None:
     scripts = re.findall(r"<script\b([^>]*)>", html, flags=re.IGNORECASE)
     if not scripts:
         raise AssertionError("the page has no script")
+    inline = 0
     for attrs in scripts:
         if "src=" not in attrs:
-            raise AssertionError("a script is inline")
+            inline += 1
+            continue
         if "type=\"module\"" not in attrs and "type='module'" not in attrs:
             raise AssertionError("the page script is not a module")
+    if inline != 1 or "sp-night" not in html or "documentElement" not in html:
+        raise AssertionError("the night boot script must be the only inline script")
     if "<style" in html.lower():
         raise AssertionError("the page has an inline style block")
     if 'href="css/host.css"' not in html:

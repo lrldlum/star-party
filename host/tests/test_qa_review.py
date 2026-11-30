@@ -208,10 +208,10 @@ def test_tunnel_gets_use_connecting_ip_and_lan_uses_the_client(tmp_path, monkeyp
     def hit(ip):
         return tunnel.get("/health", headers={"Cf-Connecting-Ip": ip}).status_code
 
-    assert hit("203.0.113.5") == 200
-    assert hit("203.0.113.5") == 200
-    assert hit("203.0.113.5") == 429
-    assert hit("203.0.113.9") == 200
+    assert hit("8.8.8.8") == 200
+    assert hit("8.8.8.8") == 200
+    assert hit("8.8.8.8") == 429
+    assert hit("1.1.1.1") == 200
     codes = [
         client.get("/host/api/health", headers={"Cf-Connecting-Ip": f"203.0.113.{n}"}).status_code
         for n in (5, 9, 7)

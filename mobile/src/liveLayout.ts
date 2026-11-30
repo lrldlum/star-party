@@ -19,6 +19,12 @@ export type LiveStageLayout = {
   bottomPad: number;
 };
 
+/** Phone picture height for a frame of the given aspect (width/height). The stage is the frame, not a tall box around it. */
+export function frameStageHeight(width: number, aspect: number): number {
+  const safe = aspect > 0.2 && aspect < 8 ? aspect : 1.5;
+  return Math.max(120, Math.round(Math.max(1, width) / safe));
+}
+
 /** Chat pane minimum while typing in portrait: header 34 + composer 56 + >= 4 rows of feed. */
 export const CHAT_MIN_WITH_KEYBOARD = 200;
 export const KEYBOARD_IMAGE_RATIO = 0.3;
@@ -38,7 +44,7 @@ export function computeLiveStageLayout(
   W: number,
   H: number,
   ins: Insets = NO_INSETS,
-  opts: { keyboardOpen?: boolean; keyboardHeight?: number; isLandscape?: boolean; chatCollapsed?: boolean } = {},
+  opts: { keyboardOpen?: boolean; keyboardHeight?: number; isLandscape?: boolean; chatCollapsed?: boolean; watch?: boolean } = {},
 ): LiveStageLayout {
   const w = Math.max(1, Math.round(W));
   const h = Math.max(1, Math.round(H));
@@ -51,7 +57,7 @@ export function computeLiveStageLayout(
       chatPadR: Math.max(12, ins.right), hudPadL: Math.max(12, ins.left), bottomPad: ins.bottom,
     };
   }
-  const ratio = h < 740 ? 0.475 : 0.54; // SE 375x667 -> 317 pt ; 390x844 -> 456 pt
+  const ratio = opts.watch ? 0.78 : (h < 740 ? 0.475 : 0.54); // SE 375x667 -> 317 pt ; 390x844 -> 456 pt ; phone guest 0.78
   let imageHeight = Math.round(h * ratio);
   if (opts.keyboardOpen) {
     const kb = Math.max(0, opts.keyboardHeight ?? 0);
@@ -77,9 +83,39 @@ export function liveMetaParts(opts: { accepted?: number | null; totalExposureSec
   const sec = opts.totalExposureSec ?? 0;
   if (sec > 0) {
     const mins = Math.round(sec / 60);
-    parts.push(mins >= 60 ? `${(sec / 3600).toFixed(1)} h` : `${mins} min`);
+    parts.push(mins >= 60 ? `${(sec / 3600).toFixed(1)} h total` : `${mins} min total`);
   }
   return parts;
+}
+
+/** Same words as the host's "Last frame" line (formatAgo): seconds, then minutes, then hours. */
+export function formatAge(seconds: number): string {
+  const delta = Math.max(0, Math.round(seconds));
+  if (delta < 5) return "just now";
+  if (delta < 60) return `${delta} s ago`;
+  if (delta < 3600) {
+    const minutes = Math.round(delta / 60);
+    return minutes === 1 ? "1 min ago" : `${minutes} min ago`;
+  }
+  if (delta < 86400) {
+    const hours = Math.round(delta / 3600);
+    return hours === 1 ? "1 h ago" : `${hours} h ago`;
+  }
+  const days = Math.round(delta / 86400);
+  return days === 1 ? "1 d ago" : `${days} d ago`;
+}
+
+/** Phone guest status. Plain text, not a button. Age is omitted until the server has a frame time. */
+export function guestWatchLine(subs: number, updatedSecondsAgo: number | null): string {
+  const n = Math.max(0, Math.round(subs));
+  if (n <= 0) return "Live · waiting for the first sub";
+  const base = `Live · ${n} ${n === 1 ? "sub" : "subs"}`;
+  if (updatedSecondsAgo == null) return base;
+  return `${base} · updated ${formatAge(updatedSecondsAgo)}`;
+}
+
+export function inviteTurnedOff(detail: string | null | undefined): boolean {
+  return /turned off/i.test(detail || "");
 }
 
 /** Compact one-line status (LIVE · 15 subs · 1.0 h). */

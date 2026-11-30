@@ -35,6 +35,13 @@ from host.asiair.tuner import ReadTuner
 log = logging.getLogger("host.asiair")
 
 
+def _visible_error(reason: str) -> str:
+    """What the host page may say. The settle helper's raw reason is not that sentence."""
+    if reason == "still being written":
+        return "This frame is still being saved. It will be pulled when it is finished."
+    return reason
+
+
 def _public_link_detail(exc: BaseException | str) -> str:
     """What the host page may say. A restart's guest-login miss is not a bad password."""
     if isinstance(exc, SmbLoginError):
@@ -115,6 +122,16 @@ class AsiairSourceImpl:
             thread.join(timeout=2)
         self._thread = None
         self._drop()
+        # Disconnect must not leave the badge on Connected. The page hides
+        # Connect while the state is "connected", so a stuck state has no way back.
+        self._update(
+            state="idle",
+            current_file=None,
+            current_bytes=0,
+            current_total=0,
+            next_retry_in_s=None,
+            reconnect_attempt=0,
+        )
 
     def status(self) -> AsiairStatus:
         with self._lock:
@@ -123,6 +140,8 @@ class AsiairSourceImpl:
     def pause(self, reason: str = "user") -> None:
         with self._lock:
             self._status.paused_reason = reason if reason in _PAUSE_OK else "user"
+            if self._status.paused_reason == "disk_full" and self._status.last_error and "still being saved" in self._status.last_error:
+                self._status.last_error = None
 
     def resume(self) -> None:
         with self._lock:
@@ -385,7 +404,15 @@ class AsiairSourceImpl:
                 if self._stop.is_set():
                     raise Stopped()
                 return
-            self._update(last_error=outcome.reason if "header promises" in outcome.reason else "still being written")
+            stalls = getattr(self, "_stalls", None)
+            if stalls is None:
+                stalls = {}
+                self._stalls = stalls
+            stalls[remote_key] = stalls.get(remote_key, 0) + 1
+            if stalls[remote_key] >= 2:
+                self._ignored.add(remote_key)
+                return
+            self._update(last_error=_visible_error(outcome.reason))
             return
         self._pull(item, outcome, remote_key)
 
@@ -446,7 +473,15 @@ class AsiairSourceImpl:
             raise
         if again.size != stable.size or again.mtime_ns != stable.mtime_ns or spool.stat().st_size != again.size:
             self._discard(spool, meta)
-            self._update(last_error="still being written", current_file=None, current_bytes=0, current_total=0)
+            stalls = getattr(self, "_stalls", None)
+            if stalls is None:
+                stalls = {}
+                self._stalls = stalls
+            stalls[remote_key] = stalls.get(remote_key, 0) + 1
+            if stalls[remote_key] >= 2:
+                self._ignored.add(remote_key)
+                return
+            self._update(last_error=_visible_error("still being written"), current_file=None, current_bytes=0, current_total=0)
             return
         if self._seen.known_hash(copied.sha256):
             with self._lock:

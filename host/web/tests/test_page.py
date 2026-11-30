@@ -162,6 +162,8 @@ def test_connect_disconnect_and_advanced_address(env) -> None:
     _text(page, "Connected")
     page.click("#disconnect")
     page.wait_for_function("() => document.querySelector('#asiair-badge').innerText === 'Idle'")
+    if not page.locator("#connect").is_visible():
+        raise AssertionError("Connect stays hidden after Disconnect")
     if _last(env, "POST", "/host/api/asiair/disconnect") != {}:
         raise AssertionError("disconnect body was not empty")
     env.assert_quiet()
@@ -179,11 +181,8 @@ def test_lan_and_tunnel_toggles_post_the_contract_bodies(env) -> None:
     if _last(env, "POST", "/host/api/network/lan") != {"enabled": True, "address": "10.0.0.5"}:
         raise AssertionError("LAN toggle body was wrong")
     page.wait_for_function(
-        "() => { const img = document.querySelector('#lan-qr'); return img && img.naturalWidth > 0; }"
+        "() => document.querySelector('#lan-qr').hidden === true"
     )
-    lan_qrs = [text for text in env.mock.qr_texts() if "invite=" not in text]
-    if not any(text.endswith(":8741") for text in lan_qrs):
-        raise AssertionError("LAN QR was not requested")
     page.uncheck("#lan-toggle")
     _text(page, "LAN sharing is off.")
     if _last(env, "POST", "/host/api/network/lan") != {"enabled": False, "address": None}:
@@ -251,6 +250,9 @@ def test_invite_token_is_shown_once_and_revoke_deletes_it(env, shot_dir: Path) -
     if token in page.locator("body").inner_text():
         raise AssertionError("token survived a reload")
     page.locator("button[aria-label='Revoke invite Sam']").click()
+    page.locator("button[aria-label='Click again to revoke invite Sam']").wait_for()
+    page.locator("button[aria-label='Cancel revoke invite Sam']").wait_for()
+    page.locator("button[aria-label='Click again to revoke invite Sam']").click()
     _text(page, "revoked")
     deletes = [item for item in env.mock.requests() if item["method"] == "DELETE"]
     if not deletes or "/host/api/invites/" not in deletes[-1]["path"]:
@@ -379,6 +381,18 @@ def test_polling_backs_off_to_ten_seconds(env) -> None:
     delta = later()[0]["at"] - t_err
     if delta < 8 or delta > 14:
         raise AssertionError("backoff was not about 10s")
+    env.assert_quiet()
+
+
+def test_phone_status_bar_is_one_row(env) -> None:
+    _login(env)
+    page = env.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    bar = page.locator("#statusbar")
+    bar.wait_for()
+    box = bar.bounding_box()
+    if box is None or box["height"] > 80:
+        raise AssertionError(f"status bar is {None if box is None else box['height']} px")
     env.assert_quiet()
 
 

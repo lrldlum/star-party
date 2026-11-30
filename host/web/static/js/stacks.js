@@ -1,6 +1,6 @@
 import { getJson, putJson } from "./api.js";
 import { byId, show } from "./dom.js";
-import { cacheBust } from "./format.js";
+import { cacheBust, formatAgo } from "./format.js";
 
 const REFRESH_MS = 5000;
 
@@ -68,7 +68,22 @@ async function saveParty(onSaved) {
   }
 }
 
-export function renderStacks(stacks, nowMs) {
+function epochSeconds(value) {
+  if (value == null || value === "") return null;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed / 1000 : null;
+}
+
+function captionFor(party, count, updatedAt, nowMs) {
+  const name = (party && party.target) ? String(party.target) : ((party && party.name) ? String(party.name) : "Tonight's stack");
+  const subs = count === 1 ? "1 sub" : `${count} subs`;
+  const epoch = epochSeconds(updatedAt);
+  if (epoch == null || count < 1) return `${name} · ${subs}`;
+  return `${name} · ${subs} · updated ${formatAgo(epoch, nowMs)}`;
+}
+
+export function renderStacks(stacks, nowMs, party) {
   const root = byId("stack-list");
   const seen = new Set();
   (stacks || []).forEach((stack) => {
@@ -83,25 +98,43 @@ export function renderStacks(stacks, nowMs) {
       card.className = "stack-card";
       card.setAttribute("data-stack", id);
       const title = document.createElement("h3");
-      title.textContent = `Stack ${id}`;
+      title.className = "stack-title";
       const subs = document.createElement("p");
       subs.className = "stack-subs";
+      const placeholder = document.createElement("p");
+      placeholder.className = "preview-empty";
+      placeholder.dataset.waiting = "1";
+      placeholder.textContent = "Waiting for the first frames.";
       const img = document.createElement("img");
       img.className = "preview";
       img.alt = "Latest stack preview";
+      img.hidden = true;
+      img.addEventListener("load", () => {
+        img.hidden = false;
+        placeholder.hidden = true;
+      });
       img.addEventListener("error", () => {
-        img.alt = "Preview is not available yet";
+        img.hidden = true;
+        placeholder.hidden = false;
+        placeholder.textContent = "The first stacked preview appears after 2 frames.";
       });
       const link = document.createElement("a");
       link.className = "viewer";
-      link.textContent = "Open full viewer";
+      link.textContent = "Open full screen";
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      card.append(title, subs, img, link);
+      card.append(title, subs, placeholder, img, link);
       root.append(card);
     }
     const count = Number(stack.subs) || 0;
-    card.querySelector(".stack-subs").textContent = count === 1 ? "1 frame stacked" : `${count} frames stacked`;
+    card.querySelector(".stack-title").hidden = true;
+    card.querySelector(".stack-subs").textContent = captionFor(party, count, stack.preview_updated_at, nowMs);
+    const placeholder = card.querySelector(".preview-empty");
+    if (placeholder && placeholder.dataset.waiting === "1") {
+      placeholder.textContent = count >= 2
+        ? "Rendering the first preview…"
+        : "Waiting for the first frames.";
+    }
     const link = card.querySelector(".viewer");
     if (stack.party_id == null) {
       show(link, false);

@@ -8,7 +8,7 @@ same token after a restart, must see the rows written here.
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 
@@ -134,9 +134,28 @@ class SqliteInviteStore:
                 return
             if invite.revoked_at is None:
                 invite.revoked_at = when
-            for device in db.scalars(select(Device).where(Device.invite_id == invite_id)).all():
-                device.token_hash = _dead_hash()
-                device.expires_at = when
+            db.commit()
+        finally:
+            db.close()
+
+    def restore_invite(self, invite_id: str, *, drop_devices: bool = False) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.models import Device, Invite
+
+        db = session()
+        try:
+            invite = db.get(Invite, invite_id)
+            if invite is None:
+                return
+            if drop_devices:
+                cutoff = datetime.now(timezone.utc) - timedelta(seconds=1)
+                for device in db.scalars(select(Device).where(Device.invite_id == invite_id)).all():
+                    device.expires_at = cutoff
+            invite.revoked_at = None
             db.commit()
         finally:
             db.close()
@@ -173,9 +192,9 @@ class SqliteInviteStore:
             now = datetime.now(timezone.utc)
             party = Party(
                 host_user_id=host.id,
-                status="open",
+                status="live",
                 night_label=(name or "Star Party")[:80],
-                vote_closes_at=now,
+                vote_closes_at=now + timedelta(hours=12),
                 name=(name or "Star Party")[:80],
                 target_label=(target or None),
             )
@@ -220,26 +239,50 @@ class SqliteInviteStore:
         finally:
             db.close()
 
+    def migrate_open_parties(self) -> int:
+        """Parties opened before the live-status change stay usable after an upgrade."""
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.models import Party
+
+        db = session()
+        try:
+            rows = list(db.scalars(select(Party).where(Party.status == "open")).all())
+            for party in rows:
+                party.status = "live"
+            if rows:
+                db.commit()
+            return len(rows)
+        finally:
+            db.close()
+
     def latest_open_party(self) -> Optional[dict]:
         from sqlalchemy import select
 
         from app.db import session
         from app.models import Party, PartyMember
 
+        self.migrate_open_parties()
         db = session()
         try:
             party = db.scalar(select(Party).where(Party.status != "closed").order_by(Party.id.desc()))
             if party is None:
                 return None
             count = len(db.scalars(select(PartyMember).where(PartyMember.party_id == party.id)).all())
+            stack_id = _stack_for_party(party.id)
+            subs = 0
+            if stack_id:
+                from host.core.ingest import stack_accepted
+                subs = stack_accepted(stack_id)
             return {
                 "id": party.id,
                 "name": party.name,
                 "target": party.target_label,
-                "stack_id": _stack_for_party(party.id),
-                "status": "open",
+                "stack_id": stack_id,
+                "status": "open" if party.status != "closed" else "closed",
                 "members": count or 1,
-                "subs": 0,
+                "subs": subs,
             }
         finally:
             db.close()

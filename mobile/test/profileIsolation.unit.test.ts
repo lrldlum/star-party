@@ -10,12 +10,14 @@ import { subscribeParty } from "../src/partySocket";
 const SRC = path.join(__dirname, "..", "src");
 const read = (p: string) => fs.readFileSync(path.join(SRC, p), "utf8");
 
-test("B3: every web API fetch omits cookies (credentials: \"omit\"), Bearer only", () => {
+test("B3: profile tabs omit cookies; a host guest session may include them", () => {
   const api = read("api.ts");
-  assert.match(api, /FETCH_CREDENTIALS[^=]*= Platform\.OS === "web" \? \{ credentials: "omit" \} : \{\}/);
+  assert.match(api, /credentials: "omit"/);
+  assert.match(api, /credentials: "include"/);
+  assert.match(api, /webProfileName\(\)/);
   const calls = api.match(/await fetch\([^;]*\)/gs) ?? [];
   assert.ok(calls.length >= 3, "api(), the fallback hop and the upload PUT");
-  for (const c of calls) assert.match(c, /FETCH_CREDENTIALS/, `fetch without credentials:"omit" on web: ${c.slice(0, 80)}`);
+  for (const c of calls) assert.match(c, /fetchCredentials|FETCH_CREDENTIALS/, `fetch without a credentials policy: ${c.slice(0, 80)}`);
   assert.match(read("asiair/rn/controller.ts"), /\{ \.\.\.FETCH_CREDENTIALS, method, headers, body, signal: ctrl\.signal \}/);
   assert.match(read("asiair/rn/network.web.ts"), /fetch\("\/api\/mac-discover", \{ credentials: "omit"/);
   // no other raw fetch in src/ (a new one must opt in to credentials:"omit" too)

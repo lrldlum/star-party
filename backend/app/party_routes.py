@@ -87,6 +87,16 @@ class LocationBody(BaseModel):
     longitude: float = Field(ge=-180, le=180)
 
 
+def _invite_guest(db, viewer) -> bool:
+    """A phone that joined with an invite must not be given a party of its own."""
+    from sqlalchemy import select
+
+    from .models import Device
+
+    row = db.scalar(select(Device.id).where(Device.user_id == viewer.id, Device.invite_id.is_not(None)))
+    return row is not None
+
+
 def _viewer(db, request: Request, required: bool = False) -> User | None:
     return resolve_user(db, request, required=required)
 
@@ -241,7 +251,7 @@ def current_party(request: Request):
         viewer = _viewer(db, request, required=False)
         party = current_party_for(db, viewer)
         if party is None:
-            if viewer is None:
+            if viewer is None or _invite_guest(db, viewer):
                 return {"party": None}
             party = ensure_party(db, viewer)
         else:

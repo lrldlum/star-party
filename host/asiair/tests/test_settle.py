@@ -94,3 +94,7 @@ def test_a_file_that_keeps_changing_is_deferred_after_the_max_wait():
     assert isinstance(outcome, Deferred)
     assert outcome.reason == "still being written"
     assert clock.t >= 10
+    from host.asiair.source import _visible_error
+    said = _visible_error(outcome.reason)
+    assert said == "This frame is still being saved. It will be pulled when it is finished."
+    assert "still being written" not in said

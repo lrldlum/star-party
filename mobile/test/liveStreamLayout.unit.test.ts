@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
+import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -74,9 +74,9 @@ test("pinchCenterInBox maps page coordinates relative to the image container cen
 });
 
 test("formatLiveMeta produces the compact v5 title-pill status (members live in the chat header, not here)", () => {
-  assert.equal(formatLiveMeta({ status: "live", accepted: 15, totalExposureSec: 3600, memberCount: 1 }), "LIVE · 15 subs · 1.0 h");
-  assert.equal(formatLiveMeta({ status: "live", accepted: 1, totalExposureSec: 240, memberCount: 3 }), "LIVE · 1 sub · 4 min");
-  assert.equal(formatLiveMeta({ status: "ended", accepted: 97, totalExposureSec: 388 * 60 }), "97 subs · 6.5 h");
+  assert.equal(formatLiveMeta({ status: "live", accepted: 15, totalExposureSec: 3600, memberCount: 1 }), "LIVE · 15 subs · 1.0 h total");
+  assert.equal(formatLiveMeta({ status: "live", accepted: 1, totalExposureSec: 240, memberCount: 3 }), "LIVE · 1 sub · 4 min total");
+  assert.equal(formatLiveMeta({ status: "ended", accepted: 97, totalExposureSec: 388 * 60 }), "97 subs · 6.5 h total");
   assert.deepEqual(liveMetaParts({ accepted: 0 }), ["0 subs"]);
   assert.equal(membersLabel(1), "1 member");
   assert.equal(membersLabel(4), "4 members");
@@ -104,4 +104,34 @@ test("v5 polish: Tools sheet date is short (Tue 24 Nov) and the docked reconnect
   assert.match(room, /shortNightLabel\(party\.night_label\)/);
   const banner = fs.readFileSync(path.join(ROOT, "src/ReconnectBanner.tsx"), "utf8");
   assert.match(banner, /RECONNECTING_SHORT = "Reconnecting…"/);
+});
+
+test("a phone guest gets a taller picture and a plain live line", () => {
+  const hero = computeLiveStageLayout(390, 844, NO_INSETS, { watch: true });
+  assert.equal(hero.imageHeight, Math.round(844 * 0.78));
+  assert.equal(guestWatchLine(1, 10), "Live · 1 sub · updated 10 s ago");
+  assert.equal(guestWatchLine(3, 155), "Live · 3 subs · updated 3 min ago");
+  assert.equal(guestWatchLine(3, 3700), "Live · 3 subs · updated 1 h ago");
+  assert.equal(guestWatchLine(7, null), "Live · 7 subs");
+  assert.equal(guestWatchLine(0, 56), "Live · waiting for the first sub");
+  const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
+  assert.match(room, /phoneGuest \? null/);
+  assert.match(room, /statusLine=\{watchLine\}/);
+  assert.match(room, /api\("\/api\/me"\)/);
+  assert.match(room, /inviteTurnedOff\(meDetail\)/);
+  assert.match(room, /hideSignIn=\{inviteOff\}/);
+  assert.doesNotMatch(room, /blockedMessage=\{inviteOff/);
+  assert.doesNotMatch(room, /Watching live · the stack updates/);
+  const stage = fs.readFileSync(path.join(ROOT, "src/ZoomableLiveImage.tsx"), "utf8");
+  assert.match(stage, /fit \? fitSize/);
+  assert.match(stage, /width: "100%"/);
+  assert.match(stage, /contain/);
+  const fitted = frameStageHeight(390, 900 / 640);
+  assert.equal(fitted, 277);
+  assert.ok(fitted < Math.round(844 * 0.78));
+  assert.match(room, /frameStageHeight\(/);
+  assert.match(room, /topInset=\{topInset\}/);
+  assert.match(stage, /top: inset \+ \(stageH - cover\.h\) \/ 2/);
+  const chat = fs.readFileSync(path.join(ROOT, "src/PartyChat.tsx"), "utf8");
+  assert.match(chat, /if \(!isMember \|\| hideSignIn\) return/);
 });

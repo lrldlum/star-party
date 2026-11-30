@@ -314,6 +314,36 @@ def test_random_invite_tokens_cannot_exhaust_the_redeem_ceiling(tmp_path, monkey
     assert real.status_code == 200, real.text
 
 
+def test_new6h_forged_connecting_ip_shares_the_origin_counter(tmp_path, monkeypatch):
+    """NEW-6h: a non-global Cf-Connecting-IP does not get its own failure counter."""
+    client = _host(tmp_path, monkeypatch, stubs=False)
+    origin = client.host_state.network.origin_port
+    tunnel = TestClient(client.app, base_url=f"http://127.0.0.1:{origin}")
+    forged = [
+        "192.168.1.1", "192.168.1.2", "10.0.0.1", "10.1.2.3", "172.16.0.4",
+        "172.20.1.5", "127.0.0.1", "127.0.0.2", "169.254.1.1", "169.254.8.8",
+        "::1", "fd00::1", "fd12:3456::2", "fc00::9", "fe80::1",
+        "not-an-ip", "localhost", "::ffff:10.0.0.8", "::ffff:192.168.0.4",
+        "224.0.0.1", "0.0.0.0", "255.255.255.255", "::", "ff02::1",
+        "100.64.0.1", "192.0.0.1", "203.0.113.5", "198.51.100.9", "192.0.2.1",
+        "192.168.9.9",
+    ]
+    assert len(forged) == 30
+
+    def redeem(ip: str | None):
+        headers = {} if ip is None else {"Cf-Connecting-Ip": ip}
+        return tunnel.post(
+            "/host/api/public/redeem",
+            json={"token": "junk-not-real", "device_name": "guest"},
+            headers=headers,
+        ).status_code
+
+    codes = [redeem(ip) for ip in forged]
+    assert 429 in codes
+    assert redeem(None) == 429
+    assert redeem("8.8.8.8") == 404
+
+
 def test_tunnel_origin_port_comes_from_the_manager_and_keys_per_client(tmp_path, monkeypatch):
     """NEW-18: Cf-Connecting-IP is per client on the tunnel origin, and ignored on the main port."""
     client = _host(tmp_path, monkeypatch, stubs=False)
@@ -326,10 +356,10 @@ def test_tunnel_origin_port_comes_from_the_manager_and_keys_per_client(tmp_path,
     def hit(ip):
         return tunnel.get("/health", headers={"Cf-Connecting-Ip": ip}).status_code
 
-    assert hit("198.51.100.5") == 200
-    assert hit("198.51.100.5") == 200
-    assert hit("198.51.100.5") == 429
-    assert hit("198.51.100.9") == 200
+    assert hit("8.8.8.8") == 200
+    assert hit("8.8.8.8") == 200
+    assert hit("8.8.8.8") == 429
+    assert hit("1.1.1.1") == 200
     main = [
         client.get("/host/api/health", headers={"Cf-Connecting-Ip": f"203.0.113.{n}"}).status_code
         for n in (1, 2, 3)

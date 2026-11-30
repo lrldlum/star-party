@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import os
 import secrets
 import time
@@ -83,31 +84,83 @@ class HostState:
     version: str = __version__
 
 
+_RFC1918 = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+_ULA = ipaddress.ip_network("fc00::/7")
+
+
+def _coarse_rate_key(key: str) -> str:
+    """Key a failure.
+
+    Public addresses share an IPv4 /24 or an IPv6 /64. Private addresses
+    (RFC 1918 and IPv6 ULA), link-local, and loopback, including ::1, are
+    counted exactly so one LAN or phone hotspot does not share a typo
+    counter. An IPv4-mapped IPv6 address is unmapped before that choice.
+    Other keys stay as written.
+    """
+    prefix = ""
+    body = key
+    if key.startswith("ip:"):
+        prefix = "ip:"
+        body = key[3:]
+    try:
+        parsed: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(body)
+    except ValueError:
+        return key
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    exact = parsed.is_loopback or parsed.is_link_local
+    if isinstance(parsed, ipaddress.IPv4Address):
+        exact = exact or any(parsed in network for network in _RFC1918)
+    else:
+        exact = exact or parsed in _ULA
+    if exact:
+        return prefix + str(parsed)
+    if parsed.version == 4:
+        network = ipaddress.ip_network(f"{parsed}/24", strict=False)
+    else:
+        network = ipaddress.ip_network(f"{parsed}/64", strict=False)
+    return f"{prefix}{network.network_address}/{network.prefixlen}"
+
+
 class _Gate:
     """A small failure limiter.
 
     Recent misses stay in ``_hits`` (capped). A key that crosses the limit
-    moves to ``_locked``, an insertion-ordered table capped at ``max_keys``.
-    Evicting a lock is O(1) (oldest expiry, which is the oldest insert when
-    every lock uses the same window). A hit never scans the lock table.
+    moves to ``_locked``, an insertion-ordered table. Expired locks leave
+    from the front in O(1). A live lock is never evicted. When every slot
+    is a live lock, further failures share one overflow lock (still a 429)
+    instead of dropping a victim. Public IP keys share an IPv4 /24 or an
+    IPv6 /64. Private, link-local, and loopback addresses stay exact.
+    A hit never scans the lock table.
     """
 
-    max_keys = 256
+    max_keys = 4096
 
     def __init__(self, limit: int, window_s: float = 60.0) -> None:
         self.limit = limit
         self.window_s = window_s
         self._hits: dict[str, list[float]] = {}
         self._locked: OrderedDict[str, float] = OrderedDict()
+        self._overflow_expiry: Optional[float] = None
 
     def hit(self, key: str) -> Optional[float]:
+        key = _coarse_rate_key(key)
         now = time.monotonic()
         self._expire_locks(now)
+        if self._overflow_expiry is not None and self._overflow_expiry <= now:
+            self._overflow_expiry = None
         expiry = self._locked.get(key)
         if expiry is not None:
             if expiry > now:
                 return max(1.0, expiry - now)
             self._locked.pop(key, None)
+        if len(self._locked) >= self.max_keys:
+            self._overflow_expiry = now + self.window_s
+            return max(1.0, self.window_s)
         hits = [stamp for stamp in self._hits.get(key, []) if now - stamp < self.window_s]
         if len(hits) >= self.limit:
             expiry = (hits[0] if hits else now) + self.window_s
@@ -122,9 +175,13 @@ class _Gate:
     def _remember_lock(self, key: str, expiry: float) -> None:
         if key in self._locked:
             self._locked.pop(key)
+            self._locked[key] = expiry
+            return
+        if len(self._locked) >= self.max_keys:
+            if self._overflow_expiry is None or expiry > self._overflow_expiry:
+                self._overflow_expiry = expiry
+            return
         self._locked[key] = expiry
-        while len(self._locked) > self.max_keys:
-            self._locked.popitem(last=False)
 
     def _expire_locks(self, now: float) -> None:
         while self._locked:
@@ -230,11 +287,25 @@ def _on_tunnel_origin(state: HostState, request: Request) -> bool:
     return origin is not None and port == int(origin)
 
 
+def _global_unicast(text: str) -> str | None:
+    """A Cf-Connecting-IP we will trust: global unicast, after IPv4-mapped unmap."""
+    try:
+        parsed: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(text.strip())
+    except ValueError:
+        return None
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    if not parsed.is_global or parsed.is_multicast or parsed.is_unspecified:
+        return None
+    return str(parsed)
+
+
 def _ip_rate_key(state: HostState, request: Request) -> str:
     if _on_tunnel_origin(state, request):
         connecting = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
-        if connecting:
-            return "ip:" + connecting
+        trusted = _global_unicast(connecting) if connecting else None
+        if trusted:
+            return "ip:" + trusted
     return "ip:" + _client_ip(request)
 
 
@@ -254,7 +325,8 @@ def _public_rate_key(state: HostState, request: Request, invite_token: str | Non
     """A per-token bucket only when the token is one this host issued.
 
     Anything else, including a random bearer, shares the client IP bucket.
-    Cf-Connecting-IP is used only for connections on the tunnel origin port.
+    Cf-Connecting-IP is used only on the tunnel origin, and only when it is a
+    global unicast address. Anything else shares the no-header origin counter.
     """
     if invite_token and _known_invite(state, invite_token):
         return "invite:" + invite_token
@@ -319,6 +391,23 @@ def _party_view(state: HostState) -> Optional[dict]:
     }
 
 
+def _preview_updated_at(stack_id: str):
+    """When the live picture last changed. Guest frames count; an ASIAIR pull time does not."""
+    try:
+        from app.engine.session import StackSession
+        from app.engine_routes import stacks_root
+
+        root = stacks_root() / stack_id
+        if not (root / "manifest.json").is_file():
+            return None
+        manifest = StackSession(root).m
+        live = manifest.get("live_preview") or {}
+        last = manifest.get("last_render") or {}
+        return live.get("at") or last.get("at")
+    except Exception:
+        return None
+
+
 def _status(state: HostState) -> dict:
     _reload(state)
     party = _party_view(state)
@@ -329,19 +418,28 @@ def _status(state: HostState) -> dict:
     if slots is None:
         slots = state.platform.default_max_concurrent_stacks()
     asiair = asdict(state.asiair.status())
-    sink = state.uploader.status()
+    asiair["pulling_enabled"] = (state.config.get("asiair") or {}).get("enabled") is not False
+    sink_obj = getattr(state, "frame_sink", None) or state.uploader
+    sink = sink_obj.status()
     lan = asdict(state.network.lan_info())
     tunnel = asdict(state.network.tunnel_info())
     tunnel["metrics_port"] = resolve_metrics_port(state.config)
     tunnel["origin_port"] = getattr(state.network, "origin_port", None)
     paused = asiair.get("paused_reason") or sink.paused_reason
+    from host.core.ingest import guest_frame_count, stack_accepted
     stacks = []
-    if party:
+    if party and party.get("stack_id"):
+        from app.engine_routes import live_preview_token
+        stack_id = str(party["stack_id"])
+        accepted = stack_accepted(stack_id)
+        if isinstance(state.party, dict):
+            state.party["subs"] = accepted
         stacks.append({
-            "stack_id": party["stack_id"],
+            "stack_id": stack_id,
             "party_id": party["id"],
-            "subs": state.party.get("subs", 0) if state.party else 0,
-            "preview_url": f"/api/stacks/{party['stack_id']}/live/preview.jpg",
+            "subs": accepted,
+            "preview_url": f"/api/stacks/{stack_id}/live/preview.jpg?t={live_preview_token(stack_id)}",
+            "preview_updated_at": _preview_updated_at(stack_id),
         })
     return {
         "version": state.version,
@@ -370,7 +468,7 @@ def _status(state: HostState) -> dict:
         "ingest": {
             "frames_pulled": asiair.get("frames_pulled", 0),
             "frames_uploaded": sink.uploaded,
-            "frames_received_from_guests": state.guest_frames,
+            "frames_received_from_guests": guest_frame_count(),
             "last_frame_at": asiair.get("last_frame_at"),
             "queue": sink.queued,
             "paused_reason": paused,
@@ -400,6 +498,83 @@ def _host_names(state: HostState) -> set[str]:
         allowed.add(f"127.0.0.1:{state.tunnel_origin_port}")
         allowed.add(f"localhost:{state.tunnel_origin_port}")
     return allowed
+
+
+def _browser_is_on_this_computer(state: HostState, request: Request) -> bool:
+    """Loopback, and not a tunnel hop. cloudflared connects from 127.0.0.1."""
+    if _on_tunnel_origin(state, request):
+        return False
+    for name in TUNNEL_HEADERS:
+        if request.headers.get(name):
+            return False
+    host = request.client.host if request.client else ""
+    return host in {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+_LOOPBACK_NAMES = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _canonical_ip(text: str) -> str:
+    """Unwrap IPv4-mapped IPv6 so ::ffff:192.168.1.50 is the same address as 192.168.1.50."""
+    raw = (text or "").strip().lower()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    try:
+        parsed = ipaddress.ip_address(raw)
+    except ValueError:
+        return raw
+    mapped = getattr(parsed, "ipv4_mapped", None)
+    if mapped is not None:
+        return str(mapped)
+    return str(parsed)
+
+
+def _interface_addresses(state: HostState) -> set[str]:
+    """This machine's own interface addresses. A LAN guest's address is not in this set."""
+    found: set[str] = set()
+    try:
+        rows = state.platform.lan_addresses() or []
+    except Exception:
+        rows = []
+    for row in rows:
+        ip = getattr(row, "ip", None)
+        if ip is None and isinstance(row, dict):
+            ip = row.get("ip")
+        if ip:
+            found.add(_canonical_ip(str(ip)))
+    return found
+
+
+def _on_host_machine(state: HostState, request: Request) -> bool:
+    """The browser is on this computer when its TCP address is loopback or one of our interfaces.
+
+    The Host header and X-Forwarded-* / CF headers are ignored. uvicorn does not trust proxy headers,
+    so request.client.host is the address that connected. A phone on the LAN uses our LAN address as
+    Host and must not see the host page link. cloudflared's own loopback hop is not this computer.
+    """
+    if _on_tunnel_origin(state, request):
+        return False
+    client = _canonical_ip(request.client.host if request.client else "")
+    if not client:
+        return False
+    if client in _LOOPBACK_NAMES:
+        return True
+    try:
+        if ipaddress.ip_address(client).is_loopback:
+            return True
+    except ValueError:
+        pass
+    return client in _interface_addresses(state)
+
+
+def _request_is_https(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if forwarded == "https":
+        return True
+    visitor = (request.headers.get("cf-visitor") or "").lower()
+    return "https" in visitor
 
 
 def _refuse_off_machine(state: HostState, request: Request) -> None:
@@ -563,8 +738,16 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.post("/host/api/asiair/connect")
     def asiair_connect(request: Request, body: AsiairBody | None = None):
         _require_admin(state, request)
+        if (state.config.get("asiair") or {}).get("enabled") is False:
+            raise HTTPException(
+                status_code=409,
+                detail="ASIAIR pulling is turned off in config.json (asiair.enabled).",
+            )
         manual = body.manual_host if body else None
-        state.asiair.start(state.uploader, manual_host=manual)
+        from host.core.ingest import HostIngest
+        if not isinstance(getattr(state, "frame_sink", None), HostIngest):
+            state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
+        state.asiair.start(state.frame_sink, manual_host=manual)
         return JSONResponse(asdict(state.asiair.status()), status_code=202)
 
     @app.post("/host/api/asiair/disconnect")
@@ -636,23 +819,87 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def delete_invite(invite_id: str, request: Request):
         return _revoke_invite(invite_id, request)
 
+    @app.post("/host/api/invites/{invite_id}/restore")
+    def restore_invite(invite_id: str, request: Request):
+        _require_admin(state, request)
+        if not state.invites.restore(invite_id):
+            raise HTTPException(status_code=404, detail="Unknown invite")
+        return {"ok": True}
+
     @app.delete("/api/host/invites/{invite_id}")
     def delete_invite_for_webui(invite_id: str, request: Request):
         """Admin revoke the host page button calls. Same host-key check as the other admin routes."""
         return _revoke_invite(invite_id, request)
 
-    def _join_page(invite: str) -> HTMLResponse:
+    def _party_line(invite: str) -> str | None:
+        """Party name only when this token is known and still usable. Otherwise None."""
+        if not _known_invite(state, invite):
+            return None
+        row = state.invites._row_for(invite)
+        if row is None or state.invites._reason(row) is not None:
+            return None
+        party = state.party or {}
+        if party.get("status") == "closed":
+            return None
+        name = str(party.get("name") or "Star Party")
+        target = str(party.get("target") or "").strip()
+        members = int(party.get("members") or 1)
+        guest_word = "guest" if members == 1 else "guests"
+        line = name
+        if target:
+            line += f" · imaging {target}"
+        line += f" · {members} {guest_word} here"
+        return line
+
+    def _guest_page(invite: str, *, headline: str, lede: str, offer_join: bool, show_host_link: bool, status_code: int = 200) -> HTMLResponse:
         from html import escape
         safe = escape(invite or "", quote=True)
+        title = escape(headline)
+        detail = escape(lede)
+        button = ""
+        if offer_join:
+            button = (
+                "<form method=\"post\" action=\"/join\">"
+                f"<input type=\"hidden\" name=\"invite\" value=\"{safe}\">"
+                "<button type=\"submit\">Join the party</button></form>"
+            )
         body = (
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-            "<title>Join the party</title></head><body>"
-            "<p>Join this star party on this device.</p>"
-            "<form method=\"post\" action=\"/join\">"
-            f"<input type=\"hidden\" name=\"invite\" value=\"{safe}\">"
-            "<button type=\"submit\">Join</button></form></body></html>"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<meta name=\"color-scheme\" content=\"dark\">"
+            f"<title>{title}</title>"
+            "<link rel=\"stylesheet\" href=\"/host/css/host.css\">"
+            "<script>(function(){try{var n=localStorage.getItem('sp-night');"
+            "var h=new Date().getHours();"
+            "if(n==='1'||(n!=='0'&&(h>=18||h<6)))document.documentElement.classList.add('night');"
+            "}catch(e){}})();</script></head><body class=\"join-page\">"
+            "<main class=\"join-card\">"
+            f"<h1>{title}</h1><p>{detail}</p>{button}"
+            + ("<p class=\"muted\">No account needed. Your phone joins as a guest.</p>" if offer_join else
+               "<p><a href=\"/host/\">Open the host page</a></p>" if show_host_link else
+               "" if "new QR" in lede else
+               "<p class=\"muted\">Ask the host for a new QR code.</p>")
+            + "</main></body></html>"
         )
-        return HTMLResponse(body)
+        return HTMLResponse(body, status_code=status_code)
+
+    def _join_page(invite: str, request: Request) -> HTMLResponse:
+        line = _party_line(invite)
+        if line:
+            return _guest_page(
+                invite, headline=line, lede="Join this star party on this device.",
+                offer_join=True, show_host_link=False,
+            )
+        return _join_unusable(request)
+
+    def _join_unusable(request: Request) -> HTMLResponse:
+        return _guest_page(
+            "",
+            headline="This invite can't be used",
+            lede="This invite can't be used. It may have expired or been used up. Ask the host for a new QR.",
+            offer_join=False,
+            show_host_link=_on_host_machine(state, request),
+        )
 
     @app.get("/join")
     def join_page(request: Request, invite: str = ""):
@@ -660,7 +907,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         retry = public.hit(_public_rate_key(state, request, invite))
         if retry is not None:
             raise _too_many(retry)
-        return _join_page(invite)
+        return _join_page(invite, request)
 
     @app.post("/join")
     async def join_submit(request: Request):
@@ -672,11 +919,18 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         try:
             redeemed = _redeem(state, invite, "Browser guest")
         except InviteError as exc:
-            if exc.status == 404:
-                return HTMLResponse(exc.detail, status_code=404)
-            return HTMLResponse(GENERIC, status_code=410)
+            status = 404 if exc.status == 404 else 410
+            return HTMLResponse(_join_unusable(request).body, status_code=status, media_type="text/html")
         response = RedirectResponse(url=f"/party/{redeemed['party_id']}", status_code=302)
-        response.set_cookie("st_session", redeemed["token"], httponly=True, samesite="lax", path="/", max_age=7 * 86400)
+        response.set_cookie(
+            "st_session",
+            redeemed["token"],
+            httponly=True,
+            samesite="lax",
+            path="/",
+            max_age=7 * 86400,
+            secure=_request_is_https(request),
+        )
         return response
 
     # Junk and other unknown tokens share the client IP. They do not spend a
@@ -753,8 +1007,46 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         except Exception:
             return False
 
+    @app.middleware("http")
+    async def _host_front_door(request: Request, call_next):
+        if request.method == "GET" and request.url.path == "/":
+            if _browser_is_on_this_computer(state, request):
+                return RedirectResponse("/host/", status_code=302)
+            return _guest_page(
+                "",
+                headline="Ask the host to show you the invite QR",
+                lede="This address is the party's computer. A guest joins with the invite QR, not this page.",
+                offer_join=False,
+                show_host_link=_on_host_machine(state, request),
+            )
+        return await call_next(request)
+
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _browser_error_page(request: Request, exc: StarletteHTTPException):
+        accept = (request.headers.get("accept") or "").lower()
+        headers = exc.headers
+        # A browser navigation sends text/html. API clients send application/json or */*.
+        wants_html = "text/html" in accept and "application/json" not in accept
+        detail = exc.detail if isinstance(exc.detail, str) else "Something went wrong."
+        if not wants_html:
+            return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=headers)
+        friendly = {
+            401: "You need to sign in again.",
+            403: "That page is only for the host.",
+            404: "That page isn't here.",
+        }.get(exc.status_code, "Something went wrong. Try the host page.")
+        page = _guest_page(
+            "", headline="Something went wrong", lede=friendly, offer_join=False,
+            show_host_link=_on_host_machine(state, request), status_code=exc.status_code,
+        )
+        if headers:
+            page.headers.update(headers)
+        return page
+
     from host.core.upload_guard import install_upload_guard
-    install_upload_guard(app, authorize=_upload_authorized)
+    install_upload_guard(app, authorize=_upload_authorized, denial=lambda token: state.invites.denial_detail(token))
     return app
 
 

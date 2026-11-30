@@ -27,7 +27,7 @@ import { diag } from "./diag";
 import { colors, font, motion, SPRING } from "./theme";
 import { Icon } from "./v5/ui";
 import {
-  clampPan, clampScale, coverSize, doubleTap, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
+  clampPan, clampScale, coverSize, doubleTap, fitSize, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
   viewportRect, wheelZoom, zoomLabel,
 } from "./zoom";
 
@@ -52,11 +52,17 @@ type Props = {
   onZoomedChange?: (zoomed: boolean) => void;
   /** Empty stage: primary action (Upload from ASIAIR / Join). */
   emptyAction?: { label: string; onPress: () => void; testID?: string } | null;
+  statusLine?: string | null;
+  hideVersion?: boolean;
+  fit?: boolean;
+  onFrameAspect?: (aspect: number) => void;
+  /** Pixels to keep clear under a floating top bar. */
+  topInset?: number;
 };
 
 export function ZoomableLiveImage({
   stack, server, partyId, width, height, title = "", scale, hudPadL = 12, hudBottom = 12, isLandscape = false,
-  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction,
+  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false, onFrameAspect, topInset = 0,
 }: Props) {
   const s = useAsiair();
   const uri = stack?.preview_url ? server + stack.preview_url : null;
@@ -81,7 +87,11 @@ export function ZoomableLiveImage({
 
   const W = Math.max(1, width);
   const H = Math.max(1, height);
-  const cover = coverSize(W, H, aspect);
+  const inset = fit ? Math.max(0, topInset) : 0;
+  const stageH = Math.max(1, H - inset);
+  // Phone guests letterbox under the top bar (contain, never wider than the stage).
+  const cover = fit ? fitSize(W, stageH, aspect) : coverSize(W, H, aspect);
+  const resize = fit ? "contain" as const : "cover" as const;
 
   const own = useSharedValue(1);
   const sv = scale ?? own;
@@ -101,8 +111,13 @@ export function ZoomableLiveImage({
   }, [W, H, cover.w, cover.h]);
 
   useEffect(() => {
-    if (uri) Image.getSize(uri, (w, h) => h && setAspect(w / h), () => {});
-  }, [uri]);
+    if (uri) Image.getSize(uri, (w, h) => {
+      if (!h) return;
+      const next = w / h;
+      setAspect(next);
+      onFrameAspect?.(next);
+    }, () => {});
+  }, [uri, onFrameAspect]);
 
   const commit = useCallback((v: number) => setCommitted(Math.round(v * 100) / 100), []);
   const zoomedRef = useRef(false);
@@ -242,20 +257,21 @@ export function ZoomableLiveImage({
   const zoomed = committed > 1.05;
   const version = stack?.preview_version ?? stack?.stack_version;
   const layer = { position: "absolute" as const, width: cover.w, height: cover.h };
+  const imageBox = fit ? { width: "100%" as const, height: "100%" as const } : layer;
 
   return (
     <View ref={stageRef} style={[styles.stage, { width: W, height: H }]} testID="live-stage-image">
       {shown || uri ? (
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} testID="live-gesture-area">
-            <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: (H - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
-              {shown ? <Image source={{ uri: shown }} style={layer} resizeMode="cover" testID="live-preview" /> : null}
+            <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: inset + (stageH - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
+              {shown ? <Image source={{ uri: shown }} style={imageBox} resizeMode={resize} testID="live-preview" /> : null}
               {uri && uri !== shown ? (
                 <Image
                   key={uri}
                   source={{ uri }}
-                  style={[layer, { opacity: shown ? 0 : 1 }]}
-                  resizeMode="cover"
+                  style={[imageBox, { opacity: shown ? 0 : 1 }]}
+                  resizeMode={resize}
                   onLoad={() => {
                     if (!shown) {
                       diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((uri.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
@@ -273,12 +289,13 @@ export function ZoomableLiveImage({
         </GestureDetector>
       ) : (
         <View style={styles.emptyWrap}>
-          <Text style={styles.empty} testID="live-empty">{empty}</Text>
+          {statusLine ? null : <Text style={styles.empty} testID="live-empty">{empty}</Text>}
           {emptyAction ? (
             <Pressable onPress={emptyAction.onPress} style={styles.emptyBtn} testID={emptyAction.testID ?? "live-empty-action"} accessibilityRole="button">
               <Text style={styles.emptyBtnText}>{emptyAction.label}</Text>
             </Pressable>
           ) : null}
+          {statusLine ? <Text style={styles.empty} testID="watching-live">{statusLine}</Text> : null}
         </View>
       )}
 
@@ -294,7 +311,7 @@ export function ZoomableLiveImage({
           >
             <Text style={styles.pillText}>
               {zoomLabel(committed)}
-              {zoomed ? <Text> · <Text style={styles.reset}>Reset</Text></Text> : version && W > 300 ? <Text style={{ color: colors.ink3 }}> · v{version}</Text> : null}
+              {zoomed ? <Text> · <Text style={styles.reset}>Reset</Text></Text> : !hideVersion && version && W > 300 ? <Text style={{ color: colors.ink3 }}> · v{version}</Text> : null}
             </Text>
           </Pressable>
           {isLandscape && onToggleChat ? (
@@ -302,7 +319,7 @@ export function ZoomableLiveImage({
               <Icon name="sidebar" size={16} color={colors.ink} />
             </Pressable>
           ) : null}
-          <View style={{ flex: 1 }} pointerEvents="none" />
+          {statusLine ? <Text style={styles.pillText} testID="watching-live">{statusLine}</Text> : <View style={{ flex: 1 }} pointerEvents="none" />}
           <View>
             <Animated.View pointerEvents={zoomed ? "none" : "auto"} style={fitOnly}>
               <Pressable onPress={() => setFullscreen(true)} style={styles.circle} accessibilityRole="button" accessibilityLabel="Open fullscreen live view" testID="live-open-fullscreen" hitSlop={10}>

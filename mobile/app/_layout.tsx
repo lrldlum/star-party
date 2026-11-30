@@ -37,7 +37,32 @@ export default function RootLayout() {
     // Served by the backend itself (unified web): nothing to hop to.
     if (!isSameOriginWeb()) void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
     if (Platform.OS === "web") {
-      try { (globalThis as any).document.body.style.backgroundColor = colors.bg; (globalThis as any).document.body.style.fontFamily = "Inter-Regular, Inter, -apple-system, system-ui, sans-serif"; } catch { /* no DOM */ }
+      try {
+        const doc = (globalThis as any).document;
+        doc.body.style.backgroundColor = colors.bg;
+        doc.body.style.fontFamily = "Inter-Regular, Inter, -apple-system, system-ui, sans-serif";
+        if (!doc.getElementById("sp-night-style")) {
+          const style = doc.createElement("style");
+          style.id = "sp-night-style";
+          style.textContent = "html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}html.night [data-testid=live-badge]{background:transparent!important;border:1px solid #ff2414!important}html.night [data-testid=live-badge] *{color:#ff2414!important;background:transparent!important}html.night [data-testid=live-badge] > :first-child{background:#ff2414!important}";
+          doc.head.appendChild(style);
+        }
+        const applyNight = () => {
+          let saved: string | null = null;
+          try { saved = doc.defaultView.localStorage.getItem("sp-night"); } catch { /* private */ }
+          const hour = new Date().getHours();
+          doc.documentElement.classList.toggle("night", saved === "1" || (saved !== "0" && (hour >= 18 || hour < 6)));
+        };
+        applyNight();
+        doc.addEventListener("keydown", (ev: KeyboardEvent) => {
+          const tag = (ev.target as HTMLElement | null)?.tagName || "";
+          if (ev.key !== "n" && ev.key !== "N") return;
+          if (/input|textarea/i.test(tag)) return;
+          const on = !doc.documentElement.classList.contains("night");
+          try { doc.defaultView.localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private */ }
+          applyNight();
+        });
+      } catch { /* no DOM */ }
     }
   }, []);
   if (!fontsLoaded && !fontError && !fontWaitOver) return null;

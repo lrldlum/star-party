@@ -178,10 +178,10 @@ def test_cf_connecting_ip_is_trusted_only_on_the_tunnel_port(tmp_path, monkeypat
     def hit(ip):
         return tunnel.get("/health", headers={"Cf-Connecting-Ip": ip}).status_code
 
-    assert hit("203.0.113.5") == 200
-    assert hit("203.0.113.5") == 200
-    assert hit("203.0.113.5") == 429
-    assert hit("203.0.113.9") == 200
+    assert hit("8.8.8.8") == 200
+    assert hit("8.8.8.8") == 200
+    assert hit("8.8.8.8") == 429
+    assert hit("1.1.1.1") == 200
 
 
 def test_unknown_bearer_shares_the_client_bucket(tmp_path, monkeypatch):

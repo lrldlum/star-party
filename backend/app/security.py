@@ -67,6 +67,29 @@ def resolve_user(db: Session, request: Request, required: bool = True) -> User |
             return user
     device = db.scalar(select(Device).where(Device.token_hash == hash_token(token)))
     if device:
+        if getattr(device, "invite_id", None):
+            from datetime import timedelta
+
+            from .models import Invite
+            from host.core.invites import INVITE_OFF, revoke_grace
+            invite = db.get(Invite, device.invite_id)
+            revoked = getattr(invite, "revoked_at", None) if invite is not None else None
+            if revoked is not None:
+                if revoked.tzinfo is None:
+                    revoked = revoked.replace(tzinfo=timezone.utc)
+                now = datetime.now(timezone.utc)
+                if now >= revoked + revoke_grace():
+                    # The undo window is over. This device cannot be signed back in.
+                    cutoff = now - timedelta(seconds=1)
+                    current = getattr(device, "expires_at", None)
+                    if current is not None and current.tzinfo is None:
+                        current = current.replace(tzinfo=timezone.utc)
+                    if current is None or current > cutoff:
+                        device.expires_at = cutoff
+                        db.commit()
+                    if required:
+                        raise HTTPException(status_code=401, detail=INVITE_OFF)
+                    return None
         expires = getattr(device, "expires_at", None)
         if expires is not None:
             if expires.tzinfo is None:

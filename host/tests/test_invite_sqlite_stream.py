@@ -135,9 +135,19 @@ def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
     assert revoked.status_code == 200, revoked.text
 
     after = _client(tmp_path, monkeypatch)
+    # Revoke blocks new joins at once. The phone that already joined stays signed in
+    # until the undo window ends, then the same stream is refused.
+    held = after.post(
+        f"/api/stacks/{stack_id}/subs/stream",
+        json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
+        headers={"Authorization": f"Bearer {device}"},
+    )
+    assert held.status_code == 200, held.text
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "0")
     dead = after.post(
         f"/api/stacks/{stack_id}/subs/stream",
         json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
         headers={"Authorization": f"Bearer {device}"},
     )
     assert dead.status_code == 401
+    assert "This invite was turned off" in dead.text

@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { PartyMemberInfo, PartySummary } from "../parties";
 import { AvatarStack } from "../AvatarStack";
 import { partyTitle } from "../parties";
+import { partyPhase } from "../partyUtils";
 import { colors, font } from "../theme";
 import { cardArt, cardArtKey } from "./art";
 
@@ -23,12 +24,12 @@ export function PartyCard({ p, onPress, compact, cta, onMember, testID }: { p: P
   const height = compact ? 120 : row ? 206 : 176;
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.card, { height }, pressed && { transform: [{ scale: 0.985 }] }]} testID={testID} accessibilityRole="button"
-      accessibilityLabel={`${partyTitle(p)}, ${p.status === "live" ? "live" : p.status}, host ${p.host?.display_name ?? "unknown"}`}>
+      accessibilityLabel={`${partyTitle(p)}, ${partyPhase(p) === "live" ? "live" : partyPhase(p)}, host ${p.host?.display_name ?? "unknown"}`}>
       <ExpoImage source={art} contentFit="cover" style={StyleSheet.absoluteFill} />
       <View style={s.chips}>
         <View style={s.chip}>
-          {p.status === "live" ? <View style={s.liveDot} /> : null}
-          <Text style={s.chipText}>{p.status === "live" ? "LIVE" : p.status === "voting" ? "VOTING" : "ENDED"}</Text>
+          {partyPhase(p) === "live" ? <View style={s.liveDot} /> : null}
+          <Text style={s.chipText}>{partyPhase(p) === "live" ? "LIVE" : partyPhase(p) === "voting" ? "VOTING" : "ENDED"}</Text>
         </View>
         <View style={s.chip}><Text style={s.chipText}>{subs} {subs === 1 ? "sub" : "subs"}{h ? ` · ${h}` : ""}</Text></View>
         {p.is_member ? <View style={[s.chip, { borderColor: "rgba(98,214,190,0.5)" }]}><Text style={[s.chipText, { color: colors.acc }]}>YOU’RE IN</Text></View> : null}

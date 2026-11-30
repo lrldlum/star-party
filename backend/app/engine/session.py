@@ -939,7 +939,14 @@ class StackSession:
             from .raw_retention import disk_state
             guard = disk_state(self.root)
             rec["raw"] = "skipped_disk_low" if guard["low"] else "kept"
-        self._store_sub(rec)
+        stored = self._store_sub(rec)
+        if stored.get("duplicate"):
+            for extra in (
+                self.root / "cache" / f"{sid}.npy",
+                self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy",
+            ):
+                extra.unlink(missing_ok=True)
+            return stored
         if rec.get("raw") == "kept" or (rec["status"] != "accepted" and FULL_CAL - set(rec.get("calibrated") or [])):
             self._keep_raw(sid, path)  # also lets recalibrate() redo a light whose masters were incomplete
         if guard is not None and bool((self.m.get("raw_guard") or {}).get("low")) != guard["low"]:
@@ -1392,6 +1399,18 @@ class StackSession:
 
     def _store_sub(self, rec: dict) -> dict:
         with self._locked():
+            digest = rec.get("sha256")
+            if digest:
+                for existing in list(self.m["subs"].values()):
+                    if existing.get("id") == rec.get("id") or existing.get("sha256") != digest:
+                        continue
+                    if existing.get("ingest_error"):
+                        self.m["subs"].pop(existing["id"], None)
+                        continue
+                    ref = self.m.get("reference") or {}
+                    if ref.get("sub") == rec.get("id"):
+                        self.m["reference"] = None
+                    return {**existing, "duplicate": True}
             if rec.get("status") == "accepted" and "stars" not in rec:
                 # Leaderboard (step 8): frozen at acceptance against the subs stored so far (stored PSFs, no pixels)
                 from .quality import rate_sub

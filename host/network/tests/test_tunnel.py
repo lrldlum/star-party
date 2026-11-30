@@ -285,7 +285,9 @@ def test_stop_kills_the_process_tree_and_frees_the_port(
     managers.append(manager)
     manager.start_tunnel()
     _wait_until(lambda: manager.tunnel_info().state == "up")
-    _wait_until(lambda: port_file.exists())
+    # The child creates the file, then writes "<pid> <port>". exists() can
+    # win the race and see an empty file.
+    _wait_until(lambda: len(port_file.read_text(encoding="utf-8").split()) == 2 if port_file.exists() else False)
     child_pid_text, listen_port_text = port_file.read_text(encoding="utf-8").split()
     child_pid = int(child_pid_text)
     listen_port = int(listen_port_text)

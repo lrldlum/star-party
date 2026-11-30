@@ -241,6 +241,19 @@ def test_sink_retry_keeps_the_spool_and_reject_marks_seen(tmp_path: Path):
         source3.stop()
 
 
+def test_disk_full_clears_the_still_saving_line(tmp_path: Path):
+    root = tmp_path / "emmc"
+    root.mkdir()
+    source, _transport, _clock = _start(tmp_path, root)
+    try:
+        source._status.last_error = "This frame is still being saved. It will be pulled when it is finished."
+        source.pause("disk_full")
+        assert source.status().paused_reason == "disk_full"
+        assert source.status().last_error is None
+    finally:
+        source.stop()
+
+
 def test_pause_holds_frames_until_resume(tmp_path: Path):
     root = tmp_path / "emmc"
     _light(root, pattern=15)

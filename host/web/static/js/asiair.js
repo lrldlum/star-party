@@ -28,7 +28,8 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
   const dup = Number(asiair.frames_skipped_duplicate) || 0;
   const skipped = byId("asiair-skipped");
   if (cal || dup) {
-    skipped.textContent = `Skipped ${cal} calibration, ${dup} duplicates.`;
+    const dupWord = dup === 1 ? "duplicate" : "duplicates";
+    skipped.textContent = `Skipped ${cal} calibration, ${dup} ${dupWord}.`;
     show(skipped, true);
   } else {
     skipped.textContent = "";
@@ -90,13 +91,52 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
   }
 
   const statusError = byId("asiair-error");
-  const serverError = asiair.last_error || ingest.last_error || "";
+  let serverError = asiair.last_error || ingest.last_error || "";
+  if ((asiair.paused_reason === "disk_full" || ingest.paused_reason === "disk_full") && /still being saved/i.test(String(serverError))) {
+    serverError = "";
+  }
   statusError.textContent = serverError ? String(serverError) : "";
   show(statusError, Boolean(serverError));
 
   renderSteps(Array.isArray(asiair.steps) ? asiair.steps : []);
   const connected = state === "searching" || state === "connected" || state === "reconnecting" || state === "error";
-  show(byId("disconnect"), connected);
+  const disconnect = byId("disconnect");
+  disconnect.textContent = state === "searching" ? "Stop" : "Disconnect";
+  show(disconnect, connected);
+  const connect = byId("connect");
+  const pullingOff = asiair.pulling_enabled === false;
+  show(connect, state !== "connected");
+  connect.disabled = pullingOff;
+  const quiet = pullingOff || (state !== "idle" && state !== "error");
+  connect.className = quiet ? "secondary" : "primary";
+  const off = byId("asiair-off");
+  if (off) {
+    off.textContent = pullingOff
+      ? "ASIAIR pulling is turned off on this computer. Turn it on, then connect."
+      : "";
+    show(off, pullingOff);
+  }
+  if (state === "searching") {
+    if (!badge.dataset.since) badge.dataset.since = String(nowMs);
+    const elapsed = Math.max(0, Math.round((nowMs - Number(badge.dataset.since)) / 1000));
+    badge.textContent = `◌ Searching… ${elapsed} s`;
+    if (elapsed >= 60) {
+      statusError.textContent = "Still searching after 60 s. Check the discovery steps, or type the ASIAIR address.";
+      show(statusError, true);
+      show(byId("discovery"), true);
+    }
+  } else {
+    delete badge.dataset.since;
+    if (state === "connected") badge.textContent = "● Connected";
+    if (state === "error") badge.textContent = "▲ Error";
+  }
+  const waiting = Number(ingest.queue) || 0;
+  if (waiting > 0) {
+    const noun = waiting === 1 ? "1 frame is" : `${waiting} frames are`;
+    const why = ingest.last_error ? ` ${ingest.last_error}` : "";
+    statusError.textContent = `${noun} waiting to be stacked.${why}`;
+    show(statusError, true);
+  }
 }
 
 function renderSteps(steps) {

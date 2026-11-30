@@ -11,15 +11,36 @@ import { renderHeader } from "./status.js";
 let pollTimer = 0;
 let polling = false;
 let latest = null;
+let pollMisses = 0;
 
 function boot() {
   byId("login-form").addEventListener("submit", onLoginSubmit);
   byId("connect").addEventListener("click", onConnect);
   byId("disconnect").addEventListener("click", onDisconnect);
   byId("logout").addEventListener("click", onLogout);
-  byId("dimmer").addEventListener("input", () => applyDim(byId("dimmer").value));
-  applyDim(byId("dimmer").value);
+  byId("dimmer").addEventListener("input", () => applyDim(byId("dimmer").value, true));
+  restoreDim();
+  window.addEventListener("hashchange", () => {
+    const next = takeFragmentKey();
+    if (next) unlock(next);
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "n" || event.key === "N") {
+      if (event.target && /input|textarea|select/i.test(event.target.tagName)) return;
+      toggleNight();
+    }
+  });
   bindInvites();
+  document.querySelectorAll("#checklist a").forEach((link) => {
+    link.addEventListener("click", () => {
+      const id = (link.getAttribute("href") || "").replace("#", "");
+      const heading = id ? document.getElementById(id) : null;
+      if (heading) {
+        heading.setAttribute("tabindex", "-1");
+        window.setTimeout(() => heading.focus(), 0);
+      }
+    });
+  });
   bindNetwork(onLan, onTunnel);
   bindParty(async (party) => {
     if (latest && party) {
@@ -131,8 +152,10 @@ function startPolling() {
     try {
       const status = await getJson("/host/api/status");
       ok = true;
+      pollMisses = 0;
       renderAll(status);
       show(byId("reconnect"), false);
+      byId("main").disabled = false;
       try {
         await refreshInvites();
       } catch (err) {
@@ -140,8 +163,19 @@ function startPolling() {
       }
     } catch (err) {
       ok = false;
+      pollMisses += 1;
       show(byId("reconnect"), true);
-      byId("reconnect").textContent = "Reconnecting...";
+      const when = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      byId("reconnect").textContent = pollMisses >= 2
+        ? `Reconnecting. Star Party Host isn't answering. If you closed it, start it again. This page reconnects by itself (last contact ${when}).`
+        : "Reconnecting...";
+      if (pollMisses >= 2) {
+        byId("main").disabled = true;
+        byId("pill-asiair").textContent = "ASIAIR ○ Host not answering";
+        const badge = byId("asiair-badge");
+        badge.textContent = "Host not answering";
+        badge.className = "badge badge-error";
+      }
       if (!latest) {
         show(byId("waiting"), true);
       }
@@ -169,7 +203,9 @@ function renderAll(status) {
   const stacked = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
   renderAsiair(status.asiair || {}, status.ingest || {}, stacked, Date.now());
   renderNetwork(status.network || {});
-  renderStacks(status.stacks || [], Date.now());
+  renderStacks(status.stacks || [], Date.now(), status.party || null);
+  paintChecklist(status);
+  paintPills(status);
 }
 
 async function onConnect() {
@@ -257,7 +293,61 @@ async function onLogout() {
   showLogin("");
 }
 
-function applyDim(value) {
+function paintChecklist(status) {
+  const party = status.party;
+  const air = (status.asiair || {}).state;
+  const invites = Number((status.party || {}).members) > 1 || (status.network && status.network.lan && status.network.lan.enabled);
+  markStep("step-party", Boolean(party && party.name));
+  markStep("step-asiair", air === "connected");
+  markStep("step-share", Boolean(invites));
+  show(byId("checklist"), !(party && party.name && air === "connected"));
+}
+
+function markStep(id, done) {
+  const node = byId(id);
+  if (!node) return;
+  node.classList.toggle("done", done);
+}
+
+function paintPills(status) {
+  const bar = byId("statusbar");
+  if (!bar) return;
+  show(bar, true);
+  const air = (status.asiair || {}).state || "idle";
+  const guests = (status.party && status.party.members) || 0;
+  const lan = status.network && status.network.lan && status.network.lan.enabled;
+  const tunnel = status.network && status.network.tunnel && status.network.tunnel.state;
+  const subs = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
+  const diskFull = (status.storage && status.storage.full) || (status.asiair && status.asiair.paused_reason === "disk_full") || (status.ingest && status.ingest.paused_reason === "disk_full");
+  const waiting = Number((status.ingest || {}).queue) || 0;
+  byId("pill-asiair").textContent = diskFull ? "ASIAIR ● disk full" : `ASIAIR ${air === "connected" ? "●" : "○"} ${air}`;
+  byId("pill-guests").textContent = `Guests ${guests}`;
+  byId("pill-link").textContent = `Wi-Fi ${lan ? "● On" : "○ Off"} / Internet ${tunnel === "up" ? "● On" : "○ Off"}`;
+  byId("pill-stack").textContent = waiting > 0 ? `Stack ${subs} subs · ${waiting} waiting` : `Stack ${subs} subs`;
+}
+
+function restoreDim() {
+  let saved = null;
+  let night = null;
+  try {
+    saved = localStorage.getItem("sp-dim");
+    night = localStorage.getItem("sp-night");
+  } catch { /* private mode */ }
+  if (saved) byId("dimmer").value = saved;
+  applyDim(byId("dimmer").value, false);
+  const hour = new Date().getHours();
+  const on = night === "1" || (night !== "0" && (hour >= 18 || hour < 6));
+  document.documentElement.classList.toggle("night", on);
+}
+
+function toggleNight() {
+  const root = document.documentElement;
+  const on = !root.classList.contains("night");
+  root.classList.toggle("night", on);
+  try { localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private mode */ }
+}
+
+function applyDim(value, persist) {
   const n = Math.max(40, Math.min(100, Math.round(Number(value) / 10) * 10));
   const root = document.documentElement;
   Array.from(root.classList).forEach((name) => {
@@ -267,6 +357,9 @@ function applyDim(value) {
   });
   root.classList.add(`dim-${n}`);
   byId("dimmer-value").textContent = `${n}%`;
+  if (persist) {
+    try { localStorage.setItem("sp-dim", String(n)); } catch { /* private mode */ }
+  }
 }
 
 if (document.readyState === "loading") {
