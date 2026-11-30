@@ -67,6 +67,7 @@ def resolve_user(db: Session, request: Request, required: bool = True) -> User |
             return user
     device = db.scalar(select(Device).where(Device.token_hash == hash_token(token)))
     if device:
+        from host.core.invites import clock_from_env
         if getattr(device, "invite_id", None):
             from datetime import timedelta
 
@@ -77,7 +78,9 @@ def resolve_user(db: Session, request: Request, required: bool = True) -> User |
             if revoked is not None:
                 if revoked.tzinfo is None:
                     revoked = revoked.replace(tzinfo=timezone.utc)
-                now = datetime.now(timezone.utc)
+                # Same clock as the invite book. A test clock in the past must not
+                # look already expired against the wall clock, and the reverse.
+                now = clock_from_env()
                 if now >= revoked + revoke_grace():
                     # The undo window is over. This device cannot be signed back in.
                     cutoff = now - timedelta(seconds=1)
@@ -94,11 +97,11 @@ def resolve_user(db: Session, request: Request, required: bool = True) -> User |
         if expires is not None:
             if expires.tzinfo is None:
                 expires = expires.replace(tzinfo=timezone.utc)
-            if expires <= datetime.now(timezone.utc):
+            if expires <= clock_from_env():
                 if required:
                     raise HTTPException(status_code=401, detail="Sign in first.")
                 return None
-        device.last_seen = datetime.now(timezone.utc)
+        device.last_seen = clock_from_env()
         user = db.get(User, device.user_id)
         if user:
             return user

@@ -8,9 +8,28 @@ from pathlib import Path
 
 from fastapi import UploadFile
 
+import pytest
+
 from host.contracts.types import PulledFrame
 from host.core.ingest import HostIngest
 from host.tests.test_gui_flow import _client, _fits, _open
+
+
+@pytest.fixture(autouse=True)
+def _gui3c_database(tmp_path, monkeypatch):
+    """This file's clients and any ingest thread they leave behind use one sqlite, then drop it."""
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///" + str((tmp_path / "gui3c.sqlite").resolve()))
+    monkeypatch.setenv("DATA_DIR", str((tmp_path / "gui3c-data").resolve()))
+    from app.config import get_settings
+    get_settings.cache_clear()
+    yield
+    import app.db as db
+    engine = db._engine_obj
+    db._engine_obj = None
+    db.SessionLocal = None
+    if engine is not None:
+        engine.dispose()
+    get_settings.cache_clear()
 
 
 def _frame(path: Path, body: bytes, name: str) -> PulledFrame:
@@ -570,6 +589,76 @@ def test_a_rejected_frame_is_logged_and_the_spool_is_removed(tmp_path, monkeypat
     assert not spool.exists()
     assert "not a light" in (sink.status().last_error or "")
     assert any("rejected" in record.message for record in caplog.records)
+
+
+def test_two_inits_of_one_database_do_not_both_create_users(tmp_path, monkeypatch):
+    url = "sqlite:///" + str((tmp_path / "race.sqlite").resolve())
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    from app.config import get_settings
+    get_settings.cache_clear()
+    import app.db as db
+    db._engine_obj = None
+    db.SessionLocal = None
+    errors: list[BaseException] = []
+
+    def go() -> None:
+        try:
+            db.init_db()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=go) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+
+
+def test_a_restart_stacks_a_spooled_light_once(tmp_path, monkeypatch):
+    """A crash after the spool rename, before register finishes, still stacks that light once."""
+    import app.engine.session as session_mod
+    import app.engine_routes as routes
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    monkeypatch.setattr(routes, "_schedule_live", lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes, "_schedule_integrate", lambda *args, **kwargs: None)
+    entered = threading.Event()
+    calls = {"n": 0}
+    gate = threading.Lock()
+    real = session_mod.StackSession.add_sub
+
+    def killed(self, *args, **kwargs):
+        with gate:
+            calls["n"] += 1
+            n = calls["n"]
+        if n == 1:
+            entered.set()
+            time.sleep(5)
+            raise RuntimeError("killed")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(session_mod.StackSession, "add_sub", killed)
+    frame = _frame(tmp_path / "light.fits", _fits(), "Light_0001.fits")
+    sink = HostIngest(client.host_state)
+    client.host_state.frame_sink = sink
+    sink.accept(frame)
+    assert entered.wait(3), "the first ingest never started"
+    sidecar = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.json"
+    fits = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
+    assert sidecar.is_file() and fits.is_file()
+    with routes._ingest_lock:
+        routes._inflight.get(party["stack_id"], {}).pop(frame.sha256, None)
+    HostIngest(client.host_state)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and _same_sha_count(party, frame.sha256) < 1:
+        time.sleep(0.05)
+    assert _same_sha_count(party, frame.sha256) == 1
+    HostIngest(client.host_state)
+    time.sleep(0.2)
+    assert _same_sha_count(party, frame.sha256) == 1
 
 
 def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypatch):

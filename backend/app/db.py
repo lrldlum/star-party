@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -16,19 +18,24 @@ def _engine():
 
 _engine_obj = None
 SessionLocal = None
+_init_lock = threading.Lock()
 
 
 def init_db() -> None:
     global _engine_obj, SessionLocal
     from . import models  # noqa: F401
 
-    settings = get_settings()
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
-    settings.spool_dir.mkdir(parents=True, exist_ok=True)
-    settings.cache_dir.mkdir(parents=True, exist_ok=True)
-    _engine_obj = _engine()
-    SessionLocal = sessionmaker(bind=_engine_obj, expire_on_commit=False, future=True)
-    Base.metadata.create_all(_engine_obj)
+    # Two callers (a test finishing and the next one starting) used to both
+    # pass create_all's "does this table exist?" check and one then died with
+    # "table users already exists".
+    with _init_lock:
+        settings = get_settings()
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        settings.spool_dir.mkdir(parents=True, exist_ok=True)
+        settings.cache_dir.mkdir(parents=True, exist_ok=True)
+        _engine_obj = _engine()
+        SessionLocal = sessionmaker(bind=_engine_obj, expire_on_commit=False, future=True)
+        Base.metadata.create_all(_engine_obj)
     with _engine_obj.begin() as conn:
         _patch_schema(conn, settings.database_url)
     try:

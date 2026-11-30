@@ -151,3 +151,39 @@ def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
     )
     assert dead.status_code == 401
     assert "This invite was turned off" in dead.text
+
+
+def test_revoke_grace_follows_the_test_clock_not_the_wall_clock(tmp_path, monkeypatch):
+    """A frozen clock in the past must keep the undo window open, then close it."""
+    monkeypatch.setenv("STARPARTY_TEST_MODE", "1")
+    monkeypatch.setenv("STARPARTY_TEST_NOW", "2020-06-01T00:00:00Z")
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "10")
+    client = _client(tmp_path, monkeypatch)
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    party = client.put("/host/api/party", json={"name": "Friday", "target": "M42"})
+    assert party.status_code == 200, party.text
+    stack_id = party.json()["party"]["stack_id"]
+    made = client.post("/host/api/invites", json={"max_uses": 2, "label": "Sam"})
+    assert made.status_code == 201, made.text
+    redeemed = client.post(
+        "/host/api/public/redeem",
+        json={"token": made.json()["token"], "device_name": "Sam"},
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    device = redeemed.json()["token"]
+    assert client.delete(f"/host/api/invites/{made.json()['id']}").status_code == 200
+    body = _fits()
+    held = client.post(
+        f"/api/stacks/{stack_id}/subs/stream",
+        json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
+        headers={"Authorization": f"Bearer {device}"},
+    )
+    assert held.status_code == 200, held.text
+    monkeypatch.setenv("STARPARTY_TEST_NOW", "2020-06-01T00:00:11Z")
+    dead = client.post(
+        f"/api/stacks/{stack_id}/subs/stream",
+        json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
+        headers={"Authorization": f"Bearer {device}"},
+    )
+    assert dead.status_code == 401
+    assert "This invite was turned off" in dead.text

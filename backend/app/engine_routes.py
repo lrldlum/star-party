@@ -702,6 +702,8 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
             raise HTTPException(413, "That chunk is too large. The limit is 8 MiB.")
         if announced is not None and announced > max(0, size - offset):
             raise HTTPException(422, f"more bytes than the announced size ({size})")
+    else:
+        announced = None
     parts = []
     total = 0
     async for piece in request.stream():
@@ -712,6 +714,12 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
             raise HTTPException(422, f"more bytes than the announced size ({size})")
         parts.append(piece)
     body = b"".join(parts)
+    # A declared length that is not the bytes we actually received is a 400 every time.
+    # Leaving it to the server made this answer depend on which HTTP stack read the body.
+    if announced is not None and announced != len(body):
+        raise HTTPException(400, "Content-Length does not match the body.")
+    if declared is not None and str(declared).strip() and announced is None:
+        raise HTTPException(400, "Content-Length is not a whole number of bytes.")
     have = data.stat().st_size if data.exists() else 0
     if offset != have:
         from fastapi.responses import JSONResponse

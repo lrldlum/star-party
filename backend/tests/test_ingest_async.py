@@ -34,6 +34,52 @@ def _post(client, sid, p, user="justin", upload_id=None):
         return client.post(f"/api/stacks/{sid}/subs", data=data, files={"file": (p.name, fh, "application/fits")}, headers=H(user))
 
 
+def test_a_short_body_with_a_longer_content_length_is_400(client):
+    """The answer is 400 from this app, not whatever the HTTP stack felt like doing."""
+    import asyncio
+
+    sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
+    started = client.post(
+        f"/api/stacks/{sid}/subs/stream",
+        json={"upload_id": "short", "filename": "a.fits", "size": 80, "rig": "asiair"},
+        headers=H("justin"),
+    )
+    assert started.status_code == 200, started.text
+    token = started.json()["token"]
+    seen: dict = {}
+
+    async def receive():
+        return {"type": "http.request", "body": b"abcd", "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            seen["status"] = message["status"]
+        elif message["type"] == "http.response.body":
+            seen["body"] = message.get("body", b"")
+
+    path = f"/api/stacks/{sid}/subs/stream/{token}"
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "PUT",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [
+            (b"content-length", b"80"),
+            (b"upload-offset", b"0"),
+            (b"x-test-user", b"justin"),
+        ],
+        "client": ("127.0.0.1", 1234),
+        "server": ("test", 80),
+    }
+    asyncio.run(client.app(scope, receive, send))
+    assert seen.get("status") == 400
+    assert b"Content-Length" in seen.get("body", b"")
+
+
 def test_upload_answers_202_then_stacks_in_background(client, tmp_path):
     sid = client.post("/api/stacks", json={}, headers=H("justin")).json()["id"]
     lights = write_lights(tmp_path / "a", justin_rig(), 2)

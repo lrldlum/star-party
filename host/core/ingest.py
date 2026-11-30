@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -103,11 +104,17 @@ class HostIngest:
         self._attempts: dict[str, int] = {}
         self._workers = 0
         self._drain_lock = threading.Lock()
+        self._recover()
+
+    def _drop_spool(self, frame: PulledFrame) -> None:
+        frame.local_path.unlink(missing_ok=True)
+        frame.local_path.with_suffix(".json").unlink(missing_ok=True)
 
     def start(self) -> None:
         return None
 
     def stop(self) -> None:
+        """Quit leaves the spool on disk. The next start registers those frames once."""
         if self._inner is not None:
             self._inner.stop()
 
@@ -233,7 +240,7 @@ class HostIngest:
             disk_full = "disk is full" in str(exc).lower() or exc.retry_after_s == 60.0
             if attempts >= _INGEST_ATTEMPTS:
                 log.warning("host ingest gave up on %s after %s tries: %s", frame.name, attempts, exc)
-                frame.local_path.unlink(missing_ok=True)
+                self._drop_spool(frame)
                 return
             if disk_full and self._disk_full_paused():
                 # The disk monitor has paused the pull. Hold this frame until that lifts.
@@ -250,13 +257,13 @@ class HostIngest:
             log.warning("host ingest rejected %s: %s", frame.name, exc)
             self._status = inner.status()
             self._remember_subs()
-            frame.local_path.unlink(missing_ok=True)
+            self._drop_spool(frame)
             return
         except Exception as exc:
             log.warning("host ingest failed for %s: %s", frame.name, exc)
             self._status.last_error = str(exc)
             self._remember_subs()
-            frame.local_path.unlink(missing_ok=True)
+            self._drop_spool(frame)
             return
         self._status = inner.status()
         self._status.last_error = None
@@ -264,7 +271,53 @@ class HostIngest:
         self._attempts.pop(frame.sha256, None)
         self._remember_subs()
         if owned:
-            frame.local_path.unlink(missing_ok=True)
+            self._drop_spool(frame)
+
+    def _spool_dir(self) -> Path:
+        root = getattr(self._state, "data_dir", None) or Path(".")
+        return Path(root) / "spool" / "queued"
+
+    def _write_sidecar(self, dest: Path, frame: PulledFrame) -> None:
+        payload = {
+            "name": frame.name,
+            "size": frame.size,
+            "sha256": frame.sha256,
+            "frame_type": frame.frame_type,
+            "remote_key": frame.remote_key,
+            "mtime": frame.mtime,
+            "rig": frame.rig,
+        }
+        partial = dest.with_name(dest.name + ".json.partial")
+        partial.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(partial, dest.with_suffix(".json"))
+
+    def _recover(self) -> None:
+        """Register spool files a crash or Quit left behind. Each sha is claimed once."""
+        folder = self._spool_dir()
+        if not folder.is_dir():
+            return
+        for sidecar in sorted(folder.glob("*.json")):
+            if sidecar.name.endswith(".partial"):
+                continue
+            try:
+                meta = json.loads(sidecar.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            digest = str(meta.get("sha256") or "")
+            fits = folder / f"{digest}.fits"
+            if not digest or not fits.is_file():
+                continue
+            frame = PulledFrame(
+                local_path=fits,
+                name=str(meta.get("name") or fits.name),
+                size=int(meta.get("size") or fits.stat().st_size),
+                sha256=digest,
+                frame_type=meta.get("frame_type") or "light",
+                remote_key=str(meta.get("remote_key") or fits.name),
+                mtime=float(meta.get("mtime") or 0.0),
+                rig=str(meta.get("rig") or "default"),
+            )
+            self.accept(frame)
 
     def _own(self, frame: PulledFrame) -> PulledFrame:
         """Take the file before the pull deletes its spool. A rename on the same disk is the fast path."""
@@ -282,7 +335,9 @@ class HostIngest:
                     src.unlink(missing_ok=True)
             else:
                 src.unlink(missing_ok=True)
-        return replace(frame, local_path=dest)
+        owned = replace(frame, local_path=dest)
+        self._write_sidecar(dest, owned)
+        return owned
 
     def _remember_subs(self) -> None:
         party = getattr(self._state, "party", None)
