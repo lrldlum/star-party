@@ -172,6 +172,58 @@ def test_six_pulled_frames_stack_well_under_a_minute(tmp_path, monkeypatch):
     assert status["stacks"][0]["stack_id"] == party["stack_id"]
 
 
+def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, monkeypatch):
+    """GUI-3e: a host pull stays 'a light is waiting' until its live view, so the full restack gives the lock back.
+
+    Without that, the restack starts in the gap after light 5 and the 6th light sits on the stack lock for the
+    whole restack (more than a minute on a real frame).
+    """
+    import app.engine_routes as routes
+    from app.engine.preempt import check as preempt_check
+    from app.engine.session import StackSession
+
+    from host.core.ingest import _engine_upload, _host_member
+
+    monkeypatch.setattr(routes, "REFINE_DELAY_S", 0.0)
+    monkeypatch.setattr(routes, "BACKGROUND_INTEGRATE", True)
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    member = _host_member()
+    entered = threading.Event()
+    holding = {"on": True}
+
+    def blocking_integrate(self, *args, **kwargs):
+        entered.set()
+        deadline = time.monotonic() + 8
+        while holding["on"] and time.monotonic() < deadline:
+            preempt_check()
+            time.sleep(0.02)
+        return None
+
+    monkeypatch.setattr(StackSession, "integrate", blocking_integrate)
+    first = _frame(tmp_path / "light-0.fits", _fits(), "light-0.fits")
+    _engine_upload(party["stack_id"], member, first)
+    assert entered.wait(8), "the full restack never started"
+
+    def rest() -> None:
+        for index in range(1, 6):
+            body = bytearray(_fits())
+            body[-1 - index] = 8 + index
+            frame = _frame(tmp_path / f"light-{index}.fits", bytes(body), f"light-{index}.fits")
+            _engine_upload(party["stack_id"], member, frame)
+
+    thread = threading.Thread(target=rest)
+    started = time.monotonic()
+    thread.start()
+    thread.join(3)
+    elapsed = time.monotonic() - started
+    holding["on"] = False
+    assert not thread.is_alive()
+    assert elapsed < 3.0, elapsed
+    status = client.get("/host/api/status").json()
+    assert status["stacks"][0]["subs"] >= 6
+
+
 def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypatch):
     from fastapi import HTTPException
 

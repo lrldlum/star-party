@@ -505,9 +505,37 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     return _ingest_sync(stack_id, file, rig, rig_id, who, upload_id)
 
 
+def _note_pending(stack_id: str, key: str) -> None:
+    with _ingest_lock:
+        _inflight.setdefault(stack_id, {})[key] = {"id": key, "status": "sync"}
+
+
+def _clear_pending(stack_id: str, key: str) -> None:
+    with _ingest_lock:
+        _inflight.get(stack_id, {}).pop(key, None)
+
+
 def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
                  upload_id: str | None):
-    """The synchronous light path. Host pulls call this directly so ASYNC_INGEST stays as it is."""
+    """The synchronous light path. Host pulls call this directly so ASYNC_INGEST stays as it is.
+
+    The light is pending from the start of this call until its live view, same as an async upload.
+    A full restack waits while a light is pending and gives the stack lock back, so the last pulled
+    frame is not stuck behind the restack of the frames before it.
+    """
+    pending_key = (upload_id or "")[:UPLOAD_ID_MAX] or uuid.uuid4().hex
+    _note_pending(stack_id, pending_key)
+    handed = False
+    try:
+        result, handed = _ingest_sync_body(stack_id, file, rig, rig_id, who, upload_id, pending_key)
+        return result
+    finally:
+        if not handed:
+            _clear_pending(stack_id, pending_key)
+
+
+def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
+                      upload_id: str | None, pending_key: str):
     s = _open(stack_id)
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
@@ -533,12 +561,14 @@ def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, 
                                 integrate_now=None if not background else False, upload_id=upload_id)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
+    handed = False
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
-        _schedule_live(stack_id, rec["id"], rec.get("sha256") or upload_id or rec["id"])
+        _schedule_live(stack_id, rec["id"], pending_key)
+        handed = True
     if rec.get("status") not in {"failed", "rejected"} and not rec.get("duplicate"):
         from host.core.ingest import note_guest_frame
         note_guest_frame(who)
-    return {"sub": rec, "version": s.m["version"]}
+    return {"sub": rec, "version": s.m["version"]}, handed
 
 
 
