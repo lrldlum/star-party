@@ -428,6 +428,100 @@ def test_undo_keeps_the_guest_signed_in_until_the_window_ends(tmp_path, monkeypa
     assert guest.get(room).json()["party"]["viewer_signed_in"] is False
 
 
+def test_undo_at_five_seconds_keeps_the_session_and_a_late_restore_does_not(tmp_path, monkeypatch):
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "60")
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 3})
+    assert created.status_code == 201, created.text
+    token = created.json()["token"]
+    invite_id = created.json()["id"]
+    guest = TestClient(client.app, base_url="http://127.0.0.1:32111")
+    joined = guest.post("/join", data={"invite": token}, follow_redirects=False)
+    assert joined.status_code == 302, joined.text
+    room = f"/api/parties/{party['id']}"
+    assert client.delete(f"/host/api/invites/{invite_id}").status_code == 200
+    assert client.post(f"/host/api/invites/{invite_id}/restore", json={}).status_code == 200
+    assert guest.get(room).json()["party"]["viewer_signed_in"] is True
+    assert client.delete(f"/host/api/invites/{invite_id}").status_code == 200
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "0")
+    assert client.post(f"/host/api/invites/{invite_id}/restore", json={}).status_code == 200
+    assert guest.get(room).json()["party"]["viewer_signed_in"] is False
+    again = client.post("/host/api/public/redeem", json={"token": token, "device_name": "Sam"})
+    assert again.status_code == 200, again.text
+
+
+def test_the_host_link_is_only_on_this_computer(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    here = client.get("/api/nope", headers={"Accept": "text/html"})
+    assert "Open the host page" in here.text
+    assert "Ask the host for a new QR code." not in here.text
+    client.host_state.network.set_lan_mode(True)
+    lan = TestClient(client.app, base_url="http://192.168.1.50:32111", client=("203.0.113.9", 4000))
+    lan_page = lan.get("/join", params={"invite": "spi_" + "b" * 32}, headers={"Accept": "text/html"})
+    assert "Open the host page" in lan_page.text
+    guest = TestClient(client.app, base_url="http://guest.example", client=("203.0.113.9", 4000))
+    door = guest.get("/", headers={"Accept": "text/html", "Cf-Connecting-IP": "203.0.113.9"})
+    assert "Open the host page" not in door.text
+    assert "Ask the host for a new QR code." in door.text
+    missing = guest.get("/api/nope", headers={"Accept": "text/html"})
+    assert "That page isn" in missing.text
+    assert "Open the host page" not in missing.text
+    assert "Ask the host for a new QR code." in missing.text
+    unusable = guest.get("/join", params={"invite": "spi_" + "a" * 32}, headers={"Accept": "text/html"})
+    assert "Open the host page" not in unusable.text
+    assert "Ask the host for a new QR" in unusable.text
+
+
+def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):
+    import time
+
+    from host.asiair import create_source
+    from host.asiair.tests.support import FAST, write_fits
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    folder = tmp_path / "usb" / "Autorun" / "Light" / "M42"
+    write_fits(folder / "Light_M42_60.0s_Bin1_gain100_0001.fit", naxis1=16, naxis2=16, pattern=4)
+    data = tmp_path / "home" / "data"
+    client.host_state.asiair = create_source(
+        {**FAST, "folder_fallback": str(tmp_path / "usb"), "manual_only": True},
+        FakePlatform(),
+        data,
+        tmp_path / "home",
+    )
+    assert client.post("/host/api/asiair/connect", json={}).status_code == 202
+    deadline = time.time() + 8
+    pulled = 0
+    while time.time() < deadline:
+        status = client.get("/host/api/status").json()
+        pulled = status["ingest"]["frames_pulled"]
+        if pulled >= 1 and status["asiair"]["state"] == "connected":
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(status.get("asiair"))
+    stopped = client.post("/host/api/asiair/disconnect", json={})
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["state"] == "idle"
+    time.sleep(0.3)
+    quiet = client.get("/host/api/status").json()
+    assert quiet["asiair"]["state"] == "idle"
+    assert quiet["ingest"]["frames_pulled"] == pulled
+    write_fits(folder / "Light_M42_60.0s_Bin1_gain100_0002.fit", naxis1=16, naxis2=16, pattern=5)
+    assert client.post("/host/api/asiair/connect", json={}).status_code == 202
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        status = client.get("/host/api/status").json()
+        if status["ingest"]["frames_pulled"] >= pulled + 1:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(status.get("ingest"))
+    client.host_state.asiair.stop()
+
+
 def test_status_reports_when_asiair_pulling_is_off(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200

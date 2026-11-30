@@ -428,11 +428,13 @@ html.dim-40 .veil { opacity: 0.6; }
   #app-columns {
     display: grid;
     grid-template-columns: minmax(0, 1.6fr) minmax(280px, 0.9fr);
-    gap: 16px;
+    column-gap: 16px;
     align-items: start;
   }
-  #stack-hero { margin: 0; grid-row: 1 / span 4; }
-  #side-rail { display: flex; flex-direction: column; gap: 0; }
+  #stack-hero { margin: 0; grid-column: 1; grid-row: 1; }
+  #network-section { grid-column: 1; grid-row: 2; }
+  #computer-section { grid-column: 1; grid-row: 3; }
+  #side-rail { grid-column: 2; grid-row: 1 / span 3; display: flex; flex-direction: column; gap: 0; }
 }
 
 #invite-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -440,5 +442,10 @@ html.dim-40 .veil { opacity: 0.6; }
 
 html.night button:not(.primary):not(.danger-fill) {
   background: #280000;
+  color: var(--text);
+}
+
+html.night .badge-idle {
+  background: #2a0000;
   color: var(--text);
 }

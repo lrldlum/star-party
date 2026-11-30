@@ -162,6 +162,8 @@ def test_connect_disconnect_and_advanced_address(env) -> None:
     _text(page, "Connected")
     page.click("#disconnect")
     page.wait_for_function("() => document.querySelector('#asiair-badge').innerText === 'Idle'")
+    if not page.locator("#connect").is_visible():
+        raise AssertionError("Connect stays hidden after Disconnect")
     if _last(env, "POST", "/host/api/asiair/disconnect") != {}:
         raise AssertionError("disconnect body was not empty")
     env.assert_quiet()

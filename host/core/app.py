@@ -391,6 +391,23 @@ def _party_view(state: HostState) -> Optional[dict]:
     }
 
 
+def _preview_updated_at(stack_id: str):
+    """When the live picture last changed. Guest frames count; an ASIAIR pull time does not."""
+    try:
+        from app.engine.session import StackSession
+        from app.engine_routes import stacks_root
+
+        root = stacks_root() / stack_id
+        if not (root / "manifest.json").is_file():
+            return None
+        manifest = StackSession(root).m
+        live = manifest.get("live_preview") or {}
+        last = manifest.get("last_render") or {}
+        return live.get("at") or last.get("at")
+    except Exception:
+        return None
+
+
 def _status(state: HostState) -> dict:
     _reload(state)
     party = _party_view(state)
@@ -422,6 +439,7 @@ def _status(state: HostState) -> dict:
             "party_id": party["id"],
             "subs": accepted,
             "preview_url": f"/api/stacks/{stack_id}/live/preview.jpg?t={live_preview_token(stack_id)}",
+            "preview_updated_at": _preview_updated_at(stack_id),
         })
     return {
         "version": state.version,
@@ -491,6 +509,19 @@ def _browser_is_on_this_computer(state: HostState, request: Request) -> bool:
             return False
     host = request.client.host if request.client else ""
     return host in {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _on_host_machine(state: HostState, request: Request) -> bool:
+    """This computer: loopback, or a browser aimed at the host's own LAN address. Never the tunnel."""
+    if _browser_is_on_this_computer(state, request):
+        return True
+    if _on_tunnel_origin(state, request):
+        return False
+    for name in TUNNEL_HEADERS:
+        if request.headers.get(name):
+            return False
+    host = (request.headers.get("host") or "").split(",")[0].strip().lower()
+    return host in _host_names(state)
 
 
 def _request_is_https(request: Request) -> bool:
@@ -777,7 +808,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         line += f" · {members} {guest_word} here"
         return line
 
-    def _guest_page(invite: str, *, headline: str, lede: str, offer_join: bool, status_code: int = 200) -> HTMLResponse:
+    def _guest_page(invite: str, *, headline: str, lede: str, offer_join: bool, show_host_link: bool, status_code: int = 200) -> HTMLResponse:
         from html import escape
         safe = escape(invite or "", quote=True)
         title = escape(headline)
@@ -802,23 +833,28 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "<main class=\"join-card\">"
             f"<h1>{title}</h1><p>{detail}</p>{button}"
             + ("<p class=\"muted\">No account needed. Your phone joins as a guest.</p>" if offer_join else
-               "<p><a href=\"/host/\">Open the host page</a></p>")
+               "<p><a href=\"/host/\">Open the host page</a></p>" if show_host_link else
+               "<p class=\"muted\">Ask the host for a new QR code.</p>")
             + "</main></body></html>"
         )
         return HTMLResponse(body, status_code=status_code)
 
-    def _join_page(invite: str) -> HTMLResponse:
+    def _join_page(invite: str, request: Request) -> HTMLResponse:
         line = _party_line(invite)
         if line:
-            return _guest_page(invite, headline=line, lede="Join this star party on this device.", offer_join=True)
-        return _join_unusable()
+            return _guest_page(
+                invite, headline=line, lede="Join this star party on this device.",
+                offer_join=True, show_host_link=False,
+            )
+        return _join_unusable(request)
 
-    def _join_unusable() -> HTMLResponse:
+    def _join_unusable(request: Request) -> HTMLResponse:
         return _guest_page(
             "",
             headline="This invite can't be used",
             lede="This invite can't be used. It may have expired or been used up. Ask the host for a new QR.",
             offer_join=False,
+            show_host_link=_on_host_machine(state, request),
         )
 
     @app.get("/join")
@@ -827,7 +863,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         retry = public.hit(_public_rate_key(state, request, invite))
         if retry is not None:
             raise _too_many(retry)
-        return _join_page(invite)
+        return _join_page(invite, request)
 
     @app.post("/join")
     async def join_submit(request: Request):
@@ -840,7 +876,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             redeemed = _redeem(state, invite, "Browser guest")
         except InviteError as exc:
             status = 404 if exc.status == 404 else 410
-            return HTMLResponse(_join_unusable().body, status_code=status, media_type="text/html")
+            return HTMLResponse(_join_unusable(request).body, status_code=status, media_type="text/html")
         response = RedirectResponse(url=f"/party/{redeemed['party_id']}", status_code=302)
         response.set_cookie(
             "st_session",
@@ -937,6 +973,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
                 headline="Ask the host to show you the invite QR",
                 lede="This address is the party's computer. A guest joins with the invite QR, not this page.",
                 offer_join=False,
+                show_host_link=_on_host_machine(state, request),
             )
         return await call_next(request)
 
@@ -956,7 +993,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             403: "That page is only for the host.",
             404: "That page isn't here.",
         }.get(exc.status_code, "Something went wrong. Try the host page.")
-        page = _guest_page("", headline="Something went wrong", lede=friendly, offer_join=False, status_code=exc.status_code)
+        page = _guest_page(
+            "", headline="Something went wrong", lede=friendly, offer_join=False,
+            show_host_link=_on_host_machine(state, request), status_code=exc.status_code,
+        )
         if headers:
             page.headers.update(headers)
         return page

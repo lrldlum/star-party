@@ -250,10 +250,21 @@ class InviteBook:
         row = self._by_id.get(invite_id)
         if row is None or row["revoked_at"] is None:
             return False
+        # Inside the window the same devices stay signed in. Once it has
+        # expired, those devices are finished; restoring the link does not
+        # bring them back.
+        ended = self._sessions_ended(row)
+        if ended:
+            self._drop_devices(invite_id)
         row["revoked_at"] = None
         if self.store is not None:
-            self.store.restore_invite(invite_id)
+            self.store.restore_invite(invite_id, drop_devices=ended)
         return True
+
+    def _drop_devices(self, invite_id: str) -> None:
+        for device in self.devices.values():
+            if device.get("invite_id") == invite_id:
+                device["revoked"] = True
 
     def _sessions_ended(self, row: dict) -> bool:
         revoked = row.get("revoked_at")

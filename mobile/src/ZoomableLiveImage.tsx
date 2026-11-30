@@ -27,7 +27,7 @@ import { diag } from "./diag";
 import { colors, font, motion, SPRING } from "./theme";
 import { Icon } from "./v5/ui";
 import {
-  clampPan, clampScale, coverSize, doubleTap, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
+  clampPan, clampScale, coverSize, doubleTap, fitSize, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
   viewportRect, wheelZoom, zoomLabel,
 } from "./zoom";
 
@@ -84,7 +84,9 @@ export function ZoomableLiveImage({
 
   const W = Math.max(1, width);
   const H = Math.max(1, height);
-  const cover = coverSize(W, H, aspect);
+  // Phone guests letterbox (contain, never wider than the stage). Everyone else covers the stage.
+  const cover = fit ? fitSize(W, H, aspect) : coverSize(W, H, aspect);
+  const resize = fit ? "contain" as const : "cover" as const;
 
   const own = useSharedValue(1);
   const sv = scale ?? own;
@@ -245,6 +247,7 @@ export function ZoomableLiveImage({
   const zoomed = committed > 1.05;
   const version = stack?.preview_version ?? stack?.stack_version;
   const layer = { position: "absolute" as const, width: cover.w, height: cover.h };
+  const imageBox = fit ? { width: "100%" as const, height: "100%" as const } : layer;
 
   return (
     <View ref={stageRef} style={[styles.stage, { width: W, height: H }]} testID="live-stage-image">
@@ -252,13 +255,13 @@ export function ZoomableLiveImage({
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} testID="live-gesture-area">
             <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: (H - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
-              {shown ? <Image source={{ uri: shown }} style={layer} resizeMode={fit ? "contain" : "cover"} testID="live-preview" /> : null}
+              {shown ? <Image source={{ uri: shown }} style={imageBox} resizeMode={resize} testID="live-preview" /> : null}
               {uri && uri !== shown ? (
                 <Image
                   key={uri}
                   source={{ uri }}
-                  style={[layer, { opacity: shown ? 0 : 1 }]}
-                  resizeMode="cover"
+                  style={[imageBox, { opacity: shown ? 0 : 1 }]}
+                  resizeMode={resize}
                   onLoad={() => {
                     if (!shown) {
                       diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((uri.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });

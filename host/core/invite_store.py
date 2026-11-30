@@ -138,15 +138,23 @@ class SqliteInviteStore:
         finally:
             db.close()
 
-    def restore_invite(self, invite_id: str) -> None:
+    def restore_invite(self, invite_id: str, *, drop_devices: bool = False) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        from sqlalchemy import select
+
         from app.db import session
-        from app.models import Invite
+        from app.models import Device, Invite
 
         db = session()
         try:
             invite = db.get(Invite, invite_id)
             if invite is None:
                 return
+            if drop_devices:
+                cutoff = datetime.now(timezone.utc) - timedelta(seconds=1)
+                for device in db.scalars(select(Device).where(Device.invite_id == invite_id)).all():
+                    device.expires_at = cutoff
             invite.revoked_at = None
             db.commit()
         finally:

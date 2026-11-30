@@ -141,9 +141,8 @@
           </ul>
         </section>
         </div>
-        </div>
 
-        <section aria-labelledby="network-heading">
+        <section id="network-section" aria-labelledby="network-heading">
           <h2 id="network-heading">Network</h2>
           <div class="toggle-row">
             <input id="lan-toggle" type="checkbox" role="switch">
@@ -173,7 +172,7 @@
           <p id="network-error" class="warn" role="alert"></p>
         </section>
 
-        <section aria-labelledby="computer-heading">
+        <section id="computer-section" aria-labelledby="computer-heading">
           <h2 id="computer-heading">This computer</h2>
           <p id="backend-line">—</p>
           <p id="backend-reason" hidden></p>
@@ -181,6 +180,7 @@
           <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
           <p id="storage-reason" hidden></p>
         </section>
+        </div>
 
       </fieldset>
       <p class="foot"><span id="listen-port">Listening on port __STARPARTY_PORT__</span> · <span id="version">Version —</span> · This page talks only to this computer. Nothing is loaded from the internet.</p>

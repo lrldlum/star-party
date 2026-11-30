@@ -21,7 +21,7 @@ import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, guestWatchLine, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
@@ -81,7 +81,21 @@ export default function PartyRoom() {
   const [renaming, setRenaming] = useState("");
   const [membershipBusy, setMembershipBusy] = useState(false);
   const [meId, setMeId] = useState<number | null>(null);
-  useEffect(() => { api("/api/me").then((m) => setMeId(m?.user?.id ?? null)).catch(() => {}); }, []);
+  const [meDetail, setMeDetail] = useState("");
+  const [meChecked, setMeChecked] = useState(false);
+  const refreshMe = useCallback(() => {
+    api("/api/me").then((m) => {
+      setMeId(m?.user?.id ?? null);
+      setMeDetail("");
+    }).catch((err) => {
+      setMeDetail(err instanceof Error ? err.message : "");
+    }).finally(() => setMeChecked(true));
+  }, []);
+  useEffect(() => { refreshMe(); }, [refreshMe]);
+  // The party poll is public, so a kicked guest only learns the reason from their own /api/me.
+  useEffect(() => {
+    if (data?.party?.viewer_signed_in === false) refreshMe();
+  }, [data?.party?.viewer_signed_in, refreshMe]);
   const [boardOpen, setBoardOpen] = useState(false);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
@@ -320,14 +334,15 @@ export default function PartyRoom() {
   };
   const openTools = () => { setPanel(null); setToolsOpen(true); };
 
-  const inviteOff = /turned off/i.test(error || "");
+  const inviteOff = inviteTurnedOff(error) || inviteTurnedOff(meDetail);
+  const turnedOffLine = "This invite was turned off. Ask the host for a new QR code.";
   const stamp = stack?.preview_updated_at ? Date.parse(stack.preview_updated_at) : NaN;
   const watchLine = inviteOff
-    ? "This invite was turned off. Ask the host for a new QR code."
+    ? turnedOffLine
     : phoneGuest
       ? guestWatchLine(stack?.accepted_count ?? 0, Number.isFinite(stamp) ? (watchNow - stamp) / 1000 : null)
       : null;
-  const emptyAction = inviteOff || closed ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
+  const emptyAction = inviteOff || closed || (phoneGuest && !meChecked) ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
     : !isMember ? { label: membershipBusy ? "Joining…" : "Join the party", onPress: handleJoin, testID: "stage-join" }
     : phoneGuest ? null
     : { label: "Upload from ASIAIR", onPress: openWizard, testID: "open-wizard" };
@@ -461,6 +476,7 @@ export default function PartyRoom() {
             )}
           </View>
         )}
+        blockedMessage={inviteOff ? turnedOffLine : null}
         onJoin={handleJoin}
         onRead={() => setRoom((r) => (r.data && r.data.chat_unread ? { ...r, data: { ...r.data, chat_unread: 0 } } : r))}
       />
@@ -538,7 +554,7 @@ export default function PartyRoom() {
 
                   <WatchCard partyId={String(id)} />
 
-                  {inviteOff ? null : !signedIn ? (
+                  {inviteOff || !meChecked ? null : !signedIn ? (
                     <PrimaryButton title="Sign in to join" height={50} onPress={() => { setToolsOpen(false); signIn(); }} testID="sheet-signin" />
                   ) : !isMember && !closed ? (
                     <PrimaryButton title={membershipBusy ? "Joining…" : "Join the party"} height={50} onPress={handleJoin} busy={membershipBusy} testID="sheet-join" />

@@ -1,6 +1,6 @@
 import { getJson, putJson } from "./api.js";
 import { byId, show } from "./dom.js";
-import { cacheBust } from "./format.js";
+import { cacheBust, formatAgo } from "./format.js";
 
 const REFRESH_MS = 5000;
 
@@ -68,15 +68,22 @@ async function saveParty(onSaved) {
   }
 }
 
-function captionFor(party, count, lastFrameAt, nowMs) {
-  const name = (party && party.target) ? String(party.target) : ((party && party.name) ? String(party.name) : "Tonight's stack");
-  const subs = count === 1 ? "1 sub" : `${count} subs`;
-  if (lastFrameAt == null || count < 1) return `${name} · ${subs}`;
-  const ago = Math.max(0, Math.round((nowMs - Number(lastFrameAt) * 1000) / 1000));
-  return `${name} · ${subs} · updated ${ago}s ago`;
+function epochSeconds(value) {
+  if (value == null || value === "") return null;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed / 1000 : null;
 }
 
-export function renderStacks(stacks, nowMs, party, lastFrameAt) {
+function captionFor(party, count, updatedAt, nowMs) {
+  const name = (party && party.target) ? String(party.target) : ((party && party.name) ? String(party.name) : "Tonight's stack");
+  const subs = count === 1 ? "1 sub" : `${count} subs`;
+  const epoch = epochSeconds(updatedAt);
+  if (epoch == null || count < 1) return `${name} · ${subs}`;
+  return `${name} · ${subs} · updated ${formatAgo(epoch, nowMs)}`;
+}
+
+export function renderStacks(stacks, nowMs, party) {
   const root = byId("stack-list");
   const seen = new Set();
   (stacks || []).forEach((stack) => {
@@ -121,7 +128,7 @@ export function renderStacks(stacks, nowMs, party, lastFrameAt) {
     }
     const count = Number(stack.subs) || 0;
     card.querySelector(".stack-title").hidden = true;
-    card.querySelector(".stack-subs").textContent = captionFor(party, count, lastFrameAt, nowMs);
+    card.querySelector(".stack-subs").textContent = captionFor(party, count, stack.preview_updated_at, nowMs);
     const placeholder = card.querySelector(".preview-empty");
     if (placeholder && placeholder.dataset.waiting === "1") {
       placeholder.textContent = count >= 2

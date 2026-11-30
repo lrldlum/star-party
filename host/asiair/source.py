@@ -115,6 +115,16 @@ class AsiairSourceImpl:
             thread.join(timeout=2)
         self._thread = None
         self._drop()
+        # Disconnect must not leave the badge on Connected. The page hides
+        # Connect while the state is "connected", so a stuck state has no way back.
+        self._update(
+            state="idle",
+            current_file=None,
+            current_bytes=0,
+            current_total=0,
+            next_retry_in_s=None,
+            reconnect_attempt=0,
+        )
 
     def status(self) -> AsiairStatus:
         with self._lock:

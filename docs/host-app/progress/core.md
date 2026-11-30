@@ -52,7 +52,7 @@ The second pass counts `stacks[].subs` from the stack manifest and increments `f
 
 The third pass serves a night HTML error page when the browser asks for `text/html`, confirms revoke with "Tap again to revoke" plus Undo, and uses one night muted colour (`#f03a2a`) on the host and the uploader. The host page leads with the stack, then party, ASIAIR, and invites. A phone guest sees the live picture and a plain "Live · N subs" line.
 
-A host pull calls `_ingest_sync` for that frame only. It does not assign `ASYNC_INGEST`, so a guest upload in the same moment stays on the async path. The pull still checks the file name, size, FITS header and disk space, and it does not spend the per-member rate limit. `HostIngest._drain` holds a lock so two status polls cannot ingest the same held frame at once. Revoke blocks new joins at once and signs current guests out only after about 10 seconds, so Undo in that window keeps them signed in.
+A host pull calls `_ingest_sync` for that frame only. It does not assign `ASYNC_INGEST`, so a guest upload in the same moment stays on the async path. The pull still checks the file name, size, FITS header and disk space, and it does not spend the per-member rate limit. `HostIngest._drain` holds a lock so two status polls cannot ingest the same held frame at once. Revoke blocks new joins at once and signs current guests out only after about 10 seconds, so Undo in that window keeps them signed in. Undo after the window restores the link and leaves those devices signed out. Disconnect sets the ASIAIR back to idle. "Open the host page" is only on this computer.
 
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.

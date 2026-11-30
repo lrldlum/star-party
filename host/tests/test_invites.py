@@ -150,6 +150,21 @@ def test_admin_revoke_with_host_key(tmp_path):
     assert again.json()["reason"] == "revoked"
 
 
+def test_restore_at_five_seconds_keeps_the_device_and_at_fifteen_does_not():
+    moment = {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)}
+    book = InviteBook(now=lambda: moment["t"])
+    created = book.create(party_id=1, ttl_minutes=30, max_uses=2)
+    redeemed = book.redeem(created["token"], "Sam's laptop", 1, "ab12cd34ef56")
+    book.revoke(created["id"])
+    moment["t"] = moment["t"] + timedelta(seconds=5)
+    assert book.restore(created["id"])
+    assert book.token_usable(redeemed["token"])
+    book.revoke(created["id"])
+    moment["t"] = moment["t"] + timedelta(seconds=15)
+    assert book.restore(created["id"])
+    assert not book.token_usable(redeemed["token"])
+
+
 def test_http_redeem_404_410_and_rate_limit(tmp_path):
     client, state = _app(tmp_path)
     made = client.post("/host/api/invites", json={"label": "Sam", "ttl_minutes": 30, "max_uses": 1})

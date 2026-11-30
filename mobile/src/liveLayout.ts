@@ -82,13 +82,34 @@ export function liveMetaParts(opts: { accepted?: number | null; totalExposureSec
   return parts;
 }
 
+/** Same words as the host's "Last frame" line (formatAgo): seconds, then minutes, then hours. */
+export function formatAge(seconds: number): string {
+  const delta = Math.max(0, Math.round(seconds));
+  if (delta < 5) return "just now";
+  if (delta < 60) return `${delta} s ago`;
+  if (delta < 3600) {
+    const minutes = Math.round(delta / 60);
+    return minutes === 1 ? "1 min ago" : `${minutes} min ago`;
+  }
+  if (delta < 86400) {
+    const hours = Math.round(delta / 3600);
+    return hours === 1 ? "1 h ago" : `${hours} h ago`;
+  }
+  const days = Math.round(delta / 86400);
+  return days === 1 ? "1 d ago" : `${days} d ago`;
+}
+
 /** Phone guest status. Plain text, not a button. Age is omitted until the server has a frame time. */
 export function guestWatchLine(subs: number, updatedSecondsAgo: number | null): string {
   const n = Math.max(0, Math.round(subs));
   if (n <= 0) return "Live · waiting for the first sub";
   const base = `Live · ${n} ${n === 1 ? "sub" : "subs"}`;
   if (updatedSecondsAgo == null) return base;
-  return `${base} · updated ${Math.max(0, Math.round(updatedSecondsAgo))}s ago`;
+  return `${base} · updated ${formatAge(updatedSecondsAgo)}`;
+}
+
+export function inviteTurnedOff(detail: string | null | undefined): boolean {
+  return /turned off/i.test(detail || "");
 }
 
 /** Compact one-line status (LIVE · 15 subs · 1.0 h). */

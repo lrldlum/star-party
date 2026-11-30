@@ -203,8 +203,7 @@ function renderAll(status) {
   const stacked = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
   renderAsiair(status.asiair || {}, status.ingest || {}, stacked, Date.now());
   renderNetwork(status.network || {});
-  const pulledAt = (status.ingest || {}).last_frame_at;
-  renderStacks(status.stacks || [], Date.now(), status.party || null, pulledAt);
+  renderStacks(status.stacks || [], Date.now(), status.party || null);
   paintChecklist(status);
   paintPills(status);
 }

@@ -109,11 +109,20 @@ test("v5 polish: Tools sheet date is short (Tue 24 Nov) and the docked reconnect
 test("a phone guest gets a taller picture and a plain live line", () => {
   const hero = computeLiveStageLayout(390, 844, NO_INSETS, { watch: true });
   assert.equal(hero.imageHeight, Math.round(844 * 0.78));
-  assert.equal(guestWatchLine(1, 10), "Live · 1 sub · updated 10s ago");
+  assert.equal(guestWatchLine(1, 10), "Live · 1 sub · updated 10 s ago");
+  assert.equal(guestWatchLine(3, 155), "Live · 3 subs · updated 3 min ago");
+  assert.equal(guestWatchLine(3, 3700), "Live · 3 subs · updated 1 h ago");
   assert.equal(guestWatchLine(7, null), "Live · 7 subs");
   assert.equal(guestWatchLine(0, 56), "Live · waiting for the first sub");
   const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
   assert.match(room, /phoneGuest \? null/);
   assert.match(room, /statusLine=\{watchLine\}/);
+  assert.match(room, /api\("\/api\/me"\)/);
+  assert.match(room, /inviteTurnedOff\(meDetail\)/);
+  assert.match(room, /blockedMessage=\{inviteOff/);
   assert.doesNotMatch(room, /Watching live · the stack updates/);
+  const stage = fs.readFileSync(path.join(ROOT, "src/ZoomableLiveImage.tsx"), "utf8");
+  assert.match(stage, /fit \? fitSize/);
+  assert.match(stage, /width: "100%"/);
+  assert.match(stage, /contain/);
 });
