@@ -47,6 +47,16 @@ def test_shared_night_muted_clears_aa_under_the_red_overlay() -> None:
     assert _contrast(seen, (0, 0, 0)) >= 4.5
 
 
+def test_night_buttons_clear_aa_under_the_red_overlay() -> None:
+    css = (ROOT / "host" / "web" / "static" / "css" / "host.css").read_text(encoding="utf-8")
+    match = re.search(r"html\.night button:not\(\.primary\):not\(\.danger-fill\) \{[^}]*background:\s*#([0-9a-fA-F]{6})", css)
+    text = re.search(r"html\.night[^{]*\{[^}]*--text:\s*#([0-9a-fA-F]{6})", css)
+    assert match and text
+    seen_bg = _multiply(_hex(match.group(1)))
+    seen_fg = _multiply(_hex(text.group(1)))
+    assert _contrast(seen_fg, seen_bg) >= 4.5
+
+
 def test_day_live_badge_uses_dark_text_on_coral() -> None:
     theme = (ROOT / "mobile" / "src" / "theme.ts").read_text(encoding="utf-8")
     ui = (ROOT / "mobile" / "src" / "v5" / "ui.tsx").read_text(encoding="utf-8")

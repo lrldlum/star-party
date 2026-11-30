@@ -115,11 +115,12 @@ async def _send_json(send, status: int, detail: str) -> None:
 
 
 class UploadCap:
-    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None, authorize=None) -> None:
+    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None, authorize=None, denial=None) -> None:
         self.app = app
         self.cap_bytes = cap_bytes
         self.max_upload_mb = max_upload_mb
         self.authorize = authorize
+        self.denial = denial
 
     def _cap(self, kind: str) -> tuple[int, int] | None:
         if kind == "diag":
@@ -166,7 +167,14 @@ class UploadCap:
             return
         _reset_meters()
         if kind != "diag" and not self._known(scope):
-            await _send_json(send, 401, "Sign in first.")
+            detail = "Sign in first."
+            token = _presented_token(scope)
+            if token and self.denial is not None:
+                try:
+                    detail = self.denial(token) or detail
+                except Exception:
+                    pass
+            await _send_json(send, 401, detail)
             return
         budget = self._cap(kind)
         if budget is None:
@@ -274,12 +282,12 @@ class UploadCap:
 
 
 class UploadCapMiddleware:
-    def __init__(self, app, authorize=None) -> None:
-        self.app = UploadCap(app, authorize=authorize)
+    def __init__(self, app, authorize=None, denial=None) -> None:
+        self.app = UploadCap(app, authorize=authorize, denial=denial)
 
     async def __call__(self, scope, receive, send) -> None:
         await self.app(scope, receive, send)
 
 
-def install_upload_guard(app, authorize=None) -> None:
-    app.add_middleware(UploadCapMiddleware, authorize=authorize)
+def install_upload_guard(app, authorize=None, denial=None) -> None:
+    app.add_middleware(UploadCapMiddleware, authorize=authorize, denial=denial)

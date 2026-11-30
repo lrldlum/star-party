@@ -23,6 +23,16 @@ TTL_DEFAULT = 240
 USES_MIN = 1
 USES_MAX = 100
 USES_DEFAULT = 10
+INVITE_OFF = "This invite was turned off. Ask the host for a new QR code."
+
+
+def revoke_grace() -> timedelta:
+    """How long a signed-in guest stays signed in after Revoke, so Undo can keep them."""
+    try:
+        seconds = float(os.environ.get("STARPARTY_REVOKE_GRACE_S", "10"))
+    except ValueError:
+        seconds = 10.0
+    return timedelta(seconds=max(0.0, seconds))
 
 
 class InviteError(Exception):
@@ -194,7 +204,21 @@ class InviteBook:
         row = self.devices.get(token_hash(device_token or ""))
         if row is None or row["revoked"]:
             return False
-        return self.now() < row["expires_at"]
+        if self.now() >= row["expires_at"]:
+            return False
+        invite = self._by_id.get(row.get("invite_id"))
+        if invite is not None and self._sessions_ended(invite):
+            return False
+        return True
+
+    def denial_detail(self, device_token: str) -> str | None:
+        row = self.devices.get(token_hash(device_token or ""))
+        if row is None:
+            return None
+        invite = self._by_id.get(row.get("invite_id"))
+        if invite is not None and self._sessions_ended(invite):
+            return INVITE_OFF
+        return None
 
     def list_public(self) -> list[dict]:
         out = []
@@ -220,7 +244,7 @@ class InviteBook:
         return out
 
     def restore(self, invite_id: str) -> bool:
-        """Undo a revoke. Old device sessions stay ended; the link can be used again."""
+        """Undo a revoke. Inside the grace window, guests who are already signed in stay signed in."""
         if self._party_ended:
             return False
         row = self._by_id.get(invite_id)
@@ -231,14 +255,17 @@ class InviteBook:
             self.store.restore_invite(invite_id)
         return True
 
+    def _sessions_ended(self, row: dict) -> bool:
+        revoked = row.get("revoked_at")
+        if revoked is None:
+            return False
+        return self.now() >= revoked + revoke_grace()
+
     def revoke(self, invite_id: str) -> bool:
         row = self._by_id.get(invite_id)
         if row is None:
             return False
         row["revoked_at"] = self.now()
-        for device in self.devices.values():
-            if device["invite_id"] == invite_id:
-                device["revoked"] = True
         if self.store is not None:
             self.store.revoke_invite(invite_id, row["revoked_at"])
         return True

@@ -248,9 +248,9 @@ def test_invite_token_is_shown_once_and_revoke_deletes_it(env, shot_dir: Path) -
     if token in page.locator("body").inner_text():
         raise AssertionError("token survived a reload")
     page.locator("button[aria-label='Revoke invite Sam']").click()
-    page.locator("button[aria-label='Tap again to revoke invite Sam']").wait_for()
+    page.locator("button[aria-label='Click again to revoke invite Sam']").wait_for()
     page.locator("button[aria-label='Cancel revoke invite Sam']").wait_for()
-    page.locator("button[aria-label='Tap again to revoke invite Sam']").click()
+    page.locator("button[aria-label='Click again to revoke invite Sam']").click()
     _text(page, "revoked")
     deletes = [item for item in env.mock.requests() if item["method"] == "DELETE"]
     if not deletes or "/host/api/invites/" not in deletes[-1]["path"]:
@@ -379,6 +379,18 @@ def test_polling_backs_off_to_ten_seconds(env) -> None:
     delta = later()[0]["at"] - t_err
     if delta < 8 or delta > 14:
         raise AssertionError("backoff was not about 10s")
+    env.assert_quiet()
+
+
+def test_phone_status_bar_is_one_row(env) -> None:
+    _login(env)
+    page = env.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    bar = page.locator("#statusbar")
+    bar.wait_for()
+    box = bar.bounding_box()
+    if box is None or box["height"] > 80:
+        raise AssertionError(f"status bar is {None if box is None else box['height']} px")
     env.assert_quiet()
 
 

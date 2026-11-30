@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-29 (host-app QA on 9ab8089: MAC-2, NEW-6h, UPL-2; live not touched)
+Last updated: 2026-11-29 (host-gui-1 QA GUI round on bc75bff: phone bar, guest line, soft revoke; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -231,7 +231,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 ## Host app
 Progress logs for the host app live in `docs/host-app/progress/` (core: `docs/host-app/progress/core.md`). Design: `docs/host-app/DESIGN.md`.
 
-host-gui-1: preview URLs keep their access token, old open parties become live, guests do not spawn a party, pulled frames stay counted, and stacked comes from the engine stack. A second uploader cannot delete the live spool. Local Mac signing selects the zip for the current git and refreshes the parent build info. Guest uploads increment the guest-frame counter. uvicorn does not trust X-Forwarded-For. A browser that asks for HTML gets a night error page. Revoke asks again, then can be undone. The host page leads with the stack. A host pull records a frame without changing ASYNC_INGEST, and shutdown tests put backend on PYTHONPATH themselves.
+host-gui-1: preview URLs keep their access token, old open parties become live, guests do not spawn a party, pulled frames stay counted, and stacked comes from the engine stack. A second uploader cannot delete the live spool. Local Mac signing selects the zip for the current git and refreshes the parent build info. Guest uploads increment the guest-frame counter. uvicorn does not trust X-Forwarded-For. A browser that asks for HTML gets a night error page with a link back. Revoke asks again (Click on a pointer, Tap on a touch screen), then can be undone. The phone status bar is one scrolling row. Save party and Create invite stay at least 4.5:1 under the red overlay. The host page leads with the stack, and at 1440 the hero sits beside party, ASIAIR and invites. A host pull records a frame without changing ASYNC_INGEST, checks the file without spending the guest rate limit, and schedules the live preview so the guest picture moves with the sub count. Shutdown tests put backend on PYTHONPATH themselves. Revoke waits about 10 seconds before signing guests out, so Undo keeps them in. After that, a guest sees "This invite was turned off" instead of Sign in. The undo toast hides when the window ends.
 
 QA delta on host-core-3 (NEW-16, NEW-17, NEW-6 redeem, NEW-18, NEW-19): upload auth runs before the body is read and bodies are spilled in 64 KiB pieces; the Playwright loop is closed at web-module teardown; junk redeems do not burn a real invite; the tunnel origin port comes from the network manager.
 

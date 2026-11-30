@@ -74,9 +74,9 @@ test("pinchCenterInBox maps page coordinates relative to the image container cen
 });
 
 test("formatLiveMeta produces the compact v5 title-pill status (members live in the chat header, not here)", () => {
-  assert.equal(formatLiveMeta({ status: "live", accepted: 15, totalExposureSec: 3600, memberCount: 1 }), "LIVE · 15 subs · 1.0 h");
-  assert.equal(formatLiveMeta({ status: "live", accepted: 1, totalExposureSec: 240, memberCount: 3 }), "LIVE · 1 sub · 4 min");
-  assert.equal(formatLiveMeta({ status: "ended", accepted: 97, totalExposureSec: 388 * 60 }), "97 subs · 6.5 h");
+  assert.equal(formatLiveMeta({ status: "live", accepted: 15, totalExposureSec: 3600, memberCount: 1 }), "LIVE · 15 subs · 1.0 h total");
+  assert.equal(formatLiveMeta({ status: "live", accepted: 1, totalExposureSec: 240, memberCount: 3 }), "LIVE · 1 sub · 4 min total");
+  assert.equal(formatLiveMeta({ status: "ended", accepted: 97, totalExposureSec: 388 * 60 }), "97 subs · 6.5 h total");
   assert.deepEqual(liveMetaParts({ accepted: 0 }), ["0 subs"]);
   assert.equal(membersLabel(1), "1 member");
   assert.equal(membersLabel(4), "4 members");
@@ -110,7 +110,8 @@ test("a phone guest gets a taller picture and a plain live line", () => {
   const hero = computeLiveStageLayout(390, 844, NO_INSETS, { watch: true });
   assert.equal(hero.imageHeight, Math.round(844 * 0.78));
   assert.equal(guestWatchLine(1, 10), "Live · 1 sub · updated 10s ago");
-  assert.equal(guestWatchLine(7, 0), "Live · 7 subs · updated 0s ago");
+  assert.equal(guestWatchLine(7, null), "Live · 7 subs");
+  assert.equal(guestWatchLine(0, 56), "Live · waiting for the first sub");
   const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
   assert.match(room, /phoneGuest \? null/);
   assert.match(room, /statusLine=\{watchLine\}/);

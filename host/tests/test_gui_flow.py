@@ -372,7 +372,9 @@ def test_a_browser_gets_a_night_html_error_and_an_api_client_gets_json(tmp_path,
     assert page.status_code == 404
     assert "text/html" in page.headers["content-type"]
     assert "sp-night" in page.text
-    assert "Something went wrong" in page.text
+    assert "That page isn" in page.text
+    assert "Open the host page" in page.text
+    assert "No account needed" not in page.text
     api = client.get("/api/nope", headers={"Accept": "application/json"})
     assert "application/json" in api.headers["content-type"]
     assert api.json()["detail"]
@@ -397,6 +399,33 @@ def test_revoke_can_be_undone_and_the_host_says_live(tmp_path, monkeypatch):
     status = client.get("/host/api/status").json()
     assert status["party"]["status"] == "open"
     assert party["id"]
+
+
+def test_undo_keeps_the_guest_signed_in_until_the_window_ends(tmp_path, monkeypatch):
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "60")
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 2})
+    assert created.status_code == 201, created.text
+    token = created.json()["token"]
+    invite_id = created.json()["id"]
+    guest = TestClient(client.app, base_url="http://127.0.0.1:32111")
+    joined = guest.post("/join", data={"invite": token}, follow_redirects=False)
+    assert joined.status_code == 302, joined.text
+    room = f"/api/parties/{party['id']}"
+    assert guest.get(room).json()["party"]["viewer_signed_in"] is True
+    assert client.delete(f"/host/api/invites/{invite_id}").status_code == 200
+    assert guest.get(room).json()["party"]["viewer_signed_in"] is True
+    blocked = client.post("/host/api/public/redeem", json={"token": token, "device_name": "Sam"})
+    assert blocked.status_code == 410
+    assert client.post(f"/host/api/invites/{invite_id}/restore", json={}).status_code == 200
+    assert guest.get(room).json()["party"]["viewer_signed_in"] is True
+    assert client.delete(f"/host/api/invites/{invite_id}").status_code == 200
+    monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "0")
+    ended = guest.post(f"/api/stacks/{party['stack_id']}/subs")
+    assert ended.status_code == 401
+    assert "This invite was turned off" in ended.text
+    assert guest.get(room).json()["party"]["viewer_signed_in"] is False
 
 
 def test_status_reports_when_asiair_pulling_is_off(tmp_path, monkeypatch):

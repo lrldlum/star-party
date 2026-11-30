@@ -66,14 +66,16 @@
           <li id="step-share"><a href="#invite-heading">Invite guests</a></li>
         </ol>
 
+        <div id="app-columns">
         <section id="stack-hero" aria-labelledby="stack-heading">
-          <h2 id="stack-heading">Tonight's stack</h2>
+          <h2 id="stack-heading" tabindex="-1">Tonight's stack</h2>
           <div id="stack-list"></div>
-          <p id="stack-empty">No frames stacked yet. Name the party, connect the ASIAIR, and the preview fills this space.</p>
+          <p id="stack-empty">Waiting for the first frames.</p>
         </section>
 
+        <div id="side-rail">
         <section aria-labelledby="party-heading">
-          <h2 id="party-heading">Party</h2>
+          <h2 id="party-heading" tabindex="-1">Party</h2>
           <form id="party-form" method="post" action="/host/api/party" autocomplete="off">
             <label for="party-name">Party name</label>
             <input id="party-name" type="text" maxlength="80" autocomplete="off" required>
@@ -85,7 +87,7 @@
         </section>
 
         <section aria-labelledby="asiair-heading">
-          <h2 id="asiair-heading">ASIAIR</h2>
+          <h2 id="asiair-heading" tabindex="-1">ASIAIR</h2>
           <button id="connect" type="button" class="primary">Connect to ASIAIR</button>
           <p id="asiair-off" class="note" hidden></p>
           <details id="asiair-advanced">
@@ -121,7 +123,7 @@
         </section>
 
         <section aria-labelledby="invite-heading">
-          <h2 id="invite-heading">Invites</h2>
+          <h2 id="invite-heading" tabindex="-1">Invites</h2>
           <form id="invite-form" method="post" action="/host/api/invites" autocomplete="off">
             <label for="invite-label">Label</label>
             <input id="invite-label" type="text" maxlength="80" autocomplete="off" spellcheck="false">
@@ -138,6 +140,8 @@
             <li>No invites yet.</li>
           </ul>
         </section>
+        </div>
+        </div>
 
         <section aria-labelledby="network-heading">
           <h2 id="network-heading">Network</h2>

@@ -111,7 +111,7 @@ export default function PartyRoom() {
 
   // Inline error: a toast line in the title pill for 6 s, never a row that pushes the stage.
   useEffect(() => {
-    if (!error) return;
+    if (!error || /turned off/i.test(error)) return;
     const t = setTimeout(() => setError(""), 6000);
     return () => clearTimeout(t);
   }, [error]);
@@ -246,16 +246,13 @@ export default function PartyRoom() {
   const isLandscape = resolveIsLandscape(win.width, win.height, keyboardOpen, orient.current);
   if (!keyboardOpen) orient.current = { isLandscape, width: win.width };
   const phoneGuest = Platform.OS === "web" && isSameOriginWeb();
-  const previewMark = data?.party?.stack?.preview_url || "";
-  const acceptedNow = data?.party?.stack?.accepted_count ?? 0;
-  const [watchMark, setWatchMark] = useState(() => Date.now());
+  const updatedAt = data?.party?.stack?.preview_updated_at || "";
   const [watchNow, setWatchNow] = useState(() => Date.now());
-  useEffect(() => { setWatchMark(Date.now()); }, [previewMark, acceptedNow]);
   useEffect(() => {
-    if (!phoneGuest) return undefined;
+    if (!phoneGuest || !updatedAt) return undefined;
     const timer = setInterval(() => setWatchNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [phoneGuest]);
+  }, [phoneGuest, updatedAt]);
   const layout = computeLiveStageLayout(win.width, win.height, ins, {
     keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
     watch: phoneGuest,
@@ -323,10 +320,14 @@ export default function PartyRoom() {
   };
   const openTools = () => { setPanel(null); setToolsOpen(true); };
 
-  const watchLine = phoneGuest
-    ? guestWatchLine(stack?.accepted_count ?? 0, (watchNow - watchMark) / 1000)
-    : null;
-  const emptyAction = closed ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
+  const inviteOff = /turned off/i.test(error || "");
+  const stamp = stack?.preview_updated_at ? Date.parse(stack.preview_updated_at) : NaN;
+  const watchLine = inviteOff
+    ? "This invite was turned off. Ask the host for a new QR code."
+    : phoneGuest
+      ? guestWatchLine(stack?.accepted_count ?? 0, Number.isFinite(stamp) ? (watchNow - stamp) / 1000 : null)
+      : null;
+  const emptyAction = inviteOff || closed ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
     : !isMember ? { label: membershipBusy ? "Joining…" : "Join the party", onPress: handleJoin, testID: "stage-join" }
     : phoneGuest ? null
     : { label: "Upload from ASIAIR", onPress: openWizard, testID: "open-wizard" };
@@ -386,6 +387,8 @@ export default function PartyRoom() {
         onZoomedChange={onZoomedChange}
         emptyAction={emptyAction}
         statusLine={watchLine}
+        hideVersion={phoneGuest}
+        fit={phoneGuest}
       />
       {calDone && stack?.before_url ? (
         <>
@@ -535,7 +538,7 @@ export default function PartyRoom() {
 
                   <WatchCard partyId={String(id)} />
 
-                  {!signedIn ? (
+                  {inviteOff ? null : !signedIn ? (
                     <PrimaryButton title="Sign in to join" height={50} onPress={() => { setToolsOpen(false); signIn(); }} testID="sheet-signin" />
                   ) : !isMember && !closed ? (
                     <PrimaryButton title={membershipBusy ? "Joining…" : "Join the party"} height={50} onPress={handleJoin} busy={membershipBusy} testID="sheet-join" />

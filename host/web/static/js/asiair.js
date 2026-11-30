@@ -102,13 +102,14 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
   show(disconnect, connected);
   const connect = byId("connect");
   const pullingOff = asiair.pulling_enabled === false;
+  show(connect, state !== "connected");
   connect.disabled = pullingOff;
   const quiet = pullingOff || (state !== "idle" && state !== "error");
   connect.className = quiet ? "secondary" : "primary";
   const off = byId("asiair-off");
   if (off) {
     off.textContent = pullingOff
-      ? "ASIAIR pulling is off. Turn asiair.enabled on in the host config, then try again."
+      ? "ASIAIR pulling is turned off on this computer. Turn it on, then connect."
       : "";
     show(off, pullingOff);
   }

@@ -75,6 +75,18 @@ def resolve_user(db: Session, request: Request, required: bool = True) -> User |
                 if required:
                     raise HTTPException(status_code=401, detail="Sign in first.")
                 return None
+        if getattr(device, "invite_id", None):
+            from .models import Invite
+            from host.core.invites import INVITE_OFF, revoke_grace
+            invite = db.get(Invite, device.invite_id)
+            revoked = getattr(invite, "revoked_at", None) if invite is not None else None
+            if revoked is not None:
+                if revoked.tzinfo is None:
+                    revoked = revoked.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) >= revoked + revoke_grace():
+                    if required:
+                        raise HTTPException(status_code=401, detail=INVITE_OFF)
+                    return None
         device.last_seen = datetime.now(timezone.utc)
         user = db.get(User, device.user_id)
         if user:

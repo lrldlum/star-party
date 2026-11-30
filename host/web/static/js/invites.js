@@ -150,9 +150,10 @@ function resetRevoke(button, label) {
 function confirmRevoke(id, button, label) {
   if (button.dataset.confirm !== "1") {
     button.dataset.confirm = "1";
-    button.textContent = "Tap again to revoke";
+    const again = window.matchMedia("(pointer: coarse)").matches ? "Tap again to revoke" : "Click again to revoke";
+    button.textContent = again;
     button.classList.add("danger-fill");
-    button.setAttribute("aria-label", `Tap again to revoke invite ${label}`);
+    button.setAttribute("aria-label", `${again} invite ${label}`);
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "secondary revoke-cancel";
@@ -182,6 +183,14 @@ function showUndo(id, label) {
   undo.addEventListener("click", () => restoreInvite(id, undo));
   toast.append(text, undo);
   show(toast, true);
+  const stamp = String(Date.now());
+  toast.dataset.stamp = stamp;
+  window.setTimeout(() => {
+    if (toast.dataset.stamp === stamp) {
+      clear(toast);
+      show(toast, false);
+    }
+  }, 10000);
 }
 
 async function restoreInvite(id, button) {

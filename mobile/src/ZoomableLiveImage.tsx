@@ -53,11 +53,13 @@ type Props = {
   /** Empty stage: primary action (Upload from ASIAIR / Join). */
   emptyAction?: { label: string; onPress: () => void; testID?: string } | null;
   statusLine?: string | null;
+  hideVersion?: boolean;
+  fit?: boolean;
 };
 
 export function ZoomableLiveImage({
   stack, server, partyId, width, height, title = "", scale, hudPadL = 12, hudBottom = 12, isLandscape = false,
-  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine,
+  chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false,
 }: Props) {
   const s = useAsiair();
   const uri = stack?.preview_url ? server + stack.preview_url : null;
@@ -250,7 +252,7 @@ export function ZoomableLiveImage({
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} testID="live-gesture-area">
             <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: (H - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
-              {shown ? <Image source={{ uri: shown }} style={layer} resizeMode="cover" testID="live-preview" /> : null}
+              {shown ? <Image source={{ uri: shown }} style={layer} resizeMode={fit ? "contain" : "cover"} testID="live-preview" /> : null}
               {uri && uri !== shown ? (
                 <Image
                   key={uri}
@@ -274,7 +276,7 @@ export function ZoomableLiveImage({
         </GestureDetector>
       ) : (
         <View style={styles.emptyWrap}>
-          <Text style={styles.empty} testID="live-empty">{empty}</Text>
+          {statusLine ? null : <Text style={styles.empty} testID="live-empty">{empty}</Text>}
           {emptyAction ? (
             <Pressable onPress={emptyAction.onPress} style={styles.emptyBtn} testID={emptyAction.testID ?? "live-empty-action"} accessibilityRole="button">
               <Text style={styles.emptyBtnText}>{emptyAction.label}</Text>
@@ -296,7 +298,7 @@ export function ZoomableLiveImage({
           >
             <Text style={styles.pillText}>
               {zoomLabel(committed)}
-              {zoomed ? <Text> · <Text style={styles.reset}>Reset</Text></Text> : version && W > 300 ? <Text style={{ color: colors.ink3 }}> · v{version}</Text> : null}
+              {zoomed ? <Text> · <Text style={styles.reset}>Reset</Text></Text> : !hideVersion && version && W > 300 ? <Text style={{ color: colors.ink3 }}> · v{version}</Text> : null}
             </Text>
           </Pressable>
           {isLandscape && onToggleChat ? (
@@ -304,7 +306,7 @@ export function ZoomableLiveImage({
               <Icon name="sidebar" size={16} color={colors.ink} />
             </Pressable>
           ) : null}
-          <View style={{ flex: 1 }} pointerEvents="none" />
+          {statusLine ? <Text style={styles.pillText} testID="watching-live">{statusLine}</Text> : <View style={{ flex: 1 }} pointerEvents="none" />}
           <View>
             <Animated.View pointerEvents={zoomed ? "none" : "auto"} style={fitOnly}>
               <Pressable onPress={() => setFullscreen(true)} style={styles.circle} accessibilityRole="button" accessibilityLabel="Open fullscreen live view" testID="live-open-fullscreen" hitSlop={10}>

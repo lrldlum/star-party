@@ -31,6 +31,16 @@ function boot() {
     }
   });
   bindInvites();
+  document.querySelectorAll("#checklist a").forEach((link) => {
+    link.addEventListener("click", () => {
+      const id = (link.getAttribute("href") || "").replace("#", "");
+      const heading = id ? document.getElementById(id) : null;
+      if (heading) {
+        heading.setAttribute("tabindex", "-1");
+        window.setTimeout(() => heading.focus(), 0);
+      }
+    });
+  });
   bindNetwork(onLan, onTunnel);
   bindParty(async (party) => {
     if (latest && party) {
@@ -193,7 +203,8 @@ function renderAll(status) {
   const stacked = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
   renderAsiair(status.asiair || {}, status.ingest || {}, stacked, Date.now());
   renderNetwork(status.network || {});
-  renderStacks(status.stacks || [], Date.now(), status.party || null);
+  const pulledAt = (status.ingest || {}).last_frame_at;
+  renderStacks(status.stacks || [], Date.now(), status.party || null, pulledAt);
   paintChecklist(status);
   paintPills(status);
 }

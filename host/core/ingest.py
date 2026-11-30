@@ -228,6 +228,9 @@ def _engine_upload(stack_id: str, member: dict, frame: PulledFrame) -> None:
     import app.engine_routes as routes
 
     with open(frame.local_path, "rb") as handle:
+        head = handle.read(80)
+        handle.seek(0)
+        routes._host_guards(frame.name, frame.size, str(member.get("id") or ""), head, count_rate=False)
         result = routes._ingest_sync(
             stack_id,
             file=UploadFile(file=handle, filename=frame.name),

@@ -47,6 +47,8 @@ def test_expiry_revoke_max_uses_and_messages():
     redeemed = book.redeem(created["token"], "Sam's laptop", 1, "ab12cd34ef56")
     assert book.token_usable(redeemed["token"])
     book.revoke(created["id"])
+    assert book.token_usable(redeemed["token"])
+    moment["t"] = moment["t"] + timedelta(seconds=11)
     assert not book.token_usable(redeemed["token"])
     try:
         book.redeem(created["token"], "Sam", 1, "ab12")
@@ -165,7 +167,7 @@ def test_http_redeem_404_410_and_rate_limit(tmp_path):
     assert missing.status_code == 404
     assert missing.json()["detail"] == UNKNOWN
     client.delete(f"/host/api/invites/{made.json()['id']}")
-    assert not state.invites.token_usable(device)
+    assert state.invites.token_usable(device)
 
     fresh = client.post("/host/api/invites", json={"max_uses": 1}).json()["token"]
     repeated = "spi_" + "d" * 32

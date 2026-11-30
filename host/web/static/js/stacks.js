@@ -68,7 +68,15 @@ async function saveParty(onSaved) {
   }
 }
 
-export function renderStacks(stacks, nowMs, party) {
+function captionFor(party, count, lastFrameAt, nowMs) {
+  const name = (party && party.target) ? String(party.target) : ((party && party.name) ? String(party.name) : "Tonight's stack");
+  const subs = count === 1 ? "1 sub" : `${count} subs`;
+  if (lastFrameAt == null || count < 1) return `${name} · ${subs}`;
+  const ago = Math.max(0, Math.round((nowMs - Number(lastFrameAt) * 1000) / 1000));
+  return `${name} · ${subs} · updated ${ago}s ago`;
+}
+
+export function renderStacks(stacks, nowMs, party, lastFrameAt) {
   const root = byId("stack-list");
   const seen = new Set();
   (stacks || []).forEach((stack) => {
@@ -89,7 +97,7 @@ export function renderStacks(stacks, nowMs, party) {
       const placeholder = document.createElement("p");
       placeholder.className = "preview-empty";
       placeholder.dataset.waiting = "1";
-      placeholder.textContent = "The first stacked preview appears after 2 frames.";
+      placeholder.textContent = "Waiting for the first frames.";
       const img = document.createElement("img");
       img.className = "preview";
       img.alt = "Latest stack preview";
@@ -112,14 +120,13 @@ export function renderStacks(stacks, nowMs, party) {
       root.append(card);
     }
     const count = Number(stack.subs) || 0;
-    const heading = (party && party.target) ? String(party.target) : ((party && party.name) ? String(party.name) : "Tonight's stack");
-    card.querySelector(".stack-title").textContent = heading;
-    card.querySelector(".stack-subs").textContent = count === 1 ? "1 frame stacked" : `${count} frames stacked`;
+    card.querySelector(".stack-title").hidden = true;
+    card.querySelector(".stack-subs").textContent = captionFor(party, count, lastFrameAt, nowMs);
     const placeholder = card.querySelector(".preview-empty");
     if (placeholder && placeholder.dataset.waiting === "1") {
       placeholder.textContent = count >= 2
         ? "Rendering the first preview…"
-        : "The first stacked preview appears after 2 frames.";
+        : "Waiting for the first frames.";
     }
     const link = card.querySelector(".viewer");
     if (stack.party_id == null) {

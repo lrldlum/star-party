@@ -801,8 +801,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "}catch(e){}})();</script></head><body class=\"join-page\">"
             "<main class=\"join-card\">"
             f"<h1>{title}</h1><p>{detail}</p>{button}"
-            "<p class=\"muted\">No account needed. Your phone joins as a guest.</p>"
-            "</main></body></html>"
+            + ("<p class=\"muted\">No account needed. Your phone joins as a guest.</p>" if offer_join else
+               "<p><a href=\"/host/\">Open the host page</a></p>")
+            + "</main></body></html>"
         )
         return HTMLResponse(body, status_code=status_code)
 
@@ -950,13 +951,18 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         detail = exc.detail if isinstance(exc.detail, str) else "Something went wrong."
         if not wants_html:
             return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=headers)
-        page = _guest_page("", headline="Something went wrong", lede=detail, offer_join=False, status_code=exc.status_code)
+        friendly = {
+            401: "You need to sign in again.",
+            403: "That page is only for the host.",
+            404: "That page isn't here.",
+        }.get(exc.status_code, "Something went wrong. Try the host page.")
+        page = _guest_page("", headline="Something went wrong", lede=friendly, offer_join=False, status_code=exc.status_code)
         if headers:
             page.headers.update(headers)
         return page
 
     from host.core.upload_guard import install_upload_guard
-    install_upload_guard(app, authorize=_upload_authorized)
+    install_upload_guard(app, authorize=_upload_authorized, denial=lambda token: state.invites.denial_detail(token))
     return app
 
 

@@ -170,3 +170,31 @@ def test_six_pulled_frames_stack_well_under_a_minute(tmp_path, monkeypatch):
     client.host_state.asiair.stop()
     assert time.monotonic() - started < 20
     assert status["stacks"][0]["stack_id"] == party["stack_id"]
+
+
+def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from host.core.ingest import _engine_upload, _host_member
+    from host.core.limits import configure_member_rate
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    configure_member_rate(1)
+    try:
+        member = _host_member()
+        for index in range(3):
+            body = _fits()[:-1] + bytes([index + 1])
+            frame = _frame(tmp_path / f"ok-{index}.fits", body, f"ok-{index}.fits")
+            _engine_upload(party["stack_id"], member, frame)
+        junk = tmp_path / "notes.txt"
+        junk.write_bytes(b"not a fits file at all")
+        bad = _frame(junk, junk.read_bytes(), "notes.txt")
+        try:
+            _engine_upload(party["stack_id"], member, bad)
+        except HTTPException as exc:
+            assert exc.status_code == 415
+        else:
+            raise AssertionError("a non-FITS host pull was accepted")
+    finally:
+        configure_member_rate(60)

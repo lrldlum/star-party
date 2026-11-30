@@ -30,7 +30,7 @@ Land the host-app contracts, factories, stubs and entry point on `host-core`, in
 - Docs: Mac signing secrets are only `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APPLE_TEAM_ID`. Brief 04 says QA uses a fake cloudflared. §10.5 and §10.6 describe `scripts/asiair_sim.py` and `scripts/smb_write_sim.py`.
 
 ## Invite sqlite
-Host mode writes invites, guest device-token hashes and revocations into sqlite (`host/core/invite_store.py`). Redeem joins the engine stack, so `POST /api/stacks/{id}/subs/stream` accepts the device token with no manual insert. A new app on the same database still accepts it; a revoked token is 401 after another restart. `host/tests/test_invite_sqlite_stream.py`.
+Host mode writes invites, guest device-token hashes and revocations into sqlite (`host/core/invite_store.py`). Redeem joins the engine stack, so `POST /api/stacks/{id}/subs/stream` accepts the device token with no manual insert. A new app on the same database still accepts it. Revoke blocks new joins at once; the device token keeps working until the undo window ends, then a stream start is 401 with "This invite was turned off". `host/tests/test_invite_sqlite_stream.py`.
 
 ## QA review (a37d340)
 CORE-4 (sqlite device token, `resolve_user`, and the engine stack from `PUT /host/api/party`) is the invite-persistence commit; the stream test checks the frame file inside that stack. CORE-2 is `GET /health`, the same handler as `GET /host/api/health`, and the test requests `/health`. The rest of that review (Windows exclusive bind, flushed console lines, config upload limits, disk recheck, capped copy, tunnel `Cf-Connecting-IP`, POST `/join`, private secrets, atomic master FITS, revoke path, `mac_signing`) is on this branch with tests.
@@ -52,7 +52,7 @@ The second pass counts `stacks[].subs` from the stack manifest and increments `f
 
 The third pass serves a night HTML error page when the browser asks for `text/html`, confirms revoke with "Tap again to revoke" plus Undo, and uses one night muted colour (`#f03a2a`) on the host and the uploader. The host page leads with the stack, then party, ASIAIR, and invites. A phone guest sees the live picture and a plain "Live · N subs" line.
 
-A host pull calls `_ingest_sync` for that frame only. It does not assign `ASYNC_INGEST`, so a guest upload in the same moment stays on the async path. `HostIngest._drain` holds a lock so two status polls cannot ingest the same held frame at once.
+A host pull calls `_ingest_sync` for that frame only. It does not assign `ASYNC_INGEST`, so a guest upload in the same moment stays on the async path. The pull still checks the file name, size, FITS header and disk space, and it does not spend the per-member rate limit. `HostIngest._drain` holds a lock so two status polls cannot ingest the same held frame at once. Revoke blocks new joins at once and signs current guests out only after about 10 seconds, so Undo in that window keeps them signed in.
 
 ## Next
 - `LocalIngest` against a real stack, three synthetic FITS, resume, and sha256 dedupe.

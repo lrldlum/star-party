@@ -77,16 +77,18 @@ export function liveMetaParts(opts: { accepted?: number | null; totalExposureSec
   const sec = opts.totalExposureSec ?? 0;
   if (sec > 0) {
     const mins = Math.round(sec / 60);
-    parts.push(mins >= 60 ? `${(sec / 3600).toFixed(1)} h` : `${mins} min`);
+    parts.push(mins >= 60 ? `${(sec / 3600).toFixed(1)} h total` : `${mins} min total`);
   }
   return parts;
 }
 
-/** Phone guest status. Plain text, not a button. */
-export function guestWatchLine(subs: number, updatedSecondsAgo: number): string {
+/** Phone guest status. Plain text, not a button. Age is omitted until the server has a frame time. */
+export function guestWatchLine(subs: number, updatedSecondsAgo: number | null): string {
   const n = Math.max(0, Math.round(subs));
-  const ago = Math.max(0, Math.round(updatedSecondsAgo));
-  return `Live · ${n} ${n === 1 ? "sub" : "subs"} · updated ${ago}s ago`;
+  if (n <= 0) return "Live · waiting for the first sub";
+  const base = `Live · ${n} ${n === 1 ? "sub" : "subs"}`;
+  if (updatedSecondsAgo == null) return base;
+  return `${base} · updated ${Math.max(0, Math.round(updatedSecondsAgo))}s ago`;
 }
 
 /** Compact one-line status (LIVE · 15 subs · 1.0 h). */

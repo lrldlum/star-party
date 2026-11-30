@@ -671,6 +671,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                 try:
                     _m = StackSession(d).m
                     rendered = int(((_m.get("last_render") or {}).get("version")) or 0)
+                    updated_at = ((_m.get("live_preview") or {}).get("at") or (_m.get("last_render") or {}).get("at"))
                     quick = bool(_m.get("quick_preview"))  # reduced first look before the first light (P2-1)
                     # QA e8cd59c P2-D: how many subs the full-resolution master vs the Live view hold; the app shows the
                     # full-res zoom layer only when it is not behind the Live view.
@@ -678,7 +679,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     preview_subs = (_m.get("live_preview") or {}).get("subs")
                     before = _m.get("before_recal") if (d / "outputs" / "before_recal.png").exists() else None
                 except Exception:
-                    rendered, quick, full_subs, preview_subs, before = 0, False, None, None, None
+                    rendered, quick, full_subs, preview_subs, before, updated_at = 0, False, None, None, None, None
                 has_preview = (d / "outputs" / "preview.png").exists() and (accepted > 0 or quick) and rendered > 0
                 calib = _calibration_counts(d)
                 best = {
@@ -697,6 +698,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "full_url": (f"{live_full_url(st['id'])}&m={int((d / 'outputs' / 'master_linear.npy').stat().st_mtime)}"
                                  if has_preview and (d / "outputs" / "master_linear.npy").exists() else None),
                     "preview_version": rendered if has_preview else None,
+                    "preview_updated_at": updated_at,
                     "full_subs": full_subs,
                     "preview_subs": preview_subs,
                     "before_url": live_before_url(st["id"], before["version"]) if before else None,

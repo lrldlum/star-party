@@ -134,9 +134,6 @@ class SqliteInviteStore:
                 return
             if invite.revoked_at is None:
                 invite.revoked_at = when
-            for device in db.scalars(select(Device).where(Device.invite_id == invite_id)).all():
-                device.token_hash = _dead_hash()
-                device.expires_at = when
             db.commit()
         finally:
             db.close()

@@ -69,8 +69,6 @@ p { margin: 8px 0; }
   .top h1 { font-size: 1.2rem; }
   .top .dimmer-control { flex: 1 1 140px; }
   #logout { margin-left: auto; }
-  .statusbar { flex-wrap: nowrap; overflow-x: auto; }
-  .statusbar a { flex: 0 0 auto; }
 }
 
 .dimmer-control {
@@ -251,9 +249,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; font-size: 1.15rem; }
   width: 100%;
   max-height: 70vh;
   height: auto;
-  aspect-ratio: 3 / 2;
   object-fit: contain;
-  background: #000;
+  background: var(--card);
   border-radius: 12px;
 }
 
@@ -418,4 +415,30 @@ html.dim-40 .veil { opacity: 0.6; }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; }
+}
+
+/* After the base .statusbar rule, so a phone stays one scrolling row. */
+@media (max-width: 720px) {
+  .statusbar { flex-wrap: nowrap; overflow-x: auto; }
+  .statusbar a { flex: 0 0 auto; }
+}
+
+@media (min-width: 1200px) {
+  .wrap { max-width: 1180px; }
+  #app-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(280px, 0.9fr);
+    gap: 16px;
+    align-items: start;
+  }
+  #stack-hero { margin: 0; grid-row: 1 / span 4; }
+  #side-rail { display: flex; flex-direction: column; gap: 0; }
+}
+
+#invite-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#invite-list li p { margin: 0; }
+
+html.night button:not(.primary):not(.danger-fill) {
+  background: #280000;
+  color: var(--text);
 }

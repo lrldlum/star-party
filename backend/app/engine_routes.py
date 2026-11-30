@@ -534,7 +534,7 @@ def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, 
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
-        _schedule_integrate(stack_id, rec["id"])
+        _schedule_live(stack_id, rec["id"], rec.get("sha256") or upload_id or rec["id"])
     if rec.get("status") not in {"failed", "rejected"} and not rec.get("duplicate"):
         from host.core.ingest import note_guest_frame
         note_guest_frame(who)
