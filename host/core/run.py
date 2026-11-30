@@ -288,7 +288,10 @@ def serve(app, sock, state=None) -> None:
 
     raise_open_file_limit()
 
-    from host.core.http_limits import HeaderWatchProtocol
+    from host.core.http_limits import HeaderWatchProtocol, bind_connection_limits
+
+    if state is not None:
+        bind_connection_limits(state)
     from host.core.lan_bind import LanListener
 
     port = chosen_port(sock)

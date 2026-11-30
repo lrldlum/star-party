@@ -1031,10 +1031,11 @@ def test_a_failed_temp_file_does_not_keep_the_slot(monkeypatch):
             raise OSError(code, "full")
         return boom
 
-    for code in (errno.ENOSPC, errno.EMFILE):
+    for code in (errno.ENOSPC, errno.EMFILE, errno.ENFILE):
         monkeypatch.setattr(tempfile, "mkstemp", fail(code))
         for _ in range(35):
-            _run_guard(guard, scope, body)
+            sent = _run_guard(guard, scope, body)
+            assert sent and sent[0]["status"] == 503, code
         assert _SLOTS.counts() == {"host": 0, "tunnel": 0, "lan": 0}, code
     monkeypatch.undo()
     sent = _run_guard(guard, scope, body)
@@ -1135,7 +1136,7 @@ def test_ipv6_in_one_prefix_shares_one_bucket_and_tunnel_unknown_is_not_loopback
     lan = dict(tunnel, server=("127.0.0.1", 80))
     assert pool_for(lan, 9000) == ("lan", "127.0.0.1")
     host = dict(tunnel, path="/host/api/session")
-    assert pool_for(host, 9000) == ("host", "host")
+    assert pool_for(host, 111, 9000) == ("host", "127.0.0.1")
     public = dict(tunnel, path="/host/api/public/redeem")
     assert pool_for(public, 9000) == ("tunnel", "tunnel-unknown")
 
@@ -1186,7 +1187,7 @@ def test_tunnel_stalls_do_not_block_the_host_or_a_lan_upload(monkeypatch, tmp_pa
     lan_sock.bind(("127.0.0.1", 0))
     tunnel_port = tunnel_sock.getsockname()[1]
     lan_port = lan_sock.getsockname()[1]
-    app = UploadCap(api, cap_bytes=8 * 1024 * 1024, tunnel_port=tunnel_port)
+    app = UploadCap(api, cap_bytes=8 * 1024 * 1024, tunnel_port=tunnel_port, host_port=lan_port)
     server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
     thread = threading.Thread(target=lambda: server.run(sockets=[tunnel_sock, lan_sock]), daemon=True)
     thread.start()
@@ -1213,11 +1214,13 @@ def test_tunnel_stalls_do_not_block_the_host_or_a_lan_upload(monkeypatch, tmp_pa
         assert _http_responses(data)[0][0] == 503
 
         def post(port, path):
+            auth = "" if path.endswith("/session") else "Authorization: Bearer host-key\r\n"
             raw = (
                 f"POST {path} HTTP/1.1\r\n"
                 "Host: 127.0.0.1\r\n"
                 "Content-Length: 2\r\n"
                 "Content-Type: application/json\r\n"
+                f"{auth}"
                 "Connection: close\r\n"
                 "\r\n"
                 "{}"
@@ -1229,9 +1232,9 @@ def test_tunnel_stalls_do_not_block_the_host_or_a_lan_upload(monkeypatch, tmp_pa
             finally:
                 client.close()
 
-        assert post(tunnel_port, "/host/api/session") == 200
-        assert post(tunnel_port, "/host/api/invites") == 200
-        assert post(tunnel_port, "/host/api/network/tunnel") == 200
+        assert post(lan_port, "/host/api/session") == 200
+        assert post(lan_port, "/host/api/invites") == 200
+        assert post(lan_port, "/host/api/network/tunnel") == 200
         assert post(lan_port, "/api/stacks/abc/subs") == 200
         # A LAN stall is a different pool, so it is not refused while the tunnel is full.
         lan_stall = _open_stall(lan_port, "/api/diag/events", 2000)
@@ -1247,67 +1250,99 @@ def test_tunnel_stalls_do_not_block_the_host_or_a_lan_upload(monkeypatch, tmp_pa
         reset_body_slots()
 
 
-def test_nine_host_stalls_do_not_fill_the_lan_pool(monkeypatch):
-    """The host budget is 8. The ninth host body is 503, and a LAN upload still fits."""
-    import socket
-    import threading
-
-    import uvicorn
-    from fastapi import FastAPI, Request
-
-    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "5")
+def test_off_machine_host_stalls_take_no_slots(monkeypatch):
+    """A LAN or tunnel stall on /host/api/session is refused before a slot is charged."""
     monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.2")
-    from host.core.upload_guard import UploadCap, reset_body_slots
+    from host.core.upload_guard import UploadCap, _SLOTS, reset_body_slots
 
     reset_body_slots()
-    api = FastAPI()
 
-    @api.post("/host/api/session")
-    async def session(request: Request):
-        await request.body()
-        return {"ok": True}
+    async def inner(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
 
-    @api.post("/api/diag/events")
-    async def diag(request: Request):
-        await request.body()
-        return {"ok": True}
+    guard = UploadCap(inner, host_port=80, tunnel_port=9000)
 
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    app = UploadCap(api, cap_bytes=1024 * 1024)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
-    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
-    thread.start()
-    deadline = time.time() + 5
-    while time.time() < deadline and not server.started:
-        time.sleep(0.02)
-    held = []
-    try:
-        assert server.started
-        for _ in range(8):
-            held.append(_open_stall(port, "/host/api/session", 80))
-        time.sleep(0.45)
-        extra = _open_stall(port, "/host/api/session", 80)
-        held.append(extra)
-        assert _http_responses(_read_for(extra, 1.0))[0][0] == 503
-        raw = (
-            "POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-            "Content-Length: 13\r\nConnection: close\r\n\r\n"
-            '{"events":[]}'
-        ).encode()
-        client = socket.create_connection(("127.0.0.1", port), timeout=2)
-        try:
-            client.sendall(raw)
-            assert _http_responses(_read_for(client, 2.0))[0][0] == 200
-        finally:
-            client.close()
-    finally:
-        for client in held:
-            client.close()
-        server.should_exit = True
-        thread.join(timeout=3)
-        reset_body_slots()
+    async def stall(client, server, path="/host/api/session"):
+        scope = {
+            "type": "http", "method": "POST", "path": path,
+            "headers": [(b"content-length", b"80")],
+            "query_string": b"", "client": client, "server": server,
+        }
+
+        async def receive():
+            await asyncio.sleep(30)
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        await guard(scope, receive, send)
+        return sent
+
+    async def scenario():
+        for index in range(8):
+            sent = await stall(("10.1.1.8", 1), ("127.0.0.1", 80))
+            assert sent and sent[0]["status"] == 403, index
+            sent = await stall(("127.0.0.1", 1), ("127.0.0.1", 9000))
+            assert sent and sent[0]["status"] == 403, index
+        return _SLOTS.counts()
+
+    assert asyncio.run(scenario()) == {"host": 0, "tunnel": 0, "lan": 0}
+
+
+def test_health_stays_open_and_a_signed_out_get_is_not_a_403():
+    """Health is the probe from anywhere. A signed-out GET has no body, so the route answers.
+
+    An unsigned POST still stops before the body is read. Refusing that GET would
+    turn the host page's sign-in check from 401 into 403.
+    """
+    from host.core.upload_guard import UploadCap
+
+    seen = {"receive": 0}
+
+    async def inner(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    guard = UploadCap(inner, host_port=80, tunnel_port=9000)
+
+    async def call(method, path, client, server, *, body=False):
+        scope = {
+            "type": "http", "method": method, "path": path,
+            "headers": [(b"content-length", b"40")] if body else [],
+            "query_string": b"", "client": client, "server": server,
+        }
+        sent = []
+
+        async def receive():
+            seen["receive"] += 1
+            return {"type": "http.request", "body": b'{"password":"x"}', "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        await guard(scope, receive, send)
+        return sent
+
+    async def scenario():
+        lan_health = await call("GET", "/host/api/health", ("10.4.4.4", 1), ("10.4.4.4", 80))
+        origin_health = await call("GET", "/host/api/health", ("127.0.0.1", 1), ("127.0.0.1", 9000))
+        status = await call("GET", "/host/api/status", ("127.0.0.1", 1), ("127.0.0.1", 80))
+        before = seen["receive"]
+        posted = await call(
+            "POST", "/host/api/invites", ("127.0.0.1", 1), ("127.0.0.1", 80), body=True,
+        )
+        return lan_health, origin_health, status, before, posted, seen["receive"]
+
+    lan_health, origin_health, status, before, posted, after = asyncio.run(scenario())
+    assert lan_health[0]["status"] == 200
+    assert origin_health[0]["status"] == 200
+    assert status[0]["status"] == 200
+    assert posted[0]["status"] == 403
+    assert after == before
 
 
 def _header_server(monkeypatch, app):
@@ -1459,3 +1494,29 @@ def test_the_next_connection_past_the_address_cap_is_refused(monkeypatch):
         server.should_exit = True
         thread.join(timeout=3)
         reset_connection_caps()
+
+
+def test_tunnel_port_is_read_on_each_request():
+    """A re-picked origin port changes both body classification and the connection exemption."""
+    from types import SimpleNamespace
+
+    from host.core.http_limits import bind_connection_limits, peer_cap_applies
+    from host.core.upload_guard import UploadCap, pool_for
+
+    state = SimpleNamespace(port=80, tunnel_origin_port=9000)
+    guard = UploadCap(lambda *_args: None, tunnel_port=lambda: state.tunnel_origin_port, host_port=lambda: state.port)
+    bind_connection_limits(state)
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/diag/events", "headers": [],
+        "client": ("127.0.0.1", 4), "server": ("127.0.0.1", 9000),
+    }
+    try:
+        assert pool_for(scope, guard._tunnel(), guard._host())[0] == "tunnel"
+        assert peer_cap_applies(9000, "127.0.0.1") is False
+        state.tunnel_origin_port = 2222
+        assert pool_for(scope, guard._tunnel(), guard._host())[0] == "lan"
+        assert peer_cap_applies(9000, "127.0.0.1") is True
+        assert peer_cap_applies(80, "127.0.0.1") is False
+        assert peer_cap_applies(80, "10.1.1.9") is True
+    finally:
+        bind_connection_limits(None)

@@ -1062,12 +1062,15 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             page.headers.update(headers)
         return page
 
+    from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
+    bind_connection_limits(state)
     install_upload_guard(
         app,
         authorize=_upload_authorized,
         denial=lambda token: state.invites.denial_detail(token),
-        tunnel_port=getattr(state, "tunnel_origin_port", None),
+        tunnel_port=lambda: getattr(state, "tunnel_origin_port", None),
+        host_port=lambda: getattr(state, "port", None),
     )
     return app
 
