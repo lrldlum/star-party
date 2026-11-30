@@ -866,8 +866,8 @@ def _config_monitor(path, live: dict, free_fn, air, *, interval_s: float):
     return monitor
 
 
-def test_raising_min_free_resumes_pulling_without_a_page(tmp_path):
-    """A saved config that lowers the free-space reserve must lift a pause with nothing queued."""
+def test_lowering_min_free_resumes_pulling_without_a_page(tmp_path):
+    """Lowering min_free_gb, the free-space reserve, must lift a pause with nothing queued."""
     air = _ResumeAir()
     live = {"disk_cap_gb": 0, "min_free_gb": 1}
     monitor = _config_monitor(tmp_path, live, lambda _path: 0, air, interval_s=30)
@@ -904,6 +904,70 @@ def test_raising_the_disk_cap_resumes_pulling_without_a_page(tmp_path):
         started = time.monotonic()
         assert air.resumed.wait(2.0)
         assert time.monotonic() - started < 2.0
+        assert air.reason is None
+    finally:
+        monitor.stop()
+
+
+def test_a_full_disk_pauses_within_two_seconds_of_start(tmp_path):
+    """A host that starts on a full disk pauses on the first look, without a status or ingest call."""
+    from host.core.disk import DiskMonitor
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "big.bin").write_bytes(b"x" * 1000)
+    air = _ResumeAir()
+    monitor = DiskMonitor(
+        data,
+        lambda: {"disk_cap_gb": 100 / (2 ** 30), "min_free_gb": 0},
+        lambda _path: 10 ** 15,
+        air,
+        interval_s=30,
+    )
+    assert air.reason is None
+    monitor.start()
+    try:
+        started = time.monotonic()
+        deadline = started + 2
+        while time.monotonic() < deadline and air.reason != "disk_full":
+            time.sleep(0.05)
+        assert air.reason == "disk_full"
+        assert time.monotonic() - started < 2
+    finally:
+        monitor.stop()
+
+
+def test_status_polls_do_not_keep_a_deleted_cap_pause_past_the_interval(tmp_path):
+    """Polling the way /status does must not make a later full tick reuse a stale size."""
+    from host.core.disk import DiskMonitor
+
+    data = tmp_path / "data"
+    data.mkdir()
+    blob = data / "big.bin"
+    blob.write_bytes(b"x" * 1000)
+    air = _ResumeAir()
+    interval = 2.0
+    monitor = DiskMonitor(
+        data,
+        lambda: {"disk_cap_gb": 100 / (2 ** 30), "min_free_gb": 0},
+        lambda _path: 10 ** 15,
+        air,
+        interval_s=interval,
+    )
+    # The open page. /host/api/status calls snapshot() and that scan stamps _used_at.
+    assert monitor.snapshot()["full"] is True
+    assert air.reason == "disk_full"
+    monitor.start()
+    try:
+        polls_until = time.monotonic() + 0.3
+        while time.monotonic() < polls_until:
+            monitor.snapshot()
+            time.sleep(0.05)
+        assert air.reason == "disk_full"
+        blob.unlink()
+        started = time.monotonic()
+        assert air.resumed.wait(interval)
+        assert time.monotonic() - started < interval
         assert air.reason is None
     finally:
         monitor.stop()
