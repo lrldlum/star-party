@@ -288,6 +288,7 @@ def serve(app, sock, state=None) -> None:
 
     raise_open_file_limit()
 
+    from host.core.http_limits import HeaderWatchProtocol
     from host.core.lan_bind import LanListener
 
     port = chosen_port(sock)
@@ -299,6 +300,7 @@ def serve(app, sock, state=None) -> None:
         access_log=False,
         proxy_headers=False,
         timeout_graceful_shutdown=1,
+        http=HeaderWatchProtocol,
     )
     server = uvicorn.Server(config)
     if state is not None:

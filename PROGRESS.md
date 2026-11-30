@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-30 (host-followups-1: a body stall closes, a lying diag body stays closed, a bad sidecar sha is not trusted; live not touched)
+Last updated: 2026-11-30 (host-followups-1: a leaked stall slot cannot stick, and one origin cannot fill the host; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -17,6 +17,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
 - **A slow small body answered 400, and a rebuilt light was stacked twice.** A normal upload waits up to 30 s between chunks. Content-Length together with Transfer-Encoding is 400. Rebuilding a light does not edit the file, and an old `<sha>.json` is deleted when the spool name changes.
 - **A cap pause that a page had polled took about 50 s to notice deleted files, and a full disk waited 30 s to pause.** The disk loop's full tick always recounts, so a /status scan cannot make it reuse a stale size. The first look is about a second after start. Lowering `min_free_gb` is what lifts a reserve pause.
 - **A body that never arrived held the connection, and a sidecar sha of all zeros was trusted.** The idle timer starts at the first read on every body, including JSON. Past 64 waiting bodies, or 8 from one address, the next one is 503. Startup raises the open-file limit. A recovered sidecar sha has to match the file.
+- **A failed temp file kept its stall slot, and tunnel stalls blocked host sign-in.** The slot is released if creating the temp file fails, and one held past the idle timer is reclaimed. Host routes have 8 slots of their own. Tunnel and LAN each have 32. A slot is charged only after the body has been pending for a second. Headers that never finish are closed, and one address can hold only 32 open connections.
 - **Quit called os._exit while the ASIAIR thread was still up, so the tunnel was not stopped.** The puller is joined and Quit returns. A stuck pool thread may still os._exit, but only after the tunnel is stopped, the spool is fsynced, and the log is flushed.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).
