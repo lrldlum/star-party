@@ -556,7 +556,7 @@ def test_disk_full_keeps_the_frame_until_the_pause_lifts(tmp_path, monkeypatch):
     assert sink.status().paused_reason == "disk_full"
     air.resume()
     deadline = time.monotonic() + 3
-    while time.monotonic() < deadline and not (calls["n"] >= 2 and sink.status().uploaded >= 1):
+    while time.monotonic() < deadline and sink.status().uploaded < 1:
         time.sleep(0.05)
     assert calls["n"] == 2
     assert sink.status().uploaded == 1
@@ -589,6 +589,137 @@ def test_a_rejected_frame_is_logged_and_the_spool_is_removed(tmp_path, monkeypat
     assert not spool.exists()
     assert "not a light" in (sink.status().last_error or "")
     assert any("rejected" in record.message for record in caplog.records)
+
+
+def test_a_short_outage_is_not_dropped_after_five_tries(tmp_path, monkeypatch):
+    """Retry-After must not make five failures throw the light away in a few minutes."""
+    from fastapi import HTTPException
+
+    calls = {"n": 0}
+
+    def flaky(stack_id, member, frame):
+        calls["n"] += 1
+        if calls["n"] <= 6:
+            raise HTTPException(503, "try again", headers={"Retry-After": "0"})
+        return None
+
+    monkeypatch.setattr("host.core.ingest._engine_upload", flaky)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    sink = HostIngest(client.host_state)
+    frame = _frame(tmp_path / "outage.fits", _fits(), "outage.fits")
+    sink.accept(frame)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and sink.status().uploaded < 1:
+        time.sleep(0.05)
+    assert calls["n"] >= 7
+    assert sink.status().uploaded == 1
+    from host.core.ingest import _INGEST_GIVE_UP_S
+    assert _INGEST_GIVE_UP_S >= 30 * 60
+
+
+def test_give_up_logs_and_forgets_the_attempt(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from fastapi import HTTPException
+
+    def down(stack_id, member, frame):
+        raise HTTPException(503, "try again", headers={"Retry-After": "0"})
+
+    monkeypatch.setattr("host.core.ingest._INGEST_GIVE_UP_S", 0)
+    monkeypatch.setattr("host.core.ingest._engine_upload", down)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    sink = HostIngest(client.host_state)
+    frame = _frame(tmp_path / "down.fits", _fits(), "down.fits")
+    spool = client.host_state.data_dir / "spool" / "queued" / f"{frame.sha256}.fits"
+    with caplog.at_level(logging.WARNING, logger="stacktogether.host"):
+        sink.accept(frame)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and spool.exists():
+            time.sleep(0.05)
+    assert not spool.exists()
+    assert frame.sha256 not in sink._attempts
+    assert any("gave up" in record.message and "down.fits" in record.message for record in caplog.records)
+
+
+def test_a_disk_full_hold_shows_on_the_sink_status(tmp_path, monkeypatch):
+    from host.contracts.asiair import AsiairStatus
+
+    class Air:
+        def status(self):
+            return AsiairStatus(paused_reason="disk_full")
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    client.host_state.asiair = Air()
+    sink = HostIngest(client.host_state)
+    sink.accept(_frame(tmp_path / "held.fits", _fits(), "held.fits"))
+    assert sink.status().paused_reason == "disk_full"
+
+
+def test_a_held_queue_does_not_poll_every_50ms(tmp_path, monkeypatch):
+    from host.contracts.asiair import AsiairStatus
+
+    class Air:
+        def status(self):
+            return AsiairStatus(paused_reason="disk_full")
+
+    sleeps: list[float] = []
+    real_sleep = time.sleep
+
+    def spy(seconds: float) -> None:
+        sleeps.append(seconds)
+        real_sleep(0)
+
+    monkeypatch.setattr("host.core.ingest.time.sleep", spy)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    client.host_state.asiair = Air()
+    sink = HostIngest(client.host_state)
+    sink.accept(_frame(tmp_path / "wait.fits", _fits(), "wait.fits"))
+    real_sleep(0.2)
+    assert 0.05 not in sleeps
+
+
+def test_the_sha_claim_does_not_hold_the_ingest_lock_while_reading(tmp_path, monkeypatch):
+    import app.engine_routes as routes
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    holding = threading.Event()
+    got_lock = threading.Event()
+    real_open = routes._open
+
+    def slow_open(stack_id):
+        holding.set()
+        time.sleep(0.3)
+        return real_open(stack_id)
+
+    def other() -> None:
+        assert holding.wait(2)
+        if routes._ingest_lock.acquire(timeout=0.1):
+            got_lock.set()
+            routes._ingest_lock.release()
+
+    monkeypatch.setattr(routes, "_open", slow_open)
+    thread = threading.Thread(target=other)
+    thread.start()
+    routes._claim_pending(party["stack_id"], "abc" * 21 + "a")
+    thread.join(2)
+    routes._clear_pending(party["stack_id"], "abc" * 21 + "a")
+    assert got_lock.is_set()
+
+
+def test_a_new_light_resets_the_restack_failure_count(monkeypatch):
+    import app.engine_routes as routes
+
+    monkeypatch.setattr(routes, "_integrate_worker", lambda stack_id: None)
+    stack_id = "ab" * 6
+    routes._integrate_state[stack_id] = {"pending": None, "running": False, "fails": 2}
+    routes._schedule_integrate(stack_id, "sub-1")
+    assert routes._integrate_state[stack_id]["fails"] == 0
+    routes._integrate_state.pop(stack_id, None)
 
 
 def test_two_inits_of_one_database_do_not_both_create_users(tmp_path, monkeypatch):

@@ -510,20 +510,27 @@ def _claim_pending(stack_id: str, key: str) -> dict | None:
 
     Returns the existing record when the sha is already stored or already claimed, and does not
     replace that claim. The caller must not clear a claim it does not own.
+
+    The manifest is read before the lock. The claim itself stays inside the lock, and
+    ``_store_sub`` checks the sha again, so two callers still cannot both store it.
     """
+    try:
+        stored = _open(stack_id)
+    except Exception:
+        stored = None
+    already = None
+    if stored is not None:
+        for sub in stored.m["subs"].values():
+            if sub.get("sha256") == key and not sub.get("ingest_error"):
+                already = {**sub, "duplicate": True}
+                break
     with _ingest_lock:
-        try:
-            stored = _open(stack_id)
-        except Exception:
-            stored = None
-        if stored is not None:
-            for sub in stored.m["subs"].values():
-                if sub.get("sha256") == key and not sub.get("ingest_error"):
-                    return {**sub, "duplicate": True}
         bucket = _inflight.setdefault(stack_id, {})
         existing = bucket.get(key)
         if existing:
             return {**existing, "duplicate": True}
+        if already is not None:
+            return already
         bucket[key] = {"id": key, "status": "sync", "sha256": key}
         return None
 
@@ -1324,6 +1331,7 @@ def _schedule_integrate(stack_id: str, sid: str) -> None:
         st = _integrate_state.setdefault(stack_id, {"pending": None, "running": False})
         if stopping(stack_id):
             return
+        st["fails"] = 0  # a newly accepted light gets a fresh retry budget
         st["pending"] = "*" if st["pending"] == "*" else sid  # a full restack is not narrowed to one channel
         if st["running"]:
             return

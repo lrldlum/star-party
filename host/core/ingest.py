@@ -81,8 +81,8 @@ class LocalIngest:
 
 # Two lights register at once, matching the async ingest workers. The pull thread only queues.
 _INGEST_WORKERS = 2
-# A disk-full or 5xx answer is tried again. After this many real attempts the spool is dropped.
-_INGEST_ATTEMPTS = 5
+# Keep retrying a 503/507 for at least half an hour. Five tries at Retry-After 60 s was only about 5 min.
+_INGEST_GIVE_UP_S = 30 * 60
 
 
 class HostIngest:
@@ -102,8 +102,9 @@ class HostIngest:
         self._queue: list[PulledFrame] = []
         self._deferred: list[tuple[float, PulledFrame]] = []
         self._attempts: dict[str, int] = {}
+        self._first_failure: dict[str, float] = {}
         self._workers = 0
-        self._drain_lock = threading.Lock()
+        self._wake = threading.Condition()
         self._recover()
 
     def _drop_spool(self, frame: PulledFrame) -> None:
@@ -119,26 +120,31 @@ class HostIngest:
             self._inner.stop()
 
     def status(self) -> SinkStatus:
-        with self._drain_lock:
+        with self._wake:
             self._enqueue_waiting_locked()
             self._ensure_workers_locked()
             queued = len(self._waiting) + len(self._queue) + len(self._deferred)
+            held = self._disk_full_paused()
+            if not held:
+                self._wake.notify_all()
         base = self._inner.status() if self._inner is not None else self._status
         error = self._status.last_error if queued else base.last_error
-        paused = self._status.paused_reason or base.paused_reason
+        paused = "disk_full" if held else (self._status.paused_reason or base.paused_reason)
         return replace(base, queued=queued, last_error=error, paused_reason=paused)
 
     def accept(self, frame: PulledFrame) -> None:
         """Queue one pulled frame and return. The next pull does not wait for ingest."""
         owned = self._own(frame)
-        with self._drain_lock:
+        with self._wake:
             self._enqueue_waiting_locked()
             if self._bind() is None:
                 self._waiting[owned.sha256] = owned
                 self._status.last_error = "Open a party so frames can be stacked."
                 self._status.queued = len(self._waiting) + len(self._queue) + len(self._deferred)
+                self._wake.notify_all()
                 return
             self._queue.append(owned)
+            self._wake.notify_all()
             self._ensure_workers_locked()
 
     def _hold(self, frame: PulledFrame) -> None:
@@ -163,8 +169,9 @@ class HostIngest:
 
     def _drain(self) -> None:
         """Move held frames onto the worker queue. The lock keeps two polls from queueing the same frame."""
-        with self._drain_lock:
+        with self._wake:
             self._enqueue_waiting_locked()
+            self._wake.notify_all()
             self._ensure_workers_locked()
 
     def _enqueue_waiting_locked(self) -> None:
@@ -204,42 +211,59 @@ class HostIngest:
             return self._queue.pop(0)
         return None
 
+    def _wake_timeout_locked(self) -> float | None:
+        """How long to sleep until the next deferred frame. None waits until notify."""
+        if self._disk_full_paused() or not self._deferred:
+            return None
+        soonest = min(ready for ready, _frame in self._deferred)
+        return max(0.0, soonest - time.monotonic())
+
     def _worker(self) -> None:
         while True:
-            with self._drain_lock:
-                self._enqueue_waiting_locked()
-                frame = self._next_frame_locked()
-                if frame is None:
+            with self._wake:
+                while True:
+                    self._enqueue_waiting_locked()
+                    frame = self._next_frame_locked()
+                    if frame is not None:
+                        break
                     if not self._queue and not self._deferred and not self._waiting:
                         self._workers -= 1
                         return
-            if frame is None:
-                time.sleep(0.05)
-                continue
+                    self._wake.wait(self._wake_timeout_locked())
             self._ingest_queued(frame)
 
     def _defer(self, frame: PulledFrame, delay: float) -> None:
-        with self._drain_lock:
+        with self._wake:
             self._deferred.append((time.monotonic() + max(0.0, delay), frame))
+            self._wake.notify_all()
             self._ensure_workers_locked()
 
     def _ingest_queued(self, frame: PulledFrame) -> None:
         inner = self._bind()
         if inner is None:
-            with self._drain_lock:
+            with self._wake:
                 self._waiting[frame.sha256] = frame
                 self._status.last_error = "Open a party so frames can be stacked."
+                self._wake.notify_all()
             return
         try:
             owned = inner.accept(frame)
         except SinkRetryable as exc:
             self._status = inner.status()
             self._remember_subs()
+            now = time.monotonic()
+            started = self._first_failure.setdefault(frame.sha256, now)
             attempts = self._attempts.get(frame.sha256, 0) + 1
             self._attempts[frame.sha256] = attempts
+            elapsed = now - started
             disk_full = "disk is full" in str(exc).lower() or exc.retry_after_s == 60.0
-            if attempts >= _INGEST_ATTEMPTS:
-                log.warning("host ingest gave up on %s after %s tries: %s", frame.name, attempts, exc)
+            if not (disk_full and self._disk_full_paused()) and elapsed >= _INGEST_GIVE_UP_S:
+                log.warning(
+                    "host ingest gave up on %s after %s tries over %.0f s: %s",
+                    frame.name, attempts, elapsed, exc,
+                )
+                self._attempts.pop(frame.sha256, None)
+                self._first_failure.pop(frame.sha256, None)
                 self._drop_spool(frame)
                 return
             if disk_full and self._disk_full_paused():
@@ -250,7 +274,7 @@ class HostIngest:
             if disk_full:
                 self._status.paused_reason = "disk_full"
             delay = exc.retry_after_s if exc.retry_after_s is not None else min(0.05 * (2 ** (attempts - 1)), 2.0)
-            log.warning("host ingest will retry %s (%s/%s): %s", frame.name, attempts, _INGEST_ATTEMPTS, exc)
+            log.warning("host ingest will retry %s (try %s, %.0f s so far): %s", frame.name, attempts, elapsed, exc)
             self._defer(frame, delay)
             return
         except SinkRejected as exc:
