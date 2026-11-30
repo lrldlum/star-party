@@ -1063,7 +1063,12 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         return page
 
     from host.core.upload_guard import install_upload_guard
-    install_upload_guard(app, authorize=_upload_authorized, denial=lambda token: state.invites.denial_detail(token))
+    install_upload_guard(
+        app,
+        authorize=_upload_authorized,
+        denial=lambda token: state.invites.denial_detail(token),
+        tunnel_port=getattr(state, "tunnel_origin_port", None),
+    )
     return app
 
 

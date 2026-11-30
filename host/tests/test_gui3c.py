@@ -1417,6 +1417,38 @@ def test_migrating_an_old_spool_name_leaves_nothing_to_quarantine(tmp_path, monk
     assert _same_sha_count(party, frame.sha256) == 1
 
 
+def test_a_sidecar_with_the_wrong_sha_is_not_stacked_under_that_sha(tmp_path, monkeypatch):
+    """A valid sidecar whose sha256 is 000…0 must not become the light's identity."""
+    import hashlib
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    body = bytearray(_fits())
+    body[-1] = 17
+    real = hashlib.sha256(body).hexdigest()
+    zeros = "0" * 64
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    (queued / f"{real}.fits").write_bytes(bytes(body))
+    sidecar = {
+        "name": "wrong.fits",
+        "size": len(body),
+        "sha256": zeros,
+        "frame_type": "light",
+        "remote_key": "wrong.fits",
+        "mtime": time.time(),
+        "rig": "default",
+    }
+    (queued / f"{real}.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    sink = HostIngest(client.host_state)
+    sink.start()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and _same_sha_count(party, real) < 1 and _same_sha_count(party, zeros) < 1:
+        time.sleep(0.05)
+    assert _same_sha_count(party, zeros) == 0
+    assert _same_sha_count(party, real) == 1
+
+
 def test_a_frame_that_cannot_be_rebuilt_is_still_quarantined(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     _open(client)

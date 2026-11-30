@@ -11,9 +11,11 @@ the cap is 413, and the route is not called.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import tempfile
+import threading
 
 _CHUNK = 64 * 1024
 _JSON_CAP = 64 * 1024
@@ -22,7 +24,14 @@ _DIAG_CAP = 256 * 1024
 _PHOTO_CAP = 8 * 1024 * 1024
 # A phone on a weak link can pause for several seconds between two halves of a small body.
 # Only a body that is still short at EOF, or after this idle gap, is a 400.
+# The timer starts at the first read, before any byte arrives.
 _BODY_IDLE_S = 30.0
+# A lying diag body at or under this size is answered as soon as those bytes are in hand.
+_DIAG_LIE_MAX = 240 * 1024
+# Stalls hold a connection open. Past these caps the next one is 503 and the socket is closed.
+_BODY_SLOTS = 64
+_BODY_SLOTS_PER_IP = 8
+_BUSY = "The host is busy. Try again in a moment."
 
 # Filled in by the guard for the request it just handled. Tests read these.
 peak_buffered = 0
@@ -127,6 +136,112 @@ def _announced_length(declared: str | None) -> int | None:
         return None
 
 
+def body_idle_s() -> float:
+    """How long a body read waits for the next byte. Tests set STARPARTY_BODY_IDLE_S."""
+    raw = os.environ.get("STARPARTY_BODY_IDLE_S")
+    if raw:
+        try:
+            return max(0.05, float(raw))
+        except ValueError:
+            pass
+    return _BODY_IDLE_S
+
+
+class _BodySlots:
+    """How many body reads are waiting. A finished body releases its slot before the route runs."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._total = 0
+        self._by_ip: dict[str, int] = {}
+
+    def take(self, ip: str) -> bool:
+        with self._lock:
+            if self._total >= _BODY_SLOTS or self._by_ip.get(ip, 0) >= _BODY_SLOTS_PER_IP:
+                return False
+            self._total += 1
+            self._by_ip[ip] = self._by_ip.get(ip, 0) + 1
+            return True
+
+    def give(self, ip: str) -> None:
+        with self._lock:
+            self._total = max(0, self._total - 1)
+            left = self._by_ip.get(ip, 0) - 1
+            if left <= 0:
+                self._by_ip.pop(ip, None)
+            else:
+                self._by_ip[ip] = left
+
+    def reset(self) -> None:
+        with self._lock:
+            self._total = 0
+            self._by_ip.clear()
+
+
+_SLOTS = _BodySlots()
+
+
+def reset_body_slots() -> None:
+    _SLOTS.reset()
+
+
+def _loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host in {"localhost", "127.0.0.1", "::1"}
+
+
+def _global_unicast(text: str) -> str | None:
+    try:
+        parsed: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(text.strip())
+    except ValueError:
+        return None
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    if not parsed.is_global or parsed.is_multicast or parsed.is_unspecified:
+        return None
+    return str(parsed)
+
+
+def body_client_ip(scope, tunnel_port: int | None) -> str:
+    """Peer address, or CF-Connecting-IP when cloudflared is on its own loopback port.
+
+    Tunnel guests share one peer. The header is used only for that hop, so a forged
+    header on the main port cannot split the per-IP stall cap.
+    """
+    client = scope.get("client") or (None, None)
+    peer = str(client[0]) if client and client[0] else "unknown"
+    if tunnel_port is None or not _loopback(peer):
+        return peer
+    server = scope.get("server") or (None, None)
+    try:
+        port = int(server[1])
+    except (TypeError, ValueError):
+        return peer
+    if port != int(tunnel_port):
+        return peer
+    connecting = (_header_map(scope).get("cf-connecting-ip") or "").split(",")[0].strip()
+    return _global_unicast(connecting) or peer
+
+
+def _read_file(path: str) -> bytes:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return b""
+
+
+def _diag_body_is_a_lie(blob: bytes) -> bool:
+    """True when these bytes are not a diag events object. The route would answer 422."""
+    try:
+        parsed = json.loads(blob or b"{}")
+    except ValueError:
+        return True
+    return not isinstance(parsed, dict) or not isinstance(parsed.get("events"), list)
+
+
 def _length_and_chunked(headers: dict) -> bool:
     """True when Content-Length and Transfer-Encoding: chunked are both set.
 
@@ -166,12 +281,13 @@ async def _send_json(send, status: int, detail: str, *, close: bool = False) -> 
 
 
 class UploadCap:
-    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None, authorize=None, denial=None) -> None:
+    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None, authorize=None, denial=None, tunnel_port: int | None = None) -> None:
         self.app = app
         self.cap_bytes = cap_bytes
         self.max_upload_mb = max_upload_mb
         self.authorize = authorize
         self.denial = denial
+        self.tunnel_port = tunnel_port
 
     def _cap(self, kind: str) -> tuple[int, int] | None:
         if kind == "diag":
@@ -235,7 +351,7 @@ class UploadCap:
             return
         budget = self._cap(kind)
         if budget is None:
-            await self.app(scope, receive, send)
+            await self._forward_idle(scope, receive, send)
             return
         cap, mb = budget
         headers = _header_map(scope)
@@ -243,21 +359,31 @@ class UploadCap:
         if content_length_over_cap(headers.get("content-length"), cap):
             await _send_json(send, 413, too_large_detail(cap), close=True)
             return
+        ip = body_client_ip(scope, self.tunnel_port)
+        if not _SLOTS.take(ip):
+            await _send_json(send, 503, _BUSY, close=True)
+            return
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if released:
+                return
+            released = True
+            _SLOTS.give(ip)
+
         fd, path_on_disk = tempfile.mkstemp(prefix="sp-upload-")
         os.close(fd)
         total = 0
         declared = _announced_length(headers.get("content-length"))
+        overflow = False
         try:
             with open(path_on_disk, "wb") as out:
                 while True:
                     try:
-                        # Idle timeout, not a short wall clock. A pause of a few seconds
-                        # between chunks is a slow client. Diag uses the same wait: a
-                        # 0.5 s cut was answering 400 before a 200 KiB body had arrived.
-                        if declared is not None and 0 < total < declared:
-                            message = await asyncio.wait_for(receive(), timeout=_BODY_IDLE_S)
-                        else:
-                            message = await receive()
+                        # From the first read, before any byte. A pause of a few seconds
+                        # between chunks is still a slow client, not a cut-off body.
+                        message = await asyncio.wait_for(receive(), timeout=body_idle_s())
                     except asyncio.TimeoutError:
                         break
                     if message.get("type") != "http.request":
@@ -267,6 +393,7 @@ class UploadCap:
                     offset = 0
                     while offset < len(view):
                         if declared is not None and total >= declared:
+                            overflow = True
                             break
                         room = cap + 1 - total
                         if room <= 0:
@@ -285,27 +412,34 @@ class UploadCap:
                     del piece
                     if total > cap or not message.get("more_body"):
                         break
-                    if declared is not None and total >= declared:
-                        # Bytes past Content-Length are not this body. Close so they
-                        # are not parsed as the next keep-alive request.
+                    if declared is not None and total >= declared and (message.get("more_body") or offset < len(piece)):
+                        overflow = True
                         break
             if total > cap:
                 await _send_json(send, 413, too_large_detail(cap), close=True)
                 return
-            # A short body, or one padded with the next request, is 400. A longer
-            # body is cut at the declared length and answered by the route.
+            # A short body, or one padded with the next request, is 400. A diag body
+            # that is already complete and not JSON is 422 now, so the route does not
+            # have to read it again. Extra bytes h11 has already taken off this body
+            # can still become uvicorn's own 400.
             sample = b""
-            if declared is not None and total <= 65536:
-                try:
-                    with open(path_on_disk, "rb") as look:
-                        sample = look.read(65536)
-                except OSError:
-                    sample = b""
+            if declared is not None and total <= _DIAG_LIE_MAX:
+                sample = _read_file(path_on_disk)
             mismatch = _content_length_mismatch(headers.get("content-length"), total)
-            padded = declared is not None and total == declared and _pipelined_body(sample)
+            padded = declared is not None and total == declared and _pipelined_body(sample[:65536])
             if padded or (mismatch is not None and (declared is None or total < declared)):
                 await _send_json(send, 400, mismatch or "Content-Length does not match the body.", close=True)
                 return
+            if (
+                kind == "diag"
+                and declared is not None
+                and declared <= _DIAG_LIE_MAX
+                and total >= declared
+                and (overflow or _diag_body_is_a_lie(sample))
+            ):
+                await _send_json(send, 422, "diag batch must be JSON", close=True)
+                return
+            release()
             replay_from = open(path_on_disk, "rb")
 
             async def send_closed(message):
@@ -334,59 +468,105 @@ class UploadCap:
             finally:
                 replay_from.close()
         finally:
+            release()
             try:
                 os.unlink(path_on_disk)
             except OSError:
                 pass
 
+    async def _forward_idle(self, scope, receive, send) -> None:
+        """A body with no upload cap still cannot sit forever, and still counts toward the stall cap."""
+        ip = body_client_ip(scope, self.tunnel_port)
+        if not _SLOTS.take(ip):
+            await _send_json(send, 503, _BUSY, close=True)
+            return
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if released:
+                return
+            released = True
+            _SLOTS.give(ip)
+
+        async def wrapped():
+            try:
+                return await asyncio.wait_for(receive(), timeout=body_idle_s())
+            except asyncio.TimeoutError:
+                release()
+                return {"type": "http.disconnect"}
+
+        try:
+            await self.app(scope, wrapped, send)
+        finally:
+            release()
+
     async def _small_body(self, scope, receive, send) -> None:
-        """Cap JSON and form bodies. A declared oversize body is refused unread."""
+        """Cap JSON and form bodies. A stall is closed here, not left inside the app."""
         detail = too_large_detail(_JSON_CAP, kind="request")
         headers = _header_map(scope)
         from host.core.limits import content_length_over_cap
 
         if content_length_over_cap(headers.get("content-length"), _JSON_CAP):
-            await _send_json(send, 413, detail)
+            await _send_json(send, 413, detail, close=True)
             return
-        declared = (headers.get("content-length") or "").strip()
-        if declared:
-            await self.app(scope, receive, send)
+        ip = body_client_ip(scope, self.tunnel_port)
+        if not _SLOTS.take(ip):
+            await _send_json(send, 503, _BUSY, close=True)
             return
-        chunks = []
+        declared_n = _announced_length(headers.get("content-length"))
+        pieces: list[bytes] = []
         total = 0
-        while True:
-            message = await receive()
-            if message.get("type") != "http.request":
-                chunks.append(message)
-                break
-            piece = message.get("body") or b""
-            total += len(piece)
-            if total > _JSON_CAP:
-                await _send_json(send, 413, detail)
-                return
-            chunks.append(message)
-            if not message.get("more_body"):
-                break
-        index = 0
+        timed_out = False
+        try:
+            while True:
+                try:
+                    message = await asyncio.wait_for(receive(), timeout=body_idle_s())
+                except asyncio.TimeoutError:
+                    timed_out = True
+                    break
+                if message.get("type") != "http.request":
+                    break
+                piece = message.get("body") or b""
+                if declared_n is not None and total >= declared_n:
+                    break
+                if declared_n is not None and total + len(piece) > declared_n:
+                    piece = piece[: declared_n - total]
+                total += len(piece)
+                if total > _JSON_CAP:
+                    await _send_json(send, 413, detail, close=True)
+                    return
+                if piece:
+                    pieces.append(piece)
+                if not message.get("more_body"):
+                    break
+                if declared_n is not None and total >= declared_n:
+                    break
+        finally:
+            _SLOTS.give(ip)
+        if timed_out or (declared_n is not None and total < declared_n):
+            await _send_json(send, 400, "Content-Length does not match the body.", close=True)
+            return
+        blob = b"".join(pieces)
+        sent = False
 
         async def replay():
-            nonlocal index
-            if index >= len(chunks):
+            nonlocal sent
+            if sent:
                 return {"type": "http.request", "body": b"", "more_body": False}
-            message = chunks[index]
-            index += 1
-            return message
+            sent = True
+            return {"type": "http.request", "body": blob, "more_body": False}
 
         await self.app(scope, replay, send)
 
 
 class UploadCapMiddleware:
-    def __init__(self, app, authorize=None, denial=None) -> None:
-        self.app = UploadCap(app, authorize=authorize, denial=denial)
+    def __init__(self, app, authorize=None, denial=None, tunnel_port: int | None = None) -> None:
+        self.app = UploadCap(app, authorize=authorize, denial=denial, tunnel_port=tunnel_port)
 
     async def __call__(self, scope, receive, send) -> None:
         await self.app(scope, receive, send)
 
 
-def install_upload_guard(app, authorize=None, denial=None) -> None:
-    app.add_middleware(UploadCapMiddleware, authorize=authorize, denial=denial)
+def install_upload_guard(app, authorize=None, denial=None, tunnel_port: int | None = None) -> None:
+    app.add_middleware(UploadCapMiddleware, authorize=authorize, denial=denial, tunnel_port=tunnel_port)

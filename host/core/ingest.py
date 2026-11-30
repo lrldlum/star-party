@@ -32,6 +32,17 @@ def _spooled_name(sha: str, remote_key: str, name: str) -> str:
     return f"{sha}__{safe}"
 
 
+def _filename_sha(filename: str) -> str | None:
+    """The sha carried in `<sha>__origin.fits` or in a legacy `<sha>.fits` name."""
+    named, _origin = _origin_from_spool_name(filename)
+    if named:
+        return named
+    stem = Path(filename).stem
+    if len(stem) == 64 and all(ch in "0123456789abcdef" for ch in stem):
+        return stem
+    return None
+
+
 def _origin_from_spool_name(filename: str) -> tuple[str | None, str]:
     ext = ""
     stem = filename
@@ -489,6 +500,21 @@ class HostIngest:
         self.accept(frame)
         return True
 
+    def _trusted_sha(self, path: Path, sidecar_sha: str) -> str | None:
+        """The sha of the bytes on disk, or None when the spool name disagrees with them.
+
+        A sidecar sha is not an identity by itself. `000…0` in the json must not
+        become the light's sha when the file is something else.
+        """
+        try:
+            file_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        name_sha = _filename_sha(path.name)
+        if name_sha and name_sha != file_sha:
+            return None
+        return file_sha if file_sha else sidecar_sha or None
+
     def _recover(self) -> None:
         """Register spool files a crash or Quit left behind. Each sha is claimed once."""
         folder = self._spool_dir()
@@ -514,6 +540,12 @@ class HostIngest:
                 continue
             digest = str(meta.get("sha256") or "")
             frame_path = fits if fits.is_file() else (folder / f"{digest}.fits" if digest else fits)
+            if frame_path.is_file():
+                trusted = self._trusted_sha(frame_path, digest)
+                if trusted is None:
+                    self._quarantine(sidecar, frame_path, reason="sidecar sha does not match the file")
+                    continue
+                digest = trusted
             if not digest or not frame_path.is_file():
                 sibling = fits if fits.is_file() else None
                 if sibling is not None and self._requeue_rebuilt(sibling):

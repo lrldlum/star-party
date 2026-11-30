@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import asyncio
+import logging
 import os
 import signal
 import sys
@@ -23,6 +24,43 @@ from host.core.log import configure_host_log
 from host.core.ports import PortError, bind_host_socket, chosen_port, port_fallback_enabled, resolve_port
 from host.core.secrets import SecretError, load_or_create_secrets
 from host.platform import get_platform
+
+
+def raise_open_file_limit() -> None:
+    """Raise the soft open-file limit so a burst of stalls cannot exhaust it.
+
+    The target is the hard limit, or 4096 when that is lower (or the hard limit
+    is unlimited). A failure is logged and does not stop the host. macOS and Linux only.
+    """
+    log = logging.getLogger("starparty.host")
+    if sys.platform not in {"linux", "darwin"}:
+        return
+    try:
+        import resource
+    except ImportError:
+        log.info("open-file limit left unchanged: resource is not available")
+        return
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (OSError, ValueError) as exc:
+        log.info("open-file limit left unchanged: %s", exc)
+        return
+    if hard == resource.RLIM_INFINITY:
+        target = 4096
+        new_hard = hard
+    else:
+        hard_n = int(hard)
+        target = hard_n if hard_n < 4096 else 4096
+        new_hard = hard
+    if int(soft) >= target:
+        log.info("open-file limit is already %s (hard %s)", soft, hard)
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, new_hard))
+    except (OSError, ValueError) as exc:
+        log.info("open-file limit left at %s (hard %s): %s", soft, hard, exc)
+        return
+    log.info("open-file limit raised from %s to %s (hard %s)", soft, target, hard)
 
 
 def console_lines(port: int, host_key: str) -> tuple[str, str]:
@@ -71,6 +109,7 @@ def _prepare(argv: list[str] | None):
         slots = platform.default_max_concurrent_stacks()
     os.environ["HOST_MAX_CONCURRENT_STACKS"] = str(int(slots))
     logger = configure_host_log(root / "logs", [secrets_data["host_key"], secrets_data["jwt_secret"]])
+    raise_open_file_limit()
     from host.core.app import build_state, create_app
     state = build_state(
         root=root,
@@ -246,6 +285,8 @@ def _abandon_blocked_threads(state=None) -> None:
 
 def serve(app, sock, state=None) -> None:
     import uvicorn
+
+    raise_open_file_limit()
 
     from host.core.lan_bind import LanListener
 
