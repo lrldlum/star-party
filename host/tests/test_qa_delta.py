@@ -144,6 +144,39 @@ def test_allowed_body_is_replayed_in_small_chunks_not_buffered():
     assert upload_guard.bytes_written == len(payload)
 
 
+def test_diag_events_rejects_a_lying_content_length():
+    """POST /api/diag/events used to answer 200 or 422 when Content-Length was a lie."""
+    from host.core.upload_guard import UploadCap
+
+    called = {"yes": False}
+
+    async def inner(scope, receive, send):
+        called["yes"] = True
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    scope = _scope("POST", "/api/diag/events", None)
+    scope["headers"].append((b"content-length", b"80"))
+
+    async def receive():
+        return {"type": "http.request", "body": b"abcd", "more_body": False}
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    guard = UploadCap(inner, authorize=lambda _token: True)
+
+    async def run():
+        await guard(scope, receive, send)
+
+    asyncio.run(run())
+    assert sent and sent[0]["status"] == 400
+    assert called["yes"] is False
+    assert b"Content-Length" in sent[1]["body"]
+
+
 def test_diag_events_stops_at_its_own_cap_without_buffering_the_rest():
     """NEW-16: /api/diag/events (no auth) never takes the whole body into RAM."""
     from host.core.upload_guard import UploadCap

@@ -135,14 +135,15 @@ def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
     assert revoked.status_code == 200, revoked.text
 
     after = _client(tmp_path, monkeypatch)
-    # Revoke blocks new joins at once. The phone that already joined stays signed in
-    # until the undo window ends, then the same stream is refused.
+    # A device token cannot upload the moment the invite is revoked. A restart
+    # does not open that upload again. The party page still has the undo window.
     held = after.post(
         f"/api/stacks/{stack_id}/subs/stream",
         json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
         headers={"Authorization": f"Bearer {device}"},
     )
-    assert held.status_code == 200, held.text
+    assert held.status_code == 401, held.text
+    assert "This invite was turned off" in held.text
     monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "0")
     dead = after.post(
         f"/api/stacks/{stack_id}/subs/stream",
@@ -154,7 +155,7 @@ def test_redeemed_token_streams_and_survives_restart(tmp_path, monkeypatch):
 
 
 def test_revoke_grace_follows_the_test_clock_not_the_wall_clock(tmp_path, monkeypatch):
-    """A frozen clock in the past must keep the undo window open, then close it."""
+    """A revoked device token cannot upload, on this process or the next one."""
     monkeypatch.setenv("STARPARTY_TEST_MODE", "1")
     monkeypatch.setenv("STARPARTY_TEST_NOW", "2020-06-01T00:00:00Z")
     monkeypatch.setenv("STARPARTY_REVOKE_GRACE_S", "10")
@@ -178,7 +179,15 @@ def test_revoke_grace_follows_the_test_clock_not_the_wall_clock(tmp_path, monkey
         json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
         headers={"Authorization": f"Bearer {device}"},
     )
-    assert held.status_code == 200, held.text
+    assert held.status_code == 401, held.text
+    restarted = _client(tmp_path, monkeypatch)
+    assert restarted.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    again = restarted.post(
+        f"/api/stacks/{stack_id}/subs/stream",
+        json={"upload_id": secrets.token_hex(16), "filename": "light.fits", "size": len(body), "frame_type": "light"},
+        headers={"Authorization": f"Bearer {device}"},
+    )
+    assert again.status_code == 401, again.text
     monkeypatch.setenv("STARPARTY_TEST_NOW", "2020-06-01T00:00:11Z")
     dead = client.post(
         f"/api/stacks/{stack_id}/subs/stream",

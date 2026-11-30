@@ -95,6 +95,17 @@ def _stop_network(state) -> None:
         return
 
 
+def _stop_ingest(state, timeout: float = 2.0) -> None:
+    sink = getattr(state, "frame_sink", None)
+    shutdown = getattr(sink, "shutdown", None)
+    if not callable(shutdown):
+        return
+    try:
+        shutdown(timeout=timeout)
+    except Exception:
+        return
+
+
 def serve(app, sock, state=None) -> None:
     import uvicorn
 
@@ -110,6 +121,14 @@ def serve(app, sock, state=None) -> None:
         proxy_headers=False,
     )
     server = uvicorn.Server(config)
+    if state is not None:
+        original_exit = server.handle_exit
+
+        def handle_exit(sig, frame) -> None:
+            _stop_ingest(state, timeout=2.0)
+            original_exit(sig, frame)
+
+        server.handle_exit = handle_exit  # type: ignore[method-assign]
     listener = None
     sockets = [sock]
     if state is not None:
@@ -126,6 +145,8 @@ def serve(app, sock, state=None) -> None:
     try:
         server.run(sockets=sockets)
     finally:
+        if state is not None:
+            _stop_ingest(state)
         if listener is not None:
             listener.close()
         if state is not None:
@@ -162,6 +183,7 @@ def _install_shutdown(state) -> None:
     """Stop the tunnel on normal exit, Ctrl+C, SIGTERM, and a Windows console close."""
 
     def stop(*_args) -> None:
+        _stop_ingest(state, timeout=2.0)
         _stop_network(state)
 
     atexit.register(stop)

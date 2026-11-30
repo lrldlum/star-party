@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-30 (host-followups-1: ingest retries for 30 min and waits instead of polling; live not touched)
+Last updated: 2026-11-30 (host-followups-1: device tokens work without the host package, revoke stops uploads at once; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address

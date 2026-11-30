@@ -782,12 +782,14 @@ def test_a_restart_stacks_a_spooled_light_once(tmp_path, monkeypatch):
     assert sidecar.is_file() and fits.is_file()
     with routes._ingest_lock:
         routes._inflight.get(party["stack_id"], {}).pop(frame.sha256, None)
-    HostIngest(client.host_state)
+    restarted = HostIngest(client.host_state)
+    restarted.start()
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline and _same_sha_count(party, frame.sha256) < 1:
         time.sleep(0.05)
     assert _same_sha_count(party, frame.sha256) == 1
-    HostIngest(client.host_state)
+    again = HostIngest(client.host_state)
+    again.start()
     time.sleep(0.2)
     assert _same_sha_count(party, frame.sha256) == 1
 
@@ -818,3 +820,112 @@ def test_host_pull_checks_the_file_and_skips_the_member_rate(tmp_path, monkeypat
             raise AssertionError("a non-FITS host pull was accepted")
     finally:
         configure_member_rate(60)
+
+
+def test_disk_full_resumes_without_a_status_poll(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from host.contracts.asiair import AsiairStatus
+
+    class Air:
+        def __init__(self) -> None:
+            self.reason = None
+
+        def status(self):
+            return AsiairStatus(paused_reason=self.reason)
+
+        def pause(self, reason: str = "user") -> None:
+            self.reason = reason
+
+        def resume(self) -> None:
+            self.reason = None
+
+    calls = {"n": 0}
+    air = Air()
+
+    def flaky(stack_id, member, frame):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            air.pause("disk_full")
+            raise HTTPException(507, "The host's disk is full. Ask the host to free space.")
+        return None
+
+    monkeypatch.setattr("host.core.ingest._PAUSE_RECHECK_S", 0.2)
+    monkeypatch.setattr("host.core.ingest._engine_upload", flaky)
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    client.host_state.asiair = air
+    sink = HostIngest(client.host_state)
+    sink.accept(_frame(tmp_path / "full.fits", _fits(), "full.fits"))
+    time.sleep(0.3)
+    assert calls["n"] == 1
+    air.resume()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and calls["n"] < 2:
+        time.sleep(0.05)
+    assert calls["n"] >= 2
+
+
+def test_a_bad_sidecar_is_quarantined(tmp_path, monkeypatch, caplog):
+    import logging
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    queued = client.host_state.data_dir / "spool" / "queued"
+    queued.mkdir(parents=True)
+    orphan = queued / "abc.fits"
+    orphan.write_bytes(b"fits")
+    broken = queued / "def.json"
+    broken.write_text("{", encoding="utf-8")
+    (queued / "def.fits").write_bytes(b"fits")
+    sink = HostIngest(client.host_state)
+    with caplog.at_level(logging.WARNING, logger="stacktogether.host"):
+        sink.start()
+    quarantine = client.host_state.data_dir / "spool" / "quarantine"
+    assert (quarantine / "abc.fits").is_file()
+    assert (quarantine / "def.json").is_file()
+    assert (quarantine / "def.fits").is_file()
+    assert not orphan.exists()
+    assert any("quarantined" in record.message for record in caplog.records)
+
+
+def test_shutdown_returns_quickly_and_the_next_start_stacks_every_light(tmp_path, monkeypatch):
+    import app.engine.session as session_mod
+    import app.engine_routes as routes
+
+    client = _client(tmp_path, monkeypatch)
+    party = _open(client)
+    monkeypatch.setattr(routes, "_schedule_live", lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes, "_schedule_integrate", lambda *args, **kwargs: None)
+    release = threading.Event()
+    real = session_mod.StackSession.add_sub
+
+    def blocked(self, *args, **kwargs):
+        assert release.wait(5)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(session_mod.StackSession, "add_sub", blocked)
+    sink = HostIngest(client.host_state)
+    client.host_state.frame_sink = sink
+    sink.start()
+    digests = []
+    for index in range(7):
+        body = bytearray(_fits())
+        body[-1] = index + 1
+        frame = _frame(tmp_path / f"q-{index}.fits", bytes(body), f"q-{index}.fits")
+        digests.append(frame.sha256)
+        sink.accept(frame)
+    started = time.monotonic()
+    sink.shutdown(timeout=0.4)
+    assert time.monotonic() - started < 2
+    queued = client.host_state.data_dir / "spool" / "queued"
+    assert len(list(queued.glob("*.json"))) == 7
+    release.set()
+    fresh = HostIngest(client.host_state)
+    fresh.start()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if all(_same_sha_count(party, digest) == 1 for digest in digests):
+            break
+        time.sleep(0.05)
+    assert all(_same_sha_count(party, digest) == 1 for digest in digests)

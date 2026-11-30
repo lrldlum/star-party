@@ -261,6 +261,9 @@ def build_state(
     monitor.before_recheck = lambda: _reload(state)
     install_monitor(monitor)
     state.disk = monitor  # type: ignore[attr-defined]
+    from host.core.ingest import HostIngest
+    state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
+    state.frame_sink.start()
     return state
 
 
@@ -747,6 +750,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         from host.core.ingest import HostIngest
         if not isinstance(getattr(state, "frame_sink", None), HostIngest):
             state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
+        state.frame_sink.start()
         state.asiair.start(state.frame_sink, manual_host=manual)
         return JSONResponse(asdict(state.asiair.status()), status_code=202)
 

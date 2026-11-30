@@ -65,6 +65,19 @@ def _kind(method: str, path: str) -> str | None:
     return None
 
 
+def _content_length_mismatch(declared: str | None, actual: int) -> str | None:
+    """None when the header is absent or matches. Otherwise the 400 detail."""
+    if declared is None or not str(declared).strip():
+        return None
+    try:
+        announced = int(str(declared).strip())
+    except ValueError:
+        return "Content-Length is not a whole number of bytes."
+    if announced != actual:
+        return "Content-Length does not match the body."
+    return None
+
+
 def _header_map(scope) -> dict[str, str]:
     out = {}
     for key, value in scope.get("headers") or []:
@@ -214,6 +227,13 @@ class UploadCap:
                         break
             if total > cap:
                 await _send_json(send, 413, too_large_detail(cap))
+                return
+            # POST /api/diag/events was the flaky row: a lying Content-Length sometimes
+            # became 400 in the HTTP stack and sometimes reached the route as a short
+            # body (200 or 422). Compare the bytes we actually read and answer 400 here.
+            mismatch = _content_length_mismatch(headers.get("content-length"), total)
+            if mismatch is not None:
+                await _send_json(send, 400, mismatch)
                 return
             replay_from = open(path_on_disk, "rb")
 

@@ -216,7 +216,7 @@ class InviteBook:
         if row is None:
             return None
         invite = self._by_id.get(row.get("invite_id"))
-        if invite is not None and self._sessions_ended(invite):
+        if invite is not None and invite.get("revoked_at") is not None:
             return INVITE_OFF
         return None
 

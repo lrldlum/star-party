@@ -83,6 +83,8 @@ class LocalIngest:
 _INGEST_WORKERS = 2
 # Keep retrying a 503/507 for at least half an hour. Five tries at Retry-After 60 s was only about 5 min.
 _INGEST_GIVE_UP_S = 30 * 60
+# Recheck a disk-full hold even if nobody polls the host page.
+_PAUSE_RECHECK_S = 1.0
 
 
 class HostIngest:
@@ -104,20 +106,39 @@ class HostIngest:
         self._attempts: dict[str, int] = {}
         self._first_failure: dict[str, float] = {}
         self._workers = 0
+        self._threads: list[threading.Thread] = []
+        self._stopping = False
+        self._started = False
         self._wake = threading.Condition()
-        self._recover()
 
     def _drop_spool(self, frame: PulledFrame) -> None:
         frame.local_path.unlink(missing_ok=True)
         frame.local_path.with_suffix(".json").unlink(missing_ok=True)
 
     def start(self) -> None:
-        return None
+        """Register anything a crash left in the spool. Does not need the ASIAIR connected."""
+        with self._wake:
+            if self._started:
+                return
+            self._started = True
+        self._recover()
 
     def stop(self) -> None:
         """Quit leaves the spool on disk. The next start registers those frames once."""
         if self._inner is not None:
             self._inner.stop()
+
+    def shutdown(self, timeout: float = 2.0) -> None:
+        """Stop waiting workers. In-flight register is not aborted, and sidecars stay for the next start."""
+        with self._wake:
+            self._stopping = True
+            self._wake.notify_all()
+        deadline = time.monotonic() + max(0.0, timeout)
+        for thread in list(self._threads):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            thread.join(remaining)
 
     def status(self) -> SinkStatus:
         with self._wake:
@@ -182,10 +203,14 @@ class HostIngest:
         self._waiting.clear()
 
     def _ensure_workers_locked(self) -> None:
+        if self._stopping:
+            return
         pending = self._queue or self._deferred or (self._waiting and self._bind() is not None)
         while self._workers < _INGEST_WORKERS and pending:
             self._workers += 1
-            threading.Thread(target=self._worker, daemon=True, name="host-ingest").start()
+            thread = threading.Thread(target=self._worker, daemon=True, name="host-ingest")
+            self._threads.append(thread)
+            thread.start()
             pending = self._queue or self._deferred or (self._waiting and self._bind() is not None)
 
     def _disk_full_paused(self) -> bool:
@@ -212,8 +237,10 @@ class HostIngest:
         return None
 
     def _wake_timeout_locked(self) -> float | None:
-        """How long to sleep until the next deferred frame. None waits until notify."""
-        if self._disk_full_paused() or not self._deferred:
+        """How long to sleep until the next deferred frame, or until a disk-full pause is rechecked."""
+        if self._disk_full_paused():
+            return _PAUSE_RECHECK_S
+        if not self._deferred:
             return None
         soonest = min(ready for ready, _frame in self._deferred)
         return max(0.0, soonest - time.monotonic())
@@ -222,6 +249,9 @@ class HostIngest:
         while True:
             with self._wake:
                 while True:
+                    if self._stopping:
+                        self._workers -= 1
+                        return
                     self._enqueue_waiting_locked()
                     frame = self._next_frame_locked()
                     if frame is not None:
@@ -315,33 +345,56 @@ class HostIngest:
         partial.write_text(json.dumps(payload), encoding="utf-8")
         os.replace(partial, dest.with_suffix(".json"))
 
+    def _quarantine(self, *paths: Path, reason: str) -> None:
+        folder = self._spool_dir().parent / "quarantine"
+        folder.mkdir(parents=True, exist_ok=True)
+        for path in paths:
+            if not path.is_file():
+                continue
+            log.warning("host ingest quarantined %s: %s", path.name, reason)
+            try:
+                os.replace(path, folder / path.name)
+            except OSError as exc:
+                log.warning("host ingest could not quarantine %s: %s", path.name, exc)
+
     def _recover(self) -> None:
         """Register spool files a crash or Quit left behind. Each sha is claimed once."""
         folder = self._spool_dir()
         if not folder.is_dir():
             return
+        claimed: set[str] = set()
         for sidecar in sorted(folder.glob("*.json")):
             if sidecar.name.endswith(".partial"):
+                self._quarantine(sidecar, reason="sidecar was only half written")
                 continue
+            fits = folder / f"{sidecar.stem}.fits"
             try:
                 meta = json.loads(sidecar.read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                self._quarantine(sidecar, fits, reason="sidecar is not valid json")
                 continue
             digest = str(meta.get("sha256") or "")
-            fits = folder / f"{digest}.fits"
-            if not digest or not fits.is_file():
+            frame_path = folder / f"{digest}.fits" if digest else fits
+            if not digest or not frame_path.is_file():
+                self._quarantine(sidecar, frame_path, reason="sidecar has no frame file")
                 continue
-            frame = PulledFrame(
-                local_path=fits,
-                name=str(meta.get("name") or fits.name),
-                size=int(meta.get("size") or fits.stat().st_size),
+            claimed.add(digest)
+            self.accept(PulledFrame(
+                local_path=frame_path,
+                name=str(meta.get("name") or frame_path.name),
+                size=int(meta.get("size") or frame_path.stat().st_size),
                 sha256=digest,
                 frame_type=meta.get("frame_type") or "light",
-                remote_key=str(meta.get("remote_key") or fits.name),
+                remote_key=str(meta.get("remote_key") or frame_path.name),
                 mtime=float(meta.get("mtime") or 0.0),
                 rig=str(meta.get("rig") or "default"),
-            )
-            self.accept(frame)
+            ))
+        for fits in sorted(folder.glob("*.fits")):
+            if fits.stem in claimed or (folder / f"{fits.stem}.json").is_file():
+                continue
+            self._quarantine(fits, reason="frame has no sidecar")
+        for partial in sorted(folder.glob("*.partial")):
+            self._quarantine(partial, reason="file was only half written")
 
     def _own(self, frame: PulledFrame) -> PulledFrame:
         """Take the file before the pull deletes its spool. A rename on the same disk is the fast path."""
