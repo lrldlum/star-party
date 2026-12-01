@@ -292,13 +292,16 @@ def _token_is_guest(token: str | None) -> bool:
 
 
 def _conn_id_from_scope(scope) -> str | None:
+    """The connection id we stamped. A client-sent value does not win if both are present."""
+    found = None
     for key, value in (scope or {}).get("headers") or []:
         name = key.decode("latin-1").lower() if isinstance(key, bytes) else str(key).lower()
         if name != "x-sp-conn":
             continue
         text = value.decode("latin-1") if isinstance(value, bytes) else str(value)
-        return text or None
-    return None
+        if text:
+            found = text
+    return found
 
 
 def promote_socket(scope, token: str | None) -> bool:
@@ -777,7 +780,13 @@ class HeaderWatchProtocol(H11Protocol):
         # inflated {type:auth}. A raw frame parse cannot see through
         # permessage-deflate (RSV1). This id is how that handler finds us.
         conn_id = os.urandom(8).hex()
-        self.headers = list(getattr(self, "headers", None) or []) + [(b"x-sp-conn", conn_id.encode())]
+        # A client-sent X-SP-Conn must not be the id we look up. Drop every inbound one first.
+        kept = []
+        for pair in getattr(self, "headers", None) or []:
+            name = pair[0].decode("latin-1").lower() if isinstance(pair[0], bytes) else str(pair[0]).lower()
+            if name != "x-sp-conn":
+                kept.append(pair)
+        self.headers = kept + [(b"x-sp-conn", conn_id.encode())]
         if self._tracked is not None:
             self._tracked.conn_id = conn_id
         super().handle_websocket_upgrade(event)

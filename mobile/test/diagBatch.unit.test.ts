@@ -29,9 +29,46 @@ test("a long diag batch is split under 64 KiB instead of being dropped", async (
       assert.ok(bodies.length < 20, "the split ran away");
     }
     assert.ok(bodies.length >= 2, "one post would be over 64 KiB");
-    for (const body of bodies) assert.ok(body.length < 64 * 1024, `batch is ${body.length} bytes`);
+    const encoder = new TextEncoder();
+    for (const body of bodies) assert.ok(encoder.encode(body).length < 64 * 1024, `batch is ${encoder.encode(body).length} bytes`);
     const events = bodies.flatMap((body) => JSON.parse(body).events as unknown[]);
     assert.equal(events.length, 50);
+  } finally {
+    _resetDiag();
+  }
+});
+
+test("emoji and CJK are counted in UTF-8 bytes, and a 413 halves instead of dropping", async () => {
+  _resetDiag();
+  try {
+    configureDiag({
+      server: () => "http://127.0.0.1",
+      token: () => null,
+      installId: () => "install-1",
+    });
+    // "你" is 1 JS char and 3 bytes. "😀" is 2 chars and 4 bytes.
+    // A batch that is under 60k characters can still be over 60 KiB.
+    const note = "你".repeat(1500) + "😀".repeat(200);
+    for (let i = 0; i < 20; i++) diag("bulk", { note, i: String(i) });
+    const bodies: string[] = [];
+    let calls = 0;
+    const fetchImpl = async (_url: string, init?: { body?: string }) => {
+      calls += 1;
+      const body = String(init?.body ?? "");
+      bodies.push(body);
+      if (calls === 1) return { status: 413 } as Response;
+      return { status: 200 } as Response;
+    };
+    const n = await flush(fetchImpl as typeof fetch);
+    assert.ok(n > 0 && n < 20, "the 413 should send a smaller batch, not drop it");
+    assert.ok(bodies.length >= 2);
+    const encoder = new TextEncoder();
+    const first = encoder.encode(bodies[0]).length;
+    const second = encoder.encode(bodies[1]).length;
+    assert.ok(second < first, "the retry is a halved batch");
+    assert.ok(second < 64 * 1024);
+    // String length would have treated this as smaller than it is on the wire.
+    assert.ok(first > bodies[0].length);
   } finally {
     _resetDiag();
   }

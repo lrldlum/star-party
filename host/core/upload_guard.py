@@ -363,6 +363,17 @@ def per_address_cap() -> int:
     return _int_env("STARPARTY_BODY_PER_ADDRESS", _BODY_PER_ADDRESS)
 
 
+def signed_slots_per_token() -> int:
+    """How many signed tunnel uploads one guest token may hold at once."""
+    raw = os.environ.get("STARPARTY_SIGNED_SLOTS_PER_TOKEN")
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return 4
+
+
 def slot_after_s() -> float:
     """A body is free until it has been pending this long. Fast uploads never take a slot."""
     return _float_env("STARPARTY_BODY_SLOT_AFTER_S", _SLOT_AFTER_S)
@@ -404,6 +415,7 @@ class _BodySlots:
         self._held: list[_Held] = []
         self._pool: dict[str, int] = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0, "signed": 0}
         self._by_key: dict[tuple[str, str], int] = {}
+        self._by_token: dict[str, int] = {}
 
     def reclaim(self, *, now: float | None = None, limit: float | None = None) -> int:
         """Drop slots held past the idle timer plus a margin. A forgotten release cannot last forever."""
@@ -422,7 +434,7 @@ class _BodySlots:
                 )
         return dropped
 
-    def take(self, pool: str, key: str, *, now: float | None = None, per_address: int | None = None, privileged: bool = False, role: str = "plain") -> _Held | None:
+    def take(self, pool: str, key: str, *, now: float | None = None, per_address: int | None = None, privileged: bool = False, role: str = "plain", token: str | None = None) -> _Held | None:
         moment = time.monotonic() if now is None else now
         self.reclaim(now=moment)
         with self._lock:
@@ -438,9 +450,18 @@ class _BodySlots:
                 held = sum(1 for slot in self._held if slot.role == "signed" and not slot.released)
                 if held >= tunnel_signed_slots():
                     return None
+                limit = upload_per_address() if per_address is None else per_address
+                if self._by_key.get(("signed", key), 0) >= limit:
+                    return None
+                token_key = token or ""
+                if self._by_token.get(token_key, 0) >= signed_slots_per_token():
+                    return None
                 slot = _Held("signed", key, moment, privileged=True, role="signed")
+                slot.token_key = token_key
                 self._held.append(slot)
                 self._pool["signed"] = self._pool.get("signed", 0) + 1
+                self._by_key[("signed", key)] = self._by_key.get(("signed", key), 0) + 1
+                self._by_token[token_key] = self._by_token.get(token_key, 0) + 1
                 return slot
             if pool == "tunnel" and not privileged:
                 reserve = tunnel_slot_reserve()
@@ -489,6 +510,13 @@ class _BodySlots:
             self._by_key.pop(ident, None)
         else:
             self._by_key[ident] = left
+        token_key = getattr(slot, "token_key", None)
+        if token_key is not None:
+            left_token = self._by_token.get(token_key, 0) - 1
+            if left_token <= 0:
+                self._by_token.pop(token_key, None)
+            else:
+                self._by_token[token_key] = left_token
 
     def counts(self) -> dict[str, int]:
         with self._lock:
@@ -505,6 +533,7 @@ class _BodySlots:
             self._held.clear()
             self._pool = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0, "signed": 0}
             self._by_key.clear()
+            self._by_token.clear()
 
 
 _SLOTS = _BodySlots()
@@ -522,6 +551,7 @@ class _Permit:
         self.upload = upload
         self.privileged = privileged
         self.role = role
+        self.token = _presented_token(scope) or ""
         self.started = time.monotonic()
         self.slot: _Held | None = None
         self._wait_from: float | None = None
@@ -545,6 +575,7 @@ class _Permit:
         limit = upload_per_address() if self.upload else per_address_cap()
         self.slot = _SLOTS.take(
             self.pool, self.key, now=now, per_address=limit, privileged=self.privileged, role=self.role,
+            token=self.token,
         )
         return self.slot is not None
 

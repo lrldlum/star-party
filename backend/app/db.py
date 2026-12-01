@@ -46,20 +46,40 @@ class DbBusyMiddleware:
             await self.app(scope, receive, send)
             return
         from fastapi.responses import JSONResponse
+        seen_body = False
+        started = False
+
+        async def watching_receive():
+            nonlocal seen_body
+            message = await receive()
+            if message.get("type") == "http.request" and (
+                message.get("body") or not message.get("more_body", True)
+            ):
+                seen_body = True
+            return message
+
+        async def watching_send(message):
+            nonlocal started
+            if message.get("type") == "http.response.start":
+                started = True
+            await send(message)
+
         for attempt in range(3):
             try:
-                await self.app(scope, receive, send)
+                await self.app(scope, watching_receive, watching_send)
                 return
             except Exception as exc:
                 if not is_db_locked(exc):
                     raise
-                if attempt == 2:
-                    response = JSONResponse(
-                        {"detail": "The host is busy. Retrying."},
-                        status_code=503,
-                        headers={"Retry-After": "2"},
-                    )
-                    await response(scope, receive, send)
+                # The body can only be read once. After that, answer 503 and do not run the app again.
+                if seen_body or started or attempt == 2:
+                    if not started:
+                        response = JSONResponse(
+                            {"detail": "The host is busy. Retrying."},
+                            status_code=503,
+                            headers={"Retry-After": "2"},
+                        )
+                        await response(scope, receive, send)
                     return
                 await asyncio.sleep(0.05 * (attempt + 1))
 

@@ -229,13 +229,16 @@ def _keep(port: int, cookie: str | None) -> tuple[socket.socket, int]:
     return client, found[0][0] if found else 0
 
 
-def _upload(port: int, cookie: str) -> int:
+def _upload(port: int, cookie: str, cf: str | None = None) -> int:
     body = b"frame"
     client = socket.create_connection(("127.0.0.1", port), timeout=2)
     try:
+        extra = f"CF-Connecting-IP: {cf}\r\n".encode() if cf else b""
         client.sendall(
             b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-            + f"Authorization: Bearer {cookie}\r\nContent-Length: {len(body)}\r\n".encode()
+            + f"Authorization: Bearer {cookie}\r\n".encode()
+            + extra
+            + f"Content-Length: {len(body)}\r\n".encode()
             + b"Connection: close\r\n\r\n"
             + body
         )
@@ -640,7 +643,7 @@ def test_unsigned_stalls_do_not_503_signed_uploads(monkeypatch):
     monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
     monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "400")
     monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "15")
-    app, state, origin = _plan_app(lambda token: token == "guest-token")
+    app, state, origin = _plan_app(lambda token: str(token).startswith("guest-"))
     server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
     held = []
     try:
@@ -656,8 +659,8 @@ def test_unsigned_stalls_do_not_503_signed_uploads(monkeypatch):
         time.sleep(0.3)
         results: list[int] = []
 
-        def one(_index: int) -> None:
-            results.append(_upload(port, "guest-token"))
+        def one(index: int) -> None:
+            results.append(_upload(port, f"guest-{index}", cf=f"198.51.100.{index + 1}"))
 
         threads = [threading.Thread(target=one, args=(index,)) for index in range(40)]
         for worker in threads:
@@ -670,6 +673,87 @@ def test_unsigned_stalls_do_not_503_signed_uploads(monkeypatch):
         assert all(status != 500 for status in results)
     finally:
         _stop(server, thread, held)
+
+
+def test_r29_signed_pool_one_guest_blocks(monkeypatch):
+    """One token cannot take the signed pool. The next guest's upload still completes.
+
+    QA shape: guest A holds many slow bodies (about 1100 B, above the floor) and
+    guest B's upload must not be reset.
+    """
+    monkeypatch.setenv("STARPARTY_TUNNEL_CONN_CAP", "80")
+    monkeypatch.setenv("STARPARTY_TUNNEL_AUTH_CONNS", "48")
+    monkeypatch.setenv("STARPARTY_SIGNED_SLOTS_PER_TOKEN", "4")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.05")
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "8")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "400")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "15")
+    app, state, origin = _plan_app(lambda token: token in {"guest-a", "guest-b"})
+    server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
+    held = []
+    try:
+        assert server.started
+        port = state.tunnel_origin_port
+        body = b"z" * 1100
+        for _index in range(8):
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            client.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer guest-a\r\nCF-Connecting-IP: 203.0.113.9\r\n"
+                + f"Content-Length: 4000\r\nConnection: keep-alive\r\n\r\n".encode()
+                + body
+            )
+            held.append(client)
+        time.sleep(0.4)
+        from host.core.upload_guard import _SLOTS
+        assert _SLOTS._pool.get("signed", 0) <= 4
+        assert _upload(port, "guest-b") == 200
+    finally:
+        _stop(server, thread, held)
+
+
+def test_a_client_x_sp_conn_does_not_win(monkeypatch):
+    import asyncio
+
+    import websockets
+    from starlette.routing import WebSocketRoute
+
+    seen: dict[str, bytes] = {}
+
+    async def party(websocket):
+        for key, value in websocket.scope.get("headers") or []:
+            if key.lower() == b"x-sp-conn":
+                seen["id"] = value
+        await websocket.accept()
+        await websocket.send_text("ok")
+
+    api = FastAPI()
+    api.router.routes.append(WebSocketRoute("/ws/parties/{party_id}", party))
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    state = type("State", (), {"port": port, "tunnel_origin_port": 0})()
+    bind_connection_limits(state, authorize=lambda token: True)
+    reset_connection_caps()
+    server, thread = _serve(api, [sock], protocol=HeaderWatchProtocol)
+
+    async def main():
+        async with websockets.connect(
+            f"ws://127.0.0.1:{port}/ws/parties/1",
+            additional_headers={"X-SP-Conn": "attacker"},
+            compression=None,
+            proxy=None,
+            open_timeout=5,
+        ) as ws:
+            assert await asyncio.wait_for(ws.recv(), 3) == "ok"
+
+    try:
+        assert server.started
+        asyncio.run(main())
+        assert seen.get("id") not in {None, b"attacker"}
+    finally:
+        _stop(server, thread, [])
 
 
 def test_admission_plan_names_exist():

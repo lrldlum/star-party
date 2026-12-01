@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
@@ -10,6 +11,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .db import session
+
+_log = logging.getLogger("starparty.host")
 from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, User, Vote
 from .party_hub import hub
 from .party_logic import (
@@ -831,7 +834,7 @@ async def party_socket(websocket: WebSocket, party_id: int):
     # Auth is the first {type:"auth", token} frame, else the session cookie — never a ?token= query.
     viewer, pending = await _socket_viewer(websocket)
     if viewer is AUTH_REJECTED:
-        await websocket.close(code=4401)
+        await _close_quietly(websocket, 4401)
         return
     db = session()
     try:
@@ -844,7 +847,7 @@ async def party_socket(websocket: WebSocket, party_id: int):
     finally:
         db.close()
     if not allowed:
-        await websocket.close(code=4403)
+        await _close_quietly(websocket, 4403)
         return
     hub.add(party_id, websocket, viewer.id)
     try:
@@ -879,6 +882,14 @@ async def party_socket(websocket: WebSocket, party_id: int):
         hub.drop(party_id, websocket)
     except Exception:
         hub.drop(party_id, websocket)
+
+
+async def _close_quietly(websocket: WebSocket, code: int) -> None:
+    """The peer may already be gone. One debug line, not a traceback per close."""
+    try:
+        await websocket.close(code=code)
+    except Exception:
+        _log.debug("party socket already closed (%s)", code)
 
 
 def _fake_request(websocket: WebSocket, token: str | None, cookie: bool = True) -> Request:
