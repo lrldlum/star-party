@@ -1,12 +1,13 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-30 (qa/followups-13: a slow upload is 408 so the phone retries, and the rate window ends on time; live not touched)
+Last updated: 2026-11-30 (qa/followups-14: one admission table for host, guest, redeem, unsigned and websockets; live not touched)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
 https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up Android.
 
 ## Tried
+- **Connection classes patched one bug at a time, each patch opening another hole.** One admission policy now (`host/core/http_limits.py`, body clocks in `upload_guard.py`, table in DESIGN §3.13). Host-loopback keeps its reserve. A signed guest (validated token) has a share sized for 40 browsers from the open-file budget. Redeem has its own small pool, about 1 KiB and a 10 s clock, and does not take the guest reserve. Unsigned and unclassified connections count against the unsigned share from the moment they are accepted and are evicted first, by last activity. A party socket cancels the header timer before the upgrade, so it is not cut at 10 s. A token in the header, cookie, or first `{type:auth}` frame is what makes it a guest; anything else stays in a bounded pending pool and is closed when the window ends. A new socket for the same token replaces the old one. A capacity error is 503 with Retry-After, not 500. A bearer is a signed guest only after a cached invite-hash or JWT HMAC check, once per request head, so a junk bearer stays unsigned and does not query the database. The unsigned tunnel cap stays 64 KiB. The phone and the web bundle split a diag batch under that instead of dropping it. Join CSS and JS are served through the tunnel. A reset after a partial send says the upload is retrying.
 - **Joining the in-flight register on every shutdown path, and treating "cannot schedule new futures" as a bad frame.** Quit now stops the puller once, keeps the fits file and sidecar, and exits even if a pool thread is still running.
 - **Undo left the device expiry a 401 had stamped, then cleared it to NULL.** Revoke no longer writes expires_at. Undo restores the original expiry. A missing guest expiry becomes now plus the session length, and a past expiry is still refused during the undo window.
 - **A body longer than Content-Length answered 400.** Only the declared bytes are kept. The route then answers 413 or 422, and the connection closes.

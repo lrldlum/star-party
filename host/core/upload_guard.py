@@ -42,7 +42,7 @@ _LAN_SLOTS = 32
 _BODY_PER_ADDRESS = 8
 _SLOT_AFTER_S = 1.0
 _SLOT_MARGIN_S = 5.0
-_BUSY = "The host is busy. Try again in a moment."
+_BUSY = "The host is busy. Retrying."
 _log = logging.getLogger("starparty.host")
 
 # Filled in by the guard for the request it just handled. Tests read these.
@@ -186,8 +186,31 @@ def tunnel_unauth_total_s() -> float:
 
 
 def tunnel_unauth_bytes() -> int:
-    """Size cap for an unsigned body on the tunnel. Diag, redeem and other public posts."""
+    """Size cap for an unsigned body on the tunnel. The client splits diag batches under this."""
     return max(1, _int_env("STARPARTY_TUNNEL_UNAUTH_BYTES", 64 * 1024))
+
+
+def tunnel_redeem_bytes() -> int:
+    """POST /host/api/public/redeem. A real body is about 120 bytes."""
+    return max(1, _int_env("STARPARTY_TUNNEL_REDEEM_BYTES", 1024))
+
+
+def tunnel_redeem_total_s() -> float:
+    return max(0.05, _float_env("STARPARTY_TUNNEL_REDEEM_TOTAL_S", 10.0))
+
+
+def tunnel_redeem_slots() -> int:
+    """Body slots for redeem only. They are not the signed-guest reserve."""
+    cap = pool_cap("tunnel")
+    raw = os.environ.get("STARPARTY_TUNNEL_REDEEM_SLOTS")
+    if raw is not None and raw.strip() != "":
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0
+    if cap < 16:
+        return 1
+    return min(4, max(1, cap // 8))
 
 
 def tunnel_slot_reserve() -> int:
@@ -341,11 +364,12 @@ def address_key(ip: str) -> str:
 
 
 class _Held:
-    def __init__(self, pool: str, key: str, when: float, *, privileged: bool = False) -> None:
+    def __init__(self, pool: str, key: str, when: float, *, privileged: bool = False, role: str = "plain") -> None:
         self.pool = pool
         self.key = key
         self.acquired_at = when
         self.privileged = privileged
+        self.role = role
         self.released = False
 
 
@@ -355,7 +379,7 @@ class _BodySlots:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._held: list[_Held] = []
-        self._pool: dict[str, int] = {"host": 0, "tunnel": 0, "lan": 0}
+        self._pool: dict[str, int] = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0}
         self._by_key: dict[tuple[str, str], int] = {}
 
     def reclaim(self, *, now: float | None = None, limit: float | None = None) -> int:
@@ -375,10 +399,18 @@ class _BodySlots:
                 )
         return dropped
 
-    def take(self, pool: str, key: str, *, now: float | None = None, per_address: int | None = None, privileged: bool = False) -> _Held | None:
+    def take(self, pool: str, key: str, *, now: float | None = None, per_address: int | None = None, privileged: bool = False, role: str = "plain") -> _Held | None:
         moment = time.monotonic() if now is None else now
         self.reclaim(now=moment)
         with self._lock:
+            if role == "redeem":
+                held = sum(1 for slot in self._held if slot.role == "redeem" and not slot.released)
+                if held >= tunnel_redeem_slots():
+                    return None
+                slot = _Held("redeem", key, moment, privileged=False, role="redeem")
+                self._held.append(slot)
+                self._pool["redeem"] = self._pool.get("redeem", 0) + 1
+                return slot
             if pool == "tunnel" and not privileged:
                 reserve = tunnel_slot_reserve()
                 unsigned = sum(
@@ -392,7 +424,7 @@ class _BodySlots:
             limit = per_address_cap() if per_address is None else per_address
             if self._by_key.get((pool, key), 0) >= limit:
                 return None
-            slot = _Held(pool, key, moment, privileged=privileged)
+            slot = _Held(pool, key, moment, privileged=privileged, role="signed" if privileged else "plain")
             self._held.append(slot)
             self._pool[pool] = self._pool.get(pool, 0) + 1
             self._by_key[(pool, key)] = self._by_key.get((pool, key), 0) + 1
@@ -429,7 +461,7 @@ class _BodySlots:
 
     def counts(self) -> dict[str, int]:
         with self._lock:
-            return dict(self._pool)
+            return {name: self._pool.get(name, 0) for name in ("host", "tunnel", "lan")}
 
     def key_count(self, pool: str, key: str) -> int:
         with self._lock:
@@ -440,7 +472,7 @@ class _BodySlots:
             for slot in self._held:
                 slot.released = True
             self._held.clear()
-            self._pool = {"host": 0, "tunnel": 0, "lan": 0}
+            self._pool = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0}
             self._by_key.clear()
 
 
@@ -454,10 +486,11 @@ def reset_body_slots() -> None:
 class _Permit:
     """Charges a pool slot only after the body has been pending. Release always runs."""
 
-    def __init__(self, scope, tunnel_port: int | None, *, upload: bool = False, host_port: int | None = None, interfaces: set[str] | None = None, privileged: bool = False) -> None:
+    def __init__(self, scope, tunnel_port: int | None, *, upload: bool = False, host_port: int | None = None, interfaces: set[str] | None = None, privileged: bool = False, role: str = "plain") -> None:
         self.pool, self.key = pool_for(scope, tunnel_port, host_port, interfaces)
         self.upload = upload
         self.privileged = privileged
+        self.role = role
         self.started = time.monotonic()
         self.slot: _Held | None = None
         self._wait_from: float | None = None
@@ -480,7 +513,7 @@ class _Permit:
             return True
         limit = upload_per_address() if self.upload else per_address_cap()
         self.slot = _SLOTS.take(
-            self.pool, self.key, now=now, per_address=limit, privileged=self.privileged,
+            self.pool, self.key, now=now, per_address=limit, privileged=self.privileged, role=self.role,
         )
         return self.slot is not None
 
@@ -521,6 +554,17 @@ async def _next_message(permit: _Permit, receive, clock: _BodyClock):
         if isinstance(message, dict) and message.get("body"):
             permit.note_progress()
         return message
+
+
+def _capacity_gone(exc: BaseException) -> bool:
+    """A reset or a dropped peer while we were making room. Not an application bug."""
+    if isinstance(exc, (ConnectionError, BrokenPipeError, TimeoutError)):
+        return True
+    name = type(exc).__name__
+    if name in {"ClientDisconnect", "ConnectionClosed"}:
+        return True
+    text = str(exc).lower()
+    return "disconnect" in text or "reset" in text or "broken pipe" in text
 
 
 def _loopback(host: str) -> bool:
@@ -717,6 +761,8 @@ async def _send_json(send, status: int, detail: str, *, close: bool = False) -> 
     if close:
         # A short body must not leave leftover bytes for the next keep-alive request.
         headers.append((b"connection", b"close"))
+    if status == 503:
+        headers.append((b"retry-after", b"2"))
     await send({
         "type": "http.response.start",
         "status": status,
@@ -748,31 +794,46 @@ class UploadCap:
         return {str(item) for item in value}
 
     def _guest_token_ok(self, scope) -> bool:
-        token = _presented_token(scope)
-        if not token:
-            return False
-        if self.authorize is None:
-            return True
-        try:
-            return bool(self.authorize(token))
-        except Exception:
-            return False
+        """Signed only after the token check. Cached on the request, never per chunk."""
+        state = scope.setdefault("state", {})
+        if "sp_signed" in state:
+            return bool(state["sp_signed"])
+        from host.core.http_limits import guest_token_ok
+        ok = guest_token_ok(_presented_token(scope), self.authorize)
+        state["sp_signed"] = ok
+        return ok
+
+    def _tunnel_role(self, scope) -> str:
+        """signed, redeem, unsigned, or other. Redeem is not a signed guest."""
+        if not _on_tunnel(scope, self._tunnel()):
+            return "other"
+        if (scope.get("path") or "").rstrip("/") == "/host/api/public/redeem":
+            return "redeem"
+        if self._guest_token_ok(scope):
+            return "signed"
+        return "unsigned"
 
     def _tunnel_privileged(self, scope) -> bool:
-        """A signed-in guest, or the redeem that signs one in. Unsigned diag is not."""
-        if not _on_tunnel(scope, self._tunnel()):
-            return False
-        if (scope.get("path") or "").rstrip("/") == "/host/api/public/redeem":
-            return True
-        return self._guest_token_ok(scope)
+        """A signed-in guest. Redeem has its own pool and does not take this reserve."""
+        return self._tunnel_role(scope) == "signed"
 
     def _unsigned_tunnel(self, scope) -> bool:
-        return _on_tunnel(scope, self._tunnel()) and not self._guest_token_ok(scope)
+        return self._tunnel_role(scope) == "unsigned"
 
     def _clock_for(self, scope, declared: int | None) -> _BodyClock:
-        if self._unsigned_tunnel(scope):
+        role = self._tunnel_role(scope)
+        if role == "redeem":
+            return _BodyClock(declared, total_s=min(body_total_s(declared), tunnel_redeem_total_s()))
+        if role == "unsigned":
             return _BodyClock(declared, total_s=min(body_total_s(declared), tunnel_unauth_total_s()))
         return _BodyClock(declared)
+
+    def _permit(self, scope, *, upload: bool = False, interfaces: set[str] | None = None) -> _Permit:
+        role = self._tunnel_role(scope)
+        return _Permit(
+            scope, self._tunnel(), upload=upload, host_port=self._host(), interfaces=interfaces,
+            privileged=role == "signed", role=role if role in {"signed", "redeem"} else "plain",
+        )
 
     def _port(self, value) -> int | None:
         if callable(value):
@@ -824,6 +885,21 @@ class UploadCap:
             return False
 
     async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") == "http" and (scope.get("state") or {}).get("sp_refused"):
+            await _send_json(send, 503, _BUSY, close=True)
+            return
+        try:
+            await self._dispatch(scope, receive, send)
+        except Exception as exc:
+            # Closing a connection to make room must not answer 500.
+            if scope.get("type") != "http" or not _capacity_gone(exc):
+                raise
+            try:
+                await _send_json(send, 503, _BUSY, close=True)
+            except Exception:
+                return
+
+    async def _dispatch(self, scope, receive, send) -> None:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
@@ -867,10 +943,7 @@ class UploadCap:
         if content_length_over_cap(headers.get("content-length"), cap):
             await _send_json(send, 413, too_large_detail(cap), close=True)
             return
-        permit = _Permit(
-            scope, self._tunnel(), upload=kind in _UPLOAD_KINDS, host_port=self._host(), interfaces=interfaces,
-            privileged=self._tunnel_privileged(scope),
-        )
+        permit = self._permit(scope, upload=kind in _UPLOAD_KINDS, interfaces=interfaces)
         path_on_disk = None
         total = 0
         declared = _announced_length(headers.get("content-length"))
@@ -1015,10 +1088,7 @@ class UploadCap:
 
     async def _forward_idle(self, scope, receive, send) -> None:
         """A body with no upload cap still cannot sit forever, and still counts once it is slow."""
-        permit = _Permit(
-            scope, self._tunnel(), host_port=self._host(), interfaces=self._interface_set(),
-            privileged=self._tunnel_privileged(scope),
-        )
+        permit = self._permit(scope, interfaces=self._interface_set())
         clock = self._clock_for(scope, None)
         queued: list = []
         try:
@@ -1057,13 +1127,13 @@ class UploadCap:
             await _send_json(send, 413, detail, close=True)
             return
         declared_n = _announced_length(headers.get("content-length"))
+        if self._tunnel_role(scope) == "redeem" and declared_n is not None and declared_n > tunnel_redeem_bytes():
+            await _send_json(send, 413, too_large_detail(tunnel_redeem_bytes()), close=True)
+            return
         if self._unsigned_tunnel(scope) and declared_n is not None and declared_n > tunnel_unauth_bytes():
             await _send_json(send, 413, too_large_detail(tunnel_unauth_bytes()), close=True)
             return
-        permit = _Permit(
-            scope, self._tunnel(), host_port=self._host(), interfaces=self._interface_set(),
-            privileged=self._tunnel_privileged(scope),
-        )
+        permit = self._permit(scope, interfaces=self._interface_set())
         pieces: list[bytes] = []
         total = 0
         clock = self._clock_for(scope, declared_n)

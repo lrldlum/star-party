@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import hmac
 import ipaddress
+import logging
 import os
 import secrets
 import time
@@ -978,7 +980,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
     @app.get("/host/{asset_path:path}")
     def host_asset(asset_path: str, request: Request):
-        _refuse_off_machine(state, request)
+        # The join page links these. They are static and hold no secrets.
+        if not (asset_path.startswith("css/") or asset_path.startswith("js/")):
+            _refuse_off_machine(state, request)
         if asset_path in {"", "index.html"}:
             return HTMLResponse(_with_port(_static_index(), state.port))
         root = _static_root().resolve()
@@ -990,31 +994,25 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         return FileResponse(target)
 
     def _upload_authorized(token: str) -> bool:
-        """A member device token or user JWT. The host key is not a member token."""
-        if _same(token, state.secrets.get("host_key") or ""):
+        """A member device token or a user JWT this server signed.
+
+        The device check is one hash lookup in memory. A JWT is one local HMAC
+        check. A junk bearer is neither, and it does not open the database.
+        The route still calls resolve_user before it keeps an upload.
+        """
+        if not token or _same(token, state.secrets.get("host_key") or ""):
             return False
         if state.invites.token_usable(token):
             return True
+        if token.count(".") != 2:
+            return False
         try:
-            from starlette.requests import Request as StarletteRequest
-            from app.db import session as open_session
-            from app.security import resolve_user
-            req = StarletteRequest({
-                "type": "http",
-                "http_version": "1.1",
-                "method": "POST",
-                "scheme": "http",
-                "path": "/",
-                "raw_path": b"/",
-                "query_string": b"",
-                "headers": [(b"authorization", b"Bearer " + token.encode("latin1"))],
-                "client": ("127.0.0.1", 0),
-                "server": ("127.0.0.1", state.port),
-            })
-            with open_session() as db:
-                return resolve_user(db, req, required=False) is not None
+            import jwt
+            from app.config import get_settings
+            payload = jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
         except Exception:
             return False
+        return isinstance(payload, dict) and payload.get("typ") == "user" and payload.get("uid") is not None
 
     @app.middleware("http")
     async def _host_front_door(request: Request, call_next):
@@ -1054,9 +1052,20 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             page.headers.update(headers)
         return page
 
+    @app.exception_handler(OSError)
+    async def capacity_error(_request: Request, exc: OSError):
+        if getattr(exc, "errno", None) not in {errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOSPC}:
+            raise exc
+        logging.getLogger("starparty.host").error("capacity: %s", exc)
+        return JSONResponse(
+            {"detail": "The host is busy. Retrying."},
+            status_code=503,
+            headers={"Retry-After": "2"},
+        )
+
     from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
-    bind_connection_limits(state)
+    bind_connection_limits(state, authorize=_upload_authorized)
     install_upload_guard(
         app,
         authorize=_upload_authorized,

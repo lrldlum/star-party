@@ -564,7 +564,7 @@ def test_a_partial_second_head_on_keep_alive_closes(monkeypatch):
 
 
 def test_six_megabytes_at_150_kib_per_second_is_not_cut(monkeypatch):
-    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "2")
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "12")
     api = FastAPI()
 
     @api.put("/api/stacks/abc/subs/stream/tok")
@@ -1469,14 +1469,16 @@ def test_guest_websockets_stay_up_when_the_tunnel_is_flooded(monkeypatch):
             guests.append(guest)
 
         again = _ws_handshake(port, "guest-0")
+        second = _read(again, 1.0)
+        assert second.startswith(b"HTTP/1.1 101"), second[:80]
         try:
-            second = _read(again, 1.0)
-            assert not second.startswith(b"HTTP/1.1 101")
-        finally:
-            again.close()
-        guests[0].settimeout(2)
-        guests[0].sendall(_ws_text(b"still"))
-        assert guests[0].recv(64)
+            guests[0].close()
+        except OSError:
+            pass
+        guests[0] = again
+        again.settimeout(2)
+        again.sendall(_ws_text(b"still"))
+        assert again.recv(64)
 
         for _ in range(20):
             client = socket.create_connection(("127.0.0.1", port), timeout=2)

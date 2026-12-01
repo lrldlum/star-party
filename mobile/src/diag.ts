@@ -79,7 +79,15 @@ function schedule(ms: number) {
 export async function flush(fetchImpl: typeof fetch = fetch): Promise<number> {
   if (sending || !providers || !buf.length) return 0;
   sending = true;
-  const batch = buf.slice(0, BATCH);
+  // The unsigned tunnel cap is 64 KiB. Split the batch so a long one is sent
+  // as several posts instead of being dropped with 413.
+  const batch: DiagEvent[] = [];
+  for (const event of buf.slice(0, BATCH)) {
+    const candidate = batch.concat([event]);
+    const envelope = JSON.stringify({ install_id: "00000000000000000000000000000000", events: candidate });
+    if (batch.length > 0 && envelope.length > 60 * 1024) break;
+    batch.push(event);
+  }
   try {
     const base = String(await providers.server()).replace(/\/$/, "");
     const token = await providers.token();
