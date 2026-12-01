@@ -45,6 +45,9 @@ from host.uploader.stream import _retry
 from host.uploader.transport import TransportError
 
 
+_BODY_READS: list[int] = []
+
+
 def _plan_app(authorize):
     api = FastAPI()
 
@@ -65,6 +68,7 @@ def _plan_app(authorize):
     @api.put("/api/stacks/abc/subs/stream/tok")
     async def put_stream(request: Request):
         body = await request.body()
+        _BODY_READS.append(len(body))
         return {"n": len(body)}
 
     class State:
@@ -508,7 +512,8 @@ def test_unsigned_drip_is_cut_on_the_rate_window_not_twice_idle(monkeypatch):
         found = _responses(_read(client, 3.0))
         elapsed = time.monotonic() - started
         assert found and found[0][0] == 408, found
-        assert elapsed < 1.5, elapsed
+        from host.core.upload_guard import cut_limit
+        assert elapsed < cut_limit(1.0), elapsed
     finally:
         if client is not None:
             client.close()
@@ -579,7 +584,8 @@ def test_a_late_burst_does_not_buy_a_second_rate_window(monkeypatch):
         found = _responses(_read(client, 4.0))
         elapsed = time.monotonic() - started
         assert found and found[0][0] == 408, found
-        assert elapsed < 2.8, elapsed
+        from host.core.upload_guard import cut_limit
+        assert elapsed < cut_limit(2.0), elapsed
     finally:
         if client is not None:
             client.close()
@@ -711,6 +717,162 @@ def test_r29_signed_pool_one_guest_blocks(monkeypatch):
         assert _upload(port, "guest-b") == 200
     finally:
         _stop(server, thread, held)
+
+
+def test_thirty_guests_behind_one_address(monkeypatch):
+    """A venue Wi-Fi is one address. Thirty signed guests upload at once; none is reset.
+
+    The per-address cap of 16 still applies to unsigned traffic. It must not apply here.
+    """
+    monkeypatch.setenv("STARPARTY_TUNNEL_CONN_CAP", "80")
+    monkeypatch.setenv("STARPARTY_TUNNEL_AUTH_CONNS", "48")
+    monkeypatch.setenv("STARPARTY_TUNNEL_AUTH_SLOTS", "48")
+    monkeypatch.setenv("STARPARTY_SIGNED_SLOTS_PER_TOKEN", "4")
+    monkeypatch.setenv("STARPARTY_UPLOAD_PER_ADDRESS", "16")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.05")
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "8")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "400")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "15")
+    tokens = {f"guest-{index}" for index in range(30)}
+    app, state, origin = _plan_app(lambda token: token in tokens)
+    server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
+    held = []
+    try:
+        assert server.started
+        port = state.tunnel_origin_port
+        body = b"z" * 1100
+        for index in range(30):
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            client.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                + f"Authorization: Bearer guest-{index}\r\n".encode()
+                + b"CF-Connecting-IP: 198.51.100.50\r\n"
+                + b"Content-Length: 4000\r\nConnection: keep-alive\r\n\r\n"
+                + body
+            )
+            held.append(client)
+        time.sleep(0.5)
+        for client in held:
+            client.settimeout(0.05)
+            try:
+                data = client.recv(32)
+            except TimeoutError:
+                data = b""
+            except OSError:
+                data = b"reset"
+            assert data == b"", data
+        for client in held:
+            client.settimeout(2)
+            client.sendall(b"z" * (4000 - len(body)))
+        statuses = []
+        for client in held:
+            found = _responses(_read(client, 2.0))
+            statuses.append(found[0][0] if found else 0)
+        assert statuses == [200] * 30, statuses
+    finally:
+        _stop(server, thread, held)
+
+
+def test_one_token_across_ten_addresses_stays_at_four(monkeypatch):
+    monkeypatch.setenv("STARPARTY_TUNNEL_CONN_CAP", "80")
+    monkeypatch.setenv("STARPARTY_SIGNED_SLOTS_PER_TOKEN", "4")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.05")
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "8")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "400")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "15")
+    app, state, origin = _plan_app(lambda token: token == "guest-a")
+    server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
+    held = []
+    try:
+        assert server.started
+        port = state.tunnel_origin_port
+        body = b"z" * 1100
+        for index in range(10):
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            client.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer guest-a\r\n"
+                + f"CF-Connecting-IP: 198.51.100.{index + 1}\r\n".encode()
+                + b"Content-Length: 4000\r\nConnection: keep-alive\r\n\r\n"
+                + body
+            )
+            held.append(client)
+        time.sleep(0.4)
+        from host.core.upload_guard import _SLOTS
+        assert _SLOTS._pool.get("signed", 0) <= 4
+    finally:
+        _stop(server, thread, held)
+
+
+def test_low_fd_headroom_answers_503_before_the_body(monkeypatch):
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "8")
+    monkeypatch.setattr("host.core.http_limits.fd_headroom_ok", lambda: False)
+    _BODY_READS.clear()
+    app, state, origin = _plan_app(lambda token: token == "guest-a")
+    server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
+    try:
+        assert server.started
+        status = _upload(state.tunnel_origin_port, "guest-a", cf="198.51.100.9")
+        assert status == 503
+        assert _BODY_READS == []
+    finally:
+        _stop(server, thread, [])
+
+
+def test_a_gui_drip_is_cut_on_the_first_window(monkeypatch):
+    """The opening packet of a single or chunked drip must not buy a second window.
+
+    QA measured 408 at 60.0 s and 60.1 s on the served path: the first chunk met
+    the 30 s floor, and the trickle was only judged on the next window.
+    """
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "2")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_WINDOW_S", "2")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "40")
+    monkeypatch.setenv("STARPARTY_BODY_TOTAL_S", "30")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "30")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "8")
+    app, state, origin = _plan_app(lambda token: False)
+    server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
+    try:
+        assert server.started
+        port = state.tunnel_origin_port
+
+        def run(head: bytes, drip) -> float:
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            try:
+                client.sendall(head)
+                started = time.monotonic()
+                for _ in range(12):
+                    time.sleep(0.35)
+                    try:
+                        client.sendall(drip)
+                    except OSError:
+                        break
+                found = _responses(_read(client, 1.5))
+                elapsed = time.monotonic() - started
+                assert found and found[0][0] == 408, found
+                from host.core.upload_guard import cut_limit
+                assert elapsed < cut_limit(2.0), elapsed
+                return elapsed
+            finally:
+                client.close()
+
+        run(
+            b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Content-Length: 500\r\nConnection: close\r\n\r\n" + b"x" * 80,
+            b"y",
+        )
+        run(
+            b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            + b"50\r\n" + b"x" * 80 + b"\r\n",
+            b"1\r\ny\r\n",
+        )
+    finally:
+        _stop(server, thread, [])
 
 
 def test_a_client_x_sp_conn_does_not_win(monkeypatch):

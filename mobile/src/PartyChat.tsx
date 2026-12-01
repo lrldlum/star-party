@@ -19,7 +19,8 @@ import {
   reconcileTail, showCounter, systemRow, type ChatMessage,
 } from "./chatSync";
 import { membersLabel } from "./liveLayout";
-import { subscribeParty } from "./partySocket";
+import { shouldPoll } from "./livePoll";
+import { isRoomOpen, subscribeParty } from "./partySocket";
 import { webProfileName } from "./storage/webProfile";
 import { colors, font, type } from "./theme";
 import { bg } from "./v5/art";
@@ -159,8 +160,8 @@ export function PartyChat({
     readUpTo.current = 0;
     if (!isMember) return;
     void catchUp();
-    const t1 = setInterval(() => void catchUp(), POLL_MS);
-    const t2 = setInterval(() => void fullTail(), TAIL_MS);
+    const t1 = setInterval(() => { if (shouldPoll(isRoomOpen(partyId))) void catchUp(); }, POLL_MS);
+    const t2 = setInterval(() => { if (shouldPoll(isRoomOpen(partyId))) void fullTail(); }, TAIL_MS);
     const unsub = subscribeParty(partyId, {
       onMessage: (d) => {
         if (d?.type === "chat" && d.message) apply((prev) => mergeMessages(prev, [d.message]));
@@ -169,6 +170,7 @@ export function PartyChat({
         onRoomEvent?.(d);
       },
       onOpen: () => { void catchUp(); void fullTail(); onRoomEvent?.({ type: "open" }); },
+      onClose: () => { void catchUp(); void fullTail(); },
     }, { url: getServer, token: getToken, cookieSession: isSameOriginWeb() && !webProfileName() });
     const sub = AppState.addEventListener("change", (st) => { if (st === "active") { void catchUp(); void fullTail(); } });
     return () => { clearInterval(t1); clearInterval(t2); unsub(); sub.remove(); };

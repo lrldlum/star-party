@@ -73,3 +73,35 @@ test("emoji and CJK are counted in UTF-8 bytes, and a 413 halves instead of drop
     _resetDiag();
   }
 });
+
+test("the next flush starts from the size that got through, not 60 KiB again", async () => {
+  _resetDiag();
+  try {
+    configureDiag({
+      server: () => "http://127.0.0.1",
+      token: () => null,
+      installId: () => "install-1",
+    });
+    const note = "你".repeat(1500) + "😀".repeat(200);
+    for (let i = 0; i < 20; i++) diag("bulk", { note, i: String(i) });
+    const sizes: number[] = [];
+    let calls = 0;
+    const encoder = new TextEncoder();
+    const fetchImpl = async (_url: string, init?: { body?: string }) => {
+      calls += 1;
+      const body = String(init?.body ?? "");
+      sizes.push(encoder.encode(body).length);
+      if (sizes.length === 1) return { status: 413 } as Response;
+      return { status: 200 } as Response;
+    };
+    await flush(fetchImpl as typeof fetch);
+    const refused = sizes[0];
+    const before = sizes.length;
+    for (let i = 0; i < 20; i++) diag("bulk", { note, i: String(i) });
+    await flush(fetchImpl as typeof fetch);
+    assert.equal(sizes.length, before + 1, "the next flush should not try the size that was refused");
+    assert.ok(sizes[sizes.length - 1] < refused, `restarted at ${sizes[sizes.length - 1]} after a refusal of ${refused}`);
+  } finally {
+    _resetDiag();
+  }
+});

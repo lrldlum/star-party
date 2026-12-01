@@ -56,6 +56,27 @@ def test_a_locked_database_answers_503_not_500():
     assert "500" not in response.text
 
 
+def test_unable_to_open_the_database_and_emfile_are_503():
+    import errno
+
+    app = FastAPI()
+    app.add_middleware(DbBusyMiddleware)
+
+    @app.get("/open")
+    def cannot_open():
+        raise OperationalError("SELECT", {}, Exception("unable to open database file"))
+
+    @app.get("/fds")
+    def too_many():
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    for path in ("/open", "/fds"):
+        response = client.get(path)
+        assert response.status_code == 503, response.text
+        assert response.headers["retry-after"] == "2"
+
+
 def test_a_gone_party_socket_close_does_not_raise():
     import asyncio
 

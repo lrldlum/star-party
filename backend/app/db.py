@@ -24,15 +24,27 @@ def _engine():
         def _busy_timeout(dbapi_conn, _record):
             cursor = dbapi_conn.cursor()
             try:
-                cursor.execute("PRAGMA busy_timeout=2000")
+                # A party starting all at once holds the lock for a few seconds.
+                # 2 s turned those first uploads into 503. 5 s lets them wait.
+                cursor.execute("PRAGMA busy_timeout=5000")
             finally:
                 cursor.close()
     return engine
 
 
 def is_db_locked(exc: BaseException) -> bool:
+    """A temporary sqlite or file-table failure. The client should retry, never see a 500."""
+    import errno
+
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) in {errno.EMFILE, errno.ENFILE}:
+        return True
     text_ = str(exc).lower()
-    return "database is locked" in text_ or "database is busy" in text_
+    return (
+        "database is locked" in text_
+        or "database is busy" in text_
+        or "unable to open database file" in text_
+        or "too many open files" in text_
+    )
 
 
 class DbBusyMiddleware:
@@ -74,6 +86,11 @@ class DbBusyMiddleware:
                 # The body can only be read once. After that, answer 503 and do not run the app again.
                 if seen_body or started or attempt == 2:
                     if not started:
+                        try:
+                            from host.core.busy_log import log_busy
+                            log_busy(str(exc), path=str(scope.get("path") or ""))
+                        except Exception:
+                            pass
                         response = JSONResponse(
                             {"detail": "The host is busy. Retrying."},
                             status_code=503,

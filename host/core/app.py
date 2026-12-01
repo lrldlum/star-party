@@ -49,6 +49,7 @@ class InviteBody(BaseModel):
 class RedeemBody(BaseModel):
     token: str
     device_name: str = Field(default="Guest", max_length=80)
+    client_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class LanBody(BaseModel):
@@ -126,6 +127,25 @@ def _coarse_rate_key(key: str) -> str:
     else:
         network = ipaddress.ip_network(f"{parsed}/64", strict=False)
     return f"{prefix}{network.network_address}/{network.prefixlen}"
+
+
+class _Pace:
+    """A burst, then a few per minute. Used for new redeems, not a repeat from the same phone."""
+
+    def __init__(self, burst: int = 32, per_minute: float = 4.0) -> None:
+        self.burst = burst
+        self.per_minute = per_minute
+        self._have: dict[str, tuple[float, float]] = {}
+
+    def allow(self, key: str) -> Optional[float]:
+        now = time.monotonic()
+        have, updated = self._have.get(key, (float(self.burst), now))
+        have = min(float(self.burst), have + (now - updated) * (self.per_minute / 60.0))
+        if have < 1.0:
+            self._have[key] = (have, now)
+            return max(1.0, (1.0 - have) / (self.per_minute / 60.0))
+        self._have[key] = (have - 1.0, now)
+        return None
 
 
 class _Gate:
@@ -928,7 +948,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         if retry is not None:
             raise _too_many(retry)
         try:
-            redeemed = _redeem(state, invite, "Browser guest")
+            redeemed = _redeem(
+                state, invite, "Browser guest", presented=request.cookies.get("st_session"),
+            )
         except InviteError as exc:
             status = 404 if exc.status == 404 else 410
             return HTMLResponse(_join_unusable(request).body, status_code=status, media_type="text/html")
@@ -947,17 +969,24 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     # Junk and other unknown tokens share the client IP. They do not spend a
     # real invite's bucket or the global ceiling that valid redeems use.
     redeem_failures = _Gate(int(os.environ.get("STARPARTY_REDEEM_PER_TOKEN", "10")))
+    redeem_pace = _Pace(
+        int(os.environ.get("STARPARTY_REDEEM_BURST", "32")),
+        float(os.environ.get("STARPARTY_REDEEM_PER_MINUTE", "4")),
+    )
 
     @app.post("/host/api/public/redeem")
     def redeem(body: RedeemBody, request: Request):
+        presented = _presented_device(request)
+        client_id = (body.client_id or request.headers.get("x-sp-client") or "").strip()[:64] or None
+        repeat = _known_invite(state, body.token) and state.invites.same_client(body.token, presented, client_id)
         if _known_invite(state, body.token):
-            retry = redeem_gate.hit("invite:" + body.token)
+            retry = None if repeat else _pace_redeem(redeem_pace, state, request, body.token)
         else:
             retry = redeem_failures.hit(_ip_rate_key(state, request))
         if retry is not None:
             raise _too_many(retry)
         try:
-            return _redeem(state, body.token, body.device_name)
+            return _redeem(state, body.token, body.device_name, presented=presented, client_id=client_id)
         except InviteError as exc:
             body_out = {"detail": exc.detail}
             if exc.reason:
@@ -1056,7 +1085,8 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     async def capacity_error(_request: Request, exc: OSError):
         if getattr(exc, "errno", None) not in {errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOSPC}:
             raise exc
-        logging.getLogger("starparty.host").error("capacity: %s", exc)
+        from host.core.busy_log import log_busy
+        log_busy(f"{exc.errno} {exc}", path=str(_request.url.path))
         return JSONResponse(
             {"detail": "The host is busy. Retrying."},
             status_code=503,
@@ -1069,6 +1099,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
     bind_connection_limits(state, authorize=_upload_authorized)
+    from host.core.upload_guard import set_guest_identity, set_guest_invite
+    set_guest_identity(state.invites.guest_identity)
+    set_guest_invite(state.invites.guest_invite)
     install_upload_guard(
         app,
         authorize=_upload_authorized,
@@ -1087,12 +1120,37 @@ def _static_root() -> Path:
     return _STATIC
 
 
-def _redeem(state: HostState, token: str, device_name: str) -> dict:
+def _presented_device(request: Request) -> str | None:
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            return token
+    cookie = request.cookies.get("st_session")
+    return cookie or None
+
+
+def _pace_redeem(pace: _Pace, state: HostState, request: Request, invite: str) -> float | None:
+    """New redeems: a burst, then a few per minute, per address and per invite."""
+    from host.core.upload_guard import body_client_ip
+
+    address = body_client_ip(request.scope, getattr(state, "tunnel_origin_port", None))
+    for key in (f"ip:{address}", f"invite:{invite}"):
+        wait = pace.allow(key)
+        if wait is not None:
+            return wait
+    return None
+
+
+def _redeem(state: HostState, token: str, device_name: str, *, presented: str | None = None, client_id: str | None = None) -> dict:
     if not state.party or state.party.get("status") != "open":
         if state.invites._row_for(token) is None:
             raise InviteError(404, "Unknown invite")
         raise InviteError(410, GENERIC, "party_ended")
-    redeemed = state.invites.redeem(token, device_name, state.party["id"], state.party["stack_id"])
+    redeemed = state.invites.redeem(
+        token, device_name, state.party["id"], state.party["stack_id"],
+        presented=presented, client_id=client_id,
+    )
     live = sum(1 for device in state.invites.devices.values() if not device["revoked"])
     state.party["members"] = 1 + live
     return redeemed

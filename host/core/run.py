@@ -26,6 +26,23 @@ from host.core.secrets import SecretError, load_or_create_secrets
 from host.platform import get_platform
 
 
+def publish_bound_port(port: int) -> None:
+    """Print the bound port and, if asked, write it where a harness can wait.
+
+    ``ready <port>`` is one line on stdout, flushed. ``STARPARTY_READY_FILE``
+    gets the same port, written by replace so a reader never sees a partial file.
+    """
+    print(f"ready {int(port)}", flush=True)
+    raw = os.environ.get("STARPARTY_READY_FILE")
+    if not raw:
+        return
+    target = Path(raw)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(f"{int(port)}\n")
+    os.replace(tmp, target)
+
+
 def raise_open_file_limit() -> None:
     """Raise the soft open-file limit so a burst of stalls cannot exhaust it.
 
@@ -95,6 +112,8 @@ def _prepare(argv: list[str] | None):
         print(str(exc), file=sys.stderr)
         return None
     port = chosen_port(sock)
+    # Before the slow imports. A harness reads this instead of polling for a listener.
+    publish_bound_port(port)
     data_dir = Path(config["data_dir"]) if config.get("data_dir") else root / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "db").mkdir(parents=True, exist_ok=True)

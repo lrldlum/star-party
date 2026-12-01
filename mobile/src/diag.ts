@@ -76,6 +76,8 @@ function schedule(ms: number) {
 }
 
 const MAX_BATCH_BYTES = 60 * 1024;
+/** The last size that got through. A 413 lowers it; the next flush starts there instead of at 60 KiB. */
+let stickyBytes = MAX_BATCH_BYTES;
 
 /** UTF-8 size. String length under-counts emoji and CJK, and the server counts bytes. */
 export function utf8Bytes(text: string): number {
@@ -87,7 +89,7 @@ function fitBatch(events: DiagEvent[], install: string): DiagEvent[] {
   const batch: DiagEvent[] = [];
   for (const event of events) {
     const body = JSON.stringify({ install_id: install, events: batch.concat([event]) });
-    if (batch.length > 0 && utf8Bytes(body) > MAX_BATCH_BYTES) break;
+    if (batch.length > 0 && utf8Bytes(body) > stickyBytes) break;
     batch.push(event);
   }
   return batch;
@@ -116,7 +118,10 @@ export async function flush(fetchImpl: typeof fetch = fetch): Promise<number> {
         });
         // A 413 means this batch is still too big. Halve it and try again; do not drop it.
         if (res.status === 413 && batch.length > 1) {
-          batch = batch.slice(0, Math.max(1, Math.floor(batch.length / 2)));
+          const sentBytes = utf8Bytes(JSON.stringify({ install_id: install, events: batch }));
+          stickyBytes = Math.max(1024, Math.floor(Math.min(stickyBytes, sentBytes) / 2));
+          const halved = Math.max(1, Math.floor(batch.length / 2));
+          batch = fitBatch(buf.slice(0, BATCH), install).slice(0, halved);
           continue;
         }
         // Sent (or refused for good): drop the batch. 429/5xx: keep it and try later.
@@ -136,4 +141,11 @@ export async function flush(fetchImpl: typeof fetch = fetch): Promise<number> {
 
 /** Tests only. */
 export function _diagBuffer() { return buf; }
-export function _resetDiag() { buf = []; providers = null; if (timer) clearTimeout(timer); timer = null; sending = false; }
+export function _resetDiag() {
+  buf = [];
+  providers = null;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  sending = false;
+  stickyBytes = MAX_BATCH_BYTES;
+}

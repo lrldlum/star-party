@@ -44,8 +44,9 @@ function streamServer() {
 }
 
 async function streamThenBreak(http: StreamHttp, st: ReturnType<typeof streamServer>["st"]) {
-  const ls = new LightStream(http, "stk", { uploadId: "k#size", filename: "L.fit", size: file.length, rig: "asiair" }, { minChunk: 1 * MB, retryMs: 1 });
-  // server accepts ~2 PUTs (8 MB), then the next PUT and 6 resume checks fail (503, no Retry-After): the stream breaks
+  const ls = new LightStream(http, "stk", { uploadId: "k#size", filename: "L.fit", size: file.length, rig: "asiair" }, { minChunk: 1 * MB, retryMs: 1, busyBudgetMs: 30 });
+  // server accepts ~2 PUTs (8 MB), then 503s with no Retry-After. Those are busy, not the 5 hard failures.
+  // The busy budget is what ends the stream; the queue then resumes from the server's offset.
   st.failPutsAfter = 2;
   st.failChecks = 6;
   for (let o = 0; o < file.length; o += MB) { ls.push(o, file.slice(o, o + MB)); await new Promise((r) => setImmediate(r)); }
@@ -57,7 +58,7 @@ test("bug 4: a stream broken after 503 x6 resumes from the server's offset; no m
   const srv = streamServer();
   const { ls, res } = await streamThenBreak(srv.http, srv.st);
   assert.equal(res, null);
-  assert.match(ls.broken!, /failed 6 times/);
+  assert.match(ls.broken!, /server busy/);
   const onServer = srv.data.get("k#size")!.length;
   assert.ok(onServer > 0, "part of the file is on the server");
   srv.st.failPutsAfter = Infinity; // the server is back

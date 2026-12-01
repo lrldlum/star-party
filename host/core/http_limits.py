@@ -79,8 +79,32 @@ def conn_per_address() -> int:
     return _CONN_PER_ADDRESS
 
 
+def ingest_fd_reserve() -> int:
+    """Handles ingest workers, the spool, sqlite and logs need, kept out of the connection budget.
+
+    Derived from INGEST_WORKERS: each worker opens the light, its sidecar, the manifest and a
+    database connection, plus a few for sqlite and the log. STARPARTY_INGEST_FD_RESERVE overrides it.
+    """
+    raw = os.environ.get("STARPARTY_INGEST_FD_RESERVE")
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    try:
+        workers = max(1, int(os.environ.get("INGEST_WORKERS", "2")))
+    except ValueError:
+        workers = 2
+    return workers * 4 + 8
+
+
 def global_connection_cap() -> int:
-    """Soft open-file limit, minus 64 for the spool, the database and ordinary files."""
+    """Soft open-file limit, minus 64, minus the ingest and database reserve.
+
+    STARPARTY_CONN_GLOBAL is the connection budget itself (tests pin it). The default
+    leaves room for ingest workers, spool files, sqlite and logs so a full socket table
+    cannot make an already-accepted frame fail to open.
+    """
     raw = os.environ.get("STARPARTY_CONN_GLOBAL")
     if raw:
         try:
@@ -92,9 +116,31 @@ def global_connection_cap() -> int:
         soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
         if soft == resource.RLIM_INFINITY:
             soft = 4096
-        return max(16, int(soft) - 64)
+        return max(16, int(soft) - 64 - ingest_fd_reserve())
     except Exception:
         return 192
+
+
+def fd_headroom() -> int:
+    """How many more descriptors this process can open. Cheap: one readdir of /proc/self/fd."""
+    try:
+        import resource
+        soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft == resource.RLIM_INFINITY:
+            soft = 4096
+        soft_n = int(soft)
+    except Exception:
+        return 10_000
+    try:
+        used = len(os.listdir("/proc/self/fd"))
+    except OSError:
+        used = connection_total() + spool_fd_count()
+    return soft_n - used
+
+
+def fd_headroom_ok() -> bool:
+    """True when an upload can be accepted and still leave the ingest reserve free."""
+    return fd_headroom() > ingest_fd_reserve()
 
 
 def loopback_reserve() -> int:

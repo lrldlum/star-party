@@ -26,7 +26,8 @@ import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMember
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { partyPhase } from "../../src/partyUtils";
-import { reconnectNow, subscribeParty } from "../../src/partySocket";
+import { createReload, shouldPoll } from "../../src/livePoll";
+import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
 import { webProfileName } from "../../src/storage/webProfile";
 import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
 import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
@@ -146,9 +147,12 @@ export default function PartyRoom() {
   }, [id]);
 
   const isMember = !!data?.party?.is_member;
+  const reload = useRef(createReload(400)).current;
   useEffect(() => {
     void load();
-    const timer = setInterval(load, POLL_MS);
+    const timer = setInterval(() => {
+      if (shouldPoll(isRoomOpen(String(id)))) void load();
+    }, POLL_MS);
     const sub = AppState.addEventListener("change", (st) => {
       if (st === "active") { void load(); reconnectNow(String(id)); }
     });
@@ -172,7 +176,7 @@ export default function PartyRoom() {
           roomRef.current = applyTargetEvent(roomRef.current, d);
           setRoom(roomRef.current);
         }
-        void load(); // stack / master / party / vote events: re-read the authoritative party (new preview URL)
+        reload(() => void load()); // stack / master / party / vote: one reload for a burst of events
       },
       onOpen: () => void load(),
     }, { url: getServer, token: getToken, cookieSession: isSameOriginWeb() && !webProfileName() });

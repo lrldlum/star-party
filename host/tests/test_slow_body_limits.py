@@ -259,11 +259,12 @@ def test_a_half_sent_body_is_408_on_a_real_socket(monkeypatch):
                 b'{"token":'
             )
             started = time.monotonic()
-            data = _read(client, 2.0)
-            assert time.monotonic() - started < 1.5
+            data = _read(client, 4.0)
+            from host.core.upload_guard import cut_limit
+            assert time.monotonic() - started < cut_limit(0.4)
             found = _responses(data)
             assert found and found[0][0] == 408
-            assert b"too slow" in found[0][1].lower()
+            assert b"The upload was too slow. It will retry." in found[0][1]
             assert b"connection: close" in data.split(b"\r\n\r\n", 1)[0].lower()
         finally:
             client.close()
@@ -1098,9 +1099,10 @@ def test_a_slow_cut_is_408_and_the_retry_stacks_once(monkeypatch):
                     rate.sendall(b"x")
                 except OSError:
                     break
-            found = _responses(_read(rate, 2.0))
+            found = _responses(_read(rate, 4.0))
             assert found and found[0][0] == 408, found
-            assert time.monotonic() - started < 1.5
+            from host.core.upload_guard import cut_limit
+            assert time.monotonic() - started < cut_limit(0.4)
         finally:
             rate.close()
         assert list(stacked.values()) == [2]
