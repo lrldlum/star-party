@@ -234,7 +234,7 @@ def test_partial_headers_on_the_tunnel_origin_still_close(monkeypatch):
         bind_connection_limits(None)
 
 
-def test_a_half_sent_body_is_400_on_a_real_socket(monkeypatch):
+def test_a_half_sent_body_is_408_on_a_real_socket(monkeypatch):
     monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "0.4")
     monkeypatch.setenv("STARPARTY_BODY_TOTAL_S", "30")
     api = FastAPI()
@@ -262,7 +262,8 @@ def test_a_half_sent_body_is_400_on_a_real_socket(monkeypatch):
             data = _read(client, 2.0)
             assert time.monotonic() - started < 1.5
             found = _responses(data)
-            assert found and found[0][0] == 400
+            assert found and found[0][0] == 408
+            assert b"too slow" in found[0][1].lower()
             assert b"connection: close" in data.split(b"\r\n\r\n", 1)[0].lower()
         finally:
             client.close()
@@ -304,7 +305,7 @@ def test_a_trickle_is_cut_only_by_the_total_cap(monkeypatch):
                 except OSError:
                     break
             data = _read(client, 2.0)
-            assert _responses(data)[0][0] == 400
+            assert _responses(data)[0][0] == 408
             assert time.monotonic() - started < 2.5
         finally:
             client.close()
@@ -339,7 +340,8 @@ def test_silence_is_cut_by_the_idle_timer(monkeypatch):
             )
             started = time.monotonic()
             data = _read(client, 2.0)
-            assert _responses(data)[0][0] == 400
+            assert _responses(data)[0][0] == 408
+            assert b"too slow" in _responses(data)[0][1].lower()
             assert time.monotonic() - started < 1.2
         finally:
             client.close()
@@ -711,7 +713,7 @@ def test_a_drip_below_the_minimum_rate_is_cut_and_a_faster_trickle_finishes(monk
                     slow.sendall(b"x")
                 except OSError:
                     break
-            assert _responses(_read(slow, 2.0))[0][0] == 400
+            assert _responses(_read(slow, 2.0))[0][0] == 408
             assert time.monotonic() - started < 4.0
         finally:
             slow.close()
@@ -990,3 +992,531 @@ def test_tunnel_off_still_reports_off_when_the_origin_close_raises():
     finally:
         manager._release_origin_socket()
     assert info.state == "off"
+
+
+def test_a_slow_cut_is_408_and_the_retry_stacks_once(monkeypatch):
+    """Idle and rate cuts are 408, so the client retries. The same bytes stack once.
+
+    A body that actually ends short of Content-Length is still 400. The 408 path
+    closes, drops the temp file, and releases the slot before that retry.
+    """
+    import hashlib
+    import os
+    import tempfile
+
+    from host.core.http_limits import reset_connection_caps, spool_fd_count
+    from host.core.upload_guard import _SLOTS, reset_body_slots
+    from host.uploader.stream import _decide
+
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "0.35")
+    monkeypatch.setenv("STARPARTY_BODY_TOTAL_S", "30")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_WINDOW_S", "0.45")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "8")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "5")
+    created = []
+    real_mkstemp = tempfile.mkstemp
+
+    def tracking(*args, **kwargs):
+        found = real_mkstemp(*args, **kwargs)
+        created.append(found[1])
+        return found
+
+    monkeypatch.setattr(tempfile, "mkstemp", tracking)
+    stacked: dict[str, int] = {}
+    api = FastAPI()
+
+    @api.put("/api/stacks/abc/subs/stream/tok")
+    async def put_stream(request: Request):
+        body = await request.body()
+        digest = hashlib.sha256(body).hexdigest()
+        stacked[digest] = stacked.get(digest, 0) + 1
+        return {"ok": True, "duplicate": stacked[digest] > 1, "sha256": digest}
+
+    reset_body_slots()
+    reset_connection_caps()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server, thread = _serve(UploadCap(api, cap_bytes=1024 * 1024), [sock])
+    frame = b"fits-bytes-for-one-light"
+    try:
+        assert server.started
+        idle = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            idle.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 40\r\nConnection: close\r\n\r\n"
+                b"fits"
+            )
+            data = _read(idle, 2.0)
+            found = _responses(data)
+            assert found and found[0][0] == 408, found
+            assert b"too slow" in found[0][1].lower()
+            assert b"connection: close" in data.split(b"\r\n\r\n", 1)[0].lower()
+        finally:
+            idle.close()
+        assert stacked == {}
+        assert _SLOTS.counts() == {"host": 0, "tunnel": 0, "lan": 0}
+        assert spool_fd_count() == 0
+        assert created and all(not os.path.exists(path) for path in created)
+
+        slow = _decide(408, {}, {"detail": "The upload was too slow. It will retry."}, len(frame))
+        assert slow.kind == "retry"
+        rejected = _decide(400, {}, {"detail": "Content-Length does not match the body."}, len(frame))
+        assert rejected.kind == "rejected"
+
+        def put_all() -> bytes:
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            try:
+                client.sendall(
+                    b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                    + f"Content-Length: {len(frame)}\r\nConnection: close\r\n\r\n".encode()
+                    + frame
+                )
+                return _read(client, 2.0)
+            finally:
+                client.close()
+
+        first = _responses(put_all())
+        assert first and first[0][0] == 200, first
+        assert b'"duplicate":false' in first[0][1].replace(b" ", b"") or b'"duplicate": false' in first[0][1]
+        again = _responses(put_all())
+        assert again and again[0][0] == 200, again
+        assert list(stacked.values()) == [2]
+        assert _SLOTS.counts()["lan"] == 0
+
+        rate = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            rate.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 80\r\nConnection: close\r\n\r\n"
+            )
+            started = time.monotonic()
+            for _ in range(6):
+                time.sleep(0.2)
+                try:
+                    rate.sendall(b"x")
+                except OSError:
+                    break
+            found = _responses(_read(rate, 2.0))
+            assert found and found[0][0] == 408, found
+            assert time.monotonic() - started < 1.5
+        finally:
+            rate.close()
+        assert list(stacked.values()) == [2]
+        assert _SLOTS.counts()["lan"] == 0
+        assert spool_fd_count() == 0
+
+        import asyncio
+
+        sent_mismatch = []
+
+        async def mismatch_app(scope, receive, send):
+            stacked["called"] = stacked.get("called", 0) + 1
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        guard = UploadCap(mismatch_app, cap_bytes=1024 * 1024)
+
+        async def short_body():
+            scope = {
+                "type": "http", "method": "PUT", "path": "/api/stacks/abc/subs/stream/tok",
+                "headers": [(b"content-length", b"80")],
+                "query_string": b"", "client": ("10.1.1.9", 1), "server": ("127.0.0.1", 9),
+            }
+
+            async def receive():
+                return {"type": "http.request", "body": b"abcd", "more_body": False}
+
+            async def send(message):
+                sent_mismatch.append(message)
+
+            await guard(scope, receive, send)
+
+        asyncio.run(short_body())
+        assert sent_mismatch and sent_mismatch[0]["status"] == 400
+        assert b"Content-Length" in sent_mismatch[1]["body"]
+        assert "called" not in stacked
+        assert list(v for k, v in stacked.items() if k != "called") == [2]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_body_slots()
+        reset_connection_caps()
+
+
+def test_a_drip_is_cut_when_the_rate_window_ends(monkeypatch):
+    """A byte that resets the idle timer must not push the rate cut out past the window."""
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "30")
+    monkeypatch.setenv("STARPARTY_BODY_TOTAL_S", "600")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "1024")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "60")
+    api = FastAPI()
+
+    @api.post("/api/diag/events")
+    async def diag(request: Request):
+        await request.body()
+        return {"ok": True}
+
+    reset_body_slots()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server, thread = _serve(UploadCap(api, cap_bytes=1024 * 1024), [sock])
+    try:
+        assert server.started
+        client = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            client.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 200000\r\nConnection: close\r\n\r\n"
+                b"x"
+            )
+            started = time.monotonic()
+            time.sleep(20)
+            try:
+                client.sendall(b"y")
+            except OSError:
+                pass
+            data = _read(client, 22)
+            elapsed = time.monotonic() - started
+            found = _responses(data)
+            assert found and found[0][0] == 408, found
+            assert 25 <= elapsed <= 40, elapsed
+        finally:
+            client.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_body_slots()
+
+
+def _ws_handshake(port: int, token: str | None) -> socket.socket:
+    cookie = f"Cookie: st_session={token}\r\n" if token else ""
+    raw = (
+        "GET /ws/parties/1 HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n"
+        f"{cookie}\r\n"
+    ).encode()
+    client = socket.create_connection(("127.0.0.1", port), timeout=2)
+    client.sendall(raw)
+    return client
+
+
+async def _party_socket(websocket):
+    await websocket.accept()
+    try:
+        while True:
+            text = await websocket.receive_text()
+            await websocket.send_text(text)
+    except Exception:
+        return
+
+
+def _ws_text(payload: bytes) -> bytes:
+    mask = b"\x01\x02\x03\x04"
+    masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+    return bytes([0x81, 0x80 | len(payload)]) + mask + masked
+
+
+def test_unsigned_tunnel_bodies_leave_room_for_a_guest(monkeypatch):
+    """A drip just above the floor cannot take the guest's tunnel slots or connections.
+
+    The same silence on a signed-in upload is not cut by the unsigned  deadline.
+    A body that ends over the unsigned size cap is 413; a signed-in one is not.
+    """
+    monkeypatch.setenv("STARPARTY_TUNNEL_SLOTS", "4")
+    monkeypatch.setenv("STARPARTY_TUNNEL_AUTH_SLOTS", "2")
+    monkeypatch.setenv("STARPARTY_TUNNEL_CONN_CAP", "4")
+    monkeypatch.setenv("STARPARTY_TUNNEL_AUTH_CONNS", "2")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.15")
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "5")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
+    monkeypatch.setenv("STARPARTY_TUNNEL_UNAUTH_TOTAL_S", "8")
+    monkeypatch.setenv("STARPARTY_TUNNEL_UNAUTH_BYTES", "1000")
+    monkeypatch.setenv("STARPARTY_BODY_PER_ADDRESS", "8")
+    api = FastAPI()
+
+    @api.post("/api/diag/events")
+    async def diag(request: Request):
+        await request.body()
+        return {"ok": True}
+
+    @api.post("/host/api/public/redeem")
+    async def redeem(request: Request):
+        await request.body()
+        return {"ok": True}
+
+    @api.put("/api/stacks/abc/subs/stream/tok")
+    async def put_stream(request: Request):
+        body = await request.body()
+        return {"n": len(body)}
+
+    class State:
+        port = 0
+        tunnel_origin_port = 0
+
+    state = State()
+    origin = socket.socket()
+    origin.bind(("127.0.0.1", 0))
+    state.tunnel_origin_port = origin.getsockname()[1]
+    state.port = state.tunnel_origin_port + 1
+    bind_connection_limits(state, authorize=lambda token: token == "guest-token")
+    reset_connection_caps()
+    reset_body_slots()
+    app = UploadCap(
+        api, cap_bytes=8 * 1024 * 1024, tunnel_port=state.tunnel_origin_port,
+        authorize=lambda token: token == "guest-token",
+    )
+    server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
+    held = []
+    try:
+        assert server.started
+        for index in range(2):
+            client = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+            client.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                + f"CF-Connecting-IP: 8.8.8.{index + 1}\r\n".encode()
+                + b"Content-Length: 800\r\nConnection: keep-alive\r\n\r\nx"
+            )
+            held.append(client)
+        time.sleep(0.4)
+        extra = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+        try:
+            extra.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"CF-Connecting-IP: 1.1.1.1\r\nContent-Length: 800\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            extra.settimeout(1.5)
+            try:
+                blocked = extra.recv(1024)
+            except socket.timeout:
+                blocked = b"open"
+            assert blocked == b"" or (b"200" not in blocked.split(b"\r\n", 1)[0])
+        finally:
+            extra.close()
+
+        redeem_sock = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+        try:
+            body = b'{"token":"spi_x","device_name":"Sam"}'
+            redeem_sock.sendall(
+                b"POST /host/api/public/redeem HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+                + body
+            )
+            assert _responses(_read(redeem_sock, 2.0))[0][0] == 200
+        finally:
+            redeem_sock.close()
+
+        upload = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+        try:
+            total = 6 * 1024 * 1024
+            upload.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer guest-token\r\n"
+                + f"Content-Length: {total}\r\nConnection: close\r\n\r\n".encode()
+                + (b"x" * 1024)
+            )
+            time.sleep(0.35)
+            left = total - 1024
+            chunk = b"y" * (256 * 1024)
+            while left:
+                piece = chunk if left >= len(chunk) else b"y" * left
+                upload.sendall(piece)
+                left -= len(piece)
+            found = _responses(_read(upload, 8.0))
+            assert found and found[0][0] == 200, found
+            assert b"6291456" in found[0][1]
+        finally:
+            upload.close()
+
+    finally:
+        for client in held:
+            client.close()
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_body_slots()
+        reset_connection_caps()
+        bind_connection_limits(None)
+
+    # Size cap and the signed-in exception, on their own so the stalls are gone.
+    monkeypatch.setenv("STARPARTY_TUNNEL_UNAUTH_TOTAL_S", "30")
+    reset_body_slots()
+    origin2 = socket.socket()
+    origin2.bind(("127.0.0.1", 0))
+    state.tunnel_origin_port = origin2.getsockname()[1]
+    bind_connection_limits(state, authorize=lambda token: token == "guest-token")
+    app2 = UploadCap(
+        api, cap_bytes=8 * 1024 * 1024, tunnel_port=state.tunnel_origin_port,
+        authorize=lambda token: token == "guest-token",
+    )
+    server2, thread2 = _serve(app2, [origin2], protocol=HeaderWatchProtocol)
+    try:
+        assert server2.started
+        big = b"z" * 1200
+        plain = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+        try:
+            plain.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                + f"Content-Length: {len(big)}\r\nConnection: close\r\n\r\n".encode()
+                + big
+            )
+            assert _responses(_read(plain, 2.0))[0][0] == 413
+        finally:
+            plain.close()
+        signed = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+        try:
+            signed.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer guest-token\r\n"
+                + f"Content-Length: {len(big)}\r\nConnection: close\r\n\r\n".encode()
+                + big
+            )
+            assert _responses(_read(signed, 2.0))[0][0] == 200
+        finally:
+            signed.close()
+        monkeypatch.setenv("STARPARTY_TUNNEL_UNAUTH_TOTAL_S", "0.4")
+        monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "5")
+        quick = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+        try:
+            quick.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: 50\r\nConnection: close\r\n\r\n"
+            )
+            started = time.monotonic()
+            status = _responses(_read(quick, 2.0))[0][0]
+            assert status == 408
+            assert time.monotonic() - started < 1.2
+        finally:
+            quick.close()
+        signed_slow = socket.create_connection(("127.0.0.1", state.tunnel_origin_port), timeout=2)
+        try:
+            signed_slow.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer guest-token\r\n"
+                b"Content-Length: 100\r\nConnection: close\r\n\r\nx"
+            )
+            time.sleep(0.6)
+            signed_slow.settimeout(0.2)
+            try:
+                early = signed_slow.recv(64)
+            except socket.timeout:
+                early = b""
+            assert not early.startswith(b"HTTP/1.1 408"), early
+        finally:
+            signed_slow.close()
+    finally:
+        server2.should_exit = True
+        thread2.join(timeout=3)
+        reset_body_slots()
+        reset_connection_caps()
+        bind_connection_limits(None)
+
+
+def test_guest_websockets_stay_up_when_the_tunnel_is_flooded(monkeypatch):
+    """A party socket is not an idle keep-alive, and an unsigned flood cannot close it."""
+    monkeypatch.setenv("STARPARTY_TUNNEL_CONN_CAP", "8")
+    monkeypatch.setenv("STARPARTY_TUNNEL_AUTH_CONNS", "2")
+    monkeypatch.setenv("STARPARTY_WS_CAP", "40")
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "200")
+    monkeypatch.setenv("STARPARTY_CONN_LOOPBACK_RESERVE", "4")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "5")
+    monkeypatch.setenv("STARPARTY_CONN_PER_ADDRESS", "100")
+
+    from starlette.routing import WebSocketRoute
+
+    api = FastAPI()
+    api.router.routes.append(WebSocketRoute("/ws/parties/{party_id}", _party_socket))
+
+    @api.get("/api/me")
+    def me():
+        return {"ok": True}
+
+    @api.put("/api/stacks/abc/subs/stream/tok")
+    async def put_stream(request: Request):
+        body = await request.body()
+        return {"n": len(body)}
+
+    class State:
+        port = 0
+        tunnel_origin_port = 0
+
+    state = State()
+    origin = socket.socket()
+    origin.bind(("127.0.0.1", 0))
+    state.tunnel_origin_port = origin.getsockname()[1]
+    state.port = 1
+    bind_connection_limits(state, authorize=lambda token: token.startswith("guest-"))
+    reset_connection_caps()
+    server, thread = _serve(api, [origin], protocol=HeaderWatchProtocol)
+    guests = []
+    flood = []
+    try:
+        assert server.started
+        port = state.tunnel_origin_port
+        for index in range(40):
+            guest = _ws_handshake(port, f"guest-{index}")
+            data = _read(guest, 2.0)
+            assert data.startswith(b"HTTP/1.1 101"), data[:120]
+            guest.sendall(_ws_text(b"hi"))
+            guest.settimeout(2)
+            assert guest.recv(64), "guest socket closed during handshake"
+            guests.append(guest)
+
+        again = _ws_handshake(port, "guest-0")
+        try:
+            second = _read(again, 1.0)
+            assert not second.startswith(b"HTTP/1.1 101")
+        finally:
+            again.close()
+        guests[0].settimeout(2)
+        guests[0].sendall(_ws_text(b"still"))
+        assert guests[0].recv(64)
+
+        for _ in range(20):
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            try:
+                client.sendall(b"GET /api/me HTTP/1.1\r\nHost: x\r\n")
+            except OSError:
+                pass
+            flood.append(client)
+        me_sock = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            me_sock.sendall(
+                b"GET /api/me HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Cookie: st_session=guest-1\r\nConnection: close\r\n\r\n"
+            )
+            assert _responses(_read(me_sock, 2.0))[0][0] == 200
+        finally:
+            me_sock.close()
+        up = socket.create_connection(("127.0.0.1", port), timeout=2)
+        try:
+            payload = b"frame-bytes"
+            up.sendall(
+                b"PUT /api/stacks/abc/subs/stream/tok HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer guest-1\r\n"
+                + f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+                + payload
+            )
+            assert _responses(_read(up, 2.0))[0][0] == 200
+        finally:
+            up.close()
+        for guest in guests:
+            guest.settimeout(2)
+            guest.sendall(_ws_text(b"ok"))
+            assert guest.recv(64), "a guest socket was closed by the flood"
+    finally:
+        for client in guests + flood:
+            try:
+                client.close()
+            except OSError:
+                pass
+        server.should_exit = True
+        thread.join(timeout=3)
+        reset_connection_caps()
+        bind_connection_limits(None)

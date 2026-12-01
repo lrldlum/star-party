@@ -30,12 +30,18 @@ _log = logging.getLogger("starparty.host")
 _HEADER_IDLE_S = 10.0
 _CONN_PER_ADDRESS = 32
 _limits_state = None
+_guest_authorize = None
 
 
-def bind_connection_limits(state) -> None:
-    """The live host state. The tunnel port is read from it on every connection."""
-    global _limits_state
+def bind_connection_limits(state, authorize=None) -> None:
+    """The live host state. The tunnel port is read from it on every connection.
+
+    ``authorize`` says whether a bearer token or ``st_session`` cookie is a guest.
+    When it is omitted, any such token counts, which is how the socket tests run.
+    """
+    global _limits_state, _guest_authorize
     _limits_state = state
+    _guest_authorize = authorize
 
 
 def header_idle_s() -> float:
@@ -102,6 +108,80 @@ def tunnel_connection_cap() -> int:
     return min(64, max(4, global_connection_cap() // 4))
 
 
+def tunnel_auth_reserve() -> int:
+    """Tunnel connections kept for a signed-in guest or a redeem. Unsigned diag cannot take them.
+
+    A ceiling under 16 keeps no reserve unless STARPARTY_TUNNEL_AUTH_CONNS is set.
+    """
+    cap = tunnel_connection_cap()
+    raw = os.environ.get("STARPARTY_TUNNEL_AUTH_CONNS")
+    if raw is not None and raw.strip() != "":
+        try:
+            wanted = max(0, int(raw))
+        except ValueError:
+            wanted = 0
+        return max(0, min(wanted, max(0, cap - 1)))
+    if cap < 16:
+        return 0
+    return min(8, cap // 4)
+
+
+def ws_cap() -> int:
+    """How many guest party sockets may stay open. Separate from the tunnel HTTP ceiling."""
+    raw = os.environ.get("STARPARTY_WS_CAP")
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return 128
+
+
+def ws_unauth_cap() -> int:
+    raw = os.environ.get("STARPARTY_WS_UNAUTH_CAP")
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return 8
+
+
+def _token_from_headers(headers) -> str | None:
+    cookie = ""
+    auth = ""
+    for key, value in headers or []:
+        name = key.decode("latin1").lower() if isinstance(key, bytes) else str(key).lower()
+        text = value.decode("latin1") if isinstance(value, bytes) else str(value)
+        if name == "cookie":
+            cookie = text
+        elif name == "authorization":
+            auth = text
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        if token:
+            return token
+    for part in cookie.split(";"):
+        part = part.strip()
+        if part.startswith("st_session="):
+            token = part.split("=", 1)[1].strip()
+            if token:
+                return token
+    return None
+
+
+def _token_is_guest(token: str | None) -> bool:
+    if not token:
+        return False
+    check = _guest_authorize
+    if check is None:
+        return True
+    try:
+        return bool(check(token))
+    except Exception:
+        return False
+
+
 def _live_port(name: str) -> int | None:
     state = _limits_state
     if state is None:
@@ -152,6 +232,9 @@ class _Tracked:
         self.when = when
         self.headed = False
         self.gone = False
+        self.websocket = False
+        self.authenticated = False
+        self.guest_key: str | None = None
 
 
 class _OpenConnections:
@@ -212,11 +295,12 @@ class _OpenConnections:
         return admitted
 
     def _tunnel_count_locked(self) -> int:
-        return sum(1 for item in self._live() if item.on_tunnel)
+        """HTTP connections on the origin. A party websocket is not one of them."""
+        return sum(1 for item in self._live() if item.on_tunnel and not item.websocket)
 
     def _oldest_locked(self, *, on_tunnel: bool = False, spare_main: bool = False) -> _Tracked | None:
-        """The oldest connection that is between requests. An in-flight one stays."""
-        victims = [item for item in self._live() if not item.headed]
+        """The oldest connection that is between requests. An in-flight one, or a party socket, stays."""
+        victims = [item for item in self._live() if not item.headed and not item.websocket]
         if on_tunnel:
             victims = [item for item in victims if item.on_tunnel]
         if spare_main:
@@ -244,12 +328,64 @@ class _OpenConnections:
                     return
 
     def mark_unheaded(self, protocol) -> None:
-        """The response is done. An idle keep-alive can be closed if the cap is full."""
+        """The response is done. An idle keep-alive can be closed if the cap is full.
+
+        A websocket stays. It is not an idle HTTP keep-alive.
+        """
         with self._sync:
             for item in self._items:
                 if item.protocol is protocol and not item.gone:
+                    if item.websocket:
+                        item.headed = True
+                        return
                     item.headed = False
                     return
+
+    def note_tunnel_auth(self, protocol, privileged: bool) -> bool:
+        """False when an unsigned tunnel connection is past the share left for guests."""
+        with self._sync:
+            item = self._find_locked(protocol)
+            if item is None or item.gone or not item.on_tunnel or item.websocket:
+                return True
+            item.authenticated = privileged
+            if privileged:
+                return True
+            limit = tunnel_connection_cap() - tunnel_auth_reserve()
+            unsigned = sum(
+                1 for other in self._live()
+                if other.on_tunnel and not other.websocket and not other.authenticated
+            )
+            return unsigned <= limit
+
+    def begin_websocket(self, protocol, token: str | None, valid: bool) -> bool:
+        """Claim a party socket. A second socket for the same guest is refused, and the first stays."""
+        with self._sync:
+            item = self._find_locked(protocol)
+            if item is None or item.gone:
+                return False
+            if valid and token:
+                for other in self._live():
+                    if other.websocket and other.guest_key == token and other is not item:
+                        return False
+                if sum(1 for other in self._live() if other.websocket and other.authenticated) >= ws_cap():
+                    return False
+                item.websocket = True
+                item.headed = True
+                item.authenticated = True
+                item.guest_key = token
+                return True
+            if sum(1 for other in self._live() if other.websocket and not other.authenticated) >= ws_unauth_cap():
+                return False
+            item.websocket = True
+            item.headed = True
+            item.authenticated = False
+            return True
+
+    def _find_locked(self, protocol) -> _Tracked | None:
+        for item in self._items:
+            if item.protocol is protocol and not item.gone:
+                return item
+        return None
 
     def spool_room(self, *, privileged: bool) -> bool:
         with self._sync:
@@ -351,6 +487,7 @@ class HeaderWatchProtocol(H11Protocol):
 
     def data_received(self, data: bytes) -> None:
         super().data_received(data)
+        self._classify_tunnel()
         cycle = self.cycle
         in_request = cycle is not None and not cycle.response_complete and self.headers is not None
         if in_request and not self._headers_done:
@@ -358,6 +495,50 @@ class HeaderWatchProtocol(H11Protocol):
             if self._tracked is not None:
                 _OPEN.mark_headed(self)
             self._cancel_timer()
+
+    def handle_websocket_upgrade(self, event) -> None:  # type: ignore[override]
+        token = _token_from_headers(getattr(self, "headers", None))
+        valid = _token_is_guest(token)
+        if not _OPEN.begin_websocket(self, token, valid):
+            transport = self.transport
+            if transport is not None:
+                transport.close()
+            return
+        super().handle_websocket_upgrade(event)
+        transport = self.transport
+        if transport is None:
+            return
+        new = transport.get_protocol()
+        if new is None or new is self:
+            return
+        original = new.connection_lost
+
+        def _lost(exc, _owner=self, _original=original):
+            _OPEN.drop(_owner)
+            return _original(exc)
+
+        new.connection_lost = _lost
+
+    def _classify_tunnel(self) -> None:
+        if getattr(self, "_tunnel_seen", False):
+            return
+        headers = getattr(self, "headers", None)
+        scope = getattr(self, "scope", None)
+        if not headers or not scope or scope.get("type") != "http":
+            return
+        self._tunnel_seen = True
+        local = self.server[1] if self.server else None
+        if not _port_is("tunnel_origin_port", local):
+            return
+        if self._should_upgrade():
+            return
+        path = scope.get("path") or ""
+        token = _token_from_headers(headers)
+        privileged = path.rstrip("/") == "/host/api/public/redeem" or _token_is_guest(token)
+        if not _OPEN.note_tunnel_auth(self, privileged):
+            transport = self.transport
+            if transport is not None:
+                transport.close()
 
     def on_response_complete(self) -> None:
         super().on_response_complete()
@@ -370,7 +551,7 @@ class HeaderWatchProtocol(H11Protocol):
             self._cancel_timer()
             return
         self._headers_done = False
-        if self._tracked is not None:
+        if self._tracked is not None and not self._tracked.websocket:
             _OPEN.mark_unheaded(self)
         self._arm_header_timer()
 
