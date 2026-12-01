@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import get_settings
@@ -13,7 +14,54 @@ class Base(DeclarativeBase):
 
 
 def _engine():
-    return create_engine(get_settings().database_url, pool_pre_ping=True, future=True)
+    url = get_settings().database_url
+    kwargs = {}
+    if str(url).startswith("sqlite"):
+        kwargs["connect_args"] = {"timeout": 5}
+    engine = create_engine(url, pool_pre_ping=True, future=True, **kwargs)
+    if str(url).startswith("sqlite"):
+        @event.listens_for(engine, "connect")
+        def _busy_timeout(dbapi_conn, _record):
+            cursor = dbapi_conn.cursor()
+            try:
+                cursor.execute("PRAGMA busy_timeout=2000")
+            finally:
+                cursor.close()
+    return engine
+
+
+def is_db_locked(exc: BaseException) -> bool:
+    text_ = str(exc).lower()
+    return "database is locked" in text_ or "database is busy" in text_
+
+
+class DbBusyMiddleware:
+    """sqlite 'database is locked' retries briefly, then 503. Never a 500."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        from fastapi.responses import JSONResponse
+        for attempt in range(3):
+            try:
+                await self.app(scope, receive, send)
+                return
+            except Exception as exc:
+                if not is_db_locked(exc):
+                    raise
+                if attempt == 2:
+                    response = JSONResponse(
+                        {"detail": "The host is busy. Retrying."},
+                        status_code=503,
+                        headers={"Retry-After": "2"},
+                    )
+                    await response(scope, receive, send)
+                    return
+                await asyncio.sleep(0.05 * (attempt + 1))
 
 
 _engine_obj = None

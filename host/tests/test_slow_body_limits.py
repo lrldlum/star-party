@@ -1208,10 +1208,24 @@ def _ws_handshake(port: int, token: str | None) -> socket.socket:
 
 
 async def _party_socket(websocket):
+    """Echo, and promote a decoded auth frame. Deflate is the server's job."""
+    import json
+
+    from host.core.http_limits import promote_socket
+
     await websocket.accept()
     try:
         while True:
             text = await websocket.receive_text()
+            try:
+                body = json.loads(text)
+            except (TypeError, ValueError):
+                body = None
+            if isinstance(body, dict) and body.get("type") == "auth":
+                token = body.get("token") if isinstance(body.get("token"), str) else ""
+                if not promote_socket(websocket.scope, token):
+                    await websocket.close()
+                    return
             await websocket.send_text(text)
     except Exception:
         return

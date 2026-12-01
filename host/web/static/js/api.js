@@ -18,11 +18,14 @@ async function readDetail(res) {
   return "Something went wrong.";
 }
 
-export async function request(method, path, body) {
+export async function request(method, path, body, extra) {
   const options = {
     method,
     credentials: "same-origin",
   };
+  if (extra && extra.signal) {
+    options.signal = extra.signal;
+  }
   if (body !== undefined) {
     options.headers = { "content-type": "application/json" };
     options.body = JSON.stringify(body);

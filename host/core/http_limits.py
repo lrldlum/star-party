@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import os
 import threading
@@ -292,50 +291,29 @@ def _token_is_guest(token: str | None) -> bool:
     return guest_token_ok(token, _guest_authorize)
 
 
-def _auth_token_from_frames(buf: bytearray) -> str | None:
-    """The token in the first text frame, or '' when that frame is not an auth frame.
+def _conn_id_from_scope(scope) -> str | None:
+    for key, value in (scope or {}).get("headers") or []:
+        name = key.decode("latin-1").lower() if isinstance(key, bytes) else str(key).lower()
+        if name != "x-sp-conn":
+            continue
+        text = value.decode("latin-1") if isinstance(value, bytes) else str(value)
+        return text or None
+    return None
 
-    None means the frame has not arrived yet.
+
+def promote_socket(scope, token: str | None) -> bool:
+    """The party handler decoded ``{type:auth}``. Count this socket as signed in.
+
+    A missing connection id means this process is not enforcing the cap (the
+    cloud tests). A present id that is still pending is promoted, or refused
+    when the signed socket cap is full.
     """
-    if len(buf) < 2:
-        return None
-    opcode = buf[0] & 0x0F
-    masked = buf[1] & 0x80
-    length = buf[1] & 0x7F
-    offset = 2
-    if length == 126:
-        if len(buf) < 4:
-            return None
-        length = int.from_bytes(buf[2:4], "big")
-        offset = 4
-    elif length == 127:
-        if len(buf) < 10:
-            return None
-        length = int.from_bytes(buf[2:10], "big")
-        offset = 10
-    mask = b""
-    if masked:
-        if len(buf) < offset + 4:
-            return None
-        mask = bytes(buf[offset:offset + 4])
-        offset += 4
-    if length > 4096 or len(buf) < offset + length:
-        if length > 4096:
-            return ""
-        return None
-    if opcode != 1:
-        return ""
-    payload = bytes(buf[offset:offset + length])
-    if mask:
-        payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
-    try:
-        body = json.loads(payload.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return ""
-    if not isinstance(body, dict) or body.get("type") != "auth":
-        return ""
-    token = body.get("token")
-    return token.strip() if isinstance(token, str) else ""
+    conn_id = _conn_id_from_scope(scope)
+    if conn_id is None:
+        return True
+    if not token or not _token_is_guest(token):
+        return False
+    return _OPEN.promote_by_conn_id(conn_id, token)
 
 
 def _live_port(name: str) -> int | None:
@@ -395,6 +373,7 @@ class _Tracked:
         self.ws_pending = False
         self.authenticated = False
         self.guest_key: str | None = None
+        self.conn_id: str | None = None
 
 
 class _OpenConnections:
@@ -640,6 +619,19 @@ class _OpenConnections:
             self._close(victim)
         return ok
 
+    def promote_by_conn_id(self, conn_id: str, token: str) -> bool:
+        closing: list[_Tracked] = []
+        with self._sync:
+            item = next((one for one in self._live() if one.conn_id == conn_id), None)
+            if item is None or item.gone or not item.websocket:
+                return False
+            if item.authenticated and item.guest_key == token:
+                return True
+            ok = self._claim_signed_socket_locked(item, token, closing)
+        for victim in closing:
+            self._close(victim)
+        return ok
+
     def _find_locked(self, protocol) -> _Tracked | None:
         for item in self._items:
             if item.protocol is protocol and not item.gone:
@@ -781,6 +773,13 @@ class HeaderWatchProtocol(H11Protocol):
             if transport is not None:
                 transport.close()
             return
+        # The party handler promotes a pending socket after the server has
+        # inflated {type:auth}. A raw frame parse cannot see through
+        # permessage-deflate (RSV1). This id is how that handler finds us.
+        conn_id = os.urandom(8).hex()
+        self.headers = list(getattr(self, "headers", None) or []) + [(b"x-sp-conn", conn_id.encode())]
+        if self._tracked is not None:
+            self._tracked.conn_id = conn_id
         super().handle_websocket_upgrade(event)
         transport = self.transport
         if transport is None:
@@ -795,31 +794,10 @@ class HeaderWatchProtocol(H11Protocol):
             return _original(exc)
 
         new.connection_lost = _lost
-        self._arm_pending_auth(new)
-
-    def _arm_pending_auth(self, protocol) -> None:
-        item = self._tracked
-        if item is None or not item.ws_pending:
-            return
-        deadline = self.loop.call_later(ws_auth_window_s(), lambda: self._pending_expired(protocol))
-        original = protocol.data_received
-        buf = bytearray()
-
-        def data_received(data, _orig=original, _deadline=deadline):
-            tracked = self._tracked
-            if tracked is not None and tracked.ws_pending:
-                buf.extend(data)
-                token = _auth_token_from_frames(buf)
-                if token and _token_is_guest(token):
-                    _deadline.cancel()
-                    if not _OPEN.promote_websocket(self, token):
-                        transport = getattr(protocol, "transport", None)
-                        if transport is not None:
-                            transport.close()
-                        return None
-            return _orig(data)
-
-        protocol.data_received = data_received
+        if self._tracked is not None and self._tracked.ws_pending:
+            # Backstop. The app closes a socket that never signs in; this
+            # catches one that never reaches the handler.
+            self.loop.call_later(ws_auth_window_s() + 1.0, lambda: self._pending_expired(new))
 
     def _pending_expired(self, protocol) -> None:
         item = self._tracked

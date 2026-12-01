@@ -907,8 +907,7 @@ async def _socket_viewer(websocket: WebSocket):
     finally:
         db.close()
     try:
-        incoming = await asyncio.wait_for(
-            websocket.receive_json(), timeout=AUTH_FRAME_WAIT_COOKIE_S if cookie_viewer is not None else AUTH_FRAME_WAIT_S)
+        incoming = await asyncio.wait_for(websocket.receive_json(), timeout=_auth_frame_wait(websocket, cookie_viewer))
     except asyncio.TimeoutError:
         return cookie_viewer, None
     except Exception:
@@ -927,7 +926,30 @@ async def _socket_viewer(websocket: WebSocket):
         db.close()
     if token_viewer is None:
         return AUTH_REJECTED, None
+    # After the server has inflated the frame. A raw RSV1 (deflate) parse never
+    # sees this JSON. Header and cookie sockets were already signed at the upgrade.
+    try:
+        from host.core.http_limits import promote_socket
+    except Exception:
+        promote_socket = None
+    if promote_socket is not None and not promote_socket(websocket.scope, token):
+        return AUTH_REJECTED, None
     return token_viewer, None
+
+
+def _auth_frame_wait(websocket: WebSocket, cookie_viewer) -> float:
+    """Pending sockets get the admission window. A cookie may still settle sooner."""
+    if cookie_viewer is not None:
+        return AUTH_FRAME_WAIT_COOKIE_S
+    try:
+        from host.core.http_limits import ws_auth_window_s
+        for key, _value in websocket.scope.get("headers") or []:
+            name = key.decode("latin-1").lower() if isinstance(key, bytes) else str(key).lower()
+            if name == "x-sp-conn":
+                return ws_auth_window_s()
+    except Exception:
+        pass
+    return AUTH_FRAME_WAIT_S
 
 
 def _headers(websocket: WebSocket, token: str | None, cookie_ok: bool = True) -> list[tuple[bytes, bytes]]:

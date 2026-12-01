@@ -4,7 +4,7 @@ import { byId, show } from "./dom.js";
 import { isManualAddress } from "./format.js";
 import { bindInvites, clearInviteSecrets, refreshInvites, resetInviteList } from "./invites.js";
 import { bindNetwork, renderNetwork, resetNetwork } from "./network.js";
-import { nextDelay } from "./poll.js";
+import { createGeneration, nextDelay } from "./poll.js";
 import { bindParty, loadParty, renderStacks } from "./stacks.js";
 import { renderHeader } from "./status.js";
 
@@ -12,6 +12,7 @@ let pollTimer = 0;
 let polling = false;
 let latest = null;
 let pollMisses = 0;
+const sessions = createGeneration();
 
 function boot() {
   byId("login-form").addEventListener("submit", onLoginSubmit);
@@ -76,10 +77,13 @@ function takeFragmentKey() {
 }
 
 async function probeSession() {
+  const ticket = sessions.current();
   try {
     const status = await getJson("/host/api/status");
+    if (sessions.stale(ticket)) return;
     enterApp(status);
   } catch (err) {
+    if (sessions.stale(ticket)) return;
     if (err instanceof ApiError && err.status === 401) {
       showLogin("");
     } else {
@@ -103,11 +107,14 @@ async function onLoginSubmit(event) {
 async function unlock(key) {
   const button = byId("login-submit");
   button.disabled = true;
+  const ticket = sessions.bump();
   try {
     await postJson("/host/api/session", { key });
+    if (sessions.stale(ticket)) return;
     byId("host-key").value = "";
     enterApp(null);
   } catch (err) {
+    if (sessions.stale(ticket)) return;
     showLogin(err.message || "That key was not recognized.");
   } finally {
     button.disabled = false;
@@ -115,6 +122,7 @@ async function unlock(key) {
 }
 
 function showLogin(message) {
+  sessions.bump();
   stopPolling();
   latest = null;
   clearInviteSecrets();
@@ -144,8 +152,9 @@ function enterApp(firstStatus) {
 function startPolling() {
   stopPolling();
   polling = true;
+  const ticket = sessions.current();
   const tick = async () => {
-    if (!polling) {
+    if (!polling || sessions.stale(ticket)) {
       return;
     }
     let ok = false;
@@ -180,7 +189,9 @@ function startPolling() {
         show(byId("waiting"), true);
       }
       if (err instanceof ApiError && err.status === 401) {
-        showLogin("The host session ended. Paste the key again.");
+        if (!sessions.stale(ticket)) {
+          showLogin("The host session ended. Paste the key again.");
+        }
         return;
       }
     }

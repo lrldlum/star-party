@@ -544,6 +544,134 @@ def test_join_css_is_served_through_the_tunnel(tmp_path):
     assert "/retry/i" in script
 
 
+def test_a_late_burst_does_not_buy_a_second_rate_window(monkeypatch):
+    """A small body used to pass a 32-byte floor with one late burst, then die at 2x the window."""
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "2")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_WINDOW_S", "2")
+    monkeypatch.setenv("STARPARTY_BODY_TOTAL_S", "30")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "30")
+    api = FastAPI()
+
+    @api.post("/api/diag/events")
+    async def diag(request: Request):
+        await request.body()
+        return {"ok": True}
+
+    reset_body_slots()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server, thread = _serve(UploadCap(api, cap_bytes=1024 * 1024), [sock])
+    client = None
+    try:
+        assert server.started
+        client = socket.create_connection(("127.0.0.1", port), timeout=2)
+        client.sendall(
+            b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Content-Length: 1000\r\nConnection: close\r\n\r\nx"
+        )
+        started = time.monotonic()
+        time.sleep(1.6)
+        client.sendall(b"y" * 40)
+        found = _responses(_read(client, 4.0))
+        elapsed = time.monotonic() - started
+        assert found and found[0][0] == 408, found
+        assert elapsed < 2.8, elapsed
+    finally:
+        if client is not None:
+            client.close()
+        _stop(server, thread, [])
+
+
+def test_deflate_first_frame_keeps_forty_sockets_past_ten_seconds(monkeypatch):
+    import asyncio
+    import json
+
+    import websockets
+    from starlette.routing import WebSocketRoute
+
+    monkeypatch.setenv("STARPARTY_WS_CAP", "48")
+    monkeypatch.setenv("STARPARTY_WS_PENDING_CAP", "64")
+    monkeypatch.setenv("STARPARTY_WS_AUTH_WINDOW_S", "4")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "8")
+    api = FastAPI()
+    api.router.routes.append(WebSocketRoute("/ws/parties/{party_id}", _party_socket))
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    state = type("State", (), {"port": port, "tunnel_origin_port": 0})()
+    bind_connection_limits(state, authorize=lambda token: str(token).startswith("guest-"))
+    reset_connection_caps()
+    server, thread = _serve(api, [sock], protocol=HeaderWatchProtocol)
+
+    async def hold(index: int, compression):
+        async with websockets.connect(
+            f"ws://127.0.0.1:{port}/ws/parties/1",
+            compression=compression,
+            proxy=None,
+            open_timeout=5,
+        ) as ws:
+            await ws.send(json.dumps({"type": "auth", "token": f"guest-{index}"}))
+            echo = await asyncio.wait_for(ws.recv(), 3)
+            assert "auth" in echo
+            await asyncio.sleep(11)
+            await ws.send("up")
+            assert await asyncio.wait_for(ws.recv(), 3) == "up"
+
+    async def main():
+        await asyncio.gather(
+            *[hold(index, "deflate") for index in range(40)],
+            hold(100, None),
+        )
+
+    try:
+        assert server.started
+        asyncio.run(main())
+    finally:
+        _stop(server, thread, [])
+
+
+def test_unsigned_stalls_do_not_503_signed_uploads(monkeypatch):
+    monkeypatch.setenv("STARPARTY_TUNNEL_SLOTS", "4")
+    monkeypatch.setenv("STARPARTY_TUNNEL_CONN_CAP", "80")
+    monkeypatch.setenv("STARPARTY_TUNNEL_AUTH_CONNS", "48")
+    monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0")
+    monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "8")
+    monkeypatch.setenv("STARPARTY_BODY_MIN_BYTES", "0")
+    monkeypatch.setenv("STARPARTY_CONN_GLOBAL", "400")
+    monkeypatch.setenv("STARPARTY_HEADER_IDLE_S", "15")
+    app, state, origin = _plan_app(lambda token: token == "guest-token")
+    server, thread = _serve(app, [origin], protocol=HeaderWatchProtocol)
+    held = []
+    try:
+        assert server.started
+        port = state.tunnel_origin_port
+        for index in range(8):
+            client = socket.create_connection(("127.0.0.1", port), timeout=2)
+            client.sendall(
+                b"POST /api/diag/events HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                + f"Content-Length: 400\r\nConnection: keep-alive\r\n\r\nx".encode()
+            )
+            held.append(client)
+        time.sleep(0.3)
+        results: list[int] = []
+
+        def one(_index: int) -> None:
+            results.append(_upload(port, "guest-token"))
+
+        threads = [threading.Thread(target=one, args=(index,)) for index in range(40)]
+        for worker in threads:
+            worker.start()
+        for worker in threads:
+            worker.join(timeout=8)
+        refused = sum(1 for status in results if status == 503)
+        assert len(results) == 40, results
+        assert refused / 40 < 0.01, results
+        assert all(status != 500 for status in results)
+    finally:
+        _stop(server, thread, held)
+
+
 def test_admission_plan_names_exist():
     """The design table is the same numbers the server uses."""
     assert callable(admission_plan)

@@ -38,3 +38,19 @@ test("one socket per party however many subscribers; reconnects; closes with the
   assert.equal(FakeWS.all[1].readyState, 3);
   subscribeParty("8", { onMessage: () => {} }, deps)();
 });
+
+test("a same-origin cookie session opens a socket and does not send an auth frame", async () => {
+  FakeWS.all = [];
+  const deps = {
+    url: async () => "https://srv.example",
+    token: async () => null,
+    cookieSession: true,
+    WebSocketImpl: FakeWS as any,
+  };
+  const off = subscribeParty("9", { onOpen: () => {} }, deps);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(FakeWS.all.length, 1);
+  FakeWS.all[0].open();
+  assert.deepEqual(FakeWS.all[0].sent, []);
+  off();
+});

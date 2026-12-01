@@ -12,7 +12,7 @@ import {
   ActionSheetIOS, AppState, FlatList, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
   type NativeScrollEvent, type NativeSyntheticEvent,
 } from "react-native";
-import { api, ApiError, getServer, getToken } from "./api";
+import { api, ApiError, getServer, getToken, isSameOriginWeb } from "./api";
 import { chatDraftId } from "./chatDraft";
 import {
   addedSince, applyDelete, isNearBottom, lastId, mergeMessages, nameColor, newMessagesLabel, onNewMessages,
@@ -20,6 +20,7 @@ import {
 } from "./chatSync";
 import { membersLabel } from "./liveLayout";
 import { subscribeParty } from "./partySocket";
+import { webProfileName } from "./storage/webProfile";
 import { colors, font, type } from "./theme";
 import { bg } from "./v5/art";
 import { Icon } from "./v5/ui";
@@ -168,7 +169,7 @@ export function PartyChat({
         onRoomEvent?.(d);
       },
       onOpen: () => { void catchUp(); void fullTail(); onRoomEvent?.({ type: "open" }); },
-    }, { url: getServer, token: getToken });
+    }, { url: getServer, token: getToken, cookieSession: isSameOriginWeb() && !webProfileName() });
     const sub = AppState.addEventListener("change", (st) => { if (st === "active") { void catchUp(); void fullTail(); } });
     return () => { clearInterval(t1); clearInterval(t2); unsub(); sub.remove(); };
   }, [partyId, isMember]);

@@ -27,6 +27,7 @@ import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { partyPhase } from "../../src/partyUtils";
 import { reconnectNow, subscribeParty } from "../../src/partySocket";
+import { webProfileName } from "../../src/storage/webProfile";
 import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
 import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
 import { joinRig, type Rig } from "../../src/rigs";
@@ -174,7 +175,7 @@ export default function PartyRoom() {
         void load(); // stack / master / party / vote events: re-read the authoritative party (new preview URL)
       },
       onOpen: () => void load(),
-    }, { url: getServer, token: getToken });
+    }, { url: getServer, token: getToken, cookieSession: isSameOriginWeb() && !webProfileName() });
     return unsubscribe;
   }, [id, isMember, load]);
 

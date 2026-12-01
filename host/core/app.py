@@ -1063,6 +1063,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             headers={"Retry-After": "2"},
         )
 
+    from app.db import DbBusyMiddleware
+    app.add_middleware(DbBusyMiddleware)
+
     from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
     bind_connection_limits(state, authorize=_upload_authorized)

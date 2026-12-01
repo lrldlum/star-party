@@ -214,9 +214,10 @@ def tunnel_redeem_slots() -> int:
 
 
 def tunnel_slot_reserve() -> int:
-    """Tunnel body slots kept for a signed-in guest or a redeem. Unsigned diag cannot take them.
+    """Unsigned tunnel slots held back only when a test sets STARPARTY_TUNNEL_AUTH_SLOTS.
 
-    A pool smaller than 16 keeps no reserve unless the test sets STARPARTY_TUNNEL_AUTH_SLOTS.
+    Signed uploads have their own pool (``tunnel_signed_slots``) and do not sit
+    in this one, so the default reserve is 0.
     """
     cap = pool_cap("tunnel")
     raw = os.environ.get("STARPARTY_TUNNEL_AUTH_SLOTS")
@@ -226,9 +227,27 @@ def tunnel_slot_reserve() -> int:
         except ValueError:
             wanted = 0
         return max(0, min(wanted, max(0, cap - 1)))
-    if cap < 16:
-        return 0
-    return min(8, cap // 4)
+    return 0
+
+
+def tunnel_signed_slots() -> int:
+    """Body slots for signed tunnel uploads. Not shared with unsigned diag.
+
+    About 48 guests, and never more than a quarter of the open-file budget.
+    STARPARTY_TUNNEL_AUTH_SLOTS overrides it.
+    """
+    raw = os.environ.get("STARPARTY_TUNNEL_AUTH_SLOTS")
+    if raw is not None and raw.strip() != "":
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0
+    try:
+        from host.core.http_limits import global_connection_cap
+        budget = global_connection_cap()
+    except Exception:
+        budget = 256
+    return min(48, max(1, budget // 4))
 
 
 def body_min_bytes(declared: int | None) -> int:
@@ -248,7 +267,11 @@ def body_min_bytes(declared: int | None) -> int:
             pass
     if declared is not None and declared >= 64 * 1024:
         return 1024
-    return 32
+    # 1 byte every 0.25 s is 120 bytes in 30 s and must finish. A floor of 32
+    # let a single late burst pass the window, re-arm idle, and die one window
+    # later (about 60 s). 96 bytes still allows the steady trickle and cuts
+    # that burst at the first window.
+    return 96
 
 
 _TOO_SLOW = "The upload was too slow. It will retry."
@@ -379,7 +402,7 @@ class _BodySlots:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._held: list[_Held] = []
-        self._pool: dict[str, int] = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0}
+        self._pool: dict[str, int] = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0, "signed": 0}
         self._by_key: dict[tuple[str, str], int] = {}
 
     def reclaim(self, *, now: float | None = None, limit: float | None = None) -> int:
@@ -410,6 +433,14 @@ class _BodySlots:
                 slot = _Held("redeem", key, moment, privileged=False, role="redeem")
                 self._held.append(slot)
                 self._pool["redeem"] = self._pool.get("redeem", 0) + 1
+                return slot
+            if role == "signed" and pool == "tunnel":
+                held = sum(1 for slot in self._held if slot.role == "signed" and not slot.released)
+                if held >= tunnel_signed_slots():
+                    return None
+                slot = _Held("signed", key, moment, privileged=True, role="signed")
+                self._held.append(slot)
+                self._pool["signed"] = self._pool.get("signed", 0) + 1
                 return slot
             if pool == "tunnel" and not privileged:
                 reserve = tunnel_slot_reserve()
@@ -472,7 +503,7 @@ class _BodySlots:
             for slot in self._held:
                 slot.released = True
             self._held.clear()
-            self._pool = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0}
+            self._pool = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0, "signed": 0}
             self._by_key.clear()
 
 
