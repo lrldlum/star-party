@@ -1,12 +1,16 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-12-01 (qa/followups-17: accepted frames stay, one token per guest; live not touched)
+Last updated: 2026-12-02 (desktop window: iPhone v5 UI in an Electron app, per-user NSIS installer)
 
 ## Goal
+A Windows desktop app for Justin's ASUS TUF that is the v5 iPhone UI (Live View, master tabs, rigs,
+parties), with the local host and CUDA/CPU stacking behind it. The host admin page stays at /host/
+for the old launcher. The public site is not part of this.
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
 https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up Android.
 
 ## Tried
+- **Desktop shell (2026-12-02).** The TUF package opened the host admin page, which is a different UI from the iPhone app. GET / on this computer still redirects to /host/ for a normal browser. The native window sends `X-StarParty-Desktop: 1` and gets the v5 web export, centered at 430 px, signed in by posting the host key to loopback `POST /api/auth/desktop` (tunnel headers refused, key not put in a URL). Electron (no Edge) plus an NSIS per-user installer. The 2.9 GB Python/CUDA runtime is not in the installer; the app uses `C:\StarParty\StarPartyHost-60bb9dd3cb5b` and copies three files over it. Closing the window leaves the host up; Quit on the tray stops it. The live-view bundle was patched in place (`__STARPARTY_DESKTOP__`) because `mobile/node_modules` is not on this machine; `party/[id].tsx` has the same check for the next `scripts/build_webapp.sh`.
 - **A frame that already had 202 was deleted when ingest hit EMFILE, so the phone never resent it.** The incoming file stays and is retried with a bounded backoff, and startup recovery still queues it. The connection budget subtracts an ingest reserve derived from the worker count. Low fd headroom is 503 with Retry-After before the body is read. sqlite "unable to open database file" and EMFILE are 503, never 500. Signed uploads no longer share a per-address cap of 16, so a venue Wi-Fi can hold the pool; the per-token cap of 4 remains, including one token across many addresses, and every token of one person shares that cap. Unsigned traffic keeps the per-address cap. A 503 or a busy reset does not spend the stream's hard-failure retries. A diag batch starts from the last size that got through. A repeat redeem replaces the guest's token instead of minting another, and one invite's tokens together cannot hold the whole signed pool. Eviction churn at a 256 fd limit answers 503, not 500. A half-sent body that goes quiet is 408 with "The upload was too slow. It will retry." The bound port is printed as `ready <port>` before the slow imports, and written to STARPARTY_READY_FILE. A slow-cut test waits for the configured cut plus a margin, so a 30 s cut that lands at 31.6 s still counts. The first chunk of a drip does not pay for the rate window, so a GUI trickle is cut at 30 s rather than 60 s. The web room does not poll while its party socket is open. A 503 logs the path and the reason. The four startup 503s are sqlite locks when the first wave of uploads lands together; the busy timeout is 5 s so a short wait finishes, and a lock that outlasts that is still 503.
 - **One signed guest could hold all 48 signed upload slots, so the next guest's upload was reset.** The signed pool adds a per-token cap of about 4. Signed uploads do not also use the per-address cap. Diag batches are split by UTF-8 bytes, and a 413 halves the batch instead of dropping it. A party close after the client is gone is one debug line. A client-sent `X-SP-Conn` is stripped. A locked database is retried only before the body is read.
 - **First-frame sign-in parsed the raw websocket bytes, so permessage-deflate (phones and browsers) never became a guest and every socket died at 4 s.** The party handler promotes the socket after the server has decoded `{type:auth}`. A same-origin web session with no `?profile=` opens that socket on the cookie and does not send an auth frame. `last_seen` is written at most once a minute. sqlite "database is locked" retries, then 503. Signed upload slots are their own pool (about 48, capped by the open-file budget) so an unsigned diag flood cannot 503 them. A small body must move about 96 bytes in 30 s; a 32-byte floor let one late burst pass the window and die at about 60 s. The host page ignores a stale first 401 after sign-in.
@@ -57,6 +61,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   Expo login (account polaroytech).
 
 ## Known
+- **Desktop installer:** `packaging/windows/desktop/`. `StarPartySetup.exe` is a per-user NSIS installer (no admin). It does not contain Python or CuPy. First launch overlays `app.py`, `webapp.py`, and the patched live-view bundle onto `C:\StarParty\StarPartyHost-60bb9dd3cb5b`, keeping `*.sp-previous`. Steps are in `packaging/windows/desktop/INSTALL.txt`. Not signed. Not merged. Live server not touched.
 - **Live (current):** api + worker images are rig-features `5f0ef89` (sha256:2b664c94a815...). This `retention-keep`
   branch is **not live**. Justin's OK is being asked via Chief Of Staff. Until it is deployed, the 5f0ef89 sweep
   will still purge party 50's stack `84ad7f790beb` from 2026-11-27 16:12:49 UTC (11:12:49 AM ET). A verified copy
@@ -121,6 +126,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   /workspace/astro/backups/predeploy-v5-20261124_125520/README.txt (v5 engine).
 
 ## Next
+0. **Justin installs StarPartySetup.exe on the TUF** (INSTALL.txt). Close any host window from start_host.bat first. Double-click the Star Party icon. Quit from the tray when the night is over.
 1. **Deploy `retention-keep` only after Justin's OK (via Chief Of Staff).** Live stays on 5f0ef89 until then.
    Command: `bash /workspace/astro/deploy-tools-retention-keep/deploy.sh`. Then
    `bash /workspace/astro/deploy-tools-retention-keep/dry-run-keep.sh`. Rollback:

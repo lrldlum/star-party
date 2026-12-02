@@ -264,7 +264,11 @@ export default function PartyRoom() {
   const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
   const isLandscape = resolveIsLandscape(win.width, win.height, keyboardOpen, orient.current);
   if (!keyboardOpen) orient.current = { isLandscape, width: win.width };
-  const phoneGuest = Platform.OS === "web" && isSameOriginWeb();
+  // The desktop window is the same screens as the phone. Same-origin web is otherwise the guest
+  // watch layout (a joined phone in a browser). The shell sets window.__STARPARTY_DESKTOP__.
+  const desktopShell = (globalThis as any).__STARPARTY_DESKTOP__ === true
+    || (globalThis as any).window?.__STARPARTY_DESKTOP__ === true;
+  const phoneGuest = Platform.OS === "web" && isSameOriginWeb() && !desktopShell;
   const [frameAspect, setFrameAspect] = useState(1.5);
   const updatedAt = data?.party?.stack?.preview_updated_at || "";
   const [watchNow, setWatchNow] = useState(() => Date.now());

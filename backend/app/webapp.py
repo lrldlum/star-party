@@ -22,6 +22,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 WEBAPP_DIR = Path(__file__).resolve().parent / "static" / "webapp"
 MARKER = '<meta name="starparty-api" content="same-origin"><script>window.__STARPARTY_SAME_ORIGIN__=true</script>'
+# The native desktop window is a wide laptop screen. Keep the iPhone layout in a centered column
+# instead of stretching every screen across the monitor. The public site does not get this.
+DESKTOP_STYLE = (
+    '<style id="starparty-desktop">html,body{background:#04080E;}'
+    '#root{width:100%;max-width:430px;margin:0 auto;height:100%;'
+    'box-shadow:0 0 0 1px rgba(255,255,255,.08);}</style>'
+    '<meta name="starparty-desktop" content="phone">'
+    '<script>window.__STARPARTY_DESKTOP__=true</script>'
+    '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
+    'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'
+)
 
 # Every route of the app (expo-router file routes). Unknown deep links still get the app (+not-found screen).
 SPA_ROUTES = [
@@ -46,15 +57,18 @@ def available() -> bool:
     return (WEBAPP_DIR / "index.html").is_file()
 
 
-def index_html() -> str:
+def index_html(desktop: bool = False) -> str:
     path = WEBAPP_DIR / "index.html"
     mtime = path.stat().st_mtime
-    hit = _cache.get("index")
+    key = "desktop" if desktop else "plain"
+    hit = _cache.get(key)
     if hit and hit[0] == mtime:
         return hit[1]
     raw = path.read_text(encoding="utf-8")
     html = raw.replace("</head>", MARKER + "</head>", 1) if "starparty-api" not in raw else raw
-    _cache["index"] = (mtime, html)
+    if desktop and 'id="starparty-desktop"' not in html:
+        html = html.replace("</head>", DESKTOP_STYLE + "</head>", 1)
+    _cache[key] = (mtime, html)
     return html
 
 
@@ -80,7 +94,8 @@ def register_spa(app: FastAPI) -> bool:
         app.mount("/assets", _ImmutableStatic(directory=str(WEBAPP_DIR / "assets")), name="webapp-assets")
 
     async def spa(request: Request) -> Response:
-        return spa_response()
+        desktop = request.headers.get("x-starparty-desktop") == "1"
+        return HTMLResponse(index_html(desktop=desktop), headers={"Cache-Control": "no-cache"})
 
     for route in SPA_ROUTES:
         app.add_api_route(route, spa, methods=["GET"], response_class=HTMLResponse, include_in_schema=False)

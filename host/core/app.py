@@ -35,6 +35,10 @@ class SessionBody(BaseModel):
     key: str = ""
 
 
+class DesktopAuthBody(BaseModel):
+    key: str = ""
+
+
 class PartyBody(BaseModel):
     name: str = "Star Party"
     target: Optional[str] = None
@@ -287,6 +291,32 @@ def build_state(
     state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
     state.frame_sink.start()
     return state
+
+
+def _desktop_user_token() -> str:
+    """A user session for the person at this computer. The host key never leaves the machine."""
+    from sqlalchemy import select
+
+    from app.db import session
+    from app.models import User
+    from app.security import user_token
+
+    db = session()
+    try:
+        host = db.scalar(select(User).where(User.email == "host@localhost"))
+        if host is None:
+            host = User(
+                email="host@localhost",
+                password_hash="!",
+                display_name="Host",
+                share_consent=True,
+            )
+            db.add(host)
+            db.commit()
+            db.refresh(host)
+        return user_token(host.id)
+    finally:
+        db.close()
 
 
 def _same(left: str, right: str) -> bool:
@@ -694,6 +724,35 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "network": {"port": state.port},
         }
 
+    @app.post("/api/auth/desktop")
+    def desktop_session(body: DesktopAuthBody, request: Request, response: Response):
+        """Loopback only. The desktop shell reads secrets.json and posts the key once.
+
+        Tunnel headers are refused, same as the host page. The key is not written
+        into a URL or into the HTML. The returned token is the host user's session.
+        """
+        if request.headers.get("x-starparty-desktop") != "1":
+            raise HTTPException(status_code=404, detail="Not found")
+        _refuse_off_machine(state, request)
+        if not _browser_is_on_this_computer(state, request):
+            raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
+        ip = _client_ip(request)
+        if not body.key or not _same(body.key, state.secrets["host_key"]):
+            retry = failures.hit(ip)
+            if retry is not None:
+                raise _too_many(retry)
+            raise HTTPException(status_code=401, detail="That host key does not match.")
+        token = _desktop_user_token()
+        response.set_cookie(
+            "st_session",
+            token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            max_age=30 * 86400,
+        )
+        return {"ok": True, "token": token}
+
     @app.post("/host/api/session")
     def session(body: SessionBody, request: Request, response: Response):
         _refuse_off_machine(state, request)
@@ -1046,6 +1105,18 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.middleware("http")
     async def _host_front_door(request: Request, call_next):
         if request.method == "GET" and request.url.path == "/":
+            # The native window sends this header. A normal browser on this PC still
+            # opens the host page, which is what start_host.bat does.
+            if (request.headers.get("x-starparty-desktop") == "1"
+                    and _browser_is_on_this_computer(state, request)):
+                from app.webapp import available, index_html
+                if not available():
+                    return HTMLResponse(
+                        "<!doctype html><title>Star Party</title>"
+                        "<p>The iPhone app files are not in this host folder.</p>",
+                        status_code=503,
+                    )
+                return HTMLResponse(index_html(desktop=True), headers={"Cache-Control": "no-cache"})
             if _browser_is_on_this_computer(state, request):
                 return RedirectResponse("/host/", status_code=302)
             return _guest_page(
