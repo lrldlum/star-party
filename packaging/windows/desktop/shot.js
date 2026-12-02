@@ -9,12 +9,13 @@ app.disableHardwareAcceleration();
 
 const OUT = process.env.STARPARTY_SHOT_DIR || path.join(__dirname, "shots");
 const BASE = process.env.STARPARTY_SHOT_BASE || "http://127.0.0.1:8765";
-const ROUTES = [
-  ["live", "/party/1"],
-  ["masters", "/master?party=1"],
-  ["party", "/party"],
-  ["rig", "/profile"],
-];
+function parseRoutes(raw) {
+  return raw.split(",").map((item) => {
+    const cut = item.indexOf(":");
+    return [item.slice(0, cut), item.slice(cut + 1)];
+  });
+}
+const ROUTES = parseRoutes(process.env.STARPARTY_SHOT_ROUTES || "live:/party/1,masters:/master?party=1,party:/party,rig:/profile");
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

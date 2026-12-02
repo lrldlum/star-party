@@ -159,7 +159,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         desktop = self.headers.get("x-starparty-desktop") == "1"
         html = index_html(desktop=desktop)
-        boot = "<script>try{localStorage.setItem('sp-night','0');localStorage.setItem('st_token','desktop-shot');}catch(e){}</script>"
+        # 8:30pm, and no saved choice, so a clock-based night mode would turn the page red.
+        boot = (
+            "<script>(function(){var R=Date;function F(){if(!(this instanceof F))return new R();"
+            "if(arguments.length===0)return new R(2026,11,2,20,30,0);return new R(arguments[0]);}"
+            "F.prototype=R.prototype;F.now=function(){return new R(2026,11,2,20,30,0).getTime();};"
+            "F.parse=R.parse;F.UTC=R.UTC;window.Date=F;"
+            "try{localStorage.removeItem('sp-night');localStorage.setItem('st_token','desktop-shot');}catch(e){}"
+            "})();</script>"
+        )
         html = html.replace("<head>", "<head>" + boot, 1)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
 

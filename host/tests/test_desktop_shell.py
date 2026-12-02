@@ -139,3 +139,19 @@ def test_shipped_live_view_uses_the_phone_layout_in_the_desktop_window():
     phone_width = "Math.min(390,e.width)"
     sized = any(phone_width in js.read_text(encoding="utf-8", errors="ignore") for js in root.rglob("*.js"))
     assert sized, "the live view bundle still lays out from the full monitor width"
+
+
+def test_desktop_stays_in_colour_until_night_mode_is_turned_on():
+    """The phone web boot still follows the clock. The desktop script, which runs after it, does not."""
+    from app.webapp import index_html
+    plain = index_html(desktop=False)
+    desk = index_html(desktop=True)
+    assert "h>=18||h<6" in plain
+    assert "starparty-desktop-night" not in plain
+    start = desk.find('id="starparty-desktop-night"')
+    assert start > desk.find("getHours")
+    script = desk[start:desk.find("</script>", start)]
+    assert "getHours" not in script
+    assert 'localStorage.getItem(KEY)==="1"' in script
+    assert 'localStorage.setItem(KEY,next?"1":"0")' in script
+    assert "night-mode-toggle" in script
