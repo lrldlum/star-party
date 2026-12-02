@@ -55,6 +55,7 @@ test("overlay lands on the runtime paths and keeps one backup", () => {
   assert.equal(appPy.to, ROOT + "\\app\\host\\core\\app.py");
   assert.equal(appPy.backup, appPy.to + ".sp-previous");
   assert.equal(plan.some((row) => row.rel.endsWith("webapp.py")), true);
+  assert.equal(plan.some((row) => row.rel.endsWith("party_logic.py")), true);
   assert.equal(plan.some((row) => row.rel.includes("__STARPARTY_DESKTOP__")), false);
 });
 

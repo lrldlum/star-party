@@ -261,8 +261,16 @@ def _night_label() -> str:
     return now.strftime("%A %d %B")
 
 
+def _as_utc(moment: datetime | None) -> datetime | None:
+    """SQLite returns naive datetimes. The clock is aware. Compare them as UTC."""
+    if moment is None or moment.tzinfo is not None:
+        return moment
+    return moment.replace(tzinfo=timezone.utc)
+
+
 def maybe_close_voting(db: Session, party: Party) -> Party:
-    if party.status == "voting" and party.vote_closes_at <= utcnow():
+    closes = _as_utc(party.vote_closes_at)
+    if party.status == "voting" and closes is not None and closes <= utcnow():
         close_voting(db, party)
     return party
 
@@ -1012,7 +1020,8 @@ def set_party_state(db: Session, party: Party, state: str) -> Party:
     elif state == "active":
         party.status = "live" if party.target_id else "voting"
         party.closed_at = None
-        if party.status == "voting" and party.vote_closes_at and party.vote_closes_at < utcnow():
+        closes = _as_utc(party.vote_closes_at)
+        if party.status == "voting" and closes is not None and closes < utcnow():
             party.vote_closes_at = utcnow() + timedelta(hours=3)
     else:
         raise ValueError("state must be ended or active")

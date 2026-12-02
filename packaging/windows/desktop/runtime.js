@@ -8,6 +8,7 @@ const DEFAULT_RUNTIME = "C:\\StarParty\\StarPartyHost-60bb9dd3cb5b";
 const OVERLAY_FILES = [
   "app/host/core/app.py",
   "app/backend/app/webapp.py",
+  "app/backend/app/party_logic.py",
   "app/backend/app/static/webapp/_expo/static/js/web/[id]-e5fc179a47aabd4d121f6576a0458322.js",
 ];
 

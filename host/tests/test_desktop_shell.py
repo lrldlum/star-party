@@ -125,6 +125,37 @@ def test_desktop_auth_reads_the_host_key_and_opens_a_party(tmp_path, monkeypatch
     assert client.host_key not in created.text
 
 
+def test_fresh_vote_opens_for_the_desktop_host(tmp_path, monkeypatch):
+    """A party with no votes and no chosen target used to 500 when the vote page opened.
+
+    SQLite hands back a naive vote_closes_at, and comparing it with an aware clock raised
+    TypeError. The desktop host must get the ballot, signed in, with no login wall.
+    """
+    client = _client(tmp_path, monkeypatch)
+    from app.party_routes import router as party_router
+    client.app.include_router(party_router)
+    signed = client.post(
+        "/api/auth/desktop",
+        json={"key": client.host_key},
+        headers={"X-StarParty-Desktop": "1"},
+    )
+    token = signed.json()["token"]
+    auth = {"Authorization": f"Bearer {token}"}
+    created = client.post("/api/parties", json={"voting": True, "tz_offset_min": 0}, headers=auth)
+    assert created.status_code == 200, created.text
+    party_id = created.json()["id"]
+    opened = client.get(f"/api/parties/{party_id}", headers=auth)
+    assert opened.status_code == 200, opened.text
+    party = opened.json()["party"]
+    assert party["status"] == "voting"
+    assert party["target"] is None
+    assert party["is_host"] is True
+    assert party["viewer_signed_in"] is True
+    assert party["nominations"]
+    assert all(item["votes"] == 0 for item in party["nominations"])
+    assert "Log in" not in opened.text
+
+
 def test_shipped_live_view_uses_the_phone_layout_in_the_desktop_window():
     """The tracked web bundle is what the host serves. The desktop flag keeps the iPhone layout."""
     from pathlib import Path
