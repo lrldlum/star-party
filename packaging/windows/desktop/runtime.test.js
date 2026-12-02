@@ -1,6 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const runtime = require("./runtime");
 
@@ -54,6 +56,14 @@ test("overlay lands on the runtime paths and keeps one backup", () => {
   assert.equal(appPy.backup, appPy.to + ".sp-previous");
   assert.equal(plan.some((row) => row.rel.endsWith("webapp.py")), true);
   assert.equal(plan.some((row) => row.rel.includes("__STARPARTY_DESKTOP__")), false);
+});
+
+test("Windows occlusion is off so the window is not painted black", () => {
+  const src = fs.readFileSync(path.join(__dirname, "main.js"), "utf8");
+  const at = src.indexOf('const runtime = require("./runtime");');
+  assert.ok(at >= 0);
+  const next = src.slice(at, src.indexOf("\n", at) + 120);
+  assert.match(next, /app\.commandLine\.appendSwitch\("disable-features", "CalculateNativeWinOcclusion"\)/);
 });
 
 test("tray text says Quit stops a host this app started", () => {

@@ -6,6 +6,7 @@ const http = require("http");
 const path = require("path");
 const { spawn } = require("child_process");
 const runtime = require("./runtime");
+app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
