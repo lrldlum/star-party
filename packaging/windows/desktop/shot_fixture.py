@@ -69,11 +69,12 @@ ME = {"user": {"id": 1, "display_name": "Host", "email": "host@localhost"}, "sta
 
 def _preview() -> bytes:
     from PIL import Image, ImageDraw
-    im = Image.new("RGB", (1200, 800), (8, 16, 28))
+    im = Image.new("RGB", (1200, 800), (6, 12, 22))
     draw = ImageDraw.Draw(im)
-    for x, y, r in ((600, 400, 70), (580, 430, 40), (640, 360, 24), (520, 380, 10)):
-        draw.ellipse((x - r, y - r, x + r, y + r), fill=(120, 170, 190))
-    draw.ellipse((560, 370, 650, 450), fill=(230, 240, 255))
+    cx, cy = 600, 400
+    for r, color in ((220, (40, 70, 110)), (140, (90, 140, 170)), (70, (210, 230, 245))):
+        draw.ellipse((cx - r, cy - int(r * 0.72), cx + r, cy + int(r * 0.72)), fill=color)
+    draw.ellipse((cx - 18, cy - 18, cx + 18, cy + 18), fill=(255, 255, 255))
     import io
     buf = io.BytesIO()
     im.save(buf, format="PNG")

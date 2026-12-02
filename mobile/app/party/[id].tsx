@@ -21,7 +21,7 @@ import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, desktopPhoneSize, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
@@ -260,14 +260,17 @@ export default function PartyRoom() {
   const signIn = () => router.push({ pathname: "/login", params: { next: `/party/${id}` } });
 
   // ---- layout (window-based, keyboard-latched)
-  const keyboardOpen = kbH > 0 || (Platform.OS === "web" && composerFocused);
-  const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
-  const isLandscape = resolveIsLandscape(win.width, win.height, keyboardOpen, orient.current);
-  if (!keyboardOpen) orient.current = { isLandscape, width: win.width };
   // The desktop window is the same screens as the phone. Same-origin web is otherwise the guest
   // watch layout (a joined phone in a browser). The shell sets window.__STARPARTY_DESKTOP__.
+  // The monitor is wider than it is tall, which would otherwise flip Live View into the landscape
+  // sidebar and clip the chat, the menu, and the picture inside the phone column.
   const desktopShell = (globalThis as any).__STARPARTY_DESKTOP__ === true
     || (globalThis as any).window?.__STARPARTY_DESKTOP__ === true;
+  const frame = desktopPhoneSize(win.width, win.height, desktopShell);
+  const keyboardOpen = kbH > 0 || (Platform.OS === "web" && composerFocused);
+  const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
+  const isLandscape = resolveIsLandscape(frame.width, frame.height, keyboardOpen, orient.current);
+  if (!keyboardOpen) orient.current = { isLandscape, width: frame.width };
   const phoneGuest = Platform.OS === "web" && isSameOriginWeb() && !desktopShell;
   const [frameAspect, setFrameAspect] = useState(1.5);
   const updatedAt = data?.party?.stack?.preview_updated_at || "";
@@ -277,7 +280,7 @@ export default function PartyRoom() {
     const timer = setInterval(() => setWatchNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [phoneGuest, updatedAt]);
-  const layoutBase = computeLiveStageLayout(win.width, win.height, ins, {
+  const layoutBase = computeLiveStageLayout(frame.width, frame.height, ins, {
     keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
     watch: phoneGuest,
   });
@@ -383,7 +386,7 @@ export default function PartyRoom() {
   const topBar = (
     <Animated.View
       pointerEvents={chromeHidden ? "none" : "box-none"}
-      style={[styles.topBar, { top: ins.top, left: 0, width: layout.isLandscape ? layout.imageWidth : win.width, paddingLeft: layout.hudPadL, paddingRight: 12 }, barStyle]}
+      style={[styles.topBar, { top: ins.top, left: 0, width: layout.isLandscape ? layout.imageWidth : frame.width, paddingLeft: layout.hudPadL, paddingRight: 12 }, barStyle]}
       testID="live-top-bar"
     >
       <BackButton fallback="/party" variant="pill" />

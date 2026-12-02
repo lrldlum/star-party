@@ -25,9 +25,13 @@ MARKER = '<meta name="starparty-api" content="same-origin"><script>window.__STAR
 # The native desktop window is a wide laptop screen. Keep the iPhone layout in a centered column
 # instead of stretching every screen across the monitor. The public site does not get this.
 DESKTOP_STYLE = (
-    '<style id="starparty-desktop">html,body{background:#04080E;}'
-    '#root{width:100%;max-width:430px;margin:0 auto;height:100%;'
-    'box-shadow:0 0 0 1px rgba(255,255,255,.08);}</style>'
+    '<style id="starparty-desktop">html,body{background:#04080E '
+    'url("/assets/assets/v5/bg_app_starfield_dim.689500293da78249223415c39f8c79c4.webp") center/cover no-repeat fixed;}'
+    '#root{width:100%;max-width:390px;margin:0 auto;height:100%;background:transparent;'
+    'box-shadow:0 0 0 1px rgba(255,255,255,.08);}'
+    '#root [role="tablist"]{max-width:100%;overflow-x:auto;'
+    'mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 28px),transparent);'
+    '-webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 28px),transparent);}</style>'
     '<meta name="starparty-desktop" content="phone">'
     '<script>window.__STARPARTY_DESKTOP__=true</script>'
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'

@@ -58,7 +58,9 @@ def test_desktop_window_gets_the_phone_ui_not_the_host_page(tmp_path, monkeypatc
     assert "st_boot" in phone.text
     assert 'id="root"' in phone.text
     assert "__STARPARTY_SAME_ORIGIN__" in phone.text
-    assert "max-width:430px" in phone.text
+    assert "max-width:390px" in phone.text
+    assert "bg_app_starfield_dim" in phone.text
+    assert 'role="tablist"' in phone.text or "[role=\"tablist\"]" in phone.text
     assert "Host key" not in phone.text
     assert client.host_key not in phone.text
     assert phone.headers.get("location") in {None, ""}
@@ -134,3 +136,6 @@ def test_shipped_live_view_uses_the_phone_layout_in_the_desktop_window():
             found = True
             break
     assert found, "the live view bundle does not honor __STARPARTY_DESKTOP__"
+    phone_width = "Math.min(390,e.width)"
+    sized = any(phone_width in js.read_text(encoding="utf-8", errors="ignore") for js in root.rglob("*.js"))
+    assert sized, "the live view bundle still lays out from the full monitor width"

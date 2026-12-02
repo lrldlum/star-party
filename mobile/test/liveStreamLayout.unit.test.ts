@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, formatLiveMeta, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
+import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, desktopPhoneSize, formatLiveMeta, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -34,6 +34,21 @@ test("landscape layout puts target image on left and live chat panel on right, i
   const collapsed = computeLiveStageLayout(844, 390, NO_INSETS, { chatCollapsed: true });
   assert.equal(collapsed.chatWidth, 0);
   assert.equal(collapsed.imageWidth, 844);
+});
+
+test("desktop Live View uses the phone column, so a 1280x800 window stays portrait and keeps the chat", () => {
+  const wide = desktopPhoneSize(1280, 800, false);
+  assert.deepEqual(wide, { width: 1280, height: 800 });
+  const phone = desktopPhoneSize(1280, 800, true);
+  assert.deepEqual(phone, { width: 390, height: 800 });
+  assert.equal(resolveIsLandscape(phone.width, phone.height), false);
+  const lay = computeLiveStageLayout(phone.width, phone.height);
+  assert.equal(lay.isLandscape, false);
+  assert.equal(lay.direction, "column");
+  assert.equal(lay.imageWidth, 390);
+  assert.equal(lay.chatWidth, 390);
+  assert.equal(lay.imageHeight, 432, "54% of the column, the phone's fixed picture height");
+  assert.ok(phone.height - lay.imageHeight >= 340, "chat, calibration row and composer stay on screen");
 });
 
 test("P2-M1: orientation comes from the window, never the stage", () => {
