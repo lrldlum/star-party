@@ -23,8 +23,7 @@ cat > "$STAGE/package.json" << 'EOF'
 {
   "name": "starparty",
   "productName": "Star Party",
-  "main": "client-main.js",
-  "version": "1.0.0"
+  "main": "client-main.js"
 }
 EOF
 npx electron-packager "$STAGE" StarParty \
