@@ -373,6 +373,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             state.log.info("Could not open a browser. Use the address printed above.")
     _install_shutdown(state)
+    if os.environ.get("STARPARTY_DESKTOP") == "1":
+        from host.core.factories import autostart_desktop_asiair
+
+        autostart_desktop_asiair(state)
     try:
         serve(app, sock, state)
     finally:

@@ -1,5 +1,8 @@
 "use strict";
 
+// Local-host mode. The default Windows app entry is client-main.js.
+// STARPARTY_MODE=host loads this file. The client installer does not ship it.
+
 const { app, BrowserWindow, Tray, Menu, dialog, session, net } = require("electron");
 const fs = require("fs");
 const http = require("http");
@@ -145,6 +148,7 @@ async function ensureHost() {
       STARPARTY_APP: runtimeDir,
       PYTHONNOUSERSITE: "1",
       STARPARTY_READY_FILE: readyFile,
+      STARPARTY_DESKTOP: "1",
     },
   });
   startedByUs = true;

@@ -128,6 +128,13 @@ function Profile() {
       <Text style={[s.section, { marginTop: 22 }]}>My ASIAIR</Text>
       <View style={s.card}>
         <Text style={s.name}>{a.pairedHost ? `Paired · ${a.pairedHost}` : "Not paired yet"}</Text>
+        <Text style={s.muted}>{a.drive ? `Drive · ${a.drive}` : "Connect once and Star Party picks the drive with the newest frames."}</Text>
+        {a.shares?.length ? a.shares.map((name) => (
+          <Pressable key={name} onPress={() => asiair.chooseDrive(name)}><Text style={s.link}>{name === a.drive ? "✓ " : ""}{name}</Text></Pressable>
+        )) : null}
+        {a.folderChoice?.length ? a.folderChoice.map((name) => (
+          <Pressable key={name} onPress={() => asiair.chooseFolder(name)}><Text style={s.link}>{name}</Text></Pressable>
+        )) : null}
         <Text style={s.muted}>Send to ASIAIR only ever writes to this device, into StarParty/… It never overwrites or deletes your files.</Text>
         {a.pairedHost ? <Pressable onPress={() => asiair.forgetPairedAsiair()}><Text style={s.link}>Forget this ASIAIR</Text></Pressable> : null}
       </View>

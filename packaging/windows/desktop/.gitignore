@@ -1,5 +1,7 @@
 node_modules/
 win-unpacked/
 win-unpacked-stage/
+client-unpacked/
+client-stage/
 overlay/
 *.exe

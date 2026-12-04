@@ -22,6 +22,8 @@ Jinja2==3.1.6
 pytest==9.2.0
 tifffile==2026.11.12
 smbprotocol==1.17.0
+# pyspnego 0.12.x imports sspilib. Without it, `import smbclient` dies and the puller stubs itself.
+sspilib>=0.5.0
 zeroconf==0.154.0
 # CuPy for CUDA 12.x. [ctk] pulls NVIDIA's CUDA runtime wheels, so no CUDA Toolkit install.
 cupy-cuda12x[ctk]==14.2.0

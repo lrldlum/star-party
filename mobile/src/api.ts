@@ -51,6 +51,25 @@ export async function setPairedAsiair(host: string | null) {
   await write(PAIRED_KEY, host);
 }
 
+const DRIVE_KEY = "st_asiair_drive";
+const FOLDER_KEY = "st_asiair_folder";
+const SEEN_KEY = "st_asiair_seen";
+export async function getAsiairDrive() { return read(DRIVE_KEY); }
+export async function setAsiairDrive(name: string | null) { await write(DRIVE_KEY, name); }
+export async function getAsiairFolder() { return read(FOLDER_KEY); }
+export async function setAsiairFolder(name: string | null) { await write(FOLDER_KEY, name); }
+export async function getAsiairSeen(): Promise<string[]> {
+  const raw = await read(SEEN_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch { return []; }
+}
+export async function setAsiairSeen(keys: string[]) {
+  await write(SEEN_KEY, JSON.stringify(keys.slice(-500)));
+}
+
 let lastTokenRead = "";
 export async function getToken() {
   const t = await read(TOKEN_KEY);

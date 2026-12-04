@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { api, FETCH_CREDENTIALS, getPairedAsiair, getServer, getToken, setPairedAsiair, setServer } from "../../api";
+import { api, FETCH_CREDENTIALS, getAsiairDrive, getAsiairFolder, getAsiairSeen, getPairedAsiair, getServer, getToken, setAsiairDrive, setAsiairFolder, setAsiairSeen, setPairedAsiair, setServer } from "../../api";
 import { probeServer, recoverServer } from "../../serverConfig";
 import type { AsiairConnection } from "../connection";
 import { discoverAsiair, DiscoveryStep, isAsiairSsid, asiairNetworkProblem } from "../discovery";
@@ -18,6 +18,7 @@ import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath, tagFlatDarks } from "../names";
+import { applySession, frameKey, framesAfterStart, whenCaptured } from "../sessionPick";
 
 /** Paths of Bias_/Dark_ frames on this ASIAIR that are flat darks (tagFlatDarks at the last listing). */
 let flatDarkPaths: Set<string> = new Set();
@@ -46,6 +47,11 @@ export type AsiairState = {
   stackId: string | null;
   stackName: string | null;
   pairedHost: string | null;
+  drive: string | null;
+  folder: string | null;
+  folderChoice: string[] | null;
+  targetName: string | null;
+  partyStartMs: number | null;
   send: { active: boolean; progress: SendProgress | null; sent: SentFile[]; error: string | null; errorKind: string | null };
   /** Light folders found (share + Autorun/Plan root) and calibration frames, for the wizard. */
   sources: LightSource[];
@@ -68,6 +74,11 @@ const initial: AsiairState = {
   queue: { queued: 0, uploading: 0, done: 0, failed: 0, recent: [] },
   partyId: null, stackId: null, stackName: null,
   pairedHost: null,
+  drive: null,
+  folder: null,
+  folderChoice: null,
+  targetName: null,
+  partyStartMs: null,
   send: { active: false, progress: null, sent: [], error: null, errorKind: null },
   sources: [],
   calibration: { flat: [], dark: [], bias: [], darkflat: [] },
@@ -95,6 +106,17 @@ function set(patch: Partial<AsiairState>) {
     try { jobStore.save(state.job ? { job: state.job, subs: jobSubs } : null); } catch { /* the in-memory job keeps going */ }
   }
   listeners.forEach((l) => l());
+}
+
+let pulledKeys: Set<string> | null = null;
+async function seenKeys(): Promise<Set<string>> {
+  if (!pulledKeys) pulledKeys = new Set(await getAsiairSeen().catch(() => []));
+  return pulledKeys;
+}
+async function remember(frames: { name: string; size: number; mtime?: number; capturedAt?: number; dateObs?: string | null; meta?: { dateObs?: string | null } }[]) {
+  const seen = await seenKeys();
+  for (const frame of frames) seen.add(frameKey(frame));
+  await setAsiairSeen([...seen]).catch(() => {});
 }
 
 let conn: AsiairConnection | null = null;
@@ -519,7 +541,20 @@ export const asiair = {
     }
     set({ phase: "connected", host: found.host, via: found.via, shares: found.shares, pairedHost: paired });
     if (state.job && state.job.phase === "paused") void runJob(); // a job from before a relaunch copies the rest
+    await this.list().catch(() => {}); // frames show as soon as the ASIAIR is chosen
     return true;
+  },
+
+  async chooseDrive(name: string) {
+    await setAsiairDrive(name).catch(() => {});
+    set({ drive: name });
+    if (conn) await this.list().catch(() => {});
+  },
+
+  async chooseFolder(name: string) {
+    await setAsiairFolder(name).catch(() => {});
+    set({ folder: name, folderChoice: null });
+    if (conn) await this.list().catch(() => {});
   },
 
   async list(withHeaders = false) {
@@ -527,7 +562,6 @@ export const asiair = {
     set({ listing: true, error: null });
     try {
       const all: RemoteSub[] = [];
-      const cal = { flat: [] as RemoteSub[], dark: [] as RemoteSub[], bias: [] as RemoteSub[], darkflat: [] as RemoteSub[] };
       const found: RemoteSub[] = [];
       for (const share of state.shares) {
         all.push(...(await listLights(conn, share)));
@@ -537,9 +571,39 @@ export const asiair = {
       // the PICKED lights' exposure goes back to the darks in pickCalibration (QA P3-D), not here.
       const tagged = tagFlatDarks(found);
       flatDarkPaths = tagged.flatDarks;
-      for (const f of tagged.files) cal[f.frameType as "flat" | "dark" | "bias" | "darkflat"].push(f);
-      if (withHeaders) await readHeaders(conn, all.slice(-50));
-      set({ groups: groupSubs(all), sources: lightSources(all), calibration: cal, listedAt: Date.now() });
+      if (!state.partyId) {
+        try {
+          const cur = await api("/api/parties/current");
+          if (cur?.party?.id) set({ partyId: String(cur.party.id) });
+        } catch { /* signed out, or no party tonight */ }
+      }
+      if (state.partyId && state.partyStartMs == null) {
+        try {
+          const p = await api(`/api/parties/${state.partyId}`);
+          const target = p?.target?.name || null;
+          const start = Date.parse(p?.created_at || "");
+          set({ targetName: target, partyStartMs: Number.isFinite(start) ? start : null });
+        } catch { /* the list still shows; the time filter waits for created_at */ }
+      }
+      const savedDrive = await getAsiairDrive().catch(() => null);
+      const savedFolder = await getAsiairFolder().catch(() => null);
+      const driveGuess = savedDrive && state.shares.includes(savedDrive) ? savedDrive : state.shares[0];
+      const headerSubs = (driveGuess ? all.filter((s) => s.share === driveGuess) : all).slice(-40);
+      if (headerSubs.length) await readHeaders(conn, headerSubs).catch(() => {});
+      const seen = await seenKeys();
+      const applied = applySession(all, state.shares, {
+        savedDrive, savedFolder: state.folder || savedFolder, target: state.targetName, partyStart: state.partyStartMs, seen,
+      });
+      if (applied.drive && applied.drive !== savedDrive) await setAsiairDrive(applied.drive).catch(() => {});
+      const lights = applied.subs;
+      const onDrive = applied.drive ? tagged.files.filter((f) => f.share === applied.drive) : tagged.files;
+      const calDrive = { flat: [] as RemoteSub[], dark: [] as RemoteSub[], bias: [] as RemoteSub[], darkflat: [] as RemoteSub[] };
+      for (const f of onDrive) calDrive[f.frameType as "flat" | "dark" | "bias" | "darkflat"].push(f);
+      if (withHeaders) await readHeaders(conn, lights.slice(-50));
+      set({
+        drive: applied.drive, folder: state.folder || savedFolder, folderChoice: applied.folderChoice,
+        groups: groupSubs(lights), sources: lightSources(lights), calibration: calDrive, listedAt: Date.now(),
+      });
     } catch (e) {
       set({ error: (e as Error).message });
     } finally {
@@ -713,8 +777,10 @@ export const asiair = {
     if (o.watch !== false) {
       // Go live: everything on the card right now is "seen", so only subs saved from here on are swept in.
       const present = state.groups.flatMap((g) => g.subs);
+      const start = state.partyStartMs;
+      const baseline = start ? present.filter((s) => whenCaptured(s) <= start) : present;
       const sources = o.sourceKeys.length ? o.sourceKeys : state.sources.map((x) => x.key);
-      set({ watch: { ...startWatch(present, sources), partyId: o.partyId, stackId: stack.id } });
+      set({ watch: { ...startWatch(baseline, sources), partyId: o.partyId, stackId: stack.id } });
       scheduleWatch(1000);
     }
     void runJob();
@@ -831,7 +897,12 @@ async function tickWatchOnce() {
         listed = await listOn(conn);
       }
     } else listed = await listOn(conn);
-    const fresh = newSubs(listed, state.watch!);
+    const partyStart = state.partyStartMs;
+    let fresh: RemoteSub[];
+    if (partyStart) {
+      const seen = await seenKeys();
+      fresh = framesAfterStart(listed, partyStart, seen);
+    } else fresh = newSubs(listed, state.watch!);
     if (fresh.length && running && jobPhase === "calibration" && currentCopy) {
       calYield = true;
       diag("watch_preempt_calibration", { jobId: state.job?.id, lights: fresh.length, listMs: Date.now() - tl, sibling: calCopying });
@@ -859,6 +930,7 @@ async function tickWatchOnce() {
         set({ job: { ...state.job, files: [...state.job.files, ...files], copied: [...new Set([...state.job.copied, ...added.map(subKey)])], phase: "uploading" } });
       }
       void q.pump();
+      if (added.length) await remember(added);
     }
     const cur = state.watch!;
     set({ watch: { ...cur, seen: [...new Set([...cur.seen, ...added.map(subKey)])], found: cur.found + added.length, lastCheckAt: Date.now(), lastError: null } });
