@@ -129,6 +129,7 @@ function Profile() {
       <View style={s.card}>
         <Text style={s.name}>{a.pairedHost ? `Paired · ${a.pairedHost}` : "Not paired yet"}</Text>
         <Text style={s.muted}>{a.drive ? `Drive · ${a.drive}` : "Connect once and Star Party picks the drive with the newest frames."}</Text>
+        {a.timeNotice ? <Text style={s.muted} testID="party-start-unknown">{a.timeNotice}</Text> : null}
         {a.shares?.length ? a.shares.map((name) => (
           <Pressable key={name} onPress={() => asiair.chooseDrive(name)}><Text style={s.link}>{name === a.drive ? "✓ " : ""}{name}</Text></Pressable>
         )) : null}

@@ -29,13 +29,13 @@ UninstallIcon "starparty.ico"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "1.0.0.1"
-VIFileVersion "1.0.0.1"
+VIProductVersion "1.0.0.2"
+VIFileVersion "1.0.0.2"
 VIAddVersionKey "ProductName" "Star Party"
 VIAddVersionKey "FileDescription" "Star Party"
 VIAddVersionKey "CompanyName" "Star Party"
 VIAddVersionKey "LegalCopyright" "Star Party"
-VIAddVersionKey "FileVersion" "1.0.0.1"
+VIAddVersionKey "FileVersion" "1.0.0.2"
 
 Section "Install"
   SetOutPath "$INSTDIR"

@@ -265,6 +265,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
               ))}
             </>
           ) : null}
+          {s.timeNotice ? <Text style={styles.muted} testID="party-start-unknown">{s.timeNotice}</Text> : null}
         </View>
       ) : null}
       {s.error ? <Text style={styles.error}>{s.error}</Text> : null}

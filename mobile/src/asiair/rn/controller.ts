@@ -52,6 +52,8 @@ export type AsiairState = {
   folderChoice: string[] | null;
   targetName: string | null;
   partyStartMs: number | null;
+  /** Set when the party start time is missing. Frames are still listed. */
+  timeNotice: string | null;
   send: { active: boolean; progress: SendProgress | null; sent: SentFile[]; error: string | null; errorKind: string | null };
   /** Light folders found (share + Autorun/Plan root) and calibration frames, for the wizard. */
   sources: LightSource[];
@@ -79,6 +81,7 @@ const initial: AsiairState = {
   folderChoice: null,
   targetName: null,
   partyStartMs: null,
+  timeNotice: null,
   send: { active: false, progress: null, sent: [], error: null, errorKind: null },
   sources: [],
   calibration: { flat: [], dark: [], bias: [], darkflat: [] },
@@ -603,6 +606,9 @@ export const asiair = {
       set({
         drive: applied.drive, folder: state.folder || savedFolder, folderChoice: applied.folderChoice,
         groups: groupSubs(lights), sources: lightSources(lights), calibration: calDrive, listedAt: Date.now(),
+        timeNotice: state.partyStartMs == null
+          ? "The party start time is not known, so frames already in the folder are included."
+          : null,
       });
     } catch (e) {
       set({ error: (e as Error).message });
