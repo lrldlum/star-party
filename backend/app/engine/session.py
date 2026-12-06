@@ -49,8 +49,8 @@ from astropy.io import fits
 from scipy.spatial import cKDTree
 
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
-from .autocal import (autocal_block, autocal_due, before_after_state, calibration_pedestal, persistence_mask,
-                     rig_report, superflat)
+from .autocal import (autocal_block, autocal_due, before_after_state, calibration_pedestal, has_real_calibration,
+                     persistence_mask, rig_report, superflat)
 from .channels import (BLEND_MODES, CHANNELS, COLOR, COMBINE_MODES, NARROWBAND, OTHER, _norm_target, blend_narrowband,
                        blend_rgb_into_color, classify_sub, combine_rgb, product_name)
 from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, load_hot_pixels, load_master, save_master
@@ -725,6 +725,7 @@ class StackSession:
             if skipped_df:
                 self._event("calibration_skipped", member=member_id, rig=rig, frame_kind="darkflat",
                             count=skipped_df["count"], reason=skipped_df["reason"])
+        self._drop_synthetic_if_real(member_id, rig)
         return self.m["calibration"][member_id][rig]
 
     def adopt_masters(self, member_id: str, rig: str, found: dict) -> dict:
@@ -770,7 +771,31 @@ class StackSession:
                          "generation": int(info.get("generation") or 0) + 1})
             info.setdefault("dark_exptime", 0.0)
             self.m["calibration"].setdefault(member_id, {})[rig] = info
+        self._drop_synthetic_if_real(member_id, rig)
         return taken
+
+    def _drop_synthetic_if_real(self, member_id: str, rig: str) -> None:
+        """Real masters replace synthetic ones. Leftover master_synth_* files must not be applied later."""
+        member_id = str(member_id)
+        folder = self.root / "calib" / member_id / rig
+        info = ((self.m.get("calibration") or {}).get(member_id) or {}).get(rig)
+        if not has_real_calibration(folder, info):
+            return
+        if folder.is_dir():
+            for path in folder.glob("master_synth_*"):
+                path.unlink(missing_ok=True)
+            for path in folder.glob(".master_synth_*"):
+                path.unlink(missing_ok=True)
+        with self._locked():
+            slot = ((self.m.get("autocal") or {}).get(member_id) or {}).get(rig)
+            if isinstance(slot, dict):
+                slot["synthetic"] = {"bias": False, "flat": False, "hot_pixels": 0, "warning": None, "flat_mode": None}
+                slot["notes"] = [n for n in (slot.get("notes") or []) if "synthetic" not in n.lower()]
+                slot["notes"].append("real calibration replaced the synthetic masters")
+            for rec in self.m["subs"].values():
+                if str(rec.get("member")) == member_id and rec.get("rig") == rig:
+                    rec.pop("synthetic_cal", None)
+                    rec.pop("autocal_at", None)
 
     def set_autocal(self, member_id: str, rig: str = "default", enabled: bool | None = None) -> dict:
         """Per member, per rig. ``enabled`` None is auto (on when this rig has no real calibration).

@@ -21,9 +21,22 @@ class CalibrationError(ValueError):
     pass
 
 
+def _finite_reduce(cube: np.ndarray, reduce) -> np.ndarray:
+    """``reduce(cube[:, valid], axis=0)`` where ``valid`` has at least one finite sample.
+
+    An all-NaN column (a star masked in every light of a strip) is left NaN. Calling nanmean
+    on it warns 'Mean of empty slice'.
+    """
+    valid = np.isfinite(cube).any(axis=0)
+    out = np.full(cube.shape[1:], np.nan, np.float32)
+    if valid.any():
+        out[valid] = reduce(cube[:, valid], axis=0)
+    return out
+
+
 def _combine_cube(cube: np.ndarray, kappa: float, iterations: int) -> np.ndarray:
     if cube.shape[0] < 3:
-        return np.median(cube, axis=0).astype(np.float32)
+        return _finite_reduce(cube, np.median).astype(np.float32)
     data = cube.copy()
     for _ in range(iterations):
         center = nanmedian0(data)
@@ -33,8 +46,8 @@ def _combine_cube(cube: np.ndarray, kappa: float, iterations: int) -> np.ndarray
         if not out.any():
             break
         data = np.where(out, np.nan, data)
-    result = np.nanmean(data, axis=0)
-    fallback = np.median(cube, axis=0)
+    result = _finite_reduce(data, np.nanmean)
+    fallback = _finite_reduce(cube, np.median)
     return np.where(np.isfinite(result), result, fallback).astype(np.float32)
 
 
