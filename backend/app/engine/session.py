@@ -775,9 +775,14 @@ class StackSession:
         return taken
 
     def _drop_synthetic_if_real(self, member_id: str, rig: str) -> None:
-        """Real masters replace synthetic ones. Leftover master_synth_* files must not be applied later."""
-        member_id = str(member_id)
-        folder = self.root / "calib" / member_id / rig
+        """Real masters replace synthetic ones. Leftover master_synth_* files must not be applied later.
+
+        The folder is resolved and checked before anything is unlinked, so a crafted id cannot
+        delete a file outside this session's calib directory.
+        """
+        folder = self._calib_dir(member_id, rig)
+        member_id = self._path_id(member_id, "member")
+        rig = self._path_id(rig, "rig")
         info = ((self.m.get("calibration") or {}).get(member_id) or {}).get(rig)
         if not has_real_calibration(folder, info):
             return

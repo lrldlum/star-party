@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 # A dither is a set of distinct sensor positions, not one recenter and not guiding drift.
-# Frame-to-frame offsets come from the registration translation (source origin in the reference frame).
+# Offsets are where the sensor center moves under the align.py transform, not where the origin lands.
 DITHER_MIN_FRAMES = 4
 DITHER_MEDIAN_SHIFT_PX = 2.0
 DITHER_MIN_POSITIONS = 3

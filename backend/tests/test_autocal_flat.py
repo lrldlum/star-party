@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from app.engine.autocal import (
     AUTOCAL_MIN_FRAMES,
@@ -191,6 +192,20 @@ def test_combine_does_not_warn_when_a_strip_is_all_nan():
     assert not any("empty slice" in str(item.message).lower() for item in caught)
     assert not np.isfinite(out[:, 0]).any()
     assert np.isfinite(out[:, 1]).all()
+
+
+def test_drop_synthetic_refuses_a_path_that_leaves_calib(tmp_path):
+    from app.engine.session import SessionError
+
+    outside = tmp_path / "secret.txt"
+    outside.write_text("keep")
+    s = StackSession.create(tmp_path / "s", session_id="aabbccddeeff")
+    s.join("1", "Justin", host=True)
+    with pytest.raises(SessionError):
+        s._drop_synthetic_if_real("../evil", "asiair")
+    with pytest.raises(SessionError):
+        s._drop_synthetic_if_real("..", "..")
+    assert outside.read_text() == "keep"
 
 
 def test_real_masters_remove_stale_synthetic_files(tmp_path):
