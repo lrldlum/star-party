@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
+import { isDesktopHostShell } from "../../src/hosting";
 import { colors, font } from "../../src/theme";
 import { parseRaDec } from "../../src/coords";
 import { withV5 } from "../../src/v5/withV5";
@@ -82,7 +83,7 @@ function PartyVote() {
     return (
       <View style={styles.screen}>
         <Text style={styles.title}>Star Party</Text>
-        <Text style={styles.muted}>{error || "Sign in and this opens tonight's ballot. You host it."}</Text>
+        <Text style={styles.muted}>{error || "Sign in and this opens tonight's ballot."}</Text>
         <Link href="/login"><Text style={styles.link}>Log in</Text></Link>
       </View>
     );
@@ -120,7 +121,7 @@ function PartyVote() {
           placeholder={"Dec -05°23'28\" / -5.39"} placeholderTextColor={colors.muted} testID="nominate-dec" accessibilityLabel="Declination" />
       </View>
       <Pressable style={styles.ghost} onPress={nominate}><Text style={styles.ghostText}>Add target</Text></Pressable>
-      {party.is_host ? <Pressable style={styles.button} onPress={closeVote}><Text style={styles.buttonText}>Close voting</Text></Pressable> : null}
+      {party.is_host && isDesktopHostShell() ? <Pressable style={styles.button} onPress={closeVote}><Text style={styles.buttonText}>Close voting</Text></Pressable> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </ScrollView>
   );

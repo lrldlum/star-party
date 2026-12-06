@@ -146,6 +146,10 @@ button.primary {
   font-weight: 700;
 }
 
+.choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.choices button { width: auto; min-height: 44px; margin: 0; }
+.choices button.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+
 button.secondary,
 button.danger {
   background: var(--sunken);
@@ -451,6 +455,11 @@ html.dim-40 .veil { opacity: 0.6; }
 html.night button:not(.primary):not(.danger-fill) {
   background: #280000;
   color: var(--text);
+}
+
+html.night .choices button.on {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 html.night .badge-idle {

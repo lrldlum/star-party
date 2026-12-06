@@ -629,7 +629,7 @@ export default function PartyRoom() {
 
                   <View style={[glassCard, { borderRadius: 16, padding: 0, overflow: "hidden" }]}>
                     <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
-                    {party.is_host ? (
+                    {desktopShell && party.is_host ? (
                       <>
                         <ListRow icon="pencil" label="Rename party" testID="rename-party" onPress={() => { setRenaming(shortName); setPanel("rename"); }} />
                         {!closed ? <ListRow icon="target" label="Change target" value={party.target?.name ?? ""} testID="change-target" onPress={() => { setNotice(""); setPanel("target"); }} /> : null}
@@ -637,7 +637,9 @@ export default function PartyRoom() {
                     ) : (
                       <View style={styles.locked} testID="host-only-notice">
                         <Icon name="target" size={16} color={colors.ink3} />
-                        <Text style={styles.lockedText}>Only the host can rename the party or change the target{party.target?.name ? ` (${party.target.name})` : ""}.</Text>
+                        <Text style={styles.lockedText}>{desktopShell
+                          ? `Only the host can rename the party or change the target${party.target?.name ? ` (${party.target.name})` : ""}.`
+                          : "This phone joins a party. Rename and target changes stay on the computer that is hosting."}</Text>
                       </View>
                     )}
                     <ListRow icon="layers" label="Masters" value="group + every rig" testID="open-masters"

@@ -1,5 +1,8 @@
 // Shared by the iPhone app and the web bundle the Windows client loads.
 // Drives are SMB shares. The party target picks a folder. Frames before the party started stay put.
+// A phone uses this only when a member uploads from their own ASIAIR. The computer hosts the party.
+
+import { ASIAIR_SHARES } from "./names";
 
 export type ShareSnap = { name: string; newest: number };
 
@@ -13,6 +16,32 @@ export type FrameLike = {
   share?: string;
   target?: string;
 };
+
+export const DRIVE_SHARES = [
+  { id: "onboard" as const, label: "Onboard", shares: ["EMMC Images"] },
+  { id: "usb" as const, label: "USB", shares: ["Udisk Images", "USB Images"] },
+  { id: "sd" as const, label: "SD", shares: ["SD Images", "TF Images"] },
+];
+
+/** Onboard, USB, and SD, and only the shares that are actually there. */
+export function presentDrives(shareNames: string[]): { id: string; label: string; share: string }[] {
+  const have = new Set(shareNames);
+  const out: { id: string; label: string; share: string }[] = [];
+  for (const drive of DRIVE_SHARES) {
+    const share = drive.shares.find((name) => have.has(name));
+    if (share) out.push({ id: drive.id, label: drive.label, share });
+  }
+  return out;
+}
+
+/** ASIAIR share probe, plus USB and SD names that are not in the original four. */
+export function probeShareNames(): string[] {
+  const names = [...ASIAIR_SHARES];
+  for (const drive of DRIVE_SHARES) {
+    for (const share of drive.shares) if (!names.includes(share)) names.push(share);
+  }
+  return names;
+}
 
 const ALIASES: string[][] = [
   ["ic342", "caldwell5", "c5"],

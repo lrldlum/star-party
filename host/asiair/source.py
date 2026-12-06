@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import weakref
 from pathlib import Path
 
 from host.contracts.asiair import AsiairStatus
@@ -25,7 +26,16 @@ from host.asiair.smb_io import drop_smb_cache
 from host.asiair.errors import SmbLinkError, SmbLoginError, Stopped, as_link
 from host.asiair.fits import HEADER_PEEK
 from host.asiair.identify import identify
-from host.asiair.names import is_derived_product
+from host.asiair.import_pick import (
+    capture_epoch,
+    drive_share_names,
+    in_target_folder,
+    light_folder_names,
+    match_target_folder,
+    present_drives,
+    share_for_drive,
+)
+from host.asiair.names import is_derived_product, is_light_path
 from host.asiair.pick import pick_active_share
 from host.asiair.seen import SeenStore
 from host.asiair.settle import Deferred, StableFile, wait_until_stable
@@ -33,6 +43,11 @@ from host.asiair.share import DirShare, list_candidates
 from host.asiair.tuner import ReadTuner
 
 log = logging.getLogger("host.asiair")
+
+# The puller thread is not a daemon: Quit has to be able to join it. A test that
+# returns while it is still running makes pytest wait for that thread after the
+# summary. Teardown stops everything still in this set.
+_LIVE: weakref.WeakSet = weakref.WeakSet()
 
 
 def _visible_error(reason: str) -> str:
@@ -99,7 +114,15 @@ class AsiairSourceImpl:
         self._retry_at: dict[str, float] = {}
         self._state_log: list[str] = []
         self._host_verified = False
+        self._drive: str | None = None
+        self._folder: str | None = None
+        self._target: str | None = None
+        self._party_start: float | None = None
+        self._present_drives: list[dict] = []
+        self._active_folder: str | None = None
+        self._folder_choices: list[str] = []
         self.status_history: list[AsiairStatus] = []
+        _LIVE.add(self)
 
     # --- contract ----------------------------------------------------------
 
@@ -118,25 +141,59 @@ class AsiairSourceImpl:
     def stop(self, timeout: float = 2.0) -> None:
         self._stop.set()
         thread = self._thread
-        if thread is not None and thread is not threading.current_thread():
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(timeout=max(0.0, float(timeout)))
         if thread is None or not thread.is_alive():
             self._thread = None
+            _LIVE.discard(self)
         self._drop()
         # Disconnect must not leave the badge on Connected. The page hides
         # Connect while the state is "connected", so a stuck state has no way back.
-        self._update(
-            state="idle",
-            current_file=None,
-            current_bytes=0,
-            current_total=0,
-            next_retry_in_s=None,
-            reconnect_attempt=0,
-        )
+        # Skip the status lock when the worker is still inside it.
+        if self._thread is None:
+            self._update(
+                state="idle",
+                current_file=None,
+                current_bytes=0,
+                current_total=0,
+                next_retry_in_s=None,
+                reconnect_attempt=0,
+            )
 
     def status(self) -> AsiairStatus:
         with self._lock:
             return self._copy_status()
+
+    def set_import(
+        self,
+        *,
+        drive: str | None,
+        folder: str | None,
+        target: str | None,
+        party_start: float | None,
+    ) -> dict:
+        """Drive, folder, target, and party start for this computer's own ASIAIR."""
+        with self._lock:
+            self._drive = drive or None
+            self._folder = folder or None
+            self._target = target or None
+            self._party_start = float(party_start) if party_start is not None else None
+        return self.import_view()
+
+    def import_view(self) -> dict:
+        with self._lock:
+            drives = [dict(item) for item in self._present_drives]
+            drive = self._drive if any(item["id"] == self._drive for item in drives) else None
+            if drive is None and len(drives) == 1 and not self._drive:
+                drive = drives[0]["id"]
+            return {
+                "drives": drives,
+                "drive": drive,
+                "folders": list(self._folder_choices),
+                "folder": self._active_folder or self._folder,
+                "target": self._target,
+                "party_start": self._party_start,
+            }
 
     def pause(self, reason: str = "user") -> None:
         with self._lock:
@@ -317,10 +374,11 @@ class AsiairSourceImpl:
     def _bind(self, conn) -> None:
         """Re-list shares. An eMMC-to-USB swap shows up as a different active share."""
         self._prime_login(conn)
+        probe = list(dict.fromkeys([*ASIAIR_SHARES, *drive_share_names()]))
         try:
             names = shares_that_count(
                 conn,
-                list(ASIAIR_SHARES),
+                probe,
                 via=self._via or "",
                 host=self._address or "",
                 service_name=self._service_name,
@@ -332,7 +390,9 @@ class AsiairSourceImpl:
             raise SmbLinkError("Lost the connection to the ASIAIR. No ASIAIR share after reconnect.")
         opened = {name: conn.open_share(name) for name in names}
         self._conn = conn
-        self._share_name = pick_active_share(opened)
+        self._present_drives = present_drives(names)
+        selected = share_for_drive(self._drive, names)
+        self._share_name = selected if selected in opened else pick_active_share(opened)
         self._share = opened[self._share_name]
         self._host_verified = True
         self._update(share=self._share_name, shares=list(names))
@@ -348,6 +408,7 @@ class AsiairSourceImpl:
             if link is not None:
                 raise link
             raise
+        files = self._apply_folder(files)
         for item in files:
             if self._stop.is_set():
                 raise Stopped()
@@ -355,11 +416,44 @@ class AsiairSourceImpl:
                 return
             self._consider(item)
 
+    def _apply_folder(self, files):
+        """Use Autorun/Light/<target>, or the folder the host picked. No match: offer the folders."""
+        target = self._target
+        chosen = self._folder
+        if not target and not chosen:
+            self._folder_choices = []
+            self._active_folder = None
+            return files
+        folders = light_folder_names(self._share)
+        match = chosen if chosen and chosen in folders else None
+        if match is None and target:
+            match = match_target_folder(folders, target)
+        if match is None:
+            self._folder_choices = folders
+            self._active_folder = None
+            return [item for item in files if not is_light_path(item.path)]
+        self._folder_choices = []
+        self._active_folder = match
+        return [
+            item
+            for item in files
+            if (not is_light_path(item.path)) or in_target_folder(item.path, match)
+        ]
+
     def _consider(self, item) -> None:
         share = self._share
         share_name = self._share_name or ""
         remote_key = f"{share_name}/{item.path}"
-        if remote_key in self._ignored or remote_key in self._seen.baseline:
+        party_start = self._party_start
+        light = is_light_path(item.path)
+        if party_start is not None and light and capture_epoch(item.name, item.mtime_ns) <= float(party_start):
+            # Older than the party. backfill_minutes and the seen list do not bring it in.
+            self._ignored.add(remote_key)
+            return
+        if remote_key in self._ignored:
+            return
+        # baseline is the backfill skip list. A frame from this party is not skipped for being on it.
+        if remote_key in self._seen.baseline and (party_start is None or not light):
             return
         if self._clock.now() < self._retry_at.get(remote_key, 0):
             return
@@ -385,11 +479,12 @@ class AsiairSourceImpl:
             self._count_once(remote_key, calibration=True)
             self._ignored.add(remote_key)
             return
-        cutoff = (self._connect_time or self._clock.now()) - float(self._cfg["backfill_minutes"]) * 60
-        if (item.mtime_ns / 1e9) < cutoff:
-            self._seen.add_baseline(remote_key)
-            self._ignored.add(remote_key)
-            return
+        if party_start is None:
+            cutoff = (self._connect_time or self._clock.now()) - float(self._cfg["backfill_minutes"]) * 60
+            if (item.mtime_ns / 1e9) < cutoff:
+                self._seen.add_baseline(remote_key)
+                self._ignored.add(remote_key)
+                return
         self._count_once(remote_key, calibration=False)
         outcome = wait_until_stable(
             lambda: self._stat(share, item.path),
@@ -727,3 +822,18 @@ class AsiairSourceImpl:
             last_error=src.last_error,
             steps=[dict(step) for step in src.steps],
         )
+
+
+def stop_live_sources(timeout: float = 2.0) -> None:
+    """Stop every puller this process started. Test teardown calls this."""
+    for source in list(_LIVE):
+        try:
+            source.stop(timeout=timeout)
+        except Exception:
+            log.exception("stopping an ASIAIR puller failed")
+    for thread in threading.enumerate():
+        if thread is threading.current_thread() or thread.daemon or not thread.is_alive():
+            continue
+        if thread.name != "asiair":
+            continue
+        thread.join(timeout=max(0.0, float(timeout)))

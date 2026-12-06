@@ -232,6 +232,7 @@ class SqliteInviteStore:
                     "status": "open",
                     "members": count or 1,
                     "subs": 0,
+                    "created_at": _epoch(existing.created_at),
                 }
             host = db.scalar(select(User).where(User.email == "host@localhost"))
             if host is None:
@@ -252,6 +253,7 @@ class SqliteInviteStore:
             db.add(PartyMember(party_id=party.id, user_id=host.id))
             db.commit()
             party_id, host_id, host_name = party.id, host.id, host.display_name
+            created_at = _epoch(party.created_at)
         finally:
             db.close()
         stack_id = secrets.token_hex(6)
@@ -266,6 +268,7 @@ class SqliteInviteStore:
             "status": "open",
             "members": 1,
             "subs": 0,
+            "created_at": created_at,
         }
 
     def end_party(self, when: datetime) -> None:
@@ -332,9 +335,20 @@ class SqliteInviteStore:
                 "status": "open" if party.status != "closed" else "closed",
                 "members": count or 1,
                 "subs": subs,
+                "created_at": _epoch(party.created_at),
             }
         finally:
             db.close()
+
+
+def _epoch(value) -> float | None:
+    stamp = getattr(value, "timestamp", None)
+    if not callable(stamp):
+        return None
+    try:
+        return float(stamp())
+    except (TypeError, ValueError, OSError):
+        return None
 
 
 def _dead_hash() -> str:

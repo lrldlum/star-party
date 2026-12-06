@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
+import { presentDrives } from "../../src/asiair/sessionPick";
 import { isAsiairSsid } from "../../src/asiair/discovery";
 import { styles } from "../../src/asiair/rn/styles";
 import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, flatDarkLines, groupsInSources, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
@@ -247,14 +248,15 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
         {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
       </Pressable>
-      {s.shares.length ? (
+      {presentDrives(s.shares).length ? (
         <View style={styles.card}>
           <Text style={styles.label}>Drive</Text>
-          {s.shares.map((name) => (
-            <Pressable key={name} onPress={() => asiair.chooseDrive(name)} style={styles.ghost} testID={`drive-${name}`}>
-              <Text style={styles.ghostText}>{name === s.drive ? "✓ " : ""}{name}</Text>
+          {presentDrives(s.shares).map((drive) => (
+            <Pressable key={drive.id} onPress={() => asiair.chooseDrive(drive.share)} style={styles.ghost} testID={`drive-${drive.id}`}>
+              <Text style={styles.ghostText}>{drive.share === s.drive ? "✓ " : ""}{drive.label}</Text>
             </Pressable>
           ))}
+          {s.folder ? <Text style={styles.mutedSmall}>Folder: {s.folder}</Text> : null}
           {s.folderChoice?.length ? (
             <>
               <Text style={styles.label}>Which folder is {s.targetName || "tonight's target"}?</Text>
@@ -265,7 +267,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
               ))}
             </>
           ) : null}
-          {s.timeNotice ? <Text style={styles.muted} testID="party-start-unknown">{s.timeNotice}</Text> : null}
+          {s.timeNotice ? <Text style={styles.muted} testID="party-start-unknown">{s.timeNotice}</Text> : <Text style={styles.mutedSmall}>Only frames saved after the party started are uploaded.</Text>}
         </View>
       ) : null}
       {s.error ? <Text style={styles.error}>{s.error}</Text> : null}

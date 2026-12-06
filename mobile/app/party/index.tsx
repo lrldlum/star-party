@@ -1,5 +1,6 @@
-// v5 Parties (03a): my ACTIVE parties as 176 pt art cards, then every other open live party (discovery), a plain
-// "No active parties" empty state, a Masters & Library row and a sticky Create party / Join dock.
+// v5 Parties: my ACTIVE parties as 176 pt art cards, then every other open live party, a plain
+// "No active parties" empty state, a Masters & Library row and a sticky Join dock.
+// Creating a party is the Windows host. A phone only joins.
 // Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec; optional name;
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Image as ExpoImage } from "expo-image";
@@ -13,6 +14,7 @@ import { ReconnectChip } from "../../src/ReconnectBanner";
 import { RigSheet, type RigSheetData } from "../../src/RigSheet";
 import type { PartyMemberInfo } from "../../src/parties";
 import { useAsiair } from "../../src/asiair/rn/controller";
+import { isDesktopHostShell, partyActions } from "../../src/hosting";
 import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
@@ -92,6 +94,8 @@ export default function PartyList() {
     }
   }
 
+  const desktopHost = isDesktopHostShell();
+  const actions = partyActions(desktopHost);
   const empty = parties !== null && !parties.length && !openParties.length;
   return (
     <View style={styles.screen} testID="parties">
@@ -105,7 +109,7 @@ export default function PartyList() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.ink2} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
-        {creating ? (
+        {creating && actions.includes("create") ? (
           <GlassCard testID="create-panel" style={{ gap: 4 }}>
             <Text style={styles.h2}>New party</Text>
             <Text style={styles.sub}>Pick the target everyone will shoot.</Text>
@@ -146,7 +150,7 @@ export default function PartyList() {
           <View style={styles.empty} testID="parties-empty">
             <Icon name="star" size={40} color={colors.ink3} />
             <Text style={styles.h2}>No active parties</Text>
-            <Text style={styles.sub}>Create one, or join one.</Text>
+            <Text style={styles.sub}>{actions.includes("create") ? "Create one, or join one." : "Join a party. Parties are started on the computer."}</Text>
           </View>
         ) : null}
 
@@ -167,8 +171,10 @@ export default function PartyList() {
         </Pressable>
         {!creating ? (
           <View style={[styles.dockRow, styles.column]}>
-            <PrimaryButton title="Create party" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
-            <GhostButton title="Join" height={56} tone={colors.ink} onPress={() => router.push("/party/join")} style={{ flex: 1 }} testID="join-party" />
+            {actions.includes("create") ? (
+              <PrimaryButton title="Create party" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
+            ) : null}
+            <GhostButton title="Join" height={56} tone={colors.ink} onPress={() => router.push("/party/join")} style={{ flex: actions.includes("create") ? 1 : undefined }} testID="join-party" />
           </View>
         ) : null}
       </View>

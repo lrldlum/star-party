@@ -9,6 +9,7 @@ import { ReconnectChip } from "../../src/ReconnectBanner";
 import { RigAvatar } from "../../src/RigAvatar";
 import { Icon } from "../../src/v5/ui";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
+import { presentDrives } from "../../src/asiair/sessionPick";
 import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
 import { BortleEditor } from "../../src/BortleEditor";
 import { colors, font } from "../../src/theme";
@@ -132,9 +133,9 @@ function Profile() {
         <Text style={s.name}>{a.pairedHost ? `Paired · ${a.pairedHost}` : "Not paired yet"}</Text>
         <Text style={s.muted}>{a.drive ? `Drive · ${a.drive}` : "Connect once and Star Party picks the drive with the newest frames."}</Text>
         {a.timeNotice ? <Text style={s.muted} testID="party-start-unknown">{a.timeNotice}</Text> : null}
-        {a.shares?.length ? a.shares.map((name) => (
-          <Pressable key={name} onPress={() => asiair.chooseDrive(name)}><Text style={s.link}>{name === a.drive ? "✓ " : ""}{name}</Text></Pressable>
-        )) : null}
+        {presentDrives(a.shares || []).map((drive) => (
+          <Pressable key={drive.id} onPress={() => asiair.chooseDrive(drive.share)} testID={`drive-${drive.id}`}><Text style={s.link}>{drive.share === a.drive ? "✓ " : ""}{drive.label}</Text></Pressable>
+        ))}
         {a.folderChoice?.length ? a.folderChoice.map((name) => (
           <Pressable key={name} onPress={() => asiair.chooseFolder(name)}><Text style={s.link}>{name}</Text></Pressable>
         )) : null}

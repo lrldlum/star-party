@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applySession, framesAfterStart, frameKey, matchTargets, pickDrive, sameTarget, type FrameLike } from "../src/asiair/sessionPick";
+import { applySession, framesAfterStart, frameKey, matchTargets, pickDrive, presentDrives, sameTarget, type FrameLike } from "../src/asiair/sessionPick";
 
 const light = (over: Partial<FrameLike> & { name: string; share: string; target: string }): FrameLike => ({
   size: 100, mtime: 0, ...over,
@@ -15,6 +15,13 @@ test("drive: newest share is chosen, a saved share stays", () => {
   assert.equal(pickDrive(shares, null), "Udisk Images");
   assert.equal(pickDrive(shares, "EMMC Images"), "EMMC Images");
   assert.equal(pickDrive(shares, "gone"), "Udisk Images");
+});
+
+test("present drives hide a share that is not plugged in", () => {
+  const drives = presentDrives(["EMMC Images", "Udisk Images", "Samba"]);
+  assert.deepEqual(drives.map((d) => d.id), ["onboard", "usb"]);
+  assert.deepEqual(presentDrives(["SD Images"]).map((d) => d.label), ["SD"]);
+  assert.deepEqual(presentDrives(["Images"]), []);
 });
 
 test("alias: IC342 matches Caldwell 5, M31 matches NGC224 and Andromeda", () => {
