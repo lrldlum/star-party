@@ -1,0 +1,91 @@
+"""The built Phase 1 dashboard matches the approved states.
+
+Imaging, uploading, idle and offline rigs stay distinct. An empty party uses
+dashes and the v5 empty line. The phone layout is the joiner view: a free-space
+line, and no host byte counts.
+"""
+
+from __future__ import annotations
+
+from app.dashboard_page import empty_view, render_view, sample_view, view_from_payload
+
+
+def test_windows_dashboard_shows_every_rig_state_and_host_storage():
+    html = render_view(sample_view("host"), kind="windows", asset_prefix="assets")
+    for status in ("imaging", "uploading", "idle", "offline"):
+        assert f'data-status="{status}"' in html
+    assert "Uploading 81%" in html
+    assert "Queued · 9" in html
+    assert "Last rejected" in html
+    assert "Failed" in html
+    assert "Synced" in html
+    assert "Host storage" in html
+    assert "148.2" in html
+    assert "GB used" in html
+    assert "20h 40m" in html
+    assert "94.0" in html
+    assert "392" in html and "25" in html
+    assert 'id="pause-preview"' in html
+    assert 'id="invite-btn"' in html
+    assert 'data-testid="night-vision"' in html
+    assert "Tonight" in html and "Telescopes / Array" in html and "SOON" in html.upper() or "Soon" in html
+    assert 'data-layout="windows"' in html
+    assert 'class=""' in html or "red" not in html.split("data-layout", 1)[0]
+
+
+def test_red_night_is_a_body_class_and_full_color_is_the_default():
+    day = render_view(sample_view(), kind="windows", red=False)
+    night = render_view(sample_view(), kind="windows", red=True)
+    assert 'class=""' in day
+    assert 'class="red"' in night
+    phone = render_view(sample_view("joiner"), kind="phone", red=True)
+    assert 'class="red"' in phone
+    assert 'data-layout="phone"' in phone
+
+
+def test_phone_hides_host_storage_details():
+    html = render_view(sample_view("joiner"), kind="phone", asset_prefix="assets")
+    assert "Host PC" in html
+    assert "148 GB free" in html
+    assert "Host storage" not in html
+    assert "used_bytes" not in html
+    assert "GB used" not in html
+    assert 'data-testid="live-tab-dashboard"' in html
+    assert html.index("live-tab-dashboard") < html.index("live-tab-frames") < html.index("live-tab-timeline")
+    assert "live-tab-histogram" not in html
+    assert "Waiting for the first sub." not in html
+
+
+def test_empty_party_uses_dashes_and_the_empty_line():
+    html = render_view(empty_view(), kind="windows")
+    assert 'data-testid="dashboard-empty"' in html
+    assert "Waiting for the first sub." in html
+    assert ">—</div>" in html or ">—<" in html or ">—" in html
+    phone = render_view(empty_view(), kind="phone")
+    assert "Waiting for the first sub." in phone
+    assert "Host storage" not in phone
+    assert "used_bytes" not in phone
+
+
+def test_joiner_payload_does_not_render_byte_counts():
+    payload = {
+        "live": True,
+        "party": {"name": "Orion", "target": "M42", "status": "open", "live": True},
+        "preview": {"version": 2, "age_s": 10, "paused": False, "updated_at": "2026-12-06T20:00:00+00:00"},
+        "array": [{
+            "member_id": "1", "name": "Maya", "host": False, "status": "imaging",
+            "filter": "OSC", "exposure_s": 120, "target": "M42", "last_frame_at": "2026-12-06T19:59:00+00:00",
+            "upload_state": "accepted", "upload_progress": None, "queued_count": 0,
+        }],
+        "members": [{"member_id": "1", "frames_accepted": 2, "frames_rejected": 0, "accept_rate": 1, "hours_uploaded": 0.1, "hours_accepted": 0.1}],
+        "totals": {"online": 1, "array_size": 1, "integration_hours": 0.1, "accept_rate": 1, "frames_accepted": 2, "frames_rejected": 0, "frames_received": 2, "by_filter": {}},
+        "storage": {"free_pct": 29.0, "free_gb": 148.2, "total_gb": 512},
+    }
+    view = view_from_payload(payload, role="joiner")
+    assert view["storage"]["role"] == "joiner"
+    assert view["storage"]["used_gb"] is None
+    html = render_view(view, kind="phone")
+    assert "used_bytes" not in html
+    assert "GB used" not in html
+    assert "148 GB free" in html
+    assert 'data-status="imaging"' in html

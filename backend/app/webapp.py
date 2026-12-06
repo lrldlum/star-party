@@ -39,6 +39,7 @@ DESKTOP_STYLE = (
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
     'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'
     '<nav id="starparty-sidebar" data-testid="desktop-sidebar" data-color-default="full" aria-label="Star Party">'
+    '<a data-nav="dashboard" href="/dashboard">Dashboard</a>'
     '<a data-nav="live" data-live="current" href="/party">Live View</a>'
     '<a data-nav="party" href="/party">Party</a>'
     '<a data-nav="asiair" href="/asiair">ASIAIR</a>'

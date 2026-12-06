@@ -1,0 +1,233 @@
+// Phase 1 live dashboard view model. Pure data, so node:test can check the states
+// without rendering React Native. The phone is the joiner view: a free-space line,
+// never the host's byte counts.
+
+export type RigStatus = "imaging" | "uploading" | "idle" | "offline";
+export type DashboardRole = "host" | "joiner";
+
+export type TelemetryRig = {
+  member_id?: string;
+  name?: string;
+  host?: boolean;
+  status?: string;
+  filter?: string | null;
+  exposure_s?: number | null;
+  target?: string | null;
+  last_frame_at?: string | null;
+  upload_state?: string;
+  upload_progress?: number | null;
+  queued_count?: number;
+  photo_url?: string | null;
+  camera?: string | null;
+  scope?: string | null;
+};
+
+export type TelemetryPayload = {
+  live?: boolean;
+  party?: { name?: string; target?: string | null; live?: boolean; status?: string } | null;
+  preview?: { version?: number; age_s?: number | null; paused?: boolean; updated_at?: string | null } | null;
+  array?: TelemetryRig[];
+  members?: Array<{
+    member_id?: string;
+    frames_accepted?: number;
+    frames_rejected?: number;
+    accept_rate?: number | null;
+    hours_uploaded?: number;
+    hours_accepted?: number;
+  }>;
+  totals?: {
+    online?: number;
+    array_size?: number;
+    integration_hours?: number;
+    accept_rate?: number | null;
+    frames_accepted?: number;
+    frames_rejected?: number;
+    frames_received?: number;
+    by_filter?: Record<string, { integration_s?: number; frames_accepted?: number }>;
+  };
+  storage?: {
+    used_bytes?: number;
+    free_bytes?: number;
+    free_pct?: number | null;
+    free_gb?: number | null;
+    total_gb?: number | null;
+  } | null;
+};
+
+export type DashRig = {
+  id: string;
+  name: string;
+  host: boolean;
+  status: RigStatus;
+  opacity: number;
+  filter: string;
+  exposure: string;
+  target: string;
+  age: string;
+  upload: string;
+  progress: number | null;
+  accepted: number;
+  rejected: number;
+  rate: string;
+  hoursUp: string;
+  hoursAcc: string;
+  photo: string | null;
+};
+
+export type DashStorage = {
+  showsBytes: boolean;
+  line: string | null;
+  freeGb: number | null;
+  usedGb: number | null;
+  totalGb: number | null;
+  usedPct: number | null;
+};
+
+export type DashboardView = {
+  empty: boolean;
+  live: boolean;
+  name: string;
+  title: string;
+  onlineLabel: string;
+  countsLabel: string;
+  integration: string;
+  accept: string;
+  accepted: number;
+  rejected: number;
+  rigs: DashRig[];
+  storage: DashStorage;
+  filters: Array<{ name: string; hours: string; frames: number; share: number }>;
+};
+
+const STATUSES: RigStatus[] = ["imaging", "uploading", "idle", "offline"];
+
+export function rigOpacity(status: string): number {
+  if (status === "offline") return 0.55;
+  if (status === "idle") return 0.85;
+  return 1;
+}
+
+export function formatHours(hours: number): string {
+  const minutes = Math.round(hours * 60);
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+export function formatAgo(seconds: number | null): string {
+  if (seconds == null || Number.isNaN(seconds)) return "—";
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} m ago`;
+}
+
+export function uploadText(state: string | undefined, progress: number | null | undefined, queued: number | undefined): { text: string; progress: number | null } {
+  if (state === "accepted" || state === "synced") return { text: "Synced", progress: null };
+  if (state === "processing" || state === "uploading") {
+    const pct = progress == null ? 0 : Math.max(0, Math.min(100, Math.round(progress)));
+    return { text: `Uploading ${pct}%`, progress: pct };
+  }
+  if (state === "queued") return { text: `Queued · ${queued || 0}`, progress: null };
+  if (state === "rejected") return { text: "Last rejected", progress: null };
+  if (state === "failed") return { text: "Failed", progress: null };
+  return { text: "—", progress: null };
+}
+
+export function storageForRole(storage: TelemetryPayload["storage"], role: DashboardRole): DashStorage {
+  const hidden: DashStorage = { showsBytes: false, line: null, freeGb: null, usedGb: null, totalGb: null, usedPct: null };
+  if (!storage) return hidden;
+  if (role === "joiner") {
+    if (storage.free_gb == null && storage.free_pct == null) return hidden;
+    const free = storage.free_gb ?? null;
+    const total = storage.total_gb ?? null;
+    const usedPct = storage.free_pct == null ? null : Math.round(100 - storage.free_pct);
+    const line = free == null || total == null ? null : `Host PC · ${Math.round(free)} GB free of ${Math.round(total)} GB`;
+    return { showsBytes: false, line, freeGb: free, usedGb: null, totalGb: total, usedPct };
+  }
+  if (storage.used_bytes == null || storage.free_bytes == null) return hidden;
+  const gb = 1024 ** 3;
+  const used = storage.used_bytes / gb;
+  const free = storage.free_bytes / gb;
+  const total = used + free;
+  const usedPct = total ? Math.round(used / total * 100) : 0;
+  return {
+    showsBytes: true,
+    line: `${free.toFixed(1)} GB free · ${used.toFixed(1)} of ${Math.round(total)} GB used`,
+    freeGb: Math.round(free * 10) / 10,
+    usedGb: Math.round(used * 10) / 10,
+    totalGb: Math.round(total),
+    usedPct,
+  };
+}
+
+function asStatus(value: string | undefined): RigStatus {
+  return (STATUSES as string[]).includes(value || "") ? value as RigStatus : "offline";
+}
+
+function ageSeconds(stamp: string | null | undefined, now: Date): number | null {
+  if (!stamp) return null;
+  const parsed = Date.parse(stamp);
+  if (Number.isNaN(parsed)) return null;
+  return Math.max(0, Math.round((now.getTime() - parsed) / 1000));
+}
+
+export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date()): DashboardView {
+  const body = payload || {};
+  const array = Array.isArray(body.array) ? body.array : [];
+  const members = new Map((body.members || []).map((row) => [String(row.member_id), row]));
+  const counts = { imaging: 0, uploading: 0, idle: 0, offline: 0 };
+  const rigs: DashRig[] = array.map((row) => {
+    const status = asStatus(row.status);
+    counts[status] += 1;
+    const stats = members.get(String(row.member_id)) || {};
+    const upload = uploadText(row.upload_state, row.upload_progress, row.queued_count);
+    const rate = stats.accept_rate;
+    return {
+      id: String(row.member_id || row.name || ""),
+      name: row.name || "Rig",
+      host: !!row.host,
+      status,
+      opacity: rigOpacity(status),
+      filter: row.filter || "—",
+      exposure: row.exposure_s == null ? "—" : `${Math.round(row.exposure_s)} s`,
+      target: row.target || "",
+      age: formatAgo(ageSeconds(row.last_frame_at, now)),
+      upload: upload.text,
+      progress: upload.progress,
+      accepted: stats.frames_accepted || 0,
+      rejected: stats.frames_rejected || 0,
+      rate: rate == null ? "—" : `${Math.round(rate * 100)}%`,
+      hoursUp: (stats.hours_uploaded || 0).toFixed(2),
+      hoursAcc: (stats.hours_accepted || 0).toFixed(2),
+      photo: row.photo_url || null,
+    };
+  });
+  const empty = rigs.length === 0;
+  const online = body.totals?.online ?? rigs.filter((row) => row.status !== "offline").length;
+  const size = body.totals?.array_size ?? rigs.length;
+  const hours = body.totals?.integration_hours || 0;
+  const accepted = body.totals?.frames_accepted || 0;
+  const rejected = body.totals?.frames_rejected || 0;
+  const rate = body.totals?.accept_rate;
+  const filters = Object.entries(body.totals?.by_filter || {}).map(([name, bucket]) => ({
+    name,
+    seconds: bucket.integration_s || 0,
+    frames: bucket.frames_accepted || 0,
+  }));
+  const max = Math.max(1, ...filters.map((row) => row.seconds));
+  const target = body.party?.target || "";
+  return {
+    empty,
+    live: !!(body.live ?? body.party?.live),
+    name: body.party?.name || (empty ? "—" : "Star Party"),
+    title: target === "M42" ? "M42 · Orion Nebula" : (target || "—"),
+    onlineLabel: empty ? "—" : `${online}/${size}`,
+    countsLabel: `${counts.imaging} imaging · ${counts.uploading} uploading · ${counts.idle} idle · ${counts.offline} offline`,
+    integration: empty ? "—" : formatHours(hours),
+    accept: rate == null ? "—" : `${(rate * 100).toFixed(1)}%`,
+    accepted,
+    rejected,
+    rigs,
+    storage: storageForRole(body.storage, role),
+    filters: filters.map((row) => ({ name: row.name, hours: formatHours(row.seconds / 3600), frames: row.frames, share: row.seconds / max })),
+  };
+}

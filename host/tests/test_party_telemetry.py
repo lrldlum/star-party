@@ -97,6 +97,11 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
         "exposure_s": 300.0,
         "last_frame_at": _iso(seeded["now"] - timedelta(seconds=5)),
         "upload_state": "accepted",
+        "upload_progress": None,
+        "queued_count": 0,
+        "photo_url": None,
+        "camera": None,
+        "scope": None,
     }
     assert sam["status"] == "offline"
     assert sam["filter"] == "L"
@@ -165,7 +170,11 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     member = client.get(f"/api/parties/{party['id']}/telemetry")
     assert member.status_code == 200, member.text
     member_body = member.json()
-    assert "storage" not in member_body
+    assert "used_bytes" not in (member_body.get("storage") or {})
+    assert "free_bytes" not in (member_body.get("storage") or {})
+    assert member_body["storage"]["free_pct"] == round(
+        100.0 * body["storage"]["free_bytes"] / (body["storage"]["used_bytes"] + body["storage"]["free_bytes"]), 1
+    )
     assert member_body["array"] == body["array"]
     assert member_body["members"] == body["members"]
     assert member_body["totals"] == body["totals"]

@@ -1,0 +1,323 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Star Party</title><style>/* Star Party Phase 1 (design only). Tokens copied 1:1 from redesign_v5/src/style.css (:root + .red night set) */
+@font-face{font-family:Inter;src:url("file:///usr/share/fonts/truetype/sand-box/google/Inter/Inter-VariableFont_opsz,wght.ttf");font-weight:100 900}
+:root{
+ --bg:#04080E;--bg2:#0A1420;--surf:#0D1823;--surf2:#132233;--surf3:#1A2C40;--line:#1E3043;--line2:#2A4058;
+ --ink:#EEF3F8;--ink2:#A3B4C5;--ink3:#7F93A7;--pri:#F2A65E;--pri2:#FFC184;--pri-ink:#1A1007;
+ --acc:#62D6BE;--acc-bg:rgba(98,214,190,.12);--err:#FF7A7A;--err-bg:rgba(255,92,92,.10);--err-line:rgba(255,122,122,.55);
+ --warn:#F6CB62;--warn-bg:rgba(246,203,98,.10);--warn-line:rgba(246,203,98,.45);--live:#FF5D6C;--glow:rgba(242,166,94,.35);--imgf:none;
+ --track:#1B2B3C;--glass:rgba(13,24,35,.78);--glass2:rgba(19,34,51,.82);--hair:rgba(255,255,255,.085);--hl:inset 0 1px 0 rgba(255,255,255,.07);
+ --shadow:0 14px 36px rgba(0,0,0,.5);--pri-bg:rgba(242,166,94,.14);--pri-line:rgba(242,166,94,.38);--chrome:#070C13;--white:#fff;
+ /* filter colours (data viz only) */
+ --f-osc:#F2A65E;--f-l:#DCE6F0;--f-r:#FF7A7A;--f-g:#7FD88F;--f-b:#7FA8FF;--f-ha:#E0566A;--f-oiii:#62D6BE;
+}
+.red{
+ --bg:#000;--bg2:#000;--surf:#0A0000;--surf2:#140000;--surf3:#1F0000;--line:#4D0000;--line2:#7A0000;
+ --ink:#FF0000;--ink2:#FF0000;--ink3:#C00000;--pri:#FF0000;--pri2:#FF0000;--pri-ink:#000;
+ --acc:#FF0000;--acc-bg:#140000;--err:#FF0000;--err-bg:#140000;--err-line:#FF0000;--warn:#FF0000;--warn-bg:#140000;--warn-line:#7A0000;--live:#FF0000;--glow:rgba(0,0,0,0);
+ --imgf:url(#redify);--shadow:none;--track:#2A0000;--glass:#0A0000;--glass2:#140000;--hair:#4D0000;--hl:none;--pri-bg:#1F0000;--pri-line:#FF0000;--chrome:#000;--white:#FF0000;
+ --f-osc:#FF0000;--f-l:#FF0000;--f-r:#D00000;--f-g:#A00000;--f-b:#780000;--f-ha:#E00000;--f-oiii:#B00000;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg);overflow:hidden}
+body{font-family:Inter,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1,"cv11" 1}
+svg{display:block;flex:none}
+.img{background-size:cover;background-position:center;filter:var(--imgf)}
+/* ===== window chrome (Electron custom frame, same as spdesk v2) ===== */
+.win{position:relative;width:1280px;height:800px;overflow:hidden;background:#03060B}
+.red .win{background:#000}
+.bgimg{position:absolute;inset:0;background-size:cover;background-position:center;z-index:0}
+.bgscrim{position:absolute;inset:0;z-index:0;background:linear-gradient(180deg,rgba(3,6,11,.55),rgba(3,6,11,.80) 45%,rgba(3,6,11,.92))}
+.red .bgimg,.red .bgscrim{display:none}
+.tbar{position:absolute;left:0;right:0;top:0;height:32px;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--chrome);border-bottom:1px solid var(--line);z-index:20;font-size:12.5px;font-weight:600;color:var(--ink2)}
+.tbar .mk{width:16px;height:16px;border-radius:5px;background:var(--pri-bg);color:var(--pri);display:grid;place-items:center}
+.tbar .mk svg{width:11px;height:11px}
+.tbar .sp{flex:1}
+.tbar .dots{display:flex;gap:8px}.tbar .dots i{width:12px;height:12px;border-radius:6px;display:block}
+.tbar .dots i:nth-child(1){background:#FF5F57}.tbar .dots i:nth-child(2){background:#FEBC2E}.tbar .dots i:nth-child(3){background:#28C840}
+.red .tbar .dots i:nth-child(1){background:#FF0000}.red .tbar .dots i:nth-child(2){background:#7A0000}.red .tbar .dots i:nth-child(3){background:#4D0000}
+/* ===== sidebar ===== */
+.side{position:absolute;left:0;top:32px;bottom:0;width:232px;z-index:10;display:flex;flex-direction:column;padding:14px 12px 12px;background:rgba(7,12,19,.72);border-right:1px solid var(--line);backdrop-filter:blur(18px)}
+.red .side{background:#000}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 8px 12px}
+.brand .bm{width:32px;height:32px;border-radius:10px;background:linear-gradient(180deg,var(--pri2),var(--pri));color:var(--pri-ink);display:grid;place-items:center;box-shadow:0 6px 18px var(--glow)}
+.red .brand .bm{background:#FF0000;box-shadow:none}
+.brand .bm svg{width:19px;height:19px}
+.brand b{font-size:16px;font-weight:750;letter-spacing:-.01em}
+.brand span{display:block;font-size:11.5px;color:var(--ink3);font-weight:600;margin-top:1px}
+.pty{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:14px;background:var(--glass);border:1px solid var(--hair);box-shadow:var(--hl);margin-bottom:12px}
+.pty .th{width:36px;height:36px;border-radius:10px;flex:none;border:1px solid var(--hair)}
+.pty .a{font-size:13.5px;font-weight:700;line-height:17px}
+.pty .b{font-size:11.5px;color:var(--ink3);font-weight:600;display:flex;gap:5px;align-items:center;margin-top:2px}
+.pty .chev{margin-left:auto;color:var(--ink3)}.pty .chev svg{width:15px;height:15px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.ni{height:38px;border-radius:12px;display:flex;align-items:center;gap:11px;padding:0 10px;font-size:14px;font-weight:600;color:var(--ink2);position:relative;border:1px solid transparent}
+.ni svg{width:18px;height:18px}
+.ni.on{background:var(--pri-bg);color:var(--pri);border-color:var(--pri-line)}
+.ni.off{color:var(--ink3);opacity:.55}
+.red .ni.off{opacity:1;color:#7A0000}
+.ni .soon{margin-left:auto;font-size:9.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 6px;border-radius:6px;border:1px solid var(--line2);color:var(--ink3)}
+.red .ni .soon{border-color:#4D0000;color:#7A0000}
+.ni .bdg{margin-left:auto;min-width:20px;height:20px;border-radius:10px;background:var(--live);color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;padding:0 6px}
+.red .ni .bdg{color:#000}
+.ni .lv{margin-left:auto}
+.nsep{font-size:10.5px;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:var(--ink3);margin:10px 10px 4px}
+.sfoot{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.me{display:flex;align-items:center;gap:10px;padding:6px 8px}
+.me .t{font-size:13px;font-weight:700}.me .s{font-size:11.5px;color:var(--ink3);font-weight:600}
+.nv{height:36px;border-radius:18px;border:1px solid var(--line2);display:flex;align-items:center;gap:8px;padding:0 12px 0 10px;font-size:12.5px;font-weight:650;color:var(--ink2);background:rgba(13,24,35,.6)}
+.nv i{width:9px;height:9px;border-radius:50%;background:#E0353F;box-shadow:0 0 8px #E0353F}
+.nv .tg{margin-left:auto;width:34px;height:20px;border-radius:10px;background:var(--surf3);border:1px solid var(--line2);position:relative}
+.nv .tg::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:7px;background:var(--ink2)}
+.red .nv{border-color:#FF0000;color:#FF0000;background:#1F0000}.red .nv i{background:#FF0000;box-shadow:none}
+.red .nv .tg{background:#FF0000;border-color:#FF0000}.red .nv .tg::after{left:16px;background:#000}
+/* ===== main content ===== */
+.main{position:absolute;left:232px;right:0;top:32px;bottom:0;z-index:5;padding:16px 22px 18px}
+.phd{display:flex;align-items:flex-end;gap:12px;height:52px}
+.phd .tt{flex:1;min-width:0}
+.kick{font-size:11.5px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:var(--pri);display:flex;align-items:center;gap:8px}
+.kick.t{color:var(--acc)}
+.h2{font-size:24px;line-height:30px;font-weight:750;letter-spacing:-.015em;margin-top:2px;display:flex;align-items:center;gap:10px}
+.h1{font-size:30px;line-height:36px;font-weight:750;letter-spacing:-.02em}
+.sub{font-size:14px;line-height:20px;color:var(--ink2)}
+.acts{display:flex;gap:8px;align-items:center}
+/* chips, pills */
+.chip{white-space:nowrap;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12.5px;font-weight:650;background:var(--surf3);color:var(--ink2);border:1px solid var(--line)}
+.chip svg{width:13px;height:13px}
+.chip.ok{color:var(--acc);background:var(--acc-bg);border-color:transparent}
+.chip.pri{color:var(--pri);background:var(--pri-bg);border-color:transparent}
+.chip.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-line)}
+.chip.err{color:var(--err);background:var(--err-bg);border-color:var(--err-line)}
+.chip.mut{color:var(--ink3);background:transparent;border-color:var(--line)}
+.chip.sm{height:22px;padding:0 8px;border-radius:11px;font-size:11.5px}
+.red .chip,.red .chip.ok,.red .chip.pri{background:#140000;border-color:#4D0000}
+.red .chip.warn{border:1.5px dashed #7A0000}.red .chip.err{border-color:#FF0000}
+.live{display:inline-flex;align-items:center;gap:4px;color:#fff;font-weight:800;font-size:10.5px;letter-spacing:.06em;background:var(--live);height:16px;border-radius:4px;padding:0 5px}
+.live i{width:5px;height:5px;border-radius:50%;background:#fff}
+.red .live{color:#000}.red .live i{background:#000}
+.livechip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;background:var(--live);color:#fff;font-size:12px;font-weight:800;letter-spacing:.03em}
+.red .livechip{color:#000}
+.gchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:14px;font-size:12px;font-weight:700;color:#EEF3F8;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(10px);white-space:nowrap}
+.gchip svg{width:14px;height:14px}
+.gchip .m{color:#A3B4C5;font-weight:600}
+.red .gchip{color:#FF0000;background:#000;border-color:#4D0000}.red .gchip .m{color:#C00000}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:var(--acc)}
+.dot.ok{background:var(--acc);box-shadow:0 0 0 3px rgba(98,214,190,.18)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(246,203,98,.18)}
+.dot.err{background:var(--err);box-shadow:0 0 0 3px rgba(255,122,122,.18)}
+.dot.off{background:var(--ink3)}
+.dot.pri{background:var(--pri)}
+.red .dot{box-shadow:none!important}.red .dot.warn{background:transparent;border:2px solid #FF0000}.red .dot.off{background:#4D0000}.red .dot.err{background:#000;border:2px solid #FF0000}
+/* buttons */
+.btn{height:42px;border-radius:21px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14.5px;font-weight:700;white-space:nowrap;padding:0 18px}
+.btn svg{width:17px;height:17px}
+.btn.p{background:linear-gradient(180deg,var(--pri2),var(--pri));color:var(--pri-ink);box-shadow:0 8px 24px var(--glow),inset 0 1px 0 rgba(255,255,255,.35)}
+.red .btn.p{background:#FF0000;box-shadow:none}
+.btn.p.dis{background:var(--surf3);color:var(--ink3);box-shadow:none;border:1px dashed var(--line2)}
+.red .btn.p.dis{background:#0A0000;color:#7A0000;border:2px dashed #4D0000}
+.btn.s{background:rgba(20,36,54,.7);border:1px solid rgba(255,255,255,.11);color:var(--ink);box-shadow:var(--hl)}
+.red .btn.s{background:#1F0000;border-color:#A00000}
+.btn.d{background:var(--err-bg);border:1.5px solid var(--err-line);color:var(--err)}
+.red .btn.d{background:#000;border:1.5px dashed #FF0000}
+.btn.g{color:var(--acc);padding:0 10px}
+.btn.lg{height:52px;border-radius:26px;font-size:16px;padding:0 24px}
+.ibtn{width:36px;height:36px;border-radius:18px;border:1px solid var(--hair);display:grid;place-items:center;color:var(--ink2);background:rgba(14,26,40,.55);box-shadow:var(--hl);flex:none}
+.ibtn svg{width:17px;height:17px}
+.ibtn.sm{width:30px;height:30px;border-radius:15px}.ibtn.sm svg{width:14px;height:14px}
+.ibtn.on{color:var(--pri);border-color:var(--pri-line);background:var(--pri-bg)}
+.ibtn.warn{color:var(--warn);border-color:var(--warn-line);background:var(--warn-bg)}
+.ibtn.dis{opacity:.35}
+.red .ibtn{background:#0A0000;border-color:#4D0000;color:#FF0000}.red .ibtn.on,.red .ibtn.warn{border-color:#FF0000;background:#1F0000}
+.hb{height:36px;padding:0 13px;border-radius:18px;border:1px solid var(--hair);display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;color:var(--ink2);background:rgba(14,26,40,.55);box-shadow:var(--hl);white-space:nowrap}
+.hb svg{width:16px;height:16px}
+.red .hb{background:#0A0000;border-color:#4D0000;color:#FF0000}
+/* cards */
+.glass{background:var(--glass);border:1px solid var(--hair);box-shadow:var(--hl),var(--shadow);backdrop-filter:blur(18px) saturate(140%);border-radius:18px}
+.red .glass{background:#0A0000;border-color:#4D0000}
+.kvi{background:var(--glass);border:1px solid var(--hair);box-shadow:var(--hl);backdrop-filter:blur(18px);border-radius:14px;padding:10px 13px 10px}
+.red .kvi{background:#0A0000;border-color:#4D0000}
+.kvi .k{font-size:11px;font-weight:700;color:var(--ink3);letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center;gap:6px}
+.kvi .k svg{width:13px;height:13px}
+.kvi .v{font-size:22px;font-weight:750;margin-top:3px;letter-spacing:-.015em;line-height:27px;white-space:nowrap}
+.kvi .v small{font-size:13px;font-weight:600;color:var(--ink2);margin-left:3px;letter-spacing:0}
+.kvi .s{font-size:12px;color:var(--ink3);font-weight:550;margin-top:2px;white-space:nowrap}
+.kvi .s b{font-weight:650}
+.lbl{font-size:11.5px;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:var(--ink3)}
+.ch{display:flex;align-items:center;gap:8px;padding:12px 14px 10px}
+.ch .r{margin-left:auto;font-size:12.5px;color:var(--ink2);font-weight:600;display:flex;gap:6px;align-items:center}
+.ch .r svg{width:14px;height:14px}
+.t1{font-size:14px;font-weight:650;line-height:18px}
+.t2{font-size:13px;line-height:17px;color:var(--ink2)}
+.t3{font-size:11.5px;line-height:15px;color:var(--ink3);font-weight:550}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ok{color:var(--acc)}.pr{color:var(--pri)}.er{color:var(--err)}.wr{color:var(--warn)}.mu{color:var(--ink3)}
+.bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.sep{height:1px;background:var(--line)}
+/* avatars */
+.av{border-radius:50%;flex:none;background-size:cover;background-position:center;position:relative}
+.av.bdg{display:grid;place-items:center}
+.av .hd{position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:5px;background:var(--pri);border:2px solid #0D1823}
+.red .av.badge{background:#1F0000!important;color:#FF0000!important;border:1px solid #7A0000}
+/* segmented tabs (tabs5 from v5) */
+.tabs5{display:flex;gap:4px;padding:4px;border-radius:16px;background:var(--glass);border:1px solid var(--hair);backdrop-filter:blur(18px)}
+.tabs5 div{height:34px;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13.5px;font-weight:650;color:var(--ink2);padding:0 13px;white-space:nowrap;border:1px solid transparent}
+.tabs5 .on{background:rgba(242,166,94,.16);color:var(--pri);border-color:rgba(242,166,94,.35)}
+.tabs5 svg{width:16px;height:16px}
+.red .tabs5{background:#0A0000;border-color:#4D0000}.red .tabs5 .on{background:#1F0000;border:1.5px solid #FF0000}
+/* stage */
+.stage{position:relative;border-radius:22px;overflow:hidden;border:1px solid var(--hair);box-shadow:var(--shadow);background:#02050A}
+.red .stage{border-color:#4D0000;background:#000}
+.stage .img{position:absolute;inset:0}
+.stage .dim{position:absolute;inset:0;background:rgba(3,6,11,.42)}
+.red .stage .dim{background:rgba(0,0,0,.5)}
+.ov{position:absolute;z-index:3}
+/* table rows */
+.tr{display:flex;align-items:center;gap:10px;padding:0 14px;border-top:1px solid var(--line)}
+.th{display:flex;align-items:center;gap:10px;padding:0 14px;height:28px;font-size:10.5px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3);border-top:1px solid var(--line)}
+/* banners */
+.ban{border-radius:16px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
+.ban.err{background:var(--err-bg);border:1.5px solid var(--err-line)}
+.ban.warn{background:var(--warn-bg);border:1.5px solid var(--warn-line)}
+.ban .bi{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;flex:none}
+.ban.err .bi{background:rgba(255,92,92,.18);color:var(--err)}.ban.warn .bi{background:rgba(246,203,98,.16);color:var(--warn)}
+.ban .bi svg{width:19px;height:19px}
+.ban .bt{font-size:15px;font-weight:700;line-height:20px}
+.ban.err .bt{color:var(--err)}.ban.warn .bt{color:var(--warn)}
+.ban .bb{font-size:13px;line-height:18px;color:var(--ink2);margin-top:2px}
+.red .ban.err{background:#000;border:2px dashed #FF0000}.red .ban.warn{background:#000;border:2px dashed #7A0000}.red .ban .bi{background:#1F0000}
+/* host indicator */
+.hostind{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px 0 9px;border-radius:15px;font-size:12.5px;font-weight:700;background:rgba(3,6,11,.66);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(10px);color:#EEF3F8;white-space:nowrap}
+.hostind svg{width:15px;height:15px}
+.hostind .m{color:#A3B4C5;font-weight:600}
+.hostind.ok .st{color:var(--acc)}
+.hostind.warn{border-color:var(--warn-line)}.hostind.warn .st,.hostind.warn svg.ic{color:var(--warn)}
+.hostind.err{border-color:var(--err-line)}.hostind.err .st,.hostind.err svg.ic{color:var(--err)}
+.red .hostind{background:#000;color:#FF0000;border-color:#4D0000}.red .hostind .m{color:#C00000}
+.red .hostind.warn{border:1.5px dashed #7A0000}.red .hostind.err{border:1.5px solid #FF0000}
+/* modal */
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.6);z-index:40}
+.modal{position:absolute;z-index:41;background:#0B1520;border:1px solid var(--line2);border-radius:22px;box-shadow:0 30px 80px rgba(0,0,0,.6);padding:22px}
+.red .modal{background:#000;border-color:#FF0000;box-shadow:none}
+/* chat */
+.msg{font-size:13.5px;line-height:18px;color:var(--ink)}
+.msg b{font-weight:700;margin-right:5px}
+.host{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.06em;color:var(--pri);border:1px solid rgba(242,166,94,.5);border-radius:4px;padding:0 4px;line-height:13px;vertical-align:1px;margin-right:5px}
+.red .host{border-color:#7A0000}
+.sys{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:16px;color:var(--ink3);font-weight:550}
+.sys svg{width:13px;height:13px;color:var(--acc);margin-top:1px}
+.sys em{font-style:normal;color:var(--acc);font-weight:650}
+.sys.w svg,.sys.w em{color:var(--warn)}.sys.e svg,.sys.e em{color:var(--err)}
+.inp{flex:1;height:38px;border-radius:19px;background:var(--surf);border:1px solid var(--line2);display:flex;align-items:center;padding:0 14px;font-size:13.5px;color:var(--ink3)}
+.send{width:38px;height:38px;border-radius:19px;background:var(--surf3);color:var(--ink3);display:grid;place-items:center;flex:none}
+.send svg{width:17px;height:17px}
+.ring{transform:rotate(-90deg)}
+/* name colours (chat) */
+.n1{color:#F2A65E}.n2{color:#62D6BE}.n3{color:#9DB8FF}.n4{color:#F7A8C8}.n5{color:#C9B6FF}
+.red .n1,.red .n2,.red .n3,.red .n4,.red .n5{color:#FF0000}
+
+:root{--f-osc:#F2A65E;--f-l:#DCE6F0;--f-r:#FF7A7A;--f-g:#7FD88F;--f-b:#7FA8FF;--f-ha:#E0566A;--f-oiii:#62D6BE;--f-sii:#C9B6FF;--f-uv:#9DB8FF;--f-lex:#F7A8C8;--f-other:#7F93A7}
+.red{--f-osc:#FF0000;--f-l:#FF0000;--f-r:#D00000;--f-g:#A00000;--f-b:#780000;--f-ha:#E00000;--f-oiii:#B00000;--f-sii:#900000;--f-uv:#780000;--f-lex:#C00000;--f-other:#7A0000}
+.av{position:relative}
+.sch{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px 0 9px;border-radius:12px;font-size:12px;font-weight:700;white-space:nowrap;border:1px solid transparent}
+.sch svg{width:13px;height:13px}
+.sch.ok{color:var(--acc);background:var(--acc-bg);border-color:rgba(98,214,190,.28)}
+.sch.pri{color:var(--pri);background:rgba(242,166,94,.13);border-color:rgba(242,166,94,.34)}
+.sch.mut2{color:var(--ink2);background:rgba(163,180,197,.10);border-color:rgba(163,180,197,.22)}
+.sch.off{color:var(--ink3);background:transparent;border:1px dashed var(--line2)}
+.pd{width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 3px rgba(98,214,190,.22);display:inline-block}
+.hole{width:7px;height:7px;border-radius:50%;border:1.5px solid var(--ink3);display:inline-block}
+.up{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:650;white-space:nowrap}
+.up svg{width:13px;height:13px}
+.up.ok{color:var(--acc)}.up.pr{color:var(--pri)}.up.mu{color:var(--ink2)}.up.er{color:var(--err)}
+.fdot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.hdot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;background:var(--pri);border:2px solid #0B1520}
+.mbar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}.mbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--pri),var(--pri2))}
+.hostt{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.06em;color:var(--pri);border:1px solid rgba(242,166,94,.5);border-radius:4px;padding:0 4px;line-height:13px;vertical-align:1px}
+.red .sch.ok,.red .sch.pri,.red .sch.mut2{background:#140000;border-color:#4D0000;color:#FF0000}.red .sch.off{color:#7A0000;border-color:#4D0000}
+.red .pd{background:#FF0000;box-shadow:none}.red .hole{border-color:#7A0000}.red .up.ok,.red .up.pr,.red .up.mu,.red .up.er{color:#FF0000}
+.red .mbar i{background:#FF0000}.red .hdot{background:#FF0000}
+button.navbtn,button.nv{font-family:inherit;appearance:none;-webkit-appearance:none;cursor:pointer;text-align:left}
+button.navbtn{color:inherit;background:none;border:0;padding:0;width:100%}
+button.nv{width:100%}
+
+.win{background:#03060B}
+.main{padding:14px 18px 16px;display:flex;flex-direction:column;gap:12px}
+.phd{height:48px;align-items:center;flex:none}
+.h2{margin-top:0}
+.kprow{display:flex;gap:12px;flex:none}
+.kprow .kvi{padding:10px 14px 11px}
+.cols{display:flex;gap:14px;flex:1;min-height:0}
+.lcol{width:342px;display:flex;flex-direction:column;gap:12px;flex:none}
+.fcard{flex:1;display:flex;flex-direction:column;min-height:0;overflow:auto}
+.fr{display:flex;align-items:center;gap:10px;padding:0 14px;height:34px}
+.fl{width:52px;display:flex;align-items:center;gap:7px;font-size:13px}
+.fv{width:62px;text-align:right;font-size:13px;font-weight:700}.fn{width:42px;text-align:right;font-size:11.5px}
+.acard{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.abody{flex:1;min-height:0;overflow:auto}
+.ah,.ar{display:flex;align-items:center;gap:8px;padding:0 14px}
+.ah{height:26px;border-top:1px solid var(--line);font-size:10.5px;font-weight:750;letter-spacing:.07em;text-transform:uppercase;color:var(--ink3);flex:none}
+.ar{height:44px;border-top:1px solid var(--line)}
+.c1{width:136px;display:flex;align-items:center;gap:9px;flex:none;min-width:0}
+.c2{width:96px;flex:none}.c3{width:88px;flex:none}.c4{width:108px;flex:none}.c5{width:86px;flex:none}.c6{flex:1;text-align:right;min-width:0}
+.afoot{margin-top:auto;border-top:1px solid var(--line);height:34px;display:flex;align-items:center;padding:0 14px;flex:none}
+.hh{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:12.5px;font-weight:700;line-height:17px}.hh svg{width:11px;height:11px}
+.legend{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink3);font-weight:600;flex-wrap:nowrap}.legend .sch{height:20px;font-size:11px;padding:0 8px 0 7px}.legend .sch svg{width:11px;height:11px}
+.stage .ov{position:absolute}
+.gchip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#EEF3F8;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}.gchip svg{width:13px;height:13px}
+.ni.navbtn{width:100%}
+#invite-line{font-size:12px;color:var(--ink2);padding:0 4px}
+</style></head><body class="red" data-testid="dashboard-root" data-layout="windows" data-role="host" data-empty="false"><svg width="0" height="0" style="position:absolute"><filter id="redify" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.40 0.75 0.25 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>
+<div class="win"><div class="bgimg" style="background-image:url(../html/assets/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
+<div class="tbar"><span class="mk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg></span>Star Party<span class="sp"></span><span class="dots"><i></i><i></i><i></i></span></div>
+<div class="side"><div class="brand"><div class="bm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg></div><div><b>Star Party</b><span>Host app</span></div></div>
+<div class="pty"><div class="th img" style="background-image:url(../html/assets/m42.jpg);background-size:cover"></div><div><div class="a">Orion</div><div class="b">M42 · 8 online</div></div><span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span></div>
+<div class="nav"><button type="button" class="ni navbtn " data-href="/tonight" onclick="location.href='/tonight'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></svg><span>Tonight</span></button><button type="button" class="ni navbtn " data-href="/party/vote" onclick="location.href='/party/vote'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13l4 4 8-9"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg><span>Vote</span></button><button type="button" class="ni navbtn on" data-href="/dashboard" onclick="location.href='/dashboard'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 000 8.4M16.2 7.8a6 6 0 010 8.4M5 5a10 10 0 000 14M19 5a10 10 0 010 14"/></svg><span>Live</span><span class="bdg" style="background:var(--live);min-width:auto;height:18px;border-radius:5px;font-size:9.5px;letter-spacing:.06em;padding:0 5px">LIVE</span></button><button type="button" class="ni navbtn " data-href="/asiair" onclick="location.href='/asiair'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg><span>Telescopes / Array</span></button><button type="button" class="ni navbtn off" onclick=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Quality</span><span class="soon">Soon</span></button><button type="button" class="ni navbtn " data-href="/library" onclick="location.href='/library'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span>Calibration</span></button><button type="button" class="ni navbtn " data-href="/library" onclick="location.href='/library'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>Masters</span></button><button type="button" class="ni navbtn off" onclick=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 002 2h10a2 2 0 002-2V9M10 13h4"/></svg><span>Archive</span><span class="soon">Soon</span></button><button type="button" class="ni navbtn " data-href="/party" onclick="location.href='/party'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5A2.5 2.5 0 016.5 4h11A2.5 2.5 0 0120 6.5v8a2.5 2.5 0 01-2.5 2.5H10l-4.5 3.5V17A1.5 1.5 0 014 15.5z"/></svg><span>Chat</span></button><button type="button" class="ni navbtn off" onclick=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg><span>Gallery</span><span class="soon">Soon</span></button></div>
+<div class="sfoot"><button type="button" class="nv" id="night-toggle" data-testid="night-vision" aria-pressed="true"><i></i>Night vision<span class="tg"></span></button>
+<div class="me"><div class="av" style="width:30px;height:30px;background-image:url(../html/assets/av_justin_32.png);background-size:cover;"><i class="hdot"></i></div><div><div class="t">Justin</div><div class="s">Host · ASI2600MC</div></div></div></div></div>
+<div class="main">
+<div class="phd"><div class="tt"><div class="h2">Orion<span class="livechip"><i style="width:7px;height:7px;border-radius:50%;background:#fff"></i>LIVE</span></div><div class="sub">M42 · Orion Nebula · host dashboard · 10 rigs</div></div>
+<div class="acts"><span class="chip ok" style="height:32px;padding:0 12px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.8a3.5 3.5 0 010 6.4M18 14.2a6.5 6.5 0 013.5 5.8"/></svg>8/10 online</span>
+<div class="btn s" id="pause-preview" data-paused="0" data-testid="pause-preview" style="height:36px;font-size:13.5px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>Pause preview</div>
+<div class="btn p" id="invite-btn" data-testid="invite" style="height:36px;font-size:13.5px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>Invite</div></div></div>
+<div id="invite-line" hidden></div>
+<div class="kprow"><div class="kvi" style="flex:1" data-testid="kpi-array-online"><div class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.8a3.5 3.5 0 010 6.4M18 14.2a6.5 6.5 0 013.5 5.8"/></svg>Array online</div><div class="v">8<small>/ 10</small></div><div class="bar" style="height:5px;margin-top:7px;gap:2px;background:transparent"><i style="flex:1;border-radius:3px;background:var(--acc)"></i><i style="flex:1;border-radius:3px;background:var(--acc)"></i><i style="flex:1;border-radius:3px;background:var(--pri)"></i><i style="flex:1;border-radius:3px;background:var(--acc)"></i><i style="flex:1;border-radius:3px;background:var(--acc)"></i><i style="flex:1;border-radius:3px;background:var(--pri)"></i><i style="flex:1;border-radius:3px;background:var(--acc)"></i><i style="flex:1;border-radius:3px;background:var(--ink3)"></i><i style="flex:1;border-radius:3px;background:var(--line2)"></i><i style="flex:1;border-radius:3px;background:var(--line2)"></i></div><div class="s" style="margin-top:6px"><b class="ok">5 imaging</b> · <b class="pr">2 uploading</b> · 1 idle</div></div><div class="kvi" style="flex:1" data-testid="kpi-integration"><div class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Integration</div><div class="v">20h 40m</div><div class="bar" style="height:5px;margin-top:7px;gap:2px;background:transparent"><i style="width:13.06%;border-radius:2px;background:var(--f-l)"></i><i style="width:9.03%;border-radius:2px;background:var(--f-r)"></i><i style="width:5.81%;border-radius:2px;background:var(--f-g)"></i><i style="width:5.32%;border-radius:2px;background:var(--f-b)"></i><i style="width:25.00%;border-radius:2px;background:var(--f-ha)"></i><i style="width:7.26%;border-radius:2px;background:var(--f-oiii)"></i><i style="width:34.52%;border-radius:2px;background:var(--f-osc)"></i></div><div class="s" style="margin-top:6px">accepted exposure · 20.67 h</div></div><div class="kvi" style="flex:1" data-testid="kpi-accept-rate"><div class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Accept rate</div><div class="v">94.0<small>%</small></div><div class="bar" style="height:5px;margin-top:7px;background:rgba(255,122,122,.55)"><i style="width:94.0%;background:var(--acc)"></i></div><div class="s" style="margin-top:6px"><b class="ok">392 accepted</b> · <b class="er">25 rejected</b></div></div><div class="kvi" style="flex:1" data-testid="kpi-host-storage"><div class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="13" width="18" height="7" rx="2.5"/><path d="M5 13l2.5-8h9L19 13M7.5 16.5h.01M11 16.5h4"/></svg>Host storage</div><div class="v">148.2<small>GB free</small></div><div class="bar" style="height:5px;margin-top:7px"><i style="width:71.1%;background:linear-gradient(90deg,var(--pri),var(--pri2))"></i></div><div class="s" style="margin-top:6px">363.8 of 512 GB used · 71%</div></div></div>
+<div class="cols">
+ <div class="lcol">
+  <div class="stage" style="height:226px"><div class="img" style="background-image:url(../html/assets/m42.jpg);background-position:42% 50%;background-size:cover"></div><div class="dim" style="background:rgba(3,6,11,.18)"></div>
+   <div class="ov" style="left:12px;top:12px"><span class="livechip"><i style="width:7px;height:7px;border-radius:50%;background:#fff"></i>LIVE · v42</span></div>
+   <div class="ov" style="right:12px;top:12px"><span class="gchip">Combined</span></div>
+   <div class="ov" style="left:12px;bottom:12px"><span class="gchip" data-testid="preview-age"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 00-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0014 4.5L20 15M20 20v-5h-5"/></svg>Preview · updated 42 s ago</span></div>
+   <div class="ov" style="right:12px;bottom:12px"><span class="gchip">Asinh · auto</span></div></div>
+  <div class="glass fcard"><div class="ch" style="padding-bottom:6px"><div class="lbl">Integration by filter</div><div class="r"><b style="font-size:15px;color:var(--ink)">20h 40m</b>total</div></div><div class="fr"><div class="fl"><i class="fdot" style="background:var(--f-l)"></i><b>L</b></div><div class="bar" style="height:8px;flex:1"><i style="width:37.9%;background:var(--f-l);border-radius:4px"></i></div><div class="fv">2h 42m</div><div class="fn mu">66 fr</div></div><div class="fr"><div class="fl"><i class="fdot" style="background:var(--f-r)"></i><b>R</b></div><div class="bar" style="height:8px;flex:1"><i style="width:26.2%;background:var(--f-r);border-radius:4px"></i></div><div class="fv">1h 52m</div><div class="fn mu">42 fr</div></div><div class="fr"><div class="fl"><i class="fdot" style="background:var(--f-g)"></i><b>G</b></div><div class="bar" style="height:8px;flex:1"><i style="width:16.8%;background:var(--f-g);border-radius:4px"></i></div><div class="fv">1h 12m</div><div class="fn mu">24 fr</div></div><div class="fr"><div class="fl"><i class="fdot" style="background:var(--f-b)"></i><b>B</b></div><div class="bar" style="height:8px;flex:1"><i style="width:15.4%;background:var(--f-b);border-radius:4px"></i></div><div class="fv">1h 06m</div><div class="fn mu">22 fr</div></div><div class="fr"><div class="fl"><i class="fdot" style="background:var(--f-ha)"></i><b>Ha</b></div><div class="bar" style="height:8px;flex:1"><i style="width:72.4%;background:var(--f-ha);border-radius:4px"></i></div><div class="fv">5h 10m</div><div class="fn mu">62 fr</div></div><div class="fr"><div class="fl"><i class="fdot" style="background:var(--f-oiii)"></i><b>OIII</b></div><div class="bar" style="height:8px;flex:1"><i style="width:21.0%;background:var(--f-oiii);border-radius:4px"></i></div><div class="fv">1h 30m</div><div class="fn mu">18 fr</div></div><div class="fr"><div class="fl"><i class="fdot" style="background:var(--f-osc)"></i><b>OSC</b></div><div class="bar" style="height:8px;flex:1"><i style="width:100.0%;background:var(--f-osc);border-radius:4px"></i></div><div class="fv">7h 08m</div><div class="fn mu">158 fr</div></div><div class="t3" style="padding:6px 14px 8px">Accepted frames only · rejected frames excluded</div></div>
+ </div>
+ <div class="glass acard"><div class="ch" style="padding-bottom:8px"><div><div class="lbl">Live array</div><div class="t3" style="margin-top:2px">Current exposure and upload state</div></div></div>
+  <div class="ah"><div class="c1">Rig</div><div class="c2">Status</div><div class="c3">Filter · exp</div><div class="c4">Upload</div><div class="c5">Frames</div><div class="c6" style="white-space:nowrap;display:flex;justify-content:flex-end;align-items:center;gap:3px">Hours <span style="width:11px;display:flex"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg></span>/<span style="width:11px;display:flex"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></div></div>
+  <div class="abody"><div class="ar" data-testid="rig-Justin" data-status="imaging" data-upload="accepted"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/av_justin_32.png);background-size:cover;"><i class="hdot"></i></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Justin<span class="hostt">HOST</span></div><div class="t3">38 s ago</div></div></div><div class="c2"><span class="sch ok" data-status-chip="imaging"><i class="pd"></i>Imaging</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-osc)"></i>OSC<span class="mu" style="font-weight:600">180 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">64</span> <span class="mu" style="font-weight:500">/</span> <span class="er">3</span></div><div class="t3">96% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>3.35 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>3.20 h</div></div></div><div class="ar" data-testid="rig-Maya" data-status="imaging" data-upload="accepted"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/av_c_maya.png);background-size:cover;"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Maya</div><div class="t3">1 min ago</div></div></div><div class="c2"><span class="sch ok" data-status-chip="imaging"><i class="pd"></i>Imaging</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-osc)"></i>OSC<span class="mu" style="font-weight:600">120 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">70</span> <span class="mu" style="font-weight:500">/</span> <span class="er">5</span></div><div class="t3">93% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>2.50 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>2.33 h</div></div></div><div class="ar" data-testid="rig-Sam" data-status="uploading" data-upload="uploading"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/av_c_nova.png);background-size:cover;"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Sam</div><div class="t3">3 min ago</div></div></div><div class="c2"><span class="sch pri" data-status-chip="uploading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>Uploading</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-oiii)"></i>OIII<span class="mu" style="font-weight:600">300 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up pr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>Uploading 81%</span><div class="mbar" style="margin-top:6px;width:96px"><i style="width:81%"></i></div></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">18</span> <span class="mu" style="font-weight:500">/</span> <span class="er">1</span></div><div class="t3">95% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>1.58 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>1.50 h</div></div></div><div class="ar" data-testid="rig-Amy" data-status="imaging" data-upload="accepted"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/rig_amy_192.jpg);background-size:cover;border:1px solid var(--hair);"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Amy</div><div class="t3">1 min ago</div></div></div><div class="c2"><span class="sch ok" data-status-chip="imaging"><i class="pd"></i>Imaging</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-ha)"></i>Ha<span class="mu" style="font-weight:600">300 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">26</span> <span class="mu" style="font-weight:500">/</span> <span class="er">1</span></div><div class="t3">96% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>2.25 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>2.17 h</div></div></div><div class="ar" data-testid="rig-Dev" data-status="imaging" data-upload="rejected"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/rig_dev_192.jpg);background-size:cover;border:1px solid var(--hair);"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Dev</div><div class="t3">12 s ago</div></div></div><div class="c2"><span class="sch ok" data-status-chip="imaging"><i class="pd"></i>Imaging</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-ha)"></i>Ha<span class="mu" style="font-weight:600">300 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up er"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>Last rejected</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">22</span> <span class="mu" style="font-weight:500">/</span> <span class="er">2</span></div><div class="t3">92% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>2.00 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>1.83 h</div></div></div><div class="ar" data-testid="rig-Eve" data-status="uploading" data-upload="queued"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/rig_eve_192.jpg);background-size:cover;border:1px solid var(--hair);"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Eve</div><div class="t3">5 min ago</div></div></div><div class="c2"><span class="sch pri" data-status-chip="uploading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>Uploading</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-r)"></i>R<span class="mu" style="font-weight:600">120 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Queued · 9</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">50</span> <span class="mu" style="font-weight:500">/</span> <span class="er">3</span></div><div class="t3">94% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>1.77 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>1.67 h</div></div></div><div class="ar" data-testid="rig-Marco" data-status="imaging" data-upload="accepted"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/rig_marco_192.jpg);background-size:cover;border:1px solid var(--hair);"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Marco</div><div class="t3">51 s ago</div></div></div><div class="c2"><span class="sch ok" data-status-chip="imaging"><i class="pd"></i>Imaging</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-b)"></i>B<span class="mu" style="font-weight:600">180 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">76</span> <span class="mu" style="font-weight:500">/</span> <span class="er">4</span></div><div class="t3">95% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>4.00 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>3.80 h</div></div></div><div class="ar" data-testid="rig-Jenna" data-status="idle" data-upload="accepted" style="opacity:.82"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/rig_jenna_192.jpg);background-size:cover;border:1px solid var(--hair);"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Jenna</div><div class="t3">14 min ago</div></div></div><div class="c2"><span class="sch mut2" data-status-chip="idle"><i style="width:7px;height:7px;border-radius:50%;background:var(--ink3);display:inline-block"></i>Idle</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-r)"></i>R<span class="mu" style="font-weight:600">180 s</span></div><div class="t3">M43</div></div><div class="c4"><span class="up ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">28</span> <span class="mu" style="font-weight:500">/</span> <span class="er">2</span></div><div class="t3">93% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>1.50 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>1.40 h</div></div></div><div class="ar" data-testid="rig-Rowan" data-status="offline" data-upload="accepted" style="opacity:.55"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/rig_rowan_192.jpg);background-size:cover;border:1px solid var(--hair);"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Rowan</div><div class="t3">43 min ago</div></div></div><div class="c2"><span class="sch off" data-status-chip="offline"><i class="hole"></i>Offline</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-osc)"></i>OSC<span class="mu" style="font-weight:600">240 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">24</span> <span class="mu" style="font-weight:500">/</span> <span class="er">4</span></div><div class="t3">86% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>1.87 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>1.60 h</div></div></div><div class="ar" data-testid="rig-Leo" data-status="offline" data-upload="failed" style="opacity:.55"><div class="c1"><div class="av" style="width:32px;height:32px;background-image:url(../html/assets/av_c_leo.png);background-size:cover;"></div><div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">Leo</div><div class="t3">1 h 12 m ago</div></div></div><div class="c2"><span class="sch off" data-status-chip="offline"><i class="hole"></i>Offline</span></div><div class="c3"><div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700"><i class="fdot" style="background:var(--f-ha)"></i>Ha<span class="mu" style="font-weight:600">300 s</span></div><div class="t3">M42</div></div><div class="c4"><span class="up er"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>Failed</span></div><div class="c5"><div style="font-size:13px;font-weight:700"><span class="ok">14</span> <span class="mu" style="font-weight:500">/</span> <span class="er">0</span></div><div class="t3">100% acc.</div></div><div class="c6"><div class="hh mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>1.17 h</div><div class="hh ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>1.17 h</div></div></div></div><div class="afoot"><span class="legend"><span class="sch ok" data-status-chip="imaging"><i class="pd"></i>Imaging</span><span>&lt; 2 min</span><span class="sch pri" data-status-chip="uploading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>Uploading</span><span>&lt; 10 min</span><span class="sch mut2" data-status-chip="idle"><i style="width:7px;height:7px;border-radius:50%;background:var(--ink3);display:inline-block"></i>Idle</span><span>&lt; 30 min</span><span class="sch off" data-status-chip="offline"><i class="hole"></i>Offline</span><span>older</span></span></div></div>
+</div></div></div>
+<script>
+(function(){
+  var key="sp-night";
+  function on(){try{return localStorage.getItem(key)==="1";}catch(e){return false;}}
+  function apply(next){document.body.classList.toggle("red", next);try{localStorage.setItem(key,next?"1":"0");}catch(e){}}
+  if(on()) apply(true);
+  var nv=document.getElementById("night-toggle");
+  if(nv) nv.addEventListener("click", function(){apply(!document.body.classList.contains("red"));});
+  function post(url, body){
+    return fetch(url,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","X-StarParty-Desktop":"1"},body:JSON.stringify(body)});
+  }
+  var pause=document.getElementById("pause-preview");
+  if(pause) pause.addEventListener("click", function(){
+    var paused=pause.getAttribute("data-paused")!=="1";
+    post("/host/api/party/preview",{paused:paused}).then(function(){location.reload();});
+  });
+  var invite=document.getElementById("invite-btn");
+  if(invite) invite.addEventListener("click", function(){
+    post("/host/api/party/invite",{label:"Guest",max_uses:8}).then(function(r){return r.json();}).then(function(body){
+      var line=document.getElementById("invite-line");
+      var link=(body.links&&(body.links.lan||body.links.tunnel))||body.token||"";
+      if(line){line.hidden=false;line.textContent=link?("Invite link "+link):"Could not create an invite."; }
+    }).catch(function(){});
+  });
+})();
+</script>
+</body></html>

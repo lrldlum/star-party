@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import json
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from host.core.disk import dir_size
-
 
 def host_payload(state) -> dict:
-    from app.party_telemetry import build_session, empty_session, read_incoming
+    from app.party_telemetry import apply_live_flag, build_session, empty_session, read_incoming, storage_bytes
+    from app.preview_control import is_paused
 
     party = state.party if isinstance(getattr(state, "party", None), dict) else None
     block = _party_block(party)
     now = datetime.now(timezone.utc)
     if not party or not party.get("stack_id"):
-        return {"party": block, **empty_session(), "storage": None}
+        session = empty_session()
+        return apply_live_flag({"party": block, **session, "storage": None})
     from app.engine_routes import stacks_root
 
     root = Path(stacks_root()) / str(party["stack_id"])
@@ -26,7 +25,11 @@ def host_payload(state) -> dict:
         session = empty_session()
     else:
         session = build_session(manifest, read_incoming(root), now, target=party.get("target"))
-    return {"party": block, **session, "storage": _storage(root)}
+    try:
+        session["preview"]["paused"] = is_paused(root)
+    except Exception:
+        session["preview"]["paused"] = False
+    return apply_live_flag({"party": block, **session, "storage": storage_bytes(root)})
 
 
 def _party_block(party: dict | None) -> dict | None:
@@ -51,12 +54,3 @@ def _read_manifest(root: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
-
-
-def _storage(root: Path) -> dict:
-    probe = root if root.exists() else root.parent
-    try:
-        free = int(shutil.disk_usage(probe).free)
-    except OSError:
-        free = 0
-    return {"used_bytes": dir_size(root), "free_bytes": free}

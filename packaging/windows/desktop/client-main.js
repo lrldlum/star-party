@@ -175,7 +175,7 @@ async function signInAndConnect(port) {
     await postJson(spec.url, spec.headers, spec.body);
   }
   if (win && !quitting) {
-    await win.loadURL(origin + "/");
+    await win.loadURL(origin + "/dashboard");
     win.setTitle("Star Party");
   }
 }

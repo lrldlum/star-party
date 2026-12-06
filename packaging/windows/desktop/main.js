@@ -307,7 +307,7 @@ async function boot() {
     const token = await signIn(origin);
     await injectSession(origin, token);
     createTray();
-    await win.loadURL(origin + "/");
+    await win.loadURL(origin + "/dashboard");
     win.setTitle("Star Party");
   } catch {
     if (!quitting) {

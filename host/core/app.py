@@ -50,6 +50,10 @@ class InviteBody(BaseModel):
     max_uses: Optional[int] = None
 
 
+class PreviewPauseBody(BaseModel):
+    paused: bool = True
+
+
 class RedeemBody(BaseModel):
     token: str
     device_name: str = Field(default="Guest", max_length=80)
@@ -718,6 +722,33 @@ def _loopback_install_secret(state: HostState, request: Request) -> bool:
     return _same(supplied, expected)
 
 
+def _party_stack_root(state: HostState) -> Path:
+    party = state.party if isinstance(state.party, dict) else None
+    if not party or not party.get("stack_id"):
+        raise HTTPException(status_code=409, detail="Open a party first.")
+    from app.engine_routes import stacks_root
+    return Path(stacks_root()) / str(party["stack_id"])
+
+
+def _require_dashboard_operator(state: HostState, request: Request) -> None:
+    """Host key, host cookie, install secret, or the local desktop window."""
+    _refuse_off_machine(state, request)
+    _require_same_origin_json(state, request)
+    if _loopback_install_secret(state, request):
+        return
+    header = request.headers.get("authorization") or ""
+    bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if bearer and _same(bearer, state.secrets["host_key"]):
+        return
+    cookie = request.cookies.get("sp_host") or ""
+    expiry = state.sessions.get(cookie)
+    if cookie and expiry and expiry > time.time():
+        return
+    if request.headers.get("x-starparty-desktop") == "1" and _on_host_machine(state, request):
+        return
+    raise HTTPException(status_code=401, detail="Sign in with the host key.")
+
+
 def _require_admin(state: HostState, request: Request) -> None:
     _refuse_off_machine(state, request)
     _require_same_origin_json(state, request)
@@ -855,6 +886,52 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _require_admin(state, request)
         from host.core.telemetry import host_payload
         return host_payload(state)
+
+    @app.post("/host/api/party/preview")
+    def pause_preview(body: PreviewPauseBody, request: Request):
+        """Pause or resume the live preview. The last good image stays on screen."""
+        _require_dashboard_operator(state, request)
+        from app.preview_control import set_paused
+        root = _party_stack_root(state)
+        saved = set_paused(root, body.paused)
+        return {"paused": saved["paused"], "at": saved["at"]}
+
+    @app.post("/host/api/party/invite", status_code=201)
+    def party_invite(body: InviteBody, request: Request):
+        """Invite button on the live dashboard. Same token as POST /host/api/invites."""
+        _require_dashboard_operator(state, request)
+        if not state.party or state.party.get("status") != "open":
+            raise HTTPException(status_code=409, detail="Open a party before creating an invite.")
+        try:
+            created = state.invites.create(
+                party_id=state.party["id"],
+                label=body.label,
+                ttl_minutes=body.ttl_minutes,
+                max_uses=body.max_uses,
+            )
+        except InviteError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+        created["links"] = state.network.invite_links(created["token"])
+        return created
+
+    @app.get("/dashboard")
+    def dashboard_page(request: Request):
+        """Windows host dashboard, or the phone layout with ?layout=phone.
+
+        The desktop window sends X-StarParty-Desktop. A bare browser on this
+        computer still needs the host session, same as the other host routes.
+        """
+        _require_dashboard_operator(state, request)
+        from app.dashboard_page import render_dashboard
+        from app.party_telemetry import joiner_storage
+        from host.core.telemetry import host_payload
+        payload = host_payload(state)
+        kind = "phone" if request.query_params.get("layout") == "phone" else "windows"
+        if kind == "phone":
+            payload = {**payload, "storage": joiner_storage(payload.get("storage"))}
+        red = request.query_params.get("night") == "1"
+        page = render_dashboard(payload, kind=kind, red=red, asset_prefix="/dashboard-assets")
+        return HTMLResponse(page)
 
     @app.put("/host/api/party")
     def put_party(body: PartyBody, request: Request):
@@ -1268,6 +1345,12 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         host_port=lambda: getattr(state, "port", None),
         interfaces=lambda: _interface_addresses(state),
     )
+    from app.dashboard_page import asset_dir
+    folder = asset_dir()
+    if folder.is_dir():
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/dashboard-assets", StaticFiles(directory=str(folder)), name="dashboard-assets")
+
     return app
 
 
