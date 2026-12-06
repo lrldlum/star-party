@@ -34,15 +34,16 @@ Install
 
 Open
 ----
-4. Double-click the Star Party desktop icon.
-5. The host starts hidden (pythonw, no console) if it is not already running.
-   The window says "Starting the local host…" until the host answers, then shows
-   the iPhone app, signed in as the host. You do not paste the host key.
-6. Closing the window leaves the host running so a stack can finish. The tray
-   icon (bottom right, possibly under the arrow) says so. Right-click it and
-   choose "Quit and stop the host" to stop the host and exit.
+4. Double-click the Star Party desktop icon. There is one icon. A separate
+   Host (GPU) shortcut is not installed, and an old one is removed.
+5. The host starts hidden (pythonw, no console window) if it is not already
+   running. The window says "Starting the local host…" until the host answers,
+   then shows the app with the left sidebar, in full color. Sign-in is automatic.
+   You are not asked for a host key.
+6. Closing the window stops the host this app started.
    If a host from the older start_host.bat is still open, the app asks you to
    close that window first, then open Star Party again.
+7. Red night mode is a switch on Profile. The window opens in full color.
 
 GPU
 ---

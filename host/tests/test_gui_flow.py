@@ -114,20 +114,14 @@ def test_connect_wires_pulled_frames_into_the_stack(tmp_path, monkeypatch):
     )
     connected = client.post("/host/api/asiair/connect", json={})
     assert connected.status_code == 202, connected.text
-    deadline = __import__("time").time() + 8
-    status = {}
-    while __import__("time").time() < deadline:
-        status = client.get("/host/api/status").json()
-        if (
-            status["ingest"]["frames_pulled"] >= 1
-            and status["ingest"]["frames_uploaded"] >= 1
-            and status["stacks"][0]["subs"] >= 1
-        ):
-            break
-        __import__("time").sleep(0.05)
-    else:
-        raise AssertionError(status["ingest"])
-    client.host_state.asiair.stop()
+    source = client.host_state.asiair
+    try:
+        assert source.wait_until(lambda snap: snap.frames_pulled >= 1), "the puller did not pull a frame"
+        assert client.host_state.frame_sink.wait_until_uploaded(1), "the frame was not registered"
+    finally:
+        source.stop()
+    status = client.get("/host/api/status").json()
+    assert status["ingest"]["frames_pulled"] >= 1
     assert status["ingest"]["frames_uploaded"] >= 1
     assert status["stacks"][0]["stack_id"] == party["stack_id"]
     from host.core.ingest import guest_frame_count
@@ -607,8 +601,6 @@ def test_a_forged_host_header_does_not_show_the_host_link(tmp_path, monkeypatch)
 
 
 def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):
-    import time
-
     from host.asiair import create_source
     from host.asiair.tests.support import FAST, write_fits
 
@@ -623,35 +615,20 @@ def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):
         data,
         tmp_path / "home",
     )
+    source = client.host_state.asiair
     assert client.post("/host/api/asiair/connect", json={}).status_code == 202
-    deadline = time.time() + 8
-    pulled = 0
-    while time.time() < deadline:
-        status = client.get("/host/api/status").json()
-        pulled = status["ingest"]["frames_pulled"]
-        if pulled >= 1 and status["asiair"]["state"] == "connected":
-            break
-        time.sleep(0.05)
-    else:
-        raise AssertionError(status.get("asiair"))
+    assert source.wait_until(lambda snap: snap.frames_pulled >= 1 and snap.state == "connected"), "the puller did not connect"
+    pulled = source.status().frames_pulled
     stopped = client.post("/host/api/asiair/disconnect", json={})
     assert stopped.status_code == 200, stopped.text
     assert stopped.json()["state"] == "idle"
-    time.sleep(0.3)
     quiet = client.get("/host/api/status").json()
     assert quiet["asiair"]["state"] == "idle"
     assert quiet["ingest"]["frames_pulled"] == pulled
     write_fits(folder / "Light_M42_60.0s_Bin1_gain100_0002.fit", naxis1=16, naxis2=16, pattern=5)
     assert client.post("/host/api/asiair/connect", json={}).status_code == 202
-    deadline = time.time() + 8
-    while time.time() < deadline:
-        status = client.get("/host/api/status").json()
-        if status["ingest"]["frames_pulled"] >= pulled + 1:
-            break
-        time.sleep(0.05)
-    else:
-        raise AssertionError(status.get("ingest"))
-    client.host_state.asiair.stop()
+    assert source.wait_until(lambda snap: snap.frames_pulled >= pulled + 1), "the second connect did not pull"
+    source.stop()
 
 
 def test_status_reports_when_asiair_pulling_is_off(tmp_path, monkeypatch):

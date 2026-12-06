@@ -29,18 +29,24 @@ UninstallIcon "starparty.ico"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "1.0.0.0"
-VIFileVersion "1.0.0.0"
+VIProductVersion "1.0.0.3"
+VIFileVersion "1.0.0.3"
 VIAddVersionKey "ProductName" "Star Party"
 VIAddVersionKey "FileDescription" "Star Party"
 VIAddVersionKey "CompanyName" "Star Party"
 VIAddVersionKey "LegalCopyright" "Star Party"
-VIAddVersionKey "FileVersion" "1.0.0"
+VIAddVersionKey "FileVersion" "1.0.0.3"
 
 Section "Install"
+  ; Upgrade in place for this user. Frames stay under %LOCALAPPDATA%\StarPartyHost.
+  SetOverwrite on
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  Delete "$DESKTOP\Host (GPU).lnk"
+  Delete "$SMPROGRAMS\Star Party\Host (GPU).lnk"
+  Delete "$DESKTOP\Star Party Host (GPU).lnk"
+  Delete "$SMPROGRAMS\Star Party\Star Party Host (GPU).lnk"
   CreateDirectory "$SMPROGRAMS\Star Party"
   CreateShortCut "$DESKTOP\Star Party.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
   CreateShortCut "$SMPROGRAMS\Star Party\Star Party.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
@@ -55,6 +61,10 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  Delete "$DESKTOP\Host (GPU).lnk"
+  Delete "$SMPROGRAMS\Star Party\Host (GPU).lnk"
+  Delete "$DESKTOP\Star Party Host (GPU).lnk"
+  Delete "$SMPROGRAMS\Star Party\Star Party Host (GPU).lnk"
   Delete "$DESKTOP\Star Party.lnk"
   Delete "$SMPROGRAMS\Star Party\Star Party.lnk"
   Delete "$SMPROGRAMS\Star Party\Uninstall Star Party.lnk"

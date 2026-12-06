@@ -47,13 +47,45 @@ def drop_smb_cache(host: str | None, port: int, cache: dict | None = None) -> No
         log.warning("SMB cache reset failed: %s", exc)
 
 
-def _guest_ready() -> None:
-    config = getattr(smbclient, "ClientConfig", None)
-    if not isinstance(config, type):
-        return
-    cfg = config()
-    # Guest sessions have no signing key. This flag is client-local.
-    cfg.require_secure_negotiate = False
+def guest_login_options(*, require_secure_negotiate: bool = False) -> dict:
+    """Guest has no signing key. Secure negotiate stays off unless a caller turns it on."""
+    return {
+        "username": "guest",
+        "password": "",
+        "require_signing": False,
+        "auth_protocol": "ntlm",
+        "require_secure_negotiate": bool(require_secure_negotiate),
+    }
+
+
+def apply_guest_negotiate(require_secure_negotiate: bool):
+    """Turn the guest secure-negotiate option on or off for the next SMB call.
+
+    smbclient 1.15+ stores this on the ClientConfig singleton and reads it again
+    when a tree connects, which is after register_session returns. The supported
+    call is ``ClientConfig(require_secure_negotiate=False)``. A test double that
+    has no such parameter gets the flag on the class, which is what a later
+    ``ClientConfig()`` reads. The previous value is returned so the caller can
+    put it back after that call.
+    """
+    config_cls = getattr(smbclient, "ClientConfig", None)
+    if not isinstance(config_cls, type):
+        return None
+    value = bool(require_secure_negotiate)
+    try:
+        previous = getattr(config_cls(), "require_secure_negotiate", True)
+    except Exception:
+        previous = getattr(config_cls, "require_secure_negotiate", True)
+    try:
+        config_cls(require_secure_negotiate=value)
+    except TypeError:
+        setattr(config_cls, "require_secure_negotiate", value)
+    return previous
+
+
+def restore_guest_negotiate(previous) -> None:
+    if isinstance(previous, bool):
+        apply_guest_negotiate(previous)
 
 
 class SmbSession:
@@ -76,39 +108,51 @@ class SmbSession:
             "connection_timeout": 8,
         }
 
+    def _call_register(self, register, options: dict) -> None:
+        base = {
+            "username": options["username"],
+            "password": options["password"],
+            "port": self.port,
+            "require_signing": options["require_signing"],
+            "auth_protocol": options["auth_protocol"],
+            "connection_cache": self._cache,
+        }
+        try:
+            register(self.host, require_secure_negotiate=options["require_secure_negotiate"], **base)
+        except TypeError as exc:
+            if "require_secure_negotiate" not in str(exc):
+                raise
+            register(self.host, **base)
+
     def _login(self) -> None:
         if self._ready:
             return
-        _guest_ready()
+        options = guest_login_options(require_secure_negotiate=False)
+        previous = apply_guest_negotiate(options["require_secure_negotiate"])
         register = getattr(smbclient, "register_session", None)
-        if register is None:
-            self._ready = True
-            return
         try:
-            register(
-                self.host,
-                username="guest",
-                password="",
-                port=self.port,
-                require_signing=False,
-                auth_protocol="ntlm",
-                connection_cache=self._cache,
-            )
-        except SMBAuthenticationError as exc:
-            raise SmbLoginError("SMB login failed") from exc
-        except Exception as exc:
-            if getattr(exc, "ntstatus", None) == NtStatus.STATUS_LOGON_FAILURE:
-                raise SmbLoginError("SMB login failed") from exc
-            link = exc
+            if register is None:
+                self._ready = True
+                return
             try:
-                raise_translated(exc)
-            except SmbLoginError:
-                raise
-            except FileNotFoundError:
-                raise SmbLoginError("SMB login failed") from link
-            except SmbLinkError:
-                raise
-        self._ready = True
+                self._call_register(register, options)
+            except SMBAuthenticationError as exc:
+                raise SmbLoginError("SMB login failed") from exc
+            except Exception as exc:
+                if getattr(exc, "ntstatus", None) == NtStatus.STATUS_LOGON_FAILURE:
+                    raise SmbLoginError("SMB login failed") from exc
+                link = exc
+                try:
+                    raise_translated(exc)
+                except SmbLoginError:
+                    raise
+                except FileNotFoundError:
+                    raise SmbLoginError("SMB login failed") from link
+                except SmbLinkError:
+                    raise
+            self._ready = True
+        finally:
+            restore_guest_negotiate(previous)
 
     def close(self) -> None:
         key = f"{self.host.lower()}:{self.port}"
@@ -167,6 +211,7 @@ class SmbShare:
 
     def scandir(self, path: str) -> list[DirEnt]:
         self._session._login()
+        previous = apply_guest_negotiate(False)
         try:
             handle = smbclient.scandir(self._path(path), **self._session.kwargs())
             out: list[DirEnt] = []
@@ -183,9 +228,12 @@ class SmbShare:
         except Exception as exc:
             raise_translated(exc)
             raise
+        finally:
+            restore_guest_negotiate(previous)
 
     def open_rb(self, path: str):
         self._session._login()
+        previous = apply_guest_negotiate(False)
         try:
             return smbclient.open_file(
                 self._path(path),
@@ -197,6 +245,8 @@ class SmbShare:
         except Exception as exc:
             raise_translated(exc)
             raise
+        finally:
+            restore_guest_negotiate(previous)
 
 
 def entry_to_stat(entry: DirEnt) -> ShareStat:

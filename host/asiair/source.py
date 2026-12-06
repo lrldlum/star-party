@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import weakref
 from pathlib import Path
 
@@ -92,6 +93,7 @@ class AsiairSourceImpl:
         self._seen = SeenStore(self._root / "asiair-seen.json", self._replace)
         self._status = AsiairStatus()
         self._lock = threading.Lock()
+        self._progress = threading.Condition(self._lock)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._sink = None
@@ -163,6 +165,22 @@ class AsiairSourceImpl:
     def status(self) -> AsiairStatus:
         with self._lock:
             return self._copy_status()
+
+    def wait_until(self, predicate, timeout: float = 60.0) -> bool:
+        """Block until predicate(status) is true or the timeout passes.
+
+        The puller notifies this on every status update, so a test wakes when a
+        frame is pulled instead of polling on a fixed clock.
+        """
+        deadline = time.monotonic() + timeout
+        with self._progress:
+            while True:
+                if predicate(self._copy_status()):
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._progress.wait(remaining)
 
     def set_import(
         self,
@@ -799,6 +817,7 @@ class AsiairSourceImpl:
             elif state is not None:
                 self._status.state = state
             self.status_history.append(self._copy_status())
+            self._progress.notify_all()
 
     def _copy_status(self) -> AsiairStatus:
         src = self._status

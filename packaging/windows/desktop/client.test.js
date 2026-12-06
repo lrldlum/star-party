@@ -109,7 +109,7 @@ test("the page shell is the v5 client: live server, SMB bridge, no local host", 
 });
 
 test("client sources and the installer have no local-host strings and add no firewall rule", () => {
-  const files = ["client.js", "client-main.js", "client-preload.js", "installer-client.nsi", "build_client.sh"];
+  const files = ["client.js", "client-preload.js", "installer-client.nsi", "build_client.sh"];
   for (const name of files) {
     const text = fs.readFileSync(path.join(HERE, name), "utf8");
     assert.equal(/8741|localhost|trycloudflare|pythonw|127\.0\.0\.1/.test(text), false, name);
@@ -121,5 +121,6 @@ test("client sources and the installer have no local-host strings and add no fir
   assert.equal(/advfirewall|netsh|New-NetFirewallRule/.test(nsi), false);
   const main = fs.readFileSync(path.join(HERE, "client-main.js"), "utf8");
   assert.match(main, /CalculateNativeWinOcclusion/);
-  assert.equal(/new Tray|preventDefault\(\)/.test(main), false);
+  assert.equal(/new Tray/.test(main), false);
+  assert.equal(/\.on\("close",/.test(main), false);
 });

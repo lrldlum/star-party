@@ -3,7 +3,7 @@
   "productName": "Star Party",
   "private": true,
   "description": "Star Party desktop window",
-  "main": "main.js",
+  "main": "client-main.js",
   "devDependencies": {
     "electron": "33.4.11",
     "electron-packager": "17.1.2"

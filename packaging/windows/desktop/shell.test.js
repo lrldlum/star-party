@@ -1,0 +1,184 @@
+"use strict";
+
+// The Windows app is one Electron instance. It starts the CUDA host as a hidden
+// child, signs in on loopback with a per-install secret, and does not ask for
+// the host key. These fail while the shell still loads main.js (a second lock)
+// and while sign-in posts the host key.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("os");
+const path = require("node:path");
+const { EventEmitter } = require("node:events");
+const test = require("node:test");
+const runtime = require("./runtime");
+
+const HERE = __dirname;
+const ROOT = "C:\\StarParty\\StarPartyHost-60bb9dd3cb5b";
+
+function shell() {
+  return require("./shell");
+}
+
+function filesWith(names) {
+  const have = new Set(names);
+  return (p) => have.has(p);
+}
+
+test("the host child is pythonw, hidden, and does not carry the host key", () => {
+  const pyw = runtime.joinWin(ROOT, "python", "pythonw.exe");
+  const spec = shell().hostChildSpec({
+    runtimeDir: ROOT,
+    exists: filesWith([runtime.joinWin(ROOT, "launch_host.py"), pyw, runtime.joinWin(ROOT, "python", "python.exe")]),
+    secret: "install-secret-0123456789abcdef",
+    readyFile: "C:\\Users\\x\\AppData\\Roaming\\Star Party\\ready-port.txt",
+    env: { PATH: "C:\\Windows" },
+  });
+  assert.equal(spec.command, pyw);
+  assert.deepEqual(spec.args, [runtime.joinWin(ROOT, "launch_host.py"), "--no-browser"]);
+  assert.equal(spec.options.windowsHide, true);
+  assert.equal(spec.options.stdio, "ignore");
+  assert.equal(spec.options.shell, undefined);
+  assert.equal(spec.options.env.STARPARTY_DESKTOP, "1");
+  assert.equal(spec.options.env.STARPARTY_DESKTOP_SECRET, "install-secret-0123456789abcdef");
+  const packed = JSON.stringify({ command: spec.command, args: spec.args });
+  assert.equal(packed.includes("install-secret-0123456789abcdef"), false);
+  assert.equal(packed.includes("host_key"), false);
+});
+
+test("python.exe is still hidden when pythonw is absent", () => {
+  const spec = shell().hostChildSpec({
+    runtimeDir: ROOT,
+    exists: filesWith([runtime.joinWin(ROOT, "launch_host.py"), runtime.joinWin(ROOT, "python", "python.exe")]),
+    secret: "install-secret-0123456789abcdef",
+    readyFile: "C:\\ready.txt",
+    env: {},
+  });
+  assert.equal(spec.command, runtime.joinWin(ROOT, "python", "python.exe"));
+  assert.equal(spec.options.windowsHide, true);
+  assert.equal(spec.options.stdio, "ignore");
+});
+
+test("a crash restarts the host and quit does not", () => {
+  const spawned = [];
+  let n = 0;
+  const sup = shell().createSupervisor({
+    spec: { command: "pythonw.exe", args: ["launch_host.py"], options: { windowsHide: true, stdio: "ignore" } },
+    spawn() {
+      const child = new EventEmitter();
+      child.pid = ++n;
+      spawned.push(child);
+      return child;
+    },
+    kill(child) {
+      child.killed = true;
+      child.emit("exit", 0);
+    },
+    schedule(fn) { fn(); },
+  });
+  sup.start();
+  assert.equal(sup.starts, 1);
+  spawned[0].emit("exit", 1);
+  assert.equal(sup.starts, 2, "a crash starts the host again");
+  sup.stop();
+  assert.equal(spawned[1].killed, true);
+  const afterQuit = sup.starts;
+  spawned[1].emit("exit", 1);
+  assert.equal(sup.starts, afterQuit, "quit does not restart the host");
+});
+
+test("loopback sign-in sends the install secret and never the host key or a URL", () => {
+  const secret = "install-secret-0123456789abcdef";
+  const req = shell().loopbackAuthRequest("http://127.0.0.1:8741", secret);
+  assert.equal(req.method, "POST");
+  assert.equal(req.url, "http://127.0.0.1:8741/api/auth/desktop");
+  assert.equal(req.url.includes(secret), false);
+  assert.equal(req.url.includes("?"), false);
+  assert.equal(req.headers["X-StarParty-Desktop"], "1");
+  assert.equal(req.headers["X-StarParty-Desktop-Secret"], secret);
+  assert.equal(req.body.includes(secret), false);
+  assert.equal(req.body.includes("host_key"), false);
+  assert.equal(JSON.parse(req.body).key, undefined);
+  const connect = shell().asiairConnectRequest("http://127.0.0.1:8741", secret);
+  assert.equal(connect.url, "http://127.0.0.1:8741/host/api/asiair/connect");
+  assert.equal(connect.url.includes(secret), false);
+  assert.equal(connect.headers["X-StarParty-Desktop-Secret"], secret);
+  const state = { connected: false };
+  assert.equal(shell().shouldConnect(state, false), false);
+  assert.equal(shell().shouldConnect(state, true), true);
+  assert.equal(shell().shouldConnect(state, true), false);
+  shell().noteCrash(state);
+  assert.equal(shell().shouldConnect(state, true), true);
+});
+
+test("the install secret is created once and is not a host key", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sp-secret-"));
+  const mem = {};
+  const io = {
+    readFileSync(file) {
+      if (!Object.prototype.hasOwnProperty.call(mem, file)) {
+        const err = new Error("missing");
+        err.code = "ENOENT";
+        throw err;
+      }
+      return mem[file];
+    },
+    writeFileSync(file, data) { mem[file] = String(data); },
+    mkdirSync() {},
+    randomBytes() { return Buffer.from("abcdefghijklmnopqrstuvwxyz012345"); },
+  };
+  const first = shell().ensureInstallSecret(dir, io);
+  const second = shell().ensureInstallSecret(dir, io);
+  assert.equal(first, second);
+  assert.ok(first.length >= 32);
+  const saved = Object.values(mem).join("\n");
+  assert.equal(saved.includes("host_key"), false);
+  assert.equal(saved.includes(first), true);
+});
+
+test("one Electron lock, and the host is not a second copy of the app", () => {
+  const src = fs.readFileSync(path.join(HERE, "client-main.js"), "utf8");
+  assert.equal((src.match(/requestSingleInstanceLock/g) || []).length, 1);
+  assert.equal(src.includes('require("./main.js")'), false);
+  assert.match(src, /hostChildSpec/);
+  assert.match(src, /createSupervisor/);
+  assert.match(src, /loopbackAuthRequest/);
+  assert.match(src, /asiairConnectRequest/);
+  assert.match(src, /desktopPortFile/);
+  const child = fs.readFileSync(path.join(HERE, "shell.js"), "utf8");
+  assert.match(child, /STARPARTY_DESKTOP_PORT_FILE/);
+  assert.equal(src.includes("host_key"), false);
+  assert.equal(src.includes("secrets.json"), false);
+});
+
+test("the desktop chrome is a left sidebar in full color", () => {
+  const api = shell();
+  const html = api.desktopChromeHtml();
+  assert.match(html, /data-testid="desktop-sidebar"/);
+  assert.match(html, /data-color-default="full"/);
+  assert.equal(html.includes("max-width:390px"), false);
+  assert.equal(html.includes("getHours"), false);
+  assert.equal(api.COLOR_DEFAULT, "full");
+  const labels = ["Live View", "Party", "ASIAIR", "Uploads/Members", "Stacks", "Settings"];
+  for (const label of labels) assert.match(html, new RegExp(label));
+  const py = fs.readFileSync(path.resolve(HERE, "../../../backend/app/webapp.py"), "utf8");
+  for (const item of api.SIDEBAR) {
+    assert.ok(py.includes(item.label), item.label);
+    assert.ok(py.includes(`data-nav="${item.id}"`), item.id);
+    assert.ok(py.includes(`href="${item.href}"`), item.href);
+  }
+  assert.ok(py.includes('data-color-default="full"'));
+  assert.ok(py.includes('content="desktop"'));
+  assert.equal(py.includes("max-width:390px"), false);
+});
+
+test("the installer is one Star Party shortcut and drops a Host (GPU) shortcut", () => {
+  const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
+  assert.match(nsi, /RequestExecutionLevel user/);
+  assert.match(nsi, /InstallDirRegKey HKCU/);
+  assert.match(nsi, /\$DESKTOP\\Star Party\.lnk/);
+  assert.match(nsi, /\$SMPROGRAMS\\Star Party\\Star Party\.lnk/);
+  assert.equal(/CreateShortCut[^\n]*Host \(GPU\)/.test(nsi), false);
+  assert.match(nsi, /Delete "\$DESKTOP\\Host \(GPU\)\.lnk"/);
+  assert.match(nsi, /Delete "\$SMPROGRAMS\\Star Party\\Host \(GPU\)\.lnk"/);
+});

@@ -10,16 +10,10 @@ if [ ! -f starparty.ico ]; then
   exit 1
 fi
 
+# Stage the host overlay from this checkout. Do not commit packaging/windows/desktop/overlay.
 OVERLAY="$HERE/overlay"
 rm -rf "$OVERLAY"
-mkdir -p "$OVERLAY/app/host/core" \
-  "$OVERLAY/app/backend/app" \
-  "$OVERLAY/app/backend/app/static/webapp/_expo/static/js/web"
-cp "$ROOT/host/core/app.py" "$OVERLAY/app/host/core/app.py"
-cp "$ROOT/backend/app/webapp.py" "$OVERLAY/app/backend/app/webapp.py"
-cp "$ROOT/backend/app/party_logic.py" "$OVERLAY/app/backend/app/party_logic.py"
-cp "$ROOT/backend/app/static/webapp/_expo/static/js/web/[id]-e5fc179a47aabd4d121f6576a0458322.js" \
-  "$OVERLAY/app/backend/app/static/webapp/_expo/static/js/web/[id]-e5fc179a47aabd4d121f6576a0458322.js"
+node overlay.js "$ROOT" "$OVERLAY"
 
 if [ ! -d node_modules/electron ]; then
   npm install --no-audit --no-fund
