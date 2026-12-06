@@ -10,6 +10,7 @@ host (creator) can re-integrate and change the shared stretch.
     POST   /api/stacks/{id}/leave              {"remove_subs": false}  (default keeps subs)
     POST   /api/stacks/{id}/subs               multipart: file, rig
     POST   /api/stacks/{id}/calibration        multipart: kind=bias|dark|flat|darkflat, files[], rig
+    POST   /api/stacks/{id}/calibration/autocal  {"rig", "enabled": true|false|null}  synthetic-cal toggle
     POST   /api/stacks/{id}/integrate          host only
     GET    /api/stacks/{id}/contributions
     GET    /api/stacks/{id}/stretch
@@ -1697,6 +1698,31 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     return {**info, "kind": kind, "rig": rig, "added": added, "frames": counts}
 
 
+class AutocalBody(BaseModel):
+    rig: str = "default"
+    rig_id: int | None = None
+    enabled: bool | None = None  # null = auto (on when this rig has no real calibration)
+
+
+@router.post("/{stack_id}/calibration/autocal")
+def set_autocal(stack_id: str, body: AutocalBody, who: dict = Depends(current_member)):
+    """Turn synthetic calibration on, off, or back to auto for the caller's own rig.
+
+    Auto (enabled null) is on when this member/rig has no real bias, dark, flat, or flat dark.
+    Real masters and library reuse still win when the toggle is forced on. The choice is stored
+    on the stack manifest and reported in calibration_state.autocal and the party payload."""
+    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", body.rig or ""):
+        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    s = _open(stack_id)
+    _member_of(s, who)
+    if body.rig_id:
+        body.rig = s.rig_key(who["id"], body.rig, (rig_snapshot_for(who, body.rig_id) or {}).get("rig_id"))
+    try:
+        return s.set_autocal(who["id"], body.rig, body.enabled)
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc))
+
+
 class ReuseBody(BaseModel):
     rig: str = "default"
     rig_id: int | None = None
@@ -2037,6 +2063,28 @@ def live_before(stack_id: str, t: str = "", v: int = 0):
 
 def live_before_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/before.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
+@router.get("/{stack_id}/live/autocal-before.jpg")
+def live_autocal_before(stack_id: str, t: str = "", v: int = 0):
+    """The Live view from before synthetic calibration was first applied (the before side of a later slider)."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    src = stacks_root() / stack_id / "outputs" / "before_autocal.png"
+    if not src.exists():
+        raise HTTPException(404, "no earlier render")
+    from PIL import Image
+    buf = io.BytesIO()
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+        im.thumbnail((1200, 1200))
+        im.save(buf, "JPEG", quality=85)
+    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+def live_autocal_before_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/autocal-before.jpg?v={int(version or 0)}&t={live_preview_token(stack_id)}"
 
 
 @router.get("/{stack_id}/outputs/{kind}")

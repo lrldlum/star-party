@@ -65,8 +65,17 @@ def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -
     return result
 
 
+def _read_at(fh, size: int, offset: int) -> bytes:
+    """Read ``size`` bytes at ``offset``. ``os.pread`` on Unix; seek and read on Windows."""
+    pread = getattr(os, "pread", None)
+    if pread is not None:
+        return pread(fh.fileno(), size, offset)
+    fh.seek(offset)
+    return fh.read(size)
+
+
 class _LazyFrame:
-    """A raw 2-D integer/float FITS frame read row band by row band (os.pread at the data offset): a master rebuild
+    """A raw 2-D integer/float FITS frame read row band by row band (at the data offset): a master rebuild
     from N frames held N x 104 MB in memory at 26 MP; combine() only needs one strip of each at a time
     (QA 44e5528 P3-6). Values are identical to load_fits() (BZERO/BSCALE applied, float32)."""
 
@@ -88,7 +97,7 @@ class _LazyFrame:
         y1 = max(y0, y1)
         row = self.shape[1] * self.dtype.itemsize
         with open(self.path, "rb") as fh:
-            buf = os.pread(fh.fileno(), (y1 - y0) * row, self.offset + y0 * row)
+            buf = _read_at(fh, (y1 - y0) * row, self.offset + y0 * row)
         if len(buf) != (y1 - y0) * row:
             raise CalibrationError(f"{self.path.name}: FITS file is truncated")
         raw = np.frombuffer(buf, dtype=self.dtype).reshape(y1 - y0, self.shape[1])
@@ -256,7 +265,8 @@ class CalibrationSet:
         """Bias/dark/flat + hot pixels. Row bands over the (memory-mapped, float32) masters: same result as whole-frame
         arithmetic, but the dark scaling and division temporaries are one band, not 3 x 104 MB at 26 MP (QA 44e5528
         P3-6). ``inplace`` reuses a float32 ``light`` the caller no longer needs."""
-        if self.empty:
+        hot = self.hot_pixels is not None and bool(np.any(self.hot_pixels))
+        if self.empty and not hot:
             return np.asarray(light, dtype=np.float32)
         arr = np.asarray(light)
         data = arr if (inplace and arr.dtype == np.float32 and arr.flags.writeable) else np.array(arr, dtype=np.float32)
@@ -283,6 +293,9 @@ class CalibrationSet:
             scale = exptime / self.dark_exptime  # scale thermal signal only
         h = data.shape[0]
         step = max(1, BAND_PIXELS // max(1, int(np.prod(data.shape[1:])) if data.ndim > 1 else 1))
+        if self.empty:
+            # Hot/cold map only (synthetic, no bias/dark/flat): skip the band arithmetic.
+            h = 0
         for y0 in range(0, h, step):
             y1 = min(h, y0 + step)
             band = data[y0:y1]

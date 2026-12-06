@@ -485,6 +485,9 @@ def engine_member_activity(party_id: int) -> dict[str, dict]:
                         raw_df = d / "calib" / str(mid) / str(rig) / "raw" / "darkflat"
                         e["calibration"]["darkflat"] = bool(e["calibration"].get("darkflat")
                                                             or (raw_df.exists() and any(raw_df.glob("*.fits"))))
+                from .engine.autocal import member_activity
+                for mid in list(per):
+                    per[mid]["autocal"] = member_activity(m, mid, d)
                 summary = {"party_id": m.get("party_id"), "members": per}
                 _member_activity_cache[d.name] = (mtime, summary)
             if summary.get("party_id") != party_id:
@@ -495,6 +498,13 @@ def engine_member_activity(party_id: int) -> dict[str, dict]:
                     cur["last_sub_at"] = e["last_sub_at"]
                 for k, v in e["calibration"].items():
                     cur["calibration"][k] = bool(cur["calibration"].get(k) or v)
+                incoming = e.get("autocal")
+                if incoming:
+                    prev = cur.get("autocal") or {"active": False, "dither": "unknown", "warning": None}
+                    rank = {"unknown": 0, "not_dithering": 1, "dithering": 2}
+                    dither = incoming["dither"] if rank.get(incoming["dither"], 0) >= rank.get(prev["dither"], 0) else prev["dither"]
+                    cur["autocal"] = {"active": bool(prev["active"] or incoming.get("active")), "dither": dither,
+                                      "warning": incoming.get("warning") or prev.get("warning")}
     except Exception:
         return out
     return out
@@ -515,6 +525,7 @@ def _decorate_members(db: Session, party: Party, members: list[dict], now: datet
         m["calibration"] = {k: bool(cal.get(k)) for k in ("flat", "dark", "bias", "darkflat")}
         from .calibration_status import calibration_status
         m["calibration_status"] = calibration_status(m["calibration"])  # only a missing flat warns (CDS)
+        m["autocal"] = a.get("autocal") or {"active": False, "dither": "unknown", "warning": None}
         m["last_sub_at"] = last.isoformat() if last else None
         m["shooting"] = bool(last and now - last <= timedelta(minutes=SHOOTING_WINDOW_MIN))
     host = [m for m in members if m.get("is_host")]
@@ -648,7 +659,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
     engine re-renders after every accepted sub (the URL carries the stack version, so it refreshes)."""
     try:
         from .engine.session import StackSession
-        from .engine_routes import _ID, live_before_url, live_full_url, live_preview_url, stacks_root
+        from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_url,
+                                    stacks_root)
 
         root = stacks_root()
         if not root.exists():
@@ -726,6 +738,14 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "before_member": before["member"] if before else None,
                     "before_kinds": before.get("kinds") if before else None,
                     "master_url": None,
+                    # Synthetic calibration (phase 1+): dither and toggle per member/rig, plus the
+                    # before/after slot the app will show once a preview exists.
+                    "autocal": (st.get("calibration_state") or {}).get("autocal") or {},
+                    "before_after": (st.get("calibration_state") or {}).get("before_after") or {
+                        "available": False, "version": None, "member": None, "rig": None, "at": None, "kinds": []},
+                    "autocal_before_url": (
+                        live_autocal_before_url(st["id"], ((st.get("calibration_state") or {}).get("before_after") or {}).get("version") or 0)
+                        if ((st.get("calibration_state") or {}).get("before_after") or {}).get("available") else None),
                 }
         return best
     except Exception:
