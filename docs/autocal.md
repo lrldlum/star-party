@@ -27,3 +27,16 @@ Status is `dithering`, `not_dithering`, or `unknown` (`backend/app/engine/autoca
 - otherwise `not_dithering` (parked, guiding drift, or a single recenter)
 
 The FITS `OFFSET` header is a driver setting, not ADU. It is not a pedestal. See `docs/calibration_offset.md`.
+
+## Pedestal and hot pixels (phase 2)
+
+When the rig is dithering and the toggle is active, `build_autocal` writes:
+
+- `master_synth_bias.fits`, a constant frame at the 10th percentile of star-masked pixels (median across the lights). Stars are masked so they cannot lift it. Cold pixels are rare enough that the 10th percentile stays on the sky floor.
+- `master_synth_hot.fits`, pixels that are hot or cold in sensor coordinates across the dithered lights. Each light is high-pass filtered (pixel minus a wide local median) so vignetting, which is also fixed on the sensor, is not flagged. Stars move, so they fall out of the cross-frame median. The map is built in row strips; the lights are never stacked into one cube.
+
+Both are loaded by `_load_calibration` only while the toggle is active and that kind has no real master, and applied by `CalibrationSet.apply` / `recalibrate`. The sub records them on `synthetic_cal`, not on `calibrated`, so the app does not treat them as uploaded bias or darks.
+
+Without a dither the builder writes neither file and sets `synthetic.warning` to `not_dithering`. Isolated hot and cold pixels are still removed by the existing single-frame cosmetic correction.
+
+Amp glow is additive and fixed on the sensor, but it is smooth. This map does not remove it. Real darks are required. A synthetic flat (phase 3) cannot remove it either, because a flat is multiplicative.
