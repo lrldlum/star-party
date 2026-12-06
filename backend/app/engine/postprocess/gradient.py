@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..gpu import run
+from ..gpu import backend_name, run
 
 STRIP_ROWS = 256
 
@@ -486,4 +486,7 @@ def _subtract(plane: np.ndarray, delta: np.ndarray, strength: float) -> np.ndarr
         out = cp.asarray(plane, dtype=cp.float32) - cp.float32(scale) * cp.asarray(delta, dtype=cp.float32)
         return cp.asnumpy(out)
 
+    # Metal raises inside gpu.run and logs a fallback on every strip.
+    if backend_name() != "cuda":
+        return cpu()
     return run("postprocess-gradient", gpu, cpu)
