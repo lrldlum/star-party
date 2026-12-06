@@ -256,7 +256,8 @@ class CalibrationSet:
         """Bias/dark/flat + hot pixels. Row bands over the (memory-mapped, float32) masters: same result as whole-frame
         arithmetic, but the dark scaling and division temporaries are one band, not 3 x 104 MB at 26 MP (QA 44e5528
         P3-6). ``inplace`` reuses a float32 ``light`` the caller no longer needs."""
-        if self.empty:
+        hot = self.hot_pixels is not None and bool(np.any(self.hot_pixels))
+        if self.empty and not hot:
             return np.asarray(light, dtype=np.float32)
         arr = np.asarray(light)
         data = arr if (inplace and arr.dtype == np.float32 and arr.flags.writeable) else np.array(arr, dtype=np.float32)
@@ -283,6 +284,9 @@ class CalibrationSet:
             scale = exptime / self.dark_exptime  # scale thermal signal only
         h = data.shape[0]
         step = max(1, BAND_PIXELS // max(1, int(np.prod(data.shape[1:])) if data.ndim > 1 else 1))
+        if self.empty:
+            # Hot/cold map only (synthetic, no bias/dark/flat): skip the band arithmetic.
+            h = 0
         for y0 in range(0, h, step):
             y1 = min(h, y0 + step)
             band = data[y0:y1]
