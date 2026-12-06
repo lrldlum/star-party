@@ -20,7 +20,6 @@ from ..gpu import run
 from ..stars import detect_stars
 
 TILE = 512
-OVERLAP = 32
 
 
 def deconvolve(image: np.ndarray, step: dict | None = None, context: dict | None = None):
@@ -84,10 +83,11 @@ def estimate_psf(lum: np.ndarray, size: int = 15) -> tuple[np.ndarray, str]:
 
 
 def richardson_lucy(image: np.ndarray, psf: np.ndarray, *, iterations: int = 6,
-                    tv: float = 0.004, ring: np.ndarray | None = None) -> np.ndarray:
+                    tv: float = 0.004, ring: np.ndarray | None = None,
+                    tile: int | None = None) -> np.ndarray:
     image = np.asarray(image, dtype=np.float32)
-    if max(image.shape) > 1600:
-        return _tiled(image, psf, iterations, tv, ring)
+    if tile is not None or max(image.shape) > 1600:
+        return _tiled(image, psf, iterations, tv, ring, tile=TILE if tile is None else int(tile))
     return _once(image, psf, iterations, tv, ring)
 
 
@@ -137,30 +137,77 @@ def _fft_same(cp, image, kernel):
         raise RuntimeError(f"CuPy convolution is not available ({exc})") from exc
 
 
-def _tiled(image, psf, iterations, tv, ring) -> np.ndarray:
+def _psf_overlap(psf: np.ndarray) -> int:
+    """Overlap of at least three PSF radii plus the kernel support.
+
+    Richardson-Lucy disagrees across a tile edge for about that distance.
+    A 32 px linear ramp on a 512 px tile left a grid on 26 MP frames.
+    """
+    half = psf.shape[0] // 2
+    yy, xx = np.ogrid[-half:half + 1, -half:half + 1]
+    radius = np.hypot(yy, xx)
+    mass = float(psf.sum()) or 1.0
+    rms = float(np.sqrt(np.sum(psf * radius ** 2) / mass))
+    support = int(psf.shape[0])
+    return int(max(support, np.ceil(3.0 * max(rms, 1.0) + support)))
+
+
+def _raised_cosine(n: int, fade_lo: int, fade_hi: int) -> np.ndarray:
+    """Hann window: 0 at an overlapped outer edge, 1 after the fade."""
+    window = np.ones(n, np.float32)
+    if fade_lo > 1:
+        u = np.arange(fade_lo, dtype=np.float32) / float(fade_lo)
+        window[:fade_lo] = 0.5 - 0.5 * np.cos(np.pi * u)
+    if fade_hi > 1:
+        u = np.arange(fade_hi, dtype=np.float32) / float(fade_hi)
+        window[-fade_hi:] = 0.5 - 0.5 * np.cos(np.pi * (1.0 - u))
+    return window
+
+
+def _tile_starts(length: int, step: int, tile: int) -> list[int]:
+    """Tile origins. The last tile is dropped when the one before it already reaches the edge."""
+    starts = [0]
+    while True:
+        nxt = starts[-1] + step
+        if nxt >= length:
+            break
+        if nxt + step >= length and starts[-1] + tile >= length:
+            break
+        starts.append(nxt)
+    return starts
+
+
+def _tiled(image, psf, iterations, tv, ring, tile: int = TILE) -> np.ndarray:
+    """Overlapping tiles, mirror-padded, blended with a Hann window.
+
+    The PSF and the ring mask are the full-frame ones. Nothing is remeasured
+    inside a tile, so neighbouring tiles share the same normalization.
+    """
     h, w = image.shape
+    psf = np.asarray(psf, dtype=np.float32)
+    overlap = _psf_overlap(psf)
+    tile = max(int(tile), 2 * overlap + 8)
+    overlap = min(overlap, tile // 3)
+    step = max(8, tile - 2 * overlap)
+    radius = int(psf.shape[0] // 2)
     acc = np.zeros((h, w), np.float32)
     weight = np.zeros((h, w), np.float32)
-    step = TILE - 2 * OVERLAP
-    for y0 in range(0, h, step):
-        for x0 in range(0, w, step):
-            y1 = min(h, y0 + TILE)
-            x1 = min(w, x0 + TILE)
-            patch = image[y0:y1, x0:x1]
-            ring_p = None if ring is None else ring[y0:y1, x0:x1]
+    for y0 in _tile_starts(h, step, tile):
+        for x0 in _tile_starts(w, step, tile):
+            y1 = min(h, y0 + tile)
+            x1 = min(w, x0 + tile)
+            patch = np.pad(image[y0:y1, x0:x1], radius, mode="reflect")
+            ring_p = None
+            if ring is not None:
+                ring_p = np.pad(ring[y0:y1, x0:x1], radius, mode="reflect")
             restored = _once(patch, psf, iterations, tv, ring_p)
-            wy = np.ones(y1 - y0, np.float32)
-            wx = np.ones(x1 - x0, np.float32)
-            fade = min(OVERLAP, wy.size // 3 or 1)
-            if y0 > 0:
-                wy[:fade] *= np.linspace(0, 1, fade, dtype=np.float32)
-            if y1 < h:
-                wy[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
-            if x0 > 0:
-                wx[:fade] *= np.linspace(0, 1, fade, dtype=np.float32)
-            if x1 < w:
-                wx[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
-            window = wy[:, None] * wx[None, :]
+            restored = restored[radius:radius + (y1 - y0), radius:radius + (x1 - x0)]
+            nh, nw = y1 - y0, x1 - x0
+            fade_y0 = min(overlap if y0 > 0 else 0, nh // 2)
+            fade_y1 = min(overlap if y1 < h else 0, nh - fade_y0)
+            fade_x0 = min(overlap if x0 > 0 else 0, nw // 2)
+            fade_x1 = min(overlap if x1 < w else 0, nw - fade_x0)
+            window = _raised_cosine(nh, fade_y0, fade_y1)[:, None] * _raised_cosine(nw, fade_x0, fade_x1)[None, :]
             acc[y0:y1, x0:x1] += restored * window
             weight[y0:y1, x0:x1] += window
     return acc / np.maximum(weight, 1e-6)

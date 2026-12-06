@@ -50,6 +50,45 @@ def test_fwhm_drops_and_colour_stays_and_input_is_unchanged():
     assert float(out[y, x, 0]) > float(out[y, x, 1]) * 1.4
 
 
+def _tile_frequency_ratio(residual: np.ndarray, period: int) -> float:
+    """Height of the FFT bin at the tile pitch, relative to the neighbouring bins.
+
+    A seam grid piles energy into that one frequency. A smooth residual does not.
+    """
+    column = residual.mean(axis=0)
+    column = column - column.mean()
+    spectrum = np.abs(np.fft.rfft(column))
+    bin_index = max(1, int(round(residual.shape[1] / period)))
+    neighbours = np.concatenate([
+        spectrum[max(1, bin_index - 4):bin_index],
+        spectrum[bin_index + 1:bin_index + 5],
+    ])
+    return float(spectrum[bin_index] / max(float(np.median(neighbours)), 1e-8))
+
+
+def test_tiled_deconvolution_does_not_print_a_grid():
+    """Fail-before: the tile pitch is a peak in the residual's FFT (about 1.4x its neighbours
+    with a 32 px linear ramp). Pass-after: that bin is no taller than the neighbours.
+    """
+    from app.engine.postprocess.deconv import _moffat, _psf_overlap, richardson_lucy
+
+    size = 256
+    yy, xx = np.mgrid[0:size, 0:size]
+    image = (25.0 + 40.0 * (xx / size) + 12.0 * (yy / size)).astype(np.float32)
+    rng = np.random.default_rng(1)
+    for _ in range(10):
+        x = int(rng.integers(24, size - 24))
+        y = int(rng.integers(24, size - 24))
+        image += 220.0 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.3 ** 2))
+    psf = _moffat(15, alpha=1.6, beta=2.4)
+    tile = 128
+    out = richardson_lucy(image, psf, iterations=6, tv=0.002, tile=tile)
+    overlap = min(_psf_overlap(psf), tile // 3)
+    step = max(8, tile - 2 * overlap)
+    ratio = _tile_frequency_ratio(out - image, step)
+    assert ratio < 1.15
+
+
 def test_too_few_stars_uses_a_moffat():
     lum = np.full((40, 40), 3.0, np.float32)
     _psf, how = estimate_psf(lum)
