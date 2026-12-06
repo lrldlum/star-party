@@ -33,7 +33,7 @@ function ensureInstallSecret(dir, io) {
   return secret;
 }
 
-function hostChildSpec({ runtimeDir, exists, secret, readyFile, env }) {
+function hostChildSpec({ runtimeDir, exists, secret, readyFile, desktopPortFile, env }) {
   const spec = runtime.hostLaunchSpec(runtimeDir, exists);
   return {
     command: spec.command,
@@ -47,6 +47,7 @@ function hostChildSpec({ runtimeDir, exists, secret, readyFile, env }) {
         STARPARTY_APP: String(runtimeDir),
         PYTHONNOUSERSITE: "1",
         STARPARTY_READY_FILE: readyFile || "",
+        STARPARTY_DESKTOP_PORT_FILE: desktopPortFile || "",
         STARPARTY_DESKTOP: "1",
         STARPARTY_DESKTOP_SECRET: secret,
       },

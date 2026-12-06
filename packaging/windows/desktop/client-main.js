@@ -160,9 +160,23 @@ async function injectSession(origin, token) {
   });
 }
 
-async function signInAndConnect(port) {
+async function waitForPortFile(file, budgetMs = 180000) {
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    if (quitting) throw new Error("quitting");
+    try {
+      const port = runtime.readReadyPort(fs.readFileSync(file, "utf8"));
+      if (port) return port;
+    } catch { /* the host has not published the desktop listener yet */ }
+    await sleep(200);
+  }
+  throw new Error("desktop-port");
+}
+
+async function signInAndConnect(port, desktopPort) {
   const origin = "http://127.0.0.1:" + port;
-  const authSpec = shell.loopbackAuthRequest(origin, secret);
+  const desktopOrigin = "http://127.0.0.1:" + desktopPort;
+  const authSpec = shell.loopbackAuthRequest(desktopOrigin, secret);
   const auth = await postJson(authSpec.url, authSpec.headers, authSpec.body);
   if (!auth || auth.status !== 200) throw new Error("auth");
   let token = "";
@@ -171,7 +185,7 @@ async function signInAndConnect(port) {
   await injectSession(origin, token);
   attachDesktopHeader(port);
   if (shell.shouldConnect(connectState, true)) {
-    const spec = shell.asiairConnectRequest(origin, secret);
+    const spec = shell.asiairConnectRequest(desktopOrigin, secret);
     await postJson(spec.url, spec.headers, spec.body);
   }
   if (win && !quitting) {
@@ -235,10 +249,12 @@ async function boot() {
   const home = hostHome();
   const portGuess = runtime.configuredPort(readJson(path.join(home, "config.json")));
   const readyFile = path.join(app.getPath("userData"), "ready-port.txt");
+  const desktopPortFile = path.join(app.getPath("userData"), "desktop-port.txt");
   try {
     if (await healthOk(portGuess)) {
       startedByUs = false;
-      await signInAndConnect(portGuess);
+      const desktopPort = await waitForPortFile(desktopPortFile, 3000);
+      await signInAndConnect(portGuess, desktopPort);
       attached = true;
       return;
     }
@@ -249,11 +265,13 @@ async function boot() {
     }
     applyOverlay(runtimeDir);
     try { fs.rmSync(readyFile, { force: true }); } catch { /* none */ }
+    try { fs.rmSync(desktopPortFile, { force: true }); } catch { /* none */ }
     const spec = shell.hostChildSpec({
       runtimeDir,
       exists: (file) => { try { return fs.existsSync(file); } catch { return false; } },
       secret,
       readyFile,
+      desktopPortFile,
       env: process.env,
     });
     supervisor = shell.createSupervisor({
@@ -265,7 +283,10 @@ async function boot() {
           shell.noteCrash(connectState);
           setTimeout(() => {
             if (quitting) return;
-            whenHealthy(portGuess, readyFile).then(signInAndConnect).catch(() => {});
+            whenHealthy(portGuess, readyFile).then(async (next) => {
+              const desktopPort = await waitForPortFile(desktopPortFile);
+              return signInAndConnect(next, desktopPort);
+            }).catch(() => {});
           }, 500);
         });
         return child;
@@ -276,7 +297,8 @@ async function boot() {
     supervisor.start();
     startedByUs = true;
     const port = await whenHealthy(portGuess, readyFile);
-    await signInAndConnect(port);
+    const desktopPort = await waitForPortFile(desktopPortFile);
+    await signInAndConnect(port, desktopPort);
     attached = true;
   } catch (err) {
     if (quitting) return;

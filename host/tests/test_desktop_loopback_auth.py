@@ -15,6 +15,7 @@ from host.core.secrets import load_or_create_secrets
 from host.platform.fake import FakePlatform
 
 PORT = 32112
+DESKTOP = 32113
 SECRET = "install-secret-value-not-the-host-key"
 
 
@@ -41,9 +42,11 @@ def _client(tmp_path, monkeypatch):
         root=root, config=cfg, secrets_data=secrets, port=PORT, platform=FakePlatform(), stubs=True,
         data_dir=data,
     )
+    state.desktop_port = DESKTOP
     app = create_app(state, mount_backend=False)
     client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
     client.host_key = secrets["host_key"]
+    client.desktop = TestClient(app, base_url=f"http://127.0.0.1:{DESKTOP}", client=("127.0.0.1", 44010))
     return client
 
 
@@ -56,7 +59,7 @@ def _secret_headers():
 
 def test_loopback_install_secret_signs_in_without_the_host_key(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
-    signed = client.post("/api/auth/desktop", json={}, headers=_secret_headers())
+    signed = client.desktop.post("/api/auth/desktop", json={}, headers=_secret_headers())
     assert signed.status_code == 200, signed.text
     body = signed.json()
     assert body["ok"] is True
@@ -68,7 +71,7 @@ def test_loopback_install_secret_signs_in_without_the_host_key(tmp_path, monkeyp
 
 def test_loopback_without_the_secret_or_the_key_is_rejected(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
-    refused = client.post(
+    refused = client.desktop.post(
         "/api/auth/desktop",
         json={},
         headers={"X-StarParty-Desktop": "1"},
@@ -108,7 +111,7 @@ def test_host_key_still_opens_a_loopback_desktop_session(tmp_path, monkeypatch):
 
 def test_loopback_secret_connects_asiair_without_the_host_key(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
-    connected = client.post("/host/api/asiair/connect", json={}, headers=_secret_headers())
+    connected = client.desktop.post("/host/api/asiair/connect", json={}, headers=_secret_headers())
     assert connected.status_code == 202, connected.text
     assert client.host_key not in connected.text
     assert SECRET not in connected.text

@@ -114,20 +114,22 @@ def test_connect_wires_pulled_frames_into_the_stack(tmp_path, monkeypatch):
     )
     connected = client.post("/host/api/asiair/connect", json={})
     assert connected.status_code == 202, connected.text
-    deadline = __import__("time").time() + 8
-    status = {}
-    while __import__("time").time() < deadline:
-        status = client.get("/host/api/status").json()
-        if (
-            status["ingest"]["frames_pulled"] >= 1
-            and status["ingest"]["frames_uploaded"] >= 1
-            and status["stacks"][0]["subs"] >= 1
-        ):
-            break
-        __import__("time").sleep(0.05)
-    else:
-        raise AssertionError(status["ingest"])
-    client.host_state.asiair.stop()
+    try:
+        deadline = __import__("time").time() + 8
+        status = {}
+        while __import__("time").time() < deadline:
+            status = client.get("/host/api/status").json()
+            if (
+                status["ingest"]["frames_pulled"] >= 1
+                and status["ingest"]["frames_uploaded"] >= 1
+                and status["stacks"] and status["stacks"][0]["subs"] >= 1
+            ):
+                break
+            __import__("time").sleep(0.05)
+        else:
+            raise AssertionError(status["ingest"])
+    finally:
+        client.host_state.asiair.stop()
     assert status["ingest"]["frames_uploaded"] >= 1
     assert status["stacks"][0]["stack_id"] == party["stack_id"]
     from host.core.ingest import guest_frame_count
