@@ -88,6 +88,13 @@ class AsiairImportBody(BaseModel):
     folder: Optional[str] = None
 
 
+class PostprocessBody(BaseModel):
+    view: Optional[str] = None
+    every_n_frames: Optional[int] = None
+    min_interval_s: Optional[float] = None
+    steps: Optional[dict] = None
+
+
 _DRIVE_IDS = {"onboard", "usb", "sd"}
 
 
@@ -488,6 +495,66 @@ def _active_backend() -> tuple[str, object]:
         return "cpu", None
 
 
+def _party_stack_root(state: HostState):
+    party = state.party or {}
+    sid = party.get("stack_id")
+    if not sid:
+        return None
+    try:
+        from app.engine_routes import stacks_root
+        return stacks_root() / str(sid)
+    except Exception:
+        return Path(state.data_dir) / "stacks" / str(sid)
+
+
+def _postprocess_view(state: HostState) -> dict:
+    from app.engine.postprocess.settings import defaults, party_settings
+    party = state.party or {}
+    if not party or party.get("id") is None:
+        body = defaults()
+    else:
+        body = party_settings(state.config, party.get("id"))
+    body = dict(body)
+    body["party_id"] = party.get("id")
+    return body
+
+
+def _postprocess_body(state: HostState) -> dict:
+    view = _postprocess_view(state)
+    last = None
+    root = _party_stack_root(state)
+    if root is not None:
+        try:
+            from app.engine.postprocess.publish import read_state
+            row = read_state(root)
+        except Exception:
+            row = {}
+        if row:
+            last = {
+                "ok": bool(row.get("ok")),
+                "version": int(row.get("version") or 0),
+                "seconds": row.get("seconds"),
+                "error": row.get("error"),
+                "backend": row.get("backend"),
+            }
+    return {"postprocess": view, "last": last}
+
+
+def _live_preview_choice(stack_id: str, version: int) -> dict:
+    from app.engine_routes import live_preview_token, stacks_root
+    try:
+        from app.engine.postprocess.urls import choose_live_preview
+        return choose_live_preview(stack_id, stacks_root() / stack_id, version)
+    except Exception:
+        raw = f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
+        return {
+            "preview_url": raw,
+            "raw_preview_url": raw,
+            "processed_preview_url": None,
+            "preview_view": "raw",
+        }
+
+
 def _preview_stamp(stack_id: str) -> tuple[object, int]:
     """When the live picture last changed, and the version clients put in the preview URL.
 
@@ -561,13 +628,15 @@ def _status(state: HostState) -> dict:
         if isinstance(state.party, dict):
             state.party["subs"] = accepted
         updated_at, version = _preview_stamp(stack_id)
+        preview = _live_preview_choice(stack_id, version)
         stacks.append({
             "stack_id": stack_id,
             "party_id": party["id"],
             "subs": accepted,
-            "preview_url": (
-                f"/api/stacks/{stack_id}/live/preview.jpg?v={version}&t={live_preview_token(stack_id)}"
-            ),
+            "preview_url": preview["preview_url"],
+            "raw_preview_url": preview["raw_preview_url"],
+            "processed_preview_url": preview["processed_preview_url"],
+            "preview_view": preview["preview_view"],
             "preview_updated_at": updated_at,
         })
     return {
@@ -595,6 +664,7 @@ def _status(state: HostState) -> dict:
         },
         "asiair": asiair,
         "ingest": _ingest_status(asiair, sink, sink_obj),
+        "postprocess": _postprocess_view(state),
         "stacks": stacks,
     }
 
@@ -1063,6 +1133,40 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _save_party_config(state, body.name, body.target)
         _push_import(state)
         return {"party": _party_view(state)}
+
+    @app.get("/host/api/party/postprocess")
+    def get_postprocess(request: Request):
+        _require_admin(state, request)
+        return _postprocess_body(state)
+
+    @app.put("/host/api/party/postprocess")
+    def put_postprocess(body: PostprocessBody, request: Request):
+        _require_admin(state, request)
+        if not state.party or state.party.get("status") != "open":
+            raise HTTPException(status_code=409, detail="Open a party before changing the live view.")
+        from app.engine.postprocess.settings import apply_patch, party_settings, store_party_settings, write_stack_settings
+        current = party_settings(state.config, state.party.get("id"))
+        patch = body.model_dump(exclude_unset=True) if hasattr(body, "model_dump") else body.dict(exclude_unset=True)
+        try:
+            updated = apply_patch(current, patch)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        store_party_settings(state.config, state.party.get("id"), updated)
+        from host.core.config import save_config
+        save_config(state.config_path, state.config)
+        try:
+            state.config_mtime = state.config_path.stat().st_mtime
+        except OSError:
+            pass
+        root = _party_stack_root(state)
+        if root is not None:
+            try:
+                write_stack_settings(root, updated)
+                from app.engine.postprocess.publish import schedule_publish
+                schedule_publish(root)
+            except OSError as exc:
+                raise HTTPException(status_code=500, detail="The live view settings could not be saved.") from exc
+        return _postprocess_body(state)
 
     @app.post("/host/api/party/end")
     def end_party(request: Request):

@@ -5,7 +5,7 @@ import { isManualAddress } from "./format.js";
 import { bindInvites, clearInviteSecrets, refreshInvites, resetInviteList } from "./invites.js";
 import { bindNetwork, renderNetwork, resetNetwork } from "./network.js";
 import { createGeneration, nextDelay } from "./poll.js";
-import { bindParty, loadParty, renderStacks } from "./stacks.js";
+import { bindLiveView, bindParty, loadParty, paintLiveView, renderStacks } from "./stacks.js";
 import { renderHeader } from "./status.js";
 
 let pollTimer = 0;
@@ -43,6 +43,7 @@ function boot() {
     });
   });
   bindNetwork(onLan, onTunnel);
+  bindLiveView();
   bindParty(async (party) => {
     if (latest && party) {
       latest.party = party;
@@ -215,6 +216,7 @@ function renderAll(status) {
   renderAsiair(status.asiair || {}, status.ingest || {}, stacked, Date.now());
   renderNetwork(status.network || {});
   renderStacks(status.stacks || [], Date.now(), status.party || null);
+  paintLiveView(status.postprocess || null);
   paintChecklist(status);
   paintPills(status);
 }

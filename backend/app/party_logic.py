@@ -738,6 +738,14 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     rendered, quick, full_subs, preview_subs, before, updated_at = 0, False, None, None, None, None
                 has_preview = (d / "outputs" / "preview.png").exists() and (accepted > 0 or quick) and rendered > 0
                 calib = _calibration_counts(d)
+                try:
+                    from .engine.postprocess.urls import choose_live_preview
+                    choice = choose_live_preview(st["id"], d, rendered) if has_preview else None
+                except Exception:
+                    choice = None
+                preview_url = live_preview_url(st["id"], rendered) if has_preview else None
+                if choice is not None:
+                    preview_url = choice["preview_url"]
                 best = {
                     "name": st["name"],
                     "engine_stack_id": st["id"],
@@ -749,7 +757,10 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
-                    "preview_url": live_preview_url(st["id"], rendered) if has_preview else None,
+                    "preview_url": preview_url,
+                    "raw_preview_url": choice["raw_preview_url"] if choice else preview_url,
+                    "processed_preview_url": choice["processed_preview_url"] if choice else None,
+                    "preview_view": choice["preview_view"] if choice else "raw",
                     # fullscreen zoom: the full-resolution master, versioned by when the engine last integrated it
                     "full_url": (f"{live_full_url(st['id'])}&m={int((d / 'outputs' / 'master_linear.npy').stat().st_mtime)}"
                                  if has_preview and (d / "outputs" / "master_linear.npy").exists() else None),
