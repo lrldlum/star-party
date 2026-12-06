@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 import logging
@@ -62,6 +63,47 @@ from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
 log = logging.getLogger(__name__)
+
+# Set when a live preview has been written and the manifest has live_preview. Tests wait on this
+# instead of sleeping until last_render moves (integrate() bumps that too).
+_preview_cv = threading.Condition()
+_preview_note: dict[str, int] = {}
+
+
+def _preview_key(root) -> str:
+    return str(Path(root).resolve())
+
+
+def note_live_preview(root, subs: int) -> None:
+    with _preview_cv:
+        _preview_note[_preview_key(root)] = int(subs)
+        _preview_cv.notify_all()
+
+
+def wait_for_live_preview(root, subs: int, timeout: float = 120.0) -> dict:
+    """Block until a published live preview includes at least ``subs`` lights, then return the manifest.
+
+    Wakes on ``note_live_preview``, not on a timer. ``timeout`` is only the failure bound.
+    """
+    key = _preview_key(root)
+    deadline = time.monotonic() + timeout
+    while True:
+        with _preview_cv:
+            remaining = deadline - time.monotonic()
+            ready = _preview_note.get(key, 0) >= subs
+            if not ready:
+                if remaining <= 0 or not _preview_cv.wait(remaining):
+                    raise TimeoutError(f"live preview did not reach {subs} subs")
+                continue
+        manifest = json.loads(Path(root).joinpath("manifest.json").read_text())
+        got = int((manifest.get("live_preview") or {}).get("subs") or 0)
+        preview = Path(root) / "outputs" / "preview.png"
+        if got >= subs and preview.is_file():
+            return manifest
+        with _preview_cv:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not _preview_cv.wait(remaining):
+                raise TimeoutError(f"live preview did not reach {subs} subs")
 
 FULL_CAL = {"bias", "dark", "flat"}  # a light calibrated on arrival with all three needs no kept raw
 
@@ -1655,7 +1697,10 @@ class StackSession:
                 if i in self.m["subs"]:
                     self.m["subs"][i]["integrated"] = True
         self.write_preview(image)
-        self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
+        with self._locked():
+            if self.m.get("live_preview"):
+                self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
+        note_live_preview(self.root, len(ids))
         return self.m["live_preview"]
 
     def quick_preview(self, path: str | Path, member_id: str | None = None) -> dict | None:
