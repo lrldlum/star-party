@@ -1,0 +1,28 @@
+{
+  "product": "astro",
+  "init": "2026120618",
+  "dataseries": [
+    {
+      "timepoint": 4,
+      "cloudcover": 1,
+      "seeing": 2,
+      "transparency": 2,
+      "lifted_index": -1,
+      "rh2m": 8,
+      "wind10m": {"direction": "W", "speed": 2},
+      "temp2m": 8,
+      "prec_type": "none"
+    },
+    {
+      "timepoint": 7,
+      "cloudcover": 8,
+      "seeing": 7,
+      "transparency": 6,
+      "lifted_index": -4,
+      "rh2m": 14,
+      "wind10m": {"direction": "NW", "speed": 5},
+      "temp2m": 6,
+      "prec_type": "none"
+    }
+  ]
+}

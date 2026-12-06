@@ -806,8 +806,11 @@ def save_location(body: LocationBody, request: Request):
         viewer = _viewer(db, request, required=True)
         viewer.latitude = body.latitude
         viewer.longitude = body.longitude
+        from .bortle import bortle_card, on_location_saved
+
+        on_location_saved(viewer)
         db.commit()
-        return {"latitude": viewer.latitude, "longitude": viewer.longitude}
+        return {"latitude": viewer.latitude, "longitude": viewer.longitude, "bortle": bortle_card(viewer)}
     finally:
         db.close()
 

@@ -8,7 +8,23 @@ from .models import Sub, Target, TargetMaster, User
 
 
 def user_public(user: User) -> dict:
-    return {"id": user.id, "email": user.email, "display_name": user.display_name, "share_consent": user.share_consent}
+    from .bortle import bortle_card
+
+    sky = bortle_card(user)
+    return {
+        "id": user.id,
+        "email": user.email,
+        "display_name": user.display_name,
+        "share_consent": user.share_consent,
+        "latitude": user.latitude,
+        "longitude": user.longitude,
+        "bortle": sky["bortle"],
+        "bortle_source": sky["source"],
+        "sqm": sky["sqm"],
+        "bortle_location": sky["location"],
+        "estimated_sqm": sky["estimated_sqm"],
+        "bortle_method": sky["method"],
+    }
 
 
 def sub_public(db: Session, sub: Sub) -> dict:

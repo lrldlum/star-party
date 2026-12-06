@@ -67,6 +67,11 @@ app.include_router(library_router)
 from .enhance_routes import router as enhance_router  # noqa: E402
 
 app.include_router(enhance_router)
+from .sky_routes import router as sky_router  # noqa: E402
+from .profile_routes import router as profile_router  # noqa: E402
+
+app.include_router(sky_router)
+app.include_router(profile_router)
 
 
 @app.on_event("startup")

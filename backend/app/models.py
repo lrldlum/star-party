@@ -21,6 +21,14 @@ class User(Base):
     share_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Bortle class shown on the profile and member cards. source is auto (from the site),
+    # manual (the member typed a class) or sqm (derived from a Sky Quality Meter reading).
+    # Manual wins over SQM, and SQM wins over the automatic estimate.
+    bortle: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bortle_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    sqm: Mapped[float | None] = mapped_column(Float, nullable=True)  # mag/arcsec², optional measurement
+    bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
+    bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -194,6 +202,10 @@ class Party(Base):
     target_label: Mapped[str | None] = mapped_column(String(160), nullable=True)
     # Party name (Nov 22 2026): optional at creation, defaults to "<target> · <date>", host can rename.
     name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Observing site for the sky forecast. Copied from the host at creation; the forecast
+    # falls back to the host's current site when these are still empty.
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class Nomination(Base):

@@ -1,0 +1,96 @@
+"""Sky checker.
+
+GET /api/sky/forecast?lat&lon[&ra&dec][&nights]
+    Hourly go/no-go for any site. Signed-in users. nights is 1–4 (default 3).
+    ra and dec are degrees; when both are set, each hour includes the target altitude.
+
+GET /api/parties/{id}/sky/forecast
+    Same forecast at the party's location (the party's own lat/lon, else the host's).
+    Party members only. ra and dec default to the party's target.
+
+GET /api/parties/{id}/sky is already the frame-overlay view (every member's FOV).
+This forecast lives under /sky/forecast so that screen keeps working, including
+for a party that does not have a stack yet.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Query, Request
+
+from .db import session
+from .models import Party, Target, User
+from .party_logic import party_member
+from .security import resolve_user
+from .sky.forecast import build_forecast
+
+router = APIRouter(tags=["sky"])
+
+
+def _viewer(db, request: Request) -> User:
+    return resolve_user(db, request, required=True)
+
+
+def _run(lat: float, lon: float, ra: float | None, dec: float | None, nights: int) -> dict:
+    try:
+        return build_forecast(lat, lon, ra=ra, dec=dec, nights=nights)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/api/sky/forecast")
+def sky_forecast(
+    request: Request,
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    ra: float | None = None,
+    dec: float | None = None,
+    nights: int = Query(3, ge=1, le=4),
+):
+    db = session()
+    try:
+        _viewer(db, request)
+    finally:
+        db.close()
+    return _run(lat, lon, ra, dec, nights)
+
+
+def party_coordinates(db, party: Party) -> tuple[float, float, str]:
+    if party.latitude is not None and party.longitude is not None:
+        return float(party.latitude), float(party.longitude), "party"
+    host = db.get(User, party.host_user_id)
+    if host is not None and host.latitude is not None and host.longitude is not None:
+        return float(host.latitude), float(host.longitude), "host"
+    raise HTTPException(
+        status_code=422,
+        detail="This party has no location yet. The host can set one on their profile.",
+    )
+
+
+@router.get("/api/parties/{party_id}/sky/forecast")
+def party_sky_forecast(
+    party_id: int,
+    request: Request,
+    ra: float | None = None,
+    dec: float | None = None,
+    nights: int = Query(3, ge=1, le=4),
+):
+    db = session()
+    try:
+        viewer = _viewer(db, request)
+        party = db.get(Party, party_id)
+        if party is None:
+            raise HTTPException(status_code=404, detail="No such star party.")
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party to see its sky forecast.")
+        lat, lon, source = party_coordinates(db, party)
+        target = db.get(Target, party.target_id) if party.target_id else None
+        if ra is None and dec is None and target is not None:
+            ra, dec = target.center_ra, target.center_dec
+        out = _run(lat, lon, ra, dec, nights)
+        out["party_id"] = party.id
+        out["location"]["source"] = source
+        if target is not None and out.get("target"):
+            out["target"]["name"] = target.name
+        return out
+    finally:
+        db.close()

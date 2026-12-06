@@ -73,6 +73,8 @@ def ensure_party(db: Session, host: User) -> Party:
         status="voting",
         night_label=_night_label(),
         vote_closes_at=utcnow() + timedelta(hours=3),
+        latitude=host.latitude,
+        longitude=host.longitude,
     )
     db.add(party)
     db.flush()
@@ -126,7 +128,8 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     from .models import PartyMember
 
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
-                  vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))))
+                  vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
+                  latitude=host.latitude, longitude=host.longitude)
     db.add(party)
     db.flush()
     db.add(PartyMember(party_id=party.id, user_id=host.id))
@@ -414,6 +417,11 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             if viewer and viewer.latitude is not None
             else None
         ),
+        "location": (
+            {"latitude": party.latitude, "longitude": party.longitude}
+            if party.latitude is not None and party.longitude is not None
+            else None
+        ),
         "stack": party_stack_summary(target, party.id),
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
@@ -577,11 +585,14 @@ def _party_members_basic(db: Session, party: Party) -> list[dict]:
         if user.id in seen:
             continue
         seen.add(user.id)
+        from .bortle import bortle_card
+
         entry = {
             "id": user.id,
             "display_name": user.display_name,
             "is_host": user.id == party.host_user_id,
             "joined_at": pm.joined_at.isoformat() if pm.joined_at else None,
+            "bortle": bortle_card(user),
         }
         if entry["is_host"]:
             host_entry = entry
@@ -590,11 +601,14 @@ def _party_members_basic(db: Session, party: Party) -> list[dict]:
     if host_entry is None and party.host_user_id is not None:
         host = db.get(User, party.host_user_id)
         if host is not None:
+            from .bortle import bortle_card
+
             host_entry = {
                 "id": host.id,
                 "display_name": host.display_name,
                 "is_host": True,
                 "joined_at": party.created_at.isoformat() if party.created_at else None,
+                "bortle": bortle_card(host),
             }
     return ([host_entry] if host_entry is not None else []) + members
 

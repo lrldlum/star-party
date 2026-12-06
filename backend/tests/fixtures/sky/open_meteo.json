@@ -1,0 +1,19 @@
+{
+  "hourly": {
+    "time": [
+      "2026-12-06T22:00",
+      "2026-12-06T23:00",
+      "2026-12-07T00:00"
+    ],
+    "cloud_cover": [10, 90, 40],
+    "cloud_cover_low": [0, 80, 20],
+    "cloud_cover_mid": [5, 30, 20],
+    "cloud_cover_high": [10, 10, 15],
+    "relative_humidity_2m": [60, 96, 75],
+    "dew_point_2m": [1.0, 8.0, 3.0],
+    "temperature_2m": [8.0, 8.2, 7.0],
+    "wind_speed_10m": [3.0, 15.0, 6.0],
+    "wind_gusts_10m": [5.0, 22.0, 9.0],
+    "visibility": [40000, 4000, 20000]
+  }
+}

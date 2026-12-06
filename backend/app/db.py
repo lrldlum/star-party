@@ -32,6 +32,11 @@ def init_db() -> None:
     with _engine_obj.begin() as conn:
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle INTEGER"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_source VARCHAR(16)"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS sqm DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_latitude DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_longitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE targets ADD COLUMN IF NOT EXISTS previous_preview_key VARCHAR(240)"))
         conn.execute(text("ALTER TABLE subs ADD COLUMN IF NOT EXISTS channel VARCHAR(8)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_subs_channel ON subs (channel)"))
@@ -41,6 +46,8 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS target_label VARCHAR(160)"))
         # Party names (Nov 22 2026); existing parties get "<target> · <date>" below.
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS name VARCHAR(80)"))
+        conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
         # Chat: client message id, so a resend after a reconnect is stored once (Nov 22 2026).
         conn.execute(text("ALTER TABLE party_messages ADD COLUMN IF NOT EXISTS client_id VARCHAR(64)"))
         # Rig photos as avatars (rig-avatars SPEC 1.5, Nov 24 2026). Nullable: rigs without a photo show the badge.

@@ -1,12 +1,21 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-28 03:00 UTC (cuda-stacker QA eb4ece1 M1-M3 nits, off-live, not deployed)
+Last updated: 2026-12-06 (sky forecast + profile Bortle, branch cursor/sky-forecast-bortle-8984, not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
 https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up Android.
+The sky checker and profile Bortle number are backend-only until the owner approves mockups.
+Do not deploy them and do not touch the live server.
 
 ## Tried
+- **Sky forecast and Bortle (2026-12-06), not deployed.** Backend only, on
+  `cursor/sky-forecast-bortle-8984`. `GET /api/sky/forecast` and
+  `GET /api/parties/{id}/sky/forecast`. The existing `GET /api/parties/{id}/sky`
+  stays the frame overlay. Open-Meteo + 7Timer, astropy moon/twilight, Bortle from
+  SQM / manual / a Natural Earth population model. Licenses in `docs/sky_data_licenses.md`.
+  The Falchi World Atlas is not bundled (CC BY-NC, and the raster is request-only).
+  Tests: `tests/test_sky_forecast.py` and `tests/test_bortle_profile.py` (35 passed, no network).
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).
   - Cloudflare deletes a quick tunnel while the box is frozen ('Unauthorized: Tunnel not found'), so every outage
@@ -101,7 +110,9 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   /workspace/astro/backups/predeploy-v5-20261124_125520/README.txt (v5 engine).
 
 ## Next
-1. **Deploy `retention-keep` only after Justin's OK (via Chief Of Staff).** Live stays on 5f0ef89 until then.
+1. **Sky checker and Bortle are on this branch and are not deployed.** Mockups are still waiting on the owner.
+   This session does not merge the PR and does not touch the live server.
+2. **Deploy `retention-keep` only after Justin's OK (via Chief Of Staff).** Live stays on 5f0ef89 until then.
    Command: `bash /workspace/astro/deploy-tools-retention-keep/deploy.sh`. Then
    `bash /workspace/astro/deploy-tools-retention-keep/dry-run-keep.sh`. Rollback:
    `bash /workspace/astro/deploy-tools-retention-keep/rollback.sh`. Deadline: 11:12 AM ET on Nov 27.
