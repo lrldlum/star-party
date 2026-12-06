@@ -129,7 +129,7 @@ def _catalog_for(wcs, shape, context: dict):
     if not cache:
         return None
     from .gaia import cone
-    return cone(ra, dec, radius, Path(cache), network=bool(context.get("network", True)))
+    return cone(ra, dec, radius, Path(cache), network=bool(context.get("network", False)))
 
 
 def _field_center(wcs, shape):
