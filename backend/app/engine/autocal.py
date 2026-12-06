@@ -46,8 +46,13 @@ def detect_dither(offsets) -> dict:
     median = float(np.median(shifts)) if shifts else None
     positions, spread = _cluster_spread(pts, DITHER_CLUSTER_PX)
     jumps = sum(1 for step in shifts if step >= DITHER_MEDIAN_SHIFT_PX)
-    settled = positions >= DITHER_MIN_POSITIONS and spread >= DITHER_MEDIAN_SHIFT_PX and jumps >= max(2, positions - 1)
-    every_frame = median is not None and median >= DITHER_MEDIAN_SHIFT_PX and positions >= DITHER_MIN_POSITIONS
+    # A steady walk (2 px every frame, always the same way) has many places and a large
+    # median step, but it never turns around or comes back. That is guiding drift, not a dither.
+    wandered = _turns_or_revisits(pts)
+    settled = (positions >= DITHER_MIN_POSITIONS and spread >= DITHER_MEDIAN_SHIFT_PX
+               and jumps >= max(2, positions - 1) and wandered)
+    every_frame = (median is not None and median >= DITHER_MEDIAN_SHIFT_PX
+                   and positions >= DITHER_MIN_POSITIONS and wandered)
     if frames < DITHER_MIN_FRAMES:
         status = "unknown"
     elif settled or every_frame:
@@ -76,6 +81,34 @@ def sensor_shift(matrix, width: int | None = None, height: int | None = None) ->
         cx, cy = (int(width) - 1) / 2.0, (int(height) - 1) / 2.0
         return (a * cx + b * cy + tx - cx, c * cx + d * cy + ty - cy)
     return (tx, ty)
+
+
+def _turns_or_revisits(pts: list[tuple[float, float]]) -> bool:
+    """True when the track changes direction, or a later frame returns to an earlier place.
+
+    A colinear monotonic walk (every step the same way) is not a dither, even when each
+    step is several pixels. Sub-pixel steps are ignored so a dwell's guiding noise does
+    not look like a turn.
+    """
+    steps = []
+    for i in range(len(pts) - 1):
+        dx = pts[i + 1][0] - pts[i][0]
+        dy = pts[i + 1][1] - pts[i][1]
+        if dx * dx + dy * dy >= 0.25:
+            steps.append((dx, dy))
+    for a, b in zip(steps, steps[1:]):
+        na = (a[0] * a[0] + a[1] * a[1]) ** 0.5
+        nb = (b[0] * b[0] + b[1] * b[1]) ** 0.5
+        if na < 1e-9 or nb < 1e-9:
+            continue
+        if (a[0] * b[0] + a[1] * b[1]) / (na * nb) < 0.5:
+            return True
+    for i in range(2, len(pts)):
+        p = pts[i]
+        for q in pts[:i - 1]:
+            if (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 <= DITHER_CLUSTER_PX ** 2:
+                return True
+    return False
 
 
 def _cluster_spread(pts: list[tuple[float, float]], tol: float) -> tuple[int, float]:

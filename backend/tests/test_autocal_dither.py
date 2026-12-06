@@ -72,6 +72,24 @@ def test_a_dither_that_sits_for_several_frames_is_still_dithering():
     assert got["status"] == "dithering"
 
 
+def test_a_steady_two_pixel_walk_is_not_dithering():
+    """A uniform walk of 2 px per frame has many places and a large median step, but it never turns."""
+    walk = [(i * 2.0, 0.0) for i in range(12)]
+    got = detect_dither(walk)
+    assert got["median_shift_px"] >= DITHER_MEDIAN_SHIFT_PX
+    assert got["positions"] >= DITHER_MIN_POSITIONS
+    assert got["status"] == "not_dithering"
+
+
+def test_two_places_are_not_enough_for_a_dither():
+    """IC 342's 10-frame subset: two places is under the minimum, so no hot-pixel map."""
+    parked = [(0.0, 0.0)] * 5 + [(6.0, 1.0)] * 5
+    got = detect_dither(parked)
+    assert got["positions"] == 2
+    assert got["positions"] < DITHER_MIN_POSITIONS
+    assert got["status"] == "not_dithering"
+
+
 def test_guiding_drift_is_not_a_dither():
     """A steady sub-pixel walk crosses the frame but never jumps to a new place."""
     drift = [(i * 0.5, i * 0.1) for i in range(40)]
@@ -263,6 +281,25 @@ def test_toggle_route_stores_the_choice_on_the_manifest(tmp_path, monkeypatch):
     auto = client.post(f"/api/stacks/{sid}/calibration/autocal", json={"rig": "asiair", "enabled": None},
                        headers={"x-test-user": "1"})
     assert auto.status_code == 200 and auto.json()["toggle"] == "auto"
+
+
+def test_member_and_rig_ids_cannot_escape_the_session_dir(tmp_path):
+    """``../`` is not a member or a rig. ``..`` matches the character class but still must not leave calib/."""
+    from app.engine.session import SessionError
+
+    outside = tmp_path / "secret.txt"
+    outside.write_text("keep")
+    s = _session(tmp_path)
+    with pytest.raises(SessionError):
+        s.join("../evil")
+    with pytest.raises(SessionError):
+        s.set_calibration("../evil", "asiair")
+    with pytest.raises(SessionError):
+        s.set_calibration("1", "../rig")
+    with pytest.raises(SessionError):
+        s._calib_dir("..", "asiair")
+    assert outside.read_text() == "keep"
+    assert list(tmp_path.rglob("master_*.fits")) == []
 
 
 @pytest.mark.parametrize("name", ["master_synth_bias.fits", "master_synth_flat.fits", "master_synth_hot.fits"])

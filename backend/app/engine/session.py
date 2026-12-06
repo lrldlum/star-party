@@ -543,9 +543,26 @@ class StackSession:
         self.m["events"] = self.m["events"][-500:]
 
     # ------------------------------------------------------------ members
+    def _path_id(self, value: str, label: str) -> str:
+        """A member or rig id safe to use as one path segment. ``../`` and ``..`` do not pass."""
+        text = str(value or "")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", text) or text in {".", ".."}:
+            raise SessionError(f"{label} must be letters, digits, dot, dash or underscore", 422)
+        return text
+
+    def _calib_dir(self, member_id: str, rig: str) -> Path:
+        """``calib/<member>/<rig>`` after the ids are checked, and only if it stays under this session."""
+        member_id = self._path_id(member_id, "member")
+        rig = self._path_id(rig, "rig")
+        root = (self.root / "calib").resolve()
+        folder = (root / member_id / rig).resolve()
+        if folder != root and root not in folder.parents:
+            raise SessionError("calibration path escapes the session", 422)
+        return folder
+
     def join(self, member_id: str, display_name: str | None = None, host: bool = False, rig: dict | None = None) -> dict:
         """``rig``: snapshot of the member's chosen Profile rig (rigs.snapshot), used for their subs and Sky frame."""
-        member_id = str(member_id)
+        member_id = self._path_id(member_id, "member")
         with self._locked():
             mem = self.m["members"].get(member_id)
             if mem is None:
@@ -616,11 +633,12 @@ class StackSession:
     def set_calibration(self, member_id: str, rig: str = "default", bias=None, darks=None, flats=None,
                         dark_flats=None, bayer: bool = True) -> dict:
         from .master_library import find_masters, frame_meta, provenance, write_provenance, copy_master
-        member_id = str(member_id)
+        member_id = self._path_id(member_id, "member")
+        rig = self._path_id(rig, "rig")
         if member_id not in self.m["members"]:
             raise SessionError("join the stack first", 403)
         self._refuse_if_cleared()
-        folder = self.root / "calib" / member_id / rig
+        folder = self._calib_dir(member_id, rig)
         folder.mkdir(parents=True, exist_ok=True)
         before = self.m["calibration"].get(member_id, {}).get(rig) or {}
         # QA P2-B: flat darks uploaded with this stack must match the flats like library ones (exposure within 0.5 %
@@ -705,10 +723,11 @@ class StackSession:
         """QA 263bb4b P2-2a: take matching masters from this member's earlier stack (master_library.find_masters).
         Kinds that already have frames in this stack are left alone. Returns kind -> where it came from."""
         from .master_library import copy_master, provenance, write_provenance
-        member_id = str(member_id)
+        member_id = self._path_id(member_id, "member")
+        rig = self._path_id(rig, "rig")
         if member_id not in self.m["members"]:
             raise SessionError("join the stack first", 403)
-        folder = self.root / "calib" / member_id / rig
+        folder = self._calib_dir(member_id, rig)
         folder.mkdir(parents=True, exist_ok=True)
         taken = {}
         for kind, f in found.items():
@@ -750,11 +769,10 @@ class StackSession:
 
         On does not override a real bias, dark, flat, or flat dark: those always win, and synthetic
         files are not applied. Off never applies them."""
-        member_id = str(member_id)
+        member_id = self._path_id(member_id, "member")
+        rig = self._path_id(rig, "rig")
         if member_id not in self.m["members"]:
             raise SessionError("join the stack first", 403)
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", rig or ""):
-            raise SessionError("rig must be letters, digits, dot, dash or underscore", 422)
         if enabled is not None and not isinstance(enabled, bool):
             raise SessionError("enabled must be true, false, or null", 422)
         with self._locked():
