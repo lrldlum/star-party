@@ -70,6 +70,44 @@ def test_gradient_residual_drops_and_input_is_unchanged():
     assert float(np.nanmax(out[..., 0])) > float(np.nanmedian(out[..., 0])) + 100
 
 
+def test_extended_galaxy_is_not_eaten_by_the_background_fit():
+    """Fail-before: a low-order fit treats faint arms as sky and digs a dark ring.
+    Pass-after: the ring stays within about 1 sigma of the corner sky, and the core remains.
+    """
+    rng = np.random.default_rng(2)
+    h, w = 220, 260
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    x = xx / (w - 1)
+    y = yy / (h - 1)
+    base = 90.0 + 80.0 * x + 20.0 * y + 15.0 * x * x
+    cy, cx = h / 2.0, w / 2.0
+    r2 = (yy - cy) ** 2 + (xx - cx) ** 2
+    arms = 45.0 * np.exp(-r2 / (2 * 48.0 ** 2))
+    core = 250.0 * np.exp(-r2 / (2 * 10.0 ** 2))
+    plane = base + arms + core + rng.normal(0, 0.6, (h, w))
+    for sx, sy, amp in ((24, 28, 280), (230, 36, 320), (30, 190, 240)):
+        plane = plane + amp * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * 1.5 ** 2))
+    image = np.repeat(plane[..., None], 3, axis=2).astype(np.float32)
+    original = image.copy()
+    out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2, "method": "polynomial"})
+    done = out[..., 0]
+    corners = np.concatenate([
+        done[:22, :22].ravel(), done[:22, -22:].ravel(), done[-22:, :22].ravel(), done[-22:, -22:].ravel(),
+    ])
+    sky = float(np.median(corners))
+    sigma = 1.4826 * float(np.median(np.abs(corners - sky)))
+    rr = np.hypot(yy - cy, xx - cx)
+    ring = (rr >= 32) & (rr < 55)
+    local = float(np.median(done[ring]))
+    # The uncorrected arms sit ~25 above the sky. A fit that swallows them leaves the ring
+    # at or below the sky. The guard keeps it from going more than ~1 sigma under.
+    assert local >= sky - 1.25 * max(sigma, 1e-3)
+    assert float(np.median(done[rr < 8])) > sky + 80
+    assert report["channels"][0]["fitted"] is True
+    assert np.array_equal(image, original)
+    assert _column_slope(done) < _column_slope(plane) * 0.35
+
+
 def test_rbf_gradient_also_flattens():
     image = _gradient_frame()
     before = _column_slope(image[..., 1])

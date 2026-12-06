@@ -37,21 +37,24 @@ def extract_background(image: np.ndarray, step: dict | None = None, context: dic
     h, w = rgb.shape[:2]
     for c in range(3):
         plane = rgb[..., c]
-        fit = _fit_channel(plane, order=order, method=method)
+        fit = _fit_channel(plane, order=order, method=method, strength=strength)
         if fit is None:
             report["channels"].append({"fitted": False})
             continue
-        coef, sky, samples = fit
+        coef, sky, samples, guard = fit
         report["channels"].append({
             "fitted": True,
             "sky": sky,
             "samples": samples,
+            "guard": None if guard is None else round(float(guard["factor"]), 4),
             "terms": int(coef.size) if isinstance(coef, np.ndarray) else 0,
         })
         for y0 in range(0, h, STRIP_ROWS):
             y1 = min(h, y0 + STRIP_ROWS)
             model = _evaluate(coef, y0, y1, h, w, order, method)
             delta = model - np.float32(sky)
+            if guard is not None and guard["factor"] < 0.999:
+                delta = delta * _guard_atten(y0, y1, w, guard)
             updated = _subtract(plane[y0:y1], delta, strength)
             finite = np.isfinite(plane[y0:y1])
             updated = np.where(finite, updated, plane[y0:y1])
@@ -67,21 +70,33 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
     return np.array(src[..., :3], dtype=np.float32, copy=True)
 
 
-def _fit_channel(plane: np.ndarray, *, order: int, method: str):
-    xs, ys, vs = _grid_samples(plane)
-    if vs is None or vs.size < 8:
+def _fit_channel(plane: np.ndarray, *, order: int, method: str, strength: float):
+    sampled = _grid_samples(plane)
+    if sampled is None:
+        return None
+    xs, ys, vs, geom = sampled
+    if vs.size < 8:
         return None
     coef, keep = _clip_and_fit(xs, ys, vs, order)
     if coef is None or int(keep.sum()) < 8:
         return None
     sky = float(np.median(vs[keep]))
-    if method == "rbf":
-        return ("rbf", xs[keep], ys[keep], vs[keep]), sky, int(keep.sum())
-    return coef, sky, int(keep.sum())
+    guard = _guard_factor(plane, coef, sky, order, geom, strength)
+    packed = ("rbf", xs[keep], ys[keep], vs[keep]) if method == "rbf" else coef
+    return packed, sky, int(keep.sum()), guard
 
 
-def _grid_samples(plane: np.ndarray, tiles: int = 16, star_sigma: float = 3.0):
+def _grid_samples(plane: np.ndarray, tiles: int = 24, star_sigma: float = 3.0):
+    """Sky samples on a grid.
+
+    A tile is kept only when it is not a star and not part of an extended
+    object. Stars come from a high-pass map, dilated. The object comes from a
+    smoothed detection map; its bounding ellipse, scaled to that extent, is
+    excluded so faint outer light cannot enter the fit. Residuals of the
+    polynomial are sigma-clipped afterwards.
+    """
     h, w = plane.shape
+    stars, obj, geom = _object_masks(plane)
     tiles_y = max(4, min(tiles, h // 8))
     tiles_x = max(4, min(tiles, w // 8))
     th = max(1, h // tiles_y)
@@ -93,6 +108,14 @@ def _grid_samples(plane: np.ndarray, tiles: int = 16, star_sigma: float = 3.0):
             x0 = ix * tw
             y1 = h if iy == tiles_y - 1 else (iy + 1) * th
             x1 = w if ix == tiles_x - 1 else (ix + 1) * tw
+            yc = (y0 + y1 - 1) / 2.0
+            xc = (x0 + x1 - 1) / 2.0
+            if geom is not None and _inside_object(yc, xc, geom):
+                continue
+            if stars is not None and float(stars[y0:y1, x0:x1].mean()) > 0.02:
+                continue
+            if obj is not None and float(obj[y0:y1, x0:x1].mean()) > 0.05:
+                continue
             tile = plane[y0:y1, x0:x1]
             finite = tile[np.isfinite(tile)]
             if finite.size < 9:
@@ -107,14 +130,145 @@ def _grid_samples(plane: np.ndarray, tiles: int = 16, star_sigma: float = 3.0):
                     bg = finite[keep]
                 elif float(star.mean()) > 0.05:
                     continue
-            yc = (y0 + y1 - 1) / 2.0
-            xc = (x0 + x1 - 1) / 2.0
             ys.append(_coord(yc, h))
             xs.append(_coord(xc, w))
             vs.append(float(np.median(bg)))
     if len(vs) < 8:
+        return None
+    return np.asarray(xs, np.float64), np.asarray(ys, np.float64), np.asarray(vs, np.float64), geom
+
+
+def _object_masks(plane: np.ndarray):
+    """Dilated star mask, extended-object mask, and the object's scaled ellipse."""
+    from scipy.ndimage import binary_dilation, binary_opening, gaussian_filter, label
+
+    h, w = plane.shape
+    work = np.array(plane, dtype=np.float32, copy=True)
+    finite = np.isfinite(work)
+    if not finite.any():
         return None, None, None
-    return np.asarray(xs, np.float64), np.asarray(ys, np.float64), np.asarray(vs, np.float64)
+    if not finite.all():
+        work[~finite] = float(np.median(work[finite]))
+    _sky, mad = _low_sky(work)
+    mad = max(mad, 1e-6)
+    hp = work - gaussian_filter(work, 2.0)
+    hp_mad = 1.4826 * float(np.median(np.abs(hp - np.median(hp))))
+    stars = hp > 5.0 * max(hp_mad, 1e-6)
+    stars = binary_dilation(stars, iterations=max(2, min(h, w) // 80))
+    # A gradient is in both smooths, so it cancels. A galaxy is in the medium
+    # smooth and not in the wider one, so it remains.
+    medium_sigma = max(2.0, min(h, w) / 40.0)
+    wide_sigma = max(6.0, min(h, w) / 8.0)
+    bump = gaussian_filter(work, medium_sigma) - gaussian_filter(work, wide_sigma)
+    bump_mad = 1.4826 * float(np.median(np.abs(bump - np.median(bump))))
+    extended = bump > 3.0 * max(bump_mad, 1e-6)
+    extended = binary_opening(extended, iterations=max(1, int(medium_sigma // 3)))
+    sigma = medium_sigma
+    labels, n = label(extended)
+    min_area = max(48, int(0.004 * h * w))
+    best = None
+    best_area = 0
+    for i in range(1, int(n) + 1):
+        comp = labels == i
+        area = int(comp.sum())
+        if area > best_area:
+            best_area = area
+            best = comp
+    obj = None
+    geom = None
+    if best is not None and best_area >= min_area:
+        obj = binary_dilation(best, iterations=max(2, int(sigma // 3)))
+        ys, xs = np.nonzero(best)
+        geom = {
+            "cy": float(0.5 * (ys.min() + ys.max())),
+            "cx": float(0.5 * (xs.min() + xs.max())),
+            "ry": float(max(4.0, 0.5 * (ys.max() - ys.min()) * 1.2)),
+            "rx": float(max(4.0, 0.5 * (xs.max() - xs.min()) * 1.2)),
+            "mad": float(mad),
+        }
+    return stars, obj, geom
+
+
+def _low_sky(plane: np.ndarray) -> tuple[float, float]:
+    """Sky level from the faint quartile of block medians, so a galaxy does not set it."""
+    h, w = plane.shape
+    by = max(4, h // 12)
+    bx = max(4, w // 12)
+    meds = []
+    for y0 in range(0, h - by + 1, by):
+        for x0 in range(0, w - bx + 1, bx):
+            tile = plane[y0:y0 + by, x0:x0 + bx]
+            tile = tile[np.isfinite(tile)]
+            if tile.size:
+                meds.append(float(np.median(tile)))
+    if not meds:
+        med = float(np.median(plane))
+        return med, 1.4826 * float(np.median(np.abs(plane - med)))
+    meds = np.asarray(meds)
+    sky = float(np.percentile(meds, 25))
+    mad = 1.4826 * float(np.median(np.abs(meds - np.median(meds))))
+    return sky, max(mad, 1e-6)
+
+
+def _inside_object(y: float, x: float, geom: dict) -> bool:
+    return ((y - geom["cy"]) / geom["ry"]) ** 2 + ((x - geom["cx"]) / geom["rx"]) ** 2 <= 1.0
+
+
+def _guard_factor(plane, coef, sky: float, order: int, geom, strength: float) -> dict | None:
+    """Scale the model near the target so the local background stays within ~1σ of the sky.
+
+    ``factor`` is 1 when the fit is already safe. Lower means the subtraction
+    around the object is reduced. The corners keep the full model.
+    """
+    if geom is None or coef is None:
+        return None
+    h, w = plane.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    ell = ((yy - geom["cy"]) / geom["ry"]) ** 2 + ((xx - geom["cx"]) / geom["rx"]) ** 2
+    halo = (ell > 1.0) & (ell < 2.2)
+    outside = ell > 2.6
+    if int(halo.sum()) < 30 or int(outside.sum()) < 30:
+        return None
+    # Subsample so a 26 MP frame does not build a second full model here.
+    halo_i = np.flatnonzero(halo)
+    out_i = np.flatnonzero(outside)
+    if halo_i.size > 6000:
+        halo_i = halo_i[:: halo_i.size // 6000]
+    if out_i.size > 6000:
+        out_i = out_i[:: out_i.size // 6000]
+    hy, hx = np.unravel_index(halo_i, (h, w))
+    oy, ox = np.unravel_index(out_i, (h, w))
+    model_h = _eval_points(coef, _coords(hx, w), _coords(hy, h), order)
+    local_before = float(np.median(plane[hy, hx]))
+    model_local = float(np.median(model_h))
+    global_sky = float(np.median(plane[oy, ox]))
+    sigma = 1.4826 * float(np.median(np.abs(plane[oy, ox] - global_sky)))
+    sigma = max(sigma, 1e-6)
+    excess = model_local - sky
+    local_after = local_before - float(strength) * excess
+    floor = global_sky - sigma
+    if excess <= 0 or local_after >= floor:
+        factor = 1.0
+    else:
+        allowed = max(0.0, local_before - floor)
+        factor = float(np.clip(allowed / (float(strength) * excess), 0.0, 1.0))
+    return {**geom, "factor": factor, "sigma": sigma}
+
+
+def _coords(pixels, n: int) -> np.ndarray:
+    return (np.asarray(pixels, dtype=np.float64) / max(n - 1, 1)) * 2.0 - 1.0
+
+
+def _guard_atten(y0: int, y1: int, w: int, guard: dict) -> np.ndarray:
+    """1 away from the target, ``factor`` on the target. Smooth in between."""
+    ys = np.arange(y0, y1, dtype=np.float32)
+    xs = np.arange(w, dtype=np.float32)
+    ell = ((ys[:, None] - guard["cy"]) / guard["ry"]) ** 2 + ((xs[None, :] - guard["cx"]) / guard["rx"]) ** 2
+    # soft is 1 inside the object ellipse and falls to 0 by 1.6 times that radius
+    t = np.clip((1.6 - np.sqrt(ell)) / 0.6, 0.0, 1.0).astype(np.float32)
+    soft = t * t * (3.0 - 2.0 * t)
+    factor = np.float32(guard["factor"])
+    return 1.0 - (1.0 - factor) * soft
 
 
 def _coord(pixel: float, n: int) -> float:
