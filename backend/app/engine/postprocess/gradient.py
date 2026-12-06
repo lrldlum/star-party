@@ -39,7 +39,9 @@ def extract_background(image: np.ndarray, step: dict | None = None, context: dic
         plane = rgb[..., c]
         fit = _fit_channel(plane, order=order, method=method, strength=strength)
         if fit is None:
-            report["channels"].append({"fitted": False})
+            report["channels"].append({
+                "fitted": False, "skipped": True, "reason": "too few sky samples",
+            })
             continue
         coef, sky, samples, guard = fit
         report["channels"].append({
@@ -59,6 +61,9 @@ def extract_background(image: np.ndarray, step: dict | None = None, context: dic
             finite = np.isfinite(plane[y0:y1])
             updated = np.where(finite, updated, plane[y0:y1])
             out[y0:y1, :, c] = updated
+    if report["channels"] and not any(ch.get("fitted") for ch in report["channels"]):
+        report["skipped"] = True
+        report["reason"] = "too few sky samples"
     if mono:
         return out[..., 0], report
     return out, report
@@ -90,13 +95,27 @@ def _grid_samples(plane: np.ndarray, tiles: int = 24, star_sigma: float = 3.0):
     """Sky samples on a grid.
 
     A tile is kept only when it is not a star and not part of an extended
-    object. Stars come from a high-pass map, dilated. The object comes from a
-    smoothed detection map; its bounding ellipse, scaled to that extent, is
-    excluded so faint outer light cannot enter the fit. Residuals of the
-    polynomial are sigma-clipped afterwards.
+    object. Stars come from a high-pass map, dilated by a few PSF pixels.
+    The object comes from a smoothed detection map; its bounding ellipse,
+    scaled to that extent, is excluded so faint outer light cannot enter the
+    fit. If that leaves fewer than eight samples, the star cut is relaxed.
+    Residuals of the polynomial are sigma-clipped afterwards.
     """
     h, w = plane.shape
     stars, obj, geom = _object_masks(plane)
+    strict = _collect_samples(
+        plane, stars, obj, geom, tiles, star_sigma, star_cut=0.02, obj_cut=0.05, use_geom=True,
+    )
+    if strict is not None:
+        return strict
+    relaxed = _collect_samples(
+        plane, stars, obj, geom, tiles, star_sigma=8.0, star_cut=0.35, obj_cut=0.6, use_geom=False,
+    )
+    return relaxed
+
+
+def _collect_samples(plane, stars, obj, geom, tiles, star_sigma, star_cut, obj_cut, use_geom):
+    h, w = plane.shape
     tiles_y = max(4, min(tiles, h // 8))
     tiles_x = max(4, min(tiles, w // 8))
     th = max(1, h // tiles_y)
@@ -110,11 +129,11 @@ def _grid_samples(plane: np.ndarray, tiles: int = 24, star_sigma: float = 3.0):
             x1 = w if ix == tiles_x - 1 else (ix + 1) * tw
             yc = (y0 + y1 - 1) / 2.0
             xc = (x0 + x1 - 1) / 2.0
-            if geom is not None and _inside_object(yc, xc, geom):
+            if use_geom and geom is not None and _inside_object(yc, xc, geom):
                 continue
-            if stars is not None and float(stars[y0:y1, x0:x1].mean()) > 0.02:
+            if stars is not None and float(stars[y0:y1, x0:x1].mean()) > star_cut:
                 continue
-            if obj is not None and float(obj[y0:y1, x0:x1].mean()) > 0.05:
+            if obj is not None and float(obj[y0:y1, x0:x1].mean()) > obj_cut:
                 continue
             tile = plane[y0:y1, x0:x1]
             finite = tile[np.isfinite(tile)]
@@ -138,34 +157,92 @@ def _grid_samples(plane: np.ndarray, tiles: int = 24, star_sigma: float = 3.0):
     return np.asarray(xs, np.float64), np.asarray(ys, np.float64), np.asarray(vs, np.float64), geom
 
 
-def _object_masks(plane: np.ndarray):
-    """Dilated star mask, extended-object mask, and the object's scaled ellipse."""
-    from scipy.ndimage import binary_dilation, binary_opening, gaussian_filter, label
+# Star wings are a few pixels, not a fraction of the frame. A 26 MP frame used
+# to dilate by min(h, w) // 80 (~52 px) and mask almost every tile.
+STAR_DILATE_PX = 4
 
+
+def _bin_factor(h: int, w: int) -> int:
+    """4 or 8 on a large frame so the mask filters run on a small grid."""
+    short = min(h, w)
+    if short >= 2400:
+        return 8
+    if short >= 900:
+        return 4
+    return 1
+
+
+def _bin_mean(plane: np.ndarray, factor: int) -> np.ndarray:
+    if factor <= 1:
+        return np.asarray(plane, dtype=np.float32)
     h, w = plane.shape
+    h2, w2 = h // factor, w // factor
+    block = np.asarray(plane[: h2 * factor, : w2 * factor], dtype=np.float32)
+    return block.reshape(h2, factor, w2, factor).mean(axis=(1, 3), dtype=np.float32)
+
+
+def _upsample_mask(mask: np.ndarray, factor: int, h: int, w: int) -> np.ndarray:
+    if factor <= 1:
+        return mask
+    up = np.repeat(np.repeat(mask, factor, axis=0), factor, axis=1)
+    out = np.zeros((h, w), dtype=bool)
+    y = min(h, up.shape[0])
+    x = min(w, up.shape[1])
+    out[:y, :x] = up[:y, :x]
+    return out
+
+
+def _filled(plane: np.ndarray) -> np.ndarray | None:
     work = np.array(plane, dtype=np.float32, copy=True)
     finite = np.isfinite(work)
     if not finite.any():
-        return None, None, None
+        return None
     if not finite.all():
         work[~finite] = float(np.median(work[finite]))
-    _sky, mad = _low_sky(work)
-    mad = max(mad, 1e-6)
-    hp = work - gaussian_filter(work, 2.0)
+    return work
+
+
+def _object_masks(plane: np.ndarray):
+    """Dilated star mask, extended-object mask, and the object's scaled ellipse.
+
+    Stars are dilated by a fixed 4 px (a PSF wing). The extended-object model
+    is the expensive smooth, so on a large frame it is built on a 4× or 8×
+    binned copy and nearest-neighbour upsampled.
+    """
+    from scipy.ndimage import binary_dilation, binary_opening, gaussian_filter, label
+
+    h, w = plane.shape
+    star_factor = 2 if min(h, w) >= 1600 else 1
+    star_work = _filled(_bin_mean(plane, star_factor))
+    if star_work is None:
+        return None, None, None
+    hp = star_work - gaussian_filter(star_work, 2.0)
     hp_mad = 1.4826 * float(np.median(np.abs(hp - np.median(hp))))
     stars = hp > 5.0 * max(hp_mad, 1e-6)
-    stars = binary_dilation(stars, iterations=max(2, min(h, w) // 80))
+    stars = binary_dilation(stars, iterations=max(1, STAR_DILATE_PX // star_factor))
+    stars = _upsample_mask(stars, star_factor, h, w)
+
+    factor = _bin_factor(h, w)
+    work = _filled(_bin_mean(plane, factor))
+    if work is None:
+        return stars, None, None
+    _sky, mad = _low_sky(work)
+    mad = max(mad, 1e-6)
+    bh, bw = work.shape
     # A gradient is in both smooths, so it cancels. A galaxy is in the medium
-    # smooth and not in the wider one, so it remains.
-    medium_sigma = max(2.0, min(h, w) / 40.0)
-    wide_sigma = max(6.0, min(h, w) / 8.0)
-    bump = gaussian_filter(work, medium_sigma) - gaussian_filter(work, wide_sigma)
+    # smooth and not in the wider one, so it remains. Sigma is in binned pixels,
+    # which is the full-frame sigma divided by ``factor``.
+    medium_sigma = max(1.5, min(bh, bw) / 40.0)
+    wide_sigma = max(3.0, min(bh, bw) / 8.0)
+    truncate = 2.0 if wide_sigma > 12 else 4.0
+    bump = gaussian_filter(work, medium_sigma, truncate=truncate) - gaussian_filter(
+        work, wide_sigma, truncate=truncate
+    )
     bump_mad = 1.4826 * float(np.median(np.abs(bump - np.median(bump))))
     extended = bump > 3.0 * max(bump_mad, 1e-6)
     extended = binary_opening(extended, iterations=max(1, int(medium_sigma // 3)))
-    sigma = medium_sigma
     labels, n = label(extended)
-    min_area = max(48, int(0.004 * h * w))
+    min_area = max(12, int(0.004 * bh * bw))
     best = None
     best_area = 0
     for i in range(1, int(n) + 1):
@@ -177,13 +254,14 @@ def _object_masks(plane: np.ndarray):
     obj = None
     geom = None
     if best is not None and best_area >= min_area:
-        obj = binary_dilation(best, iterations=max(2, int(sigma // 3)))
+        grow = max(1, int(medium_sigma // 3))
+        obj = _upsample_mask(binary_dilation(best, iterations=grow), factor, h, w)
         ys, xs = np.nonzero(best)
         geom = {
-            "cy": float(0.5 * (ys.min() + ys.max())),
-            "cx": float(0.5 * (xs.min() + xs.max())),
-            "ry": float(max(4.0, 0.5 * (ys.max() - ys.min()) * 1.2)),
-            "rx": float(max(4.0, 0.5 * (xs.max() - xs.min()) * 1.2)),
+            "cy": float(0.5 * (ys.min() + ys.max()) + 0.5) * factor - 0.5,
+            "cx": float(0.5 * (xs.min() + xs.max()) + 0.5) * factor - 0.5,
+            "ry": float(max(4.0, 0.5 * (ys.max() - ys.min() + 1) * factor * 1.2)),
+            "rx": float(max(4.0, 0.5 * (xs.max() - xs.min() + 1) * factor * 1.2)),
             "mad": float(mad),
         }
     return stars, obj, geom
@@ -223,21 +301,25 @@ def _guard_factor(plane, coef, sky: float, order: int, geom, strength: float) ->
     if geom is None or coef is None:
         return None
     h, w = plane.shape
-    yy, xx = np.mgrid[0:h, 0:w]
+    step = 1 if min(h, w) <= 800 else max(2, int(min(h, w) / 400))
+    ys = np.arange(0, h, step)
+    xs = np.arange(0, w, step)
+    yy, xx = np.meshgrid(ys, xs, indexing="ij")
     ell = ((yy - geom["cy"]) / geom["ry"]) ** 2 + ((xx - geom["cx"]) / geom["rx"]) ** 2
     halo = (ell > 1.0) & (ell < 2.2)
     outside = ell > 2.6
     if int(halo.sum()) < 30 or int(outside.sum()) < 30:
         return None
-    # Subsample so a 26 MP frame does not build a second full model here.
-    halo_i = np.flatnonzero(halo)
-    out_i = np.flatnonzero(outside)
-    if halo_i.size > 6000:
-        halo_i = halo_i[:: halo_i.size // 6000]
-    if out_i.size > 6000:
-        out_i = out_i[:: out_i.size // 6000]
-    hy, hx = np.unravel_index(halo_i, (h, w))
-    oy, ox = np.unravel_index(out_i, (h, w))
+    hy = yy[halo].ravel()
+    hx = xx[halo].ravel()
+    oy = yy[outside].ravel()
+    ox = xx[outside].ravel()
+    if hy.size > 6000:
+        hy = hy[:: hy.size // 6000]
+        hx = hx[:: hx.size // 6000]
+    if oy.size > 6000:
+        oy = oy[:: oy.size // 6000]
+        ox = ox[:: ox.size // 6000]
     model_h = _eval_points(coef, _coords(hx, w), _coords(hy, h), order)
     local_before = float(np.median(plane[hy, hx]))
     model_local = float(np.median(model_h))

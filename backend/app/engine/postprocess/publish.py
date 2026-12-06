@@ -97,7 +97,26 @@ def publish_processed(root: Path, *, settings: dict | None = None, force: bool =
     if before is None:
         return {"ran": False, "reason": "no linear stack", "version": int(state.get("version") or 0), "kept": True}
     try:
-        display, report = run_chain(before, cfg, context={"root": str(root), "cache_dir": str(root / "cache" / "gaia")})
+        display, report = run_chain(before, cfg, context={
+            "root": str(root),
+            "cache_dir": str(root / "cache" / "gaia"),
+            "network": bool(cfg.get("network", False)),
+        })
+        if report.get("ok") is False:
+            reason = str(report.get("error") or report.get("reason") or "post-process failed")
+            failed = dict(state)
+            failed.update({
+                "ok": False, "error": reason, "at_unix": clock,
+                "steps": [row.get("name") for row in report.get("steps") or []],
+            })
+            try:
+                _write_state(root, failed)
+            except OSError:
+                pass
+            return {
+                "ran": False, "reason": reason, "error": reason,
+                "version": int(state.get("version") or 0), "kept": True,
+            }
         _write_images(root, display)
         _save_stf(root, report)
     except Exception as exc:

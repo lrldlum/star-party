@@ -261,6 +261,84 @@ def test_processed_url_keeps_the_version_query(tmp_path, monkeypatch):
     assert shown["raw_preview_url"].startswith("/api/stacks/abc123/live/preview.jpg?v=7&t=")
 
 
+def test_dense_stars_on_a_large_frame_still_fit():
+    """A 4000x6000 field of stars used to dilate the mask across the frame.
+
+    Fail-before: that mask left no sky tile, so every channel came back fitted false.
+    Pass-after: a 4 px star mask leaves enough sky and the gradient is fitted.
+    """
+    h, w = 4000, 6000
+    rng = np.random.default_rng(3)
+    xx = np.linspace(0.0, 1.0, w, dtype=np.float32)
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)
+    plane = (80.0 + 50.0 * xx)[None, :] + (12.0 * yy)[:, None]
+    plane = plane + rng.normal(0.0, 0.4, (h, w)).astype(np.float32)
+    plane[16::32, 16::32] += np.float32(1200)
+    plane[17::32, 16::32] += np.float32(500)
+    plane[16::32, 17::32] += np.float32(500)
+    image = np.repeat(plane[..., None], 3, axis=2)
+    before = _column_slope(plane)
+    out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2, "method": "polynomial"})
+    assert report["channels"][0]["fitted"] is True
+    assert report.get("skipped") is not True
+    assert _column_slope(out[..., 0]) < before * 0.35
+
+
+def test_unfittable_background_is_skipped_with_a_reason():
+    image = np.full((64, 80, 3), np.nan, np.float32)
+    out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2})
+    assert report["skipped"] is True
+    assert report["reason"] == "too few sky samples"
+    assert report["channels"][0]["fitted"] is False
+    assert np.isnan(out).all()
+    _shown, chain = run_chain(image, {"steps": {"gradient": {"enabled": True, "strength": 1.0}}})
+    assert chain["ok"] is False
+    assert "too few sky samples" in str(chain.get("reason"))
+
+
+def test_linear_copy_is_float32_and_keeps_nodata(tmp_path):
+    image = np.full((80, 90, 3), 12.0, np.float32)
+    path = _write_running(tmp_path, image)
+    with np.load(path) as z:
+        weight = np.array(z["sum_w"])
+        total = np.array(z["sum_wx"])
+        square = np.array(z["sum_wxx"])
+        meta = z["meta"]
+    weight[0, 0, 0] = 0
+    np.savez(path, sum_w=weight, sum_wx=total, sum_wxx=square, meta=meta)
+    loaded = load_linear_copy(tmp_path)
+    assert loaded.dtype == np.float32
+    assert np.isnan(loaded[0, 0, 0])
+    assert abs(float(loaded[10, 10, 1]) - 12.0) < 1e-3
+
+
+def test_a_step_error_is_not_published_as_ok(tmp_path, monkeypatch):
+    image = _gradient_frame()
+    _write_running(tmp_path, image)
+    settings = defaults()
+    settings["steps"]["stretch"]["enabled"] = True
+    publish_processed(tmp_path, settings=settings, subs=4, force=True)
+    jpg = (tmp_path / "outputs" / "processed_preview.jpg").read_bytes()
+
+    def boom(*_a, **_k):
+        raise RuntimeError("tile failed")
+
+    monkeypatch.setattr("app.engine.postprocess.gradient.extract_background", boom)
+    settings["steps"]["gradient"]["enabled"] = True
+    failed = publish_processed(tmp_path, settings=settings, subs=8, force=True)
+    assert failed["ran"] is False and failed["kept"] is True
+    state = json.loads((tmp_path / "outputs" / "processed_state.json").read_text())
+    assert state["ok"] is False
+    assert "tile failed" in state["error"]
+    assert (tmp_path / "outputs" / "processed_preview.jpg").read_bytes() == jpg
+
+
+def test_gaia_network_defaults_off():
+    assert defaults()["network"] is False
+    assert normalize({"view": "processed"})["network"] is False
+    assert apply_patch(defaults(), {"network": True})["network"] is True
+
+
 def test_settings_reject_a_bad_strength_and_merge_a_toggle():
     try:
         normalize({"steps": {"gradient": {"strength": 4}}})

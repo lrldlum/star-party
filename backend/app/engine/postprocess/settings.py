@@ -28,6 +28,7 @@ def defaults() -> dict:
         "view": "raw",  # raw | processed  (which picture Live View shows)
         "every_n_frames": 5,
         "min_interval_s": 60.0,
+        "network": False,  # Gaia queries stay off unless a party turns them on
         "steps": copy.deepcopy(STEP_DEFAULTS),
     }
 
@@ -104,6 +105,8 @@ def normalize(raw: Mapping | None) -> dict:
         out["every_n_frames"] = n
     if "min_interval_s" in raw:
         out["min_interval_s"] = _number(raw["min_interval_s"], "min_interval_s", 0.0, 3600.0)
+    if "network" in raw:
+        out["network"] = _bool(raw["network"], "network")
     if "steps" in raw:
         steps = raw["steps"]
         if not isinstance(steps, Mapping):
@@ -123,7 +126,7 @@ def apply_patch(current: Mapping | None, patch: Mapping | None) -> dict:
     if not isinstance(patch, Mapping):
         raise ValueError("postprocess settings must be an object")
     merged = copy.deepcopy(base)
-    for key in ("view", "every_n_frames", "min_interval_s"):
+    for key in ("view", "every_n_frames", "min_interval_s", "network"):
         if key in patch:
             merged[key] = patch[key]
     if "steps" in patch:

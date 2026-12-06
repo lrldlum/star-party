@@ -7,10 +7,14 @@ from pathlib import Path
 
 import numpy as np
 
+_CHUNK_ROWS = 64
+
 
 def load_linear_copy(root: Path) -> np.ndarray | None:
-    """Mean of ``cache/live_running.npz``, copied into a new array.
+    """Mean of ``cache/live_running.npz``, copied into a new float32 array.
 
+    The sums on disk are float64. They are converted and divided in row
+    chunks so a 26 MP colour stack does not hold two full float64 copies.
     Returns None when the running stack is not there. Does not read or write
     ``master_linear.npy``.
     """
@@ -18,13 +22,20 @@ def load_linear_copy(root: Path) -> np.ndarray | None:
     if not path.is_file():
         return None
     with np.load(path, allow_pickle=False) as z:
-        sum_w = np.array(z["sum_w"], dtype=np.float64, copy=True)
-        sum_wx = np.array(z["sum_wx"], dtype=np.float64, copy=True)
-    with np.errstate(all="ignore"):
-        mean = sum_wx / sum_w
-    bad = ~np.isfinite(mean) | (sum_w <= 0)
-    mean = np.where(bad, np.nan, mean)
-    return mean.astype(np.float32)
+        sum_w = z["sum_w"]
+        sum_wx = z["sum_wx"]
+        out = np.empty(sum_wx.shape, dtype=np.float32)
+        height = int(sum_wx.shape[0])
+        for y0 in range(0, height, _CHUNK_ROWS):
+            y1 = min(height, y0 + _CHUNK_ROWS)
+            weight = np.asarray(sum_w[y0:y1], dtype=np.float32)
+            total = np.asarray(sum_wx[y0:y1], dtype=np.float32)
+            strip = out[y0:y1]
+            np.divide(total, weight, out=strip, where=weight > 0)
+            bad = ~np.isfinite(strip) | (weight <= 0)
+            if bad.any():
+                strip[bad] = np.nan
+    return out
 
 
 def accepted_count(root: Path) -> int:

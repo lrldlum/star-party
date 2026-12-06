@@ -65,23 +65,41 @@ def run_chain(image: np.ndarray, settings: dict | None = None, *, context: dict 
             work, detail = fn(work, step, ctx)
         except Exception as exc:
             steps.append({
-                "name": name, "enabled": True, "error": f"{exc.__class__.__name__}: {exc}",
+                "name": name, "enabled": True, "ok": False,
+                "error": f"{exc.__class__.__name__}: {exc}",
                 "seconds": round(time.perf_counter() - started, 4),
             })
             continue
         if name == "stretch":
             domain = "display"
-        steps.append({
+        row = {
             "name": name,
             "enabled": True,
+            "ok": True,
             "seconds": round(time.perf_counter() - started, 4),
             "detail": detail,
-        })
+        }
+        if isinstance(detail, dict) and detail.get("skipped") and detail.get("reason"):
+            row["ok"] = False
+            row["skipped"] = detail["reason"]
+        steps.append(row)
+    finite = np.isfinite(work)
+    degenerate = work.size == 0 or float(finite.mean()) < 0.5
+    failed = any(row.get("error") or row.get("ok") is False for row in steps) or degenerate
     report = {
+        "ok": not failed,
         "steps": steps,
         "domain": domain,
         "backend": backend_name(),
         "seconds": round(time.perf_counter() - t0, 4),
         "view": cfg["view"],
     }
+    if any(row.get("error") for row in steps):
+        report["error"] = next(row["error"] for row in steps if row.get("error"))
+    elif any(row.get("skipped") for row in steps):
+        report["reason"] = next(str(row["skipped"]) for row in steps if row.get("skipped"))
+        report["error"] = report["reason"]
+    elif degenerate:
+        report["error"] = "output is not finite"
+        report["reason"] = "output is not finite"
     return work, report
