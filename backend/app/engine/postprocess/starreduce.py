@@ -1,0 +1,83 @@
+"""Star reduction and a mild background noise reduction.
+
+Stars are a soft mask. A morphological minimum filter (erosion) is blended
+through that mask, so star cores shrink and the background is left alone.
+Noise reduction is a small gaussian on the pixels the mask says are not stars.
+
+Both functions return a new array. This is not StarXTerminator, StarNet or any
+other trained model. No new package is imported.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from scipy.ndimage import gaussian_filter, minimum_filter
+
+
+def reduce_stars(image: np.ndarray, step: dict | None = None, context: dict | None = None):
+    del context
+    step = step or {}
+    strength = float(step.get("strength", 0.5))
+    rgb = _as_rgb(image)
+    mono = np.asarray(image).ndim == 2
+    if strength <= 0:
+        return (rgb[..., 0] if mono else rgb), {"skipped": True}
+    lum = _lum(rgb)
+    mask = star_mask(lum)
+    eroded = np.empty_like(rgb)
+    for c in range(3):
+        eroded[..., c] = minimum_filter(rgb[..., c], size=3)
+    blend = (mask * np.float32(strength))[..., None]
+    out = rgb * (1.0 - blend) + eroded * blend
+    detail = {"strength": strength, "star_fraction": float(np.mean(mask > 0.2))}
+    if mono:
+        return out[..., 0].astype(np.float32), detail
+    return out.astype(np.float32), detail
+
+
+def reduce_noise(image: np.ndarray, step: dict | None = None, context: dict | None = None):
+    del context
+    step = step or {}
+    strength = float(step.get("strength", 0.3))
+    rgb = _as_rgb(image)
+    mono = np.asarray(image).ndim == 2
+    if strength <= 0:
+        return (rgb[..., 0] if mono else rgb), {"skipped": True}
+    lum = _lum(rgb)
+    stars = star_mask(lum)
+    blurred = np.empty_like(rgb)
+    for c in range(3):
+        blurred[..., c] = gaussian_filter(rgb[..., c], 0.8)
+    # Stars keep their pixels. The background only moves part of the way.
+    amount = (np.float32(strength) * 0.7 * (1.0 - stars))[..., None]
+    out = rgb * (1.0 - amount) + blurred * amount
+    detail = {"strength": strength}
+    if mono:
+        return out[..., 0].astype(np.float32), detail
+    return out.astype(np.float32), detail
+
+
+def star_mask(lum: np.ndarray) -> np.ndarray:
+    """Soft mask in 0..1. Stars are high, sky is zero."""
+    finite = np.isfinite(lum)
+    if not finite.any():
+        return np.zeros(lum.shape, np.float32)
+    sample = lum[finite]
+    med = float(np.median(sample))
+    mad = float(np.median(np.abs(sample - med))) * 1.4826 + 1e-6
+    hard = finite & (lum > med + 4.0 * mad)
+    from scipy.ndimage import maximum_filter
+    grown = maximum_filter(hard, size=3)
+    soft = gaussian_filter(grown.astype(np.float32), 0.7)
+    return np.clip(soft, 0, 1).astype(np.float32)
+
+
+def _lum(rgb: np.ndarray) -> np.ndarray:
+    return (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
+
+
+def _as_rgb(src: np.ndarray) -> np.ndarray:
+    arr = np.asarray(src)
+    if arr.ndim == 2:
+        return np.repeat(np.asarray(arr, dtype=np.float32)[..., None], 3, axis=2)
+    return np.array(arr[..., :3], dtype=np.float32, copy=True)
