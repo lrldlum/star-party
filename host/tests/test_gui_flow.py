@@ -561,6 +561,28 @@ def test_the_hosts_own_interface_sees_the_host_link(tmp_path, monkeypatch):
     assert "Open the host page" in v6_page.text
 
 
+def test_the_hosts_own_lan_address_can_use_the_host_api(tmp_path, monkeypatch):
+    """The host page and /host/api use one rule: this computer, including its own LAN address.
+
+    A phone on a different address does not get the host API, even with the host key.
+    """
+    from host.contracts.platform import LanAddress
+
+    client = _client(tmp_path, monkeypatch)
+    client.host_state.platform.lan_addresses = lambda: [
+        LanAddress("192.168.1.50", "fake0", "255.255.255.0", True),
+    ]
+    client.host_state.network.set_lan_mode(True, "192.168.1.50")
+    own = TestClient(client.app, base_url=f"http://192.168.1.50:{PORT}", client=("192.168.1.50", 5000))
+    signed = own.post("/host/api/session", json={"key": client.host_key})
+    assert signed.status_code == 200, signed.text
+    assert own.get("/host/api/status").status_code == 200
+    assert own.get("/host/").status_code == 200
+    phone = TestClient(client.app, base_url=f"http://192.168.1.50:{PORT}", client=("10.1.1.8", 4000))
+    refused = phone.post("/host/api/session", json={"key": client.host_key})
+    assert refused.status_code == 403, refused.text
+
+
 def test_a_forged_host_header_does_not_show_the_host_link(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     _open(client)

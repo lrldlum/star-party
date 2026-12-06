@@ -527,9 +527,6 @@ def _browser_is_on_this_computer(state: HostState, request: Request) -> bool:
     return host in {"127.0.0.1", "::1", "localhost", "testclient"}
 
 
-_LOOPBACK_NAMES = {"127.0.0.1", "::1", "localhost", "testclient"}
-
-
 def _canonical_ip(text: str) -> str:
     """Unwrap IPv4-mapped IPv6 so ::ffff:192.168.1.50 is the same address as 192.168.1.50."""
     raw = (text or "").strip().lower()
@@ -567,20 +564,15 @@ def _on_host_machine(state: HostState, request: Request) -> bool:
     The Host header and X-Forwarded-* / CF headers are ignored. uvicorn does not trust proxy headers,
     so request.client.host is the address that connected. A phone on the LAN uses our LAN address as
     Host and must not see the host page link. cloudflared's own loopback hop is not this computer.
+    The upload guard uses this same rule for /host/api/*.
     """
-    if _on_tunnel_origin(state, request):
-        return False
-    client = _canonical_ip(request.client.host if request.client else "")
-    if not client:
-        return False
-    if client in _LOOPBACK_NAMES:
-        return True
-    try:
-        if ipaddress.ip_address(client).is_loopback:
-            return True
-    except ValueError:
-        pass
-    return client in _interface_addresses(state)
+    from host.core.upload_guard import client_is_this_computer
+    client = request.client.host if request.client else ""
+    return client_is_this_computer(
+        client,
+        on_tunnel=_on_tunnel_origin(state, request),
+        interfaces=_interface_addresses(state),
+    )
 
 
 def _request_is_https(request: Request) -> bool:
@@ -1071,6 +1063,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         denial=lambda token: state.invites.denial_detail(token),
         tunnel_port=lambda: getattr(state, "tunnel_origin_port", None),
         host_port=lambda: getattr(state, "port", None),
+        interfaces=lambda: _interface_addresses(state),
     )
     return app
 

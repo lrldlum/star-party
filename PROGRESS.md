@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-12-06 (main has Sky Checker and Bortle, and host-followups-1: the host page is not capped with the tunnel; not deployed)
+Last updated: 2026-12-06 (main has Sky Checker and Bortle, host-followups-1, and qa/followups-12; not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
@@ -33,6 +33,7 @@ Do not deploy them and do not touch the live server.
 - **A body that never arrived held the connection, and a sidecar sha of all zeros was trusted.** The idle timer starts at the first read on every body, including JSON. Past 64 waiting bodies, or 8 from one address, the next one is 503. Startup raises the open-file limit. A recovered sidecar sha has to match the file.
 - **A failed temp file kept its stall slot, and tunnel stalls blocked host sign-in.** The slot is released if creating the temp file fails, and one held past the idle timer is reclaimed. Host routes have 8 slots of their own. Tunnel and LAN each have 32. A slot is charged only after the body has been pending for a second. Headers that never finish are closed, and one address can hold only 32 open connections.
 - **The host's browser shared the tunnel's connection cap, and a flowing upload died at 30 s.** Loopback on the main port and the tunnel origin port are not counted per address. The idle timer restarts on every chunk, with a separate total cap. A half-sent body is 400. Uploads from one address can hold 16 slots and wait briefly for a free one. A full file table during body setup is 503.
+- **A trickle was dropped from the pool while it was still sending, and tunnel keep-alives filled the host's reserve.** A slot's timer refreshes on every chunk, so only a body that has gone quiet is reclaimed. Each temp file counts toward the open-file budget, and that reserve is only for loopback on the main port. The tunnel origin has its own connection ceiling. A large body that sends less than 1 KiB in 30 s is closed; a small trickle of 1 byte every 0.25 s is not. Idle keep-alives can be closed, oldest first. The host page and the host API use one rule: this computer, including its own LAN address. Another machine with the host key does not get the host API.
 - **Quit called os._exit while the ASIAIR thread was still up, so the tunnel was not stopped.** The puller is joined and Quit returns. A stuck pool thread may still os._exit, but only after the tunnel is stopped, the spool is fsynced, and the log is flushed.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).

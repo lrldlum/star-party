@@ -132,9 +132,17 @@ class NetworkManager:
         return self.tunnel_info()
 
     def stop_tunnel(self) -> TunnelInfo:
-        """Stop the tunnel process tree and close the origin listener."""
+        """Stop the tunnel process tree and close the origin listener.
+
+        The process is already stopped before the origin socket is closed. A
+        slow close, while stalled connections are still on that port, must not
+        turn the host's tunnel-off call into a 500.
+        """
         self._tunnel.stop()
-        self._quiet_origin()
+        try:
+            self._quiet_origin()
+        except Exception:
+            _LOG.exception("tunnel origin did not close cleanly after stop")
         return self.tunnel_info()
 
     def serving_origin(self) -> int | None:
