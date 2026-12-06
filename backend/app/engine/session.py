@@ -49,7 +49,8 @@ from astropy.io import fits
 from scipy.spatial import cKDTree
 
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
-from .autocal import autocal_block, before_after_state, pedestal_adu, persistence_mask, rig_report
+from .autocal import (autocal_block, autocal_due, before_after_state, calibration_pedestal, persistence_mask,
+                     rig_report, superflat)
 from .channels import (BLEND_MODES, CHANNELS, COLOR, COMBINE_MODES, NARROWBAND, OTHER, _norm_target, blend_narrowband,
                        blend_rgb_into_color, classify_sub, combine_rgb, product_name)
 from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, load_hot_pixels, load_master, save_master
@@ -871,11 +872,11 @@ class StackSession:
                         bias=synth.get("bias"), warning=synth.get("warning"))
 
     def build_autocal(self, member_id: str, rig: str = "default", frames=None, cfa: bool | None = None) -> dict:
-        """Write master_synth_bias and, when the rig is dithering, master_synth_hot.
+        """Write master_synth_bias, master_synth_flat, and (when dithering) master_synth_hot.
 
         Real calibration wins: this returns without writing when the toggle is off or a real master exists.
-        Not dithering: delete any stale synth pedestal and hot map. Cosmetic correction (single frame) is
-        the only pixel fix in that case. The FITS OFFSET header is not read."""
+        Not dithering: no hot-pixel map (single-frame cosmetic correction only) and a vignetting-only flat,
+        with warning ``not_dithering``. The FITS OFFSET header is not read. Amp glow is not removed."""
         folder = self._calib_dir(str(member_id), rig)
         member_id = str(member_id)
         if member_id not in self.m["members"]:
@@ -890,31 +891,73 @@ class StackSession:
         if cfa is None:
             cfa = True
         status = report["dither"]["status"]
-        if status != "dithering" or not frames or len(frames) < 4:
-            for name in ("master_synth_bias.fits", "master_synth_hot.fits"):
+        if not frames or len(frames) < 4:
+            for name in ("master_synth_bias.fits", "master_synth_hot.fits", "master_synth_flat.fits"):
                 (folder / name).unlink(missing_ok=True)
-            warning = "not_dithering" if status == "not_dithering" else None
-            note = ("not dithering: single-frame cosmetic correction only; no synthetic pedestal or hot-pixel map"
-                    if status == "not_dithering" else
-                    "not enough dithered frames for a synthetic pedestal or hot-pixel map")
-            synth = {"bias": False, "flat": False, "hot_pixels": 0, "warning": warning, "flat_mode": None}
-            self._store_autocal(member_id, rig, synth, [note])
+            synth = {"bias": False, "flat": False, "hot_pixels": 0, "warning": None, "flat_mode": None}
+            self._store_autocal(member_id, rig, synth, ["not enough lights for synthetic calibration"])
             return self.autocal_rig(member_id, rig)
-        pedestal = pedestal_adu(frames, cfa=cfa)
-        mask = persistence_mask(frames, cfa=cfa)
+        dithering = status == "dithering"
+        pedestal = calibration_pedestal(frames, cfa=cfa)
         folder.mkdir(parents=True, exist_ok=True)
         shape = tuple(frames[0].shape)
         save_master(folder / "master_synth_bias.fits", np.full(shape, np.float32(pedestal), np.float32), "Synthetic pedestal")
-        save_master(folder / "master_synth_hot.fits", mask.astype(np.float32), "Synthetic hot")
-        n_hot = int(mask.sum())
-        synth = {"bias": True, "flat": False, "hot_pixels": n_hot, "warning": None, "flat_mode": None}
+        n_hot = 0
+        if dithering:
+            mask = persistence_mask(frames, cfa=cfa)
+            save_master(folder / "master_synth_hot.fits", mask.astype(np.float32), "Synthetic hot")
+            n_hot = int(mask.sum())
+        else:
+            (folder / "master_synth_hot.fits").unlink(missing_ok=True)
+        flat = superflat(frames, pedestal, cfa=cfa, keep_dust=dithering)
+        save_master(folder / "master_synth_flat.fits", flat, "Synthetic flat")
+        warning = None if dithering else "not_dithering"
+        flat_mode = "vignetting_and_dust" if dithering else "vignetting_only"
+        synth = {"bias": True, "flat": True, "hot_pixels": n_hot, "warning": warning, "flat_mode": flat_mode}
         notes = [
             f"synthetic pedestal {pedestal:.1f} ADU from the low percentile of star-masked pixels, not the FITS OFFSET header",
-            f"synthetic hot/cold map: {n_hot} pixels fixed in sensor coordinates across dithered frames",
+            (f"synthetic hot/cold map: {n_hot} pixels fixed in sensor coordinates across dithered frames"
+             if dithering else
+             "not dithering: no hot-pixel map; single-frame cosmetic correction only"),
+            ("synthetic flat: vignetting and dust, gradient removed per frame" if dithering else
+             "synthetic flat: vignetting only (not dithering, so dust donuts are not trusted)"),
             "amp glow cannot be removed without real darks",
         ]
-        self._store_autocal(member_id, rig, synth, notes, extra={"pedestal_adu": round(pedestal, 2)})
+        self._store_autocal(member_id, rig, synth, notes, extra={
+            "pedestal_adu": round(float(pedestal), 2), "built_frames": len(frames)})
         return self.autocal_rig(member_id, rig)
+
+    def _autocal_frame_count(self, member_id: str, rig: str) -> int:
+        member_id = str(member_id)
+        return sum(1 for sid, rec in self.m["subs"].items()
+                   if str(rec.get("member")) == member_id and rec.get("rig") == rig
+                   and rec.get("status") == "accepted" and self._raw_path(sid).is_file())
+
+    def _snapshot_before_autocal(self, member_id: str, rig: str) -> None:
+        """Copy the current preview once, so the app can show before and after synthetic calibration."""
+        src = self.root / "outputs" / "preview.png"
+        dst = self.root / "outputs" / "before_autocal.png"
+        if not src.is_file() or dst.is_file():
+            return
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        with self._locked():
+            self.m["before_autocal"] = {"version": self.m.get("version"), "member": str(member_id), "rig": rig,
+                                        "at": _now(), "kinds": ["synthetic"]}
+
+    def _maybe_build_autocal(self, member_id: str, rig: str) -> bool:
+        """Build or refresh synthetic calibration on the live schedule. False when it is not due."""
+        member_id = str(member_id)
+        if not self.autocal_rig(member_id, rig)["active"]:
+            return False
+        n = self._autocal_frame_count(member_id, rig)
+        every = max(1, LiveParams.from_dict(self.m.get("live")).full_restack_every)
+        slot = (((self.m.get("autocal") or {}).get(member_id) or {}).get(rig) or {})
+        if not autocal_due(n, every, slot.get("built_frames")):
+            return False
+        self._snapshot_before_autocal(member_id, rig)
+        self.build_autocal(member_id, rig)
+        return True
 
     def _load_calibration(self, member_id: str, rig: str, light_meta: dict | None = None) -> CalibrationSet:
         """This member/rig's masters as read-only float32 memory maps (shared page cache, not 3 x 104 MB of private
@@ -1507,6 +1550,11 @@ class StackSession:
             return None
         if sub["member"] in (self.m.get("exclude_members") or []):  # host left this member out of the group master
             return None
+        try:
+            if self._maybe_build_autocal(sub["member"], sub.get("rig") or "default"):
+                return self.recalibrate(sub["member"], sub.get("rig") or "default", integrate_now=True)
+        except Exception:
+            log.exception("synthetic calibration skipped for %s/%s", sub.get("member"), sub.get("rig"))
         channel = self._channel(sub)
         n = len(self.accepted_ids(channel))
         live = LiveParams.from_dict(self.m["live"])

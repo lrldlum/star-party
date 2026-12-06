@@ -166,9 +166,10 @@ def test_without_dither_only_single_frame_cosmetic_correction_runs(tmp_path):
     folder = s.root / "calib" / "1" / "asiair"
     assert report["dither"]["status"] == "not_dithering"
     assert report["synthetic"]["warning"] == "not_dithering"
-    assert report["synthetic"]["bias"] is False
+    assert report["synthetic"]["flat_mode"] == "vignetting_only"
+    assert report["synthetic"]["hot_pixels"] == 0
     assert not (folder / "master_synth_hot.fits").exists()
-    assert not (folder / "master_synth_bias.fits").exists()
+    assert (folder / "master_synth_flat.fits").is_file()
     fixed, n = cosmetic_correct(frames[0], cfa=False)
     assert n >= 1
     assert fixed[5, 5] < frames[0][5, 5] - 100
