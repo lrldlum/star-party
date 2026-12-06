@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import weakref
 from pathlib import Path
 
 from host.contracts.asiair import AsiairStatus
@@ -42,6 +43,11 @@ from host.asiair.share import DirShare, list_candidates
 from host.asiair.tuner import ReadTuner
 
 log = logging.getLogger("host.asiair")
+
+# The puller thread is not a daemon: Quit has to be able to join it. A test that
+# returns while it is still running makes pytest wait for that thread after the
+# summary. Teardown stops everything still in this set.
+_LIVE: weakref.WeakSet = weakref.WeakSet()
 
 
 def _visible_error(reason: str) -> str:
@@ -116,6 +122,7 @@ class AsiairSourceImpl:
         self._active_folder: str | None = None
         self._folder_choices: list[str] = []
         self.status_history: list[AsiairStatus] = []
+        _LIVE.add(self)
 
     # --- contract ----------------------------------------------------------
 
@@ -134,21 +141,24 @@ class AsiairSourceImpl:
     def stop(self, timeout: float = 2.0) -> None:
         self._stop.set()
         thread = self._thread
-        if thread is not None and thread is not threading.current_thread():
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(timeout=max(0.0, float(timeout)))
         if thread is None or not thread.is_alive():
             self._thread = None
+            _LIVE.discard(self)
         self._drop()
         # Disconnect must not leave the badge on Connected. The page hides
         # Connect while the state is "connected", so a stuck state has no way back.
-        self._update(
-            state="idle",
-            current_file=None,
-            current_bytes=0,
-            current_total=0,
-            next_retry_in_s=None,
-            reconnect_attempt=0,
-        )
+        # Skip the status lock when the worker is still inside it.
+        if self._thread is None:
+            self._update(
+                state="idle",
+                current_file=None,
+                current_bytes=0,
+                current_total=0,
+                next_retry_in_s=None,
+                reconnect_attempt=0,
+            )
 
     def status(self) -> AsiairStatus:
         with self._lock:
@@ -812,3 +822,18 @@ class AsiairSourceImpl:
             last_error=src.last_error,
             steps=[dict(step) for step in src.steps],
         )
+
+
+def stop_live_sources(timeout: float = 2.0) -> None:
+    """Stop every puller this process started. Test teardown calls this."""
+    for source in list(_LIVE):
+        try:
+            source.stop(timeout=timeout)
+        except Exception:
+            log.exception("stopping an ASIAIR puller failed")
+    for thread in threading.enumerate():
+        if thread is threading.current_thread() or thread.daemon or not thread.is_alive():
+            continue
+        if thread.name != "asiair":
+            continue
+        thread.join(timeout=max(0.0, float(timeout)))
