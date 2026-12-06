@@ -703,9 +703,26 @@ def _require_same_origin_json(state: HostState, request: Request) -> None:
         raise HTTPException(status_code=403, detail="That page cannot change the host.")
 
 
+def _loopback_install_secret(state: HostState, request: Request) -> bool:
+    """Per-install desktop secret. The child process receives it in the environment.
+
+    It is accepted only from this computer's loopback. A tunnel hop or another
+    machine still has to use the host key. An empty secret matches nothing.
+    """
+    if not _browser_is_on_this_computer(state, request):
+        return False
+    expected = os.environ.get("STARPARTY_DESKTOP_SECRET") or ""
+    supplied = request.headers.get("x-starparty-desktop-secret") or ""
+    if not expected or not supplied:
+        return False
+    return _same(supplied, expected)
+
+
 def _require_admin(state: HostState, request: Request) -> None:
     _refuse_off_machine(state, request)
     _require_same_origin_json(state, request)
+    if _loopback_install_secret(state, request):
+        return
     header = request.headers.get("authorization") or ""
     bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
     if bearer and _same(bearer, state.secrets["host_key"]):
@@ -775,7 +792,8 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         if not _browser_is_on_this_computer(state, request):
             raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
         ip = _client_ip(request)
-        if not body.key or not _same(body.key, state.secrets["host_key"]):
+        install = _loopback_install_secret(state, request)
+        if not install and (not body.key or not _same(body.key, state.secrets["host_key"])):
             retry = failures.hit(ip)
             if retry is not None:
                 raise _too_many(retry)

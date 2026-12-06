@@ -58,7 +58,9 @@ def test_desktop_window_gets_the_phone_ui_not_the_host_page(tmp_path, monkeypatc
     assert "st_boot" in phone.text
     assert 'id="root"' in phone.text
     assert "__STARPARTY_SAME_ORIGIN__" in phone.text
-    assert "max-width:390px" in phone.text
+    assert 'data-testid="desktop-sidebar"' in phone.text
+    assert 'content="desktop"' in phone.text
+    assert "max-width:390px" not in phone.text
     assert "bg_app_starfield_dim" in phone.text
     assert 'role="tablist"' in phone.text or "[role=\"tablist\"]" in phone.text
     assert "Host key" not in phone.text
@@ -157,19 +159,26 @@ def test_fresh_vote_opens_for_the_desktop_host(tmp_path, monkeypatch):
 
 
 def test_shipped_live_view_uses_the_phone_layout_in_the_desktop_window():
-    """The tracked web bundle is what the host serves. The desktop flag keeps the iPhone layout."""
+    """The tracked web bundle keeps Live View on the 390-wide column when the desktop flag is set.
+
+    Metro does not emit the old hand-patched text
+    ``isSameOriginWeb)()&&globalThis.__STARPARTY_DESKTOP__!==true`` or ``Math.min(390,e.width)``.
+    The party screen reads ``globalThis.__STARPARTY_DESKTOP__`` and calls ``desktopPhoneSize``,
+    whose body is ``Math.min(n,h)`` with ``n=390``.
+    """
     from pathlib import Path
     root = Path(__file__).resolve().parents[2] / "backend" / "app" / "static" / "webapp"
-    needle = "isSameOriginWeb)()&&globalThis.__STARPARTY_DESKTOP__!==true"
-    found = False
+    flag = False
+    clamp = False
     for js in root.rglob("*.js"):
-        if needle in js.read_text(encoding="utf-8", errors="ignore"):
-            found = True
-            break
-    assert found, "the live view bundle does not honor __STARPARTY_DESKTOP__"
-    phone_width = "Math.min(390,e.width)"
-    sized = any(phone_width in js.read_text(encoding="utf-8", errors="ignore") for js in root.rglob("*.js"))
-    assert sized, "the live view bundle still lays out from the full monitor width"
+        text = js.read_text(encoding="utf-8", errors="ignore")
+        compact = text.replace(" ", "")
+        if "globalThis.__STARPARTY_DESKTOP__" in text and "desktopPhoneSize" in text:
+            flag = True
+        if "desktopPhoneSize=function" in compact and "Math.min(n,h)" in compact and ",n=390" in compact:
+            clamp = True
+    assert flag, "the live view bundle does not read __STARPARTY_DESKTOP__"
+    assert clamp, "the live view bundle does not clamp the desktop window to the 390-wide column"
 
 
 def test_desktop_stays_in_colour_until_night_mode_is_turned_on():

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hmac
 import ipaddress
 import json
 import logging
@@ -875,6 +876,15 @@ def _on_host_computer(scope, host_port: int | None, interfaces: set[str] | None 
     return client_is_this_computer(peer, on_tunnel=False, interfaces=interfaces)
 
 
+def _install_secret_presented(scope) -> bool:
+    """The desktop app's per-install secret. Loopback is already required by the caller."""
+    expected = os.environ.get("STARPARTY_DESKTOP_SECRET") or ""
+    supplied = (_header_map(scope).get("x-starparty-desktop-secret") or "").strip()
+    if not expected or not supplied or len(expected) != len(supplied):
+        return False
+    return hmac.compare_digest(supplied, expected)
+
+
 def host_request_blocked(scope, tunnel_port: int | None, host_port: int | None, interfaces: set[str] | None = None) -> bool:
     """Off-machine host API calls, and unsigned bodies, are refused before the body.
 
@@ -896,6 +906,8 @@ def host_request_blocked(scope, tunnel_port: int | None, host_port: int | None, 
     if method not in {"POST", "PUT", "PATCH"}:
         return False
     if method == "POST" and path.rstrip("/") == "/host/api/session":
+        return False
+    if _install_secret_presented(scope):
         return False
     if _presented_token(scope):
         return False

@@ -16,7 +16,8 @@ fi
 STAGE="$HERE/client-stage"
 rm -rf "$STAGE" client-unpacked
 mkdir -p "$STAGE"
-cp client.js client-main.js client-preload.js starparty.ico starparty.png "$STAGE/"
+cp client.js client-main.js client-preload.js shell.js runtime.js overlay.js starparty.ico starparty.png "$STAGE/"
+node overlay.js "$ROOT" "$STAGE/overlay"
 mkdir -p "$STAGE/webapp"
 cp -a "$ROOT/backend/app/static/webapp/." "$STAGE/webapp/"
 cat > "$STAGE/package.json" << 'EOF'
@@ -38,7 +39,7 @@ python3 - << 'PY'
 import os, pathlib
 root = pathlib.Path("client-unpacked/StarParty-win32-x64")
 allow = "hostname:'" + "local" + "host'"
-bad = ("87" + "41", "try" + "cloudflare", "python" + "w", "127" + ".0.0.1")
+bad = ("try" + "cloudflare",)
 for path in root.rglob("*"):
     if not path.is_file() or path.stat().st_size > 8_000_000:
         continue

@@ -1,11 +1,11 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-12-06 (host ASIAIR drive, target folder, and party-start filter; not deployed)
+Last updated: 2026-12-06 (Windows app shell: one window, hidden host, no host key; not deployed)
 
 ## Goal
-A Windows desktop app, one product "Star Party" (`com.polaroytech.starparty`), that signs in to
-https://app.polaroystarparty.com the way the iPhone does, and can pull a station-mode ASIAIR over SMB.
-Local CUDA host mode stays in the repo behind `STARPARTY_MODE=host` and is not in the client installer.
+One Windows app, "Star Party" (`com.polaroytech.starparty`). The window is the v5 UI with a left sidebar,
+in full color. It starts the local CUDA host as a hidden child, restarts it if it crashes, and stops it
+on quit. Sign-in to that host is a per-install secret on loopback. The public site's auth is unchanged.
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
 https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up Android.
 
@@ -17,6 +17,7 @@ Keep Star Party (StackTogether) live and reliable for Justin's group on the perm
 https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up Android.
 
 ## Tried
+- **Windows app shell (2026-12-06).** One Electron process. The host is a child (`pythonw`, `windowsHide`), restarted if it crashes, stopped when the window quits. A second launch focuses that window. There is no Host (GPU) shortcut. Loopback `POST /api/auth/desktop` accepts `STARPARTY_DESKTOP_SECRET`; a tunnel or another machine still needs the host key. After `/health` the app posts `/host/api/asiair/connect` once. Guest SMB uses `ClientConfig(require_secure_negotiate=False)` for that call. The overlay is staged from this checkout by `node overlay.js` (`app.py`, `webapp.py`, `party_logic.py`, `smb_io.py`) and is not committed. The desktop page has a left sidebar (Live View, Party, ASIAIR, Uploads/Members, Stacks, Settings) and opens in full color. `StarPartySetup.exe` is 83790602 bytes, sha256 `da6b02d90a66419c076bc39ba93bd6e196cfb119df7cff8b4240018f858e1cdf`. Not signed. Not deployed. Live server not touched.
 - **Host ASIAIR drive, folder, and party start (2026-12-06).** The computer that hosts picks onboard (`EMMC Images`), USB (`Udisk Images`, or `USB Images` if that is the share), or SD (`SD Images`, or `TF Images`). Absent drives are hidden. The choice is stored on the party (`PUT /host/api/asiair`). Autorun's `Autorun/Light/<Target>` folder is matched to the party target with spaces, dashes, and underscores ignored (`IC342` → `IC 342`); otherwise the folders are listed. Lights whose filename time (else mtime) is not after the party's `created_at` are skipped even when `backfill_minutes` is huge or the seen list does not have them. A phone only joins and uploads from its own ASIAIR; it cannot create or host a party. Not deployed.
 - **Live View stayed on the first frame (2026-12-06).** A 90-sub ASIAIR pull kept folding lights into `cache/live_running.npz`, but `outputs/preview.png` and `outputs/live_stf.npz` were written once. On Windows, `os.replace` of a preview the viewer still has open raises `PermissionError` and the live thread dropped the rest of that publish. `publish_tmp` retries the replace, the running-stack npz is closed before it is replaced, and `GET /host/api/status` puts `v=<render version>` on `preview_url` so Live View refetches. `backend.active` follows CUDA when that is the stacker. `LIVE_PREVIEW_INTERVAL_S` can slow the PNG writes; the last queued light always publishes. Test `host/tests/test_live_preview_refresh.py` failed before (no `v=` in the status URL; a locked replace left the preview at version 1) and passes after.
 - **Windows client + ASIAIR (2026-12-04).** The v5 desktop window had no SMB bridge (`/smb-bridge` and `/api/mac-discover` 404), so Find said the scan needs the iPhone or the Mac launcher. Bonjour `_smb._tcp` is not used: resolve `asiair.local`, then `asiair.lan`, then a /24 probe of TCP 445. The Electron client serves the bundled v5 UI on `app://` and pipes SMB through the main process. Shared `sessionPick` (phone and the next web export) picks the SMB share with the newest frames, matches the party target (IC342 / Caldwell 5, M31 / NGC 224 / Andromeda, plus a fuzzy name), and drops frames from before the party `created_at`. That timestamp is not on the live party payload until `party_payload` is deployed; it is not deployed. Host: `sspilib>=0.5.0` is pinned, a missing `smbclient` import is logged and raised instead of a silent stub, and `STARPARTY_DESKTOP=1` starts the puller without the admin Connect button. No firewall rule (outbound TCP 445 and outbound DNS for the two names). `StarPartySetup-Client.exe` build 1.0.0.2 is 85947053 bytes, sha256 `4ace84b5fd06d0a0cfe9e13a7675d194b82c1b108b00a22923803f134c385868`. The web export was rebuilt, so the installer includes the drive picker, target-folder match, and the party-start filter. If the party start time is missing, the screens say so and still include the frames already in the folder.
@@ -71,7 +72,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   Expo login (account polaroytech).
 
 ## Known
-- **Desktop installer:** `packaging/windows/desktop/`. `StarPartySetup.exe` is a per-user NSIS installer (no admin). It does not contain Python or CuPy. First launch overlays `app.py`, `webapp.py`, and the patched live-view bundle onto `C:\StarParty\StarPartyHost-60bb9dd3cb5b`, keeping `*.sp-previous`. Steps are in `packaging/windows/desktop/INSTALL.txt`. Not signed. Not merged. Live server not touched.
+- **Desktop installer:** `packaging/windows/desktop/`. `StarPartySetup.exe` is a per-user NSIS installer (no admin), one Star Party shortcut, upgrade in place. It does not contain Python or CuPy. Each build stages `overlay/` from the current tree (`node overlay.js`). First launch copies `app.py`, `webapp.py`, `party_logic.py`, and `smb_io.py` onto `C:\StarParty\StarPartyHost-60bb9dd3cb5b`, keeping `*.sp-previous`. Steps are in `packaging/windows/desktop/INSTALL.txt`. Not signed. Not merged. Live server not touched.
 - **Live (current):** api + worker images are rig-features `5f0ef89` (sha256:2b664c94a815...). This `retention-keep`
   branch is **not live**. Justin's OK is being asked via Chief Of Staff. Until it is deployed, the 5f0ef89 sweep
   will still purge party 50's stack `84ad7f790beb` from 2026-11-27 16:12:49 UTC (11:12:49 AM ET). A verified copy
@@ -136,7 +137,7 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   /workspace/astro/backups/predeploy-v5-20261124_125520/README.txt (v5 engine).
 
 ## Next
-0. **Justin installs StarPartySetup.exe on the TUF** (INSTALL.txt). Close any host window from start_host.bat first. Double-click the Star Party icon. Quit from the tray when the night is over.
+0. **Justin installs StarPartySetup.exe on the TUF** (INSTALL.txt). Close any host window from start_host.bat first. Double-click the one Star Party icon. Closing the window stops the host this app started. Confirm by hand: no console window, no host-key prompt, sidebar in full color, ASIAIR connect after the host answers.
 1. **Deploy `retention-keep` only after Justin's OK (via Chief Of Staff).** Live stays on 5f0ef89 until then.
    Command: `bash /workspace/astro/deploy-tools-retention-keep/deploy.sh`. Then
    `bash /workspace/astro/deploy-tools-retention-keep/dry-run-keep.sh`. Rollback:

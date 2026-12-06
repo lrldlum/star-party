@@ -11,6 +11,13 @@ mobile/android/
 mobile/ios/
 mobile/apk-out/
 packaging/mac/out/
+packaging/windows/desktop/node_modules/
+packaging/windows/desktop/overlay/
+packaging/windows/desktop/win-unpacked/
+packaging/windows/desktop/win-unpacked-stage/
+packaging/windows/desktop/client-unpacked/
+packaging/windows/desktop/StarPartySetup.exe
+packaging/windows/desktop/StarPartySetup-Client.exe
 
 # --- secrets and credentials: never commit (Star Party host-app repo) ---
 .env

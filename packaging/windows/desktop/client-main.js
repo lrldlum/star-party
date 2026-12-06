@@ -1,166 +1,299 @@
 "use strict";
 
-const { app, BrowserWindow, dialog, ipcMain, protocol } = require("electron");
+// One Windows app. The Python host is a hidden child of this process.
+// A second launch focuses this window. It does not start another Electron.
+
+const { app, BrowserWindow, dialog, session } = require("electron");
 const fs = require("fs");
-const os = require("os");
+const http = require("http");
 const path = require("path");
+const { spawn } = require("child_process");
 const client = require("./client");
+const runtime = require("./runtime");
+const shell = require("./shell");
 
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 app.setAppUserModelId(client.APP_ID);
 
-const MIME = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json",
-  ".png": "image/png",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-  ".ico": "image/x-icon",
-  ".ttf": "font/ttf",
-  ".woff2": "font/woff2",
-};
+const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
-if (client.appMode(process.env) === "host") {
+let win = null;
+let quitting = false;
+let supervisor = null;
+let startedByUs = false;
+let attached = false;
+let secret = "";
+const connectState = { connected: false };
+
+function hostHome() {
+  if (process.env.STARPARTY_HOME) return process.env.STARPARTY_HOME;
+  const local = process.env.LOCALAPPDATA
+    || path.join(process.env.USERPROFILE || "", "AppData", "Local");
+  return path.join(local, "StarPartyHost");
+}
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch { return null; }
+}
+
+function httpGet(url, headers, ms = 2500) {
+  return new Promise((resolve) => {
+    const req = http.get(url, { timeout: ms, headers: headers || {} }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString("utf8") });
+      });
+    });
+    req.on("error", () => resolve(null));
+    req.on("timeout", () => { req.destroy(); resolve(null); });
+  });
+}
+
+function postJson(url, headers, body) {
+  const data = Buffer.from(body || "{}");
+  const target = new URL(url);
+  return new Promise((resolve) => {
+    const req = http.request({
+      hostname: target.hostname,
+      port: target.port,
+      path: target.pathname,
+      method: "POST",
+      headers: Object.assign({ "Content-Length": data.length }, headers || {}),
+      timeout: 8000,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString("utf8") });
+      });
+    });
+    req.on("error", () => resolve(null));
+    req.on("timeout", () => { req.destroy(); resolve(null); });
+    req.end(data);
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function killChild(child) {
+  if (!child || !child.pid) return;
+  const plan = shell.stopCommand(child.pid, process.platform);
+  if (plan.file) spawn(plan.file, plan.args, { windowsHide: true, stdio: "ignore" });
+  else {
+    try { process.kill(plan.pid, plan.signal); } catch { /* already gone */ }
+  }
+}
+
+function findRuntimeDir() {
+  let fromFile = "";
   try {
-    require("./main.js");
-  } catch (err) {
-    app.whenReady().then(() => {
-      dialog.showErrorBox("Star Party", client.HOST_LATER);
-      app.quit();
-    });
-  }
-} else {
-  protocol.registerSchemesAsPrivileged([{
-    scheme: "app",
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
-  }]);
-  bootClient();
+    fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
+  } catch { /* the default folder is enough */ }
+  return runtime.findRuntime(
+    runtime.runtimeCandidates({
+      envRuntime: process.env.STARPARTY_RUNTIME || "",
+      runtimeFile: fromFile,
+    }),
+    (file) => {
+      try { return fs.existsSync(file); } catch { return false; }
+    },
+  );
 }
 
-function webRoot() {
-  return path.join(__dirname, "webapp");
+function applyOverlay(runtimeDir) {
+  const overlayDir = path.join(__dirname, "overlay");
+  if (!fs.existsSync(overlayDir)) return;
+  for (const row of runtime.overlayPlan(runtimeDir, overlayDir)) {
+    if (!fs.existsSync(row.from)) continue;
+    fs.mkdirSync(path.dirname(row.to), { recursive: true });
+    if (fs.existsSync(row.to) && !fs.existsSync(row.backup)) fs.copyFileSync(row.to, row.backup);
+    fs.copyFileSync(row.from, row.to);
+  }
 }
 
-function bootClient() {
-  const sockets = new Map();
-  let nextId = 1;
-  let apiBase = client.PERMANENT_SERVER;
-  let scan = null;
-
-  ipcMain.handle("sp-tcp-open", async (event, body) => {
-    const vetted = await client.vetSmbTarget(body && body.host, body && body.port);
-    if (!vetted.ok) throw new Error(vetted.reason);
-    const socket = await client.connectTcp(vetted.address, vetted.port);
-    const id = nextId++;
-    const bridge = client.attachBridge(socket);
-    sockets.set(id, { socket, bridge });
-    socket.on("data", (buf) => { if (!event.sender.isDestroyed()) event.sender.send("sp-tcp", { id, kind: "data", bytes: buf }); });
-    socket.on("close", () => {
-      sockets.delete(id);
-      if (!event.sender.isDestroyed()) event.sender.send("sp-tcp", { id, kind: "close" });
-    });
-    socket.on("error", (err) => {
-      if (!event.sender.isDestroyed()) event.sender.send("sp-tcp", { id, kind: "text", text: `error:${err.message}` });
-    });
-    return { id, hello: bridge.hello() };
-  });
-  ipcMain.on("sp-tcp-write", (_event, body) => {
-    const row = sockets.get(body && body.id);
-    if (row) row.bridge.write(body.bytes);
-  });
-  ipcMain.on("sp-tcp-close", (_event, body) => {
-    const row = sockets.get(body && body.id);
-    if (row) row.bridge.close();
-  });
-
-  function localIps() {
-    const out = [];
-    for (const list of Object.values(os.networkInterfaces())) {
-      for (const iface of list || []) {
-        if (iface && iface.family === "IPv4" && !iface.internal && client.isRfc1918(iface.address)) out.push(iface.address);
-      }
-    }
-    return out.slice(0, 2);
+async function healthOk(port) {
+  const hit = await httpGet(runtime.healthUrl(port));
+  if (!hit || hit.status !== 200) return false;
+  try {
+    const body = JSON.parse(hit.body);
+    return body.ok === true && body.app === "starparty-host";
+  } catch {
+    return false;
   }
+}
 
-  function candidates(manualHost) {
-    if (!scan) {
-      scan = client.discoverCandidates({
-        manualHost: manualHost || null,
-        localIps: localIps(),
-        resolve: async (name) => {
-          try {
-            const row = await require("node:dns").promises.lookup(name, { family: 4 });
-            return client.isRfc1918(row.address) ? row.address : null;
-          } catch { return null; }
-        },
-        probe: (host, port, ms) => client.connectTcp(host, port, ms || 400).then((sock) => { sock.destroy(); return true; }).catch(() => false),
-      }).catch(() => ({ hosts: [], steps: [] }));
-    }
-    return scan;
+async function whenHealthy(portGuess, readyFile) {
+  const deadline = Date.now() + 180000;
+  let port = portGuess;
+  while (Date.now() < deadline) {
+    if (quitting) throw new Error("quitting");
+    try {
+      const ready = runtime.readReadyPort(fs.readFileSync(readyFile, "utf8"));
+      if (ready) port = ready;
+    } catch { /* the host has not written the port yet */ }
+    if (await healthOk(port)) return port;
+    await sleep(400);
   }
+  throw new Error("host-timeout");
+}
 
-  function startScan() {
-    candidates(null);
+function attachDesktopHeader(port) {
+  const filter = { urls: ["http://127.0.0.1:" + port + "/*", "http://localhost:" + port + "/*"] };
+  session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+    const headers = details.requestHeaders;
+    headers["X-StarParty-Desktop"] = "1";
+    callback({ requestHeaders: headers });
+  });
+}
+
+async function injectSession(origin, token) {
+  await session.defaultSession.cookies.set({
+    url: origin + "/",
+    name: "st_boot",
+    value: token,
+    path: "/",
+    sameSite: "lax",
+  });
+}
+
+async function signInAndConnect(port) {
+  const origin = "http://127.0.0.1:" + port;
+  const authSpec = shell.loopbackAuthRequest(origin, secret);
+  const auth = await postJson(authSpec.url, authSpec.headers, authSpec.body);
+  if (!auth || auth.status !== 200) throw new Error("auth");
+  let token = "";
+  try { token = JSON.parse(auth.body).token; } catch { token = ""; }
+  if (!token) throw new Error("auth");
+  await injectSession(origin, token);
+  attachDesktopHeader(port);
+  if (shell.shouldConnect(connectState, true)) {
+    const spec = shell.asiairConnectRequest(origin, secret);
+    await postJson(spec.url, spec.headers, spec.body);
   }
+  if (win && !quitting) {
+    await win.loadURL(origin + "/");
+    win.setTitle("Star Party");
+  }
+}
 
-  if (!app.requestSingleInstanceLock()) {
-    app.quit();
+function fail(message) {
+  if (quitting) return;
+  quitting = true;
+  if (startedByUs && supervisor) supervisor.stop();
+  dialog.showErrorBox("Star Party", message);
+  app.quit();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 960,
+    minHeight: 640,
+    title: "Star Party",
+    icon: ICON,
+    backgroundColor: "#04080E",
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.removeMenu();
+  win.on("page-title-updated", (event) => {
+    event.preventDefault();
+    if (win) win.setTitle("Star Party");
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    let allowed = false;
+    try {
+      const parsed = new URL(url);
+      allowed = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+    } catch { allowed = false; }
+    if (!allowed) event.preventDefault();
+  });
+  win.on("closed", () => { win = null; });
+  win.loadFile(path.join(__dirname, "starting.html"));
+}
+
+async function boot() {
+  createWindow();
+  try {
+    secret = shell.ensureInstallSecret(app.getPath("userData"), fs);
+  } catch {
+    fail("Star Party could not save its sign-in on this PC.");
     return;
   }
-
-  let win = null;
-  app.whenReady().then(async () => {
-    apiBase = await client.resolveApiBase(fetch);
-    const root = webRoot();
-    protocol.handle("app", async (req) => {
-      let url;
-      try { url = new URL(req.url); } catch { return new Response("bad url", { status: 400 }); }
-      if (url.pathname === "/api/mac-discover") {
-        const found = await candidates(url.searchParams.get("manual"));
-        const hosts = (found.hosts || []).map((h) => ({ host: h.host, port: h.port || 445, name: h.name || h.host }));
-        return new Response(JSON.stringify({ ok: true, hosts }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
-      }
-      let rel = decodeURIComponent(url.pathname);
-      if (rel === "/" || rel === "") rel = "/index.html";
-      const file = path.normalize(path.join(root, rel));
-      if (!file.startsWith(root)) return new Response("no", { status: 403 });
-      if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return new Response("missing", { status: 404 });
-      if (file.endsWith(`${path.sep}index.html`) || file.endsWith(".html")) {
-        const html = client.indexHtml(fs.readFileSync(file, "utf8"), apiBase);
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-      }
-      const ext = path.extname(file).toLowerCase();
-      return new Response(fs.readFileSync(file), { headers: { "content-type": MIME[ext] || "application/octet-stream" } });
+  const home = hostHome();
+  const portGuess = runtime.configuredPort(readJson(path.join(home, "config.json")));
+  const readyFile = path.join(app.getPath("userData"), "ready-port.txt");
+  try {
+    if (await healthOk(portGuess)) {
+      startedByUs = false;
+      await signInAndConnect(portGuess);
+      attached = true;
+      return;
+    }
+    const runtimeDir = findRuntimeDir();
+    if (!runtimeDir) {
+      fail(runtime.MISSING_RUNTIME);
+      return;
+    }
+    applyOverlay(runtimeDir);
+    try { fs.rmSync(readyFile, { force: true }); } catch { /* none */ }
+    const spec = shell.hostChildSpec({
+      runtimeDir,
+      exists: (file) => { try { return fs.existsSync(file); } catch { return false; } },
+      secret,
+      readyFile,
+      env: process.env,
     });
-    startScan();
-    win = new BrowserWindow({
-      width: 1280,
-      height: 800,
-      minWidth: 900,
-      minHeight: 640,
-      title: "Star Party",
-      backgroundColor: "#04080E",
-      autoHideMenuBar: true,
-      webPreferences: {
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        devTools: false,
-        preload: path.join(__dirname, "client-preload.js"),
+    supervisor = shell.createSupervisor({
+      spec,
+      spawn(command, args, options) {
+        const child = spawn(command, args, options);
+        child.on("exit", () => {
+          if (quitting || !attached) return;
+          shell.noteCrash(connectState);
+          setTimeout(() => {
+            if (quitting) return;
+            whenHealthy(portGuess, readyFile).then(signInAndConnect).catch(() => {});
+          }, 500);
+        });
+        return child;
       },
+      kill: killChild,
+      schedule: (fn) => setTimeout(fn, 400),
     });
-    win.setMenuBarVisibility(false);
-    win.removeMenu();
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    win.webContents.on("will-navigate", (event, target) => {
-      let ok = false;
-      try { ok = new URL(target).protocol === "app:"; } catch { ok = false; }
-      if (!ok) event["preventDefault"]();
-    });
-    await win.loadURL("app://starparty/");
-    win.setTitle("Star Party");
+    supervisor.start();
+    startedByUs = true;
+    const port = await whenHealthy(portGuess, readyFile);
+    await signInAndConnect(port);
+    attached = true;
+  } catch (err) {
+    if (quitting) return;
+    const message = err && err.message === "auth"
+      ? runtime.OLD_HOST
+      : "The local host did not answer on this PC. See %LOCALAPPDATA%\\StarPartyHost\\logs\\host.log.";
+    fail(message);
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
+  app.whenReady().then(boot);
+  app.on("before-quit", () => {
+    quitting = true;
+    if (startedByUs && supervisor) supervisor.stop();
   });
 }
