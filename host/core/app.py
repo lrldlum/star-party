@@ -849,6 +849,13 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _require_admin(state, request)
         return {"party": _party_view(state)}
 
+    @app.get("/host/api/party/telemetry")
+    def party_telemetry(request: Request):
+        """Live array, per-member hours, and party totals for the host dashboard."""
+        _require_admin(state, request)
+        from host.core.telemetry import host_payload
+        return host_payload(state)
+
     @app.put("/host/api/party")
     def put_party(body: PartyBody, request: Request):
         _require_admin(state, request)
