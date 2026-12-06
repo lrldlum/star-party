@@ -166,7 +166,9 @@ def find_masters(stacks_root: Path, member_id: str, light: dict, kinds, exclude_
             continue
         for rig in (d / "calib" / member_id).iterdir():
             if rig.is_dir():
-                newest = max((p.stat().st_mtime for p in rig.glob("master_*.fits")), default=0.0)
+                # master_synth_* is synthetic calibration from the lights. It is not a library master.
+                newest = max((p.stat().st_mtime for p in rig.glob("master_*.fits")
+                              if not p.name.startswith("master_synth_")), default=0.0)
                 if newest:
                     candidates.append((newest, d.name, rig))
     candidates.sort(reverse=True)

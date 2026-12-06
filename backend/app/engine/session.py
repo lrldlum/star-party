@@ -48,6 +48,7 @@ from astropy.io import fits
 from scipy.spatial import cKDTree
 
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
+from .autocal import autocal_block, before_after_state, rig_report
 from .channels import (BLEND_MODES, CHANNELS, COLOR, COMBINE_MODES, NARROWBAND, OTHER, _norm_target, blend_narrowband,
                        blend_rgb_into_color, classify_sub, combine_rgb, product_name)
 from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, load_hot_pixels, load_master, save_master
@@ -701,6 +702,29 @@ class StackSession:
             info.setdefault("dark_exptime", 0.0)
             self.m["calibration"].setdefault(member_id, {})[rig] = info
         return taken
+
+    def set_autocal(self, member_id: str, rig: str = "default", enabled: bool | None = None) -> dict:
+        """Per member, per rig. ``enabled`` None is auto (on when this rig has no real calibration).
+
+        On does not override a real bias, dark, flat, or flat dark: those always win, and synthetic
+        files are not applied. Off never applies them."""
+        member_id = str(member_id)
+        if member_id not in self.m["members"]:
+            raise SessionError("join the stack first", 403)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", rig or ""):
+            raise SessionError("rig must be letters, digits, dot, dash or underscore", 422)
+        if enabled is not None and not isinstance(enabled, bool):
+            raise SessionError("enabled must be true, false, or null", 422)
+        with self._locked():
+            slot = dict(((self.m.get("autocal") or {}).get(member_id) or {}).get(rig) or {})
+            slot["enabled"] = enabled
+            slot["updated_at"] = _now()
+            self.m.setdefault("autocal", {}).setdefault(member_id, {})[rig] = slot
+            self._event("autocal", member=member_id, rig=rig, enabled=enabled)
+        return self.autocal_rig(member_id, rig)
+
+    def autocal_rig(self, member_id: str, rig: str) -> dict:
+        return rig_report(self.m, str(member_id), rig, self.root)
 
     def _load_calibration(self, member_id: str, rig: str, light_meta: dict | None = None) -> CalibrationSet:
         """This member/rig's masters as read-only float32 memory maps (shared page cache, not 3 x 104 MB of private
@@ -2405,4 +2429,8 @@ class StackSession:
                 "stale": sum(1 for s in acc if stale(s)),
                 "masters": {m: {r: {"generation": i.get("generation"), "notes": i.get("notes"),
                                     **({"skipped": i["skipped"]} if i.get("skipped") else {})} for r, i in rigs.items()}
-                            for m, rigs in cal.items()}}
+                            for m, rigs in cal.items()},
+                # Synthetic calibration (phases 1-3): dither, the per-rig toggle, and a before/after slot.
+                # Real masters stay under "masters". master_synth_* is never recorded there.
+                "autocal": autocal_block(self.m, self.root),
+                "before_after": before_after_state(self.m, self.root)}
