@@ -1604,10 +1604,19 @@ class StackSession:
         ids = self.accepted_ids(primary) if primary else []
         if not ids:
             return None
+        paused = False
+        if publish:
+            try:
+                from app.preview_control import is_paused
+                paused = is_paused(self.root)
+            except Exception:
+                paused = False
+            if paused:
+                publish = False
         t0 = time.time()
         st, _have, mode = self._live_running(primary, ids)
         if not publish:
-            return {"subs": len(ids), "published": False, "mode": mode}
+            return {"subs": len(ids), "published": False, "mode": mode, "paused": paused}
         if len(ids) <= LIVE_EXACT_MAX:
             params = IntegrationParams.from_dict(self.m["integration"])
             image = integrate([self._small_cache(i) for i in ids], [self.m["subs"][i]["weight"] for i in ids], params).image

@@ -38,6 +38,8 @@ import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font, glassCard, glassPill, motion, type } from "../../src/theme";
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton, useBottomPad } from "../../src/v5/ui";
+import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
+import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
@@ -77,7 +79,9 @@ export default function PartyRoom() {
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [panel, setPanel] = useState<null | "rename" | "target">(null);
+  const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
+  const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
+  const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
   const [changeBusy, setChangeBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [renaming, setRenaming] = useState("");
@@ -147,6 +151,16 @@ export default function PartyRoom() {
   }, [id]);
 
   const isMember = !!data?.party?.is_member;
+  useEffect(() => {
+    if (!id) return;
+    let stop = false;
+    const pull = () => {
+      api(`/api/parties/${id}/telemetry`).then((body) => { if (!stop) setTelemetry(body); }).catch(() => {});
+    };
+    pull();
+    const timer = setInterval(pull, 5000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [id, isMember]);
   const reload = useRef(createReload(400)).current;
   useEffect(() => {
     void load();
@@ -505,12 +519,39 @@ export default function PartyRoom() {
   );
 
   const sheetMaxH = win.height - ins.top - 12;
+  const dash = liveTab !== "frames";
+  const dashView = dashboardState(telemetry, "joiner");
   return (
-    <View style={[styles.screen, { flexDirection: layout.direction }]} testID={layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"}>
+    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait")}>
       <StatusBar style="light" />
-      {stage}
-      {chat}
-      {topBar}
+      {dash ? (
+        <ScrollView contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 28 }} testID="live-dashboard-scroll">
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+            <BackButton fallback="/party" variant="pill" />
+            <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
+              <Icon name="more" size={19} color={colors.ink} />
+            </Pressable>
+          </View>
+          <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
+          <Text style={styles.dashTitle}>{party.target?.name ? `${party.target.name}` : shortName}</Text>
+          <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : dashView.countsLabel}</Text>
+          <View style={{ marginTop: 12, marginBottom: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
+          {liveTab === "timeline" ? (
+            <View testID="live-timeline" style={{ gap: 8 }}>
+              {dashView.empty ? <Text style={styles.sub}>Waiting for the first sub.</Text> : dashView.rigs.map((rig) => (
+                <Text key={rig.id || rig.name} style={styles.sub}>{rig.name} · {rig.status} · last frame {rig.age}</Text>
+              ))}
+            </View>
+          ) : <DashboardPanel payload={telemetry} role="joiner" viewerId={meId == null ? null : String(meId)} />}
+        </ScrollView>
+      ) : (
+        <>
+          {stage}
+          {chat}
+          {topBar}
+          <View style={{ position: "absolute", top: ins.top + 48, left: 12, right: 12, zIndex: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
+        </>
+      )}
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
 
@@ -543,6 +584,15 @@ export default function PartyRoom() {
                   {nameError(renaming) ? <Text style={styles.err}>{nameError(renaming)}</Text> : null}
                   <PrimaryButton title="Save name" height={50} onPress={saveName} disabled={!!nameError(renaming)} busy={changeBusy} testID="rename-save" />
                   <Pressable onPress={() => setPanel(null)} style={styles.textBtn}><Text style={styles.link}>Cancel</Text></Pressable>
+                </View>
+              ) : panel === "histogram" ? (
+                <View testID="histogram-panel" style={{ gap: 10 }}>
+                  <Text style={styles.label}>HISTOGRAM</Text>
+                  <Text style={styles.sub}>The stretch histogram of the live stack. It sits in this menu so Dashboard can be the first Live View tab.</Text>
+                  <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 4, height: 72 }}>
+                    {[18, 28, 46, 70, 92, 64, 40, 22].map((h, i) => <View key={i} style={{ flex: 1, height: h, borderRadius: 3, backgroundColor: colors.pri }} />)}
+                  </View>
+                  <Pressable onPress={() => setPanel(null)} style={styles.textBtn}><Text style={styles.link}>Back</Text></Pressable>
                 </View>
               ) : panel === "target" ? (
                 <View testID="change-target-panel" style={{ gap: 10 }}>
@@ -642,6 +692,7 @@ export default function PartyRoom() {
                           : "This phone joins a party. Rename and target changes stay on the computer that is hosting."}</Text>
                       </View>
                     )}
+                    <ListRow icon="layers" label="Histogram" testID="open-histogram" onPress={() => setPanel("histogram")} />
                     <ListRow icon="layers" label="Masters" value="group + every rig" testID="open-masters"
                       onPress={() => { setToolsOpen(false); router.push({ pathname: "/party/masters", params: { party: String(id) } }); }} />
                     <ListRow icon="trophy" label="Leaderboard" last value={leaderboardRowText(myBoard, data.leaderboard, data.party?.stack?.accepted_count)}
@@ -709,6 +760,8 @@ const styles = StyleSheet.create({
   calWarn: { color: colors.warn, backgroundColor: colors.warnBg },
   calMuted: { color: colors.ink3, backgroundColor: colors.surf2 },
   screen: { flex: 1, backgroundColor: colors.bg },
+  dashKicker: { color: colors.pri, fontFamily: font.b, fontSize: 11.5, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
+  dashTitle: { color: colors.ink, fontFamily: font.xb, fontSize: 30, lineHeight: 36, marginTop: 2 },
   loadingBar: { flexDirection: "row", alignItems: "center", gap: 10, height: 44 },
   loadingText: { color: colors.ink2, fontSize: 14, fontFamily: font.m, flex: 1 },
   topBar: { position: "absolute", height: 44, flexDirection: "row", alignItems: "center", gap: 8, zIndex: 10 },

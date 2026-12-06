@@ -1,0 +1,586 @@
+"""Live-session numbers for the host dashboard, read from a stack the engine already wrote.
+
+Sources, and nothing else:
+- each sub's accept result (``status``, filled in from the quality assessment and alignment)
+- the frame header the engine stored (``EXPTIME``, ``FILTER``, ``OBJECT``)
+- upload records still in flight (``incoming/*.json`` sidecars)
+
+Hours are exposure seconds / 3600, rounded to 6 decimals. Accept rate is
+accepted / received, rounded to 4 decimals. A rig's status comes from how old
+its newest frame or in-flight upload is.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+# A short exposure still counts as imaging for two minutes. A long sub stays
+# imaging for two exposures plus a little upload slack, so a 300 s frame does
+# not flip to "uploading" while the rig is still on cadence. The uploading and
+# idle windows keep the same gaps above that limit (8 min, then 20 min).
+IMAGING_MAX_AGE_S = 120
+UPLOADING_MAX_AGE_S = 10 * 60
+IDLE_MAX_AGE_S = 30 * 60
+UPLOAD_SLACK_S = 90
+
+_REJECTED = {"rejected", "failed"}
+_QUEUED = {"queued", "pending", "waiting"}
+_GB = 1024 ** 3
+
+# Dashboard names. Stacking channels stay in engine.channels; this map is what
+# the live array and the filter bars show. Unknown cards land in Other.
+_FILTER_KEYS = {
+    "l": "L", "lum": "L", "luminance": "L",
+    "ha": "Ha", "h alpha": "Ha", "halpha": "Ha",
+    "oiii": "OIII", "o3": "OIII", "o iii": "OIII",
+    "sii": "SII", "s2": "SII", "s ii": "SII",
+    "r": "R", "red": "R",
+    "g": "G", "green": "G",
+    "b": "B", "blue": "B",
+    "uv ir cut": "UV/IR-cut", "uv ir": "UV/IR-cut",
+    "l extreme": "L-eXtreme", "lextreme": "L-eXtreme",
+    "dual band": "L-eXtreme", "dualband": "L-eXtreme",
+    "osc": "OSC",
+}
+
+
+def imaging_limit_s(exposure_s: float | None) -> float:
+    """How long after a frame the rig is still imaging. Scales with the exposure."""
+    base = float(IMAGING_MAX_AGE_S)
+    exposure = _number(exposure_s)
+    if exposure is None or exposure <= 0:
+        return base
+    return max(base, 2.0 * exposure + UPLOAD_SLACK_S)
+
+
+def status_from_age(age_s: float | None, exposure_s: float | None = None) -> str:
+    if age_s is None:
+        return "offline"
+    imaging = imaging_limit_s(exposure_s)
+    uploading = max(float(UPLOADING_MAX_AGE_S), imaging + (UPLOADING_MAX_AGE_S - IMAGING_MAX_AGE_S))
+    idle = max(float(IDLE_MAX_AGE_S), uploading + (IDLE_MAX_AGE_S - UPLOADING_MAX_AGE_S))
+    if age_s < imaging:
+        return "imaging"
+    if age_s < uploading:
+        return "uploading"
+    if age_s < idle:
+        return "idle"
+    return "offline"
+
+
+def canonical_filter(name: str | None) -> str:
+    """L/Lum/Luminance, Ha/H-alpha, OIII/O3, SII/S2, R/G/B, UV/IR-cut, L-eXtreme/dual-band."""
+    text = _text(name)
+    if not text:
+        return "Other"
+    key = text.lower().replace("_", " ").replace("-", " ").replace("/", " ")
+    key = re.sub(r"\s+", " ", key).strip()
+    if key in _FILTER_KEYS:
+        return _FILTER_KEYS[key]
+    compact = key.replace(" ", "")
+    if compact in _FILTER_KEYS:
+        return _FILTER_KEYS[compact]
+    try:
+        from app.engine.channels import normalize_filter
+        named = normalize_filter(text)
+    except Exception:
+        named = None
+    if named == "color":
+        return "OSC"
+    if named:
+        return named
+    return "Other"
+
+
+def apply_live_flag(payload: dict) -> dict:
+    """LIVE is its own field. party.status stays open; the pill is not that string."""
+    preview = payload.get("preview") or {}
+    totals = payload.get("totals") or {}
+    live = bool(preview.get("updated_at")) and int(totals.get("online") or 0) >= 1
+    payload["live"] = live
+    party = payload.get("party")
+    if isinstance(party, dict):
+        party["live"] = live
+    return payload
+
+
+def empty_session() -> dict:
+    return {
+        "preview": {"updated_at": None, "version": 0, "age_s": None, "paused": False},
+        "array": [],
+        "members": [],
+        "totals": _totals([], []),
+    }
+
+
+def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target: str | None = None) -> dict:
+    """One dashboard payload from a stack manifest and its in-flight upload sidecars."""
+    members = manifest.get("members") or {}
+    subs = [sub for sub in (manifest.get("subs") or {}).values() if isinstance(sub, dict)]
+    uploads = [row for row in incoming if isinstance(row, dict) and _upload_member(row)]
+    by_sub: dict[str, list[dict]] = {}
+    by_upload: dict[str, list[dict]] = {}
+    for sub in subs:
+        by_sub.setdefault(str(sub.get("member")), []).append(sub)
+    for row in uploads:
+        by_upload.setdefault(_upload_member(row), []).append(row)
+
+    ids = set(by_sub) | set(by_upload)
+    for mid, mem in members.items():
+        if mem.get("host"):
+            ids.add(str(mid))
+
+    sheets = _rig_sheets(list(ids))
+    rows = []
+    for mid in ids:
+        mem = members.get(mid) or {}
+        if not mem.get("host") and not by_sub.get(mid) and not by_upload.get(mid):
+            continue
+        rows.append(_member_row(mid, mem, by_sub.get(mid) or [], by_upload.get(mid) or [], now, target, sheets.get(str(mid))))
+    rows.sort(key=lambda row: (not row["host"], (row["name"] or "").casefold(), row["member_id"]))
+    return {
+        "preview": _preview(manifest, now),
+        "array": [_live(row) for row in rows],
+        "members": [_stats(row) for row in rows],
+        "totals": _totals(rows, subs),
+    }
+
+
+def read_incoming(root: Path) -> list[dict]:
+    """Upload sidecars the ingest path writes under ``<stack>/incoming``."""
+    folder = root / "incoming"
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            found.append(data)
+    return found
+
+
+def load_party_manifest(party_id: int) -> tuple[Path, dict] | None:
+    """The party's engine stack, the same lookup the host uses for an open party."""
+    from .engine_routes import stacks_root
+
+    root = stacks_root()
+    if not root.is_dir():
+        return None
+    for child in sorted(root.iterdir()):
+        manifest_path = child / "manifest.json"
+        if not manifest_path.is_file():
+            continue
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("party_id") == party_id:
+            return child, data
+    return None
+
+
+def member_payload(party) -> dict:
+    """Joiner view: the same session, with a rounded storage line and no byte counts."""
+    now = datetime.now(timezone.utc)
+    loaded = load_party_manifest(party.id)
+    target = getattr(party, "target_label", None)
+    root = None
+    if loaded is None:
+        session = empty_session()
+        stack_id = None
+        raw_storage = None
+    else:
+        root, manifest = loaded
+        session = build_session(manifest, read_incoming(root), now, target=target)
+        stack_id = str(manifest.get("id") or root.name)
+        raw_storage = storage_bytes(root)
+    session["preview"]["paused"] = _paused(root)
+    status = getattr(party, "status", None) or "open"
+    if status == "open":
+        status = "live"
+    return apply_live_flag({
+        "party": {
+            "id": party.id,
+            "name": party.name,
+            "stack_id": stack_id,
+            "target": target,
+            "status": status,
+        },
+        **session,
+        "storage": joiner_storage(raw_storage),
+    })
+
+
+def storage_bytes(root: Path) -> dict:
+    probe = root if root.exists() else root.parent
+    try:
+        free = int(shutil.disk_usage(probe).free)
+    except OSError:
+        free = 0
+    try:
+        from host.core.disk import dir_size
+        used = dir_size(root)
+    except Exception:
+        used = _walk_size(root)
+    return {"used_bytes": int(used), "free_bytes": free}
+
+
+def joiner_storage(raw: dict | None) -> dict | None:
+    """Phone line: free percent and rounded gigabytes. Not the host's byte counts."""
+    if not raw:
+        return None
+    used = int(raw.get("used_bytes") or 0)
+    free = int(raw.get("free_bytes") or 0)
+    total = used + free
+    if total <= 0:
+        return {"free_pct": None, "free_gb": None, "total_gb": None}
+    return {
+        "free_pct": round(100.0 * free / total, 1),
+        "free_gb": round(free / _GB, 1),
+        "total_gb": round(total / _GB, 1),
+    }
+
+
+def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now: datetime, party_target: str | None, sheet: dict | None = None) -> dict:
+    latest_sub = _newest(subs)
+    latest_upload = _newest(uploads)
+    activity = latest_sub
+    upload_state = _outcome(latest_sub) if latest_sub else "none"
+    if _is_newer(latest_upload, latest_sub):
+        activity = latest_upload
+        upload_state = _upload_state(latest_upload)
+    when = _parse_ts((activity or {}).get("received_at")) if activity else None
+    header_sub = latest_sub
+    header = (header_sub or {}).get("header") or {}
+    raw_filter = _text(header.get("filter_name"))
+    filt = canonical_filter(raw_filter) if raw_filter else None
+    exposure = _number(header.get("exptime")) if header_sub else None
+    target = _text(header.get("object_name")) or party_target
+    received = len(subs)
+    accepted = [sub for sub in subs if _outcome(sub) == "accepted"]
+    rejected = [sub for sub in subs if _outcome(sub) in _REJECTED]
+    uploaded_s = sum(_exptime(sub) for sub in subs)
+    accepted_s = sum(_exptime(sub) for sub in accepted)
+    camera, scope, photo = _rig_fields(mem, sheet)
+    progress, queued = _upload_progress(uploads)
+    return {
+        "member_id": mid,
+        "name": str(mem.get("name") or mid),
+        "host": bool(mem.get("host")),
+        "status": status_from_age(_age(when, now), exposure),
+        "target": target,
+        "filter": filt,
+        "exposure_s": exposure,
+        "last_frame_at": _stamp(when),
+        "upload_state": upload_state,
+        "upload_progress": progress,
+        "queued_count": queued,
+        "photo_url": photo,
+        "camera": camera,
+        "scope": scope,
+        "frames_received": received,
+        "frames_accepted": len(accepted),
+        "frames_rejected": len(rejected),
+        "accept_rate": _rate(len(accepted), received),
+        "hours_uploaded": _hours(uploaded_s),
+        "hours_accepted": _hours(accepted_s),
+    }
+
+
+def _live(row: dict) -> dict:
+    return {
+        "member_id": row["member_id"],
+        "name": row["name"],
+        "host": row["host"],
+        "status": row["status"],
+        "target": row["target"],
+        "filter": row["filter"],
+        "exposure_s": row["exposure_s"],
+        "last_frame_at": row["last_frame_at"],
+        "upload_state": row["upload_state"],
+        "upload_progress": row["upload_progress"],
+        "queued_count": row["queued_count"],
+        "photo_url": row["photo_url"],
+        "camera": row["camera"],
+        "scope": row["scope"],
+    }
+
+
+def _stats(row: dict) -> dict:
+    return {
+        "member_id": row["member_id"],
+        "name": row["name"],
+        "host": row["host"],
+        "frames_received": row["frames_received"],
+        "frames_accepted": row["frames_accepted"],
+        "frames_rejected": row["frames_rejected"],
+        "accept_rate": row["accept_rate"],
+        "hours_uploaded": row["hours_uploaded"],
+        "hours_accepted": row["hours_accepted"],
+    }
+
+
+def _totals(rows: list[dict], subs: list[dict]) -> dict:
+    accepted = [sub for sub in subs if _outcome(sub) == "accepted"]
+    received = sum(row["frames_received"] for row in rows)
+    accepted_n = sum(row["frames_accepted"] for row in rows)
+    rejected_n = sum(row["frames_rejected"] for row in rows)
+    by_filter: dict[str, dict] = {}
+    integration_s = 0.0
+    for sub in accepted:
+        seconds = _exptime(sub)
+        integration_s += seconds
+        raw_filter = _text((sub.get("header") or {}).get("filter_name"))
+        key = canonical_filter(raw_filter) if raw_filter else "Other"
+        bucket = by_filter.setdefault(key, {"integration_s": 0.0, "frames_accepted": 0})
+        bucket["integration_s"] += seconds
+        bucket["frames_accepted"] += 1
+    filters = {
+        key: {
+            "integration_s": float(bucket["integration_s"]),
+            "integration_hours": _hours(bucket["integration_s"]),
+            "frames_accepted": bucket["frames_accepted"],
+        }
+        for key, bucket in sorted(by_filter.items())
+    }
+    online = sum(1 for row in rows if row["status"] != "offline")
+    return {
+        "integration_s": float(integration_s),
+        "integration_hours": _hours(integration_s),
+        "by_filter": filters,
+        "frames_received": received,
+        "frames_accepted": accepted_n,
+        "frames_rejected": rejected_n,
+        "accept_rate": _rate(accepted_n, received),
+        "online": online,
+        "array_size": len(rows),
+        "online_label": f"{online}/{len(rows)}",
+    }
+
+
+def _preview(manifest: dict, now: datetime) -> dict:
+    live = manifest.get("live_preview") or {}
+    last = manifest.get("last_render") or {}
+    when = _parse_ts(live.get("at") or last.get("at"))
+    try:
+        version = int(last.get("version") or live.get("version") or 0)
+    except (TypeError, ValueError):
+        version = 0
+    age = _age(when, now)
+    return {
+        "updated_at": _stamp(when),
+        "version": version,
+        "age_s": None if age is None else int(age),
+    }
+
+
+def _newest(rows: list[dict]) -> dict | None:
+    best = None
+    best_at = None
+    for row in rows:
+        at = _parse_ts(row.get("received_at"))
+        if best is None or (at is not None and (best_at is None or at >= best_at)):
+            best = row
+            best_at = at
+    return best
+
+
+def _is_newer(upload: dict | None, sub: dict | None) -> bool:
+    if upload is None:
+        return False
+    if sub is None:
+        return True
+    upload_at = _parse_ts(upload.get("received_at"))
+    sub_at = _parse_ts(sub.get("received_at"))
+    if upload_at is None:
+        return False
+    if sub_at is None:
+        return True
+    return upload_at >= sub_at
+
+
+def _outcome(sub: dict | None) -> str:
+    if not sub:
+        return "none"
+    status = sub.get("status")
+    if status:
+        return str(status)
+    quality = sub.get("quality") or {}
+    if isinstance(quality, dict) and quality.get("status"):
+        return str(quality["status"])
+    return "failed"
+
+
+def _upload_member(row: dict) -> str:
+    who = row.get("who") if isinstance(row.get("who"), dict) else {}
+    return str(row.get("member") or who.get("id") or "")
+
+
+def _exptime(sub: dict) -> float:
+    return _number((sub.get("header") or {}).get("exptime")) or 0.0
+
+
+def _number(value) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _text(value) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _hours(seconds: float) -> float:
+    return round(float(seconds) / 3600.0, 6)
+
+
+def _rate(accepted: int, received: int) -> float | None:
+    if received <= 0:
+        return None
+    return round(accepted / received, 4)
+
+
+def _parse_ts(value) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _stamp(when: datetime | None) -> str | None:
+    if when is None:
+        return None
+    return when.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _upload_state(row: dict) -> str:
+    kind = str(row.get("status") or "processing").lower()
+    if kind in _QUEUED:
+        return "queued"
+    if kind in {"failed", "rejected", "accepted"}:
+        return kind
+    return "processing"
+
+
+def _upload_progress(uploads: list[dict]) -> tuple[int | None, int]:
+    queued = [row for row in uploads if str(row.get("status") or "").lower() in _QUEUED]
+    active = [row for row in uploads if str(row.get("status") or "").lower() in {"processing", "uploading"}]
+    newest = _newest(active)
+    return (None if newest is None else _percent(newest)), len(queued)
+
+
+def _percent(row: dict) -> int | None:
+    if row.get("progress") is not None:
+        value = _number(row.get("progress"))
+    elif row.get("bytes_received") is not None and _number(row.get("size")):
+        value = 100.0 * (_number(row.get("bytes_received")) or 0.0) / _number(row.get("size"))
+    elif row.get("bytes") is not None and _number(row.get("total")):
+        value = 100.0 * (_number(row.get("bytes")) or 0.0) / _number(row.get("total"))
+    else:
+        return None
+    if value is None:
+        return None
+    return int(max(0, min(100, round(value))))
+
+
+def _rig_fields(mem: dict, sheet: dict | None) -> tuple[str | None, str | None, str | None]:
+    snap = mem.get("rig") if isinstance(mem.get("rig"), dict) else {}
+    pub = sheet or {}
+    camera = pub.get("camera") or snap.get("camera")
+    scope = pub.get("telescope") or snap.get("telescope") or snap.get("scope")
+    if isinstance(camera, dict):
+        camera = camera.get("model")
+    if isinstance(scope, dict):
+        scope = scope.get("model")
+    photo = _photo_url(pub.get("photo")) or _photo_url(snap.get("photo_url") or snap.get("photo"))
+    return _text(camera), _text(scope), photo
+
+
+def _photo_url(photo) -> str | None:
+    if isinstance(photo, str) and photo.strip():
+        return photo.strip()
+    if isinstance(photo, dict):
+        for key in ("192", "96", "512"):
+            if photo.get(key):
+                return str(photo[key])
+    return None
+
+
+def _rig_sheets(member_ids: list[str]) -> dict[str, dict]:
+    """Active rig sheet for each member id that is a user id. Missing tables stay empty."""
+    ids = []
+    for mid in member_ids:
+        try:
+            ids.append(int(str(mid)))
+        except (TypeError, ValueError):
+            continue
+    if not ids:
+        return {}
+    try:
+        from app.db import session
+        from app.rigs_routes import active_rigs, public_rig
+        db = session()
+    except Exception:
+        return {}
+    try:
+        found = active_rigs(db, ids)
+        out = {}
+        for uid, rig in found.items():
+            pub = public_rig(rig)
+            if pub:
+                out[str(uid)] = pub
+        return out
+    except Exception:
+        return {}
+    finally:
+        db.close()
+
+
+def _paused(root: Path | None) -> bool:
+    if root is None:
+        return False
+    try:
+        from app.preview_control import is_paused
+        return is_paused(root)
+    except Exception:
+        return False
+
+
+def _walk_size(root: Path) -> int:
+    total = 0
+    if not root.exists():
+        return 0
+    for path in root.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _age(when: datetime | None, now: datetime) -> float | None:
+    if when is None:
+        return None
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return max(0.0, (now - when).total_seconds())

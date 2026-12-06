@@ -24,7 +24,23 @@ WEBAPP_DIR = Path(__file__).resolve().parent / "static" / "webapp"
 MARKER = '<meta name="starparty-api" content="same-origin"><script>window.__STARPARTY_SAME_ORIGIN__=true</script>'
 # The native desktop window is a wide laptop screen with a left sidebar. Full color is the
 # default. The public site does not get this frame.
+# Same matrix as the iPhone night shots (docs/design/phase1). Applied to every photo,
+# badge, and img while the desktop window is in night mode.
+NIGHT_IMAGE_FILTER = (
+    '<svg id="starparty-redify-svg" width="0" height="0" style="position:absolute" aria-hidden="true">'
+    '<filter id="redify" color-interpolation-filters="sRGB">'
+    '<feColorMatrix type="matrix" values="0.40 0.75 0.25 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/>'
+    '</filter></svg>'
+    '<style id="starparty-night-images">'
+    'html.night img,html.night picture,html.night video,html.night canvas,'
+    'html.night [data-testid$="-photo"],html.night [data-testid$="-badge"],'
+    'html.night [data-testid*="avatar"],html.night [data-testid*="Avatar"],'
+    'html.night [role="img"]{filter:url(#redify)!important}'
+    '</style>'
+)
+
 DESKTOP_STYLE = (
+    NIGHT_IMAGE_FILTER +
     '<style id="starparty-desktop">html,body{margin:0;height:100%;background:#04080E '
     'url("/assets/assets/v5/bg_app_starfield_dim.689500293da78249223415c39f8c79c4.webp") center/cover no-repeat fixed;}'
     '#starparty-sidebar{position:fixed;z-index:20;left:0;top:0;bottom:0;width:220px;box-sizing:border-box;'
@@ -39,6 +55,7 @@ DESKTOP_STYLE = (
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
     'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'
     '<nav id="starparty-sidebar" data-testid="desktop-sidebar" data-color-default="full" aria-label="Star Party">'
+    '<a data-nav="dashboard" href="/dashboard">Dashboard</a>'
     '<a data-nav="live" data-live="current" href="/party">Live View</a>'
     '<a data-nav="party" href="/party">Party</a>'
     '<a data-nav="asiair" href="/asiair">ASIAIR</a>'

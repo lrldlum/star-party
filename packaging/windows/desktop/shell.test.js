@@ -172,6 +172,23 @@ test("the desktop chrome is a left sidebar in full color", () => {
   assert.equal(py.includes("max-width:390px"), false);
 });
 
+test("the window is frameless and the Windows caption overlay follows night vision", () => {
+  const api = shell();
+  const day = api.windowChrome("win32");
+  assert.equal(day.frame, false);
+  assert.equal(day.titleBarStyle, "hidden");
+  assert.deepEqual(day.titleBarOverlay, { color: "#070C13", symbolColor: "#EEF3F8", height: 32 });
+  assert.equal(api.windowChrome("linux").titleBarOverlay, false);
+  assert.deepEqual(api.titleBarOverlayColors(true), { color: "#000000", symbolColor: "#FF0000", height: 32 });
+  const main = fs.readFileSync(path.join(HERE, "client-main.js"), "utf8");
+  assert.match(main, /windowChrome\(process\.platform\)/);
+  assert.match(main, /setTitleBarOverlay\(shell\.titleBarOverlayColors/);
+  assert.match(main, /preload\.js/);
+  const page = fs.readFileSync(path.resolve(HERE, "../../../backend/app/dashboard_page.py"), "utf8");
+  assert.match(page, /-webkit-app-region:drag/);
+  assert.match(page, /data-testid="window-caption"/);
+});
+
 test("the installer is one Star Party shortcut and drops a Host (GPU) shortcut", () => {
   const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
   assert.match(nsi, /RequestExecutionLevel user/);

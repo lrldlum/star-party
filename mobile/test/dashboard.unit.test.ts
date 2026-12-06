@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { dashboardState, rigOpacity, storageForRole, uploadText, type TelemetryPayload } from "../src/dashboardModel";
+
+const NOW = new Date("2026-12-06T20:00:00Z");
+
+function rig(partial: TelemetryPayload["array"][number]): TelemetryPayload["array"][number] {
+  return { member_id: partial.name, name: partial.name, host: false, target: "M42", filter: "L", exposure_s: 60, upload_state: "accepted", upload_progress: null, queued_count: 0, ...partial };
+}
+
+function payload(rows: TelemetryPayload["array"], extra: Partial<TelemetryPayload> = {}): TelemetryPayload {
+  return {
+    live: rows.some((row) => row.status !== "offline"),
+    party: { name: "Orion", target: "M42", live: true, status: "open" },
+    preview: { version: 4, age_s: 12, paused: false },
+    array: rows,
+    members: rows.map((row) => ({ member_id: row.member_id, frames_accepted: 4, frames_rejected: 1, accept_rate: 0.8, hours_uploaded: 1, hours_accepted: 0.8 })),
+    totals: { online: rows.filter((row) => row.status !== "offline").length, array_size: rows.length, integration_hours: 1.5, accept_rate: 0.8, frames_accepted: 4, frames_rejected: 1, frames_received: 5, by_filter: { L: { integration_s: 3600, frames_accepted: 4 } } },
+    storage: { used_bytes: 100, free_bytes: 300, free_pct: 75, free_gb: 0.3, total_gb: 0.4 },
+    ...extra,
+  };
+}
+
+test("rig rows keep imaging, uploading, idle and offline, with the approved opacities", () => {
+  assert.equal(rigOpacity("imaging"), 1);
+  assert.equal(rigOpacity("uploading"), 1);
+  assert.equal(rigOpacity("idle"), 0.85);
+  assert.equal(rigOpacity("offline"), 0.55);
+  const view = dashboardState(payload([
+    rig({ name: "Amy", status: "imaging", upload_state: "accepted" }),
+    rig({ name: "Sam", status: "uploading", upload_state: "uploading", upload_progress: 81 }),
+    rig({ name: "Eve", status: "uploading", upload_state: "queued", queued_count: 9 }),
+    rig({ name: "Dev", status: "imaging", upload_state: "rejected" }),
+    rig({ name: "Leo", status: "offline", upload_state: "failed" }),
+    rig({ name: "Jenna", status: "idle" }),
+  ]), "joiner", NOW);
+  const byName = Object.fromEntries(view.rigs.map((row) => [row.name, row]));
+  assert.equal(byName.Amy.status, "imaging");
+  assert.equal(byName.Amy.opacity, 1);
+  assert.equal(byName.Amy.upload, "Synced");
+  assert.equal(byName.Sam.upload, "Uploading 81%");
+  assert.equal(byName.Sam.progress, 81);
+  assert.equal(byName.Eve.upload, "Queued · 9");
+  assert.equal(byName.Dev.upload, "Last rejected");
+  assert.equal(byName.Leo.status, "offline");
+  assert.equal(byName.Leo.opacity, 0.55);
+  assert.equal(byName.Leo.upload, "Failed");
+  assert.equal(byName.Jenna.status, "idle");
+  assert.equal(byName.Jenna.opacity, 0.85);
+  assert.equal(view.countsLabel, "2 imaging · 2 uploading · 1 idle · 1 offline");
+});
+
+test("an empty party shows dashes and the v5 empty line", () => {
+  const view = dashboardState({ party: { name: "Orion", target: "M42", live: false }, live: false, array: [], members: [], totals: { online: 0, array_size: 0, frames_received: 0, frames_accepted: 0, frames_rejected: 0, accept_rate: null, integration_hours: 0, by_filter: {} }, preview: { version: 0, age_s: null }, storage: null }, "host", NOW);
+  assert.equal(view.empty, true);
+  assert.equal(view.onlineLabel, "—");
+  assert.equal(view.integration, "—");
+  assert.equal(view.accept, "—");
+  assert.equal(view.live, false);
+  assert.equal(view.rigs.length, 0);
+});
+
+test("the joiner view hides host byte counts and keeps the free-space line", () => {
+  const storage = { used_bytes: 363.8e9, free_bytes: 148.2e9, free_pct: 29, free_gb: 148.2, total_gb: 512 };
+  const host = storageForRole(storage, "host");
+  const joiner = storageForRole(storage, "joiner");
+  assert.equal(host.showsBytes, true);
+  assert.match(host.line || "", /GB used/);
+  assert.equal(joiner.showsBytes, false);
+  assert.equal(joiner.usedGb, null);
+  assert.equal(joiner.line, "Host PC · 148 GB free of 512 GB");
+  assert.equal(JSON.stringify(joiner).includes("used_bytes"), false);
+  const view = dashboardState(payload([rig({ name: "Maya", status: "imaging" })], { storage }), "joiner", NOW);
+  assert.equal(view.storage.showsBytes, false);
+  assert.equal(view.storage.line, "Host PC · 148 GB free of 512 GB");
+});
+
+test("upload labels cover synced, percent, queue, rejected and failed", () => {
+  assert.deepEqual(uploadText("accepted", null, 0), { text: "Synced", progress: null });
+  assert.deepEqual(uploadText("uploading", 81, 0), { text: "Uploading 81%", progress: 81 });
+  assert.deepEqual(uploadText("queued", null, 9), { text: "Queued · 9", progress: null });
+  assert.equal(uploadText("rejected", null, 0).text, "Last rejected");
+  assert.equal(uploadText("failed", null, 0).text, "Failed");
+});
+
+test("Dashboard is the first Live View tab and Histogram sits in the more menu", () => {
+  const room = fs.readFileSync(path.join(__dirname, "../app/party/[id].tsx"), "utf8");
+  const panel = fs.readFileSync(path.join(__dirname, "../src/DashboardPanel.tsx"), "utf8");
+  assert.match(panel, /testID=\{`live-tab-\$\{id\}`\}/);
+  assert.doesNotMatch(panel, /live-tab-histogram/);
+  const dashboard = panel.indexOf('["dashboard", "Dashboard"]');
+  const frames = panel.indexOf('["frames", "Frames"]');
+  const timeline = panel.indexOf('["timeline", "Timeline"]');
+  assert.ok(dashboard >= 0 && dashboard < frames && frames < timeline);
+  assert.match(room, /useState<"dashboard" \| "frames" \| "timeline">\("dashboard"\)/);
+  assert.match(room, /label="Histogram"/);
+  assert.match(room, /testID="open-histogram"/);
+  assert.match(room, /<DashboardPanel/);
+  assert.match(room, /<LiveTabs/);
+  assert.doesNotMatch(room, /testID="tab-chat"/);
+  assert.doesNotMatch(room, /live-tab-histogram/);
+});

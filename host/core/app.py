@@ -59,6 +59,10 @@ class InviteBody(BaseModel):
     max_uses: Optional[int] = None
 
 
+class PreviewPauseBody(BaseModel):
+    paused: bool = True
+
+
 class RedeemBody(BaseModel):
     token: str
     device_name: str = Field(default="Guest", max_length=80)
@@ -761,6 +765,44 @@ def _loopback_install_secret(state: HostState, request: Request) -> bool:
     return _same(supplied, expected)
 
 
+def _party_stack_root(state: HostState) -> Path:
+    party = state.party if isinstance(state.party, dict) else None
+    if not party or not party.get("stack_id"):
+        raise HTTPException(status_code=409, detail="Open a party first.")
+    from app.engine_routes import stacks_root
+    return Path(stacks_root()) / str(party["stack_id"])
+
+
+def _require_dashboard_operator(state: HostState, request: Request) -> None:
+    """Host key, host cookie, or the install secret.
+
+    ``X-StarParty-Desktop: 1`` is not a credential. The main port must not treat
+    that header as a session, including when a proxy adds Forwarded or X-Real-IP.
+    A later private listener may accept the desktop secret; this route does not
+    invent that path.
+    """
+    _refuse_off_machine(state, request)
+    _require_same_origin_json(state, request)
+    if request.headers.get("forwarded") or request.headers.get("x-real-ip"):
+        if request.headers.get("x-starparty-desktop") == "1" and not _host_session(state, request):
+            raise HTTPException(status_code=401, detail="Sign in with the host key.")
+    if _loopback_install_secret(state, request):
+        return
+    if _host_session(state, request):
+        return
+    raise HTTPException(status_code=401, detail="Sign in with the host key.")
+
+
+def _host_session(state: HostState, request: Request) -> bool:
+    header = request.headers.get("authorization") or ""
+    bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if bearer and _same(bearer, state.secrets["host_key"]):
+        return True
+    cookie = request.cookies.get("sp_host") or ""
+    expiry = state.sessions.get(cookie)
+    return bool(cookie and expiry and expiry > time.time())
+
+
 def _require_admin(state: HostState, request: Request) -> None:
     _refuse_off_machine(state, request)
     _require_same_origin_json(state, request)
@@ -874,6 +916,14 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             path="/host",
             max_age=12 * 3600,
         )
+        response.set_cookie(
+            "sp_host",
+            token,
+            httponly=True,
+            samesite="strict",
+            path="/dashboard",
+            max_age=12 * 3600,
+        )
         return {"ok": True}
 
     @app.post("/host/api/logout")
@@ -883,6 +933,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         if cookie:
             state.sessions.pop(cookie, None)
         response.delete_cookie("sp_host", path="/host")
+        response.delete_cookie("sp_host", path="/dashboard")
         return {"ok": True}
 
     @app.get("/host/api/status")
@@ -894,6 +945,59 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def get_party(request: Request):
         _require_admin(state, request)
         return {"party": _party_view(state)}
+
+    @app.get("/host/api/party/telemetry")
+    def party_telemetry(request: Request):
+        """Live array, per-member hours, and party totals for the host dashboard."""
+        _require_admin(state, request)
+        from host.core.telemetry import host_payload
+        return host_payload(state)
+
+    @app.post("/host/api/party/preview")
+    def pause_preview(body: PreviewPauseBody, request: Request):
+        """Pause or resume the live preview. The last good image stays on screen."""
+        _require_dashboard_operator(state, request)
+        from app.preview_control import set_paused
+        root = _party_stack_root(state)
+        saved = set_paused(root, body.paused)
+        return {"paused": saved["paused"], "at": saved["at"]}
+
+    @app.post("/host/api/party/invite", status_code=201)
+    def party_invite(body: InviteBody, request: Request):
+        """Invite button on the live dashboard. Same token as POST /host/api/invites."""
+        _require_dashboard_operator(state, request)
+        if not state.party or state.party.get("status") != "open":
+            raise HTTPException(status_code=409, detail="Open a party before creating an invite.")
+        try:
+            created = state.invites.create(
+                party_id=state.party["id"],
+                label=body.label,
+                ttl_minutes=body.ttl_minutes,
+                max_uses=body.max_uses,
+            )
+        except InviteError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+        created["links"] = state.network.invite_links(created["token"])
+        return created
+
+    @app.get("/dashboard")
+    def dashboard_page(request: Request):
+        """Windows host dashboard, or the phone layout with ?layout=phone.
+
+        The desktop window sends X-StarParty-Desktop. A bare browser on this
+        computer still needs the host session, same as the other host routes.
+        """
+        _require_dashboard_operator(state, request)
+        from app.dashboard_page import render_dashboard
+        from app.party_telemetry import joiner_storage
+        from host.core.telemetry import host_payload
+        payload = host_payload(state)
+        kind = "phone" if request.query_params.get("layout") == "phone" else "windows"
+        if kind == "phone":
+            payload = {**payload, "storage": joiner_storage(payload.get("storage"))}
+        red = request.query_params.get("night") == "1"
+        page = render_dashboard(payload, kind=kind, red=red, asset_prefix="/dashboard-assets")
+        return HTMLResponse(page)
 
     @app.put("/host/api/party")
     def put_party(body: PartyBody, request: Request):
@@ -1308,6 +1412,12 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         desktop_port=lambda: getattr(state, "desktop_port", None),
         interfaces=lambda: _interface_addresses(state),
     )
+    from app.dashboard_page import asset_dir
+    folder = asset_dir()
+    if folder.is_dir():
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/dashboard-assets", StaticFiles(directory=str(folder)), name="dashboard-assets")
+
     return app
 
 
