@@ -316,10 +316,17 @@ html.embed .main{left:0!important;top:0!important}
 <script>
 (function(){
   if(new URLSearchParams(location.search).get('embed')==='1') document.documentElement.classList.add('embed');
+  var KLASS={est:'4',man:'3',sqm:'5'};
+  function mark(n){
+    document.querySelectorAll('.wscale [data-b]').forEach(function(el){
+      el.classList.toggle('on', el.getAttribute('data-b')===String(n));
+    });
+  }
   function show(st){
     document.querySelectorAll('[data-st]').forEach(function(el){
       el.style.display = el.getAttribute('data-st')===st ? '' : 'none';
     });
+    if(KLASS[st]) mark(KLASS[st]);
   }
   document.addEventListener('click', function(e){
     var t = e.target.closest && e.target.closest('.tg2');
@@ -330,6 +337,7 @@ html.embed .main{left:0!important;top:0!important}
       if(pick && !pick.classList.contains('dis')){
         pick.querySelectorAll('.pk').forEach(function(el){ el.classList.remove('sel'); });
         pk.classList.add('sel');
+        mark((pk.textContent||'').trim());
       }
     }
     var a = e.target.closest && e.target.closest('a');

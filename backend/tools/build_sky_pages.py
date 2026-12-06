@@ -37,10 +37,17 @@ html.embed .main{left:0!important;top:0!important}
 <script>
 (function(){
   if(new URLSearchParams(location.search).get('embed')==='1') document.documentElement.classList.add('embed');
+  var KLASS={est:'4',man:'3',sqm:'5'};
+  function mark(n){
+    document.querySelectorAll('.wscale [data-b]').forEach(function(el){
+      el.classList.toggle('on', el.getAttribute('data-b')===String(n));
+    });
+  }
   function show(st){
     document.querySelectorAll('[data-st]').forEach(function(el){
       el.style.display = el.getAttribute('data-st')===st ? '' : 'none';
     });
+    if(KLASS[st]) mark(KLASS[st]);
   }
   document.addEventListener('click', function(e){
     var t = e.target.closest && e.target.closest('.tg2');
@@ -51,6 +58,7 @@ html.embed .main{left:0!important;top:0!important}
       if(pick && !pick.classList.contains('dis')){
         pick.querySelectorAll('.pk').forEach(function(el){ el.classList.remove('sel'); });
         pk.classList.add('sel');
+        mark((pk.textContent||'').trim());
       }
     }
     var a = e.target.closest && e.target.closest('a');
@@ -111,13 +119,35 @@ def patch_sources() -> None:
 <div class="row2"><div class="lbl">Sky darkness · three states of the same card</div><span class="t3" style="font-size:12px">Precedence: <b style="color:var(--ink)">SQM reading</b> › manual pick › location estimate</span></div>
 <div class="bcols">{cards}</div>
 {scale_strip()}'''"""
-    new_cards = """    states=''.join(f'<div data-st="{s}" style="max-width:560px{"" if s=="est" else ";display:none"}">{bcard(s,"Sky darkness",False)}</div>' for s in ("est","man","sqm"))
+    new_cards = """    states=''.join(f'<div data-st="{s}" style="{"" if s=="est" else "display:none"}">{bcard(s,"Sky darkness",False)}</div>' for s in ("est","man","sqm"))
+    def _sq(b):
+        return ("≥ "+format(BSQM[b][0],".2f")) if b==1 else (("< "+format(BSQM[b][1],".2f")) if b==9 else format(BSQM[b][0],".2f")+"–"+format(BSQM[b][1],".2f"))
+    scale=''.join(f'<div class="srow2{" on" if b==EST else ""}" data-b="{b}"><span style="width:40px;flex:none">{bchip(b,"sm")}</span><div class="grow"><div class="t1">{BNAME[b]}</div><div class="t3">SQM {_sq(b)} · limiting mag {BNELM[b]}</div></div></div>' for b in range(1,10))
     content=f'''<div class="phd"><div class="tt"><div class="h2">Profile</div><div class="sub">Your rig, location and sky darkness · shown to the party on your rig card</div></div><div class="acts"><div class="btn s" style="height:36px;font-size:13px">Cancel</div><div class="btn p" style="height:36px;font-size:13px">Save</div></div></div>
 {prof}
-<div id="skycard">{states}</div>'''"""
+<div class="brow"><div id="skycard">{states}</div><div class="glass wscale"><div class="lbl">Bortle scale</div><div class="t3 wsub">Darker sky first · your class is marked</div>{scale}</div></div>'''"""
     if old_cards not in bortle:
         raise SystemExit("windows bortle card block not found")
     bortle = bortle.replace(old_cards, new_cards)
+    bortle = bortle.replace(
+        ".bcard{height:auto}\n.scale{flex:none}\n",
+        """.bcard{height:auto}
+.scale{flex:none}
+.brow{display:flex;gap:14px;align-items:stretch;min-height:0;flex:1}
+#skycard{flex:1.08;min-width:0;display:flex}
+#skycard>[data-st]{flex:1;display:flex;flex-direction:column}
+#skycard .bcw,#skycard .bcard{flex:1}
+.wscale{flex:0.92;min-width:320px;padding:12px 12px 8px;border-radius:16px;display:flex;flex-direction:column;min-height:0}
+.wscale .wsub{margin:2px 2px 6px;font-size:11.5px}
+.wscale .srow2{display:flex;align-items:center;gap:10px;padding:0 8px;border-radius:9px;flex:1}
+.wscale .srow2 .t1{font-size:13px;line-height:16px;font-weight:700}
+.wscale .srow2 .t3{font-size:11px;line-height:14px;margin-top:1px}
+.wscale .srow2.on{background:var(--surf3);box-shadow:inset 0 0 0 1.5px var(--line2)}
+.wscale .srow2.on::after{content:"Your class";margin-left:auto;font-size:10px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);flex:none}
+.red .wscale .srow2.on{background:#140000;box-shadow:inset 0 0 0 1.5px #FF0000}
+.red .wscale .srow2.on::after{color:#FF0000}
+""",
+    )
     old_phone = """    cards=''.join(bcard(s,c) for s,c in [('est','State 1 · Estimated (default)'),('man','State 2 · Manual override'),('sqm','State 3 · SQM measured')])"""
     new_phone = """    cards=''.join(f'<div data-st="{s}" style="margin-top:8px{"" if s=="est" else ";display:none"}">{bcard(s,"Sky darkness",False)}</div>' for s in ("est","man","sqm"))"""
     if old_phone not in bortle:

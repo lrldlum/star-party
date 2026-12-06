@@ -18,8 +18,9 @@ Do not deploy them and do not touch the live server.
   home coordinates. The Windows page is the approved mockup HTML at
   `/static/host/sky.html` (PR #29 should link Sky under Tonight with `?embed=1`
   so the page does not draw a second sidebar; `?red=1` opens the red page).
-  iPhone screen is `mobile/app/sky-checker.tsx`. Screenshots in
-  `docs/design/sky_checker/built/`. Licenses in `docs/sky_data_licenses.md`.
+  iPhone screen is `mobile/app/sky-checker.tsx`. The Windows profile puts the
+  Bortle scale (B1–B9, the member's class marked) beside the Sky darkness card.
+  Screenshots in `docs/design/sky_checker/built/`. Licenses in `docs/sky_data_licenses.md`.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).
   - Cloudflare deletes a quick tunnel while the box is frozen ('Unauthorized: Tunnel not found'), so every outage
