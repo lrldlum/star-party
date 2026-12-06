@@ -16,7 +16,7 @@ import numpy as np
 from scipy.ndimage import maximum_filter
 from scipy.signal import fftconvolve
 
-from ..gpu import run
+from ..gpu import backend_name, run
 from ..stars import detect_stars
 
 TILE = 512
@@ -32,14 +32,37 @@ def deconvolve(image: np.ndarray, step: dict | None = None, context: dict | None
     if strength <= 0 or iterations < 1:
         return (rgb[..., 0] if mono else rgb), {"skipped": True}
     lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
-    psf, how = estimate_psf(lum)
-    ring = _ring_mask(lum)
-    restored = richardson_lucy(lum, psf, iterations=iterations, tv=0.004, ring=ring)
-    mix = (1.0 - strength) * lum + strength * restored
-    scale = mix / np.maximum(lum, 1e-6)
-    scale = np.clip(scale, 0.25, 4.0).astype(np.float32)
+    finite = np.isfinite(lum)
+    if not finite.any():
+        detail = {
+            "psf": "none", "iterations": iterations, "strength": strength,
+            "skipped": True, "reason": "output is not finite", "finite": 0.0,
+        }
+        return (rgb[..., 0] if mono else rgb), detail
+    work = lum if finite.all() else lum.copy()
+    if not finite.all():
+        work[~finite] = float(np.median(lum[finite]))
+    psf, how = estimate_psf(work)
+    ring = _ring_mask(work)
+    restored = richardson_lucy(work, psf, iterations=iterations, tv=0.004, ring=ring)
+    restored = np.where(np.isfinite(restored), restored, work)
+    mix = (1.0 - strength) * work + strength * restored
+    scale = np.ones(work.shape, np.float32)
+    usable = finite & (work > 1e-6) & np.isfinite(mix)
+    np.divide(mix, work, out=scale, where=usable)
+    scale = np.clip(scale, 0.25, 4.0)
     out = (rgb * scale[..., None]).astype(np.float32)
-    detail = {"psf": how, "iterations": iterations, "strength": strength, "psf_size": int(psf.shape[0])}
+    missing = ~np.isfinite(rgb).all(axis=2)
+    if missing.any():
+        out[missing] = np.nan
+    finite_frac = float(np.isfinite(out).mean())
+    detail = {
+        "psf": how, "iterations": iterations, "strength": strength,
+        "psf_size": int(psf.shape[0]), "finite": finite_frac,
+    }
+    if finite_frac < 0.5:
+        detail["skipped"] = True
+        detail["reason"] = "output is not finite"
     if mono:
         return out[..., 0], detail
     return out, detail
@@ -86,9 +109,21 @@ def richardson_lucy(image: np.ndarray, psf: np.ndarray, *, iterations: int = 6,
                     tv: float = 0.004, ring: np.ndarray | None = None,
                     tile: int | None = None) -> np.ndarray:
     image = np.asarray(image, dtype=np.float32)
-    if tile is not None or max(image.shape) > 1600:
-        return _tiled(image, psf, iterations, tv, ring, tile=TILE if tile is None else int(tile))
-    return _once(image, psf, iterations, tv, ring)
+    finite = np.isfinite(image)
+    if not finite.all():
+        if not finite.any():
+            return np.full(image.shape, np.nan, np.float32)
+        filled = image.copy()
+        filled[~finite] = float(np.median(image[finite]))
+    else:
+        filled = image
+    if tile is not None or max(filled.shape) > 1600:
+        restored = _tiled(filled, psf, iterations, tv, ring, tile=TILE if tile is None else int(tile))
+    else:
+        restored = _once(filled, psf, iterations, tv, ring)
+    if not finite.all():
+        restored = np.where(finite, restored, np.nan).astype(np.float32)
+    return restored
 
 
 def _once(image, psf, iterations, tv, ring) -> np.ndarray:
@@ -107,7 +142,7 @@ def _once(image, psf, iterations, tv, ring) -> np.ndarray:
                 est = _tv_step(est, tv)
             if ring is not None:
                 est = np.where(ring, 0.55 * image + 0.45 * est, est).astype(np.float32)
-        return est
+        return _deringe(est, image, ring)
 
     def gpu(cp, _nd):
         est = cp.clip(cp.asarray(image), 0, None).astype(cp.float32)
@@ -124,9 +159,21 @@ def _once(image, psf, iterations, tv, ring) -> np.ndarray:
                 est = cp.asarray(_tv_step(cp.asnumpy(est), tv))
             if ring_g is not None:
                 est = cp.where(ring_g, cp.float32(0.55) * src + cp.float32(0.45) * est, est)
-        return cp.asnumpy(est)
+        est = cp.asnumpy(est)
+        return _deringe(est, image, ring)
 
+    # Metal's GPU path raises inside every tile and then logs a fallback.
+    # Use the CPU unless CUDA is actually the active backend.
+    if backend_name() != "cuda":
+        return cpu()
     return run("postprocess-deconv", gpu, cpu)
+
+
+def _deringe(est: np.ndarray, image: np.ndarray, ring: np.ndarray | None) -> np.ndarray:
+    """Keep the ring around a star from going darker than the original pixel."""
+    if ring is None or not np.any(ring):
+        return est
+    return np.where(ring, np.maximum(est, image), est).astype(np.float32)
 
 
 def _fft_same(cp, image, kernel):
@@ -233,11 +280,11 @@ def _ring_mask(lum: np.ndarray) -> np.ndarray:
         return np.zeros(lum.shape, dtype=bool)
     med = float(np.median(finite))
     mad = float(np.median(np.abs(finite - med))) * 1.4826 + 1e-6
-    core = lum > med + 6.0 * mad
+    core = lum > med + 4.5 * mad
     if not core.any():
         return np.zeros(lum.shape, dtype=bool)
-    inner = maximum_filter(core, size=3)
-    wide = maximum_filter(core, size=9)
+    inner = maximum_filter(core, size=5)
+    wide = maximum_filter(core, size=15)
     return wide & ~inner
 
 

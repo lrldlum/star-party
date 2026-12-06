@@ -50,20 +50,24 @@ def test_fwhm_drops_and_colour_stays_and_input_is_unchanged():
     assert float(out[y, x, 0]) > float(out[y, x, 1]) * 1.4
 
 
-def _tile_frequency_ratio(residual: np.ndarray, period: int) -> float:
-    """Height of the FFT bin at the tile pitch, relative to the neighbouring bins.
-
-    A seam grid piles energy into that one frequency. A smooth residual does not.
-    """
-    column = residual.mean(axis=0)
-    column = column - column.mean()
-    spectrum = np.abs(np.fft.rfft(column))
-    bin_index = max(1, int(round(residual.shape[1] / period)))
+def _line_frequency_ratio(line: np.ndarray, period: int) -> float:
+    """Height of the FFT bin at the tile pitch, relative to the neighbouring bins."""
+    line = np.asarray(line, dtype=np.float64)
+    line = line - line.mean()
+    spectrum = np.abs(np.fft.rfft(line))
+    bin_index = max(1, int(round(line.size / period)))
+    if bin_index >= spectrum.size:
+        return 0.0
     neighbours = np.concatenate([
         spectrum[max(1, bin_index - 4):bin_index],
         spectrum[bin_index + 1:bin_index + 5],
     ])
     return float(spectrum[bin_index] / max(float(np.median(neighbours)), 1e-8))
+
+
+def _tile_frequency_ratio(residual: np.ndarray, period: int) -> float:
+    """Column-mean seam energy. A seam grid piles energy into that one frequency."""
+    return _line_frequency_ratio(residual.mean(axis=0), period)
 
 
 def test_tiled_deconvolution_does_not_print_a_grid():
@@ -85,8 +89,73 @@ def test_tiled_deconvolution_does_not_print_a_grid():
     out = richardson_lucy(image, psf, iterations=6, tv=0.002, tile=tile)
     overlap = min(_psf_overlap(psf), tile // 3)
     step = max(8, tile - 2 * overlap)
-    ratio = _tile_frequency_ratio(out - image, step)
-    assert ratio < 1.15
+    residual = out - image
+    assert _tile_frequency_ratio(residual, step) < 1.15
+    assert _line_frequency_ratio(residual.mean(axis=1), step) < 1.15
+
+
+def test_a_nan_border_stays_nan_and_does_not_blank_the_frame():
+    """Fail-before: one NaN in the FFT makes an untiled frame entirely NaN.
+    Pass-after: the border stays missing and the interior is finite.
+    """
+    image, _spots = _blurred_field()
+    image = image.copy()
+    image[:6, :, :] = np.nan
+    image[-6:, :, :] = np.nan
+    image[:, :4, :] = np.nan
+    out, report = deconvolve(image, {"enabled": True, "strength": 0.6, "iterations": 4})
+    assert np.isnan(out[:6]).all()
+    assert np.isnan(out[:, :4]).all()
+    assert np.isfinite(out[12:-12, 10:-10]).all()
+    assert report.get("reason") != "output is not finite"
+
+
+def test_one_nan_pixel_does_not_spread():
+    image, _spots = _blurred_field()
+    image = image.copy()
+    image[40, 50, :] = np.nan
+    out, report = deconvolve(image, {"enabled": True, "strength": 0.6, "iterations": 4})
+    assert np.isnan(out[40, 50]).all()
+    assert float(np.isfinite(out).mean()) > 0.99
+    assert report.get("skipped") is not True
+
+
+def test_rings_around_mid_bright_stars_are_not_dug_out():
+    image, spots = _blurred_field()
+    lum = (0.2126 * image[..., 0] + 0.7152 * image[..., 1] + 0.0722 * image[..., 2])
+    out, _report = deconvolve(image, {"enabled": True, "strength": 1.0, "iterations": 8})
+    out_lum = (0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2])
+    from app.engine.postprocess.deconv import _ring_mask
+    ring = _ring_mask(lum)
+    assert int(ring.sum()) > 20
+    # The ring may stay put. It must not go dark.
+    assert float(np.median(out_lum[ring] - lum[ring])) >= -1.0
+
+
+def test_every_step_on_a_medium_frame_is_sane_and_degenerate_is_not_ok():
+    from app.engine.postprocess.runner import run_chain
+    from app.engine.postprocess.settings import defaults
+
+    rng = np.random.default_rng(7)
+    h, w = 700, 900
+    yy, xx = np.mgrid[0:h, 0:w]
+    plane = 70.0 + 25.0 * (xx / w) + 8.0 * (yy / h)
+    plane = plane + rng.normal(0, 0.6, (h, w))
+    for x, y, amp in ((120, 90, 700), (400, 300, 500), (640, 520, 900), (200, 480, 400)):
+        plane = plane + amp * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.4 ** 2))
+    image = np.stack([plane * 1.3, plane, plane * 0.8], axis=-1).astype(np.float32)
+    settings = defaults()
+    for step in settings["steps"].values():
+        step["enabled"] = True
+    out, report = run_chain(image, settings)
+    assert report["ok"] is True
+    assert float(np.isfinite(out).mean()) > 0.99
+    assert float(np.std(out)) > 0.01
+    assert float(np.nanmax(out)) > float(np.nanmedian(out)) + 0.05
+
+    blank = np.full((48, 48, 3), np.nan, np.float32)
+    _bad, failed = run_chain(blank, {"steps": {"deconv": {"enabled": True, "strength": 0.6, "iterations": 2}}})
+    assert failed["ok"] is False
 
 
 def test_too_few_stars_uses_a_moffat():
