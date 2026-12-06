@@ -49,7 +49,7 @@ from astropy.io import fits
 from scipy.spatial import cKDTree
 
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
-from .autocal import autocal_block, before_after_state, rig_report
+from .autocal import autocal_block, before_after_state, pedestal_adu, persistence_mask, rig_report
 from .channels import (BLEND_MODES, CHANNELS, COLOR, COMBINE_MODES, NARROWBAND, OTHER, _norm_target, blend_narrowband,
                        blend_rgb_into_color, classify_sub, combine_rgb, product_name)
 from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, load_hot_pixels, load_master, save_master
@@ -793,6 +793,129 @@ class StackSession:
     def autocal_rig(self, member_id: str, rig: str) -> dict:
         return rig_report(self.m, str(member_id), rig, self.root)
 
+    def _split_cal_kinds(self, member_id: str, rig: str, cal: CalibrationSet) -> tuple[set, set, int | None]:
+        """Real master kinds versus synthetic kinds loaded into ``cal``. Synthetic never counts as real."""
+        member_id = str(member_id)
+        folder = self.root / "calib" / member_id / rig
+        info = ((self.m.get("calibration") or {}).get(member_id) or {}).get(rig) or {}
+        real = {k for k in ("bias", "dark", "flat") if info.get(k) or (folder / f"master_{k}.fits").is_file()}
+        active = rig_report(self.m, member_id, rig, self.root)["active"]
+        synth: set[str] = set()
+        if active:
+            if cal.bias is not None and "bias" not in real:
+                synth.add("bias")
+            if cal.flat is not None and "flat" not in real:
+                synth.add("flat")
+            if cal.hot_pixels is not None and not info.get("dark") and not (folder / "master_dark.fits").is_file():
+                synth.add("hot")
+        gen = (((self.m.get("autocal") or {}).get(member_id) or {}).get(rig) or {}).get("generation")
+        return real, synth, gen
+
+    def _load_synthetic(self, cal: CalibrationSet, member_id: str, rig: str) -> None:
+        """Fill gaps with master_synth_* when this rig's toggle is active. Real masters already on ``cal`` stay."""
+        if not rig_report(self.m, str(member_id), rig, self.root)["active"]:
+            return
+        folder = self.root / "calib" / str(member_id) / rig
+        bias = folder / "master_synth_bias.fits"
+        if cal.bias is None and bias.is_file():
+            cal.bias = load_master(bias)
+            cal.notes.append("synthetic pedestal (not a real bias)")
+        hot = folder / "master_synth_hot.fits"
+        if cal.hot_pixels is None and hot.is_file():
+            cal.hot_pixels = np.asarray(load_master(hot) > 0.5)
+            cal.notes.append("synthetic hot/cold map (not a real dark)")
+        flat = folder / "master_synth_flat.fits"
+        if cal.flat is None and flat.is_file():
+            cal.flat = load_master(flat)
+            cal.notes.append("synthetic flat (not a real flat)")
+
+    def _autocal_frames(self, member_id: str, rig: str):
+        """Kept raw lights for this rig, oldest first, read as strip-capable frames (not one big cube)."""
+        from .calibration import _lazy
+        member_id = str(member_id)
+        rows = []
+        cfa = True
+        for sid, rec in self.m["subs"].items():
+            if str(rec.get("member")) != member_id or rec.get("rig") != rig or rec.get("status") != "accepted":
+                continue
+            path = self._raw_path(sid)
+            if not path.is_file():
+                continue
+            rows.append((str(rec.get("received_at") or ""), path, bool((rec.get("header") or {}).get("bayerpat"))))
+        rows.sort()
+        frames = []
+        for _t, path, bayer in rows:
+            cfa = bayer
+            lazy, _exp = _lazy(path)
+            if lazy is not None:
+                frames.append(lazy)
+                continue
+            data, _, info = load_fits(path)
+            if data.ndim == 2:
+                frames.append(data)
+                cfa = bool(info.bayerpat)
+        return frames, cfa
+
+    def _store_autocal(self, member_id: str, rig: str, synth: dict, notes: list[str], extra: dict | None = None) -> None:
+        member_id = str(member_id)
+        with self._locked():
+            slot = dict(((self.m.get("autocal") or {}).get(member_id) or {}).get(rig) or {})
+            slot["synthetic"] = synth
+            slot["notes"] = list(notes)
+            slot["generation"] = int(slot.get("generation") or 0) + 1
+            slot["updated_at"] = _now()
+            if extra:
+                slot.update(extra)
+            self.m.setdefault("autocal", {}).setdefault(member_id, {})[rig] = slot
+            self._event("autocal_build", member=member_id, rig=rig, hot_pixels=synth.get("hot_pixels"),
+                        bias=synth.get("bias"), warning=synth.get("warning"))
+
+    def build_autocal(self, member_id: str, rig: str = "default", frames=None, cfa: bool | None = None) -> dict:
+        """Write master_synth_bias and, when the rig is dithering, master_synth_hot.
+
+        Real calibration wins: this returns without writing when the toggle is off or a real master exists.
+        Not dithering: delete any stale synth pedestal and hot map. Cosmetic correction (single frame) is
+        the only pixel fix in that case. The FITS OFFSET header is not read."""
+        member_id = str(member_id)
+        if member_id not in self.m["members"]:
+            raise SessionError("join the stack first", 403)
+        report = self.autocal_rig(member_id, rig)
+        folder = self.root / "calib" / member_id / rig
+        if not report["active"]:
+            return report
+        if frames is None:
+            frames, detected = self._autocal_frames(member_id, rig)
+            if cfa is None:
+                cfa = detected
+        if cfa is None:
+            cfa = True
+        status = report["dither"]["status"]
+        if status != "dithering" or not frames or len(frames) < 4:
+            for name in ("master_synth_bias.fits", "master_synth_hot.fits"):
+                (folder / name).unlink(missing_ok=True)
+            warning = "not_dithering" if status == "not_dithering" else None
+            note = ("not dithering: single-frame cosmetic correction only; no synthetic pedestal or hot-pixel map"
+                    if status == "not_dithering" else
+                    "not enough dithered frames for a synthetic pedestal or hot-pixel map")
+            synth = {"bias": False, "flat": False, "hot_pixels": 0, "warning": warning, "flat_mode": None}
+            self._store_autocal(member_id, rig, synth, [note])
+            return self.autocal_rig(member_id, rig)
+        pedestal = pedestal_adu(frames, cfa=cfa)
+        mask = persistence_mask(frames, cfa=cfa)
+        folder.mkdir(parents=True, exist_ok=True)
+        shape = tuple(frames[0].shape)
+        save_master(folder / "master_synth_bias.fits", np.full(shape, np.float32(pedestal), np.float32), "Synthetic pedestal")
+        save_master(folder / "master_synth_hot.fits", mask.astype(np.float32), "Synthetic hot")
+        n_hot = int(mask.sum())
+        synth = {"bias": True, "flat": False, "hot_pixels": n_hot, "warning": None, "flat_mode": None}
+        notes = [
+            f"synthetic pedestal {pedestal:.1f} ADU from the low percentile of star-masked pixels, not the FITS OFFSET header",
+            f"synthetic hot/cold map: {n_hot} pixels fixed in sensor coordinates across dithered frames",
+            "amp glow cannot be removed without real darks",
+        ]
+        self._store_autocal(member_id, rig, synth, notes, extra={"pedestal_adu": round(pedestal, 2)})
+        return self.autocal_rig(member_id, rig)
+
     def _load_calibration(self, member_id: str, rig: str, light_meta: dict | None = None) -> CalibrationSet:
         """This member/rig's masters as read-only float32 memory maps (shared page cache, not 3 x 104 MB of private
         memory per light; the hot pixel map is cached next to them).
@@ -804,9 +927,11 @@ class StackSession:
         pedestal fitted per light from the flat's vignetting (estimate_pedestal)."""
         rig = self._path_id((rig or "default").strip() or "default", "rig")
         folder = self._calib_dir(str(member_id), rig)
-        info = self.m["calibration"].get(str(member_id), {}).get(rig)
+        info = (self.m.get("calibration") or {}).get(str(member_id), {}).get(rig)
         cal = CalibrationSet()
         if not info:
+            # No real masters. Synthetic pedestal / hot map / flat still apply when the toggle is on.
+            self._load_synthetic(cal, member_id, rig)
             return cal
         bias_path = folder / "master_bias.fits"
         if bias_path.exists():
@@ -818,6 +943,7 @@ class StackSession:
                                              cal.dark, cal.bias)
         if (folder / "master_flat.fits").exists():
             cal.flat = load_master(folder / "master_flat.fits")
+        self._load_synthetic(cal, member_id, rig)
         if cal.needs_offset:
             self._choose_offset(cal, member_id, folder, light_meta)
         return cal
@@ -919,13 +1045,20 @@ class StackSession:
             is_cfa = data.ndim == 2 and bool(info.bayerpat)
             channel = classify_sub(info.filter_name, is_cfa=is_cfa, is_rgb=data.ndim == 3)
             rec["channel"] = channel
-            if data.ndim == 2 and not cal.empty:
+            real_kinds, synth_kinds, autocal_gen = self._split_cal_kinds(member_id, rig, cal)
+            hot = cal.hot_pixels is not None and bool(np.any(cal.hot_pixels))
+            if data.ndim == 2 and (not cal.empty or hot):
                 data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
-                rec["calibrated"] = [k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None]
-                # which masters it was calibrated with: a light calibrated on arrival is not "stale" (step 12 keeps raws)
-                rec["masters_at"] = (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation")
-                if FULL_CAL <= set(rec["calibrated"]):
-                    rec["full_on_arrival"] = True  # had no kept raw before step 12: never redone on a later rebuild
+                # Real masters only. Synthetic pedestal / hot map / flat are recorded separately so a
+                # master_synth_* file is never reported as an uploaded bias, dark, or flat.
+                rec["calibrated"] = sorted(real_kinds)
+                if synth_kinds:
+                    rec["synthetic_cal"] = sorted(synth_kinds)
+                    rec["autocal_at"] = autocal_gen
+                if real_kinds:
+                    rec["masters_at"] = (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation")
+                    if FULL_CAL <= real_kinds:
+                        rec["full_on_arrival"] = True  # had no kept raw before step 12: never redone on a later rebuild
                 if cal.last_offset:
                     rec["offset"] = cal.last_offset
             if data.ndim == 2 and LiveParams.from_dict(self.m["live"]).cosmetic:
@@ -1161,26 +1294,37 @@ class StackSession:
         if self.frames_cleared():  # raw lights and caches are gone: nothing can be redone (masters are kept)
             return {"recalibrated": [], "skipped": [], "calibrated_with": [], "frames_cleared": True}
         cal = self._load_calibration(member_id, rig)
-        have = {k for k in ("bias", "dark", "flat") if getattr(cal, k) is not None}
+        real_have, synth_kinds, autocal_gen = self._split_cal_kinds(member_id, rig, cal)
+        have = real_have  # recorded on the sub as real masters only; synthetic kinds are separate
         offset_cals: dict = {}  # light setup -> CalibrationSet with the offset chosen for it
-        out = {"recalibrated": [], "skipped": [], "calibrated_with": sorted(have)}
-        if not have:
+        out = {"recalibrated": [], "skipped": [], "calibrated_with": sorted(have),
+               "synthetic_with": sorted(synth_kinds)}
+        if not have and not synth_kinds:
             return out
         masters_at = (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation")
         ref = self.m.get("reference")
+
+        def _needs_recal(r) -> bool:
+            if r.get("member") != member_id or r.get("rig") != rig or r.get("status") != "accepted":
+                return False
+            if not self._raw_path(r["id"]).exists():
+                return False
+            synth_stale = bool(synth_kinds) and (
+                set(r.get("synthetic_cal") or []) != synth_kinds or r.get("autocal_at") != autocal_gen)
+            if synth_stale:
+                return True
+            if not have or r.get("full_on_arrival"):
+                return False
+            real_stale = set(r.get("calibrated") or []) != have or r.get("masters_at") != masters_at
+            real_done = r.get("recal_gen") == masters_at and set(r.get("calibrated") or []) == have
+            return real_stale and not real_done
+
         # Redo a light when its masters changed since it was last calibrated (a new type, or more frames in a
         # master: e.g. the 5th flat landing after a rebuild from 4). Only lights with a kept raw qualify, i.e.
         # lights that arrived before the masters were complete; later lights were calibrated on arrival.
-        todo = [sid for sid, r in self.m["subs"].items()
-                if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"
-                and (set(r.get("calibrated") or []) != have or r.get("masters_at") != masters_at)
-                # already redone on these masters by a pass that a light preempted before the restack
-                and not (r.get("recal_gen") == masters_at and set(r.get("calibrated") or []) == have)
-                # Raws are now kept for every light (step 12). A light that ARRIVED calibrated with all of bias, dark
-                # and flat had no kept raw before, so it was never redone; keep it that way (no full re-run per
-                # rebuild). Lights redone later (they arrived before the masters) still follow master changes.
-                and not r.get("full_on_arrival")
-                and self._raw_path(sid).exists()]
+        # A light that ARRIVED calibrated with all of bias, dark and flat is never redone (full_on_arrival).
+        # Synthetic pedestal / hot map / flat redo when autocal's generation changes, and are not stored as real kinds.
+        todo = [sid for sid, r in self.m["subs"].items() if _needs_recal(r)]
         # lights redone by an earlier (preempted) pass still need the restack below before they count as done
         done_before = [sid for sid, r in self.m["subs"].items()
                        if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"
@@ -1285,7 +1429,14 @@ class StackSession:
                 r = self.m["subs"][sid]
                 r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
                          star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,
-                         noise_ref_units=float(sigma_eq), recalibrated_at=_now(), recal_gen=masters_at)
+                         noise_ref_units=float(sigma_eq), recalibrated_at=_now(),
+                         recal_gen=masters_at if have else autocal_gen)
+                if synth_kinds:
+                    r["synthetic_cal"] = sorted(synth_kinds)
+                    r["autocal_at"] = autocal_gen
+                else:
+                    r.pop("synthetic_cal", None)
+                    r.pop("autocal_at", None)
                 if rec.get("offset"):
                     r["offset"] = rec["offset"]
                 else:
