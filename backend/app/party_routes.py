@@ -351,6 +351,22 @@ def get_party(party_id: int, request: Request):
         db.close()
 
 
+@router.get("/api/parties/{party_id}/telemetry")
+def party_live_telemetry(party_id: int, request: Request):
+    """Read-only live session for a member. Host disk figures stay on the host route."""
+    from .party_telemetry import member_payload
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party to see the live session.")
+        return member_payload(party)
+    finally:
+        db.close()
+
+
 @router.post("/api/parties/{party_id}/nominations")
 def nominate(party_id: int, body: NominateBody, request: Request):
     db = session()
