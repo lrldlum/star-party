@@ -55,12 +55,47 @@ class DiskMonitor:
     def note_write(self, nbytes: int) -> None:
         self._used += max(0, int(nbytes))
 
-    def recheck(self) -> dict:
+    def recheck(self, *, force_scan: bool = False) -> dict:
         """The 30 s tick: reload config, then rescan and pause or resume ingest."""
         hook = getattr(self, "before_recheck", None)
         if hook is not None:
             hook()
-        return self.snapshot()
+        return self.snapshot(force_scan=force_scan)
+
+    def recheck_free(self) -> bool:
+        """Free space and the saved config, no directory walk.
+
+        True when ingest is not paused for a full disk. Config is reloaded here so
+        raising the cap or lowering min_free_gb lifts a pause without the 30 s walk.
+        """
+        hook = getattr(self, "before_recheck", None)
+        if hook is not None:
+            hook()
+        cfg = self.config_getter() or {}
+        cap_gb = cfg.get("disk_cap_gb")
+        try:
+            cap_gb_n = float(cap_gb if cap_gb is not None else 0)
+        except (TypeError, ValueError):
+            cap_gb_n = 0
+        min_free_gb = cfg.get("min_free_gb")
+        try:
+            min_free_n = float(5 if min_free_gb is None else min_free_gb)
+        except (TypeError, ValueError):
+            min_free_n = 5
+        cap_bytes = int(cap_gb_n * (2 ** 30)) if cap_gb_n > 0 else 0
+        min_free = int(min_free_n * (2 ** 30))
+        try:
+            free = int(self.free_fn(self.data_dir))
+        except Exception:
+            return not self._paused
+        full = (cap_bytes > 0 and self._used >= cap_bytes) or free < min_free
+        if full and not self._paused:
+            self.asiair.pause("disk_full")
+            self._paused = True
+        elif not full and self._paused:
+            self.asiair.resume()
+            self._paused = False
+        return not self._paused
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -76,15 +111,34 @@ class DiskMonitor:
             thread.join(timeout=2)
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.interval_s):
+        """Free space every second while paused, and a full rescan on the usual interval.
+
+        The first look is about a second after start, so a disk that is already full
+        pauses without a status call. Each full tick recounts even if /status scanned
+        a moment ago: that scan must not make this tick reuse a stale size and wait
+        another interval. An empty ingest queue does not matter: this loop is not a worker.
+        """
+        next_full = self.clock() + min(1.0, float(self.interval_s))
+        while not self._stop.is_set():
+            until_full = next_full - self.clock()
+            if self._paused and until_full > 0:
+                delay = min(1.0, until_full)
+            else:
+                delay = max(0.0, until_full)
+            if delay > 0 and self._stop.wait(delay):
+                return
             try:
-                self.recheck()
+                if self.clock() + 1e-6 >= next_full:
+                    self.recheck(force_scan=True)
+                    next_full = self.clock() + self.interval_s
+                elif self._paused:
+                    self.recheck_free()
             except Exception:
                 continue
 
-    def snapshot(self, *, now: Optional[float] = None) -> dict:
+    def snapshot(self, *, now: Optional[float] = None, force_scan: bool = False) -> dict:
         moment = self.clock() if now is None else now
-        if self._used_at == 0.0 or moment - self._used_at >= self.interval_s:
+        if force_scan or self._used_at == 0.0 or moment - self._used_at >= self.interval_s:
             self._used = dir_size(self.data_dir)
             self._used_at = moment
         cfg = self.config_getter() or {}

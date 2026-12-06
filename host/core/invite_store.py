@@ -21,12 +21,35 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
 
 
 class SqliteInviteStore:
-    def load(self) -> tuple[list[dict], list[dict]]:
+    def migrate_null_guest_expiry(self, session_days: int = 7) -> int:
+        """Guest rows with no expiry are not forever. Give them a finite session."""
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.models import Device
+
+        days = max(1, int(session_days))
+        expiry = datetime.now(timezone.utc) + timedelta(days=days)
+        db = session()
+        try:
+            rows = db.scalars(
+                select(Device).where(Device.invite_id.is_not(None), Device.expires_at.is_(None))
+            ).all()
+            for device in rows:
+                device.expires_at = expiry
+            if rows:
+                db.commit()
+            return len(rows)
+        finally:
+            db.close()
+
+    def load(self, *, session_days: int = 7) -> tuple[list[dict], list[dict]]:
         from sqlalchemy import select
 
         from app.db import session
         from app.models import Device, Invite
 
+        self.migrate_null_guest_expiry(session_days)
         db = session()
         try:
             invites = []
@@ -138,7 +161,7 @@ class SqliteInviteStore:
         finally:
             db.close()
 
-    def restore_invite(self, invite_id: str, *, drop_devices: bool = False) -> None:
+    def restore_invite(self, invite_id: str, *, drop_devices: bool = False, session_days: int = 7) -> None:
         from datetime import datetime, timedelta, timezone
 
         from sqlalchemy import select
@@ -151,10 +174,17 @@ class SqliteInviteStore:
             invite = db.get(Invite, invite_id)
             if invite is None:
                 return
+            devices = db.scalars(select(Device).where(Device.invite_id == invite_id)).all()
             if drop_devices:
                 cutoff = datetime.now(timezone.utc) - timedelta(seconds=1)
-                for device in db.scalars(select(Device).where(Device.invite_id == invite_id)).all():
+                for device in devices:
                     device.expires_at = cutoff
+            else:
+                # Keep the expiry from before the revoke. A legacy NULL is not forever.
+                fallback = datetime.now(timezone.utc) + timedelta(days=max(1, int(session_days)))
+                for device in devices:
+                    if device.expires_at is None:
+                        device.expires_at = fallback
             invite.revoked_at = None
             db.commit()
         finally:

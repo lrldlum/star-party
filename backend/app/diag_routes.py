@@ -104,6 +104,14 @@ async def post_events(request: Request):
         raw.extend(chunk[:room])
         if len(raw) > MAX_BODY:
             raise HTTPException(413, "diag batch too large")
+    declared = request.headers.get("content-length")
+    if declared is not None and str(declared).strip():
+        try:
+            announced = int(str(declared).strip())
+        except ValueError:
+            raise HTTPException(400, "Content-Length is not a whole number of bytes.")
+        if announced != len(raw):
+            raise HTTPException(400, "Content-Length does not match the body.")
     try:
         body = json.loads(raw or b"{}")
     except ValueError:

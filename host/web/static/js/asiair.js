@@ -1,5 +1,5 @@
 import { byId, clear, setMeter, show } from "./dom.js";
-import { formatAgo, formatBytes, viaWords } from "./format.js";
+import { formatAgo, formatBytes, pulledCount, viaWords } from "./format.js";
 
 const BADGE = {
   idle: "Idle",
@@ -36,7 +36,10 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
     show(skipped, false);
   }
 
-  byId("frames-pulled").textContent = String(Number(asiair.frames_pulled) || 0);
+  const counted = pulledCount(asiair.frames_pulled, ingest.frames_recovered);
+  const pulledLabel = byId("frames-pulled-label");
+  if (pulledLabel) pulledLabel.textContent = counted.label;
+  byId("frames-pulled").textContent = counted.value;
   byId("frames-uploaded").textContent = String(Number(ingest.frames_uploaded) || 0);
   byId("frames-stacked").textContent = String(Number(stacked) || 0);
 

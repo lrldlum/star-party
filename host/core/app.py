@@ -261,6 +261,9 @@ def build_state(
     monitor.before_recheck = lambda: _reload(state)
     install_monitor(monitor)
     state.disk = monitor  # type: ignore[attr-defined]
+    from host.core.ingest import HostIngest
+    state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
+    state.frame_sink.start()
     return state
 
 
@@ -408,6 +411,28 @@ def _preview_updated_at(stack_id: str):
         return None
 
 
+def _ingest_status(asiair: dict, sink, sink_obj) -> dict:
+    """Pulled is this session. Recovered lights keep their own count and the last-frame time."""
+    from host.core.ingest import guest_frame_count
+
+    recovered = int(getattr(sink_obj, "recovered", 0) or 0)
+    recovered_at = getattr(sink_obj, "recovered_at", None)
+    last = asiair.get("last_frame_at")
+    if last is None and recovered_at:
+        last = recovered_at
+    paused = asiair.get("paused_reason") or sink.paused_reason
+    return {
+        "frames_pulled": asiair.get("frames_pulled", 0),
+        "frames_recovered": recovered,
+        "frames_uploaded": sink.uploaded,
+        "frames_received_from_guests": guest_frame_count(),
+        "last_frame_at": last,
+        "queue": sink.queued,
+        "paused_reason": paused,
+        "last_error": asiair.get("last_error") or sink.last_error,
+    }
+
+
 def _status(state: HostState) -> dict:
     _reload(state)
     party = _party_view(state)
@@ -425,8 +450,7 @@ def _status(state: HostState) -> dict:
     tunnel = asdict(state.network.tunnel_info())
     tunnel["metrics_port"] = resolve_metrics_port(state.config)
     tunnel["origin_port"] = getattr(state.network, "origin_port", None)
-    paused = asiair.get("paused_reason") or sink.paused_reason
-    from host.core.ingest import guest_frame_count, stack_accepted
+    from host.core.ingest import stack_accepted
     stacks = []
     if party and party.get("stack_id"):
         from app.engine_routes import live_preview_token
@@ -465,15 +489,7 @@ def _status(state: HostState) -> dict:
             },
         },
         "asiair": asiair,
-        "ingest": {
-            "frames_pulled": asiair.get("frames_pulled", 0),
-            "frames_uploaded": sink.uploaded,
-            "frames_received_from_guests": guest_frame_count(),
-            "last_frame_at": asiair.get("last_frame_at"),
-            "queue": sink.queued,
-            "paused_reason": paused,
-            "last_error": asiair.get("last_error") or sink.last_error,
-        },
+        "ingest": _ingest_status(asiair, sink, sink_obj),
         "stacks": stacks,
     }
 
@@ -747,6 +763,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         from host.core.ingest import HostIngest
         if not isinstance(getattr(state, "frame_sink", None), HostIngest):
             state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
+        state.frame_sink.start()
         state.asiair.start(state.frame_sink, manual_host=manual)
         return JSONResponse(asdict(state.asiair.status()), status_code=202)
 
@@ -1045,8 +1062,16 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             page.headers.update(headers)
         return page
 
+    from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
-    install_upload_guard(app, authorize=_upload_authorized, denial=lambda token: state.invites.denial_detail(token))
+    bind_connection_limits(state)
+    install_upload_guard(
+        app,
+        authorize=_upload_authorized,
+        denial=lambda token: state.invites.denial_detail(token),
+        tunnel_port=lambda: getattr(state, "tunnel_origin_port", None),
+        host_port=lambda: getattr(state, "port", None),
+    )
     return app
 
 

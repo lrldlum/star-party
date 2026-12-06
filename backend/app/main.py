@@ -295,7 +295,9 @@ def _my_avatar(db, user_id: int) -> dict | None:
 def me(request: Request):
     db = session()
     try:
-        user = resolve_user(db, request)
+        # grace keeps a revoked guest signed in for the undo window, including a reload.
+        # Uploads and other writes use the default and stay 401 as soon as the invite is off.
+        user = resolve_user(db, request, grace=True)
         subs = db.scalars(select(Sub).where(Sub.user_id == user.id)).all()
         accepted = [sub for sub in subs if sub.status == "accepted"]
         targets = {sub.target_id for sub in accepted if sub.target_id}

@@ -98,7 +98,9 @@ def _invite_guest(db, viewer) -> bool:
 
 
 def _viewer(db, request: Request, required: bool = False) -> User | None:
-    return resolve_user(db, request, required=required)
+    # The party page keeps a revoked guest visible during the undo window.
+    # An upload does not: engine current_member leaves grace off.
+    return resolve_user(db, request, required=required, grace=True)
 
 
 def _require_member(db, party: Party, viewer: User | None):
@@ -861,7 +863,7 @@ async def party_socket(websocket: WebSocket, party_id: int):
             try:
                 frame_viewer = viewer
                 if token:
-                    frame_viewer = resolve_user(db, _fake_request(websocket, token, cookie=False), required=False)
+                    frame_viewer = resolve_user(db, _fake_request(websocket, token, cookie=False), required=False, grace=True)
                 party = db.get(Party, party_id)
                 if frame_viewer is None or party is None:
                     await websocket.send_json({"type": "error", "detail": "Sign in to talk."})
@@ -901,7 +903,7 @@ async def _socket_viewer(websocket: WebSocket):
     """
     db = session()
     try:
-        cookie_viewer = resolve_user(db, _fake_request(websocket, None), required=False)
+        cookie_viewer = resolve_user(db, _fake_request(websocket, None), required=False, grace=True)
     finally:
         db.close()
     try:
@@ -920,7 +922,7 @@ async def _socket_viewer(websocket: WebSocket):
         return AUTH_REJECTED, None
     db = session()
     try:
-        token_viewer = resolve_user(db, _fake_request(websocket, token, cookie=False), required=False)
+        token_viewer = resolve_user(db, _fake_request(websocket, token, cookie=False), required=False, grace=True)
     finally:
         db.close()
     if token_viewer is None:

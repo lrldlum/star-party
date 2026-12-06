@@ -41,7 +41,7 @@ class StubAsiairSource:
         if sink is not None:
             sink.start()
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 2.0) -> None:
         self._started = False
         self._paused = None
         if self._sink is not None:

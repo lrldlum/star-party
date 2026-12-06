@@ -11,9 +11,12 @@ from __future__ import annotations
 import argparse
 import atexit
 import asyncio
+import logging
 import os
 import signal
 import sys
+import threading
+import time
 from pathlib import Path
 
 from host.core.config import load_config
@@ -21,6 +24,43 @@ from host.core.log import configure_host_log
 from host.core.ports import PortError, bind_host_socket, chosen_port, port_fallback_enabled, resolve_port
 from host.core.secrets import SecretError, load_or_create_secrets
 from host.platform import get_platform
+
+
+def raise_open_file_limit() -> None:
+    """Raise the soft open-file limit so a burst of stalls cannot exhaust it.
+
+    The target is the hard limit, or 4096 when that is lower (or the hard limit
+    is unlimited). A failure is logged and does not stop the host. macOS and Linux only.
+    """
+    log = logging.getLogger("starparty.host")
+    if sys.platform not in {"linux", "darwin"}:
+        return
+    try:
+        import resource
+    except ImportError:
+        log.info("open-file limit left unchanged: resource is not available")
+        return
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (OSError, ValueError) as exc:
+        log.info("open-file limit left unchanged: %s", exc)
+        return
+    if hard == resource.RLIM_INFINITY:
+        target = 4096
+        new_hard = hard
+    else:
+        hard_n = int(hard)
+        target = hard_n if hard_n < 4096 else 4096
+        new_hard = hard
+    if int(soft) >= target:
+        log.info("open-file limit is already %s (hard %s)", soft, hard)
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, new_hard))
+    except (OSError, ValueError) as exc:
+        log.info("open-file limit left at %s (hard %s): %s", soft, hard, exc)
+        return
+    log.info("open-file limit raised from %s to %s (hard %s)", soft, target, hard)
 
 
 def console_lines(port: int, host_key: str) -> tuple[str, str]:
@@ -69,6 +109,7 @@ def _prepare(argv: list[str] | None):
         slots = platform.default_max_concurrent_stacks()
     os.environ["HOST_MAX_CONCURRENT_STACKS"] = str(int(slots))
     logger = configure_host_log(root / "logs", [secrets_data["host_key"], secrets_data["jwt_secret"]])
+    raise_open_file_limit()
     from host.core.app import build_state, create_app
     state = build_state(
         root=root,
@@ -95,9 +136,162 @@ def _stop_network(state) -> None:
         return
 
 
+def _stop_ingest(state, timeout: float = 2.0) -> None:
+    sink = getattr(state, "frame_sink", None)
+    shutdown = getattr(sink, "shutdown", None)
+    if not callable(shutdown):
+        return
+    try:
+        shutdown(timeout=timeout)
+    except Exception:
+        return
+
+
+_quit_lock = threading.Lock()
+_quit_done = False
+
+
+def _stop_asiair(state, timeout: float) -> None:
+    air = getattr(state, "asiair", None)
+    stop = getattr(air, "stop", None)
+    if not callable(stop):
+        return
+    try:
+        stop(timeout=timeout)
+    except Exception:
+        return
+
+
+def _quit(state, timeout: float = 2.0) -> None:
+    """Stop the puller once and leave an in-flight register on disk.
+
+    The register runs on a daemon worker. The puller is stopped and joined so
+    Quit can return normally. A thread that will not die is handled later,
+    after tunnel, spool, and log cleanup.
+    """
+    global _quit_done
+    with _quit_lock:
+        if _quit_done:
+            return
+        _quit_done = True
+    deadline = time.monotonic() + max(0.0, timeout)
+    stopper = threading.Thread(target=_stop_asiair, args=(state, timeout), name="quit-asiair", daemon=True)
+    stopper.start()
+    _stop_ingest(state, timeout=0.0)
+    remaining = deadline - time.monotonic()
+    stopper.join(max(0.0, remaining))
+
+
+_cleanup_done = False
+
+
+def _flush_spool(state) -> None:
+    root = getattr(state, "data_dir", None)
+    if root is None:
+        return
+    spool = Path(root) / "spool"
+    if not spool.is_dir():
+        return
+    for path in spool.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _flush_logs(state) -> None:
+    import logging
+
+    loggers = []
+    own = getattr(state, "log", None)
+    if own is not None:
+        loggers.append(own)
+    loggers.append(logging.getLogger("starparty.host"))
+    seen: set[int] = set()
+    for logger in loggers:
+        if id(logger) in seen:
+            continue
+        seen.add(id(logger))
+        for handler in list(getattr(logger, "handlers", ())):
+            try:
+                handler.flush()
+                stream = getattr(handler, "stream", None)
+                fileno = getattr(stream, "fileno", None)
+                if callable(fileno):
+                    os.fsync(fileno())
+            except Exception:
+                continue
+
+
+def _quit_cleanup(state) -> None:
+    """Tunnel stop, spool fsync, and a flushed log line. Safe to call twice."""
+    global _cleanup_done
+    if state is None:
+        return
+    with _quit_lock:
+        if _cleanup_done:
+            return
+        _cleanup_done = True
+    _stop_network(state)
+    _flush_spool(state)
+    log = getattr(state, "log", None)
+    if log is not None:
+        try:
+            log.info("host quit cleanup: tunnel stopped, spool flushed")
+        except Exception:
+            pass
+    _flush_logs(state)
+    root = getattr(state, "root", None)
+    if root is None:
+        return
+    path = Path(root) / "logs" / "quit-cleanup"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    except OSError:
+        return
+    try:
+        os.write(fd, b"tunnel\nspool\nlog\n")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _blocked_threads() -> list[str]:
+    blocked = []
+    for thread in threading.enumerate():
+        if not thread.is_alive() or thread.daemon or thread is threading.main_thread():
+            continue
+        name = thread.name or ""
+        if name.startswith("asyncio") or name.startswith("AnyIO"):
+            continue
+        blocked.append(name)
+    return blocked
+
+
+def _abandon_blocked_threads(state=None) -> None:
+    """Last resort when a non-daemon pool thread will not die. Cleanup runs first."""
+    if not _blocked_threads():
+        return
+    _quit_cleanup(state)
+    os._exit(0)
+
+
 def serve(app, sock, state=None) -> None:
     import uvicorn
 
+    raise_open_file_limit()
+
+    from host.core.http_limits import HeaderWatchProtocol, bind_connection_limits
+
+    if state is not None:
+        bind_connection_limits(state)
     from host.core.lan_bind import LanListener
 
     port = chosen_port(sock)
@@ -108,8 +302,19 @@ def serve(app, sock, state=None) -> None:
         log_level="warning",
         access_log=False,
         proxy_headers=False,
+        timeout_graceful_shutdown=1,
+        http=HeaderWatchProtocol,
     )
     server = uvicorn.Server(config)
+    if state is not None:
+        original_exit = server.handle_exit
+
+        def handle_exit(sig, frame) -> None:
+            _quit(state, timeout=2.0)
+            server.force_exit = True
+            original_exit(sig, frame)
+
+        server.handle_exit = handle_exit  # type: ignore[method-assign]
     listener = None
     sockets = [sock]
     if state is not None:
@@ -126,10 +331,12 @@ def serve(app, sock, state=None) -> None:
     try:
         server.run(sockets=sockets)
     finally:
+        if state is not None:
+            _quit(state)
         if listener is not None:
             listener.close()
         if state is not None:
-            _stop_network(state)
+            _quit_cleanup(state)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -150,11 +357,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         serve(app, sock, state)
     finally:
-        _stop_network(state)
+        _quit_cleanup(state)
         try:
             sock.close()
         except OSError:
             pass
+        _abandon_blocked_threads(state)
     return 0
 
 
@@ -162,7 +370,9 @@ def _install_shutdown(state) -> None:
     """Stop the tunnel on normal exit, Ctrl+C, SIGTERM, and a Windows console close."""
 
     def stop(*_args) -> None:
-        _stop_network(state)
+        _quit(state, timeout=2.0)
+        _quit_cleanup(state)
+        _abandon_blocked_threads(state)
 
     atexit.register(stop)
     for signum in (signal.SIGINT, signal.SIGTERM):

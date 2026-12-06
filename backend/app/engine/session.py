@@ -36,7 +36,7 @@ import time
 import uuid
 import logging
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -247,6 +247,23 @@ def _bin(rgb: np.ndarray, f: int) -> np.ndarray:
     h2, w2 = h - h % f, w - w % f
     v = rgb[:h2, :w2].reshape(h2 // f, f, w2 // f, f, rgb.shape[2])
     return np.nanmean(v, axis=(1, 3)).astype(np.float32)
+
+
+def _named_sha(value: str | None) -> str | None:
+    """The sha of the original bytes, when the caller already computed it."""
+    if not isinstance(value, str) or len(value) != 64:
+        return None
+    if any(ch not in "0123456789abcdef" for ch in value):
+        return None
+    return value
+
+
+def _header_omits_frame_type(header) -> bool:
+    for key in ("IMAGETYP", "FRAME", "FRAMETYP"):
+        raw = header.get(key) if hasattr(header, "get") else None
+        if raw is not None and str(raw).strip():
+            return False
+    return True
 
 
 def _sha256(path: Path) -> str:
@@ -769,7 +786,8 @@ class StackSession:
         return chans[0] if chans else None
 
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
-                integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None) -> dict:
+                integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None,
+                content_sha: str | None = None, frame_type: str | None = None) -> dict:
         member_id = str(member_id)
         path = Path(path)
         mem = self.m["members"].get(member_id)
@@ -778,7 +796,7 @@ class StackSession:
         if mem["status"] != ACTIVE:
             raise SessionError("you left this party; rejoin to add subs", 409)
         self._refuse_if_cleared()
-        digest = _sha256(path)
+        digest = _named_sha(content_sha) or _sha256(path)
         for sid, s in self.m["subs"].items():
             if s["sha256"] == digest:
                 return {**s, "duplicate": True}
@@ -793,7 +811,13 @@ class StackSession:
         }
         t0 = time.time()
         try:
-            data, _, info = load_fits(path)
+            data, header, info = load_fits(path)
+            # A recovered light can omit IMAGETYP. The type comes in as metadata so the
+            # file itself is never rewritten, and its sha stays the sha of the original bytes.
+            if frame_type and _header_omits_frame_type(header):
+                kind = str(frame_type).strip().lower()
+                if kind:
+                    info = replace(info, imagetyp=kind)
             rec["header"] = info.to_dict()
             if info.imagetyp != "light":
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
