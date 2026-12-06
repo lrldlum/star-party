@@ -20,6 +20,8 @@ STEP_DEFAULTS: dict[str, dict] = {
     "colorcal": {"enabled": False, "strength": 1.0},
     "deconv": {"enabled": False, "strength": 0.6, "iterations": 6},
     "stretch": {"enabled": False, "strength": 1.0, "arcsinh": False, "saturation": 1.0},
+    "star_reduction": {"enabled": False, "strength": 0.5},
+    "noise": {"enabled": False, "strength": 0.3},
 }
 
 _METHODS = {"polynomial", "rbf"}
