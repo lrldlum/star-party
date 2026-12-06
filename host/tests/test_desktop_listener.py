@@ -123,6 +123,24 @@ def test_desktop_listener_socket_is_loopback_only(monkeypatch):
         sock.close()
 
 
+def test_host_key_on_the_tunnel_origin_is_403(tmp_path, monkeypatch):
+    """The host key does not open /api/auth/desktop on cloudflared's port.
+
+    The TCP peer is 127.0.0.1 and the Host header is that port, which is how
+    cloudflared connects. The answer is 403, not a session.
+    """
+    app = _app(tmp_path, monkeypatch)
+    client = TestClient(app, base_url=f"http://127.0.0.1:{TUNNEL}", client=("127.0.0.1", 44002))
+    signed = client.post(
+        "/api/auth/desktop",
+        json={"key": app.host_key},
+        headers={"X-StarParty-Desktop": "1"},
+    )
+    assert signed.status_code == 403, signed.text
+    assert "token" not in signed.text
+    assert app.host_key not in signed.text
+
+
 def test_host_key_still_signs_in_on_the_main_port(tmp_path, monkeypatch):
     app = _app(tmp_path, monkeypatch)
     client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", client=("127.0.0.1", 44001))

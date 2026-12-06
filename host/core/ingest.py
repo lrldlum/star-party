@@ -433,8 +433,23 @@ class HostIngest:
         self._status.paused_reason = None
         self._attempts.pop(frame.sha256, None)
         self._remember_subs()
+        with self._wake:
+            self._wake.notify_all()
         if owned:
             self._drop_spool(frame)
+
+    def wait_until_uploaded(self, count: int, timeout: float = 60.0) -> bool:
+        """Block until this many frames have been registered, or the timeout passes."""
+        deadline = time.monotonic() + timeout
+        with self._wake:
+            while True:
+                uploaded = self._inner.status().uploaded if self._inner is not None else self._status.uploaded
+                if uploaded >= count:
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._wake.wait(remaining)
 
     def _spool_dir(self) -> Path:
         root = getattr(self._state, "data_dir", None) or Path(".")

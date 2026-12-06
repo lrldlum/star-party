@@ -828,6 +828,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
         Tunnel headers are refused, same as the host page. The key is not written
         into a URL or into the HTML. The returned token is the host user's session.
+
+        The host key on the tunnel origin (cloudflared's own loopback port) is
+        403. That hop is not this computer, so the key does not open a session there.
         """
         if request.headers.get("x-starparty-desktop") != "1":
             raise HTTPException(status_code=404, detail="Not found")
