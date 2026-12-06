@@ -20,10 +20,17 @@ def user_public(user: User) -> dict:
         "longitude": user.longitude,
         "bortle": sky["bortle"],
         "bortle_source": sky["source"],
+        "bortle_manual": sky["bortle_manual"],
         "sqm": sky["sqm"],
+        "sqm_measured_at": sky["sqm_measured_at"],
+        "sqm_device": sky["sqm_device"],
         "bortle_location": sky["location"],
         "estimated_sqm": sky["estimated_sqm"],
+        "estimated_bortle": sky["estimated_bortle"],
         "bortle_method": sky["method"],
+        "class_name": sky["class_name"],
+        "nelm": sky["nelm"],
+        "sqm_range": sky["sqm_range"],
     }
 
 

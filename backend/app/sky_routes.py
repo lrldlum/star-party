@@ -89,6 +89,14 @@ def party_sky_forecast(
         out = _run(lat, lon, ra, dec, nights)
         out["party_id"] = party.id
         out["location"]["source"] = source
+        from .bortle import party_site_bortle
+        out["site"] = {
+            "name": party.site_name,
+            "latitude": lat,
+            "longitude": lon,
+            "elevation_m": party.elevation_m,
+            "bortle": party_site_bortle(lat, lon),
+        }
         if target is not None and out.get("target"):
             out["target"]["name"] = target.name
         return out

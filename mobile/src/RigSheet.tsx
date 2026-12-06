@@ -2,6 +2,7 @@
 // the rig table (camera, telescope, mount, filter, image scale · FOV) and this party's subs / minutes / points.
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BortleChip } from "./BortleChip";
 import { opticsLine, scopeDetail, type AvatarMember } from "./avatar";
 import { calibrationBadges } from "./calibrationStatus";
 import { RigAvatar } from "./RigAvatar";
@@ -38,6 +39,7 @@ export function RigSheet({ data, onClose, onEdit, testID = "rig-sheet" }: { data
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <Text style={st.name} numberOfLines={1}>{data.display_name}</Text>
+                <BortleChip bortle={data.bortle?.bortle} source={data.bortle?.source} size="md" testID={`${testID}-bortle`} />
                 {data.is_host ? <Text style={[st.tag, st.tagHost]}>HOST</Text> : null}
                 {you ? <Text style={[st.tag, st.tagYou]}>YOU</Text> : null}
               </View>

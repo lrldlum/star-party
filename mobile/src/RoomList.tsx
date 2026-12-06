@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { api } from "./api";
 import { gearLine, type AvatarMember } from "./avatar";
+import { BortleChip } from "./BortleChip";
 import { calibrationBadges } from "./calibrationStatus";
 import { RigAvatar } from "./RigAvatar";
 import { RigSheet, type RigSheetData } from "./RigSheet";
@@ -32,6 +33,7 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
               <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Text style={st.name} numberOfLines={1}>{m.display_name}</Text>
+                  <BortleChip bortle={m.bortle?.bortle} source={m.bortle?.source} size="sm" testID={`${testID}-bortle-${m.id}`} />
                   {m.is_host ? <Text style={[st.tag, st.host]}>HOST</Text> : null}
                   {m.id === meId ? <Text style={[st.tag, st.you]}>YOU</Text> : null}
                 </View>

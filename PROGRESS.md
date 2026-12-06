@@ -5,17 +5,19 @@ Last updated: 2026-12-06 (sky forecast + profile Bortle, branch cursor/sky-forec
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
 https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up Android.
-The sky checker and profile Bortle number are backend-only until the owner approves mockups.
+The sky checker and profile Bortle number are built on this branch and are not deployed.
 Do not deploy them and do not touch the live server.
 
 ## Tried
-- **Sky forecast and Bortle (2026-12-06), not deployed.** Backend only, on
-  `cursor/sky-forecast-bortle-8984`. `GET /api/sky/forecast` and
-  `GET /api/parties/{id}/sky/forecast`. The existing `GET /api/parties/{id}/sky`
-  stays the frame overlay. Open-Meteo + 7Timer, astropy moon/twilight, Bortle from
-  SQM / manual / a Natural Earth population model. Licenses in `docs/sky_data_licenses.md`.
-  The Falchi World Atlas is not bundled (CC BY-NC, and the raster is request-only).
-  Tests: `tests/test_sky_forecast.py` and `tests/test_bortle_profile.py` (35 passed, no network).
+- **Sky Checker and Bortle (2026-12-06), not deployed.** Backend plus UI on
+  `cursor/sky-forecast-bortle-8984`. Forecast: `GET /api/sky/forecast` and
+  `GET /api/parties/{id}/sky/forecast` (the old `/sky` route stays the frame overlay).
+  Open-Meteo + 7Timer; the go/fair/no-go rating is computed on the device per
+  `docs/design/sky_checker/SPEC.md`. SQM beats a manual pick. Party members see
+  only the Bortle chip, not home coordinates. Windows page is
+  `/static/host/sky.html` (the PR #29 shell should link Sky under Tonight).
+  iPhone screen is `mobile/app/sky-checker.tsx`. Screenshots in
+  `docs/design/sky_checker/built/`. Licenses in `docs/sky_data_licenses.md`.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).
   - Cloudflare deletes a quick tunnel while the box is frozen ('Unauthorized: Tunnel not found'), so every outage

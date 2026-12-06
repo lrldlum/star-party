@@ -25,19 +25,32 @@ SCALE_KM = 55.0
 B0 = 50.0
 R_MAX_KM = 400.0
 
-# Inclusive lower bounds. Higher SQM is darker. Below 17.80 is class 9.
-# These are the ranges used by light-pollution maps (Bortle's classes are
-# descriptive; the SQM edges are the usual approximation, with 8 and 9 split).
+# Inclusive lower bounds. A boundary belongs to the darker class (21.69 is 3).
+# SPEC sky_checker: 4 starts at 21.25, 9 is anything under 18.38.
 SQM_BOUNDS = (
     (21.99, 1),
     (21.89, 2),
     (21.69, 3),
-    (20.49, 4),
-    (19.50, 5),
-    (18.94, 6),
-    (18.38, 7),
-    (17.80, 8),
+    (21.25, 4),
+    (20.49, 5),
+    (19.50, 6),
+    (18.94, 7),
+    (18.38, 8),
 )
+# name, naked-eye limiting magnitude, SQM label used on the profile card
+BORTLE_CLASS = {
+    1: ("Excellent dark site", "7.6–8.0", "≥ 21.99"),
+    2: ("Typical dark site", "7.1–7.5", "21.89–21.99"),
+    3: ("Rural sky", "6.6–7.0", "21.69–21.89"),
+    4: ("Rural / suburban transition", "6.1–6.5", "21.25–21.69"),
+    5: ("Suburban sky", "5.6–6.0", "20.49–21.25"),
+    6: ("Bright suburban sky", "5.1–5.5", "19.50–20.49"),
+    7: ("Suburban / urban transition", "4.6–5.0", "18.94–19.50"),
+    8: ("City sky", "4.1–4.5", "18.38–18.94"),
+    9: ("Inner-city sky", "≤ 4.0", "< 18.38"),
+}
+SQM_MIN = 16.0
+SQM_MAX = 22.5
 
 _PLACES = Path(__file__).resolve().parent / "bortle_places.json"
 
@@ -122,38 +135,59 @@ def _stamp(user) -> None:
     user.bortle_longitude = user.longitude
 
 
-def apply_auto(user) -> None:
-    """Location estimate. Leaves a stored SQM reading in place; it does not drive the class."""
-    if user.latitude is None or user.longitude is None:
-        user.bortle = None
-        user.bortle_source = None
-        user.bortle_latitude = None
-        user.bortle_longitude = None
-        return
-    found = estimate(user.latitude, user.longitude)
-    if found is None:
-        user.bortle = None
-        user.bortle_source = None
-    else:
+def _canon(source: str | None) -> str | None:
+    return "estimated" if source == "auto" else source
+
+
+def _manual_value(user) -> int | None:
+    if getattr(user, "bortle_manual", None) is not None:
+        return int(user.bortle_manual)
+    if user.bortle_source == "manual" and user.bortle is not None:
+        return int(user.bortle)
+    return None
+
+
+def recompute(user) -> None:
+    """SQM reading, then a stored manual pick, then the location estimate."""
+    found = estimate(user.latitude, user.longitude) if user.latitude is not None and user.longitude is not None else None
+    manual = _manual_value(user)
+    if user.sqm is not None:
+        user.bortle = bortle_from_sqm(user.sqm)
+        user.bortle_source = "sqm"
+    elif manual is not None:
+        user.bortle = manual
+        user.bortle_source = "manual"
+        user.bortle_manual = manual
+    elif found is not None:
         user.bortle = found[1]
-        user.bortle_source = "auto"
+        user.bortle_source = "estimated"
+    else:
+        user.bortle = None
+        user.bortle_source = None
     _stamp(user)
 
 
-def on_location_saved(user) -> None:
-    """After PUT /api/me/location. Manual and SQM keep their class; auto is recomputed."""
+def apply_auto(user) -> None:
+    """Reset to estimate: clear the manual pick. An SQM reading still wins."""
+    user.bortle_manual = None
     if user.bortle_source == "manual":
-        _stamp(user)
-        return
-    if user.bortle_source == "sqm" and user.sqm is not None:
-        _stamp(user)
-        return
-    apply_auto(user)
+        user.bortle = None
+        user.bortle_source = None
+    recompute(user)
+
+
+def on_location_saved(user) -> None:
+    """After PUT /api/me/location. SQM and a manual pick keep the class."""
+    recompute(user)
 
 
 def apply_bortle_update(user, *, fields: set[str], latitude=None, longitude=None,
-                        bortle=None, bortle_source=None, sqm=None) -> None:
-    """Apply a profile PATCH. ``fields`` is the set of keys the client sent."""
+                        bortle=None, bortle_source=None, sqm=None, sqm_device=None) -> None:
+    """Profile PATCH. Precedence is SQM, then manual, then the estimate.
+
+    Clearing the SQM falls back to the manual pick when one is stored.
+    ``bortle_source: estimated`` (or the older ``auto``) clears the manual pick.
+    """
     if "latitude" in fields or "longitude" in fields:
         if "latitude" in fields:
             if latitude is None or not -90.0 <= float(latitude) <= 90.0:
@@ -165,77 +199,82 @@ def apply_bortle_update(user, *, fields: set[str], latitude=None, longitude=None
             user.longitude = float(longitude)
         if (user.latitude is None) != (user.longitude is None):
             raise BortleError("Set latitude and longitude together.")
+    source = _canon(bortle_source) if "bortle_source" in fields else None
+    if "bortle_source" in fields and source not in ("estimated", "manual", "sqm", None):
+        raise BortleError("bortle_source must be estimated, manual or sqm.")
     if "sqm" in fields:
         if sqm is None:
             user.sqm = None
+            user.sqm_measured_at = None
         else:
-            if not 10.0 <= float(sqm) <= 25.0:
-                raise BortleError("SQM must be between 10 and 25 mag/arcsec².")
+            if not SQM_MIN <= float(sqm) <= SQM_MAX:
+                raise BortleError("Check the reading. SQM is between 16.00 and 22.50 mag/arcsec².")
+            from .models import utcnow
             user.sqm = round(float(sqm), 2)
-    if "bortle_source" in fields and bortle_source not in ("auto", "manual", "sqm", None):
-        raise BortleError("bortle_source must be auto, manual or sqm.")
-
-    source = bortle_source if "bortle_source" in fields else None
-    # A class number is a manual override unless this request explicitly asks for auto or sqm.
-    manual = source == "manual" or ("bortle" in fields and bortle is not None and source not in ("auto", "sqm"))
-    if manual:
+            user.sqm_measured_at = utcnow()
+            if sqm_device:
+                user.sqm_device = str(sqm_device)[:80]
+    if source == "estimated":
+        user.bortle_manual = None
+        if user.bortle_source == "manual":
+            user.bortle = None
+            user.bortle_source = None
+    elif source == "manual" or ("bortle" in fields and bortle is not None and source != "sqm"):
         if bortle is None or isinstance(bortle, bool) or int(bortle) != bortle or not 1 <= int(bortle) <= 9:
             raise BortleError("A manual Bortle is a whole number from 1 to 9.")
-        user.bortle = int(bortle)
-        user.bortle_source = "manual"
-        _stamp(user)
-        return
-
-    # SQM derives the class unless a manual override is already in force and this
-    # request did not switch the source to sqm.
-    sqm_drives = source == "sqm" or ("sqm" in fields and user.sqm is not None and source != "auto")
-    if sqm_drives and not (user.bortle_source == "manual" and source != "sqm"):
-        if user.sqm is None:
-            raise BortleError("Set an SQM reading (mag/arcsec²) to derive Bortle from it.")
-        user.bortle = bortle_from_sqm(user.sqm)
-        user.bortle_source = "sqm"
-        _stamp(user)
-        return
-
-    if source == "auto" or user.bortle_source in (None, "auto"):
-        apply_auto(user)
-        return
-    # Manual or SQM left as-is; a site change still records where it applies.
-    if "latitude" in fields or "longitude" in fields:
-        _stamp(user)
+        user.bortle_manual = int(bortle)
+    recompute(user)
 
 
-def bortle_card(user) -> dict:
-    """What profile, member and rig-card payloads expose. Manual wins; else SQM; else the site estimate."""
-    source = user.bortle_source
-    klass = user.bortle
-    estimated = None
-    if source == "manual":
-        pass
-    elif source == "sqm" and user.sqm is not None and klass is not None:
-        pass
-    elif user.latitude is not None and user.longitude is not None:
-        found = estimate(user.latitude, user.longitude)
-        if found is not None:
-            estimated = found[0]
-            klass = found[1]
-            source = "auto"
-    if source == "auto" and estimated is None and user.latitude is not None:
-        found = estimate(user.latitude, user.longitude)
-        if found is not None:
-            estimated = found[0]
+def class_info(klass: int | None) -> dict:
+    if klass is None or int(klass) not in BORTLE_CLASS:
+        return {"class_name": None, "nelm": None, "sqm_range": None}
+    name, nelm, sqm_range = BORTLE_CLASS[int(klass)]
+    return {"class_name": name, "nelm": nelm, "sqm_range": sqm_range}
+
+
+def bortle_card(user, *, public: bool = False, session_bortle: int | None = None) -> dict:
+    """Owner profile, or the chip other party members see.
+
+    The party sees the class and its source only. Home coordinates and the SQM
+    reading stay on the member's own profile.
+    """
+    if session_bortle is not None:
+        klass, source = int(session_bortle), "manual"
+    else:
+        source = _canon(user.bortle_source)
+        klass = user.bortle
+        if source in (None, "estimated") and klass is None and user.latitude is not None and user.longitude is not None:
+            found = estimate(user.latitude, user.longitude)
+            if found is not None:
+                klass, source = found[1], "estimated"
+    if public:
+        return {"bortle": klass, "source": source}
+    found = estimate(user.latitude, user.longitude) if user.latitude is not None and user.longitude is not None else None
     if user.bortle_latitude is not None and user.bortle_longitude is not None:
         location = {"latitude": round(float(user.bortle_latitude), 4), "longitude": round(float(user.bortle_longitude), 4)}
     elif user.latitude is not None and user.longitude is not None:
         location = {"latitude": round(float(user.latitude), 4), "longitude": round(float(user.longitude), 4)}
     else:
         location = None
-    method = {"auto": "population_model", "sqm": "sqm_table", "manual": "manual"}.get(source)
+    measured = getattr(user, "sqm_measured_at", None)
     return {
         "bortle": klass,
         "source": source,
         "sqm": None if user.sqm is None else round(float(user.sqm), 2),
-        "estimated_sqm": estimated,
+        "bortle_manual": None if session_bortle is not None else _manual_value(user),
+        "estimated_bortle": None if found is None else found[1],
+        "estimated_sqm": None if found is None else found[0],
         "location": location,
-        "method": method,
+        "sqm_measured_at": measured.isoformat() if measured else None,
+        "sqm_device": getattr(user, "sqm_device", None),
+        "method": {"estimated": "population_model", "sqm": "sqm_table", "manual": "manual"}.get(source or ""),
+        **class_info(klass),
     }
+
+
+def party_site_bortle(lat: float | None, lon: float | None) -> int | None:
+    if lat is None or lon is None:
+        return None
+    found = estimate(lat, lon)
+    return None if found is None else found[1]

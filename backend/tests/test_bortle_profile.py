@@ -22,11 +22,11 @@ EDGES = [
     (22.00, 1), (21.99, 1), (21.98, 2),
     (21.89, 2), (21.88, 3),
     (21.69, 3), (21.68, 4),
-    (20.49, 4), (20.48, 5),
-    (19.50, 5), (19.49, 6),
-    (18.94, 6), (18.93, 7),
-    (18.38, 7), (18.37, 8),
-    (17.80, 8), (17.79, 9),
+    (21.25, 4), (21.24, 5),
+    (20.49, 5), (20.48, 6),
+    (19.50, 6), (19.49, 7),
+    (18.94, 7), (18.93, 8),
+    (18.38, 8), (18.37, 9),
     (16.00, 9),
 ]
 
@@ -56,39 +56,33 @@ def test_population_model_city_versus_empty_ocean():
     assert bortle.estimate(19.82, -155.47)[1] < nyc[1]
 
 
-def test_manual_beats_sqm_and_sqm_beats_auto():
+def test_sqm_beats_manual_and_manual_beats_the_estimate():
     user = User(email="a@example.com", password_hash="x", display_name="Ada", latitude=40.75, longitude=-73.98)
     apply_bortle_update(user, fields={"latitude", "longitude"}, latitude=40.75, longitude=-73.98)
-    assert user.bortle_source == "auto" and user.bortle >= 8
-    auto_class = user.bortle
+    assert user.bortle_source == "estimated" and user.bortle >= 8
+    estimate_class = user.bortle
 
-    apply_bortle_update(user, fields={"sqm"}, sqm=21.30)
-    assert user.bortle_source == "sqm" and user.bortle == 4 and user.sqm == 21.30
+    apply_bortle_update(user, fields={"bortle"}, bortle=3)
+    assert user.bortle_source == "manual" and user.bortle == 3 and user.bortle_manual == 3
 
-    # A typed class wins, and a later SQM reading does not move it.
-    apply_bortle_update(user, fields={"bortle", "sqm"}, bortle=2, sqm=21.99)
-    assert user.bortle_source == "manual" and user.bortle == 2 and user.sqm == 21.99
-    apply_bortle_update(user, fields={"sqm"}, sqm=18.0)
-    assert user.bortle == 2 and user.bortle_source == "manual" and user.sqm == 18.0
-
-    # Asking for auto drops the override. The stored SQM stays, but the class comes from the site.
-    apply_bortle_update(user, fields={"bortle_source"}, bortle_source="auto")
-    assert user.bortle_source == "auto" and user.bortle == auto_class and user.sqm == 18.0
+    # An SQM reading wins, and the manual pick is kept underneath it.
+    apply_bortle_update(user, fields={"sqm"}, sqm=20.85)
+    assert user.bortle_source == "sqm" and user.bortle == 5 and user.bortle_manual == 3
     card = bortle_card(user)
-    assert card["bortle"] == auto_class and card["source"] == "auto" and card["sqm"] == 18.0
-    assert card["method"] == "population_model"
-    assert card["location"]["latitude"] == pytest.approx(40.75)
+    assert card["source"] == "sqm" and "latitude" in card["location"]
+    assert bortle_card(user, public=True) == {"bortle": 5, "source": "sqm"}
 
-    # Sending the SQM again derives the class, because manual is no longer set.
-    apply_bortle_update(user, fields={"sqm"}, sqm=21.99)
-    assert user.bortle_source == "sqm" and user.bortle == 1
+    # Clearing the reading falls back to the manual pick, not the estimate.
+    apply_bortle_update(user, fields={"sqm"}, sqm=None)
+    assert user.bortle_source == "manual" and user.bortle == 3 and user.sqm is None
+
+    apply_bortle_update(user, fields={"bortle_source"}, bortle_source="estimated")
+    assert user.bortle_source == "estimated" and user.bortle == estimate_class and user.bortle_manual is None
 
     with pytest.raises(BortleError):
         apply_bortle_update(user, fields={"bortle"}, bortle=0)
     with pytest.raises(BortleError):
-        apply_bortle_update(user, fields={"bortle"}, bortle=10)
-    with pytest.raises(BortleError):
-        apply_bortle_update(user, fields={"sqm"}, sqm=30)
+        apply_bortle_update(user, fields={"sqm"}, sqm=15.9)
 
 
 @pytest.fixture()
@@ -132,12 +126,13 @@ def test_profile_patch_and_get_shape(api):
     assert body == stored
     assert body["bortle"] == 4 and body["bortle_source"] == "sqm" and body["sqm"] == 21.3
     assert body["bortle_location"]["latitude"] == pytest.approx(40.75)
-    assert body["latitude"] == pytest.approx(40.75)
+    assert body["class_name"] == "Rural / suburban transition"
     manual = api.patch("/api/me", json={"bortle": 2}, headers=api.headers_for["host"])
-    assert manual.json()["user"]["bortle"] == 2 and manual.json()["user"]["bortle_source"] == "manual"
-    # SQM is still on the profile, and it does not win.
-    again = api.patch("/api/me", json={"sqm": 17.5}, headers=api.headers_for["host"])
-    assert again.json()["user"]["bortle"] == 2 and again.json()["user"]["sqm"] == 17.5
+    # The SQM reading still wins. The pick is stored for when the reading is cleared.
+    assert manual.json()["user"]["bortle"] == 4 and manual.json()["user"]["bortle_source"] == "sqm"
+    assert manual.json()["user"]["bortle_manual"] == 2
+    cleared = api.patch("/api/me", json={"sqm": None}, headers=api.headers_for["host"])
+    assert cleared.json()["user"]["bortle"] == 2 and cleared.json()["user"]["bortle_source"] == "manual"
 
 
 def test_location_put_refreshes_auto_and_leaves_a_manual_class(api):
@@ -147,30 +142,29 @@ def test_location_put_refreshes_auto_and_leaves_a_manual_class(api):
     assert moved.status_code == 200, moved.text
     assert moved.json()["bortle"]["bortle"] == 3 and moved.json()["bortle"]["source"] == "manual"
     assert moved.json()["bortle"]["location"]["latitude"] == pytest.approx(40.75)
-    api.patch("/api/me", json={"bortle_source": "auto"}, headers=headers)
+    api.patch("/api/me", json={"bortle_source": "estimated"}, headers=headers)
     refreshed = api.put("/api/me/location", json={"latitude": 0, "longitude": -150}, headers=headers)
-    assert refreshed.json()["bortle"]["source"] == "auto"
+    assert refreshed.json()["bortle"]["source"] == "estimated"
     assert refreshed.json()["bortle"]["bortle"] <= 2
 
 
 def test_member_and_rig_card_carry_bortle(api):
     headers = api.headers_for["host"]
-    api.patch("/api/me", json={"bortle": 2, "sqm": 21.2, "latitude": 40.75, "longitude": -73.98}, headers=headers)
+    api.patch("/api/me", json={"bortle": 2, "latitude": 40.75, "longitude": -73.98}, headers=headers)
     with api.Session() as db:
         host = db.get(User, api.host_id)
         party = create_party(db, host, {"name": "M42", "ra": 83.82, "dec": -5.39})
         assert party.latitude == pytest.approx(40.75) and party.longitude == pytest.approx(-73.98)
         basic = _party_members_basic(db, party)
-        assert basic[0]["bortle"]["bortle"] == 2 and basic[0]["bortle"]["source"] == "manual"
+        assert basic[0]["bortle"] == {"bortle": 2, "source": "manual"}
+        assert "location" not in basic[0]["bortle"] and "sqm" not in basic[0]["bortle"]
         party_id = party.id
     # The rig sheet is the member card plus this party's stats. Engine stacks are absent here;
     # activity lookup failing closed must still return the Bortle block.
     sheet = api.get(f"/api/parties/{party_id}/members/{api.host_id}/rig", headers=headers)
     assert sheet.status_code == 200, sheet.text
     body = sheet.json()
-    assert body["bortle"]["bortle"] == 2
-    assert body["bortle"]["sqm"] == 21.2
-    assert body["bortle"]["location"]["longitude"] == pytest.approx(-73.98)
+    assert body["bortle"] == {"bortle": 2, "source": "manual"}
     assert body["display_name"] == "Host" and body["is_you"] is True
     # A second member with only a site gets the automatic class on the same payload.
     api.patch("/api/me", json={"latitude": 0, "longitude": -150}, headers=api.headers_for["guest"])
@@ -181,4 +175,37 @@ def test_member_and_rig_card_carry_bortle(api):
         db.commit()
         rows = _party_members_basic(db, party)
     guest_row = next(row for row in rows if row["id"] == api.guest_id)
-    assert guest_row["bortle"]["source"] == "auto" and guest_row["bortle"]["bortle"] <= 2
+    assert guest_row["bortle"]["source"] == "estimated" and guest_row["bortle"]["bortle"] <= 2
+    assert set(guest_row["bortle"]) == {"bortle", "source"}
+
+
+def test_host_sets_the_party_site_and_a_session_class_stays_on_that_party(api):
+    headers = api.headers_for["host"]
+    with api.Session() as db:
+        host = db.get(User, api.host_id)
+        host.latitude, host.longitude = 40.75, -73.98
+        from app.bortle import recompute
+        recompute(host)
+        party = create_party(db, host, {"name": "M42", "ra": 83.82, "dec": -5.39})
+        party_id = party.id
+    denied = api.patch(f"/api/parties/{party_id}/site",
+                       json={"name": "Dark Site, ME", "latitude": 44.91, "longitude": -69.63, "elevation_m": 180},
+                       headers=api.headers_for["guest"])
+    assert denied.status_code == 403
+    saved = api.patch(f"/api/parties/{party_id}/site",
+                      json={"name": "Dark Site, ME", "latitude": 44.91, "longitude": -69.63, "elevation_m": 180},
+                      headers=headers)
+    assert saved.status_code == 200, saved.text
+    site = saved.json()["site"]
+    assert site["name"] == "Dark Site, ME" and site["latitude"] == pytest.approx(44.91)
+    assert site["bortle"] is not None and "sqm" not in site
+    api.patch("/api/me", json={"latitude": 40.75, "longitude": -73.98}, headers=api.headers_for["guest"])
+    with api.Session() as db:
+        from app.models import PartyMember
+        db.add(PartyMember(party_id=party_id, user_id=api.guest_id))
+        db.commit()
+    sess = api.patch(f"/api/parties/{party_id}/me/bortle", json={"bortle": 2}, headers=api.headers_for["guest"])
+    assert sess.status_code == 200 and sess.json()["bortle"] == {"bortle": 2, "source": "manual"}
+    with api.Session() as db:
+        guest = db.get(User, api.guest_id)
+        assert guest.bortle_source == "estimated"

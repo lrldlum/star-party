@@ -9,6 +9,7 @@ export type PublicRig = {
 export type AvatarMember = {
   id: number; display_name: string; is_host?: boolean; rig?: PublicRig; shooting?: boolean; last_sub_at?: string | null;
   calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean } | null;
+  bortle?: { bortle?: number | null; source?: string | null } | null;
 };
 
 /** FNV-1a 32-bit over the UTF-8 bytes (same as the design's gen.py). */

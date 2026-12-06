@@ -392,6 +392,26 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
     }
 
 
+def _party_site(db: Session, party: Party) -> dict | None:
+    """The party's own site. Home coordinates of members are not part of this."""
+    from .bortle import party_site_bortle
+
+    lat, lon = party.latitude, party.longitude
+    if lat is None or lon is None:
+        host = db.get(User, party.host_user_id)
+        if host is not None and host.latitude is not None and host.longitude is not None:
+            lat, lon = host.latitude, host.longitude
+    if lat is None or lon is None:
+        return None
+    return {
+        "name": party.site_name,
+        "latitude": float(lat),
+        "longitude": float(lon),
+        "elevation_m": party.elevation_m,
+        "bortle": party_site_bortle(float(lat), float(lon)),
+    }
+
+
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     nominations = db.scalars(select(Nomination).where(Nomination.party_id == party.id).order_by(Nomination.id)).all()
     cards = [nomination_payload(db, party, item, viewer) for item in nominations]
@@ -422,6 +442,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             if party.latitude is not None and party.longitude is not None
             else None
         ),
+        "site": _party_site(db, party),
         "stack": party_stack_summary(target, party.id),
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
@@ -592,7 +613,7 @@ def _party_members_basic(db: Session, party: Party) -> list[dict]:
             "display_name": user.display_name,
             "is_host": user.id == party.host_user_id,
             "joined_at": pm.joined_at.isoformat() if pm.joined_at else None,
-            "bortle": bortle_card(user),
+            "bortle": bortle_card(user, public=True, session_bortle=pm.session_bortle),
         }
         if entry["is_host"]:
             host_entry = entry
@@ -608,7 +629,7 @@ def _party_members_basic(db: Session, party: Party) -> list[dict]:
                 "display_name": host.display_name,
                 "is_host": True,
                 "joined_at": party.created_at.isoformat() if party.created_at else None,
-                "bortle": bortle_card(host),
+                "bortle": bortle_card(host, public=True),
             }
     return ([host_entry] if host_entry is not None else []) + members
 

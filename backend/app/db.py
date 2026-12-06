@@ -34,7 +34,10 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle INTEGER"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_source VARCHAR(16)"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_manual INTEGER"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS sqm DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS sqm_measured_at TIMESTAMP WITH TIME ZONE"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS sqm_device VARCHAR(80)"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_latitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_longitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE targets ADD COLUMN IF NOT EXISTS previous_preview_key VARCHAR(240)"))
@@ -48,6 +51,9 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS name VARCHAR(80)"))
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
         conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS site_name VARCHAR(80)"))
+        conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS elevation_m DOUBLE PRECISION"))
+        conn.execute(text("ALTER TABLE party_members ADD COLUMN IF NOT EXISTS session_bortle INTEGER"))
         # Chat: client message id, so a resend after a reconnect is stored once (Nov 22 2026).
         conn.execute(text("ALTER TABLE party_messages ADD COLUMN IF NOT EXISTS client_id VARCHAR(64)"))
         # Rig photos as avatars (rig-avatars SPEC 1.5, Nov 24 2026). Nullable: rigs without a photo show the badge.

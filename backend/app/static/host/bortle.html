@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sky darkness</title>
+<link rel="stylesheet" href="sky.css">
+</head>
+<body>
+<div id="app" class="main"></div>
+<script>
+var q = new URLSearchParams(location.search);
+if (q.get("red") === "1") document.body.classList.add("red");
+var phone = q.get("frame") === "phone";
+if (phone) document.getElementById("app").className = "phone";
+function chip(n, size) { return '<span class="bch b' + n + ' ' + (size || "lg") + '">B' + n + '</span>'; }
+function pick(sel, ghost, locked) {
+  var html = '<div class="pick' + (locked ? " dis" : "") + '">';
+  for (var i = 1; i <= 9; i++) {
+    var on = i === sel ? " on" : "";
+    html += '<button class="b' + i + on + '"' + (locked ? " disabled" : "") + '>' + i + '</button>';
+  }
+  return html + '</div>';
+}
+function card(state) {
+  return '<section class="glass" style="margin-top:12px" data-state="' + state.id + '">' +
+    '<div class="row"><span class="k">' + state.kicker + '</span><span class="src ' + state.kind + '">' + state.badge + '</span></div>' +
+    '<div class="row" style="margin-top:8px">' + chip(state.klass, "lg") +
+    '<div><div class="v" style="font-size:20px">Bortle ' + state.klass + '</div><div class="s">' + state.name + ' · limiting mag ' + state.nelm + '</div></div></div>' +
+    '<div class="s" style="margin-top:8px"><b>' + state.source + '</b><br>' + state.detail + '</div>' +
+    '<div class="s" style="margin-top:8px">Manual override</div>' + pick(state.pick, state.ghost, state.locked) +
+    '<div class="s">' + state.manualNote + '</div>' +
+    '<div class="s" style="margin-top:8px">SQM reading <em>optional</em></div>' +
+    '<div class="row"><input class="sqm" value="' + (state.sqm || "") + '" placeholder="e.g. 21.30" ' + (state.sqm ? "" : "") + '><span class="s">mag/arcsec²</span>' +
+    (state.derived ? chip(state.derived, "md") : "") + '</div>' +
+    '<div class="s">' + state.sqmNote + '</div></section>';
+}
+var states = [
+  { id: "estimated", kicker: "State 1 · default", badge: "Estimated", kind: "est", klass: 4, name: "Rural / suburban transition", nelm: "6.1–6.5",
+    source: "Estimated from location · Bortle 4", detail: "Home · Central Maine · 44.91° N 69.63° W", pick: 4, locked: true,
+    manualNote: "Turn on to set your own.", sqm: "", sqmNote: "A reading takes precedence over everything." },
+  { id: "manual", kicker: "State 2 · override", badge: "Manual", kind: "man", klass: 3, name: "Rural sky", nelm: "6.6–7.0",
+    source: "Set by you · Bortle 3", detail: "Location estimate is Bortle 4", pick: 3, locked: false,
+    manualNote: "Your pick replaces the estimate. Reset to estimate", sqm: "", sqmNote: "A reading takes precedence over everything." },
+  { id: "sqm", kicker: "State 3 · measured", badge: "SQM measured", kind: "sqm", klass: 5, name: "Suburban sky", nelm: "5.6–6.0",
+    source: "Measured · SQM 20.85 → Bortle 5", detail: "Overrides manual B3 and estimate B4", pick: 5, locked: true, derived: 5,
+    manualNote: "Locked while an SQM reading is saved.", sqm: "20.85", sqmNote: "Measured Nov 29, 2026 · Unihedron SQM-L · Clear" },
+];
+var wrap = phone ? "phone" : "main";
+var shell = (q.get("frame") === "window" ? '<div class="win"><aside class="side"><div class="brand">Star Party<span>Host app</span></div><div class="ni">Tonight</div><div class="ni">Sky</div><div class="ni on">Profile</div></aside><div class="main">' : '<div class="' + wrap + '">') +
+  '<div class="h1">Sky darkness</div><div class="sub">Precedence: SQM reading › manual pick › location estimate. Home coordinates stay on this screen.</div>' +
+  '<div class="' + (q.get("frame") === "window" ? "kpis" : "") + '">' + states.map(card).join("") + "</div>" +
+  '<p class="foot">The party sees only the Bortle chip and its source glyph, never this location.</p></div>' +
+  (q.get("frame") === "window" ? "</div>" : "");
+document.getElementById("app").outerHTML = shell;
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Bortle chips</title>
+<link rel="stylesheet" href="sky.css">
+<style>body{padding:24px}.board{display:flex;gap:24px}.col{flex:1}</style>
+</head>
+<body>
+<div class="board">
+  <div class="col">
+    <div class="k">Live array · Windows</div>
+    <div class="member"><b>Justin</b> <span class="bch b4 sm">B4</span> <span class="s">2 min ago</span></div>
+    <div class="member"><b>Maya</b> <span class="bch b3 sm">B3</span> <span class="s">✎ manual</span></div>
+    <div class="member"><b>Leo</b> <span class="bch b5 sm">B5</span> <span class="s">gauge · SQM</span></div>
+    <div class="glass" style="margin-top:16px"><div class="k">Rig card</div><div class="row"><b>Backyard Newt</b> <span class="bch b4 md">B4</span></div><div class="s">ASI2600MC · estimated</div></div>
+  </div>
+  <div class="col phone" style="width:390px">
+    <div class="k">Party members · iPhone</div>
+    <div class="member"><div><b>Justin</b><div class="s">Estimated</div></div><span class="bch b4 md">B4</span></div>
+    <div class="member"><div><b>Maya</b><div class="s">Manual</div></div><span class="bch b3 md">B3</span></div>
+    <div class="member"><div><b>Leo</b><div class="s">SQM measured</div></div><span class="bch b5 md">B5</span></div>
+    <p class="foot">No home coordinates on these rows.</p>
+  </div>
+</div>
+<script>
+if (new URLSearchParams(location.search).get("red") === "1") document.body.classList.add("red");
+</script>
+</body>
+</html>
