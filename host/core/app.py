@@ -446,21 +446,40 @@ def _party_view(state: HostState) -> Optional[dict]:
     }
 
 
-def _preview_updated_at(stack_id: str):
-    """When the live picture last changed. Guest frames count; an ASIAIR pull time does not."""
+def _active_backend() -> tuple[str, object]:
+    """The stacker that is actually running. Status used to report cpu even when CUDA was in use."""
+    try:
+        from app.engine import gpu as gpu_mod
+
+        active = gpu_mod.backend_name()
+        if active == "cuda":
+            mods = gpu_mod.get_cupy()
+            if mods:
+                return "cuda", gpu_mod.device_name(mods[0])
+        return active if active in {"cpu", "cuda", "metal"} else "cpu", None
+    except Exception:
+        return "cpu", None
+
+
+def _preview_stamp(stack_id: str) -> tuple[object, int]:
+    """When the live picture last changed, and the version clients put in the preview URL.
+
+    Guest frames count; an ASIAIR pull time does not. The version is what Live View uses to refetch.
+    """
     try:
         from app.engine.session import StackSession
         from app.engine_routes import stacks_root
 
         root = stacks_root() / stack_id
         if not (root / "manifest.json").is_file():
-            return None
+            return None, 0
         manifest = StackSession(root).m
         live = manifest.get("live_preview") or {}
         last = manifest.get("last_render") or {}
-        return live.get("at") or last.get("at")
+        version = int(last.get("version") or live.get("version") or 0)
+        return live.get("at") or last.get("at"), version
     except Exception:
-        return None
+        return None, 0
 
 
 def _ingest_status(asiair: dict, sink, sink_obj) -> dict:
@@ -490,7 +509,11 @@ def _status(state: HostState) -> dict:
     party = _party_view(state)
     disk = state.disk.snapshot()  # type: ignore[attr-defined]
     requested = state.config.get("stack_backend") or "auto"
-    reason = None if requested == "cpu" else "No GPU is available on this computer, so stacking uses the CPU."
+    active, gpu_name = _active_backend()
+    if active == "cpu" and requested != "cpu":
+        reason = "No GPU is available on this computer, so stacking uses the CPU."
+    else:
+        reason = None
     slots = state.config.get("max_concurrent_stacks")
     if slots is None:
         slots = state.platform.default_max_concurrent_stacks()
@@ -510,12 +533,15 @@ def _status(state: HostState) -> dict:
         accepted = stack_accepted(stack_id)
         if isinstance(state.party, dict):
             state.party["subs"] = accepted
+        updated_at, version = _preview_stamp(stack_id)
         stacks.append({
             "stack_id": stack_id,
             "party_id": party["id"],
             "subs": accepted,
-            "preview_url": f"/api/stacks/{stack_id}/live/preview.jpg?t={live_preview_token(stack_id)}",
-            "preview_updated_at": _preview_updated_at(stack_id),
+            "preview_url": (
+                f"/api/stacks/{stack_id}/live/preview.jpg?v={version}&t={live_preview_token(stack_id)}"
+            ),
+            "preview_updated_at": updated_at,
         })
     return {
         "version": state.version,
@@ -525,8 +551,8 @@ def _status(state: HostState) -> dict:
         "party": party,
         "backend": {
             "requested": requested,
-            "active": "cpu",
-            "gpu_name": None,
+            "active": active,
+            "gpu_name": gpu_name,
             "reason": reason,
             "max_concurrent_stacks": int(slots),
         },

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import uuid
 import struct
 import zlib
@@ -162,12 +163,28 @@ def fsync_file(path: Path) -> None:
 
 
 def publish_tmp(tmp: Path, dest: Path) -> None:
-    """fsync the temp file, os.replace onto dest, then fsync the directory (where practical)."""
+    """fsync the temp file, os.replace onto dest, then fsync the directory (where practical).
+
+    Windows raises PermissionError when the viewer still has dest open. Retry a few times; the
+    temp file stays put until the replace lands, so a reader never sees a partial preview.
+    """
     try:
         fsync_file(tmp)
     except OSError:
         pass
-    os.replace(tmp, dest)
+    last: PermissionError | None = None
+    for attempt in range(5):
+        try:
+            os.replace(tmp, dest)
+            last = None
+            break
+        except PermissionError as exc:
+            last = exc
+            if attempt == 4:
+                break
+            time.sleep(0.1)
+    if last is not None:
+        raise last
     fsync_dir(dest.parent)
 
 
