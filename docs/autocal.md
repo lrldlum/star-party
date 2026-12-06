@@ -39,4 +39,26 @@ Both are loaded by `_load_calibration` only while the toggle is active and that 
 
 Without a dither the builder writes neither file and sets `synthetic.warning` to `not_dithering`. Isolated hot and cold pixels are still removed by the existing single-frame cosmetic correction.
 
-Amp glow is additive and fixed on the sensor, but it is smooth. This map does not remove it. Real darks are required. A synthetic flat (phase 3) cannot remove it either, because a flat is multiplicative.
+Amp glow is additive and fixed on the sensor, but it is smooth. This map does not remove it. Real darks are required. A synthetic flat cannot remove it either, because a flat only divides.
+
+## Super-flat (phase 3)
+
+`superflat` builds `master_synth_flat.fits` from the raw lights, before debayer:
+
+1. Subtract the synthetic pedestal.
+2. Remove each frame's own plane. The sky gradient changes from frame to frame. Vignetting does not, and it is mostly radial, so a plane does not take it.
+3. Mask stars (NaN) and normalize each frame by its sky level.
+4. Sigma-clipped median via `combine()`, in row strips. An 89 x 26 MP cube is never loaded. One strip of 89 ASI2600 frames is about 0.7 GB, under a 2 GB budget. This path stays on the CPU.
+5. Fit a smooth radial model with `stretch._radial_terms`, per CFA cell, rejecting dark outliers so a dust donut does not pull the model.
+6. With a dither, multiply the radial model by a lightly smoothed residual so the dust donut is corrected. Without a dither, keep only the radial model (`flat_mode: vignetting_only`) and set `warning` to `not_dithering`. Dust and leftover stars would otherwise be frozen into the flat. The app should show that warning. Cosmetic correction still runs.
+7. Normalize each CFA channel to median 1, same as a real master flat (`normalize_flat`).
+
+The live stack builds this the first time a rig has 16 kept raw lights, then again every `full_restack_every` lights (10 by default). The raws stay on disk. The preview from just before the first build is copied to `outputs/before_autocal.png` and served at `GET /api/stacks/{id}/live/autocal-before.jpg`. `calibration_state.before_after` says whether that image exists. The party payload adds `autocal_before_url`.
+
+### Comparing a folder of lights
+
+```
+cd backend && python3 tools/autocal_eval.py /path/to/lights
+```
+
+The script stacks the folder with synthetic calibration off and on, then prints background flatness (large-scale RMS after a plane is removed), dust-donut residual amplitude, hot-pixel count, background noise, and star FWHM. Its work directories are temporary and are removed before it returns. It does not write next to the lights. The 16-frame wait is only the live path; the script builds from every light it is given, so QA can run it on the IC 342 set (about 89 ASI2600MC lights) or on a shorter folder.

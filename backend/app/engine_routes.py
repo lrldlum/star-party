@@ -2035,6 +2035,28 @@ def live_before_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/before.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
 
 
+@router.get("/{stack_id}/live/autocal-before.jpg")
+def live_autocal_before(stack_id: str, t: str = "", v: int = 0):
+    """The Live view from before synthetic calibration was first applied (the before side of a later slider)."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    src = stacks_root() / stack_id / "outputs" / "before_autocal.png"
+    if not src.exists():
+        raise HTTPException(404, "no earlier render")
+    from PIL import Image
+    buf = io.BytesIO()
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+        im.thumbnail((1200, 1200))
+        im.save(buf, "JPEG", quality=85)
+    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+def live_autocal_before_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/autocal-before.jpg?v={int(version or 0)}&t={live_preview_token(stack_id)}"
+
+
 @router.get("/{stack_id}/outputs/{kind}")
 def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if kind not in OUTPUT_FILES:
