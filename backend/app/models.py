@@ -21,6 +21,18 @@ class User(Base):
     share_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Bortle class shown on the profile and member cards. source is auto (from the site),
+    # manual (the member typed a class) or sqm (derived from a Sky Quality Meter reading).
+    # Manual wins over SQM, and SQM wins over the automatic estimate.
+    bortle: Mapped[int | None] = mapped_column(Integer, nullable=True)  # effective class
+    # sqm | manual | estimated. "auto" is accepted on input as estimated.
+    bortle_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    bortle_manual: Mapped[int | None] = mapped_column(Integer, nullable=True)  # kept when an SQM reading wins
+    sqm: Mapped[float | None] = mapped_column(Float, nullable=True)  # mag/arcsec², optional measurement
+    sqm_measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sqm_device: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
+    bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -194,6 +206,11 @@ class Party(Base):
     target_label: Mapped[str | None] = mapped_column(String(160), nullable=True)
     # Party name (Nov 22 2026): optional at creation, defaults to "<target> · <date>", host can rename.
     name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Observing site for the sky forecast. Copied from the host at creation; the host can rename it.
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    site_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class Nomination(Base):
@@ -278,6 +295,8 @@ class PartyMember(Base):
     withdrawn_count: Mapped[int] = mapped_column(Integer, default=0)
     # Chat: newest party message this member has seen (unread badge = newer chat messages from others).
     last_read_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Dark-site trip: this party only. Null means the profile class. Never carries home coordinates.
+    session_bortle: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Rig(Base):

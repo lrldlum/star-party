@@ -806,8 +806,69 @@ def save_location(body: LocationBody, request: Request):
         viewer = _viewer(db, request, required=True)
         viewer.latitude = body.latitude
         viewer.longitude = body.longitude
+        from .bortle import bortle_card, on_location_saved
+
+        on_location_saved(viewer)
         db.commit()
-        return {"latitude": viewer.latitude, "longitude": viewer.longitude}
+        return {"latitude": viewer.latitude, "longitude": viewer.longitude, "bortle": bortle_card(viewer)}
+    finally:
+        db.close()
+
+
+class SiteBody(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    elevation_m: float | None = Field(default=None, ge=-500, le=9000)
+
+
+class SessionBortleBody(BaseModel):
+    bortle: int | None = None
+
+
+@router.patch("/api/parties/{party_id}/site")
+def patch_party_site(party_id: int, body: SiteBody, request: Request):
+    """Host sets the party's own site. Sky Checker uses this, not a member's home."""
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can set the party site.")
+        party.site_name = (body.name or "").strip()[:80] or None
+        party.latitude = body.latitude
+        party.longitude = body.longitude
+        party.elevation_m = body.elevation_m
+        db.commit()
+        db.refresh(party)
+        from .party_logic import party_payload
+        return {"site": party_payload(db, party, viewer)["site"]}
+    finally:
+        db.close()
+
+
+@router.patch("/api/parties/{party_id}/me/bortle")
+def patch_session_bortle(party_id: int, body: SessionBortleBody, request: Request):
+    """A dark-site class for this party only. Null clears it and the profile class shows again."""
+    from .models import PartyMember
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = party_member(db, party, viewer)
+        if member is None:
+            raise HTTPException(status_code=403, detail="Join the party to set a session Bortle.")
+        if body.bortle is not None and not 1 <= int(body.bortle) <= 9:
+            raise HTTPException(status_code=422, detail="Bortle is a whole number from 1 to 9.")
+        row = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == viewer.id,
+                                                   PartyMember.left_at.is_(None)))
+        if row is None:
+            raise HTTPException(status_code=404, detail="Not a member of this party.")
+        row.session_bortle = None if body.bortle is None else int(body.bortle)
+        db.commit()
+        from .bortle import bortle_card
+        return {"bortle": bortle_card(viewer, public=True, session_bortle=row.session_bortle)}
     finally:
         db.close()
 

@@ -1,12 +1,26 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-11-28 03:00 UTC (cuda-stacker QA eb4ece1 M1-M3 nits, off-live, not deployed)
+Last updated: 2026-12-06 (sky forecast + profile Bortle, branch cursor/sky-forecast-bortle-8984, not deployed)
 
 ## Goal
 Keep Star Party (StackTogether) live and reliable for Justin's group on the permanent address
 https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up Android.
+The sky checker and profile Bortle number are built on this branch and are not deployed.
+Do not deploy them and do not touch the live server.
 
 ## Tried
+- **Sky Checker and Bortle (2026-12-06), not deployed.** Backend plus UI on
+  `cursor/sky-forecast-bortle-8984`. Forecast: `GET /api/sky/forecast` and
+  `GET /api/parties/{id}/sky/forecast` (the old `/sky` route stays the frame overlay).
+  Open-Meteo + 7Timer; the go/fair/no-go rating is computed on the device per
+  `docs/design/sky_checker/SPEC.md` (7Timer 1–8 maps to the grid's 1–5). SQM beats
+  a manual pick. Party members see only the Bortle chip and its source glyph, not
+  home coordinates. The Windows page is the approved mockup HTML at
+  `/static/host/sky.html` (PR #29 should link Sky under Tonight with `?embed=1`
+  so the page does not draw a second sidebar; `?red=1` opens the red page).
+  iPhone screen is `mobile/app/sky-checker.tsx`. The Windows profile puts the
+  Bortle scale (B1–B9, the member's class marked) beside the Sky darkness card.
+  Screenshots in `docs/design/sky_checker/built/`. Licenses in `docs/sky_data_licenses.md`.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**
   - The box freezes for minutes to hours (cloudflared retries jump 1-2 h; hourly backups skip).
   - Cloudflare deletes a quick tunnel while the box is frozen ('Unauthorized: Tunnel not found'), so every outage
@@ -101,7 +115,9 @@ https://app.polaroystarparty.com, ship the v5 iPhone app on it, and bring up And
   /workspace/astro/backups/predeploy-v5-20261124_125520/README.txt (v5 engine).
 
 ## Next
-1. **Deploy `retention-keep` only after Justin's OK (via Chief Of Staff).** Live stays on 5f0ef89 until then.
+1. **Sky checker and Bortle are on this branch and are not deployed.** Mockups are still waiting on the owner.
+   This session does not merge the PR and does not touch the live server.
+2. **Deploy `retention-keep` only after Justin's OK (via Chief Of Staff).** Live stays on 5f0ef89 until then.
    Command: `bash /workspace/astro/deploy-tools-retention-keep/deploy.sh`. Then
    `bash /workspace/astro/deploy-tools-retention-keep/dry-run-keep.sh`. Rollback:
    `bash /workspace/astro/deploy-tools-retention-keep/rollback.sh`. Deadline: 11:12 AM ET on Nov 27.

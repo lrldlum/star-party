@@ -10,19 +10,20 @@ import { RigAvatar } from "../../src/RigAvatar";
 import { Icon } from "../../src/v5/ui";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
+import { BortleEditor } from "../../src/BortleEditor";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 
 function Profile() {
   const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
-  const [me, setMe] = useState<{ name: string } | null>(null);
+  const [me, setMe] = useState<any>(null);
   const [error, setError] = useState("");
   const a = useAsiair();
 
   const load = useCallback(async () => {
     try {
       setRigs((await api("/api/me/rigs")).rigs || []);
-      api("/api/me").then((m) => setMe({ name: m?.user?.display_name || "You" })).catch(() => {});
+      api("/api/me").then((m) => setMe(m?.user ? { ...m.user, name: m.user.display_name || "You" } : null)).catch(() => {});
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load your rigs.");
@@ -84,6 +85,7 @@ function Profile() {
           </View>
         </View>
       ) : null}
+      {me ? <BortleEditor user={me} onChange={(u) => setMe({ ...u, name: u.display_name || me.name })} /> : null}
       <View style={s.head}>
         <Text style={s.section}>Rigs{rigs.length ? ` · ${rigs.length}` : ""}</Text>
         <Pressable style={[s.add, rigs.length > 0 && s.addGhost]} onPress={() => router.push("/profile/rig")} accessibilityRole="button" testID="profile-new-rig">
