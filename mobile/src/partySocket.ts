@@ -11,6 +11,8 @@ type Room = { listeners: Set<Listener>; ws: WebSocket | null; retry: any; tries:
 export type SocketDeps = {
   url: () => Promise<string>; // ws(s)://server
   token: () => Promise<string | null>;
+  /** Same-origin web with no ?profile= tag: the browser cookie is the session. Do not send an auth frame. */
+  cookieSession?: boolean;
   WebSocketImpl?: typeof WebSocket;
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimer?: (t: any) => void;
@@ -70,7 +72,9 @@ async function connect(id: string, room: Room, deps: SocketDeps) {
     if (room.closed || room.dead) return;
     // QA B3: never open a socket without this profile's own token. In a browser the socket would otherwise be
     // identified by the shared st_session cookie of another ?profile= tab. A later subscribe (after sign-in) retries.
-    if (!token) {
+    // A profile tab must not fall through to the shared cookie. A same-origin web
+    // session with no profile tag has no bearer; the cookie is the sign-in.
+    if (!token && !deps.cookieSession) {
       room.dead = true;
       for (const l of room.listeners) l.onClose?.(4401);
       return;
@@ -80,7 +84,7 @@ async function connect(id: string, room: Room, deps: SocketDeps) {
     room.ws = ws;
     ws.onopen = () => {
       room.tries = 0;
-      ws.send(JSON.stringify({ type: "auth", token }));
+      if (token) ws.send(JSON.stringify({ type: "auth", token }));
       for (const l of room.listeners) l.onOpen?.();
     };
     ws.onmessage = (e: any) => {

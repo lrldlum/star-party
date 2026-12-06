@@ -16,6 +16,11 @@
     var total = Number(sink.bytes_total_current) || 0;
     var sent = Number(sink.bytes_sent_current) || 0;
     var percent = total > 0 ? Math.floor((100 * sent) / total) + "%" : "—";
+    var headline = document.getElementById("send-headline");
+    if (headline) {
+      var err = sink.last_error || status.message || "";
+      if (/retry/i.test(String(err))) headline.textContent = String(err);
+    }
     var fields = {
       host: status.host,
       via: status.via === "tunnel" ? "tunnel" : status.via === "lan" ? "LAN" : status.via,

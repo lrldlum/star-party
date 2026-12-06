@@ -88,10 +88,43 @@ test("stream: Retry-After 600 is capped per wait at 120 s; a server busy past th
   } finally { mock.timers.reset(); }
 });
 
+test("stream: a 503 without Retry-After does not spend putRetries", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  try {
+    const { http } = busyServer(503, 8, undefined, () => Date.now());
+    const st = new LightStream(http, "stk", { uploadId: "k#1", filename: "L.fit", size: 1024, rig: "asiair" }, { minChunk: 1, putRetries: 5 });
+    const r = await drive(st, 1024, 40);
+    assert.equal(r?.status, 202, `stream completed (broken: ${st.broken})`);
+    assert.equal(st.broken, null);
+  } finally { mock.timers.reset(); }
+});
+
+test("stream: a reset while sending is busy, not one of the five hard failures", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  try {
+    let puts = 0;
+    const http: StreamHttp = async (method, path, init) => {
+      if (method === "POST" && path.endsWith("/subs/stream")) {
+        return { status: 200, body: { token: "a".repeat(24), offset: 0 } };
+      }
+      if (method === "PUT") {
+        puts += 1;
+        if (puts <= 6) throw new Error("read ECONNRESET");
+        return { status: 200, body: { offset: init.body!.length } };
+      }
+      if (path.endsWith("/complete")) return { status: 202, body: { sub: { id: "x" } } };
+      return { status: 404, body: {} };
+    };
+    const st = new LightStream(http, "stk", { uploadId: "k#1", filename: "L.fit", size: 1024, rig: "asiair" }, { minChunk: 1, putRetries: 5 });
+    const r = await drive(st, 1024, 40);
+    assert.equal(r?.status, 202, `stream completed (broken: ${st.broken})`);
+  } finally { mock.timers.reset(); }
+});
+
 test("stream: without Retry-After the old linear backoff and the putRetries limit still apply", async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
   try {
-    const { http } = busyServer(503, 1000, undefined, () => Date.now());
+    const { http } = busyServer(500, 1000, undefined, () => Date.now());
     const st = new LightStream(http, "stk", { uploadId: "k#1", filename: "L.fit", size: 1024, rig: "asiair" }, { minChunk: 1 });
     const r = await drive(st, 1024, 100);
     assert.equal(r, null);

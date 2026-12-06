@@ -959,6 +959,42 @@ def _forget_failed(s: StackSession, sub: dict) -> None:
         f.unlink(missing_ok=True)
 
 
+def _capacity_error(exc: BaseException) -> bool:
+    """EMFILE, ENFILE, ENOSPC, or a database that cannot be opened right now.
+
+    These are temporary. A frame that already got 202 must stay on disk and be
+    tried again. Deleting it, or failing to write the failure record and then
+    deleting it, is how an accepted light was lost (QA 6375a09 P1).
+    """
+    import errno
+
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) in {errno.EMFILE, errno.ENFILE, errno.ENOSPC}:
+        return True
+    text = str(exc).lower()
+    return (
+        "too many open files" in text
+        or "no space left" in text
+        or "unable to open database file" in text
+        or "database is locked" in text
+        or "database is busy" in text
+    )
+
+
+_ingest_retry_n: dict[tuple[str, str], int] = {}
+
+
+def _defer_ingest(stack_id: str, digest: str) -> None:
+    """Put the light back on the queue after a bounded delay. The incoming files stay."""
+    n = _ingest_retry_n.get((stack_id, digest), 0) + 1
+    _ingest_retry_n[(stack_id, digest)] = n
+    delay = min(30.0, 0.25 * (2 ** min(n, 7)))
+
+    def later() -> None:
+        _enqueue_ingest(stack_id, digest)
+
+    threading.Timer(delay, later).start()
+
+
 def _ingest_failed(stack_id: str, digest: str, exc: Exception) -> None:
     """Processing crashed after the 202 (QA ec77050 P2-2: the files were deleted and the light silently lost). Keep
     the files under failed/, and record the light as failed with the reason, so the app shows it and a retry of the
@@ -1007,26 +1043,41 @@ def _ingest_worker(stack_id: str) -> None:
             digest = q.pop(0)
             _ingest_busy[stack_id] = _ingest_busy.get(stack_id, 0) + 1
         handed = False
+        keep = False  # temporary failure: the bytes that already got a 202 stay in incoming/
         try:
             rec = _ingest_one(stack_id, digest)
             handed = bool(rec and rec.get("_live"))
             if rec and rec.get("status") == "accepted":
                 _has_reference.add(stack_id)
-        except SessionError as exc:  # left the stack meanwhile, etc.: drop it
+                _ingest_retry_n.pop((stack_id, digest), None)
+        except SessionError as exc:  # left the stack meanwhile: a content reason, not a resource one
             log.warning("ingest dropped %s/%s: %s", stack_id, digest[:12], exc)
-        except Exception as exc:  # keep the worker alive; keep the files and tell the member
-            log.warning("ingest failed for %s/%s: %s", stack_id, digest[:12], exc)
-            _ingest_failed(stack_id, digest, exc)
+        except Exception as exc:
+            if _capacity_error(exc):
+                # Do not move or delete. The next pass, or resume_incoming after a crash, stacks it.
+                keep = True
+                _defer_ingest(stack_id, digest)
+                if _ingest_retry_n.get((stack_id, digest), 0) in {1, 8}:
+                    log.warning("ingest deferred %s/%s: %s", stack_id, digest[:12], exc)
+            else:
+                log.warning("ingest failed for %s/%s: %s", stack_id, digest[:12], exc)
+                _ingest_failed(stack_id, digest, exc)
+                inc = stacks_root() / stack_id / "incoming"
+                if (inc / f"{digest}.fits").exists():
+                    # The failure record could not be written (often the same EMFILE). Keep the bytes.
+                    keep = True
+                    _defer_ingest(stack_id, digest)
         finally:
-            inc = stacks_root() / stack_id / "incoming"
-            for f in (inc / f"{digest}.fits", inc / f"{digest}.json"):
-                try:
-                    f.unlink()
-                except FileNotFoundError:
-                    pass
+            if not keep:
+                inc = stacks_root() / stack_id / "incoming"
+                for f in (inc / f"{digest}.fits", inc / f"{digest}.json"):
+                    try:
+                        f.unlink()
+                    except FileNotFoundError:
+                        pass
             with _ingest_lock:
                 _ingest_busy[stack_id] = max(0, _ingest_busy.get(stack_id, 1) - 1)
-                if not handed:
+                if not handed and not keep:
                     _inflight.get(stack_id, {}).pop(digest, None)
                 more = bool(_ingest_q.get(stack_id)) and _ingest_workers.get(stack_id, 0) < INGEST_WORKERS
                 if more:  # e.g. the reference light is in: a second worker may join now

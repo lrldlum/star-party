@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import get_settings
@@ -13,7 +14,91 @@ class Base(DeclarativeBase):
 
 
 def _engine():
-    return create_engine(get_settings().database_url, pool_pre_ping=True, future=True)
+    url = get_settings().database_url
+    kwargs = {}
+    if str(url).startswith("sqlite"):
+        kwargs["connect_args"] = {"timeout": 5}
+    engine = create_engine(url, pool_pre_ping=True, future=True, **kwargs)
+    if str(url).startswith("sqlite"):
+        @event.listens_for(engine, "connect")
+        def _busy_timeout(dbapi_conn, _record):
+            cursor = dbapi_conn.cursor()
+            try:
+                # A party starting all at once holds the lock for a few seconds.
+                # 2 s turned those first uploads into 503. 5 s lets them wait.
+                cursor.execute("PRAGMA busy_timeout=5000")
+            finally:
+                cursor.close()
+    return engine
+
+
+def is_db_locked(exc: BaseException) -> bool:
+    """A temporary sqlite or file-table failure. The client should retry, never see a 500."""
+    import errno
+
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) in {errno.EMFILE, errno.ENFILE}:
+        return True
+    text_ = str(exc).lower()
+    return (
+        "database is locked" in text_
+        or "database is busy" in text_
+        or "unable to open database file" in text_
+        or "too many open files" in text_
+    )
+
+
+class DbBusyMiddleware:
+    """sqlite 'database is locked' retries briefly, then 503. Never a 500."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        from fastapi.responses import JSONResponse
+        seen_body = False
+        started = False
+
+        async def watching_receive():
+            nonlocal seen_body
+            message = await receive()
+            if message.get("type") == "http.request" and (
+                message.get("body") or not message.get("more_body", True)
+            ):
+                seen_body = True
+            return message
+
+        async def watching_send(message):
+            nonlocal started
+            if message.get("type") == "http.response.start":
+                started = True
+            await send(message)
+
+        for attempt in range(3):
+            try:
+                await self.app(scope, watching_receive, watching_send)
+                return
+            except Exception as exc:
+                if not is_db_locked(exc):
+                    raise
+                # The body can only be read once. After that, answer 503 and do not run the app again.
+                if seen_body or started or attempt == 2:
+                    if not started:
+                        try:
+                            from host.core.busy_log import log_busy
+                            log_busy(str(exc), path=str(scope.get("path") or ""))
+                        except Exception:
+                            pass
+                        response = JSONResponse(
+                            {"detail": "The host is busy. Retrying."},
+                            status_code=503,
+                            headers={"Retry-After": "2"},
+                        )
+                        await response(scope, receive, send)
+                    return
+                await asyncio.sleep(0.05 * (attempt + 1))
 
 
 _engine_obj = None

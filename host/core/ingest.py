@@ -59,6 +59,23 @@ def _origin_from_spool_name(filename: str) -> tuple[str | None, str]:
     return None, filename
 
 
+def _temporary_capacity(exc: BaseException) -> bool:
+    """A full file table or a full disk. The spool file stays until the frame stacks."""
+    import errno
+
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) in {errno.EMFILE, errno.ENFILE, errno.ENOSPC}:
+        return True
+    text = str(exc).lower()
+    return (
+        "too many open files" in text
+        or "no space left" in text
+        or "disk is full" in text
+        or "unable to open database file" in text
+        or "database is locked" in text
+        or "database is busy" in text
+    )
+
+
 def _shutdown_error(exc: BaseException) -> bool:
     """An executor or interpreter that is already closing is not a bad frame."""
     text = str(exc).lower()
@@ -366,6 +383,11 @@ class HostIngest:
             elapsed = now - started
             disk_full = "disk is full" in str(exc).lower() or exc.retry_after_s == 60.0
             if not (disk_full and self._disk_full_paused()) and elapsed >= _INGEST_GIVE_UP_S:
+                if disk_full or _temporary_capacity(exc):
+                    # Still temporary. Leave the spool file and try again later.
+                    delay = exc.retry_after_s if exc.retry_after_s is not None else 30.0
+                    self._defer(frame, min(30.0, delay))
+                    return
                 log.warning(
                     "host ingest gave up on %s after %s tries over %.0f s: %s",
                     frame.name, attempts, elapsed, exc,
@@ -399,6 +421,11 @@ class HostIngest:
             log.warning("host ingest failed for %s: %s", frame.name, exc)
             self._status.last_error = str(exc)
             self._remember_subs()
+            if _temporary_capacity(exc):
+                attempts = self._attempts.get(frame.sha256, 0) + 1
+                self._attempts[frame.sha256] = attempts
+                self._defer(frame, min(30.0, 0.25 * (2 ** min(attempts, 7))))
+                return
             self._drop_spool(frame)
             return
         self._status = inner.status()

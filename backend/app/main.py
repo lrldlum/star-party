@@ -20,7 +20,7 @@ from .log_redact import configure_app_logging, install_log_redaction
 
 install_log_redaction()
 configure_app_logging()
-from .db import init_db, session
+from .db import DbBusyMiddleware, init_db, session
 from .models import Device, Follow, Notification, PairCode, PushToken, Sub, Target, Upload, User, utcnow
 
 
@@ -111,6 +111,7 @@ class HostModeASGI:
 
 
 app = FastAPI(title="StackTogether")
+app.add_middleware(DbBusyMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

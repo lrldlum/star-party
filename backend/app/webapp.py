@@ -22,6 +22,47 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 WEBAPP_DIR = Path(__file__).resolve().parent / "static" / "webapp"
 MARKER = '<meta name="starparty-api" content="same-origin"><script>window.__STARPARTY_SAME_ORIGIN__=true</script>'
+# The native desktop window is a wide laptop screen. Keep the iPhone layout in a centered column
+# instead of stretching every screen across the monitor. The public site does not get this.
+DESKTOP_STYLE = (
+    '<style id="starparty-desktop">html,body{background:#04080E '
+    'url("/assets/assets/v5/bg_app_starfield_dim.689500293da78249223415c39f8c79c4.webp") center/cover no-repeat fixed;}'
+    '#root{width:100%;max-width:390px;margin:0 auto;height:100%;background:transparent;'
+    'box-shadow:0 0 0 1px rgba(255,255,255,.08);}'
+    '#root [role="tablist"]{max-width:100%;overflow-x:auto;'
+    'mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 28px),transparent);'
+    '-webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 28px),transparent);}</style>'
+    '<meta name="starparty-desktop" content="phone">'
+    '<script>window.__STARPARTY_DESKTOP__=true</script>'
+    '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
+    'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'
+    # Full colour is the desktop default, day or night. Red is only the Profile switch.
+    # The shared web boot script still follows the clock; this runs after it and wins.
+    '<script id="starparty-desktop-night">(function(){'
+    'var KEY="sp-night";'
+    'function on(){try{return localStorage.getItem(KEY)==="1";}catch(e){return false;}}'
+    'function apply(next){try{localStorage.setItem(KEY,next?"1":"0");}catch(e){}'
+    'document.documentElement.classList.toggle("night",next);}'
+    'apply(on());'
+    'var busy=false;'
+    'function paint(el){busy=true;var next=on();el.setAttribute("aria-pressed",next?"true":"false");'
+    'el.innerHTML="<span>Red night mode</span><span style=\\"width:44px;height:26px;border-radius:13px;background:"+(next?"#F2A65E":"#1A2C40")+'
+    '";position:relative;flex:none;display:inline-block\\"><span style=\\"position:absolute;top:3px;width:20px;height:20px;border-radius:10px;background:#fff;left:"+(next?"21px":"3px")+"\\"></span></span>";'
+    'busy=false;}'
+    'function row(){if(busy)return;var here=/\\/profile\\/?$/.test(location.pathname);'
+    'var el=document.getElementById("sp-night-row");'
+    'if(!here){if(el)el.remove();return;}'
+    'if(el)return;'
+    'var card=document.querySelector("[data-testid=profile-avatar-card]");'
+    'if(!card||!card.parentElement)return;'
+    'el=document.createElement("button");el.id="sp-night-row";el.type="button";'
+    'el.setAttribute("data-testid","night-mode-toggle");'
+    'el.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:12px;padding:14px 16px;border-radius:16px;border:1px solid #1E3043;background:rgba(13,24,35,.92);color:#EEF3F8;font:600 15px Inter,system-ui,sans-serif;text-align:left;";'
+    'el.onclick=function(){apply(!on());paint(el);};'
+    'card.parentElement.insertBefore(el,card.nextSibling);paint(el);}'
+    'new MutationObserver(row).observe(document.documentElement,{childList:true,subtree:true});row();'
+    '})();</script>'
+)
 
 # Every route of the app (expo-router file routes). Unknown deep links still get the app (+not-found screen).
 SPA_ROUTES = [
@@ -46,15 +87,18 @@ def available() -> bool:
     return (WEBAPP_DIR / "index.html").is_file()
 
 
-def index_html() -> str:
+def index_html(desktop: bool = False) -> str:
     path = WEBAPP_DIR / "index.html"
     mtime = path.stat().st_mtime
-    hit = _cache.get("index")
+    key = "desktop" if desktop else "plain"
+    hit = _cache.get(key)
     if hit and hit[0] == mtime:
         return hit[1]
     raw = path.read_text(encoding="utf-8")
     html = raw.replace("</head>", MARKER + "</head>", 1) if "starparty-api" not in raw else raw
-    _cache["index"] = (mtime, html)
+    if desktop and 'id="starparty-desktop"' not in html:
+        html = html.replace("</head>", DESKTOP_STYLE + "</head>", 1)
+    _cache[key] = (mtime, html)
     return html
 
 
@@ -80,7 +124,8 @@ def register_spa(app: FastAPI) -> bool:
         app.mount("/assets", _ImmutableStatic(directory=str(WEBAPP_DIR / "assets")), name="webapp-assets")
 
     async def spa(request: Request) -> Response:
-        return spa_response()
+        desktop = request.headers.get("x-starparty-desktop") == "1"
+        return HTMLResponse(index_html(desktop=desktop), headers={"Cache-Control": "no-cache"})
 
     for route in SPA_ROUTES:
         app.add_api_route(route, spa, methods=["GET"], response_class=HTMLResponse, include_in_schema=False)

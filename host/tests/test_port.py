@@ -29,6 +29,22 @@ def _free_port() -> int:
     raise RuntimeError("could not find a free test port")
 
 
+def test_ready_file_is_the_bound_port(tmp_path, monkeypatch):
+    """A harness waits on the ready file instead of polling for a listener."""
+    from host.core.run import publish_bound_port
+
+    ready = tmp_path / "ready"
+    monkeypatch.setenv("STARPARTY_READY_FILE", str(ready))
+    sock = bind_host_socket("127.0.0.1", 0, fallback=False)
+    try:
+        port = chosen_port(sock)
+        publish_bound_port(port)
+        assert ready.read_text() == f"{port}\n"
+        assert port != 0
+    finally:
+        sock.close()
+
+
 def test_default_constant_is_8741_and_loopback_only():
     assert DEFAULT_PORT == 8741
     assert DEFAULT_BIND_HOST == "127.0.0.1"

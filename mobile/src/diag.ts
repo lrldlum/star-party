@@ -75,27 +75,62 @@ function schedule(ms: number) {
   timer = setTimeout(() => { timer = null; void flush(); }, ms);
 }
 
+const MAX_BATCH_BYTES = 60 * 1024;
+/** The last size that got through. A 413 lowers it; the next flush starts there instead of at 60 KiB. */
+let stickyBytes = MAX_BATCH_BYTES;
+
+/** UTF-8 size. String length under-counts emoji and CJK, and the server counts bytes. */
+export function utf8Bytes(text: string): number {
+  if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(text).length;
+  return unescape(encodeURIComponent(text)).length;
+}
+
+function fitBatch(events: DiagEvent[], install: string): DiagEvent[] {
+  const batch: DiagEvent[] = [];
+  for (const event of events) {
+    const body = JSON.stringify({ install_id: install, events: batch.concat([event]) });
+    if (batch.length > 0 && utf8Bytes(body) > stickyBytes) break;
+    batch.push(event);
+  }
+  return batch;
+}
+
 /** Send what is buffered. Exported for tests; the app never awaits it. */
 export async function flush(fetchImpl: typeof fetch = fetch): Promise<number> {
   if (sending || !providers || !buf.length) return 0;
   sending = true;
-  const batch = buf.slice(0, BATCH);
   try {
     const base = String(await providers.server()).replace(/\/$/, "");
     const token = await providers.token();
     const install = await providers.installId();
+    // The unsigned tunnel cap is 64 KiB. Split by UTF-8 bytes, not JS string length.
+    let batch = fitBatch(buf.slice(0, BATCH), install);
+    if (!batch.length) return 0;
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     const t = ctrl ? setTimeout(() => ctrl.abort(), 15000) : undefined;
-    const res = await fetchImpl(`${base}/api/diag/events`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ install_id: install, events: batch }),
-      signal: ctrl?.signal,
-    });
-    if (t) clearTimeout(t);
-    // Sent (or refused for good): drop the batch. 429/5xx: keep it and try later.
-    if (res.status < 500 && res.status !== 429) buf = buf.slice(batch.length);
-    return batch.length;
+    try {
+      for (;;) {
+        const res = await fetchImpl(`${base}/api/diag/events`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ install_id: install, events: batch }),
+          signal: ctrl?.signal,
+        });
+        // A 413 means this batch is still too big. Halve it and try again; do not drop it.
+        if (res.status === 413 && batch.length > 1) {
+          const sentBytes = utf8Bytes(JSON.stringify({ install_id: install, events: batch }));
+          stickyBytes = Math.max(1024, Math.floor(Math.min(stickyBytes, sentBytes) / 2));
+          const halved = Math.max(1, Math.floor(batch.length / 2));
+          batch = fitBatch(buf.slice(0, BATCH), install).slice(0, halved);
+          continue;
+        }
+        // Sent (or refused for good): drop the batch. 429/5xx: keep it and try later.
+        if (res.status < 500 && res.status !== 429) buf = buf.slice(batch.length);
+        return batch.length;
+      }
+    } finally {
+      if (t) clearTimeout(t);
+    }
   } catch {
     return 0; // offline (e.g. on the ASIAIR hotspot): keep buffering
   } finally {
@@ -106,4 +141,11 @@ export async function flush(fetchImpl: typeof fetch = fetch): Promise<number> {
 
 /** Tests only. */
 export function _diagBuffer() { return buf; }
-export function _resetDiag() { buf = []; providers = null; if (timer) clearTimeout(timer); timer = null; sending = false; }
+export function _resetDiag() {
+  buf = [];
+  providers = null;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  sending = false;
+  stickyBytes = MAX_BATCH_BYTES;
+}

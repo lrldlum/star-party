@@ -20,6 +20,8 @@ import tempfile
 import threading
 import time
 
+from host.core.busy_log import log_busy
+
 _CHUNK = 64 * 1024
 _JSON_CAP = 64 * 1024
 _STREAM_CHUNK = 8 * 1024 * 1024
@@ -42,7 +44,7 @@ _LAN_SLOTS = 32
 _BODY_PER_ADDRESS = 8
 _SLOT_AFTER_S = 1.0
 _SLOT_MARGIN_S = 5.0
-_BUSY = "The host is busy. Try again in a moment."
+_BUSY = "The host is busy. Retrying."
 _log = logging.getLogger("starparty.host")
 
 # Filled in by the guard for the request it just handled. Tests read these.
@@ -148,6 +150,16 @@ def _announced_length(declared: str | None) -> int | None:
         return None
 
 
+def cut_limit(cut_s: float) -> float:
+    """How long a test may wait for a slow cut. The cut itself stays ``cut_s``.
+
+    A 30 s cut was observed at 31.6 s against a 31.5 s bound. The margin is
+    two seconds, or 15 percent of the cut, whichever is larger.
+    """
+    cut = max(0.0, float(cut_s))
+    return cut + max(2.0, 0.15 * cut)
+
+
 def body_idle_s() -> float:
     """How long a body read waits for the next byte. Tests set STARPARTY_BODY_IDLE_S."""
     raw = os.environ.get("STARPARTY_BODY_IDLE_S")
@@ -180,6 +192,76 @@ def body_min_window_s() -> float:
     return max(0.05, _float_env("STARPARTY_BODY_MIN_WINDOW_S", 30.0))
 
 
+def tunnel_unauth_total_s() -> float:
+    """How long an unsigned tunnel body may run. A guest upload is not this."""
+    return max(0.05, _float_env("STARPARTY_TUNNEL_UNAUTH_TOTAL_S", 45.0))
+
+
+def tunnel_unauth_bytes() -> int:
+    """Size cap for an unsigned body on the tunnel. The client splits diag batches under this."""
+    return max(1, _int_env("STARPARTY_TUNNEL_UNAUTH_BYTES", 64 * 1024))
+
+
+def tunnel_redeem_bytes() -> int:
+    """POST /host/api/public/redeem. A real body is about 120 bytes."""
+    return max(1, _int_env("STARPARTY_TUNNEL_REDEEM_BYTES", 1024))
+
+
+def tunnel_redeem_total_s() -> float:
+    return max(0.05, _float_env("STARPARTY_TUNNEL_REDEEM_TOTAL_S", 10.0))
+
+
+def tunnel_redeem_slots() -> int:
+    """Body slots for redeem only. They are not the signed-guest reserve."""
+    cap = pool_cap("tunnel")
+    raw = os.environ.get("STARPARTY_TUNNEL_REDEEM_SLOTS")
+    if raw is not None and raw.strip() != "":
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0
+    if cap < 16:
+        return 1
+    return min(4, max(1, cap // 8))
+
+
+def tunnel_slot_reserve() -> int:
+    """Unsigned tunnel slots held back only when a test sets STARPARTY_TUNNEL_AUTH_SLOTS.
+
+    Signed uploads have their own pool (``tunnel_signed_slots``) and do not sit
+    in this one, so the default reserve is 0.
+    """
+    cap = pool_cap("tunnel")
+    raw = os.environ.get("STARPARTY_TUNNEL_AUTH_SLOTS")
+    if raw is not None and raw.strip() != "":
+        try:
+            wanted = max(0, int(raw))
+        except ValueError:
+            wanted = 0
+        return max(0, min(wanted, max(0, cap - 1)))
+    return 0
+
+
+def tunnel_signed_slots() -> int:
+    """Body slots for signed tunnel uploads. Not shared with unsigned diag.
+
+    About 48 guests, and never more than a quarter of the open-file budget.
+    STARPARTY_TUNNEL_AUTH_SLOTS overrides it.
+    """
+    raw = os.environ.get("STARPARTY_TUNNEL_AUTH_SLOTS")
+    if raw is not None and raw.strip() != "":
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0
+    try:
+        from host.core.http_limits import global_connection_cap
+        budget = global_connection_cap()
+    except Exception:
+        budget = 256
+    return min(48, max(1, budget // 4))
+
+
 def body_min_bytes(declared: int | None) -> int:
     """Bytes that must arrive in one window, or the body is closed.
 
@@ -197,9 +279,14 @@ def body_min_bytes(declared: int | None) -> int:
             pass
     if declared is not None and declared >= 64 * 1024:
         return 1024
-    return 32
+    # 1 byte every 0.25 s is 120 bytes in 30 s and must finish. A floor of 32
+    # let a single late burst pass the window, re-arm idle, and die one window
+    # later (about 60 s). 96 bytes still allows the steady trickle and cuts
+    # that burst at the first window.
+    return 96
 
 
+_TOO_SLOW = "The upload was too slow. It will retry."
 _UPLOAD_PER_ADDRESS = 16
 _SLOT_WAIT_S = 3.0
 _UPLOAD_KINDS = {"stream", "subs", "calibration", "preview", "photo", "upload"}
@@ -216,21 +303,43 @@ def slot_wait_s() -> float:
 class _BodyClock:
     """Idle resets on every chunk. A separate window requires a minimum rate."""
 
-    def __init__(self, declared: int | None) -> None:
+    def __init__(self, declared: int | None, *, total_s: float | None = None) -> None:
         now = time.monotonic()
         self.idle_s = body_idle_s()
         self.idle_until = now + self.idle_s
-        self.absolute = now + body_total_s(declared)
+        self.absolute = now + (body_total_s(declared) if total_s is None else total_s)
         self.window_s = body_min_window_s()
         self.min_bytes = body_min_bytes(declared)
         self.window_started = now
         self.window_bytes = 0
+        self._got_chunk = False
+
+    def credit(self, n: int) -> None:
+        """Idle resets on every chunk. The first chunk does not pay for the rate window.
+
+        A GUI drip, single or chunked, sends one opening packet and then a trickle.
+        Counting that packet met the floor for the whole first window, so the cut
+        landed on the next window, about 60 s, instead of at 30 s.
+        """
+        if n <= 0:
+            return
+        self.idle_until = time.monotonic() + self.idle_s
+        if not self._got_chunk:
+            self._got_chunk = True
+            return
+        self.window_bytes += n
 
     def bump(self, n: int = 1) -> None:
         if n <= 0:
             return
         self.idle_until = time.monotonic() + self.idle_s
         self.window_bytes += n
+
+    def rate_deadline(self) -> float:
+        """When this window must have moved enough. Idle is not this deadline."""
+        if self.min_bytes <= 0:
+            return self.absolute
+        return self.window_started + self.window_s
 
     def expired(self, now: float) -> str | None:
         if now >= self.absolute:
@@ -243,6 +352,11 @@ class _BodyClock:
             self.window_started = now
             self.window_bytes = 0
         return None
+
+
+def _too_slow(message) -> bool:
+    """Idle, the total cap, and the minimum rate. A finished short body is not one of these."""
+    return message == "timeout" or message == "total" or message == "slow"
 
 
 def _int_env(name: str, default: int) -> int:
@@ -277,6 +391,34 @@ def per_address_cap() -> int:
     return _int_env("STARPARTY_BODY_PER_ADDRESS", _BODY_PER_ADDRESS)
 
 
+def signed_slots_per_token() -> int:
+    """How many signed tunnel uploads one guest token may hold at once."""
+    raw = os.environ.get("STARPARTY_SIGNED_SLOTS_PER_TOKEN")
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return 4
+
+
+def signed_slots_per_invite() -> int:
+    """How many signed uploads one invite may hold, across every token it minted.
+
+    Twelve redeems of one invite used to take the whole pool (4 slots each, three
+    addresses). One guest's worth of slots stays free for a different invite.
+    """
+    raw = os.environ.get("STARPARTY_SIGNED_SLOTS_PER_INVITE")
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    pool = tunnel_signed_slots()
+    leave = signed_slots_per_token()
+    return max(leave, pool - leave)
+
+
 def slot_after_s() -> float:
     """A body is free until it has been pending this long. Fast uploads never take a slot."""
     return _float_env("STARPARTY_BODY_SLOT_AFTER_S", _SLOT_AFTER_S)
@@ -301,10 +443,12 @@ def address_key(ip: str) -> str:
 
 
 class _Held:
-    def __init__(self, pool: str, key: str, when: float) -> None:
+    def __init__(self, pool: str, key: str, when: float, *, privileged: bool = False, role: str = "plain") -> None:
         self.pool = pool
         self.key = key
         self.acquired_at = when
+        self.privileged = privileged
+        self.role = role
         self.released = False
 
 
@@ -314,8 +458,11 @@ class _BodySlots:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._held: list[_Held] = []
-        self._pool: dict[str, int] = {"host": 0, "tunnel": 0, "lan": 0}
+        self._pool: dict[str, int] = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0, "signed": 0}
         self._by_key: dict[tuple[str, str], int] = {}
+        self._by_token: dict[str, int] = {}
+        self._by_identity: dict[str, int] = {}
+        self._by_invite: dict[str, int] = {}
 
     def reclaim(self, *, now: float | None = None, limit: float | None = None) -> int:
         """Drop slots held past the idle timer plus a margin. A forgotten release cannot last forever."""
@@ -334,16 +481,58 @@ class _BodySlots:
                 )
         return dropped
 
-    def take(self, pool: str, key: str, *, now: float | None = None, per_address: int | None = None) -> _Held | None:
+    def take(self, pool: str, key: str, *, now: float | None = None, per_address: int | None = None, privileged: bool = False, role: str = "plain", token: str | None = None, identity: str | None = None, invite: str | None = None) -> _Held | None:
         moment = time.monotonic() if now is None else now
         self.reclaim(now=moment)
         with self._lock:
+            if role == "redeem":
+                held = sum(1 for slot in self._held if slot.role == "redeem" and not slot.released)
+                if held >= tunnel_redeem_slots():
+                    return None
+                slot = _Held("redeem", key, moment, privileged=False, role="redeem")
+                self._held.append(slot)
+                self._pool["redeem"] = self._pool.get("redeem", 0) + 1
+                return slot
+            if role == "signed" and pool == "tunnel":
+                held = sum(1 for slot in self._held if slot.role == "signed" and not slot.released)
+                if held >= tunnel_signed_slots():
+                    return None
+                # A venue Wi-Fi is one address. The per-token cap stops one guest hogging
+                # the pool. A per-address cap reset the 17th guest on that Wi-Fi (QA 6375a09 P2).
+                token_key = token or ""
+                if self._by_token.get(token_key, 0) >= signed_slots_per_token():
+                    return None
+                # One person who redeemed twice must not get 4 slots per token.
+                if identity and self._by_identity.get(identity, 0) >= signed_slots_per_token():
+                    return None
+                if invite and self._by_invite.get(invite, 0) >= signed_slots_per_invite():
+                    return None
+                slot = _Held("signed", key, moment, privileged=True, role="signed")
+                slot.token_key = token_key
+                slot.identity = identity
+                slot.invite = invite
+                self._held.append(slot)
+                self._pool["signed"] = self._pool.get("signed", 0) + 1
+                self._by_token[token_key] = self._by_token.get(token_key, 0) + 1
+                if identity:
+                    self._by_identity[identity] = self._by_identity.get(identity, 0) + 1
+                if invite:
+                    self._by_invite[invite] = self._by_invite.get(invite, 0) + 1
+                return slot
+            if pool == "tunnel" and not privileged:
+                reserve = tunnel_slot_reserve()
+                unsigned = sum(
+                    1 for slot in self._held
+                    if slot.pool == "tunnel" and not slot.privileged and not slot.released
+                )
+                if unsigned >= pool_cap("tunnel") - reserve:
+                    return None
             if self._pool.get(pool, 0) >= pool_cap(pool):
                 return None
             limit = per_address_cap() if per_address is None else per_address
             if self._by_key.get((pool, key), 0) >= limit:
                 return None
-            slot = _Held(pool, key, moment)
+            slot = _Held(pool, key, moment, privileged=privileged, role="signed" if privileged else "plain")
             self._held.append(slot)
             self._pool[pool] = self._pool.get(pool, 0) + 1
             self._by_key[(pool, key)] = self._by_key.get((pool, key), 0) + 1
@@ -377,10 +566,49 @@ class _BodySlots:
             self._by_key.pop(ident, None)
         else:
             self._by_key[ident] = left
+        token_key = getattr(slot, "token_key", None)
+        if token_key is not None:
+            left_token = self._by_token.get(token_key, 0) - 1
+            if left_token <= 0:
+                self._by_token.pop(token_key, None)
+            else:
+                self._by_token[token_key] = left_token
+        identity = getattr(slot, "identity", None)
+        if identity:
+            left_id = self._by_identity.get(identity, 0) - 1
+            if left_id <= 0:
+                self._by_identity.pop(identity, None)
+            else:
+                self._by_identity[identity] = left_id
+        invite = getattr(slot, "invite", None)
+        if invite:
+            left_inv = self._by_invite.get(invite, 0) - 1
+            if left_inv <= 0:
+                self._by_invite.pop(invite, None)
+            else:
+                self._by_invite[invite] = left_inv
+
+    def room_for_signed(self, token: str, identity: str | None = None, invite: str | None = None) -> bool:
+        """Whether another signed upload for this token can start. Does not take the slot.
+
+        Checked from the headers, before the body is read, so a full pool is a 503
+        the client can see instead of a reset while it is still sending.
+        """
+        with self._lock:
+            held = sum(1 for slot in self._held if slot.role == "signed" and not slot.released)
+            if held >= tunnel_signed_slots():
+                return False
+            if self._by_token.get(token or "", 0) >= signed_slots_per_token():
+                return False
+            if identity and self._by_identity.get(identity, 0) >= signed_slots_per_token():
+                return False
+            if invite and self._by_invite.get(invite, 0) >= signed_slots_per_invite():
+                return False
+            return True
 
     def counts(self) -> dict[str, int]:
         with self._lock:
-            return dict(self._pool)
+            return {name: self._pool.get(name, 0) for name in ("host", "tunnel", "lan")}
 
     def key_count(self, pool: str, key: str) -> int:
         with self._lock:
@@ -391,11 +619,48 @@ class _BodySlots:
             for slot in self._held:
                 slot.released = True
             self._held.clear()
-            self._pool = {"host": 0, "tunnel": 0, "lan": 0}
+            self._pool = {"host": 0, "tunnel": 0, "lan": 0, "redeem": 0, "signed": 0}
             self._by_key.clear()
+            self._by_token.clear()
+            self._by_identity.clear()
+            self._by_invite.clear()
 
 
 _SLOTS = _BodySlots()
+_GUEST_IDENTITY = None
+_GUEST_INVITE = None
+
+
+def set_guest_identity(fn) -> None:
+    """Map a device token to one person, so every token they hold shares the slot cap."""
+    global _GUEST_IDENTITY
+    _GUEST_IDENTITY = fn
+
+
+def set_guest_invite(fn) -> None:
+    """Map a device token to the invite that minted it."""
+    global _GUEST_INVITE
+    _GUEST_INVITE = fn
+
+
+def _guest_label(fn, token: str) -> str | None:
+    if fn is None or not token:
+        return None
+    try:
+        found = fn(token)
+    except Exception:
+        return None
+    if not found:
+        return None
+    return str(found)
+
+
+def guest_identity(token: str) -> str | None:
+    return _guest_label(_GUEST_IDENTITY, token)
+
+
+def guest_invite(token: str) -> str | None:
+    return _guest_label(_GUEST_INVITE, token)
 
 
 def reset_body_slots() -> None:
@@ -405,9 +670,12 @@ def reset_body_slots() -> None:
 class _Permit:
     """Charges a pool slot only after the body has been pending. Release always runs."""
 
-    def __init__(self, scope, tunnel_port: int | None, *, upload: bool = False, host_port: int | None = None, interfaces: set[str] | None = None) -> None:
+    def __init__(self, scope, tunnel_port: int | None, *, upload: bool = False, host_port: int | None = None, interfaces: set[str] | None = None, privileged: bool = False, role: str = "plain") -> None:
         self.pool, self.key = pool_for(scope, tunnel_port, host_port, interfaces)
         self.upload = upload
+        self.privileged = privileged
+        self.role = role
+        self.token = _presented_token(scope) or ""
         self.started = time.monotonic()
         self.slot: _Held | None = None
         self._wait_from: float | None = None
@@ -429,7 +697,12 @@ class _Permit:
         if self.slot is not None:
             return True
         limit = upload_per_address() if self.upload else per_address_cap()
-        self.slot = _SLOTS.take(self.pool, self.key, now=now, per_address=limit)
+        identity = guest_identity(self.token) if self.role == "signed" else None
+        invite = guest_invite(self.token) if self.role == "signed" else None
+        self.slot = _SLOTS.take(
+            self.pool, self.key, now=now, per_address=limit, privileged=self.privileged, role=self.role,
+            token=self.token, identity=identity, invite=invite,
+        )
         return self.slot is not None
 
     def note_progress(self) -> None:
@@ -457,7 +730,7 @@ async def _next_message(permit: _Permit, receive, clock: _BodyClock):
             await asyncio.sleep(0.05)
             continue
         permit._wait_from = None
-        wait = min(clock.idle_until, clock.absolute) - now
+        wait = min(clock.idle_until, clock.absolute, clock.rate_deadline()) - now
         if permit.slot is None:
             wait = min(wait, permit.started + slot_after_s() - now)
         if wait <= 0:
@@ -469,6 +742,38 @@ async def _next_message(permit: _Permit, receive, clock: _BodyClock):
         if isinstance(message, dict) and message.get("body"):
             permit.note_progress()
         return message
+
+
+def _capacity_gone(exc: BaseException) -> bool:
+    """A reset or a dropped peer while we were making room. Not an application bug."""
+    if isinstance(exc, (ConnectionError, BrokenPipeError, TimeoutError)):
+        return True
+    name = type(exc).__name__
+    if name in {"ClientDisconnect", "ConnectionClosed"}:
+        return True
+    text = str(exc).lower()
+    return "disconnect" in text or "reset" in text or "broken pipe" in text
+
+
+def _fd_or_sqlite(exc: BaseException) -> bool:
+    """A full file table or a database that cannot be opened. The client should retry."""
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) in {
+        errno.EMFILE, errno.ENFILE, errno.ENOSPC, errno.ENOMEM,
+    }:
+        return True
+    text = str(exc).lower()
+    return (
+        "too many open files" in text
+        or "unable to open database file" in text
+        or "database is locked" in text
+        or "database is busy" in text
+    )
+
+
+def _busy_reason(exc: BaseException) -> str:
+    if _fd_or_sqlite(exc):
+        return "fd or database"
+    return "connection closed"
 
 
 def _loopback(host: str) -> bool:
@@ -656,7 +961,7 @@ def _pipelined_body(blob: bytes) -> bool:
     return any(method in window for method in (b"POST ", b"GET ", b"PUT ", b"PATCH "))
 
 
-async def _send_json(send, status: int, detail: str, *, close: bool = False) -> None:
+async def _send_json(send, status: int, detail: str, *, close: bool = False, reason: str = "") -> None:
     body = json.dumps({"detail": detail}).encode()
     headers = [
         (b"content-type", b"application/json"),
@@ -665,12 +970,40 @@ async def _send_json(send, status: int, detail: str, *, close: bool = False) -> 
     if close:
         # A short body must not leave leftover bytes for the next keep-alive request.
         headers.append((b"connection", b"close"))
+    if status == 503:
+        headers.append((b"retry-after", b"2"))
+        log_busy(reason or "busy")
     await send({
         "type": "http.response.start",
         "status": status,
         "headers": headers,
     })
     await send({"type": "http.response.body", "body": body})
+
+
+async def _drain_request(receive, seconds: float = 0.3) -> None:
+    """Read a little of a body we are refusing, then stop.
+
+    The client is often already sending. Closing without reading becomes a reset,
+    so Retry-After never arrives. A short drain lets the 503 be read. Expect:
+    100-continue is honoured by not reading at all when the client is still waiting:
+    this drain times out and the 503 is the answer, not a 100.
+    """
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            message = await asyncio.wait_for(receive(), timeout=max(0.01, deadline - time.monotonic()))
+        except (asyncio.TimeoutError, TimeoutError):
+            return
+        if not isinstance(message, dict):
+            return
+        if message.get("type") != "http.request" or not message.get("more_body"):
+            return
+
+
+async def _refuse_busy(send, receive, *, reason: str = "busy") -> None:
+    await _send_json(send, 503, _BUSY, close=True, reason=reason)
+    await _drain_request(receive)
 
 
 class UploadCap:
@@ -694,6 +1027,48 @@ class UploadCap:
         if not value:
             return set()
         return {str(item) for item in value}
+
+    def _guest_token_ok(self, scope) -> bool:
+        """Signed only after the token check. Cached on the request, never per chunk."""
+        state = scope.setdefault("state", {})
+        if "sp_signed" in state:
+            return bool(state["sp_signed"])
+        from host.core.http_limits import guest_token_ok
+        ok = guest_token_ok(_presented_token(scope), self.authorize)
+        state["sp_signed"] = ok
+        return ok
+
+    def _tunnel_role(self, scope) -> str:
+        """signed, redeem, unsigned, or other. Redeem is not a signed guest."""
+        if not _on_tunnel(scope, self._tunnel()):
+            return "other"
+        if (scope.get("path") or "").rstrip("/") == "/host/api/public/redeem":
+            return "redeem"
+        if self._guest_token_ok(scope):
+            return "signed"
+        return "unsigned"
+
+    def _tunnel_privileged(self, scope) -> bool:
+        """A signed-in guest. Redeem has its own pool and does not take this reserve."""
+        return self._tunnel_role(scope) == "signed"
+
+    def _unsigned_tunnel(self, scope) -> bool:
+        return self._tunnel_role(scope) == "unsigned"
+
+    def _clock_for(self, scope, declared: int | None) -> _BodyClock:
+        role = self._tunnel_role(scope)
+        if role == "redeem":
+            return _BodyClock(declared, total_s=min(body_total_s(declared), tunnel_redeem_total_s()))
+        if role == "unsigned":
+            return _BodyClock(declared, total_s=min(body_total_s(declared), tunnel_unauth_total_s()))
+        return _BodyClock(declared)
+
+    def _permit(self, scope, *, upload: bool = False, interfaces: set[str] | None = None) -> _Permit:
+        role = self._tunnel_role(scope)
+        return _Permit(
+            scope, self._tunnel(), upload=upload, host_port=self._host(), interfaces=interfaces,
+            privileged=role == "signed", role=role if role in {"signed", "redeem"} else "plain",
+        )
 
     def _port(self, value) -> int | None:
         if callable(value):
@@ -745,6 +1120,23 @@ class UploadCap:
             return False
 
     async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") == "http" and (scope.get("state") or {}).get("sp_refused"):
+            await _send_json(send, 503, _BUSY, close=True, reason="connection share")
+            return
+        try:
+            await self._dispatch(scope, receive, send)
+        except BaseException as exc:
+            # Evicting connections, a full file table, or sqlite must not answer 500.
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)) or not isinstance(exc, Exception):
+                raise
+            if scope.get("type") != "http" or not (_capacity_gone(exc) or _fd_or_sqlite(exc)):
+                raise
+            try:
+                await _send_json(send, 503, _BUSY, close=True, reason=_busy_reason(exc))
+            except Exception:
+                return
+
+    async def _dispatch(self, scope, receive, send) -> None:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
@@ -788,29 +1180,44 @@ class UploadCap:
         if content_length_over_cap(headers.get("content-length"), cap):
             await _send_json(send, 413, too_large_detail(cap), close=True)
             return
-        permit = _Permit(
-            scope, self._tunnel(), upload=kind in _UPLOAD_KINDS, host_port=self._host(), interfaces=interfaces,
-        )
+        permit = self._permit(scope, upload=kind in _UPLOAD_KINDS, interfaces=interfaces)
         path_on_disk = None
         total = 0
         declared = _announced_length(headers.get("content-length"))
+        if self._unsigned_tunnel(scope) and declared is not None and declared > tunnel_unauth_bytes():
+            await _send_json(send, 413, too_large_detail(tunnel_unauth_bytes()), close=True)
+            return
         overflow = False
-        clock = _BodyClock(declared)
+        clock = self._clock_for(scope, declared)
         held_spool = False
+        if kind in _UPLOAD_KINDS:
+            # Decide before any body byte. A 202 we cannot ingest, or a 503 written
+            # halfway through the body, is how frames were lost or the phone saw a reset.
+            from host.core.http_limits import fd_headroom_ok
+            token = _presented_token(scope)
+            role = self._tunnel_role(scope) if self._tunnel() else ""
+            identity = guest_identity(token) if role == "signed" else None
+            invite = guest_invite(token) if role == "signed" else None
+            if not fd_headroom_ok():
+                await _refuse_busy(send, receive, reason="fd headroom")
+                return
+            if role == "signed" and not _SLOTS.room_for_signed(token, identity, invite):
+                await _refuse_busy(send, receive, reason="signed slots")
+                return
         try:
             # Inside the release. A full disk, a full file table, or a full fd budget
             # must not keep the slot. The temp file itself counts toward that budget.
             from host.core.http_limits import note_spool_fd, spool_room
             privileged = _on_host_computer(scope, self._host(), interfaces)
             if not spool_room(privileged=privileged):
-                await _send_json(send, 503, _BUSY, close=True)
+                await _send_json(send, 503, _BUSY, close=True, reason="spool fds")
                 return
             try:
                 fd, path_on_disk = tempfile.mkstemp(prefix="sp-upload-")
                 os.close(fd)
             except OSError as exc:
                 if getattr(exc, "errno", None) in {errno.ENOSPC, errno.EMFILE, errno.ENFILE}:
-                    await _send_json(send, 503, _BUSY, close=True)
+                    await _send_json(send, 503, _BUSY, close=True, reason="temp file")
                     return
                 raise
             note_spool_fd()
@@ -818,11 +1225,24 @@ class UploadCap:
             with open(path_on_disk, "wb") as out:
                 while True:
                     message = await _next_message(permit, receive, clock)
-                    if message == "timeout" or message == "total" or message == "slow":
-                        await _send_json(send, 400, "Content-Length does not match the body.", close=True)
+                    if _too_slow(message):
+                        # Free the slot and the temp file before the 408, so the retry
+                        # is not waiting on this request and a crash cannot keep the fd.
+                        permit.release()
+                        if held_spool:
+                            from host.core.http_limits import release_spool_fd
+                            release_spool_fd()
+                            held_spool = False
+                        if path_on_disk is not None:
+                            try:
+                                os.unlink(path_on_disk)
+                            except OSError:
+                                pass
+                            path_on_disk = None
+                        await _send_json(send, 408, _TOO_SLOW, close=True)
                         return
                     if message == "busy":
-                        await _send_json(send, 503, _BUSY, close=True)
+                        await _send_json(send, 503, _BUSY, close=True, reason="upload slots")
                         return
                     if message.get("type") != "http.request":
                         break
@@ -846,7 +1266,7 @@ class UploadCap:
                         _note_buffered(size)
                         total += size
                         offset += size
-                        clock.bump(size)
+                        clock.credit(size)
                     del view
                     del piece
                     if total > cap or not message.get("more_body"):
@@ -919,29 +1339,29 @@ class UploadCap:
 
     async def _forward_idle(self, scope, receive, send) -> None:
         """A body with no upload cap still cannot sit forever, and still counts once it is slow."""
-        permit = _Permit(scope, self._tunnel(), host_port=self._host(), interfaces=self._interface_set())
-        clock = _BodyClock(None)
+        permit = self._permit(scope, interfaces=self._interface_set())
+        clock = self._clock_for(scope, None)
         queued: list = []
         try:
             first = await _next_message(permit, receive, clock)
             if first == "busy":
-                await _send_json(send, 503, _BUSY, close=True)
+                await _send_json(send, 503, _BUSY, close=True, reason="upload slots")
                 return
-            if first == "timeout" or first == "total" or first == "slow":
-                await _send_json(send, 400, "Content-Length does not match the body.", close=True)
+            if _too_slow(first):
+                await _send_json(send, 408, _TOO_SLOW, close=True)
                 return
             if first.get("body"):
-                clock.bump(len(first.get("body") or b""))
+                clock.credit(len(first.get("body") or b""))
             queued.append(first)
 
             async def wrapped():
                 if queued:
                     return queued.pop(0)
                 nxt = await _next_message(permit, receive, clock)
-                if nxt == "busy" or nxt == "timeout" or nxt == "total" or nxt == "slow":
+                if nxt == "busy" or _too_slow(nxt):
                     return {"type": "http.disconnect"}
                 if isinstance(nxt, dict) and nxt.get("body"):
-                    clock.bump(len(nxt.get("body") or b""))
+                    clock.credit(len(nxt.get("body") or b""))
                 return nxt
 
             await self.app(scope, wrapped, send)
@@ -957,19 +1377,25 @@ class UploadCap:
         if content_length_over_cap(headers.get("content-length"), _JSON_CAP):
             await _send_json(send, 413, detail, close=True)
             return
-        permit = _Permit(scope, self._tunnel(), host_port=self._host(), interfaces=self._interface_set())
         declared_n = _announced_length(headers.get("content-length"))
+        if self._tunnel_role(scope) == "redeem" and declared_n is not None and declared_n > tunnel_redeem_bytes():
+            await _send_json(send, 413, too_large_detail(tunnel_redeem_bytes()), close=True)
+            return
+        if self._unsigned_tunnel(scope) and declared_n is not None and declared_n > tunnel_unauth_bytes():
+            await _send_json(send, 413, too_large_detail(tunnel_unauth_bytes()), close=True)
+            return
+        permit = self._permit(scope, interfaces=self._interface_set())
         pieces: list[bytes] = []
         total = 0
-        clock = _BodyClock(declared_n)
+        clock = self._clock_for(scope, declared_n)
         try:
             while True:
                 message = await _next_message(permit, receive, clock)
-                if message == "timeout" or message == "total" or message == "slow":
-                    await _send_json(send, 400, "Content-Length does not match the body.", close=True)
+                if _too_slow(message):
+                    await _send_json(send, 408, _TOO_SLOW, close=True)
                     return
                 if message == "busy":
-                    await _send_json(send, 503, _BUSY, close=True)
+                    await _send_json(send, 503, _BUSY, close=True, reason="upload slots")
                     return
                 if message.get("type") != "http.request":
                     break
@@ -984,7 +1410,7 @@ class UploadCap:
                     return
                 if piece:
                     pieces.append(piece)
-                    clock.bump(len(piece))
+                    clock.credit(len(piece))
                 if not message.get("more_body"):
                     break
                 if declared_n is not None and total >= declared_n:

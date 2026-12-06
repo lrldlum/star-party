@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import hmac
 import ipaddress
+import logging
 import os
 import secrets
 import time
@@ -33,6 +35,10 @@ class SessionBody(BaseModel):
     key: str = ""
 
 
+class DesktopAuthBody(BaseModel):
+    key: str = ""
+
+
 class PartyBody(BaseModel):
     name: str = "Star Party"
     target: Optional[str] = None
@@ -47,6 +53,7 @@ class InviteBody(BaseModel):
 class RedeemBody(BaseModel):
     token: str
     device_name: str = Field(default="Guest", max_length=80)
+    client_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class LanBody(BaseModel):
@@ -124,6 +131,25 @@ def _coarse_rate_key(key: str) -> str:
     else:
         network = ipaddress.ip_network(f"{parsed}/64", strict=False)
     return f"{prefix}{network.network_address}/{network.prefixlen}"
+
+
+class _Pace:
+    """A burst, then a few per minute. Used for new redeems, not a repeat from the same phone."""
+
+    def __init__(self, burst: int = 32, per_minute: float = 4.0) -> None:
+        self.burst = burst
+        self.per_minute = per_minute
+        self._have: dict[str, tuple[float, float]] = {}
+
+    def allow(self, key: str) -> Optional[float]:
+        now = time.monotonic()
+        have, updated = self._have.get(key, (float(self.burst), now))
+        have = min(float(self.burst), have + (now - updated) * (self.per_minute / 60.0))
+        if have < 1.0:
+            self._have[key] = (have, now)
+            return max(1.0, (1.0 - have) / (self.per_minute / 60.0))
+        self._have[key] = (have - 1.0, now)
+        return None
 
 
 class _Gate:
@@ -265,6 +291,32 @@ def build_state(
     state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
     state.frame_sink.start()
     return state
+
+
+def _desktop_user_token() -> str:
+    """A user session for the person at this computer. The host key never leaves the machine."""
+    from sqlalchemy import select
+
+    from app.db import session
+    from app.models import User
+    from app.security import user_token
+
+    db = session()
+    try:
+        host = db.scalar(select(User).where(User.email == "host@localhost"))
+        if host is None:
+            host = User(
+                email="host@localhost",
+                password_hash="!",
+                display_name="Host",
+                share_consent=True,
+            )
+            db.add(host)
+            db.commit()
+            db.refresh(host)
+        return user_token(host.id)
+    finally:
+        db.close()
 
 
 def _same(left: str, right: str) -> bool:
@@ -672,6 +724,35 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "network": {"port": state.port},
         }
 
+    @app.post("/api/auth/desktop")
+    def desktop_session(body: DesktopAuthBody, request: Request, response: Response):
+        """Loopback only. The desktop shell reads secrets.json and posts the key once.
+
+        Tunnel headers are refused, same as the host page. The key is not written
+        into a URL or into the HTML. The returned token is the host user's session.
+        """
+        if request.headers.get("x-starparty-desktop") != "1":
+            raise HTTPException(status_code=404, detail="Not found")
+        _refuse_off_machine(state, request)
+        if not _browser_is_on_this_computer(state, request):
+            raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
+        ip = _client_ip(request)
+        if not body.key or not _same(body.key, state.secrets["host_key"]):
+            retry = failures.hit(ip)
+            if retry is not None:
+                raise _too_many(retry)
+            raise HTTPException(status_code=401, detail="That host key does not match.")
+        token = _desktop_user_token()
+        response.set_cookie(
+            "st_session",
+            token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            max_age=30 * 86400,
+        )
+        return {"ok": True, "token": token}
+
     @app.post("/host/api/session")
     def session(body: SessionBody, request: Request, response: Response):
         _refuse_off_machine(state, request)
@@ -926,7 +1007,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         if retry is not None:
             raise _too_many(retry)
         try:
-            redeemed = _redeem(state, invite, "Browser guest")
+            redeemed = _redeem(
+                state, invite, "Browser guest", presented=request.cookies.get("st_session"),
+            )
         except InviteError as exc:
             status = 404 if exc.status == 404 else 410
             return HTMLResponse(_join_unusable(request).body, status_code=status, media_type="text/html")
@@ -945,17 +1028,24 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     # Junk and other unknown tokens share the client IP. They do not spend a
     # real invite's bucket or the global ceiling that valid redeems use.
     redeem_failures = _Gate(int(os.environ.get("STARPARTY_REDEEM_PER_TOKEN", "10")))
+    redeem_pace = _Pace(
+        int(os.environ.get("STARPARTY_REDEEM_BURST", "32")),
+        float(os.environ.get("STARPARTY_REDEEM_PER_MINUTE", "4")),
+    )
 
     @app.post("/host/api/public/redeem")
     def redeem(body: RedeemBody, request: Request):
+        presented = _presented_device(request)
+        client_id = (body.client_id or request.headers.get("x-sp-client") or "").strip()[:64] or None
+        repeat = _known_invite(state, body.token) and state.invites.same_client(body.token, presented, client_id)
         if _known_invite(state, body.token):
-            retry = redeem_gate.hit("invite:" + body.token)
+            retry = None if repeat else _pace_redeem(redeem_pace, state, request, body.token)
         else:
             retry = redeem_failures.hit(_ip_rate_key(state, request))
         if retry is not None:
             raise _too_many(retry)
         try:
-            return _redeem(state, body.token, body.device_name)
+            return _redeem(state, body.token, body.device_name, presented=presented, client_id=client_id)
         except InviteError as exc:
             body_out = {"detail": exc.detail}
             if exc.reason:
@@ -978,7 +1068,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
     @app.get("/host/{asset_path:path}")
     def host_asset(asset_path: str, request: Request):
-        _refuse_off_machine(state, request)
+        # The join page links these. They are static and hold no secrets.
+        if not (asset_path.startswith("css/") or asset_path.startswith("js/")):
+            _refuse_off_machine(state, request)
         if asset_path in {"", "index.html"}:
             return HTMLResponse(_with_port(_static_index(), state.port))
         root = _static_root().resolve()
@@ -990,35 +1082,41 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         return FileResponse(target)
 
     def _upload_authorized(token: str) -> bool:
-        """A member device token or user JWT. The host key is not a member token."""
-        if _same(token, state.secrets.get("host_key") or ""):
+        """A member device token or a user JWT this server signed.
+
+        The device check is one hash lookup in memory. A JWT is one local HMAC
+        check. A junk bearer is neither, and it does not open the database.
+        The route still calls resolve_user before it keeps an upload.
+        """
+        if not token or _same(token, state.secrets.get("host_key") or ""):
             return False
         if state.invites.token_usable(token):
             return True
+        if token.count(".") != 2:
+            return False
         try:
-            from starlette.requests import Request as StarletteRequest
-            from app.db import session as open_session
-            from app.security import resolve_user
-            req = StarletteRequest({
-                "type": "http",
-                "http_version": "1.1",
-                "method": "POST",
-                "scheme": "http",
-                "path": "/",
-                "raw_path": b"/",
-                "query_string": b"",
-                "headers": [(b"authorization", b"Bearer " + token.encode("latin1"))],
-                "client": ("127.0.0.1", 0),
-                "server": ("127.0.0.1", state.port),
-            })
-            with open_session() as db:
-                return resolve_user(db, req, required=False) is not None
+            import jwt
+            from app.config import get_settings
+            payload = jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
         except Exception:
             return False
+        return isinstance(payload, dict) and payload.get("typ") == "user" and payload.get("uid") is not None
 
     @app.middleware("http")
     async def _host_front_door(request: Request, call_next):
         if request.method == "GET" and request.url.path == "/":
+            # The native window sends this header. A normal browser on this PC still
+            # opens the host page, which is what start_host.bat does.
+            if (request.headers.get("x-starparty-desktop") == "1"
+                    and _browser_is_on_this_computer(state, request)):
+                from app.webapp import available, index_html
+                if not available():
+                    return HTMLResponse(
+                        "<!doctype html><title>Star Party</title>"
+                        "<p>The iPhone app files are not in this host folder.</p>",
+                        status_code=503,
+                    )
+                return HTMLResponse(index_html(desktop=True), headers={"Cache-Control": "no-cache"})
             if _browser_is_on_this_computer(state, request):
                 return RedirectResponse("/host/", status_code=302)
             return _guest_page(
@@ -1054,9 +1152,27 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             page.headers.update(headers)
         return page
 
+    @app.exception_handler(OSError)
+    async def capacity_error(_request: Request, exc: OSError):
+        if getattr(exc, "errno", None) not in {errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOSPC}:
+            raise exc
+        from host.core.busy_log import log_busy
+        log_busy(f"{exc.errno} {exc}", path=str(_request.url.path))
+        return JSONResponse(
+            {"detail": "The host is busy. Retrying."},
+            status_code=503,
+            headers={"Retry-After": "2"},
+        )
+
+    from app.db import DbBusyMiddleware
+    app.add_middleware(DbBusyMiddleware)
+
     from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
-    bind_connection_limits(state)
+    bind_connection_limits(state, authorize=_upload_authorized)
+    from host.core.upload_guard import set_guest_identity, set_guest_invite
+    set_guest_identity(state.invites.guest_identity)
+    set_guest_invite(state.invites.guest_invite)
     install_upload_guard(
         app,
         authorize=_upload_authorized,
@@ -1075,12 +1191,37 @@ def _static_root() -> Path:
     return _STATIC
 
 
-def _redeem(state: HostState, token: str, device_name: str) -> dict:
+def _presented_device(request: Request) -> str | None:
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            return token
+    cookie = request.cookies.get("st_session")
+    return cookie or None
+
+
+def _pace_redeem(pace: _Pace, state: HostState, request: Request, invite: str) -> float | None:
+    """New redeems: a burst, then a few per minute, per address and per invite."""
+    from host.core.upload_guard import body_client_ip
+
+    address = body_client_ip(request.scope, getattr(state, "tunnel_origin_port", None))
+    for key in (f"ip:{address}", f"invite:{invite}"):
+        wait = pace.allow(key)
+        if wait is not None:
+            return wait
+    return None
+
+
+def _redeem(state: HostState, token: str, device_name: str, *, presented: str | None = None, client_id: str | None = None) -> dict:
     if not state.party or state.party.get("status") != "open":
         if state.invites._row_for(token) is None:
             raise InviteError(404, "Unknown invite")
         raise InviteError(410, GENERIC, "party_ended")
-    redeemed = state.invites.redeem(token, device_name, state.party["id"], state.party["stack_id"])
+    redeemed = state.invites.redeem(
+        token, device_name, state.party["id"], state.party["stack_id"],
+        presented=presented, client_id=client_id,
+    )
     live = sum(1 for device in state.invites.devices.values() if not device["revoked"])
     state.party["members"] = 1 + live
     return redeemed

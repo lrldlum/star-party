@@ -52,6 +52,15 @@ def read_bearer(request: Request) -> str | None:
     return request.cookies.get("st_session")
 
 
+def _touch_last_seen(device, now: datetime) -> None:
+    """Write last_seen at most once a minute. A reconnect storm must not lock sqlite."""
+    seen = device.last_seen
+    if seen is not None and seen.tzinfo is None:
+        seen = seen.replace(tzinfo=timezone.utc)
+    if seen is None or (now - seen).total_seconds() >= 60:
+        device.last_seen = now
+
+
 def resolve_user(db: Session, request: Request, required: bool = True, *, grace: bool = False) -> User | None:
     """Resolve a bearer token.
 
@@ -107,7 +116,7 @@ def resolve_user(db: Session, request: Request, required: bool = True, *, grace:
                 if required:
                     raise HTTPException(status_code=401, detail="Sign in first.")
                 return None
-        device.last_seen = now
+        _touch_last_seen(device, now)
         user = db.get(User, device.user_id)
         if user:
             return user

@@ -8,6 +8,17 @@
 export type Insets = { top: number; bottom: number; left: number; right: number };
 export const NO_INSETS: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
 
+/** The desktop window keeps Live View on the phone column. 390 matches the 390×844 portrait spec. */
+export const DESKTOP_PHONE_WIDTH = 390;
+
+/** A wide monitor must not turn Live View into the landscape sidebar. The column is the phone. */
+export function desktopPhoneSize(windowW: number, windowH: number, desktop: boolean): { width: number; height: number } {
+  const width = Math.max(1, Math.round(windowW));
+  const height = Math.max(1, Math.round(windowH));
+  if (!desktop) return { width, height };
+  return { width: Math.min(DESKTOP_PHONE_WIDTH, width), height };
+}
+
 export type LiveStageLayout = {
   isLandscape: boolean;
   direction: "row" | "column";

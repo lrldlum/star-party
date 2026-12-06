@@ -159,12 +159,17 @@ export class LightStream {
         if (r.status === 409 && typeof r.body?.offset !== "number") throw new Error(`stream append: HTTP 409 ${r.body?.detail ?? ""}`); // job cancelled
         if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 409 && r.status !== 429) throw new Error(`stream append: HTTP ${r.status} ${r.body?.detail ?? ""}`);
         err = `HTTP ${r.status}`;
-        note(r.status === 409 ? undefined : r.retryAfterMs);
+        // 503 and 429 are the host asking us to wait. They do not spend the hard-failure budget,
+        // even when Retry-After was lost. A 500 does.
+        if (r.status === 503 || r.status === 429) note(r.retryAfterMs ?? this.o.retryMs);
+        else note(r.status === 409 ? undefined : r.retryAfterMs);
       } catch (e) {
         if (this.broken) throw e;
         err = (e as Error).message;
         if (/^stream append: HTTP/.test(err)) throw e;
-        note(undefined);
+        // A reset while we were still sending is how a busy 503 used to arrive. Treat it as busy.
+        if (/reset|ECONNRESET|EPIPE|hang up|broken pipe/i.test(err)) note(this.o.retryMs);
+        else note(undefined);
       }
       // Ask the server where it is (start without restart = resume, a few hundred bytes) and continue from there.
       // QA 263bb4b P2-3: the chunk goes again only once that small request answered; a failing server gets
@@ -189,7 +194,8 @@ export class LightStream {
         }
         if (r.status === 409) throw new Error(`stream resume: HTTP 409 ${r.body?.detail ?? ""}`);
         if (this.broken) throw new Error(this.broken);
-        note(r.retryAfterMs);
+        if (r.status === 503 || r.status === 429) note(r.retryAfterMs ?? this.o.retryMs);
+        else note(r.retryAfterMs);
         err = r.status ? `resume HTTP ${r.status}` : String(r.body?.detail ?? "no answer");
       }
     }

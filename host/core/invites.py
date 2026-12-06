@@ -88,6 +88,7 @@ class InviteBook:
         self._by_id: dict[str, dict] = {}
         self._by_hash: dict[str, str] = {}
         self.devices: dict[str, dict] = {}
+        self._clients: dict[tuple[str, str], str] = {}
         self._next_user = 2
         if store is not None:
             self._load_store()
@@ -168,11 +169,58 @@ class InviteBook:
             return "exhausted"
         return None
 
-    def redeem(self, token: str, device_name: str, party_id: int, stack_id: str) -> dict:
+    def same_client(self, invite_token: str, presented: str | None, client_id: str | None) -> bool:
+        """True when this redeem is the same phone or browser, not a new guest."""
+        row = self._row_for(invite_token)
+        if row is None:
+            return False
+        return self._existing_device(row["id"], presented, client_id) is not None
+
+    def guest_identity(self, device_token: str) -> str | None:
+        """One id for every token this person holds, so the slot cap is per person."""
+        device = self.devices.get(token_hash(device_token or ""))
+        if device is None or not self.device_ok(device):
+            return None
+        return f"user:{device.get('user_id')}"
+
+    def guest_invite(self, device_token: str) -> str | None:
+        """The invite that minted this token. One invite cannot hold the whole slot pool."""
+        device = self.devices.get(token_hash(device_token or ""))
+        if device is None or not self.device_ok(device):
+            return None
+        return device.get("invite_id") or None
+
+    def _existing_device(self, invite_id: str, presented: str | None, client_id: str | None) -> dict | None:
+        if presented:
+            device = self.devices.get(token_hash(presented))
+            if device and device.get("invite_id") == invite_id and self.device_ok(device):
+                return device
+        if client_id:
+            digest = self._clients.get((invite_id, client_id))
+            device = self.devices.get(digest) if digest else None
+            if device and self.device_ok(device):
+                return device
+        return None
+
+    def redeem(
+        self,
+        token: str,
+        device_name: str,
+        party_id: int,
+        stack_id: str,
+        *,
+        presented: str | None = None,
+        client_id: str | None = None,
+    ) -> dict:
         row = self._row_for(token)
         if row is None:
             raise InviteError(404, UNKNOWN)
         reason = self._reason(row)
+        client_id = (client_id or "").strip()[:64] or None
+        prior = self._existing_device(row["id"], presented, client_id)
+        # A used-up invite still belongs to the phone that already redeemed it.
+        if prior is not None and reason in {None, "exhausted"}:
+            return self._reissue(prior, device_name, row, party_id, stack_id, client_id)
         if reason is not None:
             raise InviteError(410, GENERIC, reason)
         device = secrets.token_urlsafe(32)
@@ -192,12 +240,41 @@ class InviteBook:
             "display_name": device_name or "Guest",
             "user_id": user_id,
         }
+        if client_id:
+            self._clients[(row["id"], client_id)] = digest
         return {
             "token": device,
             "user": {"id": user_id, "display_name": device_name or "Guest"},
             "party_id": party_id,
             "stack_id": stack_id,
             "expires_at": _iso(self.devices[token_hash(device)]["expires_at"]),
+        }
+
+    def _reissue(self, prior: dict, device_name: str, row: dict, party_id: int, stack_id: str, client_id: str | None) -> dict:
+        """Same person, one token. The old token stops working and the use count stays."""
+        fresh = secrets.token_urlsafe(32)
+        digest = token_hash(fresh)
+        old = next((key for key, device in self.devices.items() if device is prior), None)
+        if old is not None:
+            self.devices.pop(old, None)
+        if self.store is not None and old is not None:
+            self.store.replace_device(old, digest, device_name or prior.get("display_name") or "Guest")
+        name = device_name or prior.get("display_name") or "Guest"
+        self.devices[digest] = {
+            "invite_id": row["id"],
+            "expires_at": prior.get("expires_at"),
+            "revoked": False,
+            "display_name": name,
+            "user_id": prior.get("user_id"),
+        }
+        if client_id:
+            self._clients[(row["id"], client_id)] = digest
+        return {
+            "token": fresh,
+            "user": {"id": prior.get("user_id"), "display_name": name},
+            "party_id": party_id,
+            "stack_id": stack_id,
+            "expires_at": _iso(prior["expires_at"]) if prior.get("expires_at") else "",
         }
 
     def device_ok(self, row: dict) -> bool:

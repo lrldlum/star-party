@@ -1,0 +1,5 @@
+node_modules/
+win-unpacked/
+win-unpacked-stage/
+overlay/
+*.exe

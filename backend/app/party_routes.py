@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
@@ -10,6 +11,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .db import session
+
+_log = logging.getLogger("starparty.host")
 from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, User, Vote
 from .party_hub import hub
 from .party_logic import (
@@ -892,7 +895,7 @@ async def party_socket(websocket: WebSocket, party_id: int):
     # Auth is the first {type:"auth", token} frame, else the session cookie — never a ?token= query.
     viewer, pending = await _socket_viewer(websocket)
     if viewer is AUTH_REJECTED:
-        await websocket.close(code=4401)
+        await _close_quietly(websocket, 4401)
         return
     db = session()
     try:
@@ -905,7 +908,7 @@ async def party_socket(websocket: WebSocket, party_id: int):
     finally:
         db.close()
     if not allowed:
-        await websocket.close(code=4403)
+        await _close_quietly(websocket, 4403)
         return
     hub.add(party_id, websocket, viewer.id)
     try:
@@ -942,6 +945,14 @@ async def party_socket(websocket: WebSocket, party_id: int):
         hub.drop(party_id, websocket)
 
 
+async def _close_quietly(websocket: WebSocket, code: int) -> None:
+    """The peer may already be gone. One debug line, not a traceback per close."""
+    try:
+        await websocket.close(code=code)
+    except Exception:
+        _log.debug("party socket already closed (%s)", code)
+
+
 def _fake_request(websocket: WebSocket, token: str | None, cookie: bool = True) -> Request:
     return Request(scope={"type": "http", "http_version": "1.1", "method": "GET", "path": "/", "query_string": b"",
                           "headers": _headers(websocket, token, cookie), "scheme": "http",
@@ -968,8 +979,7 @@ async def _socket_viewer(websocket: WebSocket):
     finally:
         db.close()
     try:
-        incoming = await asyncio.wait_for(
-            websocket.receive_json(), timeout=AUTH_FRAME_WAIT_COOKIE_S if cookie_viewer is not None else AUTH_FRAME_WAIT_S)
+        incoming = await asyncio.wait_for(websocket.receive_json(), timeout=_auth_frame_wait(websocket, cookie_viewer))
     except asyncio.TimeoutError:
         return cookie_viewer, None
     except Exception:
@@ -988,7 +998,30 @@ async def _socket_viewer(websocket: WebSocket):
         db.close()
     if token_viewer is None:
         return AUTH_REJECTED, None
+    # After the server has inflated the frame. A raw RSV1 (deflate) parse never
+    # sees this JSON. Header and cookie sockets were already signed at the upgrade.
+    try:
+        from host.core.http_limits import promote_socket
+    except Exception:
+        promote_socket = None
+    if promote_socket is not None and not promote_socket(websocket.scope, token):
+        return AUTH_REJECTED, None
     return token_viewer, None
+
+
+def _auth_frame_wait(websocket: WebSocket, cookie_viewer) -> float:
+    """Pending sockets get the admission window. A cookie may still settle sooner."""
+    if cookie_viewer is not None:
+        return AUTH_FRAME_WAIT_COOKIE_S
+    try:
+        from host.core.http_limits import ws_auth_window_s
+        for key, _value in websocket.scope.get("headers") or []:
+            name = key.decode("latin-1").lower() if isinstance(key, bytes) else str(key).lower()
+            if name == "x-sp-conn":
+                return ws_auth_window_s()
+    except Exception:
+        pass
+    return AUTH_FRAME_WAIT_S
 
 
 def _headers(websocket: WebSocket, token: str | None, cookie_ok: bool = True) -> list[tuple[bytes, bytes]]:

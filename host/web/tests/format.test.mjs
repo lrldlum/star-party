@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { formatAgo, formatBytes, pulledCount, usedPercent } from "../static/js/format.js";
-import { POLL_BACKOFF_MS, POLL_OK_MS, nextDelay } from "../static/js/poll.js";
+import { POLL_BACKOFF_MS, POLL_OK_MS, createGeneration, nextDelay } from "../static/js/poll.js";
 
 test("relative time uses the host page wording", () => {
   const now = 1_700_000_000_000;
@@ -33,6 +33,14 @@ test("recovered frames replace a zero Pulled count and keep a mixed count labele
   assert.deepEqual(pulledCount(0, 0), { label: "Pulled", value: "0" });
   assert.deepEqual(pulledCount(0, 4), { label: "Recovered", value: "4" });
   assert.deepEqual(pulledCount(2, 4), { label: "Pulled", value: "2 (4 recovered)" });
+});
+
+test("a sign-in generation makes the first 401 stale", () => {
+  const sessions = createGeneration();
+  const probe = sessions.current();
+  const signedIn = sessions.bump();
+  assert.equal(sessions.stale(probe), true);
+  assert.equal(sessions.stale(signedIn), false);
 });
 
 test("status polling backs off from 2s to 10s", () => {

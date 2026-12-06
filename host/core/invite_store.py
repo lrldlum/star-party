@@ -144,6 +144,25 @@ class SqliteInviteStore:
             StackSession(stack).join(str(user_id), (device_name or "Guest")[:80], host=False)
         return user_id, uses
 
+    def replace_device(self, old_hash: str, new_hash: str, device_name: str) -> None:
+        """The same guest redeemed again. Keep their user. Drop the old token."""
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.models import Device
+
+        db = session()
+        try:
+            device = db.scalar(select(Device).where(Device.token_hash == old_hash))
+            if device is None:
+                return
+            device.token_hash = new_hash
+            if device_name:
+                device.name = device_name[:80]
+            db.commit()
+        finally:
+            db.close()
+
     def revoke_invite(self, invite_id: str, when: datetime) -> None:
         from sqlalchemy import select
 

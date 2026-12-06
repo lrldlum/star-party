@@ -507,7 +507,8 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
     and more bytes still coming) is 422 when the guard can answer first. Uvicorn's
     parser can still reject those extra bytes with its own 400 before that 422 is
     written, because they are no longer part of the ASGI body. That one case accepts
-    either status. The connection is always closed.
+    either status. A short body that never finishes is 408, so the client retries.
+    A body that ends short of Content-Length is still 400. The connection is always closed.
     """
     import socket
     import threading
@@ -537,7 +538,7 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
     big = b"x" * (1024 * 1024 + 128)
     over = b"y" * (2 * 1024 * 1024)
     cases = (
-        [(80, b"abcd", 400)] * 10
+        [(80, b"abcd", 408)] * 10
         + [(128, b"x" * 4096, 422)] * 10
         + [(200 * 1024, big, 422)] * 5
         + [(len(over) - 64, over, 413)] * 5
@@ -560,8 +561,9 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
                     client.sendall(raw)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
-                # A short body stays open until the idle timeout, then 400. The longer rows answer at once.
-                client.settimeout(40 if expect == 400 else 5)
+                # A short body stays open until the idle timeout, then 408 so the client retries.
+                # A finished short body, and the lying-low row, are not this case.
+                client.settimeout(40 if expect == 408 else 5)
                 data = b""
                 while True:
                     try:
@@ -571,7 +573,7 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
                     if not piece:
                         break
                     data += piece
-                    if b"\r\n\r\n" in data and len(_http_responses(data)) >= 1:
+                    if _response_ready(data):
                         break
             finally:
                 client.close()
@@ -581,7 +583,9 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
             assert responses[0][0] in allowed, (declared, len(body), responses[0][0], responses[0][1][:120])
             head = data.split(b"\r\n\r\n", 1)[0].lower()
             assert b"connection: close" in head
-            assert all(payload != b"" for status, payload in responses if status == 400)
+            assert all(payload != b"" for status, payload in responses if status in {400, 408})
+            if expect == 408:
+                assert b"The upload was too slow. It will retry." in responses[0][1]
     finally:
         server.should_exit = True
         thread.join(timeout=3)
@@ -852,8 +856,10 @@ def test_a_diag_stall_with_no_body_closes(monkeypatch, tmp_path):
         elapsed = time.monotonic() - started
         responses = _http_responses(data)
         assert responses, data[:200]
-        assert responses[0][0] == 400
-        assert elapsed < 1.0
+        assert responses[0][0] == 408
+        assert b"The upload was too slow. It will retry." in responses[0][1]
+        from host.core.upload_guard import cut_limit
+        assert elapsed < cut_limit(0.3)
         assert b"connection: close" in data.split(b"\r\n\r\n", 1)[0].lower()
     finally:
         if client is not None:
@@ -883,8 +889,10 @@ def test_a_partial_redeem_body_closes(monkeypatch, tmp_path):
         elapsed = time.monotonic() - started
         responses = _http_responses(data)
         assert responses, data[:200]
-        assert responses[0][0] == 400
-        assert elapsed < 1.0
+        assert responses[0][0] == 408
+        assert b"The upload was too slow. It will retry." in responses[0][1]
+        from host.core.upload_guard import cut_limit
+        assert elapsed < cut_limit(0.3)
         assert b"connection: close" in data.split(b"\r\n\r\n", 1)[0].lower()
     finally:
         if client is not None:
@@ -975,6 +983,48 @@ def test_startup_logs_the_open_file_limit():
     finally:
         logger.removeHandler(handler)
     assert any("open-file limit" in message for message in found)
+
+
+def test_startup_tries_to_raise_the_soft_limit_toward_4096(monkeypatch):
+    import logging
+    import resource
+
+    monkeypatch.setattr(resource, "getrlimit", lambda _which: (256, resource.RLIM_INFINITY))
+    seen: dict[str, tuple] = {}
+
+    def record(_which, pair):
+        seen["pair"] = pair
+
+    monkeypatch.setattr(resource, "setrlimit", record)
+    logger = logging.getLogger("starparty.host")
+    found: list[str] = []
+
+    class Grab(logging.Handler):
+        def emit(self, record_: logging.LogRecord) -> None:
+            found.append(record_.getMessage())
+
+    handler = Grab()
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        from host.core.run import raise_open_file_limit
+        raise_open_file_limit()
+    finally:
+        logger.removeHandler(handler)
+    assert seen["pair"][0] == 4096
+    assert any("4096" in message for message in found)
+
+
+def test_connection_budget_keeps_an_ingest_reserve(monkeypatch):
+    import resource
+
+    monkeypatch.delenv("STARPARTY_CONN_GLOBAL", raising=False)
+    monkeypatch.setenv("INGEST_WORKERS", "2")
+    monkeypatch.setattr(resource, "getrlimit", lambda _which: (256, 8192))
+    from host.core.http_limits import global_connection_cap, ingest_fd_reserve
+
+    assert ingest_fd_reserve() == 2 * 4 + 8
+    assert global_connection_cap() == 256 - 64 - ingest_fd_reserve()
 
 
 def _diag_scope(body: bytes, *, client=("10.2.0.8", 4000)) -> dict:

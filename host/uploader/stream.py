@@ -225,15 +225,18 @@ def _decide(status: int, headers: dict[str, str], payload: dict, size: int) -> S
 
 
 def _retry(exc: TransportError, sent: int, failed: int, flags: list[bool], resume_offset: Optional[int]) -> StreamOutcome:
-    from host.uploader.retry import classify_upload_error
+    import re
+    from host.uploader.retry import MSG_OFFLINE, MSG_TIMEOUT, classify_upload_error
     classified = classify_upload_error(exc, online=True)
-    message = guest_message_for_transport(classified.kind if classified.kind in ("timeout", "tls") else "offline")
-    if classified.kind == "timeout":
-        message = guest_message_for_transport("timeout")
+    reset_after_send = sent > 0 and re.search(r"reset|broken pipe|connection aborted", str(exc).lower())
+    if classified.kind == "timeout" or reset_after_send:
+        message = MSG_TIMEOUT
     elif classified.kind == "tls":
         message = guest_message_for_transport("tls")
+    elif sent == 0:
+        message = MSG_OFFLINE
     else:
-        message = guest_message_for_transport("offline")
+        message = classified.message
     return StreamOutcome(
         "retry",
         message,
