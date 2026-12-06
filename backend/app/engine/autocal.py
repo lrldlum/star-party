@@ -48,22 +48,27 @@ def is_synthetic_master(name: str) -> bool:
 
 
 def detect_dither(offsets) -> dict:
-    """Classify a time-ordered list of (x, y) registration translations.
+    """Classify a time-ordered list of sensor-center shifts, in pixels.
 
-    ``dithering`` when there are at least ``DITHER_MIN_FRAMES`` positions, the median frame-to-frame
-    shift is at least ``DITHER_MEDIAN_SHIFT_PX``, and those positions fall into at least
-    ``DITHER_MIN_POSITIONS`` clusters (points within ``DITHER_CLUSTER_PX`` of a cluster centre are one
-    position). Fewer than ``DITHER_MIN_FRAMES`` registrations is ``unknown``. Anything else is
-    ``not_dithering`` (a parked mount, guiding drift, or a single recenter).
+    ``dithering`` when there are at least ``DITHER_MIN_FRAMES`` lights and at least
+    ``DITHER_MIN_POSITIONS`` places, separated by at least ``DITHER_MEDIAN_SHIFT_PX``.
+    ASIAIR often dithers a few pixels and then sits for several frames, so the median
+    step between neighbours can be ~0. Those dwells still count: the positions are taken
+    over the whole set. A run of large steps (a dither every frame) counts too.
+    Guiding drift is a walk of sub-threshold steps, so it stays ``not_dithering``, as does
+    one recenter (only two places). Fewer than ``DITHER_MIN_FRAMES`` registrations is ``unknown``.
     """
     pts = [(float(p[0]), float(p[1])) for p in offsets]
     frames = len(pts)
     shifts = [float(np.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])) for i in range(frames - 1)]
     median = float(np.median(shifts)) if shifts else None
-    positions = _cluster_count(pts, DITHER_CLUSTER_PX)
+    positions, spread = _cluster_spread(pts, DITHER_CLUSTER_PX)
+    jumps = sum(1 for step in shifts if step >= DITHER_MEDIAN_SHIFT_PX)
+    settled = positions >= DITHER_MIN_POSITIONS and spread >= DITHER_MEDIAN_SHIFT_PX and jumps >= max(2, positions - 1)
+    every_frame = median is not None and median >= DITHER_MEDIAN_SHIFT_PX and positions >= DITHER_MIN_POSITIONS
     if frames < DITHER_MIN_FRAMES:
         status = "unknown"
-    elif median is not None and median >= DITHER_MEDIAN_SHIFT_PX and positions >= DITHER_MIN_POSITIONS:
+    elif settled or every_frame:
         status = "dithering"
     else:
         status = "not_dithering"
@@ -71,12 +76,28 @@ def detect_dither(offsets) -> dict:
         "status": status,
         "median_shift_px": None if median is None else round(median, 4),
         "positions": positions,
+        "spread_px": round(spread, 4),
         "frames": frames,
     }
 
 
-def _cluster_count(pts: list[tuple[float, float]], tol: float) -> int:
-    """Greedy clusters. A point joins the first cluster whose current centre is within ``tol``."""
+def sensor_shift(matrix, width: int | None = None, height: int | None = None) -> tuple[float, float]:
+    """Where the sensor center lands, relative to itself, under an align.py transform.
+
+    The translation column is where the origin lands. On a 6248×4176 frame a fraction of a
+    degree of rotation swings that origin by many pixels while the center, which is what a
+    dither moves, has barely moved. When the frame size is known the center is used.
+    """
+    a, b, tx = (float(matrix[0][0]), float(matrix[0][1]), float(matrix[0][2]))
+    c, d, ty = (float(matrix[1][0]), float(matrix[1][1]), float(matrix[1][2]))
+    if width and height and int(width) > 1 and int(height) > 1:
+        cx, cy = (int(width) - 1) / 2.0, (int(height) - 1) / 2.0
+        return (a * cx + b * cy + tx - cx, c * cx + d * cy + ty - cy)
+    return (tx, ty)
+
+
+def _cluster_spread(pts: list[tuple[float, float]], tol: float) -> tuple[int, float]:
+    """Greedy clusters, and the distance between the two farthest centres (0 if one place)."""
     clusters: list[list[tuple[float, float]]] = []
     for p in pts:
         placed = False
@@ -89,14 +110,21 @@ def _cluster_count(pts: list[tuple[float, float]], tol: float) -> int:
                 break
         if not placed:
             clusters.append([p])
-    return len(clusters)
+    centers = [(sum(q[0] for q in cluster) / len(cluster), sum(q[1] for q in cluster) / len(cluster))
+               for cluster in clusters]
+    spread = 0.0
+    for i, a in enumerate(centers):
+        for b in centers[i + 1:]:
+            spread = max(spread, float(np.hypot(a[0] - b[0], a[1] - b[1])))
+    return len(clusters), spread
 
 
 def offsets_from_subs(subs: dict, member_id: str, rig: str) -> list[tuple[float, float]]:
-    """Registration translations of one member's accepted lights on one rig, oldest first.
+    """Sensor-center shifts of one member's accepted lights on one rig, oldest first.
 
-    The translation column is where the source origin lands in the reference frame. For one rig the
-    scale is ~1 and the rotation is ~0, so the change in that translation is the dither in pixels.
+    align.py stores an affine that maps source pixels onto the reference. The shift used here is
+    where the sensor center moves (``sensor_shift``), not the origin, so a small rotation of a
+    6248×4176 frame is not mistaken for a dither. Without a frame size the translation column is used.
     """
     member_id = str(member_id)
     rows = []
@@ -106,7 +134,9 @@ def offsets_from_subs(subs: dict, member_id: str, rig: str) -> list[tuple[float,
         matrix = (sub.get("transform") or {}).get("matrix")
         if not matrix or len(matrix) < 2 or len(matrix[0]) < 3 or len(matrix[1]) < 3:
             continue
-        rows.append((str(sub.get("received_at") or ""), float(matrix[0][2]), float(matrix[1][2])))
+        header = sub.get("header") or {}
+        dx, dy = sensor_shift(matrix, header.get("width"), header.get("height"))
+        rows.append((str(sub.get("received_at") or ""), dx, dy))
     rows.sort()
     return [(x, y) for _t, x, y in rows]
 

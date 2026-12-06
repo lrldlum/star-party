@@ -175,6 +175,57 @@ def test_integrate_after_builds_synthetic_calibration_at_16_frames(tmp_path, mon
     assert (s.root / "outputs" / "before_autocal.png").is_file()
 
 
+def test_combine_does_not_warn_when_a_strip_is_all_nan():
+    import warnings
+
+    from app.engine.calibration import combine
+
+    frames = []
+    for i in range(4):
+        img = np.full((8, 10), 100.0 + i, np.float32)
+        img[:, 0] = np.nan  # a star masked in every light of this column
+        frames.append(img)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        out = combine(frames)
+    assert not any("empty slice" in str(item.message).lower() for item in caught)
+    assert not np.isfinite(out[:, 0]).any()
+    assert np.isfinite(out[:, 1]).all()
+
+
+def test_real_masters_remove_stale_synthetic_files(tmp_path):
+    from astropy.io import fits
+
+    from app.engine import synth
+
+    s = StackSession.create(tmp_path / "s", session_id="aabbccddeeff")
+    s.join("1", "Justin", host=True)
+    folder = s.root / "calib" / "1" / "asiair"
+    folder.mkdir(parents=True)
+    ones = np.ones((24, 32), np.float32)
+    for name in ("master_synth_bias.fits", "master_synth_flat.fits", "master_synth_hot.fits"):
+        fits.writeto(folder / name, ones, overwrite=True)
+    with s._locked():
+        s.m["subs"]["0123456789ab"] = {
+            "id": "0123456789ab", "member": "1", "rig": "asiair", "status": "accepted",
+            "synthetic_cal": ["bias", "flat", "hot"], "autocal_at": 2, "calibrated": [],
+            "weight": 1.0, "header": {"exptime": 30},
+        }
+        s.m.setdefault("autocal", {}).setdefault("1", {})["asiair"] = {
+            "enabled": None, "synthetic": {"bias": True, "flat": True, "hot_pixels": 4, "warning": None,
+                                            "flat_mode": "vignetting_and_dust"},
+        }
+    rig = synth.Rig(width=32, height=24, seed=1, vignetting=0.1)
+    flat = synth.write_asiair_fits(tmp_path / "flat.fits", synth.make_flat(rig, index=0), rig, "Flat", 0.5)
+    s.set_calibration("1", "asiair", flats=[flat])
+    assert (folder / "master_flat.fits").is_file()
+    assert not any(folder.glob("master_synth_*"))
+    assert "synthetic_cal" not in s.m["subs"]["0123456789ab"]
+    assert s.autocal_rig("1", "asiair")["has_real"] is True
+    assert s.autocal_rig("1", "asiair")["synthetic"]["bias"] is False
+    assert s.autocal_rig("1", "asiair")["synthetic"]["flat"] is False
+
+
 def test_eval_script_compares_stacks_and_cleans_up(tmp_path):
     import importlib.util
     from app.engine import synth

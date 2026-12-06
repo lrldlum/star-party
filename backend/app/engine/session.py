@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 import logging
@@ -48,8 +49,8 @@ from astropy.io import fits
 from scipy.spatial import cKDTree
 
 from .align import AlignmentError, Transform, find_transform, phase_correlate, warp
-from .autocal import (autocal_block, autocal_due, before_after_state, calibration_pedestal, persistence_mask,
-                     rig_report, superflat)
+from .autocal import (autocal_block, autocal_due, before_after_state, calibration_pedestal, has_real_calibration,
+                     persistence_mask, rig_report, superflat)
 from .channels import (BLEND_MODES, CHANNELS, COLOR, COMBINE_MODES, NARROWBAND, OTHER, _norm_target, blend_narrowband,
                        blend_rgb_into_color, classify_sub, combine_rgb, product_name)
 from .calibration import CalibrationError, CalibrationSet, cosmetic_correct, load_hot_pixels, load_master, save_master
@@ -63,6 +64,47 @@ from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
 log = logging.getLogger(__name__)
+
+# Set when a live preview has been written and the manifest has live_preview. Tests wait on this
+# instead of sleeping until last_render moves (integrate() bumps that too).
+_preview_cv = threading.Condition()
+_preview_note: dict[str, int] = {}
+
+
+def _preview_key(root) -> str:
+    return str(Path(root).resolve())
+
+
+def note_live_preview(root, subs: int) -> None:
+    with _preview_cv:
+        _preview_note[_preview_key(root)] = int(subs)
+        _preview_cv.notify_all()
+
+
+def wait_for_live_preview(root, subs: int, timeout: float = 120.0) -> dict:
+    """Block until a published live preview includes at least ``subs`` lights, then return the manifest.
+
+    Wakes on ``note_live_preview``, not on a timer. ``timeout`` is only the failure bound.
+    """
+    key = _preview_key(root)
+    deadline = time.monotonic() + timeout
+    while True:
+        with _preview_cv:
+            remaining = deadline - time.monotonic()
+            ready = _preview_note.get(key, 0) >= subs
+            if not ready:
+                if remaining <= 0 or not _preview_cv.wait(remaining):
+                    raise TimeoutError(f"live preview did not reach {subs} subs")
+                continue
+        manifest = json.loads(Path(root).joinpath("manifest.json").read_text())
+        got = int((manifest.get("live_preview") or {}).get("subs") or 0)
+        preview = Path(root) / "outputs" / "preview.png"
+        if got >= subs and preview.is_file():
+            return manifest
+        with _preview_cv:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not _preview_cv.wait(remaining):
+                raise TimeoutError(f"live preview did not reach {subs} subs")
 
 FULL_CAL = {"bias", "dark", "flat"}  # a light calibrated on arrival with all three needs no kept raw
 
@@ -658,6 +700,7 @@ class StackSession:
             if skipped_df:
                 self._event("calibration_skipped", member=member_id, rig=rig, frame_kind="darkflat",
                             count=skipped_df["count"], reason=skipped_df["reason"])
+        self._drop_synthetic_if_real(member_id, rig)
         return self.m["calibration"][member_id][rig]
 
     def adopt_masters(self, member_id: str, rig: str, found: dict) -> dict:
@@ -702,7 +745,31 @@ class StackSession:
                          "generation": int(info.get("generation") or 0) + 1})
             info.setdefault("dark_exptime", 0.0)
             self.m["calibration"].setdefault(member_id, {})[rig] = info
+        self._drop_synthetic_if_real(member_id, rig)
         return taken
+
+    def _drop_synthetic_if_real(self, member_id: str, rig: str) -> None:
+        """Real masters replace synthetic ones. Leftover master_synth_* files must not be applied later."""
+        member_id = str(member_id)
+        folder = self.root / "calib" / member_id / rig
+        info = ((self.m.get("calibration") or {}).get(member_id) or {}).get(rig)
+        if not has_real_calibration(folder, info):
+            return
+        if folder.is_dir():
+            for path in folder.glob("master_synth_*"):
+                path.unlink(missing_ok=True)
+            for path in folder.glob(".master_synth_*"):
+                path.unlink(missing_ok=True)
+        with self._locked():
+            slot = ((self.m.get("autocal") or {}).get(member_id) or {}).get(rig)
+            if isinstance(slot, dict):
+                slot["synthetic"] = {"bias": False, "flat": False, "hot_pixels": 0, "warning": None, "flat_mode": None}
+                slot["notes"] = [n for n in (slot.get("notes") or []) if "synthetic" not in n.lower()]
+                slot["notes"].append("real calibration replaced the synthetic masters")
+            for rec in self.m["subs"].values():
+                if str(rec.get("member")) == member_id and rec.get("rig") == rig:
+                    rec.pop("synthetic_cal", None)
+                    rec.pop("autocal_at", None)
 
     def set_autocal(self, member_id: str, rig: str = "default", enabled: bool | None = None) -> dict:
         """Per member, per rig. ``enabled`` None is auto (on when this rig has no real calibration).
@@ -1845,7 +1912,10 @@ class StackSession:
                 if i in self.m["subs"]:
                     self.m["subs"][i]["integrated"] = True
         self.write_preview(image)
-        self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
+        with self._locked():
+            if self.m.get("live_preview"):
+                self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
+        note_live_preview(self.root, len(ids))
         return self.m["live_preview"]
 
     def quick_preview(self, path: str | Path, member_id: str | None = None) -> dict | None:

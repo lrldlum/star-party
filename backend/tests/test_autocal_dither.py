@@ -23,6 +23,7 @@ from app.engine.autocal import (
     detect_dither,
     is_synthetic_master,
     offsets_from_subs,
+    sensor_shift,
 )
 from app.engine.master_library import find_masters
 from app.engine.session import StackSession
@@ -58,6 +59,43 @@ def test_too_few_frames_is_unknown_even_when_the_shift_is_large():
     assert got["status"] == "unknown"
     assert got["frames"] == 3
     assert got["frames"] < DITHER_MIN_FRAMES
+
+
+def test_a_dither_that_sits_for_several_frames_is_still_dithering():
+    """ASIAIR often moves a few pixels, then stays there for N frames. The median step is ~0."""
+    offsets = []
+    for k in range(4):
+        offsets += [(k * 5.0, (k % 2) * 3.0)] * 3
+    got = detect_dither(offsets)
+    assert got["median_shift_px"] < DITHER_MEDIAN_SHIFT_PX
+    assert got["positions"] >= DITHER_MIN_POSITIONS
+    assert got["status"] == "dithering"
+
+
+def test_guiding_drift_is_not_a_dither():
+    """A steady sub-pixel walk crosses the frame but never jumps to a new place."""
+    drift = [(i * 0.5, i * 0.1) for i in range(40)]
+    got = detect_dither(drift)
+    assert got["median_shift_px"] < DITHER_MEDIAN_SHIFT_PX
+    assert got["status"] == "not_dithering"
+
+
+def test_rotation_about_a_full_frame_center_is_not_a_dither():
+    """On 6248×4176, a fraction of a degree swings the origin by tens of pixels. The center does not move."""
+    width, height = 6248, 4176
+    cx, cy = (width - 1) / 2.0, (height - 1) / 2.0
+    rng = np.random.default_rng(2)
+    centers, origins = [], []
+    for _ in range(8):
+        theta = np.radians(float(rng.uniform(-0.25, 0.25)))
+        cos, sin = np.cos(theta), np.sin(theta)
+        # p' = R (p - center) + center  →  origin translation is center - R @ center
+        rcx, rcy = cos * cx - sin * cy, sin * cx + cos * cy
+        matrix = [[cos, -sin, cx - rcx], [sin, cos, cy - rcy]]
+        centers.append(sensor_shift(matrix, width, height))
+        origins.append((matrix[0][2], matrix[1][2]))
+    assert detect_dither(centers)["status"] == "not_dithering"
+    assert max(np.hypot(a[0] - b[0], a[1] - b[1]) for a in origins for b in origins) > 20
 
 
 def test_one_recenter_is_not_dithering():

@@ -23,7 +23,7 @@ origin lands in the reference frame. For one rig that change is the dither in pi
 Status is `dithering`, `not_dithering`, or `unknown` (`backend/app/engine/autocal.py`):
 
 - fewer than 4 registered lights: `unknown`
-- median frame-to-frame shift at least 2 px, and at least 3 distinct positions (clustered within 2 px): `dithering`
+- at least 3 places, separated by at least 2 px, over the whole set: `dithering`. A dither every frame (median step ≥ 2 px) counts, and so does a dither of a few pixels that then sits for several frames (the median step is ~0; the places still count). The shift is the sensor center, not the origin, so a small rotation of a 6248×4176 frame is not a dither
 - otherwise `not_dithering` (parked, guiding drift, or a single recenter)
 
 The FITS `OFFSET` header is a driver setting, not ADU. It is not a pedestal. See `docs/calibration_offset.md`.
