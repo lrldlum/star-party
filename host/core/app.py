@@ -731,22 +731,33 @@ def _party_stack_root(state: HostState) -> Path:
 
 
 def _require_dashboard_operator(state: HostState, request: Request) -> None:
-    """Host key, host cookie, install secret, or the local desktop window."""
+    """Host key, host cookie, or the install secret.
+
+    ``X-StarParty-Desktop: 1`` is not a credential. The main port must not treat
+    that header as a session, including when a proxy adds Forwarded or X-Real-IP.
+    A later private listener may accept the desktop secret; this route does not
+    invent that path.
+    """
     _refuse_off_machine(state, request)
     _require_same_origin_json(state, request)
+    if request.headers.get("forwarded") or request.headers.get("x-real-ip"):
+        if request.headers.get("x-starparty-desktop") == "1" and not _host_session(state, request):
+            raise HTTPException(status_code=401, detail="Sign in with the host key.")
     if _loopback_install_secret(state, request):
         return
+    if _host_session(state, request):
+        return
+    raise HTTPException(status_code=401, detail="Sign in with the host key.")
+
+
+def _host_session(state: HostState, request: Request) -> bool:
     header = request.headers.get("authorization") or ""
     bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
     if bearer and _same(bearer, state.secrets["host_key"]):
-        return
+        return True
     cookie = request.cookies.get("sp_host") or ""
     expiry = state.sessions.get(cookie)
-    if cookie and expiry and expiry > time.time():
-        return
-    if request.headers.get("x-starparty-desktop") == "1" and _on_host_machine(state, request):
-        return
-    raise HTTPException(status_code=401, detail="Sign in with the host key.")
+    return bool(cookie and expiry and expiry > time.time())
 
 
 def _require_admin(state: HostState, request: Request) -> None:
@@ -859,6 +870,14 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             path="/host",
             max_age=12 * 3600,
         )
+        response.set_cookie(
+            "sp_host",
+            token,
+            httponly=True,
+            samesite="strict",
+            path="/dashboard",
+            max_age=12 * 3600,
+        )
         return {"ok": True}
 
     @app.post("/host/api/logout")
@@ -868,6 +887,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         if cookie:
             state.sessions.pop(cookie, None)
         response.delete_cookie("sp_host", path="/host")
+        response.delete_cookie("sp_host", path="/dashboard")
         return {"ok": True}
 
     @app.get("/host/api/status")

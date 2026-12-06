@@ -33,6 +33,50 @@ def test_windows_dashboard_shows_every_rig_state_and_host_storage():
     assert 'class=""' in html or "red" not in html.split("data-layout", 1)[0]
 
 
+def test_red_offline_chip_stays_readable_and_the_legend_names_the_exposure_window():
+    html = render_view(sample_view("host"), kind="windows", red=True, asset_prefix="assets")
+    assert 'class="red"' in html
+    assert 'class="ar is-off"' in html
+    assert ".red .sch.off{color:#940000;border-color:#940000" in html
+    assert "Imaging" in html and "frame within 2× exposure + 90 s" in html
+    assert "&lt; 10 min" in html and "&lt; 30 min" in html
+    phone = render_view(sample_view("joiner"), kind="phone", red=True, asset_prefix="assets")
+    assert "is-off" in phone and "#940000" in phone
+
+
+def test_paused_preview_chip_uses_the_last_good_clock():
+    view = view_from_payload({
+        "live": True,
+        "party": {"name": "Orion", "target": "M42", "live": True, "status": "open"},
+        "preview": {"paused": True, "updated_at": "2026-12-06T21:42:00+00:00", "age_s": 400, "version": 9},
+        "array": [],
+        "members": [],
+        "totals": {"online": 0, "array_size": 0, "frames_received": 0, "frames_accepted": 0, "frames_rejected": 0},
+        "storage": None,
+    }, role="host")
+    html = render_view(view, kind="windows")
+    assert "Preview · paused · last good 21:42" in html
+
+
+def test_dashboard_on_the_main_port_rejects_a_desktop_header_behind_a_proxy(tmp_path, monkeypatch):
+    from host.tests.test_gui_flow import _client
+
+    client = _client(tmp_path, monkeypatch)
+    refused = client.get("/dashboard", headers={
+        "X-StarParty-Desktop": "1",
+        "Forwarded": "for=203.0.113.8;proto=https",
+        "X-Real-IP": "203.0.113.8",
+    })
+    assert refused.status_code in {401, 403}, refused.status_code
+    assert "Host storage" not in refused.text
+    header_only = client.get("/dashboard", headers={"X-StarParty-Desktop": "1"})
+    assert header_only.status_code == 401
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    signed = client.get("/dashboard")
+    assert signed.status_code == 200, signed.text
+    assert "Host storage" in signed.text
+
+
 def test_red_night_is_a_body_class_and_full_color_is_the_default():
     day = render_view(sample_view(), kind="windows", red=False)
     night = render_view(sample_view(), kind="windows", red=True)

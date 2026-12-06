@@ -3,12 +3,13 @@
 // Local-host mode. The default Windows app entry is client-main.js.
 // STARPARTY_MODE=host loads this file. The client installer does not ship it.
 
-const { app, BrowserWindow, Tray, Menu, dialog, session, net } = require("electron");
+const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, session, net } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const { spawn } = require("child_process");
 const runtime = require("./runtime");
+const shell = require("./shell");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
@@ -236,6 +237,23 @@ function attachDesktopHeader(port) {
   });
 }
 
+function bindWindowChrome(target) {
+  ipcMain.removeAllListeners("starparty-night");
+  ipcMain.removeAllListeners("starparty-window");
+  ipcMain.on("starparty-night", (_event, on) => {
+    if (process.platform !== "win32" || !target || target.isDestroyed()) return;
+    target.setTitleBarOverlay(shell.titleBarOverlayColors(!!on));
+  });
+  ipcMain.on("starparty-window", (_event, action) => {
+    if (!target || target.isDestroyed()) return;
+    if (action === "minimize") target.minimize();
+    else if (action === "maximize") {
+      if (target.isMaximized()) target.unmaximize();
+      else target.maximize();
+    } else if (action === "close") target.close();
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -245,15 +263,16 @@ function createWindow() {
     title: "Star Party",
     icon: ICON,
     backgroundColor: "#04080E",
-    autoHideMenuBar: true,
-    frame: true,
+    ...shell.windowChrome(process.platform),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, "preload.js"),
       devTools: false,
     },
   });
+  bindWindowChrome(win);
   win.setMenuBarVisibility(false);
   win.removeMenu();
   win.on("page-title-updated", (event) => {

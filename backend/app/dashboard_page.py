@@ -77,7 +77,13 @@ _SHARED = """
 .hdot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;background:var(--pri);border:2px solid #0B1520}
 .mbar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}.mbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--pri),var(--pri2))}
 .hostt{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.06em;color:var(--pri);border:1px solid rgba(242,166,94,.5);border-radius:4px;padding:0 4px;line-height:13px;vertical-align:1px}
-.red .sch.ok,.red .sch.pri,.red .sch.mut2{background:#140000;border-color:#4D0000;color:#FF0000}.red .sch.off{color:#7A0000;border-color:#4D0000}
+.red .sch.ok,.red .sch.pri,.red .sch.mut2{background:#140000;border-color:#4D0000;color:#FF0000}
+/* Offline chip stays readable in red night: #940000 is 58% of full red. The row
+   stays dim; the chip is not faded a second time by the row opacity. */
+.red .sch.off{color:#940000;border-color:#940000;opacity:1}
+.red .is-off{opacity:1 !important}
+.red .is-off .av,.red .is-off .t3,.red .is-off .c3,.red .is-off .c4,.red .is-off .c5,.red .is-off .c6{opacity:.55}
+.red .is-off .t1{color:#990000;opacity:1}
 .red .pd{background:#FF0000;box-shadow:none}.red .hole{border-color:#7A0000}.red .up.ok,.red .up.pr,.red .up.mu,.red .up.er{color:#FF0000}
 .red .mbar i{background:#FF0000}.red .hdot{background:#FF0000}
 button.navbtn,button.nv{font-family:inherit;appearance:none;-webkit-appearance:none;cursor:pointer;text-align:left}
@@ -90,8 +96,10 @@ _PAGE_JS = """
 (function(){
   var key="sp-night";
   function on(){try{return localStorage.getItem(key)==="1";}catch(e){return false;}}
-  function apply(next){document.body.classList.toggle("red", next);try{localStorage.setItem(key,next?"1":"0");}catch(e){}}
-  if(on()) apply(true);
+  function tell(next){try{if(window.starparty&&window.starparty.setNight)window.starparty.setNight(!!next);}catch(e){}}
+  function apply(next){document.body.classList.toggle("red", next);try{localStorage.setItem(key,next?"1":"0");}catch(e){}tell(next);}
+  if(on()) apply(true); else tell(false);
+  document.querySelectorAll("[data-win]").forEach(function(btn){btn.addEventListener("click",function(){var act=btn.getAttribute("data-win");try{if(window.starparty&&window.starparty.windowControl)window.starparty.windowControl(act);}catch(e){}});});
   var nv=document.getElementById("night-toggle");
   if(nv) nv.addEventListener("click", function(){apply(!document.body.classList.contains("red"));});
   function post(url, body){
@@ -313,6 +321,7 @@ def _view_from_rigs(raw, *, role, name, target, target_title, live, version, pre
         "live": live,
         "version": version,
         "preview_age_s": preview_age,
+        "preview_at": None,
         "preview_paused": preview_paused,
         "preview_image": preview_image,
         "online": online,
@@ -406,6 +415,7 @@ def view_from_payload(payload: dict | None, *, role: str = "host", now: datetime
         "live": bool(payload.get("live") if "live" in payload else party.get("live")),
         "version": int(preview.get("version") or 0),
         "preview_age_s": None if age_s is None else int(age_s),
+        "preview_at": preview.get("updated_at"),
         "preview_paused": paused,
         "preview_image": payload.get("preview_image") or "",
         "online": online,
@@ -475,10 +485,23 @@ def _age(stamp, now: datetime) -> int | None:
     return max(0, int((now - parsed).total_seconds()))
 
 
+def _clock(stamp) -> str:
+    if not stamp:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return parsed.strftime("%H:%M")
+
+
 def _preview_chip(view: dict) -> str:
     age = view.get("preview_age_s")
     if view.get("preview_paused") or (age is not None and age > 120):
-        return "Preview · paused · last good image " + format_ago(age).replace(" ago", " ago")
+        clock = _clock(view.get("preview_at"))
+        if clock:
+            return f"Preview · paused · last good {clock}"
+        return "Preview · paused"
     if age is None:
         return "Preview · waiting"
     return f"Preview · updated {format_ago(age)}"
@@ -549,12 +572,13 @@ def _windows(view: dict, red: bool, assets: str) -> str:
     if view["empty"]:
         rows = '<div class="ar" data-testid="dashboard-empty" style="height:auto;padding:18px 14px"><div class="t2">Waiting for the first sub.</div></div>'
     for rig in view["rigs"]:
+        row_cls = " is-off" if rig["status"] == "offline" else (" is-idle" if rig["status"] == "idle" else "")
         opacity = ' style="opacity:.55"' if rig["status"] == "offline" else (' style="opacity:.82"' if rig["status"] == "idle" else "")
         host = '<span class="hostt">HOST</span>' if rig.get("host") else ""
         exp = "—" if rig.get("exposure_s") in (None, "") else f'{_num(rig["exposure_s"]):.0f} s'
         rate_s = "—" if rig.get("rate") is None else f'{rig["rate"] * 100:.0f}% acc.'
         rows += (
-            f'<div class="ar" data-testid="rig-{_e(rig["name"])}" data-status="{_e(rig["status"])}" data-upload="{_e(rig.get("upload_state") or "")}"{opacity}>'
+            f'<div class="ar{row_cls}" data-testid="rig-{_e(rig["name"])}" data-status="{_e(rig["status"])}" data-upload="{_e(rig.get("upload_state") or "")}"{opacity}>'
             f'<div class="c1">{_avatar(rig, 32, assets)}<div style="min-width:0"><div class="t1 ell" style="font-size:13.5px;display:flex;gap:6px;align-items:center">{_e(rig["name"])}{host}</div>'
             f'<div class="t3">{_e(format_ago(rig.get("age")))}</div></div></div>'
             f'<div class="c2">{_status_chip(rig["status"])}</div>'
@@ -571,7 +595,8 @@ def _windows(view: dict, red: bool, assets: str) -> str:
         for item in view["filters"]
     ) or '<div class="fr"><div class="t3">No accepted frames yet.</div></div>'
     legend = (
-        f'<span class="legend">{_status_chip("imaging")}<span>&lt; 2 min</span>{_status_chip("uploading")}<span>&lt; 10 min</span>'
+        f'<span class="legend">{_status_chip("imaging")}<span>· frame within 2× exposure + 90 s</span>'
+        f'{_status_chip("uploading")}<span>&lt; 10 min</span>'
         f'{_status_chip("idle")}<span>&lt; 30 min</span>{_status_chip("offline")}<span>older</span></span>'
     )
     live = '<span class="livechip"><i style="width:7px;height:7px;border-radius:50%;background:#fff"></i>LIVE</span>' if view["live"] else ""
@@ -603,14 +628,23 @@ def _windows(view: dict, red: bool, assets: str) -> str:
 .c2{{width:96px;flex:none}}.c3{{width:88px;flex:none}}.c4{{width:108px;flex:none}}.c5{{width:86px;flex:none}}.c6{{flex:1;text-align:right;min-width:0}}
 .afoot{{margin-top:auto;border-top:1px solid var(--line);height:34px;display:flex;align-items:center;padding:0 14px;flex:none}}
 .hh{{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:12.5px;font-weight:700;line-height:17px}}.hh svg{{width:11px;height:11px}}
-.legend{{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink3);font-weight:600;flex-wrap:nowrap}}.legend .sch{{height:20px;font-size:11px;padding:0 8px 0 7px}}.legend .sch svg{{width:11px;height:11px}}
+.legend{{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink3);font-weight:600;flex-wrap:wrap}}.legend .sch{{height:20px;font-size:11px;padding:0 8px 0 7px}}.legend .sch svg{{width:11px;height:11px}}
+.tbar{{-webkit-app-region:drag}}
+.tbar .mk,.tbar .caption,.tbar button{{-webkit-app-region:no-drag}}
+.caption{{display:flex;height:32px;margin-right:-14px}}
+.caption button{{width:46px;height:32px;border:0;background:transparent;color:#A3B4C5;display:grid;place-items:center;padding:0}}
+.caption button svg{{width:10px;height:10px}}
+.caption button.close:hover{{background:#E81123;color:#fff}}
+.red .caption button{{color:#FF0000}}
+.red .caption button.close:hover{{background:#FF0000;color:#000}}
+html.native-caption .caption{{visibility:hidden}}
 .stage .ov{{position:absolute}}
 .gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#EEF3F8;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:13px;height:13px}}
 .ni.navbtn{{width:100%}}
 #invite-line{{font-size:12px;color:var(--ink2);padding:0 4px}}
 </style></head><body class="{cls}" data-testid="dashboard-root" data-layout="windows" data-role="{_e(view["role"])}" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
 <div class="win"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
-<div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<span class="sp"></span><span class="dots"><i></i><i></i><i></i></span></div>
+<div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<span class="sp"></span>{_caption()}</div>
 <div class="side"><div class="brand"><div class="bm">{_ic("star", 2)}</div><div><b>Star Party</b><span>Host app</span></div></div>
 <div class="pty"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></div>
 <div class="nav">{nav}</div>
@@ -669,19 +703,19 @@ def _phone(view: dict, red: bool, assets: str) -> str:
     else:
         ar = ""
         for rig in view["rigs"]:
-            dim = ' style="opacity:.55"' if rig["status"] == "offline" else (' style="opacity:.85"' if rig["status"] == "idle" else "")
             host = ' <span class="hostt">HOST</span>' if rig.get("host") else ""
             _cls, text, bar = upload_label(rig.get("upload_state") or "", rig.get("upload_progress"), rig.get("queued_count") or 0)
             prog = f'<div class="mbar" style="margin-top:7px"><i style="width:{int(bar)}%"></i></div>' if bar is not None and rig.get("upload_state") in {"uploading", "processing"} else ""
             exp = "—" if rig.get("exposure_s") in (None, "") else f'{_num(rig["exposure_s"]):.0f} s'
+            row_cls = " is-off" if rig["status"] == "offline" else (" is-idle" if rig["status"] == "idle" else "")
+            fade = ";opacity:.55" if rig["status"] == "offline" else (";opacity:.85" if rig["status"] == "idle" else "")
             ar += (
-                f'<div class="row" data-testid="rig-{_e(rig["name"])}" data-status="{_e(rig["status"])}" data-upload="{_e(rig.get("upload_state") or "")}" '
-                f'style="padding:10px 0;border-top:1px solid var(--line);align-items:flex-start;gap:11px{";opacity:.55" if rig["status"]=="offline" else (";opacity:.85" if rig["status"]=="idle" else "")}">'
+                f'<div class="row{row_cls}" data-testid="rig-{_e(rig["name"])}" data-status="{_e(rig["status"])}" data-upload="{_e(rig.get("upload_state") or "")}" '
+                f'style="padding:10px 0;border-top:1px solid var(--line);align-items:flex-start;gap:11px{fade}">'
                 f'{_avatar(rig, 36, assets)}<div class="grow"><div class="row" style="gap:6px"><span class="t1 ell" style="font-size:15px">{_e(rig["name"])}{host}</span><span class="grow"></span>{_status_chip(rig["status"])}</div>'
                 f'<div class="row" style="gap:8px;margin-top:5px"><span class="t3" style="display:flex;align-items:center;gap:6px;font-weight:600">{_fdot(rig["filt"])}<b style="color:var(--ink);font-weight:700">{_e(rig["filt"])}</b> · {exp} · {_e(rig.get("target") or "")}</span><span class="grow"></span><span class="up {_cls}">{_e(text)}</span></div>{prog}'
                 f'<div class="t3" style="margin-top:4px">{rig["accepted"]} in · {rig["rejected"]} rejected · last frame {_e(format_ago(rig.get("age")))}</div></div></div>'
             )
-            del dim
     hmax = max((rig["hours_up"] for rig in view["rigs"]), default=1) or 1
     hr = "".join(
         f'<div style="padding:9px 0;border-top:1px solid var(--line)"><div class="row" style="gap:10px">{_avatar(rig, 26, assets)}'
@@ -738,6 +772,20 @@ html,body{{width:390px;height:auto!important;overflow:visible!important}}
 <div style="height:110px"></div></div>
 <div class="dock"><div class="row"><div class="bb56">{_ic("back")}<span>Back</span></div><div class="btn s" style="position:relative">{_ic("chat")}Chat{badge}</div><div class="btn p">{_ic("up")}Add subs</div></div></div><div class="hi"></div>
 </div></body></html>'''
+
+
+def _caption() -> str:
+    """In-page min / max / close. Windows hides these and uses titleBarOverlay."""
+    return (
+        '<div class="caption" data-testid="window-caption">'
+        '<button type="button" data-win="minimize" aria-label="Minimize">'
+        '<svg viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1"/></svg></button>'
+        '<button type="button" data-win="maximize" aria-label="Maximize">'
+        '<svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>'
+        '<button type="button" class="close" data-win="close" aria-label="Close">'
+        '<svg viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1"/></svg></button>'
+        "</div>"
+    )
 
 
 def _num(value) -> float:

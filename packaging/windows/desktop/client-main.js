@@ -3,7 +3,7 @@
 // One Windows app. The Python host is a hidden child of this process.
 // A second launch focuses this window. It does not start another Electron.
 
-const { app, BrowserWindow, dialog, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, session } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -188,6 +188,23 @@ function fail(message) {
   app.quit();
 }
 
+function bindWindowChrome(target) {
+  ipcMain.removeAllListeners("starparty-night");
+  ipcMain.removeAllListeners("starparty-window");
+  ipcMain.on("starparty-night", (_event, on) => {
+    if (process.platform !== "win32" || !target || target.isDestroyed()) return;
+    target.setTitleBarOverlay(shell.titleBarOverlayColors(!!on));
+  });
+  ipcMain.on("starparty-window", (_event, action) => {
+    if (!target || target.isDestroyed()) return;
+    if (action === "minimize") target.minimize();
+    else if (action === "maximize") {
+      if (target.isMaximized()) target.unmaximize();
+      else target.maximize();
+    } else if (action === "close") target.close();
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -197,14 +214,16 @@ function createWindow() {
     title: "Star Party",
     icon: ICON,
     backgroundColor: "#04080E",
-    autoHideMenuBar: true,
+    ...shell.windowChrome(process.platform),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, "preload.js"),
       devTools: false,
     },
   });
+  bindWindowChrome(win);
   win.setMenuBarVisibility(false);
   win.removeMenu();
   win.on("page-title-updated", (event) => {

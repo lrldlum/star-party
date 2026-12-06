@@ -137,6 +137,22 @@ function noteCrash(state) {
   state.connected = false;
 }
 
+function windowChrome(platform) {
+  const win32 = platform === "win32";
+  return {
+    frame: false,
+    titleBarStyle: "hidden",
+    titleBarOverlay: win32 ? titleBarOverlayColors(false) : false,
+    autoHideMenuBar: true,
+  };
+}
+
+function titleBarOverlayColors(night) {
+  return night
+    ? { color: "#000000", symbolColor: "#FF0000", height: 32 }
+    : { color: "#070C13", symbolColor: "#EEF3F8", height: 32 };
+}
+
 function desktopChromeHtml() {
   const links = SIDEBAR.map((item) => {
     const live = item.live ? ' data-live="current"' : "";
@@ -157,4 +173,6 @@ module.exports = {
   shouldConnect,
   noteCrash,
   desktopChromeHtml,
+  windowChrome,
+  titleBarOverlayColors,
 };
