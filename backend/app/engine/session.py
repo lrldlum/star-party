@@ -1552,14 +1552,19 @@ class StackSession:
         sig = {i: self._small_sig(i) for i in ids}
         st, mode = None, "fold"
         try:
-            z = np.load(self._live_state_path(), allow_pickle=False)
-            meta = json.loads(str(z["meta"]))
-            have = meta["ids"]
-            if meta.get("running_version") == LIVE_RUNNING_VERSION and meta["channel"] == primary and \
-                    meta["edge"] == LIVE_PREVIEW_EDGE and set(have) <= set(ids) and \
-                    all(meta["sig"].get(i) == sig[i] for i in have):
-                st = RunningStack(z["sum_w"].shape)
-                st.sum_w, st.sum_wx, st.sum_wxx, st.count = z["sum_w"], z["sum_wx"], z["sum_wxx"], int(meta["count"])
+            # Close the zip before os.replace. Leaving it open makes the next replace raise
+            # PermissionError on Windows, so the running stack (and then the preview) stops at frame 1.
+            with np.load(self._live_state_path(), allow_pickle=False) as z:
+                meta = json.loads(str(z["meta"]))
+                have = meta["ids"]
+                if meta.get("running_version") == LIVE_RUNNING_VERSION and meta["channel"] == primary and \
+                        meta["edge"] == LIVE_PREVIEW_EDGE and set(have) <= set(ids) and \
+                        all(meta["sig"].get(i) == sig[i] for i in have):
+                    st = RunningStack(tuple(z["sum_w"].shape))
+                    st.sum_w = np.asarray(z["sum_w"]).copy()
+                    st.sum_wx = np.asarray(z["sum_wx"]).copy()
+                    st.sum_wxx = np.asarray(z["sum_wxx"]).copy()
+                    st.count = int(meta["count"])
         except (FileNotFoundError, KeyError, ValueError, OSError):
             st = None
         if st is None:
@@ -1584,11 +1589,15 @@ class StackSession:
         self._small_cache(sid)  # (re)made if missing or older than the full frame
         return (self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy").stat().st_mtime_ns
 
-    def live_preview(self) -> dict | None:
+    def live_preview(self, *, publish: bool = True) -> dict | None:
         """Fast Live view after a light (one new version per call): the primary channel's subs at preview size,
         exact rejection while there are few, then the running clipped mean (new lights folded in, constant cost);
         bump the version and write + push preview.png. The full-resolution master and downloads are refreshed later
-        by integrate(), when no light is waiting."""
+        by integrate(), when no light is waiting.
+
+        ``publish=False`` still folds the new light into the running stack, and skips the preview files.
+        The caller uses that to throttle, and always publishes the last light.
+        """
         if self.frames_cleared():
             return None
         primary = self.primary_channel()
@@ -1597,6 +1606,8 @@ class StackSession:
             return None
         t0 = time.time()
         st, _have, mode = self._live_running(primary, ids)
+        if not publish:
+            return {"subs": len(ids), "published": False, "mode": mode}
         if len(ids) <= LIVE_EXACT_MAX:
             params = IntegrationParams.from_dict(self.m["integration"])
             image = integrate([self._small_cache(i) for i in ids], [self.m["subs"][i]["weight"] for i in ids], params).image

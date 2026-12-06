@@ -1101,9 +1101,24 @@ def _schedule_live(stack_id: str, sid: str, digest: str) -> None:
     threading.Thread(target=_live_worker, args=(stack_id,), daemon=True, name=f"live-{stack_id}").start()
 
 
+def _preview_interval_s() -> float:
+    """How often to rewrite preview.png. 0 means every accepted light. The last queued light always publishes."""
+    try:
+        return max(0.0, float(os.environ.get("LIVE_PREVIEW_INTERVAL_S", "0")))
+    except ValueError:
+        return 0.0
+
+
+_last_preview_at: dict[str, float] = {}
+
+
 def _live_worker(stack_id: str) -> None:
     """Fold each accepted light into the Live view (running sums at preview size, constant cost) and push one new
-    version per light, in the order lights finish ingest. Then the full-resolution restack is scheduled for later."""
+    version per light, in the order lights finish ingest. Then the full-resolution restack is scheduled for later.
+
+    Rewriting the PNG can be throttled with LIVE_PREVIEW_INTERVAL_S. The running stack is updated either way,
+    and the last light in the queue always rewrites preview.png and live_stf.npz.
+    """
     while True:
         with _live_lock:
             q = _live_q.get(stack_id) or []
@@ -1111,9 +1126,16 @@ def _live_worker(stack_id: str) -> None:
                 _live_running.discard(stack_id)
                 return
             sid, digest = q.pop(0)
+            more = bool(q)
         try:
+            now = _time.monotonic()
+            interval = _preview_interval_s()
+            due = interval <= 0 or (now - _last_preview_at.get(stack_id, 0.0)) >= interval
+            publish = (not more) or due
             with _lock(stack_id).shared():
-                _open(stack_id).live_preview()
+                _open(stack_id).live_preview(publish=publish)
+            if publish:
+                _last_preview_at[stack_id] = now
         except Exception as exc:
             log.warning("live preview failed for %s: %s", stack_id, exc)
         finally:
