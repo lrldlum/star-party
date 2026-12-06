@@ -659,7 +659,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
     engine re-renders after every accepted sub (the URL carries the stack version, so it refreshes)."""
     try:
         from .engine.session import StackSession
-        from .engine_routes import _ID, live_before_url, live_full_url, live_preview_url, stacks_root
+        from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_url,
+                                    stacks_root)
 
         root = stacks_root()
         if not root.exists():
@@ -731,6 +732,9 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "autocal": (st.get("calibration_state") or {}).get("autocal") or {},
                     "before_after": (st.get("calibration_state") or {}).get("before_after") or {
                         "available": False, "version": None, "member": None, "rig": None, "at": None, "kinds": []},
+                    "autocal_before_url": (
+                        live_autocal_before_url(st["id"], ((st.get("calibration_state") or {}).get("before_after") or {}).get("version") or 0)
+                        if ((st.get("calibration_state") or {}).get("before_after") or {}).get("available") else None),
                 }
         return best
     except Exception:
