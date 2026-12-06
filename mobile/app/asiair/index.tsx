@@ -217,7 +217,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
   }
   async function find() {
     setNote("");
-    if (await asiair.discover(manual.trim() || undefined)) await asiair.list();
+    await asiair.discover(manual.trim() || undefined);
   }
 
   if (s.phase === "connected") {
@@ -247,6 +247,27 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
         {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
       </Pressable>
+      {s.shares.length ? (
+        <View style={styles.card}>
+          <Text style={styles.label}>Drive</Text>
+          {s.shares.map((name) => (
+            <Pressable key={name} onPress={() => asiair.chooseDrive(name)} style={styles.ghost} testID={`drive-${name}`}>
+              <Text style={styles.ghostText}>{name === s.drive ? "✓ " : ""}{name}</Text>
+            </Pressable>
+          ))}
+          {s.folderChoice?.length ? (
+            <>
+              <Text style={styles.label}>Which folder is {s.targetName || "tonight's target"}?</Text>
+              {s.folderChoice.map((name) => (
+                <Pressable key={name} onPress={() => asiair.chooseFolder(name)} style={styles.ghost} testID={`folder-${name}`}>
+                  <Text style={styles.ghostText}>{name}</Text>
+                </Pressable>
+              ))}
+            </>
+          ) : null}
+          {s.timeNotice ? <Text style={styles.muted} testID="party-start-unknown">{s.timeNotice}</Text> : null}
+        </View>
+      ) : null}
       {s.error ? <Text style={styles.error}>{s.error}</Text> : null}
       {note ? <Text style={styles.note}>{note}</Text> : null}
       {s.steps.length ? (

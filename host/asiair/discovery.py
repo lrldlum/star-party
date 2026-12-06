@@ -53,9 +53,9 @@ class DiscoveryEnv:
     probe_timeout_s: float = 1.5
     sweep_timeout_s: float = 0.8
     sweep_workers: int = 32
-    mdns_names: list[str] = field(default_factory=lambda: ["asiair.local"])
+    mdns_names: list[str] = field(default_factory=lambda: ["asiair.local", "asiair.lan"])
     share_names: list[str] = field(default_factory=lambda: list(ASIAIR_SHARES))
-    bonjour_timeout_s: float = 3.0
+    bonjour_timeout_s: float = 0.0
     should_stop: Callable[[], bool] = lambda: False
 
 
@@ -415,6 +415,9 @@ class RealTransport(Transport):
         return SmbSession(host, port)
 
     def bonjour(self, timeout_s: float) -> list[BonjourHit]:
+        # _smb._tcp answered nothing on the TUF. Do not wait on it. Names, then a /24 sweep.
+        if timeout_s <= 0:
+            return []
         return browse_smb(timeout_s)
 
     def identity_name(self, host: str) -> str:

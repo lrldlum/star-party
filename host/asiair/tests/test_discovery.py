@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from host.asiair.discovery import ASIAIR_GATEWAY, BonjourHit, DiscoveryEnv, discover
+from host.asiair.discovery import ASIAIR_GATEWAY, BonjourHit, DiscoveryEnv, RealTransport, discover
 from host.asiair.errors import SmbLoginError
 from host.asiair.tests.support import FakeTransport, HostBox
 
@@ -192,3 +192,11 @@ def test_login_failure_is_not_an_asiair(monkeypatch):
     result = discover(_env(transport, ssid="ASIAIR_X", mdns_names=[], local_ips=[]))
     assert result.found is None
     assert any("SMB login failed" in step["detail"] for step in result.steps)
+
+
+def test_station_mode_tries_asiair_names_and_does_not_wait_on_bonjour():
+    """The TUF's ASIAIR answered asiair.local and asiair.lan. _smb._tcp did not."""
+    env = DiscoveryEnv(transport=RealTransport())
+    assert env.mdns_names[:2] == ["asiair.local", "asiair.lan"]
+    assert env.bonjour_timeout_s == 0
+    assert RealTransport().bonjour(0) == []

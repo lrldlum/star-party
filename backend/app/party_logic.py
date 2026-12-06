@@ -433,6 +433,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "state": party_state(party),
         "status": "live" if party.status == "open" else party.status,
         "night_label": party.night_label,
+        "created_at": party.created_at.isoformat() if party.created_at else None,
         "vote_closes_at": party.vote_closes_at.isoformat(),
         "closed_at": party.closed_at.isoformat() if party.closed_at else None,
         "host": {"id": host.id, "display_name": host.display_name} if host else None,
