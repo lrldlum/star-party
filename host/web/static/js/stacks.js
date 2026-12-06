@@ -17,6 +17,9 @@ export function bindLiveView() {
   byId("pp-colorcal").addEventListener("change", () => saveSteps());
   byId("pp-colorcal-strength").addEventListener("input", () => { byId("pp-colorcal-strength").dataset.dirty = "1"; });
   byId("pp-colorcal-strength").addEventListener("change", () => saveSteps());
+  byId("pp-deconv").addEventListener("change", () => saveSteps());
+  byId("pp-deconv-strength").addEventListener("input", () => { byId("pp-deconv-strength").dataset.dirty = "1"; });
+  byId("pp-deconv-strength").addEventListener("change", () => saveSteps());
   byId("pp-gradient").addEventListener("change", () => saveSteps());
   byId("pp-gradient-strength").addEventListener("input", () => { byId("pp-gradient-strength").dataset.dirty = "1"; });
   byId("pp-gradient-strength").addEventListener("change", () => saveSteps());
@@ -52,12 +55,15 @@ function fillPostprocess(settings) {
   const stretch = steps.stretch || {};
   const gradient = steps.gradient || {};
   const colorcal = steps.colorcal || {};
+  const deconv = steps.deconv || {};
   applyView(settings);
   setCheck("pp-stretch", !!stretch.enabled);
   setCheck("pp-arcsinh", !!stretch.arcsinh);
   setNumber("pp-saturation", stretch.saturation, "1");
   setCheck("pp-colorcal", !!colorcal.enabled);
   setNumber("pp-colorcal-strength", colorcal.strength, "1");
+  setCheck("pp-deconv", !!deconv.enabled);
+  setNumber("pp-deconv-strength", deconv.strength, "0.6");
   setCheck("pp-gradient", !!gradient.enabled);
   setNumber("pp-gradient-strength", gradient.strength, "1");
 }
@@ -78,6 +84,7 @@ function setNumber(id, value, fallback) {
 function saveSteps() {
   byId("pp-saturation").dataset.dirty = "0";
   byId("pp-colorcal-strength").dataset.dirty = "0";
+  byId("pp-deconv-strength").dataset.dirty = "0";
   byId("pp-gradient-strength").dataset.dirty = "0";
   savePostprocess({
     steps: {
@@ -89,6 +96,10 @@ function saveSteps() {
       colorcal: {
         enabled: byId("pp-colorcal").checked,
         strength: Number(byId("pp-colorcal-strength").value),
+      },
+      deconv: {
+        enabled: byId("pp-deconv").checked,
+        strength: Number(byId("pp-deconv-strength").value),
       },
       gradient: {
         enabled: byId("pp-gradient").checked,
