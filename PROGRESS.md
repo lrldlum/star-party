@@ -13,9 +13,11 @@ Do not deploy them and do not touch the live server.
   `cursor/sky-forecast-bortle-8984`. Forecast: `GET /api/sky/forecast` and
   `GET /api/parties/{id}/sky/forecast` (the old `/sky` route stays the frame overlay).
   Open-Meteo + 7Timer; the go/fair/no-go rating is computed on the device per
-  `docs/design/sky_checker/SPEC.md`. SQM beats a manual pick. Party members see
-  only the Bortle chip, not home coordinates. Windows page is
-  `/static/host/sky.html` (the PR #29 shell should link Sky under Tonight).
+  `docs/design/sky_checker/SPEC.md` (7Timer 1–8 maps to the grid's 1–5). SQM beats
+  a manual pick. Party members see only the Bortle chip and its source glyph, not
+  home coordinates. The Windows page is the approved mockup HTML at
+  `/static/host/sky.html` (PR #29 should link Sky under Tonight with `?embed=1`
+  so the page does not draw a second sidebar; `?red=1` opens the red page).
   iPhone screen is `mobile/app/sky-checker.tsx`. Screenshots in
   `docs/design/sky_checker/built/`. Licenses in `docs/sky_data_licenses.md`.
 - **Rotating quick tunnels (`*.trycloudflare.com`) as the public URL: dead end.**

@@ -4,6 +4,7 @@ import { api } from "./api";
 import { BortleChip } from "./BortleChip";
 import { BORTLE_CLASS, bortleFromSqm, sourceLabel } from "./bortleScale";
 import { colors, font } from "./theme";
+import { Icon } from "./v5/ui";
 
 type UserSky = {
   display_name?: string;
@@ -31,7 +32,10 @@ export function BortleEditor({ user, onChange, testID = "bortle-editor" }: { use
     <View testID={testID} style={{ backgroundColor: colors.glass2, borderRadius: 16, borderWidth: 1, borderColor: colors.hair, padding: 14, marginTop: 12 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         <Text style={{ color: colors.ink3, fontFamily: font.b, fontSize: 11, letterSpacing: 1 }}>SKY DARKNESS</Text>
-        <Text style={{ color: source === "manual" ? colors.warn : colors.acc, fontFamily: font.b }}>{sourceLabel(source)}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Icon name={source === "manual" ? "pencil" : source === "sqm" ? "gauge" : "pin"} size={13} color={source === "manual" ? colors.pri : source === "sqm" ? colors.acc : colors.ink3} />
+          <Text style={{ color: source === "manual" ? colors.pri : source === "sqm" ? colors.acc : colors.ink2, fontFamily: font.b, fontSize: 12 }}>{sourceLabel(source)}</Text>
+        </View>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 8 }}>
         <BortleChip bortle={user.bortle} source={source} size="lg" testID={`${testID}-chip`} />

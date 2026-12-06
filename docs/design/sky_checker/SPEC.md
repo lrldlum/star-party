@@ -127,3 +127,12 @@ The mockups themselves still need Justin's approval. These answers settle the op
    - The moon rule relaxes for narrowband filters (Ha, OIII, SII, and dual- or tri-band). The moon does not cap a narrowband rig's hour at Fair.
 5. **Entry point:** add a "Tonight's sky" summary card on the Tonight screen. It shows the best window, the go/no-go rating and the moon, and tapping it opens Sky Checker.
 6. **Privacy:** the party sees only the member's Bortle number (and its source glyph). It never sees home coordinates or location, which stay visible to the member only.
+
+## 7Timer seeing and transparency, 1–8 mapped to the grid's 1–5
+
+7Timer ASTRO reports seeing and transparency as integers **1 (best) through 8 (worst)**. Transparency 1 is under 0.3 mag per airmass. The Sky Checker grid uses **1 (worst) through 5 (best)**, the same direction as a visual scale where a higher number is a better sky. The device maps a 7Timer step onto that grid before the go / fair / no-go rules (seeing ≥ 3 is Go, 1–2 caps the hour at Fair and never makes it No-go; transparency ≥ 3 is Go, 2 is Fair, 1 is No-go):
+
+| 7Timer (1 best … 8 worst) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| Grid (5 best … 1 worst) | 5 | 5 | 4 | 3 | 2 | 2 | 1 | 1 |
+
+A missing 7Timer step stays null and that check is left out of the hour. The map is `TO_FIVE = [5, 5, 4, 3, 2, 2, 1, 1]` indexed by the 7Timer value minus one, in `mobile/src/skyRating.ts` and `backend/app/static/host/sky_rating.js`.

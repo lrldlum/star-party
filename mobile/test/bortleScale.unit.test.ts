@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bortleFromSqm, publicBortle, sourceLabel } from "../src/bortleScale";
+import { BORTLE_RGB, bortleFromSqm, publicBortle, sourceLabel } from "../src/bortleScale";
 
 test("SQM boundaries belong to the darker class", () => {
   assert.equal(bortleFromSqm(21.99), 1);
@@ -10,6 +10,14 @@ test("SQM boundaries belong to the darker class", () => {
   assert.equal(bortleFromSqm(18.37), 9);
   assert.equal(bortleFromSqm(15.9), null);
   assert.equal(bortleFromSqm(22.51), null);
+});
+
+test("chip colours follow the spec scale, including the B5 token", () => {
+  assert.equal(BORTLE_RGB[1], "124,140,255");
+  assert.equal(BORTLE_RGB[4], "98,214,190");
+  assert.equal(BORTLE_RGB[5], "166,222,107");
+  assert.equal(BORTLE_RGB[6], "246,203,98");
+  assert.equal(BORTLE_RGB[9], "242,245,249");
 });
 
 test("a party chip is the class and the source, never a coordinate", () => {
