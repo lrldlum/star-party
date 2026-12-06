@@ -1,6 +1,6 @@
 # PROGRESS (update every session; see AGENTS.md workflow rule 3)
 
-Last updated: 2026-12-06 (main has Sky Checker and Bortle, host-followups-1, and qa/followups-12; not deployed)
+Last updated: 2026-12-06 (main has the Windows app and Phase 1 dashboard chain through PR #32, merge 41ddc28; not deployed)
 
 ## Goal
 A Windows desktop app for Justin's ASUS TUF that is the v5 iPhone UI (Live View, master tabs, rigs,
@@ -12,6 +12,7 @@ The sky checker and profile Bortle number are built on this branch and are not d
 Do not deploy them and do not touch the live server.
 
 ## Tried
+- **Merged the Windows app and Phase 1 dashboard into main (2026-12-06), not deployed.** Merge commits, not squashes: #18 `22b0ba6`, #19 `5066548`, #20 `6c97440`, #21 `7155030`, #22 `2bed66a`, #25 `de36246`, #29 `14c59f9`, #32 `41ddc28`. #24's telemetry commits are inside #32 and therefore on main; PR #24 was left open. Auto-cal (#26, #27, #30), post-process (#33, #34, #36, #37) and draft #38 were not merged. The Sky Checker schema from #31 stayed in `_patch_schema` beside the host device columns. Installer for this main is `StarPartySetup-main.exe` in the agent store (83781380 bytes). Live server not touched. TUF not touched.
 - **Sky Checker and Bortle (2026-12-06), not deployed.** Backend plus UI on
   `cursor/sky-forecast-bortle-8984`. Forecast: `GET /api/sky/forecast` and
   `GET /api/parties/{id}/sky/forecast` (the old `/sky` route stays the frame overlay).
