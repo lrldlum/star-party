@@ -10,6 +10,7 @@ data/
 mobile/android/
 mobile/ios/
 mobile/apk-out/
+packaging/mac/out/
 
 # --- secrets and credentials: never commit (Star Party host-app repo) ---
 .env
@@ -53,11 +54,12 @@ eas-secrets*
 frames/
 samples/
 stacks/
-node_modules/
+/node_modules/
 venv/
 .venv/
 env/
 dist-host/
+dist-win/
 build-host/
 *.log
 *.pid

@@ -1,8 +1,10 @@
 """Two rigs, one field, a deeper master than either rig alone."""
 
+import shutil
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from app.pipeline.catalog import PHOT_DEC, PHOT_RA, TRUE_DEC, TRUE_RA
 from app.pipeline.debayer import debayer
@@ -57,6 +59,10 @@ def test_overlap_groups_by_sky_not_by_name():
     assert symmetric_overlap(near_a, (160, 200), near_b, (140, 180)) > 0.4
 
 
+@pytest.mark.skipif(
+    shutil.which("build-astrometry-index") is None,
+    reason="build-astrometry-index is not installed",
+)
 def test_two_rigs_make_one_deeper_master(tmp_path: Path):
     files = build_demo_directory(tmp_path / "fits")
     index_dir = tmp_path / "indexes"

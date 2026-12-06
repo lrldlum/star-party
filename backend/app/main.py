@@ -22,7 +22,16 @@ install_log_redaction()
 configure_app_logging()
 from .db import init_db, session
 from .models import Device, Follow, Notification, PairCode, PushToken, Sub, Target, Upload, User, utcnow
-from .processing import enqueue
+
+
+def enqueue(*args, **kwargs):
+    """Legacy plate-solve queue. Host mode never imports processing.py."""
+    if os.environ.get("HOST_MODE") == "1":
+        raise RuntimeError("the legacy job queue is not used in host mode")
+    from .processing import enqueue as _enqueue
+    return _enqueue(*args, **kwargs)
+
+
 from .security import hash_password, hash_token, new_device_token, resolve_user, user_token, verify_password
 from .serialize import contributors, sub_public, target_public, user_public
 from .engine_user_subs import engine_stats, engine_subs_for_user
@@ -34,6 +43,73 @@ ROOT = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(ROOT / "templates"))
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
+
+def _host_disabled(path: str) -> bool:
+    """Routes that do not exist in host mode (DESIGN.md 3.6)."""
+    if path == "/api/auth/signup" or path.startswith("/api/auth/signup/"):
+        return True
+    if path == "/api/pair" or path.startswith("/api/pair/") or path.startswith("/api/pair-"):
+        return True
+    if path == "/api/admin" or path.startswith("/api/admin/"):
+        return True
+    if path == "/api/uploads" or path.startswith("/api/uploads/"):
+        return True
+    if path == "/api/targets" or path.startswith("/api/targets/"):
+        return True
+    if path in {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}:
+        return True
+    return False
+
+
+def _host_origins() -> list[str]:
+    return [item.strip() for item in os.environ.get("HOST_CORS_ORIGINS", "").split(",") if item.strip()]
+
+
+def _scope_header(scope, name: bytes) -> str | None:
+    for key, value in scope.get("headers") or []:
+        if key.lower() == name:
+            return value.decode("latin-1")
+    return None
+
+
+class HostModeASGI:
+    """When HOST_MODE=1, hide legacy routes and drop wildcard CORS. No-op otherwise."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or os.environ.get("HOST_MODE") != "1":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or ""
+        if _host_disabled(path):
+            body = b'{"detail":"Not found"}'
+            await send({
+                "type": "http.response.start",
+                "status": 404,
+                "headers": [(b"content-type", b"application/json")],
+            })
+            await send({"type": "http.response.body", "body": body})
+            return
+        origin = _scope_header(scope, b"origin")
+        allowed = _host_origins()
+
+        async def send_cors(message):
+            if message["type"] == "http.response.start":
+                headers = [
+                    (key, value)
+                    for key, value in (message.get("headers") or [])
+                    if key.lower() != b"access-control-allow-origin"
+                ]
+                if origin and origin in allowed:
+                    headers.append((b"access-control-allow-origin", origin.encode("latin-1")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_cors)
+
+
 app = FastAPI(title="StackTogether")
 app.add_middleware(
     CORSMiddleware,
@@ -41,6 +117,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(HostModeASGI)
 app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 # Unified web: the v5 Expo app (same as the phones) for /, /login, /signup, /party..., when the export is present.
 from .webapp import register_spa  # noqa: E402
@@ -223,7 +300,9 @@ def _my_avatar(db, user_id: int) -> dict | None:
 def me(request: Request):
     db = session()
     try:
-        user = resolve_user(db, request)
+        # grace keeps a revoked guest signed in for the undo window, including a reload.
+        # Uploads and other writes use the default and stay 401 as soon as the invite is off.
+        user = resolve_user(db, request, grace=True)
         subs = db.scalars(select(Sub).where(Sub.user_id == user.id)).all()
         accepted = [sub for sub in subs if sub.status == "accepted"]
         targets = {sub.target_id for sub in accepted if sub.target_id}
@@ -328,7 +407,6 @@ async def append_upload(upload_id: int, request: Request):
     offset = request.headers.get("upload-offset")
     if offset is None:
         raise HTTPException(status_code=400, detail="Send the Upload-Offset header.")
-    data = await request.body()
     db = session()
     try:
         user = resolve_user(db, request)
@@ -338,9 +416,18 @@ async def append_upload(upload_id: int, request: Request):
         if int(offset) != upload.received:
             raise HTTPException(status_code=409, detail=f"Offset mismatch. Server has {upload.received}.")
         path = get_settings().spool_dir / f"upload-{upload.id}.part"
+        cap = 80_000_000
+        total = 0
         with path.open("ab") as handle:
-            handle.write(data)
-        upload.received += len(data)
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                room = cap - upload.received - total
+                if room <= 0 or len(chunk) > room:
+                    raise HTTPException(status_code=413, detail="That file is over 80 MB.")
+                handle.write(chunk)
+                total += len(chunk)
+        upload.received += total
         db.commit()
         return {"offset": upload.received, "complete": upload.received >= upload.size}
     finally:

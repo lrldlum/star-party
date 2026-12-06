@@ -201,7 +201,7 @@ def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], or
     coefficients, then resampled in output row bands on a few threads (scipy.ndimage releases the GIL).
     Same as one affine_transform(prefilter=True) per plane to float32 rounding of the coefficients.
     ``out`` may be a preallocated float32 array / memory map of the output shape (x3 planes for colour).
-    With the CUDA backend (engine/gpu.py) and no explicit ``band_rows``, the same steps run on the GPU.
+    With the CUDA or Metal backend (engine/gpu.py) and no explicit ``band_rows``, the same steps run on the GPU.
     """
     m = np.vstack([transform.matrix, [0, 0, 1]])
     inv = np.linalg.inv(m)
@@ -223,11 +223,17 @@ def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], or
     def band_offset(y0):  # output row y0 is row 0 of the band
         return offset_rc + matrix_rc @ np.array([y0, 0.0])
 
-    if band_rows is None and gpu.get_cupy() is not None:
-        return gpu.run("warp", lambda cp, cnd: _warp_gpu(cp, cnd, planes, matrix_rc, band_offset, h, w, oh, ow,
-                                                         nplanes, order, out3, out),
-                       lambda: _warp_cpu(planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out,
-                                         bands))
+    if band_rows is None:
+        kind, _mods = gpu.accelerator()
+        cpu_fn = lambda: _warp_cpu(planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out, bands)
+        if kind == "cuda":
+            return gpu.run("warp", lambda cp, cnd: _warp_gpu(cp, cnd, planes, matrix_rc, band_offset, h, w, oh, ow,
+                                                             nplanes, order, out3, out),
+                           cpu_fn)
+        if kind == "metal":
+            from . import gpu_metal
+            return gpu.run("warp", lambda mx, _nd: gpu_metal.warp_device(
+                mx, planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out), cpu_fn)
     return _warp_cpu(planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out, bands)
 
 

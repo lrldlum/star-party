@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -51,7 +52,14 @@ def read_bearer(request: Request) -> str | None:
     return request.cookies.get("st_session")
 
 
-def resolve_user(db: Session, request: Request, required: bool = True) -> User | None:
+def resolve_user(db: Session, request: Request, required: bool = True, *, grace: bool = False) -> User | None:
+    """Resolve a bearer token.
+
+    ``grace`` is only for the party page, so Undo can keep a guest on screen.
+    Uploads pass the default and a revoked device token is refused at once.
+    The host invite helpers are imported only in host mode, because the cloud
+    image does not ship the ``host`` package.
+    """
     token = read_bearer(request)
     if not token:
         if required:
@@ -67,7 +75,39 @@ def resolve_user(db: Session, request: Request, required: bool = True) -> User |
             return user
     device = db.scalar(select(Device).where(Device.token_hash == hash_token(token)))
     if device:
-        device.last_seen = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        if os.environ.get("HOST_MODE") == "1" and getattr(device, "invite_id", None):
+            from .models import Invite
+            from host.core.invites import INVITE_OFF, clock_from_env, revoke_grace
+            now = clock_from_env()
+            invite = db.get(Invite, device.invite_id)
+            revoked = getattr(invite, "revoked_at", None) if invite is not None else None
+            if revoked is not None:
+                if revoked.tzinfo is None:
+                    revoked = revoked.replace(tzinfo=timezone.utc)
+                # Uploads stop the moment the invite is revoked. The page may
+                # keep showing the guest until the undo window ends. The device's
+                # own expires_at is left alone so Undo can put the same expiry back.
+                ended = (not grace) or now >= revoked + revoke_grace()
+                if ended:
+                    if required:
+                        raise HTTPException(status_code=401, detail=INVITE_OFF)
+                    return None
+        expires = getattr(device, "expires_at", None)
+        # A guest token with no expiry is not forever. The undo window still
+        # honors a real expiry, including one that has already passed.
+        if getattr(device, "invite_id", None) and expires is None:
+            if required:
+                raise HTTPException(status_code=401, detail="Sign in first.")
+            return None
+        if expires is not None:
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if expires <= now:
+                if required:
+                    raise HTTPException(status_code=401, detail="Sign in first.")
+                return None
+        device.last_seen = now
         user = db.get(User, device.user_id)
         if user:
             return user

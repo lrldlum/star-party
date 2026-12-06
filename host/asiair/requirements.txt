@@ -1,0 +1,4 @@
+# Runtime dependencies for host.asiair. core owns host/requirements-host.txt;
+# these pins are what this package is tested against.
+smbprotocol==1.17.0
+zeroconf==0.154.0

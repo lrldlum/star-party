@@ -44,6 +44,10 @@ class Device(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Host mode: guest devices expire (guest_session_days). Null is not a forever token.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Host mode: set when the device token was issued from an invite, so revoke can find it.
+    invite_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
 
 
 class PairCode(Base):
@@ -316,3 +320,18 @@ class Rig(Base):
     photo_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     photo_blurhash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     photo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Invite(Base):
+    """Host-mode invite. The token is stored only as sha256 hex (DESIGN.md 3.7)."""
+
+    __tablename__ = "invites"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    max_uses: Mapped[int] = mapped_column(Integer, default=10)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

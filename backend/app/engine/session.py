@@ -36,9 +36,9 @@ import time
 import uuid
 import logging
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from datetime import datetime, timezone
 
 import numpy as np
 
@@ -249,6 +249,23 @@ def _bin(rgb: np.ndarray, f: int) -> np.ndarray:
     return np.nanmean(v, axis=(1, 3)).astype(np.float32)
 
 
+def _named_sha(value: str | None) -> str | None:
+    """The sha of the original bytes, when the caller already computed it."""
+    if not isinstance(value, str) or len(value) != 64:
+        return None
+    if any(ch not in "0123456789abcdef" for ch in value):
+        return None
+    return value
+
+
+def _header_omits_frame_type(header) -> bool:
+    for key in ("IMAGETYP", "FRAME", "FRAMETYP"):
+        raw = header.get(key) if hasattr(header, "get") else None
+        if raw is not None and str(raw).strip():
+            return False
+    return True
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -345,6 +362,39 @@ def _dark_fits_flats(dark_meta: dict | None, flat_path) -> bool:
     return r is None
 
 
+@contextmanager
+def _fcntl_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a+")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+
+def _file_lock(path: Path):
+    """Exclusive lock. Platform.file_lock when the host package is importable, else fcntl."""
+    try:
+        from host.platform import get_platform
+    except ImportError:
+        return _fcntl_lock(path)
+    return get_platform().file_lock(Path(path))
+
+
+def _replace(src, dst) -> None:
+    """Atomic replace. Retries PermissionError on Windows via Platform.atomic_replace."""
+    try:
+        from host.platform import get_platform
+    except ImportError:
+        os.replace(src, dst)
+        return
+    get_platform().atomic_replace(Path(src), Path(dst))
+
+
 class StackSession:
     # Called right after the live preview (preview.png + last_render.version) is written, i.e. tens of seconds
     # before the full-resolution outputs: the api pushes it to the party room's websockets.
@@ -389,15 +439,10 @@ class StackSession:
 
     @contextmanager
     def _locked(self):
-        lock = open(self.root / ".lock", "w")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with _file_lock(self.root / ".lock"):
             self.m = json.loads((self.root / "manifest.json").read_text())
             yield
             self._save()
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            lock.close()
 
     def _save(self) -> None:
         tmp = self.root / "manifest.json.tmp"
@@ -434,19 +479,15 @@ class StackSession:
         lock (``event_seq``), never the manifest lock: events are sent from inside manifest-locked sections, and a
         second flock on the manifest lock from the same process would deadlock."""
         path = self.root / "event_seq"
-        with open(self.root / ".seq.lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with _file_lock(self.root / ".seq.lock"):
             try:
-                try:
-                    cur = int(path.read_text().strip() or 0)
-                except (OSError, ValueError):
-                    cur = 0
-                tmp = self.root / "event_seq.tmp"
-                tmp.write_text(str(cur + 1))
-                tmp.replace(path)
-                return cur + 1
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+                cur = int(path.read_text().strip() or 0)
+            except (OSError, ValueError):
+                cur = 0
+            tmp = self.root / "event_seq.tmp"
+            tmp.write_text(str(cur + 1))
+            _replace(tmp, path)
+            return cur + 1
 
     def event_seq(self) -> int:
         try:
@@ -745,7 +786,8 @@ class StackSession:
         return chans[0] if chans else None
 
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
-                integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None) -> dict:
+                integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None,
+                content_sha: str | None = None, frame_type: str | None = None) -> dict:
         member_id = str(member_id)
         path = Path(path)
         mem = self.m["members"].get(member_id)
@@ -754,7 +796,7 @@ class StackSession:
         if mem["status"] != ACTIVE:
             raise SessionError("you left this party; rejoin to add subs", 409)
         self._refuse_if_cleared()
-        digest = _sha256(path)
+        digest = _named_sha(content_sha) or _sha256(path)
         for sid, s in self.m["subs"].items():
             if s["sha256"] == digest:
                 return {**s, "duplicate": True}
@@ -769,7 +811,13 @@ class StackSession:
         }
         t0 = time.time()
         try:
-            data, _, info = load_fits(path)
+            data, header, info = load_fits(path)
+            # A recovered light can omit IMAGETYP. The type comes in as metadata so the
+            # file itself is never rewritten, and its sha stays the sha of the original bytes.
+            if frame_type and _header_omits_frame_type(header):
+                kind = str(frame_type).strip().lower()
+                if kind:
+                    info = replace(info, imagetyp=kind)
             rec["header"] = info.to_dict()
             if info.imagetyp != "light":
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
@@ -915,7 +963,14 @@ class StackSession:
             from .raw_retention import disk_state
             guard = disk_state(self.root)
             rec["raw"] = "skipped_disk_low" if guard["low"] else "kept"
-        self._store_sub(rec)
+        stored = self._store_sub(rec)
+        if stored.get("duplicate"):
+            for extra in (
+                self.root / "cache" / f"{sid}.npy",
+                self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy",
+            ):
+                extra.unlink(missing_ok=True)
+            return stored
         if rec.get("raw") == "kept" or (rec["status"] != "accepted" and FULL_CAL - set(rec.get("calibrated") or [])):
             self._keep_raw(sid, path)  # also lets recalibrate() redo a light whose masters were incomplete
         if guard is not None and bool((self.m.get("raw_guard") or {}).get("low")) != guard["low"]:
@@ -956,7 +1011,7 @@ class StackSession:
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(f".{sid}.{os.getpid()}.tmp.jpg")
         im.save(tmp, "JPEG", quality=82)
-        os.replace(tmp, out)
+        _replace(tmp, out)
         return out
 
     def final_rerate(self) -> int:
@@ -1368,6 +1423,18 @@ class StackSession:
 
     def _store_sub(self, rec: dict) -> dict:
         with self._locked():
+            digest = rec.get("sha256")
+            if digest:
+                for existing in list(self.m["subs"].values()):
+                    if existing.get("id") == rec.get("id") or existing.get("sha256") != digest:
+                        continue
+                    if existing.get("ingest_error"):
+                        self.m["subs"].pop(existing["id"], None)
+                        continue
+                    ref = self.m.get("reference") or {}
+                    if ref.get("sub") == rec.get("id"):
+                        self.m["reference"] = None
+                    return {**existing, "duplicate": True}
             if rec.get("status") == "accepted" and "stars" not in rec:
                 # Leaderboard (step 8): frozen at acceptance against the subs stored so far (stored PSFs, no pixels)
                 from .quality import rate_sub
@@ -1510,7 +1577,7 @@ class StackSession:
                          meta=json.dumps({"ids": have, "sig": {i: sig[i] for i in have}, "count": st.count,
                                           "channel": primary, "edge": LIVE_PREVIEW_EDGE,
                                           "running_version": LIVE_RUNNING_VERSION}))
-            os.replace(tmp, self._live_state_path())
+            _replace(tmp, self._live_state_path())
         return st, have, mode
 
     def _small_sig(self, sid: str) -> int:
@@ -1913,7 +1980,7 @@ class StackSession:
             with open(tmp, "wb") as fh:
                 np.savez(fh, models=models if models is not None else np.zeros((0,), np.float32),
                          stf=np.frombuffer(json.dumps({**live, "stretch_version": LIVE_STRETCH_VERSION}).encode(), dtype=np.uint8))
-            os.replace(tmp, self.root / "outputs" / "live_stf.npz")
+            _replace(tmp, self.root / "outputs" / "live_stf.npz")
         except OSError:
             pass
 

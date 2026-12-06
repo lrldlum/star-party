@@ -4,6 +4,7 @@ import { fileKV, secureKV } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
 import { type DownReason, launcherConfig, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
+import { webProfileName } from "./storage/webProfile";
 
 /** Star Party's permanent public address (named Cloudflare Tunnel, Nov 24 2026). */
 export const PERMANENT_SERVER = "https://app.polaroystarparty.com";
@@ -89,9 +90,13 @@ export async function setServer(url: string) {
   await write(SERVER_KEY, url.replace(/\/$/, ""));
 }
 
-/** QA B3: the web app authenticates ONLY with `Authorization: Bearer` (per-tab `?profile=` tokens). Browsers share one
- * cookie jar across tabs, so a same-origin request would also carry another profile's `st_session` cookie and a
- * signed-out `?profile=carol` tab would be served as bob. Every web fetch omits cookies (and ignores Set-Cookie). */
+/** QA B3: a `?profile=` tab is Bearer-only, so it cannot pick up another tab's `st_session` cookie.
+ * A host-served guest (same origin, no profile tag) is the opposite: the redeem cookie is the session. */
+export function fetchCredentials(): { credentials?: RequestCredentials } {
+  if (Platform.OS !== "web") return {};
+  if (isSameOriginWeb() && !webProfileName()) return { credentials: "include" };
+  return { credentials: "omit" };
+}
 export const FETCH_CREDENTIALS: { credentials?: RequestCredentials } = Platform.OS === "web" ? { credentials: "omit" } : {};
 
 export class ApiError extends Error {
@@ -123,7 +128,7 @@ export async function api(path: string, options: RequestInit = {}) {
   let response: Response | null = null;
   let firstErr: unknown = null;
   try {
-    response = await fetch(server + path, { ...options, ...FETCH_CREDENTIALS, headers });
+    response = await fetch(server + path, { ...options, ...fetchCredentials(), headers });
   } catch (err) {
     firstErr = err;
   }
@@ -143,7 +148,7 @@ export async function api(path: string, options: RequestInit = {}) {
     const alt = next ?? (server !== fallback && mayLeaveServer(server, reason) ? fallback : null);
     if (alt) {
       try {
-        const r2 = await fetch(alt + path, { ...options, ...FETCH_CREDENTIALS, headers });
+        const r2 = await fetch(alt + path, { ...options, ...fetchCredentials(), headers });
         if (!isDeadTunnel(r2)) {
           if (!next) await setServer(alt);
           response = r2;
@@ -188,7 +193,7 @@ export async function uploadFits(filename: string, bytes: Uint8Array) {
     const server = await getServer();
     const token = await getToken();
     const response = await fetch(`${server}/api/uploads/${started.id}`, {
-      ...FETCH_CREDENTIALS,
+      ...fetchCredentials(),
       method: "PUT",
       headers: { Authorization: `Bearer ${token}`, "Upload-Offset": String(offset) },
       body: chunk,

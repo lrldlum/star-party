@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import time
+from pathlib import Path
 
 import boto3
 from botocore.client import Config
@@ -32,7 +34,41 @@ def client():
     return _client
 
 
+def _use_local() -> bool:
+    if os.environ.get("STORAGE_BACKEND", "").lower() == "local":
+        return True
+    try:
+        return get_settings().storage_backend == "local"
+    except Exception:
+        return False
+
+
+def _local_file(key: str) -> Path:
+    """Map a storage key onto <data_dir>/objects. Refuse escape via .., absolute paths or symlinks."""
+    if not isinstance(key, str) or not key or "\\" in key or key.startswith("/"):
+        raise ValueError("invalid storage key")
+    parts = Path(key).parts
+    if any(part in {"..", ""} for part in parts):
+        raise ValueError("invalid storage key")
+    root = (get_settings().data_dir / "objects").resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    cursor = root
+    for part in parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            resolved = cursor.resolve()
+            if resolved != root and root not in resolved.parents:
+                raise ValueError("invalid storage key")
+    dest = (root / key).resolve()
+    if dest != root and root not in dest.parents:
+        raise ValueError("invalid storage key")
+    return dest
+
+
 def ensure_bucket() -> None:
+    if _use_local():
+        (get_settings().data_dir / "objects").mkdir(parents=True, exist_ok=True)
+        return
     settings = get_settings()
     last_error = None
     for _ in range(40):
@@ -52,13 +88,27 @@ def ensure_bucket() -> None:
 
 
 def put_bytes(key: str, data: bytes, content_type: str) -> None:
+    if _use_local():
+        dest = _local_file(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, dest)
+        return
     client().put_object(Bucket=get_settings().s3_bucket, Key=key, Body=data, ContentType=content_type)
 
 
 def get_bytes(key: str) -> bytes:
+    if _use_local():
+        return _local_file(key).read_bytes()
     body = client().get_object(Bucket=get_settings().s3_bucket, Key=key)["Body"]
     return body.read()
 
 
 def delete_key(key: str) -> None:
+    if _use_local():
+        path = _local_file(key)
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+        return
     client().delete_object(Bucket=get_settings().s3_bucket, Key=key)

@@ -367,7 +367,7 @@ async def quick_preview(stack_id: str, request: Request, late: bool = False, fil
     async for chunk in request.stream():
         body += chunk
         if len(body) > QUICK_PREVIEW_MAX:
-            raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MB)")
+            raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MiB)")
     if late:
         return await run_in_threadpool(_late_quick_look, stack_id, body, who, (filename or "")[:200] or None)
     return await run_in_threadpool(_quick_preview, stack_id, body, who)
@@ -419,11 +419,73 @@ def _quick_preview(stack_id: str, body: bytes, who: dict) -> dict:
     return {"used": info is not None, "quick_preview": info}
 
 
+def _host_guards(filename: str | None, size: int | None, member: str | None, head: bytes | None = None,
+                 *, count_rate: bool = True) -> None:
+    if os.environ.get("HOST_MODE") != "1":
+        return
+    from host.core.limits import enforce_host_upload
+    enforce_host_upload(filename, size, member, head, count_rate=count_rate)
+
+
+def _host_stack_slot():
+    from contextlib import nullcontext
+    if os.environ.get("HOST_MODE") != "1":
+        return nullcontext()
+    try:
+        from host.core.limits import concurrent_stack_slot
+        slots = int(os.environ.get("HOST_MAX_CONCURRENT_STACKS") or "1")
+    except Exception:
+        return nullcontext()
+    return concurrent_stack_slot(slots)
+
+
+def _host_budget():
+    if os.environ.get("HOST_MODE") != "1":
+        return None
+    from host.core.limits import host_upload_budget
+    return host_upload_budget()
+
+
+def _reject_declared_length(request: Request) -> None:
+    budget = _host_budget()
+    if budget is None or request is None:
+        return
+    from host.core.limits import content_length_over_cap, too_large
+    cap, mb = budget
+    if content_length_over_cap(request.headers.get("content-length"), cap):
+        raise too_large(mb)
+
+
+def _copy_capped(src, dest, cap: int | None, mb: int | None) -> int:
+    """Copy until cap+1. Delete dest and answer 413 instead of keeping the partial file."""
+    from host.core.limits import too_large
+    written = 0
+    try:
+        with open(dest, "wb") as fh:
+            while True:
+                chunk = src.read(1024 * 1024)
+                if not chunk:
+                    break
+                if cap is not None and written + len(chunk) > cap:
+                    raise too_large(mb or 400)
+                fh.write(chunk)
+                written += len(chunk)
+    except Exception:
+        Path(dest).unlink(missing_ok=True)
+        raise
+    if os.environ.get("HOST_MODE") == "1" and written:
+        from host.core.disk import note_host_write
+        note_host_write(written)
+    return written
+
+
 @router.post("/{stack_id}/subs")
 def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("default"),
                rig_id: int | None = Form(None), frame_type: str = Form("light"),
                upload_id: str | None = Form(None), job_id: str | None = Form(None),
-               who: dict = Depends(current_member)):
+               who: dict = Depends(current_member), request: Request = None):
+    _reject_declared_length(request)
+    _host_guards(file.filename, None, str(who["id"]))
     _reject_cancelled(stack_id, str(who["id"]), job_id)
     ftype = (frame_type or "light").strip().lower()
     if ftype in CAL_KINDS:
@@ -440,26 +502,110 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
         raise HTTPException(409, "you left this party; rejoin to add subs")
     if ASYNC_INGEST:
         return _ingest_async(stack_id, file, rig, rig_id, who, upload_id)
+    return _ingest_sync(stack_id, file, rig, rig_id, who, upload_id)
+
+
+def _claim_pending(stack_id: str, key: str) -> dict | None:
+    """Reserve this sha in the in-flight registry the guest path already uses.
+
+    Returns the existing record when the sha is already stored or already claimed, and does not
+    replace that claim. The caller must not clear a claim it does not own.
+
+    The manifest is read before the lock. The claim itself stays inside the lock, and
+    ``_store_sub`` checks the sha again, so two callers still cannot both store it.
+    """
+    try:
+        stored = _open(stack_id)
+    except Exception:
+        stored = None
+    already = None
+    if stored is not None:
+        for sub in stored.m["subs"].values():
+            if sub.get("sha256") == key and not sub.get("ingest_error"):
+                already = {**sub, "duplicate": True}
+                break
+    with _ingest_lock:
+        bucket = _inflight.setdefault(stack_id, {})
+        existing = bucket.get(key)
+        if existing:
+            return {**existing, "duplicate": True}
+        if already is not None:
+            return already
+        bucket[key] = {"id": key, "status": "sync", "sha256": key}
+        return None
+
+
+def _clear_pending(stack_id: str, key: str) -> None:
+    with _ingest_lock:
+        _inflight.get(stack_id, {}).pop(key, None)
+
+
+def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
+                 upload_id: str | None, content_sha: str | None = None, frame_type: str | None = None):
+    """The synchronous light path. Host pulls call this directly so ASYNC_INGEST stays as it is.
+
+    The sha is claimed before the slow register, same as a guest upload. The mark is cleared when
+    this call returns, including when the frame is rejected or the live view never starts, so a
+    restack cannot wait on it forever. A full restack still yields while the mark is set.
+    """
+    pending_key = (upload_id or "")[:UPLOAD_ID_MAX] or uuid.uuid4().hex
+    duplicate = _claim_pending(stack_id, pending_key)
+    if duplicate is not None:
+        try:
+            version = _open(stack_id).m["version"]
+        except Exception:
+            version = None
+        return {"sub": duplicate, "version": version}
+    try:
+        return _ingest_sync_body(
+            stack_id, file, rig, rig_id, who, upload_id, pending_key, content_sha, frame_type,
+        )
+    finally:
+        # Always, including errors, rejected frames, and a live view that never runs.
+        # Leaving the mark set makes the full restack wait forever. A duplicate claim
+        # belongs to the other caller and is not cleared here.
+        _clear_pending(stack_id, pending_key)
+
+
+def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
+                      upload_id: str | None, pending_key: str, content_sha: str | None = None,
+                      frame_type: str | None = None) -> dict:
+    s = _open(stack_id)
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
         s = _open(stack_id)  # re-read the manifest the rebuild just updated
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "sub.fits"
-        with open(path, "wb") as fh:
-            shutil.copyfileobj(file.file, fh)
+        budget = _host_budget()
+        if budget is None:
+            with open(path, "wb") as fh:
+                shutil.copyfileobj(file.file, fh)
+        else:
+            _copy_capped(file.file, path, budget[0], budget[1])
+        with open(path, "rb") as fh:
+            _host_guards(file.filename, path.stat().st_size, str(who["id"]), fh.read(80), count_rate=False)
         _reject_truncated(path, file.filename)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
-        with _lock(stack_id):
+        # Shared, like the async ingest path, so two host lights can register at once.
+        with _lock(stack_id).shared():
             s = _open(stack_id)  # inside the lock: a retry's sha256 duplicate check sees the first copy
             try:
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
                 rec = s.add_sub(who["id"], path, rig=s.rig_key(who["id"], rig, (profile or {}).get("rig_id")),
                                 filename=file.filename or "sub.fits", rig_profile=profile,
-                                integrate_now=None if not background else False, upload_id=upload_id)
+                                integrate_now=None if not background else False, upload_id=upload_id,
+                                content_sha=content_sha, frame_type=frame_type)
             except SessionError as exc:
                 raise HTTPException(exc.code, str(exc))
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
-        _schedule_integrate(stack_id, rec["id"])
+        try:
+            _schedule_live(stack_id, rec["id"], pending_key)
+        finally:
+            # The restack must be queued even when the live view is skipped or its thread never starts.
+            _schedule_integrate(stack_id, rec["id"])
+    if rec.get("status") not in {"failed", "rejected"} and not rec.get("duplicate"):
+        from host.core.ingest import note_guest_frame
+        note_guest_frame(who)
     return {"sub": rec, "version": s.m["version"]}
 
 
@@ -519,6 +665,7 @@ def _stream_paths(stack_id: str, who: dict, token: str) -> tuple[Path, Path]:
 
 @router.post("/{stack_id}/subs/stream")
 def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_member)):
+    _host_guards(body.filename, body.size, str(who["id"]))
     s = _open(stack_id)
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
@@ -555,15 +702,49 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
         offset = int(request.headers.get("upload-offset", ""))
     except ValueError:
         raise HTTPException(400, "send the Upload-Offset header")
-    body = await request.body()
+    chunk_cap = 8 * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.strip():
+        try:
+            announced = int(declared)
+        except ValueError:
+            announced = None
+        if announced is not None and announced > chunk_cap:
+            raise HTTPException(413, "That chunk is too large. The limit is 8 MiB.")
+        if announced is not None and announced > max(0, size - offset):
+            raise HTTPException(422, f"more bytes than the announced size ({size})")
+    else:
+        announced = None
+    parts = []
+    total = 0
+    async for piece in request.stream():
+        total += len(piece)
+        if total > chunk_cap:
+            raise HTTPException(413, "That chunk is too large. The limit is 8 MiB.")
+        if offset + total > size:
+            raise HTTPException(422, f"more bytes than the announced size ({size})")
+        parts.append(piece)
+    body = b"".join(parts)
+    # A declared length that is not the bytes we actually received is a 400 every time.
+    # Leaving it to the server made this answer depend on which HTTP stack read the body.
+    if announced is not None and announced != len(body):
+        raise HTTPException(400, "Content-Length does not match the body.")
+    if declared is not None and str(declared).strip() and announced is None:
+        raise HTTPException(400, "Content-Length is not a whole number of bytes.")
     have = data.stat().st_size if data.exists() else 0
     if offset != have:
         from fastapi.responses import JSONResponse
         return JSONResponse({"detail": f"offset mismatch: the server has {have} bytes", "offset": have}, status_code=409)
+    if offset == 0 and os.environ.get("HOST_MODE") == "1":
+        from host.core.limits import enforce_fits_header
+        enforce_fits_header(body[:80])
     if have + len(body) > size:
         raise HTTPException(422, f"more bytes than the announced size ({size})")
     with open(data, "ab") as fh:
         fh.write(body)
+    if os.environ.get("HOST_MODE") == "1" and body:
+        from host.core.disk import note_host_write
+        note_host_write(len(body))
     return {"offset": have + len(body), "size": size}
 
 
@@ -654,11 +835,24 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
     h = hashlib.sha256()
     fd, tmp_name = tempfile.mkstemp(dir=inc, suffix=".part")
     try:
+        budget = _host_budget()
+        cap = budget[0] if budget else None
+        mb = budget[1] if budget else None
+        written = 0
         with os.fdopen(fd, "wb") as fh:
             while chunk := file.file.read(1024 * 1024):
+                if cap is not None and written + len(chunk) > cap:
+                    from host.core.limits import too_large
+                    raise too_large(mb or 400)
                 h.update(chunk)
                 fh.write(chunk)
+                written += len(chunk)
+        if written and os.environ.get("HOST_MODE") == "1":
+            from host.core.disk import note_host_write
+            note_host_write(written)
         digest = h.hexdigest()
+        with open(tmp_name, "rb") as head_fh:
+            _host_guards(file.filename, os.path.getsize(tmp_name), str(who["id"]), head_fh.read(80), count_rate=False)
         _reject_truncated(Path(tmp_name), file.filename)
         # Not under the stack lock: that is held for minutes while masters are rebuilt / lights recalibrated, and a
         # light arriving then waited that long for its 202 (phone timeouts, retries). _ingest_lock is enough: the
@@ -688,6 +882,8 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
             _inflight[stack_id][digest] = pending
             version = s.m["version"]
         _enqueue_ingest(stack_id, digest)
+        from host.core.ingest import note_guest_frame
+        note_guest_frame(who)
         return JSONResponse({"sub": pending, "version": version, "processing": True}, status_code=202)
     finally:
         if tmp_name and os.path.exists(tmp_name):
@@ -870,9 +1066,9 @@ def _live_worker(stack_id: str) -> None:
         except Exception as exc:
             log.warning("live preview failed for %s: %s", stack_id, exc)
         finally:
+            # Skipped, failed, or finished: this light must not stay in progress.
             _last_light_at[stack_id] = _time.monotonic()
-            with _ingest_lock:
-                _inflight.get(stack_id, {}).pop(digest, None)
+            _clear_pending(stack_id, digest)
         _schedule_integrate(stack_id, sid)  # full-resolution master later, when no light is waiting
 
 
@@ -1101,7 +1297,7 @@ def _integrate_worker(stack_id: str) -> None:
         with _integrate_state_lock:
             sid, st["pending"] = st["pending"] or sid, None
         try:
-            with _background(stack_id):
+            with _host_stack_slot(), _background(stack_id):
                 with heavy.slot(f"integrate {stack_id}", key=("integrate", stack_id)), _lock(stack_id):
                     preempt.check()
                     s = _open(stack_id)
@@ -1113,11 +1309,23 @@ def _integrate_worker(stack_id: str) -> None:
                         if sub and sub["status"] == "accepted":
                             s.integrate(channel=s._channel(sub))
             _notify_party(stack_id, "stack")
+            with _integrate_state_lock:
+                st["fails"] = 0
         except preempt.Preempted:
-            with _integrate_state_lock:  # a light came in: restack after it (it set pending itself)
-                st["pending"] = None if stopping(stack_id) else (st["pending"] or sid)
-        except Exception as exc:  # keep the worker alive; the next sub integrates again
+            with _integrate_state_lock:  # a light came in: this pass is not finished, so run it again
+                if stopping(stack_id):
+                    st["pending"], st["running"] = None, False
+                    return
+                st["pending"] = st["pending"] or sid or "*"
+        except Exception as exc:  # keep the worker alive and run the restack again
             log.warning("background integrate failed for %s: %s", stack_id, exc)
+            with _integrate_state_lock:
+                fails = int(st.get("fails") or 0) + 1
+                st["fails"] = fails
+                if stopping(stack_id) or fails >= 3:
+                    st["pending"] = None
+                else:
+                    st["pending"] = st["pending"] or sid or "*"
 
 
 def _schedule_integrate(stack_id: str, sid: str) -> None:
@@ -1127,6 +1335,7 @@ def _schedule_integrate(stack_id: str, sid: str) -> None:
         st = _integrate_state.setdefault(stack_id, {"pending": None, "running": False})
         if stopping(stack_id):
             return
+        st["fails"] = 0  # a newly accepted light gets a fresh retry budget
         st["pending"] = "*" if st["pending"] == "*" else sid  # a full restack is not narrowed to one channel
         if st["running"]:
             return

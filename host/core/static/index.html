@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Star Party Host</title>
+</head>
+<body>
+  <!-- Fallback only. host/core/app.py _static_index and _static_root serve host/web/static at /host/ when that directory exists. -->
+  <h1>Star Party Host</h1>
+  <p>This host is running on port <strong id="port">__STARPARTY_PORT__</strong>.</p>
+  <p>The host page asks for the host key. It is never put in the log.</p>
+  <script>
+    window.starpartyHost = {
+      revokeInvite: function (id) {
+        return fetch("/host/api/invites/" + encodeURIComponent(id), {
+          method: "DELETE",
+          credentials: "same-origin"
+        });
+      }
+    };
+  </script>
+</body>
+</html>

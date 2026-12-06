@@ -22,6 +22,22 @@ unset EXPO_PUBLIC_SMB_BRIDGE
 echo "web export: API=${EXPO_PUBLIC_API_URL:-unset} CONFIG=${EXPO_PUBLIC_CONFIG_URL:-unset}"
 npx expo export --platform web --output-dir "$TMP/export" --clear
 test -f "$TMP/export/index.html"
+python3 - "$TMP/export/index.html" << 'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+html = path.read_text(encoding="utf-8")
+boot = (
+    "<style>html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}"
+    "html.night [data-testid=live-badge]{background:transparent!important;border:1px solid #ff2414!important}"
+    "html.night [data-testid=live-badge] *{color:#ff2414!important;background:transparent!important}html.night [data-testid=live-badge] > :first-child{background:#ff2414!important}</style>"
+    "<script>try{var n=localStorage.getItem('sp-night');var h=new Date().getHours();"
+    "if(n==='1'||(n!=='0'&&(h>=18||h<6)))document.documentElement.classList.add('night');}"
+    "catch(e){}</script>"
+)
+if "sp-night" not in html and "</head>" in html:
+    html = html.replace("</head>", boot + "</head>", 1)
+    path.write_text(html, encoding="utf-8")
+PY
 rm -rf "$DEST.new"
 cp -a "$TMP/export" "$DEST.new"
 rm -f "$DEST.new/metadata.json"
@@ -29,4 +45,37 @@ rm -rf "$DEST.old"
 if [ -d "$DEST" ]; then mv "$DEST" "$DEST.old"; fi
 mv "$DEST.new" "$DEST"
 rm -rf "$DEST.old"
+python3 - "$DEST" "$ROOT/mobile" << 'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+mobile = pathlib.Path(sys.argv[2])
+modules = mobile / "node_modules"
+extras = mobile / "assets"
+if not root.is_dir():
+    raise SystemExit(0)
+index = {}
+for base in (modules, extras):
+    if not base.is_dir():
+        continue
+    for path in base.rglob("*.png"):
+        index.setdefault(path.name, path)
+uris = set()
+for js in root.rglob("*.js"):
+    uris.update(re.findall(r"/assets/[A-Za-z0-9_@./+-]+\.png", js.read_text(encoding="utf-8", errors="ignore")))
+for uri in sorted(uris):
+    dest = root / uri.lstrip("/")
+    if dest.is_file():
+        continue
+    name = pathlib.Path(uri).name
+    match = re.match(r"^(?P<stem>.+?)\.[0-9a-f]{16,}(?P<scale>@\dx)?\.png$", name)
+    stems = [name]
+    if match:
+        stem, scale = match.group("stem"), match.group("scale") or ""
+        stems = [f"{stem}{scale}.png", f"{stem}.png"]
+    src = next((index[item] for item in stems if item in index), None)
+    if src is None:
+        continue
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(src.read_bytes())
+PY
 echo "web app installed in $DEST ($(du -sh "$DEST" | cut -f1))"

@@ -21,6 +21,7 @@ class Settings:
     stack_max_edge: int
     public_base_url: str
     simbad_enabled: bool
+    storage_backend: str = "s3"
 
     @property
     def index_dir(self) -> Path:
@@ -33,6 +34,16 @@ class Settings:
     @property
     def cache_dir(self) -> Path:
         return self.data_dir / "cache"
+
+
+def _jwt_secret() -> str:
+    secret = os.environ.get("JWT_SECRET", "dev-only-change-me")
+    if os.environ.get("HOST_MODE") == "1" and secret == "dev-only-change-me":
+        raise RuntimeError(
+            "Host mode refuses the default JWT secret. "
+            "A random jwt_secret is stored in secrets.json."
+        )
+    return secret
 
 
 @lru_cache
@@ -49,7 +60,8 @@ def get_settings() -> Settings:
         s3_bucket=os.environ.get("S3_BUCKET", "stacktogether"),
         s3_region=os.environ.get("S3_REGION", "us-east-1"),
         data_dir=data,
-        jwt_secret=os.environ.get("JWT_SECRET", "dev-only-change-me"),
+        jwt_secret=_jwt_secret(),
+        storage_backend=os.environ.get("STORAGE_BACKEND", "s3"),
         retention_days=int(os.environ.get("RETENTION_DAYS", "14")),
         stack_debounce_sec=float(os.environ.get("STACK_DEBOUNCE_SEC", "6")),
         stack_max_edge=int(os.environ.get("STACK_MAX_EDGE", "1600")),

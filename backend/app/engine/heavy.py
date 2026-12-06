@@ -173,6 +173,13 @@ def available_mb() -> float:
     cg = cgroup_headroom_mb()
     if cg is not None:
         best = min(best, cg)
+    try:
+        from host.platform import get_platform
+        extra = get_platform().available_memory_bytes()
+    except Exception:
+        extra = None
+    if extra is not None:
+        best = min(best, extra / (1024.0 * 1024.0))
     return best
 
 

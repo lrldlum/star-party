@@ -187,6 +187,10 @@ def sweep(db, stacks_root: Path, now: datetime | None = None) -> list[dict]:
     """Purge the frames of every party stack whose party ended more than RAW_KEEP_AFTER_END_HOURS ago, and of every
     solo stack whose last upload is that old. Stacks listed in RAW_KEEP_STACKS, or whose party is in
     RAW_KEEP_PARTIES, are never purged."""
+    import os
+    if os.environ.get("HOST_MODE") == "1":
+        # Host mode keeps every frame until the person deletes it. No sweep, no automatic deletion.
+        return []
     from ..models import Party
     now = now or datetime.now(timezone.utc)
     out = []

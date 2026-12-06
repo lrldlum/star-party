@@ -104,7 +104,7 @@ bind addresses and run the tunnel process.
 3. Tunnel manager tests with a **fake cloudflared executable** (a small Python script run via the fake platform's `cloudflared_path()`): prints a URL -> `up` with the URL parsed; prints nothing -> `error` after the (injectable) timeout; exits -> restart with the backoff sequence (inject clock) and a new URL; `stop_tunnel()` leaves no process (assert PID gone) and nothing listening; invite links built for LAN-only, tunnel-only and both.
 4. QR: valid SVG (parseable XML, no external references), contains a module matrix whose decode equals the input for 5 fixed strings including a 100-char invite link; <= 512 chars supported.
 5. A test asserts that nothing in `host/network` calls `netsh`, `New-NetFirewallRule`, `pfctl`, `socketfilterfw`, `reg`, `sc`, `launchctl` or UPnP libs (static grep test).
-6. Real cloudflared check is NOT possible in your cloud VM unless you can download the pinned release over HTTPS; do not require it. QA runs the real quick tunnel on the box; note exactly which test commands QA should run in `host/network/README.md`.
+6. QA uses a **fake cloudflared** (the executable from test 3). Do not require a real cloudflared process or a real quick tunnel on the box. Note the fake-cloudflared test commands in `host/network/README.md`.
 7. Leaves no processes, files or open ports after tests.
 
 
