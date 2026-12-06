@@ -1,3 +1,4 @@
+import { putJson } from "./api.js";
 import { byId, clear, setMeter, show } from "./dom.js";
 import { formatAgo, formatBytes, pulledCount, viaWords } from "./format.js";
 
@@ -102,6 +103,7 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
   show(statusError, Boolean(serverError));
 
   renderSteps(Array.isArray(asiair.steps) ? asiair.steps : []);
+  renderImport(asiair);
   const connected = state === "searching" || state === "connected" || state === "reconnecting" || state === "error";
   const disconnect = byId("disconnect");
   disconnect.textContent = state === "searching" ? "Stop" : "Disconnect";
@@ -139,6 +141,66 @@ export function renderAsiair(asiair, ingest, stacked, nowMs) {
     const why = ingest.last_error ? ` ${ingest.last_error}` : "";
     statusError.textContent = `${noun} waiting to be stacked.${why}`;
     show(statusError, true);
+  }
+}
+
+let choosing = false;
+
+function renderImport(asiair) {
+  const box = byId("asiair-import");
+  const drives = Array.isArray(asiair.drives) ? asiair.drives : [];
+  const folders = Array.isArray(asiair.folders) ? asiair.folders : [];
+  const folder = asiair.folder ? String(asiair.folder) : "";
+  const showBox = drives.length > 0 || folders.length > 0 || Boolean(folder);
+  show(box, showBox);
+  const choices = byId("asiair-drive-choices");
+  clear(choices);
+  show(byId("asiair-drive-label"), drives.length > 0);
+  drives.forEach((drive) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = drive.id === asiair.drive ? "on" : "";
+    button.textContent = drive.label ? String(drive.label) : String(drive.id || "");
+    button.addEventListener("click", () => chooseImport({ drive: drive.id }));
+    choices.append(button);
+  });
+  const line = byId("asiair-folder-line");
+  if (folder && folders.length === 0) {
+    line.textContent = `Folder: ${folder}. Frames from before this party started stay on the ASIAIR.`;
+    show(line, true);
+  } else if (drives.length && !folders.length) {
+    line.textContent = "Frames from before this party started stay on the ASIAIR.";
+    show(line, true);
+  } else {
+    line.textContent = "";
+    show(line, false);
+  }
+  const block = byId("asiair-folder-block");
+  const folderChoices = byId("asiair-folder-choices");
+  clear(folderChoices);
+  show(block, folders.length > 0);
+  const target = asiair.target ? String(asiair.target) : "tonight's target";
+  byId("asiair-folder-label").textContent = `No folder matches ${target}. Which folder should be used?`;
+  folders.forEach((name) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = String(name);
+    button.addEventListener("click", () => chooseImport({ folder: name }));
+    folderChoices.append(button);
+  });
+}
+
+async function chooseImport(patch) {
+  if (choosing) return;
+  choosing = true;
+  const formError = byId("asiair-form-error");
+  try {
+    await putJson("/host/api/asiair", patch);
+    formError.textContent = "";
+  } catch (err) {
+    formError.textContent = err.message;
+  } finally {
+    choosing = false;
   }
 }
 

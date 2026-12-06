@@ -69,6 +69,14 @@ class AsiairBody(BaseModel):
     manual_host: Optional[str] = None
 
 
+class AsiairImportBody(BaseModel):
+    drive: Optional[str] = None
+    folder: Optional[str] = None
+
+
+_DRIVE_IDS = {"onboard", "usb", "sd"}
+
+
 @dataclass
 class HostState:
     root: Path
@@ -283,6 +291,7 @@ def build_state(
         state.tunnel_origin_port = origin
     if store is not None:
         state.party = store.latest_open_party()
+    _hydrate_import(state)
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     monitor.before_recheck = lambda: _reload(state)
     install_monitor(monitor)
@@ -443,6 +452,9 @@ def _party_view(state: HostState) -> Optional[dict]:
         "target": party.get("target"),
         "status": party["status"],
         "members": party["members"],
+        "created_at": party.get("created_at"),
+        "asiair_drive": party.get("asiair_drive"),
+        "asiair_folder": party.get("asiair_folder"),
     }
 
 
@@ -517,7 +529,7 @@ def _status(state: HostState) -> dict:
     slots = state.config.get("max_concurrent_stacks")
     if slots is None:
         slots = state.platform.default_max_concurrent_stacks()
-    asiair = asdict(state.asiair.status())
+    asiair = _asiair_body(state)
     asiair["pulling_enabled"] = (state.config.get("asiair") or {}).get("enabled") is not False
     sink_obj = getattr(state, "frame_sink", None) or state.uploader
     sink = sink_obj.status()
@@ -839,7 +851,11 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         else:
             state.party["name"] = body.name
             state.party["target"] = body.target
+            if state.party.get("created_at") is None:
+                state.party["created_at"] = time.time()
+        _stamp_party_start(state)
         _save_party_config(state, body.name, body.target)
+        _push_import(state)
         return {"party": _party_view(state)}
 
     @app.post("/host/api/party/end")
@@ -864,18 +880,38 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
         state.frame_sink.start()
         state.asiair.start(state.frame_sink, manual_host=manual)
-        return JSONResponse(asdict(state.asiair.status()), status_code=202)
+        _push_import(state)
+        return JSONResponse(_asiair_body(state), status_code=202)
 
     @app.post("/host/api/asiair/disconnect")
     def asiair_disconnect(request: Request):
         _require_admin(state, request)
         state.asiair.stop()
-        return asdict(state.asiair.status())
+        return _asiair_body(state)
 
     @app.get("/host/api/asiair")
     def asiair_status(request: Request):
         _require_admin(state, request)
-        return asdict(state.asiair.status())
+        return _asiair_body(state)
+
+    @app.put("/host/api/asiair")
+    def asiair_import(body: AsiairImportBody, request: Request):
+        _require_admin(state, request)
+        if not state.party or state.party.get("status") == "closed":
+            raise HTTPException(status_code=409, detail="Open a party before choosing a drive.")
+        if body.drive is not None:
+            drive = body.drive.strip().lower()
+            if drive and drive not in _DRIVE_IDS:
+                raise HTTPException(status_code=422, detail="Choose onboard, USB, or SD.")
+            state.party["asiair_drive"] = drive or None
+        if body.folder is not None:
+            folder = body.folder.strip()
+            if len(folder) > 160:
+                raise HTTPException(status_code=422, detail="That folder name is too long.")
+            state.party["asiair_folder"] = folder or None
+        _save_party_config(state, str(state.party.get("name") or "Star Party"), state.party.get("target"))
+        _push_import(state)
+        return _asiair_body(state)
 
     @app.post("/host/api/network/lan")
     def lan(body: LanBody, request: Request):
@@ -1253,11 +1289,89 @@ def _redeem(state: HostState, token: str, device_name: str, *, presented: str | 
     return redeemed
 
 
+def _party_epoch(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    stamp = getattr(value, "timestamp", None)
+    if not callable(stamp):
+        return None
+    try:
+        return float(stamp())
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _stamp_party_start(state: HostState) -> None:
+    party = state.party
+    if not party or party.get("created_at") is not None:
+        return
+    party["created_at"] = time.time()
+
+
+def _hydrate_import(state: HostState) -> None:
+    """Restore the per-party drive and folder, then tell the puller."""
+    saved = state.config.get("party") if isinstance(state.config.get("party"), dict) else {}
+    party = state.party
+    if party is not None:
+        if not party.get("asiair_drive") and saved.get("asiair_drive"):
+            party["asiair_drive"] = saved.get("asiair_drive")
+        if not party.get("asiair_folder") and saved.get("asiair_folder"):
+            party["asiair_folder"] = saved.get("asiair_folder")
+        if party.get("created_at") is None and saved.get("created_at") is not None:
+            party["created_at"] = saved.get("created_at")
+    _push_import(state)
+
+
+def _push_import(state: HostState) -> None:
+    fn = getattr(state.asiair, "set_import", None)
+    if not callable(fn):
+        return
+    party = state.party or {}
+    if party.get("status") == "closed":
+        party = {}
+    fn(
+        drive=party.get("asiair_drive"),
+        folder=party.get("asiair_folder"),
+        target=party.get("target"),
+        party_start=_party_epoch(party.get("created_at")),
+    )
+
+
+def _asiair_body(state: HostState) -> dict:
+    body = asdict(state.asiair.status())
+    view = getattr(state.asiair, "import_view", None)
+    if callable(view):
+        body.update(view())
+    party = state.party or {}
+    drives = body.get("drives") or []
+    saved = party.get("asiair_drive")
+    if saved and (not drives or any(item.get("id") == saved for item in drives if isinstance(item, dict))):
+        body["drive"] = saved
+    if party.get("asiair_folder"):
+        body["folder"] = party.get("asiair_folder")
+    body.setdefault("drives", [])
+    body.setdefault("folders", [])
+    body.setdefault("drive", None)
+    body.setdefault("folder", None)
+    if party.get("created_at") is not None and body.get("party_start") is None:
+        body["party_start"] = _party_epoch(party.get("created_at"))
+    return body
+
+
 def _save_party_config(state: HostState, name: str, target: Optional[str]) -> None:
     from host.core.config import save_config
     party = dict(state.config.get("party") or {})
     party["name"] = name
     party["target"] = target
+    live = state.party or {}
+    if live.get("created_at") is not None:
+        party["created_at"] = live.get("created_at")
+    if "asiair_drive" in live:
+        party["asiair_drive"] = live.get("asiair_drive")
+    if "asiair_folder" in live:
+        party["asiair_folder"] = live.get("asiair_folder")
     state.config["party"] = party
     save_config(state.config_path, state.config)
     try:

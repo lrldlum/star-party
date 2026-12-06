@@ -18,7 +18,7 @@ import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
 import { frameTypeOfPath, tagFlatDarks } from "../names";
-import { applySession, frameKey, framesAfterStart, whenCaptured } from "../sessionPick";
+import { applySession, frameKey, framesAfterStart, probeShareNames, whenCaptured } from "../sessionPick";
 
 /** Paths of Bias_/Dark_ frames on this ASIAIR that are flat darks (tagFlatDarks at the last listing). */
 let flatDarkPaths: Set<string> = new Set();
@@ -523,6 +523,7 @@ export const asiair = {
       manualHost: manualHost || null,
       manualOnly: !!problem,
       bonjour: browseSmb,
+      shareNames: probeShareNames(),
       onStep: (s) => set({ steps: [...state.steps, s] }),
     });
     if (!found && problem) {

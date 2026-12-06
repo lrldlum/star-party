@@ -7,6 +7,7 @@
 //   GET   /api/targets/search?q=          Messier / NGC / IC / common names / "RA Dec"
 //   GET   /api/targets/guess?object=&plan=&folder=   suggestion from the ASIAIR (FITS OBJECT header, plan, folder)
 import { api } from "./api";
+import { assertPhoneMayHost, isDesktopHostShell } from "./hosting";
 import { sortParties, targetHints, type HintGroup } from "./partyUtils";
 export { partyTitle, sortParties, targetHints } from "./partyUtils";
 
@@ -79,6 +80,7 @@ export async function leaveParty(id: number | string, removeSubs = false) {
 }
 
 export async function renameParty(id: number | string, name: string): Promise<PartySummary> {
+  assertPhoneMayHost(isDesktopHostShell());
   return api(`/api/parties/${encodeURIComponent(String(id))}`, { method: "PATCH", body: JSON.stringify({ name }) });
 }
 
@@ -104,10 +106,12 @@ export async function searchTargets(q: string, limit = 12): Promise<TargetCard[]
 }
 
 export async function createParty(target: TargetPick | null, voting = false, name?: string): Promise<PartySummary> {
+  assertPhoneMayHost(isDesktopHostShell());
   return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, tz_offset_min: new Date().getTimezoneOffset(), ...(name !== undefined ? { name } : {}) }) });
 }
 
 export async function changePartyTarget(id: number | string, target: TargetPick): Promise<PartySummary & { change?: { message: string } }> {
+  assertPhoneMayHost(isDesktopHostShell());
   return api(`/api/parties/${encodeURIComponent(String(id))}`, { method: "PATCH", body: JSON.stringify({ target }) });
 }
 
