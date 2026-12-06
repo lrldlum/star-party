@@ -10,6 +10,7 @@ host (creator) can re-integrate and change the shared stretch.
     POST   /api/stacks/{id}/leave              {"remove_subs": false}  (default keeps subs)
     POST   /api/stacks/{id}/subs               multipart: file, rig
     POST   /api/stacks/{id}/calibration        multipart: kind=bias|dark|flat|darkflat, files[], rig
+    POST   /api/stacks/{id}/calibration/autocal  {"rig", "enabled": true|false|null}  synthetic-cal toggle
     POST   /api/stacks/{id}/integrate          host only
     GET    /api/stacks/{id}/contributions
     GET    /api/stacks/{id}/stretch
@@ -1690,6 +1691,31 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
         info = {"pending": True}
     counts = {k: sum(1 for e in index if e["kind"] == k) for k in sorted(CAL_KINDS)}
     return {**info, "kind": kind, "rig": rig, "added": added, "frames": counts}
+
+
+class AutocalBody(BaseModel):
+    rig: str = "default"
+    rig_id: int | None = None
+    enabled: bool | None = None  # null = auto (on when this rig has no real calibration)
+
+
+@router.post("/{stack_id}/calibration/autocal")
+def set_autocal(stack_id: str, body: AutocalBody, who: dict = Depends(current_member)):
+    """Turn synthetic calibration on, off, or back to auto for the caller's own rig.
+
+    Auto (enabled null) is on when this member/rig has no real bias, dark, flat, or flat dark.
+    Real masters and library reuse still win when the toggle is forced on. The choice is stored
+    on the stack manifest and reported in calibration_state.autocal and the party payload."""
+    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", body.rig or ""):
+        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    s = _open(stack_id)
+    _member_of(s, who)
+    if body.rig_id:
+        body.rig = s.rig_key(who["id"], body.rig, (rig_snapshot_for(who, body.rig_id) or {}).get("rig_id"))
+    try:
+        return s.set_autocal(who["id"], body.rig, body.enabled)
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc))
 
 
 class ReuseBody(BaseModel):
