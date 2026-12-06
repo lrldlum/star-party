@@ -284,25 +284,32 @@ def _solve_astap(luminance, root: Path | None):
     import tempfile
     from astropy.io import fits
     from app.pipeline.platesolve import wcs_from_text
-    directory = Path(tempfile.mkdtemp(prefix="astap-", dir=str(root / "cache") if root else None))
-    fits_path = directory / "field.fits"
-    peak = float(np.nanpercentile(luminance, 99.5))
-    scaled = np.clip(np.asarray(luminance) / max(peak, 1.0) * 50000.0, 0, 65535).astype(np.uint16)
-    fits.writeto(fits_path, scaled, overwrite=True)
+    parent = None
+    if root is not None:
+        parent = root / "cache"
+        parent.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="astap-", dir=str(parent) if parent else None))
     try:
-        subprocess.run(
-            ["astap", "-f", str(fits_path), "-o", str(directory / "field")],
-            capture_output=True, text=True, timeout=40, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        fits_path = directory / "field.fits"
+        peak = float(np.nanpercentile(luminance, 99.5))
+        scaled = np.clip(np.asarray(luminance) / max(peak, 1.0) * 50000.0, 0, 65535).astype(np.uint16)
+        fits.writeto(fits_path, scaled, overwrite=True)
+        try:
+            subprocess.run(
+                ["astap", "-f", str(fits_path), "-o", str(directory / "field")],
+                capture_output=True, text=True, timeout=40, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        for candidate in (directory / "field.wcs", fits_path.with_suffix(".wcs")):
+            if candidate.is_file():
+                try:
+                    return wcs_from_text(candidate.read_text(encoding="latin1", errors="replace"))
+                except Exception:
+                    return None
         return None
-    for candidate in (directory / "field.wcs", fits_path.with_suffix(".wcs")):
-        if candidate.is_file():
-            try:
-                return wcs_from_text(candidate.read_text(encoding="latin1", errors="replace"))
-            except Exception:
-                return None
-    return None
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def _load_cached_wcs(root: Path | None):

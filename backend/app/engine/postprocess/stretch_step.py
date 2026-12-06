@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..stretch import live_autostretch, normalize01
+from ..stretch import live_autostretch, mtf, normalize01
 
 
 def autostretch(image: np.ndarray, step: dict | None = None, context: dict | None = None):
@@ -30,16 +30,19 @@ def autostretch(image: np.ndarray, step: dict | None = None, context: dict | Non
         curved, beta = _arcsinh_color(rgb)
         mode = "arcsinh"
     else:
-        curved, report = live_autostretch(rgb, flatten=False)
-        curved = np.asarray(curved, dtype=np.float32)
+        # One curve for every channel. A per-channel STF re-scales each channel
+        # to the same sky and cancels the colour-calibration gains.
+        curved, _report = _linked_stf(rgb)
         beta = None
         mode = "stf"
-        report.pop("_models", None)
     if saturation != 1.0:
         curved = _saturate(curved, saturation)
     mixed = (1.0 - strength) * base + strength * np.clip(curved, 0, 1)
     mixed = np.clip(mixed, 0, 1).astype(np.float32)
-    detail = {"mode": mode, "strength": strength, "saturation": saturation, "arcsinh_beta": beta}
+    detail = {
+        "mode": mode, "linked": True, "strength": strength,
+        "saturation": saturation, "arcsinh_beta": beta,
+    }
     if mono:
         return mixed[..., 0], detail
     return mixed, detail
@@ -49,6 +52,29 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
     if src.ndim == 2:
         return np.repeat(np.asarray(src, dtype=np.float32)[..., None], 3, axis=2)
     return np.array(src[..., :3], dtype=np.float32, copy=True)
+
+
+def _linked_stf(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
+    """STF measured on luminance and applied to R, G and B together."""
+    finite = np.isfinite(rgb).all(axis=2)
+    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
+    if finite.any():
+        lum = np.where(finite, lum, float(np.median(lum[finite])))
+    else:
+        lum = np.zeros(lum.shape, np.float32)
+    _shown, report = live_autostretch(lum, flatten=False)
+    lo = float(report["lo"][0]) if report["lo"] else 0.0
+    span = max(float(report["span"][0]) if report["span"] else 1.0, 1e-12)
+    black = float(report["black"][0]) if report["black"] else 0.0
+    mid = float(report["midtones"][0]) if report["midtones"] else 0.5
+    filled = np.where(np.isfinite(rgb), rgb, np.float32(lo)).astype(np.float32)
+    x = np.clip((filled - np.float32(lo)) / np.float32(span), 0, 1)
+    y = np.clip((x - np.float32(black)) / np.float32(max(1.0 - black, 1e-9)), 0, 1)
+    out = np.asarray(mtf(mid, y), dtype=np.float32)
+    out[~finite] = np.nan
+    report.pop("_models", None)
+    report["linked"] = True
+    return out, report
 
 
 def _arcsinh_color(rgb: np.ndarray, target: float = 0.18) -> tuple[np.ndarray, float]:

@@ -7,8 +7,10 @@ from pathlib import Path
 
 import numpy as np
 
+from app.engine.postprocess import colorcal
 from app.engine.postprocess.colorcal import photometric_color
 from app.engine.postprocess.gaia import cone
+from app.engine.postprocess.runner import run_chain
 
 
 def _scene():
@@ -100,6 +102,38 @@ def test_gaia_cache_is_used_and_the_network_is_not(tmp_path, monkeypatch):
     rows = cone(ra, dec, radius, cache, network=True)
     assert rows is not None
     assert rows["bp_rp"].tolist() == [0.82]
+
+
+def test_calibrated_and_uncalibrated_stretches_differ():
+    """Fail-before: a per-channel stretch undoes the gains, so both outputs match.
+    Pass-after: the linked stretch keeps the calibration, and the star is less red.
+    """
+    image, positions, _catalog = _scene()
+    raw, _raw_report = run_chain(image, {"steps": {"stretch": {"enabled": True, "strength": 1.0}}})
+    calibrated, report = run_chain(image, {"steps": {
+        "colorcal": {"enabled": True, "strength": 1.0},
+        "stretch": {"enabled": True, "strength": 1.0},
+    }})
+    assert report["ok"] is True
+    assert report["steps"][0]["detail"]["source"] == "star-average"
+    assert report["steps"][1]["detail"]["linked"] is True
+    # The star core clips in both, so the colour that the stretch kept is in the wings.
+    raw_cast = _wb_error(raw, positions)
+    cal_cast = _wb_error(calibrated, positions)
+    assert raw_cast > 0.4
+    assert cal_cast < raw_cast * 0.5
+
+
+def test_astap_creates_the_cache_and_removes_its_temp_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(colorcal.shutil, "which", lambda name: "/usr/bin/astap" if name == "astap" else None)
+    monkeypatch.setattr(colorcal.subprocess, "run", lambda *_a, **_k: None)
+    root = tmp_path / "stack"
+    root.mkdir()
+    lum = np.full((32, 32), 20.0, np.float32)
+    assert colorcal._solve_astap(lum, root) is None
+    cache = root / "cache"
+    assert cache.is_dir()
+    assert list(cache.glob("astap-*")) == []
 
 
 def test_gaia_cache_miss_does_not_raise_when_the_network_fails(tmp_path, monkeypatch):
