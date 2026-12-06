@@ -14,6 +14,9 @@ export function bindLiveView() {
   byId("pp-arcsinh").addEventListener("change", () => saveSteps());
   byId("pp-saturation").addEventListener("input", () => { byId("pp-saturation").dataset.dirty = "1"; });
   byId("pp-saturation").addEventListener("change", () => saveSteps());
+  byId("pp-colorcal").addEventListener("change", () => saveSteps());
+  byId("pp-colorcal-strength").addEventListener("input", () => { byId("pp-colorcal-strength").dataset.dirty = "1"; });
+  byId("pp-colorcal-strength").addEventListener("change", () => saveSteps());
   byId("pp-gradient").addEventListener("change", () => saveSteps());
   byId("pp-gradient-strength").addEventListener("input", () => { byId("pp-gradient-strength").dataset.dirty = "1"; });
   byId("pp-gradient-strength").addEventListener("change", () => saveSteps());
@@ -48,10 +51,13 @@ function fillPostprocess(settings) {
   const steps = settings.steps || {};
   const stretch = steps.stretch || {};
   const gradient = steps.gradient || {};
+  const colorcal = steps.colorcal || {};
   applyView(settings);
   setCheck("pp-stretch", !!stretch.enabled);
   setCheck("pp-arcsinh", !!stretch.arcsinh);
   setNumber("pp-saturation", stretch.saturation, "1");
+  setCheck("pp-colorcal", !!colorcal.enabled);
+  setNumber("pp-colorcal-strength", colorcal.strength, "1");
   setCheck("pp-gradient", !!gradient.enabled);
   setNumber("pp-gradient-strength", gradient.strength, "1");
 }
@@ -71,6 +77,7 @@ function setNumber(id, value, fallback) {
 
 function saveSteps() {
   byId("pp-saturation").dataset.dirty = "0";
+  byId("pp-colorcal-strength").dataset.dirty = "0";
   byId("pp-gradient-strength").dataset.dirty = "0";
   savePostprocess({
     steps: {
@@ -78,6 +85,10 @@ function saveSteps() {
         enabled: byId("pp-stretch").checked,
         arcsinh: byId("pp-arcsinh").checked,
         saturation: Number(byId("pp-saturation").value),
+      },
+      colorcal: {
+        enabled: byId("pp-colorcal").checked,
+        strength: Number(byId("pp-colorcal-strength").value),
       },
       gradient: {
         enabled: byId("pp-gradient").checked,

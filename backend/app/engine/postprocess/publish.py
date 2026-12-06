@@ -97,7 +97,12 @@ def publish_processed(root: Path, *, settings: dict | None = None, force: bool =
     if before is None:
         return {"ran": False, "reason": "no linear stack", "version": int(state.get("version") or 0), "kept": True}
     try:
-        display, report = run_chain(before, cfg, context={"root": str(root), "cache_dir": str(root / "cache" / "gaia")})
+        display, report = run_chain(before, cfg, context={
+            "root": str(root),
+            "cache_dir": str(root / "cache" / "gaia"),
+            "solve": True,
+            "network": True,
+        })
         _write_images(root, display)
         _save_stf(root, report)
     except Exception as exc:
