@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import hmac
 import ipaddress
 import json
 import logging
@@ -876,16 +875,28 @@ def _on_host_computer(scope, host_port: int | None, interfaces: set[str] | None 
     return client_is_this_computer(peer, on_tunnel=False, interfaces=interfaces)
 
 
-def _install_secret_presented(scope) -> bool:
-    """The desktop app's per-install secret. Loopback is already required by the caller."""
-    expected = os.environ.get("STARPARTY_DESKTOP_SECRET") or ""
-    supplied = (_header_map(scope).get("x-starparty-desktop-secret") or "").strip()
-    if not expected or not supplied or len(expected) != len(supplied):
+def _on_desktop_port(scope, desktop_port: int | None) -> bool:
+    """The accept port is the desktop listener. The secret is checked by the route."""
+    if desktop_port is None:
         return False
-    return hmac.compare_digest(supplied, expected)
+    peer, port = _peer_and_port(scope)
+    try:
+        if port is None or int(port) != int(desktop_port):
+            return False
+    except (TypeError, ValueError):
+        return False
+    if peer == "testclient":
+        return True
+    return _loopback(peer)
 
 
-def host_request_blocked(scope, tunnel_port: int | None, host_port: int | None, interfaces: set[str] | None = None) -> bool:
+def host_request_blocked(
+    scope,
+    tunnel_port: int | None,
+    host_port: int | None,
+    interfaces: set[str] | None = None,
+    desktop_port: int | None = None,
+) -> bool:
     """Off-machine host API calls, and unsigned bodies, are refused before the body.
 
     GET /host/api/health and /host/api/public/* stay open: health is the probe,
@@ -900,14 +911,14 @@ def host_request_blocked(scope, tunnel_port: int | None, host_port: int | None, 
         return False
     if path.rstrip("/") == "/host/api/health":
         return False
+    if _on_desktop_port(scope, desktop_port):
+        return False
     if not _on_host_computer(scope, host_port, interfaces):
         return True
     method = (scope.get("method") or "").upper()
     if method not in {"POST", "PUT", "PATCH"}:
         return False
     if method == "POST" and path.rstrip("/") == "/host/api/session":
-        return False
-    if _install_secret_presented(scope):
         return False
     if _presented_token(scope):
         return False
@@ -1019,7 +1030,7 @@ async def _refuse_busy(send, receive, *, reason: str = "busy") -> None:
 
 
 class UploadCap:
-    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None, authorize=None, denial=None, tunnel_port: int | None = None, host_port: int | None = None, interfaces=None) -> None:
+    def __init__(self, app, cap_bytes: int | None = None, max_upload_mb: int | None = None, authorize=None, denial=None, tunnel_port: int | None = None, host_port: int | None = None, interfaces=None, desktop_port: int | None = None) -> None:
         self.app = app
         self.cap_bytes = cap_bytes
         self.max_upload_mb = max_upload_mb
@@ -1027,6 +1038,7 @@ class UploadCap:
         self.denial = denial
         self._tunnel_port = tunnel_port
         self._host_port = host_port
+        self._desktop_port = desktop_port
         self._interfaces = interfaces
 
     def _interface_set(self) -> set[str]:
@@ -1101,6 +1113,9 @@ class UploadCap:
     def _host(self) -> int | None:
         return self._port(self._host_port)
 
+    def _desktop(self) -> int | None:
+        return self._port(self._desktop_port)
+
     def _cap(self, kind: str) -> tuple[int, int] | None:
         if kind == "diag":
             return _DIAG_CAP, 1
@@ -1161,7 +1176,7 @@ class UploadCap:
         method = scope.get("method") or ""
         path = scope.get("path") or ""
         interfaces = self._interface_set()
-        if host_request_blocked(scope, self._tunnel(), self._host(), interfaces):
+        if host_request_blocked(scope, self._tunnel(), self._host(), interfaces, self._desktop()):
             await _send_json(send, 403, "Sign in from the host computer.", close=True)
             return
         kind = _kind(method, path)
@@ -1446,17 +1461,19 @@ class UploadCap:
 
 
 class UploadCapMiddleware:
-    def __init__(self, app, authorize=None, denial=None, tunnel_port: int | None = None, host_port: int | None = None, interfaces=None) -> None:
+    def __init__(self, app, authorize=None, denial=None, tunnel_port: int | None = None, host_port: int | None = None, interfaces=None, desktop_port: int | None = None) -> None:
         self.app = UploadCap(
-            app, authorize=authorize, denial=denial, tunnel_port=tunnel_port, host_port=host_port, interfaces=interfaces,
+            app, authorize=authorize, denial=denial, tunnel_port=tunnel_port, host_port=host_port,
+            interfaces=interfaces, desktop_port=desktop_port,
         )
 
     async def __call__(self, scope, receive, send) -> None:
         await self.app(scope, receive, send)
 
 
-def install_upload_guard(app, authorize=None, denial=None, tunnel_port: int | None = None, host_port: int | None = None, interfaces=None) -> None:
+def install_upload_guard(app, authorize=None, denial=None, tunnel_port: int | None = None, host_port: int | None = None, interfaces=None, desktop_port: int | None = None) -> None:
     app.add_middleware(
         UploadCapMiddleware,
-        authorize=authorize, denial=denial, tunnel_port=tunnel_port, host_port=host_port, interfaces=interfaces,
+        authorize=authorize, denial=denial, tunnel_port=tunnel_port, host_port=host_port,
+        interfaces=interfaces, desktop_port=desktop_port,
     )

@@ -144,6 +144,9 @@ test("one Electron lock, and the host is not a second copy of the app", () => {
   assert.match(src, /createSupervisor/);
   assert.match(src, /loopbackAuthRequest/);
   assert.match(src, /asiairConnectRequest/);
+  assert.match(src, /desktopPortFile/);
+  const child = fs.readFileSync(path.join(HERE, "shell.js"), "utf8");
+  assert.match(child, /STARPARTY_DESKTOP_PORT_FILE/);
   assert.equal(src.includes("host_key"), false);
   assert.equal(src.includes("secrets.json"), false);
 });

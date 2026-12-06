@@ -77,6 +77,44 @@ def test_dashboard_on_the_main_port_rejects_a_desktop_header_behind_a_proxy(tmp_
     assert "Host storage" in signed.text
 
 
+def test_night_filter_covers_avatars_and_badges_on_every_desktop_page(tmp_path, monkeypatch):
+    """Night mode tints photos, badges, and the preview on every desktop page."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app as backend
+    from app.webapp import SPA_ROUTES
+    from host.tests.test_gui_flow import _client
+
+    needles = (
+        'id="redify"',
+        "html.night img",
+        'html.night [data-testid$="-photo"]',
+        'html.night [data-testid$="-badge"]',
+        'html.night [data-testid*="avatar"]',
+        "filter:url(#redify)",
+    )
+    pages = [route.replace("{party_id}", "1").replace("{rest:path}", "subs") for route in SPA_ROUTES]
+    assert "/dashboard" not in pages and len(pages) >= 12
+    web = TestClient(backend)
+    for path in pages:
+        response = web.get(path, headers={"X-StarParty-Desktop": "1"})
+        assert response.status_code == 200, path
+        for needle in needles:
+            assert needle in response.text, (path, needle)
+        assert 'class="night"' not in response.text.split("<body", 1)[-1][:80]
+
+    client = _client(tmp_path, monkeypatch)
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    dash = client.get("/dashboard")
+    assert dash.status_code == 200, dash.status_code
+    for needle in (".red .av", ".red .img", ".red img", "filter:url(#redify)", 'id="redify"'):
+        assert needle in dash.text, needle
+    red = render_view(sample_view("host"), kind="windows", red=True)
+    assert 'data-testid="rig-Leo"' in red and 'data-testid="rig-Rowan"' in red
+    assert 'class="av"' in red
+    assert ".red .av,.red .img,.red img,.red [role=\"img\"]{filter:url(#redify)}" in red
+
+
 def test_red_night_is_a_body_class_and_full_color_is_the_default():
     day = render_view(sample_view(), kind="windows", red=False)
     night = render_view(sample_view(), kind="windows", red=True)

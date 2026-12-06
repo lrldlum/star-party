@@ -238,3 +238,36 @@ def test_put_asiair_persists_the_drive_and_folder_on_the_party(tmp_path: Path):
     assert again["folder"] == "IC 342"
     rejected = client.put("/host/api/asiair", json={"drive": "tape"})
     assert rejected.status_code == 422
+
+
+def test_teardown_stops_a_puller_the_test_left_running(tmp_path: Path):
+    """The scan loop blocks on the stop event. Teardown has to set it.
+
+    This test does not call stop(). The puller sleeps for half a minute. Without
+    the autouse fixture, pytest waits for that non-daemon thread after the summary.
+    """
+    import threading
+
+    from host.asiair.clock import RealClock
+
+    root = tmp_path / "emmc"
+    (root / "Autorun").mkdir(parents=True)
+    transport = FakeTransport({"10.0.0.1": HostBox({"EMMC Images": DirShare(root)})})
+    source = create_source(
+        {"scan_interval_s": 30, "settle_polls": 1, "settle_interval_s": 0, "backfill_minutes": 10},
+        FakePlatform(ssid="ASIAIR_TEST"),
+        tmp_path / "data",
+        tmp_path / "root",
+        transport=transport,
+        clock=RealClock(),
+    )
+    source.start(MemorySink())
+    assert source._thread is not None and source._thread.is_alive()
+    assert any(thread.name == "asiair" and thread.is_alive() and not thread.daemon for thread in threading.enumerate())
+
+
+def test_no_asiair_thread_is_left_after_the_previous_test():
+    import threading
+
+    alive = [thread for thread in threading.enumerate() if thread.name == "asiair" and thread.is_alive()]
+    assert alive == []

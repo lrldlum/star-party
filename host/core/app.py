@@ -27,7 +27,16 @@ from host.core.factories import load_asiair, load_network, load_uploader
 from host.core.invites import GENERIC, InviteBook, InviteError
 from host.core.stubs import NoPrivateAddress
 
-TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray", "cf-visitor", "x-forwarded-for")
+TUNNEL_HEADERS = (
+    "cf-connecting-ip",
+    "cf-ray",
+    "cf-visitor",
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "via",
+    "true-client-ip",
+)
 _STATIC = Path(__file__).resolve().parent / "static"
 
 
@@ -98,6 +107,7 @@ class HostState:
     invites: InviteBook
     party: Optional[dict] = None
     tunnel_origin_port: Optional[int] = None
+    desktop_port: Optional[int] = None
     sessions: dict = field(default_factory=dict)
     guest_frames: int = 0
     version: str = __version__
@@ -607,6 +617,10 @@ def _host_names(state: HostState) -> set[str]:
     if state.tunnel_origin_port:
         allowed.add(f"127.0.0.1:{state.tunnel_origin_port}")
         allowed.add(f"localhost:{state.tunnel_origin_port}")
+    desktop = getattr(state, "desktop_port", None)
+    if isinstance(desktop, int) and desktop > 0:
+        allowed.add(f"127.0.0.1:{desktop}")
+        allowed.add(f"localhost:{desktop}")
     return allowed
 
 
@@ -707,13 +721,42 @@ def _require_same_origin_json(state: HostState, request: Request) -> None:
         raise HTTPException(status_code=403, detail="That page cannot change the host.")
 
 
-def _loopback_install_secret(state: HostState, request: Request) -> bool:
-    """Per-install desktop secret. The child process receives it in the environment.
+def _arrived_port(request: Request) -> int | None:
+    server = request.scope.get("server") or (None, None)
+    try:
+        return int(server[1])
+    except (TypeError, ValueError):
+        return None
 
-    It is accepted only from this computer's loopback. A tunnel hop or another
-    machine still has to use the host key. An empty secret matches nothing.
+
+def _on_desktop_listener(state: HostState, request: Request) -> bool:
+    """True only when the TCP accept was the desktop socket, not the main or tunnel port.
+
+    cloudflared connects to 127.0.0.1 on the main port or its own origin. The Host
+    header is not the boundary: a proxy can send Host: 127.0.0.1:<desktop port>
+    while the accept was somewhere else. Proxy headers are a backstop.
     """
-    if not _browser_is_on_this_computer(state, request):
+    expected = getattr(state, "desktop_port", None)
+    if not isinstance(expected, int) or expected <= 0:
+        return False
+    if _arrived_port(request) != expected:
+        return False
+    if _on_tunnel_origin(state, request):
+        return False
+    for name in TUNNEL_HEADERS:
+        if request.headers.get(name):
+            return False
+    peer = request.client.host if request.client else ""
+    return peer in {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _loopback_install_secret(state: HostState, request: Request) -> bool:
+    """Per-install desktop secret. The child receives it in the environment.
+
+    It is accepted only on the desktop listener. The main port and the tunnel
+    origin ignore it and keep the host-key check. An empty secret matches nothing.
+    """
+    if not _on_desktop_listener(state, request):
         return False
     expected = os.environ.get("STARPARTY_DESKTOP_SECRET") or ""
     supplied = request.headers.get("x-starparty-desktop-secret") or ""
@@ -1363,6 +1406,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         denial=lambda token: state.invites.denial_detail(token),
         tunnel_port=lambda: getattr(state, "tunnel_origin_port", None),
         host_port=lambda: getattr(state, "port", None),
+        desktop_port=lambda: getattr(state, "desktop_port", None),
         interfaces=lambda: _interface_addresses(state),
     )
     from app.dashboard_page import asset_dir

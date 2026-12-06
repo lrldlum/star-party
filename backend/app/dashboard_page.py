@@ -86,6 +86,8 @@ _SHARED = """
 .red .is-off .t1{color:#990000;opacity:1}
 .red .pd{background:#FF0000;box-shadow:none}.red .hole{border-color:#7A0000}.red .up.ok,.red .up.pr,.red .up.mu,.red .up.er{color:#FF0000}
 .red .mbar i{background:#FF0000}.red .hdot{background:#FF0000}
+/* Same redify matrix as the iPhone night shots. Photos, badge art, and the preview. */
+.red .av,.red .img,.red img,.red [role="img"]{filter:url(#redify)}
 button.navbtn,button.nv{font-family:inherit;appearance:none;-webkit-appearance:none;cursor:pointer;text-align:left}
 button.navbtn{color:inherit;background:none;border:0;padding:0;width:100%}
 button.nv{width:100%}

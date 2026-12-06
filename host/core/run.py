@@ -33,7 +33,15 @@ def publish_bound_port(port: int) -> None:
     gets the same port, written by replace so a reader never sees a partial file.
     """
     print(f"ready {int(port)}", flush=True)
-    raw = os.environ.get("STARPARTY_READY_FILE")
+    _publish_port_file(os.environ.get("STARPARTY_READY_FILE"), port)
+
+
+def publish_desktop_port(port: int) -> None:
+    """The Electron shell reads this. cloudflared is not given the path."""
+    _publish_port_file(os.environ.get("STARPARTY_DESKTOP_PORT_FILE"), port)
+
+
+def _publish_port_file(raw: str | None, port: int) -> None:
     if not raw:
         return
     target = Path(raw)
@@ -41,6 +49,16 @@ def publish_bound_port(port: int) -> None:
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(f"{int(port)}\n")
     os.replace(tmp, target)
+
+
+def open_desktop_listener():
+    """A 127.0.0.1 socket the desktop secret may use. None unless this is the desktop child.
+
+    cloudflared is pointed at the main port or at tunnel.origin_port, never at this one.
+    """
+    if os.environ.get("STARPARTY_DESKTOP") != "1":
+        return None
+    return bind_host_socket("127.0.0.1", 0, fallback=False)
 
 
 def raise_open_file_limit() -> None:
@@ -140,6 +158,11 @@ def _prepare(argv: list[str] | None):
         data_dir=data_dir,
     )
     state.log = logger  # type: ignore[attr-defined]
+    desktop_sock = open_desktop_listener()
+    if desktop_sock is not None:
+        state.desktop_port = chosen_port(desktop_sock)
+        state.desktop_socket = desktop_sock  # type: ignore[attr-defined]
+        publish_desktop_port(state.desktop_port)
     app = create_app(state, mount_backend=True)
     return args, app, sock, state
 
@@ -336,6 +359,9 @@ def serve(app, sock, state=None) -> None:
         server.handle_exit = handle_exit  # type: ignore[method-assign]
     listener = None
     sockets = [sock]
+    desktop_sock = getattr(state, "desktop_socket", None) if state is not None else None
+    if desktop_sock is not None:
+        sockets.append(desktop_sock)
     if state is not None:
         listener = LanListener(state, server)
         listener.install()
