@@ -52,12 +52,13 @@ def extract_background(image: np.ndarray, step: dict | None = None, context: dic
                 "relaxed": report["relaxed"],
             })
             continue
-        coef, sky, samples, guard, relaxed = fit
+        coef, sky, samples, guard, relaxed, geom = fit
         report["channels"].append({
             "fitted": True,
             "sky": sky,
             "samples": samples,
             "relaxed": relaxed,
+            "low_samples": samples < 48,
             "guard": None if guard is None else round(float(guard["factor"]), 4),
             "terms": int(coef.size) if isinstance(coef, np.ndarray) else 0,
         })
@@ -65,6 +66,7 @@ def extract_background(image: np.ndarray, step: dict | None = None, context: dic
             y1 = min(h, y0 + STRIP_ROWS)
             model = _evaluate(coef, y0, y1, h, w, order, method)
             delta = model - np.float32(sky)
+            delta = _cap_delta_inside_object(delta, y0, y1, h, w, geom)
             if guard is not None and guard["factor"] < 0.999:
                 delta = delta * _guard_atten(y0, y1, w, guard)
             updated = _subtract(plane[y0:y1], delta, strength)
@@ -74,6 +76,8 @@ def extract_background(image: np.ndarray, step: dict | None = None, context: dic
     if report["channels"] and not any(ch.get("fitted") for ch in report["channels"]):
         report["skipped"] = True
         report["reason"] = "too few sky samples"
+    elif any(ch.get("low_samples") for ch in report["channels"]):
+        report["low_samples"] = True
     if mono:
         return out[..., 0], report
     return out, report
@@ -92,7 +96,9 @@ def _shared_keep(lum: np.ndarray, located: dict, order: int) -> np.ndarray | Non
     finite = np.isfinite(vs)
     if int(finite.sum()) < 8:
         return None
-    coef, keep = _clip_and_fit(xs[finite], ys[finite], vs[finite], order)
+    # A tight clip on a real gradient throws away the corners and leaves a
+    # couple of dozen tiles. Order 3 then bulges through the unsampled middle.
+    coef, keep = _clip_and_fit(xs[finite], ys[finite], vs[finite], order, sigma=3.5, rounds=2)
     if coef is None or int(keep.sum()) < 8:
         return None
     chosen = np.zeros(vs.shape, dtype=bool)
@@ -113,10 +119,10 @@ def _fit_channel(plane: np.ndarray, *, order: int, method: str, strength: float,
     sky = float(np.median(vs[use]))
     guard = _guard_factor(plane, coef, sky, order, located["geom"], strength)
     packed = ("rbf", xs[use], ys[use], vs[use]) if method == "rbf" else coef
-    return packed, sky, int(use.sum()), guard, bool(located["relaxed"])
+    return packed, sky, int(use.sum()), guard, bool(located["relaxed"]), located["geom"]
 
 
-def _sky_locations(plane: np.ndarray, tiles: int = 24, star_sigma: float = 3.0) -> dict | None:
+def _sky_locations(plane: np.ndarray, tiles: int = 48, star_sigma: float = 3.0) -> dict | None:
     """Sky-tile locations from luminance.
 
     Stars are dilated by a few PSF pixels. The object's ellipse is excluded on
@@ -260,7 +266,9 @@ def _object_masks(plane: np.ndarray):
         return None, None, None
     hp = star_work - gaussian_filter(star_work, 2.0)
     hp_mad = 1.4826 * float(np.median(np.abs(hp - np.median(hp))))
-    stars = hp > 5.0 * max(hp_mad, 1e-6)
+    # Float32 dust on a smooth sky has a MAD of zero. Dilating it covers the frame.
+    sky_scale = max(abs(float(np.median(star_work))), 1.0)
+    stars = hp > 5.0 * max(hp_mad, 1e-4 * sky_scale)
     stars = binary_dilation(stars, iterations=max(1, STAR_DILATE_PX // star_factor))
     stars = _upsample_mask(stars, star_factor, h, w)
 
@@ -381,6 +389,29 @@ def _guard_factor(plane, coef, sky: float, order: int, geom, strength: float) ->
 
 def _coords(pixels, n: int) -> np.ndarray:
     return (np.asarray(pixels, dtype=np.float64) / max(n - 1, 1)) * 2.0 - 1.0
+
+
+def _cap_delta_inside_object(delta: np.ndarray, y0: int, y1: int, h: int, w: int, geom: dict | None) -> np.ndarray:
+    """Do not subtract more inside the object than on its rim.
+
+    Samples stop at the ellipse, so a polynomial is free to rise in that hole
+    and dig the centre darker than the corners.
+    """
+    if geom is None:
+        return delta
+    # A mask that covers the frame is the star field, not one galaxy. Capping
+    # it would leave the gradient in place.
+    if geom["ry"] > 0.45 * h or geom["rx"] > 0.45 * w:
+        return delta
+    ys = np.arange(y0, y1, dtype=np.float32)
+    xs = np.arange(w, dtype=np.float32)
+    ell = ((ys[:, None] - geom["cy"]) / geom["ry"]) ** 2 + ((xs[None, :] - geom["cx"]) / geom["rx"]) ** 2
+    rim = (ell >= 0.8) & (ell <= 1.2)
+    inside = ell <= 1.0
+    if int(rim.sum()) < 8 or not np.any(inside):
+        return delta
+    cap = np.float32(np.median(delta[rim]))
+    return np.where(inside, np.minimum(delta, cap), delta).astype(np.float32)
 
 
 def _guard_atten(y0: int, y1: int, w: int, guard: dict) -> np.ndarray:

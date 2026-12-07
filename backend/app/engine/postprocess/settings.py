@@ -16,7 +16,7 @@ from typing import Any, Mapping
 # One entry per step. Later steps are added here as their modules land.
 # ``enabled`` and ``strength`` are on every step. Extra keys are step-specific.
 STEP_DEFAULTS: dict[str, dict] = {
-    "gradient": {"enabled": False, "strength": 1.0, "order": 2, "method": "polynomial"},
+    "gradient": {"enabled": False, "strength": 1.0, "order": 3, "method": "polynomial"},
     "stretch": {"enabled": False, "strength": 1.0, "arcsinh": False, "saturation": 1.0},
 }
 

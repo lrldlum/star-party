@@ -284,6 +284,42 @@ def test_dense_stars_on_a_large_frame_still_fit():
     assert _column_slope(out[..., 0]) < before * 0.35
 
 
+def test_a_bright_centre_is_not_dug_below_the_corners():
+    """A quadratic fit through a masked galaxy bows up in the hole and digs it.
+
+    Fail-before: the centre of the frame comes out darker than the corners.
+    Pass-after: the object stays at least as bright as the corner sky.
+    """
+    h, w = 360, 440
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    x = xx / (w - 1) - 0.5
+    y = yy / (h - 1) - 0.5
+    sky = 1000.0 + 900.0 * (x * x + y * y)
+    r2 = (yy - h / 2.0) ** 2 + (xx - w / 2.0) ** 2
+    galaxy = 500.0 * np.exp(-r2 / (2.0 * 42.0 ** 2))
+    rng = np.random.default_rng(4)
+    plane = (sky + galaxy + rng.normal(0, 3.0, (h, w))).astype(np.float32)
+    image = np.repeat(plane[..., None], 3, axis=2)
+    out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 3, "method": "polynomial"})
+    assert report["channels"][0]["fitted"] is True
+    done = out[..., 0]
+    corners = np.concatenate([
+        done[:36, :36].ravel(), done[:36, -36:].ravel(),
+        done[-36:, :36].ravel(), done[-36:, -36:].ravel(),
+    ])
+    corner = float(np.median(corners))
+    centre = float(np.median(done[h // 2 - 40:h // 2 + 40, w // 2 - 40:w // 2 + 40]))
+    assert centre >= corner
+    shown, _detail = autostretch(out, {"enabled": True, "strength": 1.0})
+    shown_c = shown[..., 1]
+    corner_d = float(np.median(np.concatenate([
+        shown_c[:36, :36].ravel(), shown_c[:36, -36:].ravel(),
+        shown_c[-36:, :36].ravel(), shown_c[-36:, -36:].ravel(),
+    ])))
+    centre_d = float(np.median(shown_c[h // 2 - 40:h // 2 + 40, w // 2 - 40:w // 2 + 40]))
+    assert centre_d >= corner_d
+
+
 def test_channels_share_the_luminance_sky_samples():
     """A chromatic gradient used to keep different tiles per channel.
 
