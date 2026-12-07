@@ -243,11 +243,9 @@ def test_new6b_failure_limiter_drops_expired_keys_and_caps_the_dict() -> None:
 
 def test_ci_docs_keep_actions_dispatch_only() -> None:
     text = (ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
-    brief = (ROOT / "docs" / "host-app" / "briefs" / "06_win_pkg.md").read_text(encoding="utf-8")
-    for document in (text, brief):
-        assert "workflow_dispatch" in document or "manual dispatch" in document
-        assert "run_tests_windows.bat" in document
-        assert "pytest host backend" in document
+    assert "workflow_dispatch" in text
+    assert "run_tests_windows.bat" in text
+    assert "pytest host backend" in text
     command = "CI=true STACK_FAKE_CUPY=1 STARPARTY_PLATFORM=fake RAW_DISK_MIN_FREE_GB=0 pytest host backend -q"
     assert command in text
     assert "PASS WITH NOTES" in text

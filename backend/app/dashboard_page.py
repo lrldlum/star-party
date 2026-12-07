@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 _CSS = Path(__file__).resolve().parent / "static" / "dashboard"
-_ASSETS = Path(__file__).resolve().parents[2] / "docs" / "design" / "phase1" / "html" / "assets"
+_ASSETS = Path(__file__).resolve().parent / "static" / "host" / "assets"
 
 FILTER_ORDER = ("L", "R", "G", "B", "Ha", "OIII", "SII", "OSC", "UV/IR-cut", "L-eXtreme", "Other")
 FCOL = {
@@ -21,6 +21,8 @@ FCOL = {
 _STATUS_COLOR = {"imaging": "var(--acc)", "uploading": "var(--pri)", "idle": "var(--ink3)", "offline": "var(--line2)"}
 _NAV = (
     ("moon", "Tonight", "", "/tonight"),
+    ("sky", "Sky", "", "/static/host/sky.html"),
+    ("bortle", "Bortle", "", "/static/host/bortle.html"),
     ("vote", "Vote", "", "/party/vote"),
     ("live", "Live", "on", "/dashboard"),
     ("array", "Telescopes / Array", "", "/asiair"),
@@ -34,6 +36,8 @@ _NAV = (
 
 _ICONS = {
     "moon": '<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
+    "sky": '<path d="M7 18a4.5 4.5 0 01-.6-8.96A6 6 0 0118 10.5a3.75 3.75 0 01-.5 7.5z"/>',
+    "bortle": '<path d="M12 21s7-5.8 7-11a7 7 0 10-14 0c0 5.2 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
     "vote": '<path d="M4 13l4 4 8-9"/><rect x="3" y="3" width="18" height="18" rx="4"/>',
     "live": '<circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 000 8.4M16.2 7.8a6 6 0 010 8.4M5 5a10 10 0 000 14M19 5a10 10 0 010 14"/>',
     "array": '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
@@ -76,6 +80,7 @@ _SHARED = """
 .fdot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
 .hdot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;background:var(--pri);border:2px solid #0B1520}
 .mbar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}.mbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--pri),var(--pri2))}
+.ratebar{background:rgba(255,122,122,.55)}
 .hostt{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.06em;color:var(--pri);border:1px solid rgba(242,166,94,.5);border-radius:4px;padding:0 4px;line-height:13px;vertical-align:1px}
 .red .sch.ok,.red .sch.pri,.red .sch.mut2{background:#140000;border-color:#4D0000;color:#FF0000}
 /* Offline chip stays readable in red night: #940000 is 58% of full red. The row
@@ -85,7 +90,15 @@ _SHARED = """
 .red .is-off .av,.red .is-off .t3,.red .is-off .c3,.red .is-off .c4,.red .is-off .c5,.red .is-off .c6{opacity:.55}
 .red .is-off .t1{color:#990000;opacity:1}
 .red .pd{background:#FF0000;box-shadow:none}.red .hole{border-color:#7A0000}.red .up.ok,.red .up.pr,.red .up.mu,.red .up.er{color:#FF0000}
-.red .mbar i{background:#FF0000}.red .hdot{background:#FF0000}
+.red .mbar i{background:#FF0000 !important}.red .hdot{background:#FF0000 !important;border-color:#000 !important}
+.red .hostt{color:#FF0000 !important;border-color:#FF0000 !important}
+html.red,body.red{background:#000 !important}
+.red .win,.red .stage{background:#000 !important}
+.red .live,.red .livechip,.red .chip.live{color:#000 !important;background:#FF0000 !important}
+.red .live i,.red .livechip i,.red .chip.live i{background:#000 !important}
+.red .tog.on::after,.red .nv .tg::after{background:#000 !important}
+.red .ratebar{background:#4D0000 !important}
+.red .gchip{color:#FF0000 !important;background:#1F0000 !important;border-color:#4D0000 !important}
 /* Same redify matrix as the iPhone night shots. Photos, badge art, and the preview. */
 .red .av,.red .img,.red img,.red [role="img"]{filter:url(#redify)}
 button.navbtn,button.nv{font-family:inherit;appearance:none;-webkit-appearance:none;cursor:pointer;text-align:left}
@@ -99,8 +112,23 @@ _PAGE_JS = """
   var key="sp-night";
   function on(){try{return localStorage.getItem(key)==="1";}catch(e){return false;}}
   function tell(next){try{if(window.starparty&&window.starparty.setNight)window.starparty.setNight(!!next);}catch(e){}}
-  function apply(next){document.body.classList.toggle("red", next);try{localStorage.setItem(key,next?"1":"0");}catch(e){}tell(next);}
-  if(on()) apply(true); else tell(false);
+  function apply(next){
+    document.documentElement.classList.toggle("red", next);
+    document.body.classList.toggle("red", next);
+    var nv=document.getElementById("night-toggle");
+    if(nv) nv.setAttribute("aria-pressed", next ? "true" : "false");
+    var sky=document.querySelector("[data-href*='sky.html']");
+    if(sky){
+      var href=sky.getAttribute("data-href")||"";
+      var base=href.replace(/([?&])red=1&?/,"$1").replace(/[?&]$/,"");
+      var nextHref=next?base+(base.indexOf("?")>=0?"&":"?")+"red=1":base;
+      sky.setAttribute("data-href", nextHref);
+      sky.setAttribute("onclick", "location.href='"+nextHref+"'");
+    }
+    try{localStorage.setItem(key,next?"1":"0");}catch(e){}
+    tell(next);
+  }
+  apply(on());
   document.querySelectorAll("[data-win]").forEach(function(btn){btn.addEventListener("click",function(){var act=btn.getAttribute("data-win");try{if(window.starparty&&window.starparty.windowControl)window.starparty.windowControl(act);}catch(e){}});});
   var nv=document.getElementById("night-toggle");
   if(nv) nv.addEventListener("click", function(){apply(!document.body.classList.contains("red"));});
@@ -409,6 +437,7 @@ def view_from_payload(payload: dict | None, *, role: str = "host", now: datetime
         age_s = _age(preview.get("updated_at"), now)
     return {
         "name": name,
+        "party_id": party.get("id"),
         "target": target,
         "target_title": title,
         "subtitle": (f"{title} · host dashboard · {n} rigs" if role == "host" else f"Hosted by {(host or {}).get('name') or 'the host'} · {n} rigs · {online} online"),
@@ -541,6 +570,11 @@ def _windows(view: dict, red: bool, assets: str) -> str:
             extra = '<span class="bdg" style="background:var(--live);min-width:auto;height:18px;border-radius:5px;font-size:9.5px;letter-spacing:.06em;padding:0 5px">LIVE</span>'
         if state == "off":
             extra = '<span class="soon">Soon</span>'
+        if icon == "sky":
+            party = view.get("party_id")
+            href = "/static/host/sky.html?" + (f"party={party}&" if party else "") + "embed=1" + ("&red=1" if red else "")
+        if icon == "bortle":
+            href = "/static/host/bortle.html?embed=1"
         href_attr = f' data-href="{_e(href)}"' if href else ""
         nav += f'<button type="button" class="ni navbtn {state}"{href_attr} onclick="{("location.href=\'"+href+"\'" if href else "")}">{_ic(icon)}<span>{_e(label)}</span>{extra}</button>'
     counts = view["counts"]
@@ -556,7 +590,7 @@ def _windows(view: dict, red: bool, assets: str) -> str:
             f'<i style="width:{item["seconds"] / total_s * 100:.2f}%;border-radius:2px;background:var({FCOL.get(item["name"], "--f-other")})"></i>'
             for item in view["filters"]
         )
-    acc_bar = f'<div class="bar" style="height:5px;margin-top:7px;background:rgba(255,122,122,.55)"><i style="width:{0 if rate is None else rate * 100:.1f}%;background:var(--acc)"></i></div>'
+    acc_bar = f'<div class="bar ratebar" style="height:5px;margin-top:7px"><i style="width:{0 if rate is None else rate * 100:.1f}%;background:var(--acc)"></i></div>'
     store = view.get("storage") or {}
     if view["role"] == "host" and store.get("free_gb") is not None:
         storage_v = f'{store["free_gb"]:.1f}<small>GB free</small>'
@@ -691,7 +725,7 @@ def _phone(view: dict, red: bool, assets: str) -> str:
     kv = f'''<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
 <div class="kvi" data-testid="kpi-array-online"><div class="k">Array online</div><div class="v">{("—" if view["empty"] else str(view["online"]))}<small>/ {view["array_size"]}</small></div><div style="display:flex;gap:2px;margin-top:8px">{seg}</div><div class="t3" style="margin-top:6px">{counts["imaging"]} imaging · {counts["uploading"]} uploading<br>{counts["idle"]} idle · {counts["offline"]} offline</div></div>
 <div class="kvi"><div class="k">Integration</div><div class="v">{("—" if view["empty"] else format_hours(view["integration_hours"]))}</div><div style="display:flex;gap:2px;margin-top:8px">{fseg}</div><div class="t3" style="margin-top:6px">accepted · {view["integration_hours"]:.2f} h total</div></div>
-<div class="kvi"><div class="k">Accept rate</div><div class="v">{("—" if rate is None else f"{rate * 100:.1f}")}<small>%</small></div><div class="bar" style="height:5px;margin-top:8px;background:rgba(255,122,122,.55)"><i style="width:{rate_w:.1f}%;background:var(--acc)"></i></div><div class="t3" style="margin-top:6px"><b style="color:var(--acc)">{view["accepted"]} in</b> · <b style="color:var(--err)">{view["rejected"]} rejected</b></div></div>
+<div class="kvi"><div class="k">Accept rate</div><div class="v">{("—" if rate is None else f"{rate * 100:.1f}")}<small>%</small></div><div class="bar ratebar" style="height:5px;margin-top:8px"><i style="width:{rate_w:.1f}%;background:var(--acc)"></i></div><div class="t3" style="margin-top:6px"><b style="color:var(--acc)">{view["accepted"]} in</b> · <b style="color:var(--err)">{view["rejected"]} rejected</b></div></div>
 <div class="kvi" data-testid="kpi-my-hours"><div class="k">My hours</div><div class="v">{my_h}<small>h accepted</small></div><div class="t3" style="margin-top:8px">{my.get("accepted", 0)} in · {my.get("rejected", 0)} rejected · {("—" if my.get("rate") is None else f'{my["rate"]*100:.0f}%')}</div><div class="t3">of {my.get("hours_up", 0):.2f} h uploaded</div></div></div>'''
     mx = max((item["seconds"] for item in view["filters"]), default=1) or 1
     fr = "".join(
@@ -759,7 +793,7 @@ html,body{{width:390px;height:auto!important;overflow:visible!important}}
 <div class="body" style="margin-top:14px">
 <div class="tabs5" data-testid="live-tabs"><button type="button" class="on" data-testid="live-tab-dashboard">{_ic("array")}Dashboard</button><button type="button" data-testid="live-tab-frames">{_ic("masters")}Frames</button><button type="button" data-testid="live-tab-timeline">{_ic("clock")}Timeline</button></div>
 <div class="stage" style="height:224px;margin-top:12px;border-radius:22px"><div class="img" style="background-image:url({_e(preview)});background-position:42% 50%;position:absolute;inset:0"></div>
- <div class="ov" style="left:12px;top:12px"><span class="chip live" style="height:28px;font-weight:800"><i style="width:7px;height:7px;border-radius:50%;background:#fff"></i>{_e(live)}</span></div>
+ <div class="ov" style="left:12px;top:12px"><span class="chip live" style="height:28px;font-weight:800"><i style="width:7px;height:7px;border-radius:50%"></i>{_e(live)}</span></div>
  <div class="ov" style="right:12px;top:12px"><span class="gchip">{_ic("zoom")}Tap to zoom</span></div>
  <div class="ov" style="left:12px;bottom:12px"><span class="gchip" data-testid="preview-age">{_ic("refresh", 2)}{_e(_preview_chip(view))}</span></div>
  <div class="ov" style="right:12px;bottom:12px"><span class="gchip">Asinh · auto</span></div></div>
@@ -773,7 +807,7 @@ html,body{{width:390px;height:auto!important;overflow:visible!important}}
 <div class="card" style="margin-top:8px;padding:2px 16px 6px">{hr}</div>
 <div style="height:110px"></div></div>
 <div class="dock"><div class="row"><div class="bb56">{_ic("back")}<span>Back</span></div><div class="btn s" style="position:relative">{_ic("chat")}Chat{badge}</div><div class="btn p">{_ic("up")}Add subs</div></div></div><div class="hi"></div>
-</div></body></html>'''
+</div>{_PAGE_JS}</body></html>'''
 
 
 def _caption() -> str:

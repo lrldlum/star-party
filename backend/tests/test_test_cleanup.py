@@ -19,6 +19,8 @@ def test_live_targets_are_refused():
     assert r({"DATABASE_URL": "postgresql+psycopg://stack:x@host.docker.internal:5433/stacktogether"})
     assert r({"DATABASE_URL": "postgresql+psycopg://stack:x@127.0.0.1:5432/stacktogether"})
     assert r({"DATA_DIR": "/workspace/astro/data/spool"})
+    assert r({"DATA_DIR": "/tmp/lab/spool"}, markers=("/tmp/lab",))
+    assert r({"DATA_DIR": "/tmp/lab/spool"}, markers=("/other",)) is None
     assert r({"STACKS_DIR": "/workspace/astro/data/spool/stacks"})
     assert r({"DATABASE_URL": "sqlite://"}) is None
     assert r({}) is None

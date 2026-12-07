@@ -18,6 +18,8 @@ test("staged overlay bytes match the current tree", () => {
   const { stageOverlay, OVERLAY_MAP } = require("./overlay");
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "sp-overlay-"));
   const staged = stageOverlay(REPO, dest);
+  const { assertChunksPresent } = require("./overlay");
+  assertChunksPresent(REPO, dest);
   assert.ok(staged.length >= 4);
   const sources = OVERLAY_MAP.map((row) => row[0]);
   assert.ok(sources.includes("host/core/app.py"));
@@ -30,7 +32,12 @@ test("staged overlay bytes match the current tree", () => {
     assert.equal(Buffer.compare(src, out), 0, srcRel);
   }
   const runtime = require("./runtime");
-  assert.deepEqual(runtime.OVERLAY_FILES, OVERLAY_MAP.map((row) => row[1]));
+  const plan = runtime.overlayPlan("C:\\StarParty\\StarPartyHost-60bb9dd3cb5b", dest, OVERLAY_MAP.map((row) => row[1]));
+  assert.ok(plan.length >= 4);
+  assert.ok(plan.some((row) => row.rel.endsWith("host/core/app.py")));
+  assert.ok(plan.some((row) => row.rel.endsWith("static/host/sky.html")));
+  assert.equal(plan.some((row) => row.rel.endsWith("config.json")), false);
+  assert.equal(runtime.preservedRel("app/data/spool/keep.bin"), true);
 });
 
 test("the build stages the overlay and does not ship a saved bundle hash", () => {

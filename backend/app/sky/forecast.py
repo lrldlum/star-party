@@ -8,6 +8,7 @@ from pathlib import Path
 from ..config import get_settings
 from . import cache as C
 from . import ephemeris as E
+from .civil_time import iana_timezone, offset_seconds
 from .score import WEIGHTS, WEIGHT_NOTES, score_hour
 from .sources import ATTRIBUTION, fetch_sources, nearest_step
 
@@ -104,6 +105,7 @@ def build_forecast(
         sky_span = {"windows": [], "moon_rise": None, "moon_set": None,
                     "sun_altitude_deg": None, "moon_altitude_deg": None,
                     "moon_illumination": None, "moon_phase": None, "moon_phase_name": None}
+    zone_name = iana_timezone(float(lat), float(lon))
     hours = []
     for stamp, sky in zip(stamps, sky_rows):
         weather, seeing, transparency, lifted = _merge_hour(stamp, hours_weather, steps)
@@ -128,6 +130,7 @@ def build_forecast(
         spread = None if temp is None or dew is None else round(float(temp) - float(dew), 2)
         hours.append({
             "time": stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "utc_offset_seconds": offset_seconds(zone_name, stamp),
             "cloud_cover": _num(weather.get("cloud_cover")),
             "cloud_cover_low": _num(weather.get("cloud_cover_low")),
             "cloud_cover_mid": _num(weather.get("cloud_cover_mid")),
@@ -152,10 +155,9 @@ def build_forecast(
             "degraded": scored["degraded"] or meteo.get("status") != "ok" or timer.get("status") != "ok",
             "factors": scored["factors"],
         })
-    offset = timedelta(hours=key[1] / 15.0)
     by_night: dict[str, list] = {}
-    for row in hours:
-        local = datetime.strptime(row["time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) + offset
+    for row, stamp in zip(hours, stamps):
+        local = stamp.astimezone(timezone.utc) + timedelta(seconds=row["utc_offset_seconds"])
         by_night.setdefault(local.date().isoformat(), []).append(row)
     summary = []
     for date, rows in by_night.items():
@@ -174,18 +176,26 @@ def build_forecast(
         "7timer": timer.get("status") or "down",
         "ephemeris": ephemeris_status,
     }
+    forecast_degraded = any(v != "ok" for v in source_status.values())
+    if forecast_degraded:
+        for row in summary:
+            row["best_score"] = None
+            row["best_rating"] = "\u2014"
+            row["label"] = "\u2014"
     return {
         "location": {
             "latitude": round(float(lat), 4),
             "longitude": round(float(lon), 4),
             "rounded_latitude": key[0],
             "rounded_longitude": key[1],
+            "timezone": zone_name,
+            "utc_offset_seconds": offset_seconds(zone_name, moment),
         },
         "generated_at": _aware(now).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "nights": nights,
         "cached": from_cache,
         "cache_age_s": round(age, 1),
-        "degraded": any(v != "ok" for v in source_status.values()),
+        "degraded": forecast_degraded,
         "source_status": source_status,
         "source_error": {
             "open_meteo": meteo.get("error"),

@@ -12,10 +12,12 @@ summary. Teardown stops every puller still running.
 from __future__ import annotations
 
 import os
+import tempfile
 
 import pytest
 
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef0123456789abcdef")  # tests only; real deploys must set their own
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="sp-host-data-"))
 
 from host._fcntl_shim import install_fcntl
 

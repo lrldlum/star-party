@@ -30,8 +30,13 @@ LIVE_DATA_MARKERS = ("/workspace/astro/data",)
 PROTECTED_STACK = "fc32ed885bdb"
 
 
-def live_target_refusal(env) -> str | None:
-    """Why this environment would point tests at live data (None if safe). Pure, so it is tested directly."""
+def live_target_refusal(env, markers=None) -> str | None:
+    """Why this environment would point tests at live data (None if safe). Pure, so it is tested directly.
+
+    ``markers`` overrides the built-in live prefixes. Both the path as given and
+    its realpath are checked, so a symlink of /workspace still matches the marker.
+    """
+    marks = tuple(markers) if markers is not None else LIVE_DATA_MARKERS
     db = env.get("DATABASE_URL", "")
     if db and not db.startswith("sqlite") and env.get("SP_TEST_ALLOW_DB") != "1":
         return f"DATABASE_URL is not sqlite ({db.split('@')[-1]}); backend tests never use a real Postgres"
@@ -40,8 +45,10 @@ def live_target_refusal(env) -> str | None:
         if not v:
             continue
         rp = os.path.realpath(v)
-        if any(rp == m or rp.startswith(m + "/") for m in LIVE_DATA_MARKERS):
-            return f"{k}={v} is the live data dir"
+        candidates = [v, rp]
+        for candidate in candidates:
+            if any(candidate == m or candidate.startswith(m.rstrip("/") + "/") for m in marks):
+                return f"{k}={v} is the live data dir"
         if os.path.exists(os.path.join(rp, "stacks", PROTECTED_STACK)) or os.path.exists(os.path.join(rp, PROTECTED_STACK)):
             return f"{k}={v} holds Justin's party-3 stack"
     return None

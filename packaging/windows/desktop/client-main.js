@@ -3,7 +3,8 @@
 // One Windows app. The Python host is a hidden child of this process.
 // A second launch focuses this window. It does not start another Electron.
 
-const { app, BrowserWindow, dialog, ipcMain, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, session, Tray, Menu } = require("electron");
+const crypto = require("node:crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -18,6 +19,7 @@ app.setAppUserModelId(client.APP_ID);
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
 let win = null;
+let tray = null;
 let quitting = false;
 let supervisor = null;
 let startedByUs = false;
@@ -104,15 +106,25 @@ function findRuntimeDir() {
   );
 }
 
+function listOverlay(dir, prefix, out) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const name of names) {
+    const abs = path.join(dir, name);
+    const rel = (prefix ? prefix + "/" : "") + name;
+    let stat;
+    try { stat = fs.statSync(abs); } catch { continue; }
+    if (stat.isDirectory()) listOverlay(abs, rel, out);
+    else if (!runtime.preservedRel(rel)) out.push(rel);
+  }
+}
+
 function applyOverlay(runtimeDir) {
   const overlayDir = path.join(__dirname, "overlay");
-  if (!fs.existsSync(overlayDir)) return;
-  for (const row of runtime.overlayPlan(runtimeDir, overlayDir)) {
-    if (!fs.existsSync(row.from)) continue;
-    fs.mkdirSync(path.dirname(row.to), { recursive: true });
-    if (fs.existsSync(row.to) && !fs.existsSync(row.backup)) fs.copyFileSync(row.to, row.backup);
-    fs.copyFileSync(row.from, row.to);
-  }
+  if (!fs.existsSync(overlayDir)) return { ok: true, skipped: true };
+  const result = runtime.applyHostUpdate(runtimeDir, overlayDir);
+  if (!result.ok) fail(result.message || "couldn't update the host");
+  return result;
 }
 
 async function healthOk(port) {
@@ -141,13 +153,34 @@ async function whenHealthy(portGuess, readyFile) {
   throw new Error("host-timeout");
 }
 
-function attachDesktopHeader(port) {
-  const filter = { urls: ["http://127.0.0.1:" + port + "/*", "http://localhost:" + port + "/*"] };
-  session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+function attachDesktopHeader(mainPort, desktopPort, installSecret) {
+  const mainFilter = { urls: ["http://127.0.0.1:" + mainPort + "/*", "http://localhost:" + mainPort + "/*"] };
+  session.defaultSession.webRequest.onBeforeSendHeaders(mainFilter, (details, callback) => {
     const headers = details.requestHeaders;
     headers["X-StarParty-Desktop"] = "1";
+    delete headers["X-StarParty-Desktop-Secret"];
+    delete headers["x-starparty-desktop-secret"];
     callback({ requestHeaders: headers });
   });
+  const deskFilter = { urls: ["http://127.0.0.1:" + desktopPort + "/*", "http://localhost:" + desktopPort + "/*"] };
+  session.defaultSession.webRequest.onBeforeSendHeaders(deskFilter, (details, callback) => {
+    const headers = details.requestHeaders;
+    headers["X-StarParty-Desktop"] = "1";
+    headers["X-StarParty-Desktop-Secret"] = installSecret;
+    callback({ requestHeaders: headers });
+  });
+}
+
+async function clearSignIn() {
+  try {
+    const cookies = await session.defaultSession.cookies.get({});
+    for (const cookie of cookies) {
+      if (cookie.name !== "st_session" && cookie.name !== "st_boot") continue;
+      const host = String(cookie.domain || "127.0.0.1").replace(/^\./, "");
+      const url = (cookie.secure ? "https://" : "http://") + host + (cookie.path || "/");
+      await session.defaultSession.cookies.remove(url, cookie.name);
+    }
+  } catch { /* the dialog still asks them to sign in */ }
 }
 
 async function injectSession(origin, token) {
@@ -157,17 +190,37 @@ async function injectSession(origin, token) {
     value: token,
     path: "/",
     sameSite: "lax",
+    httpOnly: false,
   });
+  await session.defaultSession.cookies.set({
+    url: origin + "/",
+    name: "st_session",
+    value: token,
+    path: "/",
+    sameSite: "lax",
+    httpOnly: true,
+  });
+}
+
+async function desktopAlive(port) {
+  const challenge = crypto.randomBytes(16).toString("hex");
+  const hit = await httpGet(runtime.healthUrl(port) + "?challenge=" + encodeURIComponent(challenge));
+  if (!hit || hit.status !== 200) return false;
+  try {
+    return runtime.healthMacOk(JSON.parse(hit.body), secret, challenge, port);
+  } catch {
+    return false;
+  }
 }
 
 async function waitForPortFile(file, budgetMs = 180000) {
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
     if (quitting) throw new Error("quitting");
-    try {
-      const port = runtime.readReadyPort(fs.readFileSync(file, "utf8"));
-      if (port) return port;
-    } catch { /* the host has not published the desktop listener yet */ }
+    let text = "";
+    try { text = fs.readFileSync(file, "utf8"); } catch { text = ""; }
+    const candidate = runtime.readReadyPort(text);
+    if (candidate && await desktopAlive(candidate)) return candidate;
     await sleep(200);
   }
   throw new Error("desktop-port");
@@ -183,13 +236,14 @@ async function signInAndConnect(port, desktopPort) {
   try { token = JSON.parse(auth.body).token; } catch { token = ""; }
   if (!token) throw new Error("auth");
   await injectSession(origin, token);
-  attachDesktopHeader(port);
+  await injectSession(desktopOrigin, token);
+  attachDesktopHeader(port, desktopPort, secret);
   if (shell.shouldConnect(connectState, true)) {
     const spec = shell.asiairConnectRequest(desktopOrigin, secret);
     await postJson(spec.url, spec.headers, spec.body);
   }
   if (win && !quitting) {
-    await win.loadURL(origin + "/dashboard");
+    await win.loadURL(desktopOrigin + "/host/dashboard");
     win.setTitle("Star Party");
   }
 }
@@ -282,7 +336,7 @@ async function boot() {
       fail(runtime.MISSING_RUNTIME);
       return;
     }
-    applyOverlay(runtimeDir);
+    if (!applyOverlay(runtimeDir).ok) return;
     try { fs.rmSync(readyFile, { force: true }); } catch { /* none */ }
     try { fs.rmSync(desktopPortFile, { force: true }); } catch { /* none */ }
     const spec = shell.hostChildSpec({
@@ -298,6 +352,7 @@ async function boot() {
       spawn(command, args, options) {
         const child = spawn(command, args, options);
         child.on("exit", () => {
+          try { fs.rmSync(desktopPortFile, { force: true }); } catch { /* already gone */ }
           if (quitting || !attached) return;
           shell.noteCrash(connectState);
           setTimeout(() => {
@@ -328,11 +383,54 @@ async function boot() {
   }
 }
 
+function openTray(runtimeDir) {
+  if (!ICON || tray) return;
+  try { tray = new Tray(ICON); } catch { return; }
+  tray.setToolTip(runtime.trayTooltip(!!startedByUs));
+  tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: "Restore previous host",
+      click() {
+        const result = runtimeDir ? runtime.restoreHost(runtimeDir) : { ok: false };
+        const lines = [];
+        if (result.ok) {
+          lines.push("Restored the previous host files. Sign in again.");
+          clearSignIn();
+        } else lines.push(result.message || "Restore failed.");
+        if (result.warnings && result.warnings.length) lines.push(result.warnings[0]);
+        dialog.showMessageBox({ message: lines.join("\n") });
+      },
+    },
+    {
+      label: "Quit",
+      click() {
+        quitting = true;
+        if (startedByUs && supervisor) supervisor.stop();
+        app.quit();
+      },
+    },
+  ]));
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
-  app.whenReady().then(boot);
+  app.whenReady().then(() => {
+    if (process.argv.includes("--restore-host")) {
+      const dir = findRuntimeDir();
+      const result = dir ? runtime.restoreHost(dir) : { ok: false, message: runtime.MISSING_RUNTIME };
+      if (result.ok) clearSignIn();
+      const extra = result.warnings && result.warnings.length ? "\n" + result.warnings[0] : "";
+      dialog.showMessageBox({
+        message: (result.ok ? "Restored the previous host files. Sign in again." : (result.message || "Restore failed.")) + extra,
+      }).finally(() => app.quit());
+      return;
+    }
+    boot().then(() => {
+      try { openTray(findRuntimeDir()); } catch { /* the window still works without a tray */ }
+    });
+  });
   app.on("before-quit", () => {
     quitting = true;
     if (startedByUs && supervisor) supervisor.stop();

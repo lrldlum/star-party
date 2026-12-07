@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import hmac
 import ipaddress
 import logging
@@ -827,11 +828,30 @@ def _too_many(retry: float) -> HTTPException:
     )
 
 
+def _fresh_backend_app() -> FastAPI:
+    """Backend routes on a new FastAPI. Never mutates the process-wide app.main.app.
+
+    A second create_app (the uploader stream test, after another test has already
+    started the singleton) cannot add middleware to an app that has started.
+    """
+    import app.main as backend
+
+    if not hasattr(backend, "_pristine_routes"):
+        backend._pristine_routes = tuple(backend.app.router.routes)
+        backend._pristine_middleware = tuple(backend.app.user_middleware)
+        backend._pristine_handlers = dict(backend.app.exception_handlers)
+    fresh = FastAPI(title="StackTogether", docs_url=None, redoc_url=None, openapi_url=None)
+    fresh.router.routes.extend(backend._pristine_routes)
+    fresh.user_middleware = list(backend._pristine_middleware)
+    fresh.exception_handlers.update(backend._pristine_handlers)
+    return fresh
+
+
 def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     if mount_backend:
         from app.config import get_settings
         get_settings.cache_clear()
-        from app.main import app
+        app = _fresh_backend_app()
     else:
         app = FastAPI(title="Star Party Host", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -855,7 +875,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         retry = public.hit(_public_rate_key(state, request))
         if retry is not None:
             raise _too_many(retry)
-        return {
+        body = {
             "ok": True,
             "app": "starparty-host",
             "version": state.version,
@@ -863,6 +883,16 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "mode": "host",
             "network": {"port": state.port},
         }
+        nonce = getattr(state, "desktop_nonce", None)
+        desk_secret = os.environ.get("STARPARTY_DESKTOP_SECRET") or ""
+        challenge = (request.query_params.get("challenge") or "").strip()
+        if _on_desktop_listener(state, request) and challenge and nonce and desk_secret:
+            listener = int(getattr(state, "desktop_port", 0) or 0)
+            body["desktop_nonce"] = nonce
+            body["desktop_port"] = listener
+            material = challenge + str(nonce) + str(listener)
+            body["desktop_mac"] = hmac.new(desk_secret.encode(), material.encode(), hashlib.sha256).hexdigest()
+        return body
 
     @app.post("/api/auth/desktop")
     def desktop_session(body: DesktopAuthBody, request: Request, response: Response):
@@ -881,7 +911,12 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             raise HTTPException(status_code=403, detail="The host page is only available on this computer.")
         ip = _client_ip(request)
         install = _loopback_install_secret(state, request)
-        if not install and (not body.key or not _same(body.key, state.secrets["host_key"])):
+        # A wrong install secret must not spend the host-key lockout. Three bad
+        # guesses from 127.0.0.1 would otherwise lock the person at this computer.
+        if _on_desktop_listener(state, request) and request.headers.get("x-starparty-desktop-secret"):
+            if not install:
+                raise HTTPException(status_code=401, detail="That install secret does not match.")
+        elif not install and (not body.key or not _same(body.key, state.secrets["host_key"])):
             retry = failures.hit(ip)
             if retry is not None:
                 raise _too_many(retry)
@@ -980,7 +1015,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         created["links"] = state.network.invite_links(created["token"])
         return created
 
-    @app.get("/dashboard")
+    @app.get("/host/dashboard")
     def dashboard_page(request: Request):
         """Windows host dashboard, or the phone layout with ?layout=phone.
 
@@ -998,6 +1033,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         red = request.query_params.get("night") == "1"
         page = render_dashboard(payload, kind=kind, red=red, asset_prefix="/dashboard-assets")
         return HTMLResponse(page)
+
+    if not mount_backend:
+        app.add_api_route("/dashboard", dashboard_page, methods=["GET"])
 
     @app.put("/host/api/party")
     def put_party(body: PartyBody, request: Request):

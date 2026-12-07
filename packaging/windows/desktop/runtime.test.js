@@ -1,7 +1,9 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const runtime = require("./runtime");
@@ -65,6 +67,123 @@ test("Windows occlusion is off so the window is not painted black", () => {
   assert.ok(at >= 0);
   const next = src.slice(at, src.indexOf("\n", at) + 120);
   assert.match(next, /app\.commandLine\.appendSwitch\("disable-features", "CalculateNativeWinOcclusion"\)/);
+});
+
+test("a stale desktop port is ignored until it answers", () => {
+  assert.equal(runtime.chooseDesktopPort("43111", () => false), null);
+  assert.equal(runtime.chooseDesktopPort("not-a-port", () => true), null);
+  assert.equal(runtime.chooseDesktopPort("43111", () => true), 43111);
+});
+
+test("preserve is case-insensitive and long Windows paths get the prefix", () => {
+  assert.equal(runtime.preservedRel("App/DATA/Spool/KEEP.BIN"), true);
+  assert.equal(runtime.preservedRel("python/Lib/site-packages/CONFIG.JSON"), true);
+  const long = "C:\\" + "a".repeat(250) + "\\app.py";
+  assert.equal(runtime.winLongPath(long, "win32").startsWith("\\\\?\\"), true);
+  assert.equal(runtime.winLongPath("C:\\short\\app.py", "win32"), "C:\\short\\app.py");
+});
+
+test("the health mac binds a fresh challenge to the nonce", () => {
+  const secret = "install-secret";
+  const nonce = "nonce-1";
+  const challenge = "challenge-a";
+  const mac = crypto.createHmac("sha256", secret).update(challenge + nonce + "43111").digest("hex");
+  const body = { app: "starparty-host", desktop_nonce: nonce, desktop_port: 43111, desktop_mac: mac };
+  assert.equal(runtime.healthMacOk(body, secret, challenge, 43111), true);
+  assert.equal(runtime.healthMacOk(body, secret, "challenge-b", 43111), false);
+  assert.equal(runtime.healthMacOk(body, secret, challenge, 1), false);
+  assert.equal(runtime.healthMacOk({ app: "other", desktop_nonce: nonce, desktop_mac: mac }, secret, challenge), false);
+  assert.equal(runtime.healthMacOk({ ok: true }, secret, challenge), false);
+});
+
+test("applyHostUpdate swaps once, skips the same version, and restores", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-apply-"));
+  const overlay = path.join(root, "overlay");
+  const host = path.join(root, "host");
+  fs.mkdirSync(path.join(overlay, "app"), { recursive: true });
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.writeFileSync(path.join(overlay, "VERSION.txt"), "v1\n");
+  fs.writeFileSync(path.join(overlay, "app", "new.py"), "new\n");
+  fs.writeFileSync(path.join(host, "app", "old.py"), "old\n");
+  fs.writeFileSync(path.join(overlay, "app", "old.py"), "replaced\n");
+  fs.writeFileSync(path.join(host, "config.json"), "{\"keep\":1}\n");
+  const first = runtime.applyHostUpdate(host, overlay, { version: "v1" });
+  assert.equal(first.ok, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py"), "utf8"), "replaced\n");
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py.sp-previous"), "utf8"), "old\n");
+  assert.equal(fs.readFileSync(path.join(host, "config.json"), "utf8"), "{\"keep\":1}\n");
+  fs.chmodSync(path.join(host, "app", "old.py"), 0o444);
+  const second = runtime.applyHostUpdate(host, overlay, { version: "v1" });
+  assert.equal(second.skipped, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py.sp-previous"), "utf8"), "old\n");
+  const restored = runtime.restoreHost(host);
+  assert.equal(restored.ok, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py"), "utf8"), "old\n");
+  assert.equal(fs.existsSync(path.join(host, "app", "new.py")), false);
+  const again = runtime.applyHostUpdate(host, overlay, { version: "v1" });
+  assert.equal(again.skipped, true);
+});
+
+test("a failed second update rolls back to the first, not the original package", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-rollback-"));
+  const host = path.join(root, "host");
+  const v1 = path.join(root, "v1");
+  const v2 = path.join(root, "v2");
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.mkdirSync(path.join(v1, "app"), { recursive: true });
+  fs.mkdirSync(path.join(v2, "app"), { recursive: true });
+  fs.writeFileSync(path.join(host, "app", "a.py"), "base\n");
+  fs.writeFileSync(path.join(v1, "app", "a.py"), "v1\n");
+  fs.writeFileSync(path.join(v1, "app", "b.py"), "v1b\n");
+  fs.writeFileSync(path.join(v2, "app", "a.py"), "v2\n");
+  fs.writeFileSync(path.join(v2, "app", "b.py"), "v2b\n");
+  assert.equal(runtime.applyHostUpdate(host, v1, { version: "v1" }).ok, true);
+  fs.rmSync(path.join(host, "app", "b.py"));
+  fs.mkdirSync(path.join(host, "app", "b.py"));
+  const failed = runtime.applyHostUpdate(host, v2, { version: "v2" });
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /couldn't update/);
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py"), "utf8"), "v1\n");
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py.sp-previous"), "utf8"), "base\n");
+  assert.equal(fs.existsSync(path.join(host, ".sp-journal.json")), false);
+  assert.match(failed.message, /app\/b\.py/);
+});
+
+test("a failed update does not leave a new .sp-previous behind", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-stray-"));
+  const host = path.join(root, "host");
+  const overlay = path.join(root, "overlay");
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.mkdirSync(path.join(overlay, "app"), { recursive: true });
+  fs.writeFileSync(path.join(host, "app", "a.py"), "current\n");
+  fs.writeFileSync(path.join(overlay, "app", "a.py"), "next\n");
+  fs.writeFileSync(path.join(overlay, "app", "b.py"), "next\n");
+  fs.mkdirSync(path.join(host, "app", "b.py"));
+  const failed = runtime.applyHostUpdate(host, overlay, { version: "v2" });
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /app\/b\.py/);
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py"), "utf8"), "current\n");
+  assert.equal(fs.existsSync(path.join(host, "app", "a.py.sp-previous")), false);
+});
+
+test("a journal left by a crash is replayed before the next update", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-journal-"));
+  const host = path.join(root, "host");
+  const overlay = path.join(root, "overlay");
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.mkdirSync(path.join(overlay, "app"), { recursive: true });
+  fs.writeFileSync(path.join(host, "app", "a.py"), "good\n");
+  fs.writeFileSync(path.join(host, "app", "a.py.sp-run"), "good\n");
+  fs.writeFileSync(path.join(host, "app", "a.py"), "partial\n");
+  fs.writeFileSync(path.join(host, ".sp-journal.json"), JSON.stringify({
+    current: "app/a.py",
+    steps: [{ rel: "app/a.py", added: false, backup: path.join(host, "app", "a.py.sp-run"), phase: "copying" }],
+  }));
+  fs.writeFileSync(path.join(overlay, "app", "a.py"), "next\n");
+  const result = runtime.applyHostUpdate(host, overlay, { version: "v9" });
+  assert.equal(result.ok, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py"), "utf8"), "next\n");
+  assert.equal(fs.existsSync(path.join(host, ".sp-journal.json")), false);
 });
 
 test("tray text says Quit stops a host this app started", () => {

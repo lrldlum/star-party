@@ -14,6 +14,13 @@ fi
 OVERLAY="$HERE/overlay"
 rm -rf "$OVERLAY"
 node overlay.js "$ROOT" "$OVERLAY"
+git -C "$ROOT" rev-parse HEAD > "$OVERLAY/VERSION.txt"
+# sspilib only. smbprotocol, cryptography and pyspnego stay at the versions
+# already in the TUF package. --no-deps keeps this from upgrading them.
+python3 -m pip install --target "$OVERLAY/python/Lib/site-packages" \
+  --platform win_amd64 --python-version 312 --implementation cp --only-binary=:all: \
+  --no-deps --no-compile 'sspilib==0.6.0'
+rm -rf "$OVERLAY/python/Lib/site-packages/bin" "$OVERLAY/python/Lib/site-packages"/__pycache__
 
 if [ ! -d node_modules/electron ]; then
   npm install --no-audit --no-fund
@@ -35,15 +42,42 @@ npx electron-packager . StarParty \
   --ignore=shot\\.js \
   --ignore=installer\\.nsi \
   --ignore=build_installer \
+  --ignore=build_client \
+  --ignore=/main\\.js$ \
+  --ignore=client-preload\\.js \
+  --ignore=\\.test\\.js$ \
+  --ignore=shot_fixture \
+  --ignore=installer-client\\.nsi \
+  --ignore=\\.gitignore$ \
+  --ignore=SHA256SUMS \
   --ignore=runtime\\.test\\.js
 mv win-unpacked-stage/StarParty-win32-x64 win-unpacked
 cp -f starparty.ico starparty.png win-unpacked/
+python3 - << PY
+import hashlib
+from pathlib import Path
+here = Path(r"$HERE")
+app = here / "win-unpacked" / "StarParty.exe"
+digest = hashlib.sha256(app.read_bytes()).hexdigest()
+target = here / "win-unpacked" / "resources" / "app" / "SHA256SUMS.txt"
+target.parent.mkdir(parents=True, exist_ok=True)
+target.write_text(f"{digest}  StarParty.exe\n", encoding="utf-8")
+print(f"INAPP SHA256 StarParty.exe {digest}")
+PY
 rmdir win-unpacked-stage 2>/dev/null || rm -rf win-unpacked-stage
 makensis installer.nsi
-python3 - << 'PY'
+python3 - << PY
 import hashlib, pathlib
-p = pathlib.Path("/agent/repos/star-party/packaging/windows/desktop/StarPartySetup.exe")
-digest = hashlib.sha256(p.read_bytes()).hexdigest()
-print(f"BYTES {p.stat().st_size}")
-print(f"SHA256 {digest}")
+here = pathlib.Path(r"$HERE")
+setup = here / "StarPartySetup.exe"
+app = here / "win-unpacked" / "StarParty.exe"
+lines = []
+for path in (setup, app):
+    if not path.is_file():
+        continue
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    lines.append(f"{digest}  {path.name}")
+    print(f"BYTES {path.name} {path.stat().st_size}")
+    print(f"SHA256 {path.name} {digest}")
+(here / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
