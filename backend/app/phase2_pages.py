@@ -44,14 +44,20 @@ _CSS = """
 .bar.ok i{background:var(--acc)}
 .rowline{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
 .rowline:first-of-type{border-top:0}
-.tog{width:36px;height:22px;border-radius:11px;background:var(--acc);position:relative;flex:none}
+.tog{width:36px;height:22px;border-radius:11px;background:var(--acc);position:relative;flex:none;box-sizing:border-box}
 .tog.off{background:var(--surf3);border:1px solid var(--line2)}
-.tog u{position:absolute;top:3px;right:3px;width:16px;height:16px;border-radius:8px;background:#fff}
-.tog.off u{right:auto;left:3px;background:var(--ink3)}
+.tog::after{content:none}
+.tog .kn{position:absolute;top:2px;right:2px;width:16px;height:16px;border-radius:8px;background:#fff;display:block}
+.tog.off .kn{right:auto;left:2px}
 .seg{display:flex;gap:8px}
 .seg button{flex:1;height:42px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink2);font-weight:700}
 .seg button.on{border-color:var(--pri-line);color:var(--pri);background:var(--pri-bg)}
 .req{display:flex;align-items:center;gap:10px;padding:8px 0}
+.req.stack{flex-direction:column;align-items:stretch;gap:8px}
+.reqtop{display:flex;align-items:center;gap:10px;min-width:0}
+.reqtop .who{flex:1;min-width:0}
+.reqsub{color:var(--ink3);font-size:12px;padding-left:38px}
+.reqacts{display:flex;justify-content:flex-end;gap:8px}
 .av{width:28px;height:28px;border-radius:14px;background:var(--surf3);display:grid;place-items:center;font-size:11px;font-weight:800;flex:none}
 .chip{font-size:11px;font-weight:700;border-radius:8px;padding:2px 6px;border:1px solid var(--line2);color:var(--ink2)}
 .btn{height:36px;border-radius:18px;padding:0 14px;font-weight:750;border:1px solid transparent}
@@ -62,7 +68,9 @@ _CSS = """
 .matrix th,.matrix td{padding:6px 4px;border-top:1px solid var(--line);text-align:center;color:var(--ink2)}
 .matrix th:first-child,.matrix td:first-child{text-align:left;color:var(--ink)}
 .okc{color:var(--acc)}.noc{color:var(--ink3)}
-.cand{display:grid;grid-template-columns:minmax(220px,1.7fr) repeat(4,minmax(68px,1fr)) 72px 88px 108px;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.votesplit{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:start}
+.votesplit>*{min-width:0}
+.cand{display:grid;grid-template-columns:minmax(156px,1.6fr) repeat(4,minmax(44px,1fr)) 52px 40px 112px;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
 .cand .nm,.cand .nm b{white-space:nowrap}
 .cand.head{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);font-weight:750}
 .cand.head span{text-align:center;line-height:1.2}
@@ -178,12 +186,19 @@ def _settings_body(view: dict, kind: str) -> str:
     if requests:
         req_html = ""
         for person in requests:
-            req_html += (
-                f'<div class="req" data-testid="join-request"><div class="av">{_e(person["initials"])}</div>'
-                f'<div style="flex:1;min-width:0"><div class="who"><b>{_e(person["name"])}</b><span class="chip">{_e(person["role"])}</span></div>'
-                f'<div style="color:var(--ink3);font-size:12px">{_e(person["detail"])}</div></div>'
-                f'<button class="btn bad" type="button">Deny</button><button class="btn p" type="button">Approve</button></div>'
-            )
+            who = f'<div class="who"><b>{_e(person["name"])}</b><span class="chip">{_e(person["role"])}</span></div>'
+            actions = '<button class="btn bad" type="button">Deny</button><button class="btn p" type="button">Approve</button>'
+            if kind == "phone":
+                req_html += (
+                    f'<div class="req stack" data-testid="join-request"><div class="reqtop"><div class="av">{_e(person["initials"])}</div>{who}</div>'
+                    f'<div class="reqsub">{_e(person["detail"])}</div><div class="reqacts">{actions}</div></div>'
+                )
+            else:
+                req_html += (
+                    f'<div class="req" data-testid="join-request"><div class="av">{_e(person["initials"])}</div>'
+                    f'<div style="flex:1;min-width:0">{who}'
+                    f'<div style="color:var(--ink3);font-size:12px">{_e(person["detail"])}</div></div>{actions}</div>'
+                )
     else:
         req_html = '<div style="color:var(--ink3)">No one is waiting.</div>'
     approval = view.get("approval") or "host"
@@ -216,17 +231,17 @@ def _settings_body(view: dict, kind: str) -> str:
 <div class="rowline"><div style="flex:1"><b>Spectators</b><div style="color:var(--ink3);font-size:12px">Watch and chat. No upload.</div>
 <div class="bar ok"><i style="width:{min(100, spec_used / max(spec_max, 1) * 100):.0f}%"></i></div></div>
 <div class="step"><button type="button">−</button><b>{spec_max}</b><button type="button">+</button></div></div>
-<div class="rowline"><div style="flex:1">Waitlist when full</div><div class="tog {"off" if not view.get("waitlist") else ""}"><u></u></div></div>
+<div class="rowline"><div style="flex:1">Waitlist when full</div><div class="tog {"off" if not view.get("waitlist") else ""}"><span class="kn"></span></div></div>
 </div>
 <div class="card"><h3>Join terms</h3><div style="font-size:13.5px;line-height:20px;color:var(--ink2);white-space:pre-wrap">{_e(terms)}</div>
-<div class="rowline"><div style="flex:1">Members must accept before joining</div><div class="tog {"off" if not view.get("must_accept") else ""}"><u></u></div></div>
+<div class="rowline"><div style="flex:1">Members must accept before joining</div><div class="tog {"off" if not view.get("must_accept") else ""}"><span class="kn"></span></div></div>
 <div style="font-size:12px;color:var(--ink3)">Remote control stays off. The ASIAIR is read-only.</div></div>
 </div>
 <div class="col">
 <div class="card"><h3>Join approval</h3><div class="seg">
 <button type="button" class="{"on" if approval == "auto" else ""}">Auto-approve</button>
 <button type="button" class="{"on" if approval == "host" else ""}">Host approves</button></div>
-<div class="rowline"><div style="flex:1">Let the co-host approve too</div><div class="tog {"off" if not view.get("cohost_can_approve", True) else ""}"><u></u></div></div></div>
+<div class="rowline"><div style="flex:1">Let the co-host approve too</div><div class="tog {"off" if not view.get("cohost_can_approve", True) else ""}"><span class="kn"></span></div></div></div>
 <div class="card" data-testid="pending-requests"><h3>Pending requests</h3>{req_html}</div>
 <div class="card"><h3>Roles</h3>
 <table class="matrix"><tr><th>Can…</th><th>Host</th><th>Co-host</th><th>Contributor</th><th>Spectator</th></tr>
@@ -253,6 +268,24 @@ def format_countdown(closes_at: datetime | None, now: datetime, *, closed: bool 
     return {"label": "Voting closes in", "clock": clock, "detail": closes_at.strftime("closes %H:%M UTC"), "closed": False}
 
 
+def _count_votes(count: int) -> str:
+    count = int(count)
+    return f"{count} vote" if count == 1 else f"{count} votes"
+
+
+def _tally_markup(view: dict) -> tuple[str, str]:
+    colors = ("var(--pri)", "var(--acc)", "var(--ink3)", "var(--line2)")
+    bits = []
+    legend = []
+    total_votes = sum(c["votes"] for c in view["candidates"]) or 1
+    for cand, color in zip(view["candidates"], colors):
+        if not cand["votes"]:
+            continue
+        bits.append(f'<i style="width:{cand["votes"] / total_votes * 100:.1f}%;background:{color}"></i>')
+        legend.append(f'<span style="color:{color}">● {_e(cand["name"].split(" ")[0])} {cand["votes"]}</span>')
+    return "".join(bits), "".join(legend)
+
+
 def _result_card(view: dict) -> str:
     phase = view.get("phase") or "leading"
     title = "Winner" if phase == "winner" else "Leading"
@@ -261,7 +294,7 @@ def _result_card(view: dict) -> str:
     return (
         f'<div class="card" style="border-color:var(--pri-line)" data-testid="vote-result" data-phase="{phase}">'
         f'<h3>{title}</h3><b>{_e(leader["name"])}</b>'
-        f'<div style="color:var(--ink3);font-size:13px">{leader["votes"]} votes · guide {leader["score"]["total"]:.0f}/100</div>'
+        f'<div style="color:var(--ink3);font-size:13px">{_count_votes(leader["votes"])} · guide {leader["score"]["total"]:.0f}/100</div>'
         f'<div style="font-size:12px;color:var(--ink3);margin-top:6px">{note}</div></div>'
     )
 
@@ -288,24 +321,16 @@ def _vote_body(view: dict) -> str:
         )
         if vetoed:
             veto_note = f'<div class="veto">Vetoed by {_e(cand.get("vetoed_by") or "the host")}. {_e(cand.get("reason") or "")}</div>'
-    colors = ("var(--pri)", "var(--acc)", "var(--ink3)", "var(--line2)")
-    bits = []
-    tally_w = []
-    total_votes = sum(c["votes"] for c in view["candidates"]) or 1
-    for cand, color in zip(view["candidates"], colors):
-        if not cand["votes"]:
-            continue
-        bits.append(f'<i style="width:{cand["votes"] / total_votes * 100:.1f}%;background:{color}"></i>')
-        tally_w.append(f'<span style="color:{color}">● {_e(cand["name"].split(" ")[0])} {cand["votes"]}</span>')
+    bits, tally_w = _tally_markup(view)
     rule = "Most votes win. A tie uses the guide score, then the host's pick. A vetoed target cannot win."
     clock = view["countdown"]
     return f'''
 <div class="p2h"><div><h1>Vote</h1><div style="color:var(--ink3)">{_e(view["subtitle"])}</div></div></div>
-<div data-testid="vote-screen" style="display:grid;grid-template-columns:1.4fr .6fr;gap:12px">
+<div class="votesplit" data-testid="vote-screen">
 <div class="card"><h3>Target candidates <span style="margin-left:auto;font-weight:650;letter-spacing:0;text-transform:none;color:var(--ink3)">Guide score, 25 points each part. Votes decide.</span></h3>
 {rows}{veto_note}
-<div data-testid="vote-tally" style="margin-top:12px"><div class="tally">{"".join(bits)}</div>
-<div style="display:flex;gap:10px;margin-top:6px;font-size:12px">{"".join(tally_w)}</div>
+<div data-testid="vote-tally" style="margin-top:12px"><div class="tally">{bits}</div>
+<div style="display:flex;gap:10px;margin-top:6px;font-size:12px">{tally_w}</div>
 <div style="color:var(--ink3);font-size:12.5px;margin-top:6px">{view["voted"]} of {view["eligible"]} voted. {rule}</div></div>
 </div>
 <div>
@@ -341,8 +366,7 @@ def _framing_body(view: dict) -> str:
         )
     return f'''
 <div class="p2h"><div><div class="suggest">SUGGESTED · NOT A COMMAND</div><h1>Framing</h1>
-<div style="color:var(--ink3)">Locked by the host. Nobody's mount is commanded. On target means within {ON_TARGET_ARCMIN:.0f}′.</div></div>
-<span class="hostag">HOST ONLY</span></div>
+<div style="color:var(--ink3)">Locked by the host. Nobody's mount is commanded. On target means within {ON_TARGET_ARCMIN:.0f}′.</div></div></div>
 <div data-testid="framing-lock" style="display:grid;grid-template-columns:1.3fr .7fr;gap:12px">
 <div class="col">
 <div class="framebox" style="background-image:url(/dashboard-assets/m42_render.png)" data-testid="framing-field">
@@ -389,12 +413,13 @@ def _phone_vote(view: dict) -> str:
             f'<span class="total" style="margin-left:auto">{score["total"]:.0f}<small style="color:var(--ink3)">/100</small></span></div>'
             f'<div class="mini">{_mini("Altitude", score["score_alt"])}{_mini("Moon", score["score_moon"])}'
             f'{_mini("Sky", score["score_sky"])}{_mini("Filters", score["score_filters"])}</div>'
-            f'<div class="who" style="margin-top:8px"><span>{cand["votes"]} votes</span><span style="margin-left:auto">{action}</span></div></div>'
+            f'<div class="who" style="margin-top:8px"><span>{_count_votes(cand["votes"])}</span><span style="margin-left:auto">{action}</span></div></div>'
         )
     clock = view["countdown"]
     phase = view.get("phase") or "leading"
     title = "Winner" if phase == "winner" else "Leading"
     options = "".join(f'<option>{_e(c["name"])}</option>' for c in view["candidates"] if not c.get("vetoed"))
+    bits, legend = _tally_markup(view)
     return (
         f'<div class="kick">ORION PARTY · TONIGHT</div><h1 class="h1">Vote</h1>'
         f'<div style="color:var(--ink3);font-size:13px">Scores are a guide. Votes decide.</div>'
@@ -403,11 +428,14 @@ def _phone_vote(view: dict) -> str:
         f'<div style="color:var(--ink3);font-size:12px">{_e(clock["detail"])}</div></div>'
         f'<div class="col">{blocks}</div>'
         f'<div class="card" data-testid="vote-tally"><b>Live tally</b>'
+        f'<div class="tally" style="margin-top:10px">{bits}</div>'
+        f'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:12px">{legend}</div>'
         f'<div style="color:var(--ink3);font-size:13px;margin-top:6px">Most votes win. A tie uses the guide score, then the host\'s pick. A vetoed target cannot win.</div></div>'
-        f'<div class="card"><h3>Host veto</h3><select data-testid="veto-target" style="width:100%;height:40px;border-radius:12px;border:1px solid var(--line2);background:#0D1823">{options}</select>'
-        f'<textarea data-testid="veto-reason" placeholder="Reason, required" style="width:100%;height:64px;margin-top:8px;border-radius:12px;border:1px solid var(--err-line);background:transparent;padding:8px"></textarea></div>'
+        f'<div class="card"><h3>Host veto</h3><select data-testid="veto-target" style="width:100%;height:40px;border-radius:12px;border:1px solid var(--line2);background:#0D1823;padding:0 10px">{options}</select>'
+        f'<textarea data-testid="veto-reason" placeholder="Reason, required" style="width:100%;height:64px;margin-top:8px;border-radius:12px;border:1px solid var(--err-line);background:transparent;padding:8px"></textarea>'
+        f'<button class="btn bad" type="button" style="margin-top:8px">Veto candidate</button></div>'
         f'<div class="card" data-testid="vote-result" data-phase="{phase}"><div class="suggest">{title.upper()}</div>'
-        f'<b>{_e(view["leader"]["name"])}</b><div>{view["leader"]["votes"]} votes</div></div>'
+        f'<b>{_e(view["leader"]["name"])}</b><div>{_count_votes(view["leader"]["votes"])}</div></div>'
     )
 
 
@@ -432,7 +460,7 @@ def _phone_framing(view: dict) -> str:
     return (
         f'<div class="suggest">SUGGESTED · NOT A COMMAND</div><div class="kick">TONIGHT</div><h1 class="h1">Framing</h1>'
         f'<div class="card" data-testid="you-offset"><b>You · On target 0.3′</b>'
-        f'<div style="color:var(--ink2);margin-top:6px">Off by 0′. Re-center only if you drift past {ON_TARGET_ARCMIN:.0f}′. Then run a plate solve.</div></div>'
+        f'<div style="color:var(--ink2);margin-top:6px">Within {ON_TARGET_ARCMIN:.0f}′. Re-center only if you drift past {ON_TARGET_ARCMIN:.0f}′, then plate solve.</div></div>'
         f'<div class="framebox" style="height:210px;background-image:url(/dashboard-assets/m42_render.png)" data-testid="framing-field">'
         f'<div class="fov" data-testid="fov-box"></div></div>'
         f'<div class="card" data-testid="framing-lock"><b>Framing locked by host · v{frame["version"]}</b>'

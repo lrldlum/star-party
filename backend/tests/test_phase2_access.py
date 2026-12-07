@@ -360,6 +360,13 @@ def test_phase2_pages_and_migration_names():
     assert 'data-testid="join-flow"' in phone and 'data-testid="accept-terms"' in phone
     assert 'data-testid="framing-lock"' in framing and "within 2" in framing
     assert 'data-testid="framing-lock"' in phone_frame
+    phone_vote = render_sample("vote", "phone")
+    assert "1 vote" in phone_vote and "1 votes" not in phone_vote
+    assert "Veto candidate" in phone_vote and 'class="tally"' in phone_vote
+    assert "Within 2′. Re-center only if you drift past 2′, then plate solve." in phone_frame
+    assert framing.count("HOST ONLY") == 1
+    assert "grid-template-columns:minmax(0,1fr) 300px" in vote
+    assert 'class="req stack"' in phone and 'class="kn"' in phone
     assert "12.345678" not in settings + vote + framing
     names = {column for _table, column, _typ in _SQLITE_COLUMNS}
     for column in ("visibility", "max_rigs", "tie_break", "role", "join_status", "max_spectators"):
