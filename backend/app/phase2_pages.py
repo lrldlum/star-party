@@ -70,8 +70,10 @@ _CSS = """
 .okc{color:var(--acc)}.noc{color:var(--ink3)}
 .votesplit{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:start}
 .votesplit>*{min-width:0}
-.cand{display:grid;grid-template-columns:minmax(156px,1.6fr) repeat(4,minmax(44px,1fr)) 52px 40px 112px;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.cand{display:grid;grid-template-columns:minmax(180px,1.6fr) repeat(4,minmax(44px,1fr)) 52px 40px 112px;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.cand .nm{min-width:0}
 .cand .nm,.cand .nm b{white-space:nowrap}
+.cand .nm div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cand.head{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);font-weight:750}
 .cand.head span{text-align:center;line-height:1.2}
 .sbars{height:4px;border-radius:2px;background:var(--track);margin-top:3px}
