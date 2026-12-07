@@ -261,6 +261,19 @@ def test_processed_url_keeps_the_version_query(tmp_path, monkeypatch):
     assert shown["raw_preview_url"].startswith("/api/stacks/abc123/live/preview.jpg?v=7&t=")
 
 
+def test_a_smooth_ramp_is_not_mistaken_for_a_star_field():
+    """Float32 dust used to dilate into a mask that left no sky samples."""
+    h, w = 240, 320
+    xx = np.linspace(0.0, 1.0, w, dtype=np.float32)
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)
+    base = 4000.0 + 80.0 * xx[None, :] + 20.0 * yy[:, None]
+    image = np.stack([base, base, base], axis=-1)
+    _out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2})
+    assert report["channels"][0]["fitted"] is True
+    assert report["channels"][0]["samples"] >= 8
+    assert report.get("skipped") is not True
+
+
 def test_dense_stars_on_a_large_frame_still_fit():
     """A 4000x6000 field of stars used to dilate the mask across the frame.
 
