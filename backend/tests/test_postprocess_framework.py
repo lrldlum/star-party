@@ -1,0 +1,237 @@
+"""Live View post-process framework: gradient, stretch, and an untouched raw stack.
+
+Each metric test states the failure on the raw frame and the pass after the step.
+The running-stack file bytes are compared before and after a publish.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from app.engine.postprocess.gradient import extract_background
+from app.engine.postprocess.linear import load_linear_copy
+from app.engine.postprocess.publish import publish_processed
+from app.engine.postprocess.runner import run_chain
+from app.engine.postprocess.settings import apply_patch, defaults, normalize
+from app.engine.postprocess.stretch_step import autostretch
+from app.engine.postprocess.urls import choose_live_preview
+
+
+def _column_slope(plane: np.ndarray) -> float:
+    """Absolute per-sample slope of the background along x, stars rejected."""
+    cols = []
+    for x in range(0, plane.shape[1], 4):
+        col = plane[:, x]
+        col = col[np.isfinite(col)]
+        if col.size < 8:
+            continue
+        med = float(np.median(col))
+        mad = float(np.median(np.abs(col - med))) * 1.4826 + 1e-6
+        bg = col[col < med + 3.0 * mad]
+        cols.append(float(np.median(bg if bg.size else col)))
+    xs = np.arange(len(cols), dtype=np.float64)
+    slope = float(np.polyfit(xs, np.asarray(cols), 1)[0])
+    return abs(slope)
+
+
+def _gradient_frame():
+    rng = np.random.default_rng(0)
+    h, w = 160, 200
+    yy, xx = np.mgrid[0:h, 0:w]
+    x = xx / (w - 1)
+    y = yy / (h - 1)
+    base = 100.0 + 80.0 * x + 40.0 * y + 25.0 * x * x
+    plane = base + rng.normal(0, 0.8, (h, w))
+    for sx, sy, amp in ((40, 30, 500), (120, 90, 900), (70, 140, 300)):
+        r2 = (xx - sx) ** 2 + (yy - sy) ** 2
+        plane = plane + amp * np.exp(-r2 / (2 * 1.7 ** 2))
+    image = np.stack([plane, plane * 0.8 + 15.0, plane * 1.15 - 8.0], axis=-1).astype(np.float32)
+    return image
+
+
+def test_gradient_residual_drops_and_input_is_unchanged():
+    """Fail-before: the raw frame's background slope is large.
+    Pass-after: polynomial subtraction leaves less than a fifth of that slope.
+    """
+    image = _gradient_frame()
+    original = image.copy()
+    before = _column_slope(image[..., 0])
+    assert before > 1.0  # the gradient is present; a flat frame would fail here
+    out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2, "method": "polynomial"})
+    after = _column_slope(out[..., 0])
+    assert after < 1.0
+    assert after < before * 0.2
+    assert np.array_equal(image, original)
+    assert report["channels"][0]["fitted"] is True
+    # Stars are still stars: the brightest pixel is not flattened into the sky.
+    assert float(np.nanmax(out[..., 0])) > float(np.nanmedian(out[..., 0])) + 100
+
+
+def test_rbf_gradient_also_flattens():
+    image = _gradient_frame()
+    before = _column_slope(image[..., 1])
+    assert before > 1.0
+    out, _report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2, "method": "rbf"})
+    after = _column_slope(out[..., 1])
+    assert after < before * 0.35
+
+
+def test_stretch_lifts_the_sky_and_arcsinh_keeps_colour():
+    """Fail-before: linear sky is a few percent of the peak, so the frame looks black.
+    Pass-after: STF puts the sky near the live-view target, and arcsinh keeps R/G.
+    """
+    rng = np.random.default_rng(1)
+    linear = np.full((64, 64, 3), 40.0, np.float32) + rng.normal(0, 2.0, (64, 64, 3)).astype(np.float32)
+    linear[30:45, 30:45] = (6000, 6000, 6000)
+    snapshot = linear.copy()
+    peak = float(np.percentile(linear[..., 0], 99.9))
+    sky_frac = float(np.median(linear[..., 0])) / peak
+    assert sky_frac < 0.05  # unstretched: the sky is crushed
+
+    shown, detail = autostretch(linear, {"enabled": True, "strength": 1.0, "arcsinh": False, "saturation": 1.0})
+    assert detail["mode"] == "stf"
+    assert 0.08 <= float(np.median(shown[..., 0])) <= 0.32
+    assert np.array_equal(linear, snapshot)
+
+    colour = np.full((48, 48, 3), 30.0, np.float32)
+    colour[20:28, 20:28, 0] = 2000
+    colour[20:28, 20:28, 1] = 500
+    colour[20:28, 20:28, 2] = 250
+    raw_ratio = 2000 / 500
+    kept, info = autostretch(colour, {"enabled": True, "strength": 1.0, "arcsinh": True, "saturation": 1.0})
+    assert info["mode"] == "arcsinh"
+    ratio = float(kept[24, 24, 0] / kept[24, 24, 1])
+    assert abs(ratio - raw_ratio) / raw_ratio < 0.02
+    mild = np.full((48, 48, 3), 30.0, np.float32)
+    mild[20:28, 20:28] = (800, 500, 420)
+    plain, _ = autostretch(mild, {"enabled": True, "strength": 1.0, "arcsinh": True, "saturation": 1.0})
+    rich, _ = autostretch(mild, {"enabled": True, "strength": 1.0, "arcsinh": True, "saturation": 1.8})
+    chroma = lambda im: abs(float(im[24, 24, 0] - im[24, 24, 1]))
+    assert chroma(plain) > 0.02
+    # 1.8x saturation must move the colour, not leave the pixel alone.
+    assert chroma(rich) > chroma(plain) * 1.1
+
+
+def test_runner_skips_disabled_steps():
+    image = _gradient_frame()
+    settings = defaults()
+    settings["steps"]["stretch"]["enabled"] = True
+    out, report = run_chain(image, settings)
+    assert [row["name"] for row in report["steps"]] == ["stretch"]
+    assert report["domain"] == "display"
+    assert float(np.median(out)) < 2.0  # display-referred, not the linear ~100 sky
+    assert "seconds" in report
+
+
+def _write_running(root: Path, image: np.ndarray) -> Path:
+    cache = root / "cache"
+    cache.mkdir(parents=True)
+    path = cache / "live_running.npz"
+    ones = np.ones(image.shape, np.float64)
+    meta = json.dumps({"ids": ["a", "b", "c", "d"], "count": 4})
+    np.savez(path, sum_w=ones, sum_wx=image.astype(np.float64), sum_wxx=image.astype(np.float64) ** 2, meta=np.array(meta))
+    (root / "manifest.json").write_text(json.dumps({
+        "subs": {"a": {"status": "accepted"}, "b": {"status": "accepted"},
+                 "c": {"status": "accepted"}, "d": {"status": "accepted"}},
+    }))
+    master = root / "outputs"
+    master.mkdir()
+    np.save(master / "master_linear.npy", np.zeros((4, 4, 3), np.float32))
+    return path
+
+
+def test_running_stack_bytes_do_not_change(tmp_path):
+    """The raw stack file is identical after a processed preview is written."""
+    image = _gradient_frame()
+    path = _write_running(tmp_path, image)
+    master = tmp_path / "outputs" / "master_linear.npy"
+    raw_before = path.read_bytes()
+    master_before = master.read_bytes()
+    settings = defaults()
+    settings["steps"]["gradient"]["enabled"] = True
+    settings["steps"]["stretch"]["enabled"] = True
+    settings["view"] = "processed"
+    result = publish_processed(tmp_path, settings=settings, subs=4, force=True)
+    assert result["ran"] is True
+    assert path.read_bytes() == raw_before
+    assert master.read_bytes() == master_before
+    assert (tmp_path / "outputs" / "processed_preview.png").is_file()
+    assert (tmp_path / "outputs" / "processed_preview.jpg").is_file()
+    assert (tmp_path / "outputs" / "processed_stf.npz").is_file()
+    loaded = load_linear_copy(tmp_path)
+    assert loaded.shape == image.shape
+    assert path.read_bytes() == raw_before
+
+
+def test_throttle_keeps_the_last_good_frame(tmp_path):
+    image = _gradient_frame()
+    _write_running(tmp_path, image)
+    settings = defaults()
+    settings["steps"]["stretch"]["enabled"] = True
+    settings["every_n_frames"] = 5
+    settings["min_interval_s"] = 60
+    first = publish_processed(tmp_path, settings=settings, subs=4, now=1_000.0, force=True)
+    assert first["ran"] is True
+    jpg = (tmp_path / "outputs" / "processed_preview.jpg").read_bytes()
+    second = publish_processed(tmp_path, settings=settings, subs=5, now=1_010.0)
+    assert second["ran"] is False and second["reason"] == "throttled"
+    assert (tmp_path / "outputs" / "processed_preview.jpg").read_bytes() == jpg
+    third = publish_processed(tmp_path, settings=settings, subs=9, now=1_020.0)
+    assert third["ran"] is True and third["version"] == 2
+
+
+def test_a_failed_rerun_keeps_the_last_good_image(tmp_path, monkeypatch):
+    image = _gradient_frame()
+    _write_running(tmp_path, image)
+    settings = defaults()
+    settings["steps"]["stretch"]["enabled"] = True
+    publish_processed(tmp_path, settings=settings, subs=4, force=True)
+    jpg = (tmp_path / "outputs" / "processed_preview.jpg").read_bytes()
+
+    def boom(*_a, **_k):
+        raise RuntimeError("gpu fell over")
+
+    monkeypatch.setattr("app.engine.postprocess.publish.run_chain", boom)
+    failed = publish_processed(tmp_path, settings=settings, subs=8, force=True)
+    assert failed["ran"] is False and failed["kept"] is True
+    assert (tmp_path / "outputs" / "processed_preview.jpg").read_bytes() == jpg
+
+
+def test_processed_url_keeps_the_version_query(tmp_path, monkeypatch):
+    monkeypatch.setenv("STACKS_DIR", str(tmp_path / "stacks"))
+    root = tmp_path / "stack"
+    image = _gradient_frame()
+    _write_running(root, image)
+    settings = defaults()
+    settings["view"] = "raw"
+    settings["steps"]["stretch"]["enabled"] = True
+    from app.engine.postprocess.settings import write_stack_settings
+    write_stack_settings(root, settings)
+    publish_processed(root, settings=settings, subs=4, force=True)
+    raw = choose_live_preview("abc123", root, 7)
+    assert raw["preview_view"] == "raw"
+    assert raw["preview_url"].startswith("/api/stacks/abc123/live/preview.jpg?v=7&t=")
+    assert "v=7" in raw["preview_url"]
+    settings["view"] = "processed"
+    write_stack_settings(root, settings)
+    shown = choose_live_preview("abc123", root, 7)
+    assert shown["preview_view"] == "processed"
+    assert "/live/processed.jpg?v=1&t=" in shown["preview_url"]
+    assert shown["raw_preview_url"].startswith("/api/stacks/abc123/live/preview.jpg?v=7&t=")
+
+
+def test_settings_reject_a_bad_strength_and_merge_a_toggle():
+    try:
+        normalize({"steps": {"gradient": {"strength": 4}}})
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+    merged = apply_patch(defaults(), {"view": "processed", "steps": {"gradient": {"enabled": True, "strength": 0.4}}})
+    assert merged["view"] == "processed"
+    assert merged["steps"]["gradient"]["enabled"] is True
+    assert merged["steps"]["gradient"]["strength"] == 0.4
+    assert merged["steps"]["stretch"]["enabled"] is False

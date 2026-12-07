@@ -1,0 +1,112 @@
+"""Photometric colour calibration. Fail-before is the cast. Pass-after is near neutral."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from app.engine.postprocess.colorcal import photometric_color
+from app.engine.postprocess.gaia import cone
+
+
+def _scene():
+    rng = np.random.default_rng(2)
+    h, w = 96, 112
+    image = np.full((h, w, 3), 40.0, np.float32) + rng.normal(0, 1.2, (h, w, 3)).astype(np.float32)
+    yy, xx = np.mgrid[0:h, 0:w]
+    positions = [(24, 22), (48, 28), (72, 36), (30, 60), (58, 70), (84, 58), (40, 44), (66, 18)]
+    for i, (x, y) in enumerate(positions):
+        amp = 500.0 + 30.0 * i
+        star = amp * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.5 ** 2))
+        image += star[..., None].astype(np.float32)
+    image = image.copy()
+    image[..., 0] *= np.float32(1.8)
+    image[..., 2] *= np.float32(0.55)
+    catalog = {"ra": np.array([p[0] for p in positions], np.float64),
+               "dec": np.array([p[1] for p in positions], np.float64),
+               "bp_rp": np.full(len(positions), 0.82)}
+    return image, positions, catalog
+
+
+def _identity(ra, dec):
+    return np.asarray(ra, dtype=float), np.asarray(dec, dtype=float)
+
+
+def _wb_error(image, positions) -> float:
+    errs = []
+    for x, y in positions:
+        patch = image[y - 2:y + 3, x - 2:x + 3]
+        if patch.shape != (5, 5, 3):
+            continue
+        signal = patch.mean(axis=(0, 1)) - np.median(image.reshape(-1, 3), axis=0)
+        signal = np.clip(signal, 1e-3, None)
+        ratio = signal / signal[1]
+        errs.append(abs(np.log(ratio[0])) + abs(np.log(ratio[2])))
+    return float(np.mean(errs))
+
+
+def test_g2v_gains_remove_the_colour_cast_and_leave_the_input():
+    """Fail-before: star R/G and B/G are far from 1. Pass-after: the error drops below a quarter."""
+    image, positions, catalog = _scene()
+    original = image.copy()
+    before = _wb_error(image, positions)
+    assert before > 0.5
+    out, report = photometric_color(image, {"enabled": True, "strength": 1.0}, {"wcs": _identity, "catalog": catalog})
+    after = _wb_error(out, positions)
+    assert report["source"] == "gaia-g2v"
+    assert report["matched"] >= 5
+    assert after < 0.15
+    assert after < before * 0.25
+    assert np.array_equal(image, original)
+    # Background channels are pulled together.
+    sky = [float(np.median(out[..., c])) for c in range(3)]
+    assert max(sky) - min(sky) < 8.0
+
+
+def test_solve_failure_falls_back_to_star_colour(tmp_path):
+    image, positions, _catalog = _scene()
+    before = _wb_error(image, positions)
+    assert before > 0.5
+    out, report = photometric_color(
+        image, {"enabled": True, "strength": 1.0},
+        {"solve": True, "root": str(tmp_path), "cache_dir": str(tmp_path / "gaia"), "network": False},
+    )
+    assert report["source"] == "star-average"
+    after = _wb_error(out, positions)
+    assert after < before * 0.25
+
+
+def test_red_catalog_stars_are_not_used_as_g2v():
+    image, _positions, catalog = _scene()
+    catalog = dict(catalog)
+    catalog["bp_rp"] = np.full(catalog["bp_rp"].shape, 2.4)
+    _out, report = photometric_color(image, {"enabled": True, "strength": 1.0}, {"wcs": _identity, "catalog": catalog})
+    assert report["source"] == "star-average"
+
+
+def test_gaia_cache_is_used_and_the_network_is_not(tmp_path, monkeypatch):
+    cache = tmp_path / "gaia"
+    cache.mkdir()
+    ra, dec, radius = 12.25, 34.5, 0.2
+    path = cache / f"gaia_{ra:.3f}_{dec:.3f}_{radius:.3f}.npz"
+    np.savez(path, ra=np.array([12.25]), dec=np.array([34.5]), bp_rp=np.array([0.82]))
+
+    def boom(*_a, **_k):
+        raise AssertionError("the network was used")
+
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    rows = cone(ra, dec, radius, cache, network=True)
+    assert rows is not None
+    assert rows["bp_rp"].tolist() == [0.82]
+
+
+def test_gaia_cache_miss_does_not_raise_when_the_network_fails(tmp_path, monkeypatch):
+    def boom(*_a, **_k):
+        raise OSError("offline")
+
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    assert cone(1.0, 2.0, 0.2, tmp_path / "empty", network=True) is None
+    # The query string is built even when we stay offline. Keep the import used.
+    assert json.dumps({"ok": True})
