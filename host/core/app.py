@@ -831,7 +831,14 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     if mount_backend:
         from app.config import get_settings
         get_settings.cache_clear()
-        from app.main import app
+        import app.main as main_mod
+        # The backend app is a process-wide singleton. A test that already
+        # served it sets middleware_stack, and Starlette then refuses another
+        # add_middleware. Reload so this mount gets an app that has not been entered.
+        if getattr(main_mod.app, "middleware_stack", None) is not None:
+            import importlib
+            main_mod = importlib.reload(main_mod)
+        app = main_mod.app
     else:
         app = FastAPI(title="Star Party Host", docs_url=None, redoc_url=None, openapi_url=None)
 
