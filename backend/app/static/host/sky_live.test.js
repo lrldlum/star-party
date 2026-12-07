@@ -5,10 +5,11 @@ const test = require("node:test");
 const sky = require("./sky_live");
 const bortle = require("./bortle_live");
 
-test("a degraded forecast replaces the mock yellow 69", () => {
+test("a degraded forecast replaces the mock yellow 69 on both cell classes", () => {
+  let selector = "";
   const doc = {
     nodes: [{ textContent: "69" }],
-    querySelectorAll() { return this.nodes; },
+    querySelectorAll(sel) { selector = sel; return this.nodes; },
     querySelector() { return null; },
     createElement() { return { setAttribute() {}, textContent: "" }; },
     body: { insertBefore() {} },
@@ -17,9 +18,13 @@ test("a degraded forecast replaces the mock yellow 69", () => {
     degraded: true,
     source_status: { ephemeris: "ok", open_meteo: "down", "7timer": "down" },
   });
+  assert.match(selector, /\.pc\.tn/);
+  assert.match(selector, /\.c\.tn/);
   assert.equal(state.degraded, true);
   assert.equal(state.text, "\u2014");
   assert.equal(doc.nodes[0].textContent, "\u2014");
+  assert.equal(sky.forecastUrl("", { latitude: 45, longitude: -69 }), "/api/sky/forecast?nights=1&lat=45&lon=-69");
+  assert.equal(sky.forecastUrl("3", null), "/api/parties/3/sky/forecast?nights=1");
   assert.equal(sky.cellText({ degraded: false, hours: [{ cloud_cover: 12 }] }, "69").text, "12");
 });
 

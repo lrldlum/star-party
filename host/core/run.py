@@ -162,6 +162,7 @@ def _prepare(argv: list[str] | None):
     if desktop_sock is not None:
         state.desktop_port = chosen_port(desktop_sock)
         state.desktop_socket = desktop_sock  # type: ignore[attr-defined]
+        state.desktop_nonce = os.urandom(16).hex()  # type: ignore[attr-defined]
         publish_desktop_port(state.desktop_port)
     app = create_app(state, mount_backend=True)
     return args, app, sock, state

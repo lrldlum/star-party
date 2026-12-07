@@ -174,6 +174,12 @@ def build_forecast(
         "7timer": timer.get("status") or "down",
         "ephemeris": ephemeris_status,
     }
+    forecast_degraded = any(v != "ok" for v in source_status.values())
+    if forecast_degraded:
+        for row in summary:
+            row["best_score"] = None
+            row["best_rating"] = "\u2014"
+            row["label"] = "\u2014"
     return {
         "location": {
             "latitude": round(float(lat), 4),
@@ -185,7 +191,7 @@ def build_forecast(
         "nights": nights,
         "cached": from_cache,
         "cache_age_s": round(age, 1),
-        "degraded": any(v != "ok" for v in source_status.values()),
+        "degraded": forecast_degraded,
         "source_status": source_status,
         "source_error": {
             "open_meteo": meteo.get("error"),

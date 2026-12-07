@@ -115,6 +115,14 @@ _PAGE_JS = """
     document.body.classList.toggle("red", next);
     var nv=document.getElementById("night-toggle");
     if(nv) nv.setAttribute("aria-pressed", next ? "true" : "false");
+    var sky=document.querySelector("[data-href*='sky.html']");
+    if(sky){
+      var href=sky.getAttribute("data-href")||"";
+      var base=href.replace(/([?&])red=1&?/,"$1").replace(/[?&]$/,"");
+      var nextHref=next?base+(base.indexOf("?")>=0?"&":"?")+"red=1":base;
+      sky.setAttribute("data-href", nextHref);
+      sky.setAttribute("onclick", "location.href='"+nextHref+"'");
+    }
     try{localStorage.setItem(key,next?"1":"0");}catch(e){}
     tell(next);
   }

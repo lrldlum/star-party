@@ -26,9 +26,27 @@
     return { text: String(Math.round(Number(cloud))), degraded: false };
   }
 
+  function authHeaders() {
+    var headers = { Accept: "application/json" };
+    var token = "";
+    try { token = localStorage.getItem("st_token") || ""; } catch (e) { token = ""; }
+    if (!token && typeof document !== "undefined") {
+      var match = String(document.cookie || "").match(/(?:^|; )st_boot=([^;]*)/);
+      if (match) token = decodeURIComponent(match[1]);
+    }
+    if (token) headers.Authorization = "Bearer " + token;
+    return headers;
+  }
+
+  function forecastUrl(party, me) {
+    if (party) return "/api/parties/" + encodeURIComponent(party) + "/sky/forecast?nights=1";
+    if (!me || me.latitude == null || me.longitude == null) return "";
+    return "/api/sky/forecast?nights=1&lat=" + encodeURIComponent(me.latitude) + "&lon=" + encodeURIComponent(me.longitude);
+  }
+
   function paint(doc, forecast) {
     var state = cellText(forecast, "69");
-    var nodes = doc.querySelectorAll(".pc.tn");
+    var nodes = doc.querySelectorAll(".pc.tn, .c.tn");
     for (var i = 0; i < nodes.length; i++) nodes[i].textContent = state.text;
     var old = doc.querySelector("[data-testid='sky-degraded']");
     if (old && old.parentNode) old.parentNode.removeChild(old);
@@ -58,14 +76,29 @@
       document.head.appendChild(style);
     }
     var party = params.get("party");
-    var url = party ? "/api/parties/" + encodeURIComponent(party) + "/sky/forecast?nights=1" : "";
-    if (!url) return;
-    fetch(url, { credentials: "include" }).then(function (res) {
-      if (!res.ok) throw new Error(String(res.status));
-      return res.json();
-    }).then(function (body) { paint(document, body); }).catch(function () {
-      paint(document, { degraded: true, source_status: { ephemeris: "ok", open_meteo: "down", "7timer": "down" } });
-    });
+    var headers = authHeaders();
+    function load(me) {
+      var url = forecastUrl(party, me);
+      if (!url) {
+        paint(document, { degraded: true });
+        return;
+      }
+      fetch(url, { credentials: "include", headers: headers }).then(function (res) {
+        if (!res.ok) throw new Error(String(res.status));
+        return res.json();
+      }).then(function (body) { paint(document, body); }).catch(function () {
+        paint(document, { degraded: true, source_status: { ephemeris: "ok", open_meteo: "down", "7timer": "down" } });
+      });
+    }
+    if (party) load(null);
+    else {
+      fetch("/api/me", { credentials: "include", headers: headers }).then(function (res) {
+        if (!res.ok) throw new Error(String(res.status));
+        return res.json();
+      }).then(function (body) { load(body && (body.user || body)); }).catch(function () {
+        paint(document, { degraded: true });
+      });
+    }
   }
 
   if (typeof document !== "undefined") {
@@ -73,5 +106,8 @@
     else boot();
   }
 
-  return { cellText: cellText, paint: paint, href: href, degraded: degraded, ephemerisOnly: ephemerisOnly };
+  return {
+    cellText: cellText, paint: paint, href: href, degraded: degraded, ephemerisOnly: ephemerisOnly,
+    forecastUrl: forecastUrl, authHeaders: authHeaders,
+  };
 });

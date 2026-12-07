@@ -14,11 +14,13 @@ fi
 OVERLAY="$HERE/overlay"
 rm -rf "$OVERLAY"
 node overlay.js "$ROOT" "$OVERLAY"
-# Windows wheels for the SMB stack the 60bb9dd package did not pin. They land in
-# the existing embeddable Python. Config and frames are not in this tree.
+git -C "$ROOT" rev-parse HEAD > "$OVERLAY/VERSION.txt"
+# sspilib only. smbprotocol, cryptography and pyspnego stay at the versions
+# already in the TUF package. --no-deps keeps this from upgrading them.
 python3 -m pip install --target "$OVERLAY/python/Lib/site-packages" \
   --platform win_amd64 --python-version 312 --implementation cp --only-binary=:all: \
-  --upgrade --no-compile 'sspilib>=0.5.0' 'smbprotocol==1.17.0'
+  --no-deps --no-compile 'sspilib==0.6.0'
+rm -rf "$OVERLAY/python/Lib/site-packages/bin" "$OVERLAY/python/Lib/site-packages"/__pycache__
 
 if [ ! -d node_modules/electron ]; then
   npm install --no-audit --no-fund
@@ -53,9 +55,15 @@ makensis installer.nsi
 python3 - << PY
 import hashlib, pathlib
 here = pathlib.Path(r"$HERE")
-p = here / "StarPartySetup.exe"
-digest = hashlib.sha256(p.read_bytes()).hexdigest()
-(here / "SHA256SUMS.txt").write_text(f"{digest}  StarPartySetup.exe\n", encoding="utf-8")
-print(f"BYTES {p.stat().st_size}")
-print(f"SHA256 {digest}")
+setup = here / "StarPartySetup.exe"
+app = here / "win-unpacked" / "StarParty.exe"
+lines = []
+for path in (setup, app):
+    if not path.is_file():
+        continue
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    lines.append(f"{digest}  {path.name}")
+    print(f"BYTES {path.name} {path.stat().st_size}")
+    print(f"SHA256 {path.name} {digest}")
+(here / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY

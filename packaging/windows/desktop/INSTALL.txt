@@ -11,16 +11,21 @@ updates the host program inside:
 
 That folder must already contain python\pythonw.exe and launch_host.py. The
 first launch copies every host file that changed since that package, including
-the Sky Checker pages and the phone-app export, and it adds sspilib and
-smbprotocol into python\Lib\site-packages. Each replaced file is kept once
-beside it as *.sp-previous. Python, CuPy, and your frames are not replaced.
+the Sky Checker pages and the phone-app export, and it adds sspilib into
+python\Lib\site-packages. It does not upgrade cryptography or pyspnego.
+The copy is staged and checked first. A locked file is unlocked, and a failed
+copy is put back. The window says "couldn't update <file>" and does not leave
+a half-updated host. Each replaced file is kept once as *.sp-previous.
+A second launch of the same build does not write another backup.
+Python, CuPy, and your frames are not replaced.
 
 It does not write %LOCALAPPDATA%\StarPartyHost\config.json. The ASIAIR address
 (asiair.manual_host) and the frames under that folder stay where they are.
 
 Install
 -------
-1. Copy StarPartySetup.exe to the laptop. Check it against SHA256SUMS.txt.
+1. Copy StarPartySetup.exe to the laptop. SHA256SUMS.txt lists StarPartySetup.exe
+   and StarParty.exe. The names in that file are the file names, not a nickname.
 2. Double-click StarPartySetup.exe. It does not ask for an admin password.
    If SmartScreen says "Windows protected your PC", choose More info, then Run anyway.
 3. It installs for this Windows user only, under:
@@ -33,11 +38,11 @@ Install
 
 Upgrade and rollback
 --------------------
-A second install replaces the window app in place. The host files are copied
-again on the next launch. The first copy of each replaced file stays as
-*.sp-previous, so a bad host file can be put back by copying that backup over
-the new file and opening Star Party again. Config and data are not part of
-that copy, so they are not rolled back and not overwritten.
+A second install replaces the window app in place. Host files are copied only
+when the payload version changes. The first copy of each replaced file stays
+as *.sp-previous. Restore them from the tray item "Restore previous host", or
+start StarParty.exe --restore-host. Files the update added are removed.
+Config and data are not part of that copy.
 
 Open
 ----

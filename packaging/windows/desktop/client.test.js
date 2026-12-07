@@ -121,6 +121,8 @@ test("client sources and the installer have no local-host strings and add no fir
   assert.equal(/advfirewall|netsh|New-NetFirewallRule/.test(nsi), false);
   const main = fs.readFileSync(path.join(HERE, "client-main.js"), "utf8");
   assert.match(main, /CalculateNativeWinOcclusion/);
-  assert.equal(/new Tray/.test(main), false);
+  assert.match(main, /new Tray/);
+  assert.match(main, /Restore previous host/);
+  assert.match(main, /--restore-host/);
   assert.equal(/\.on\("close",/.test(main), false);
 });

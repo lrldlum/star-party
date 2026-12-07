@@ -3,7 +3,7 @@
 // One Windows app. The Python host is a hidden child of this process.
 // A second launch focuses this window. It does not start another Electron.
 
-const { app, BrowserWindow, dialog, ipcMain, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, session, Tray, Menu } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -18,6 +18,7 @@ app.setAppUserModelId(client.APP_ID);
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
 let win = null;
+let tray = null;
 let quitting = false;
 let supervisor = null;
 let startedByUs = false;
@@ -119,16 +120,12 @@ function listOverlay(dir, prefix, out) {
 
 function applyOverlay(runtimeDir) {
   const overlayDir = path.join(__dirname, "overlay");
-  if (!fs.existsSync(overlayDir)) return;
-  const files = [];
-  listOverlay(overlayDir, "", files);
-  for (const row of runtime.overlayPlan(runtimeDir, overlayDir, files)) {
-    if (!fs.existsSync(row.from)) continue;
-    if (runtime.preservedRel(row.rel)) continue;
-    fs.mkdirSync(path.dirname(row.to), { recursive: true });
-    if (fs.existsSync(row.to) && !fs.existsSync(row.backup)) fs.copyFileSync(row.to, row.backup);
-    fs.copyFileSync(row.from, row.to);
+  if (!fs.existsSync(overlayDir)) return { ok: true, skipped: true };
+  const result = runtime.applyHostUpdate(runtimeDir, overlayDir);
+  if (!result.ok) {
+    fail(result.message || "couldn't update the host");
   }
+  return result;
 }
 
 async function healthOk(port) {
@@ -182,12 +179,26 @@ async function injectSession(origin, token) {
     value: token,
     path: "/",
     sameSite: "lax",
+    httpOnly: false,
+  });
+  await session.defaultSession.cookies.set({
+    url: origin + "/",
+    name: "st_session",
+    value: token,
+    path: "/",
+    sameSite: "lax",
+    httpOnly: true,
   });
 }
 
 async function desktopAlive(port) {
   const hit = await httpGet(runtime.healthUrl(port));
-  return !!(hit && hit.status === 200);
+  if (!hit || hit.status !== 200) return false;
+  try {
+    return runtime.healthMacOk(JSON.parse(hit.body), secret);
+  } catch {
+    return false;
+  }
 }
 
 async function waitForPortFile(file, budgetMs = 180000) {
@@ -213,6 +224,7 @@ async function signInAndConnect(port, desktopPort) {
   try { token = JSON.parse(auth.body).token; } catch { token = ""; }
   if (!token) throw new Error("auth");
   await injectSession(origin, token);
+  await injectSession(desktopOrigin, token);
   attachDesktopHeader(port, desktopPort, secret);
   if (shell.shouldConnect(connectState, true)) {
     const spec = shell.asiairConnectRequest(desktopOrigin, secret);
@@ -358,11 +370,50 @@ async function boot() {
   }
 }
 
+function openTray(runtimeDir) {
+  if (!ICON || tray) return;
+  try { tray = new Tray(ICON); } catch { return; }
+  tray.setToolTip(runtime.trayTooltip(!!startedByUs));
+  tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: "Restore previous host",
+      click() {
+        const result = runtimeDir ? runtime.restoreHost(runtimeDir) : { ok: false };
+        dialog.showMessageBox({
+          message: result.ok
+            ? "Restored the previous host files. Open Star Party again."
+            : (result.message || "Restore failed."),
+        });
+      },
+    },
+    {
+      label: "Quit",
+      click() {
+        quitting = true;
+        if (startedByUs && supervisor) supervisor.stop();
+        app.quit();
+      },
+    },
+  ]));
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
-  app.whenReady().then(boot);
+  app.whenReady().then(() => {
+    if (process.argv.includes("--restore-host")) {
+      const dir = findRuntimeDir();
+      const result = dir ? runtime.restoreHost(dir) : { ok: false, message: runtime.MISSING_RUNTIME };
+      dialog.showMessageBox({
+        message: result.ok ? "Restored the previous host files." : (result.message || "Restore failed."),
+      }).finally(() => app.quit());
+      return;
+    }
+    boot().then(() => {
+      try { openTray(findRuntimeDir()); } catch { /* the window still works without a tray */ }
+    });
+  });
   app.on("before-quit", () => {
     quitting = true;
     if (startedByUs && supervisor) supervisor.stop();

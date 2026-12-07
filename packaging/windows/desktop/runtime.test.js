@@ -1,7 +1,9 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const runtime = require("./runtime");
@@ -71,6 +73,51 @@ test("a stale desktop port is ignored until it answers", () => {
   assert.equal(runtime.chooseDesktopPort("43111", () => false), null);
   assert.equal(runtime.chooseDesktopPort("not-a-port", () => true), null);
   assert.equal(runtime.chooseDesktopPort("43111", () => true), 43111);
+});
+
+test("preserve is case-insensitive and long Windows paths get the prefix", () => {
+  assert.equal(runtime.preservedRel("App/DATA/Spool/KEEP.BIN"), true);
+  assert.equal(runtime.preservedRel("python/Lib/site-packages/CONFIG.JSON"), true);
+  const long = "C:\\" + "a".repeat(250) + "\\app.py";
+  assert.equal(runtime.winLongPath(long, "win32").startsWith("\\\\?\\"), true);
+  assert.equal(runtime.winLongPath("C:\\short\\app.py", "win32"), "C:\\short\\app.py");
+});
+
+test("the health mac is required before the install secret is trusted", () => {
+  const secret = "install-secret";
+  const nonce = "nonce-1";
+  const mac = crypto.createHmac("sha256", secret).update(nonce).digest("hex");
+  assert.equal(runtime.healthMacOk({ app: "starparty-host", desktop_nonce: nonce, desktop_mac: mac }, secret), true);
+  assert.equal(runtime.healthMacOk({ app: "other", desktop_nonce: nonce, desktop_mac: mac }, secret), false);
+  assert.equal(runtime.healthMacOk({ ok: true }, secret), false);
+});
+
+test("applyHostUpdate swaps once, skips the same version, and restores", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-apply-"));
+  const overlay = path.join(root, "overlay");
+  const host = path.join(root, "host");
+  fs.mkdirSync(path.join(overlay, "app"), { recursive: true });
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.writeFileSync(path.join(overlay, "VERSION.txt"), "v1\n");
+  fs.writeFileSync(path.join(overlay, "app", "new.py"), "new\n");
+  fs.writeFileSync(path.join(host, "app", "old.py"), "old\n");
+  fs.writeFileSync(path.join(overlay, "app", "old.py"), "replaced\n");
+  fs.writeFileSync(path.join(host, "config.json"), "{\"keep\":1}\n");
+  const first = runtime.applyHostUpdate(host, overlay, { version: "v1" });
+  assert.equal(first.ok, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py"), "utf8"), "replaced\n");
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py.sp-previous"), "utf8"), "old\n");
+  assert.equal(fs.readFileSync(path.join(host, "config.json"), "utf8"), "{\"keep\":1}\n");
+  fs.chmodSync(path.join(host, "app", "old.py"), 0o444);
+  const second = runtime.applyHostUpdate(host, overlay, { version: "v1" });
+  assert.equal(second.skipped, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py.sp-previous"), "utf8"), "old\n");
+  const restored = runtime.restoreHost(host);
+  assert.equal(restored.ok, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "old.py"), "utf8"), "old\n");
+  assert.equal(fs.existsSync(path.join(host, "app", "new.py")), false);
+  const again = runtime.applyHostUpdate(host, overlay, { version: "v1" });
+  assert.equal(again.skipped, true);
 });
 
 test("tray text says Quit stops a host this app started", () => {
