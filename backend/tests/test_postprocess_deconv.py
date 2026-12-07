@@ -215,6 +215,57 @@ def test_a_star_does_not_grow_a_dark_ring():
     assert high < 0.0045
 
 
+def test_a_mid_bright_star_does_not_grow_a_dark_ring():
+    """A star at about 3% of the frame maximum.
+
+    Fail-before: peaks had to clear 0.25×(frame max − median), so this star was
+    not clamped and r = 4–8 went to about −0.03 to −0.06 of its peak.
+    Pass-after: a peak above median + 8 MAD is a star, and that wing stays
+    within 0.01 of the original.
+    """
+    from app.engine.postprocess.deconv import _moffat, richardson_lucy
+
+    h = w = 160
+    yy, xx = np.mgrid[0:h, 0:w]
+    sky = 80.0
+    sigma = 5.0 / 2.3548
+    bright = 20000.0 * np.exp(-((xx - 30) ** 2 + (yy - 30) ** 2) / (2 * sigma ** 2))
+    mid_amp = 600.0  # 3% of the bright star that sets the frame maximum
+    mid = mid_amp * np.exp(-((xx - 100) ** 2 + (yy - 90) ** 2) / (2 * sigma ** 2))
+    rng = np.random.default_rng(4)
+    image = (sky + bright + mid + rng.normal(0, 12.0, (h, w))).astype(np.float32)
+    assert float(image[90, 100]) < 0.05 * float(image.max())
+    out = richardson_lucy(image, _moffat(15), iterations=6, tv=0.002)
+    peak = float(np.median(image[88:93, 98:103]) - sky)
+    assert peak > 200
+    rr = np.hypot(yy - 90, xx - 100)
+    worst = 0.0
+    for radius in range(4, 9):
+        ring = (rr >= radius - 0.5) & (rr < radius + 0.5)
+        level = float(np.median(out[ring] - image[ring])) / peak
+        worst = min(worst, level)
+    assert worst > -0.01
+
+
+def test_untiled_corner_stays_with_the_interior():
+    """The untiled top-left used to sit at about 0.98 of the interior.
+
+    A flat field under a few hundred pixels is already fine. The drop shows up
+    once the frame is large enough to still take the untiled path.
+    """
+    from app.engine.postprocess.deconv import _moffat, richardson_lucy
+
+    h, w = 800, 900
+    yy, xx = np.mgrid[0:h, 0:w]
+    image = (4000.0 + 30.0 * (xx / w) + 15.0 * (yy / h)).astype(np.float32)
+    image += np.random.default_rng(1).normal(0, 2.0, (h, w)).astype(np.float32)
+    out = richardson_lucy(image, _moffat(15), iterations=4, tv=0.0)
+    mid = float(np.median(out[40:-40, 40:-40]))
+    assert float(out[0, 0]) > 0.995 * mid
+    assert float(out[0].mean()) > 0.995 * mid
+    assert float(out[:, 0].mean()) > 0.995 * mid
+
+
 def test_too_few_stars_uses_a_moffat():
     lum = np.full((40, 40), 3.0, np.float32)
     _psf, how = estimate_psf(lum)

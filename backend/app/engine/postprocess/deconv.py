@@ -128,9 +128,9 @@ def richardson_lucy(image: np.ndarray, psf: np.ndarray, *, iterations: int = 6,
             ring_p = None if ring is None else np.pad(ring, radius, mode="reflect")
             restored = _once(padded, psf, iterations, tv, ring_p)
             restored = restored[radius:-radius, radius:-radius]
-            restored = _match_outer_edge(restored, filled)
+            restored = _match_outer_edge(restored, filled, floor=0.999)
         else:
-            restored = _match_outer_edge(_once(filled, psf, iterations, tv, ring), filled)
+            restored = _match_outer_edge(_once(filled, psf, iterations, tv, ring), filled, floor=0.999)
     restored = _suppress_donut(restored, filled, np.asarray(psf, dtype=np.float32))
     if not finite.all():
         restored = np.where(finite, restored, np.nan).astype(np.float32)
@@ -232,7 +232,9 @@ def _suppress_donut(est: np.ndarray, image: np.ndarray, psf: np.ndarray) -> np.n
     # Centres, not a fat core. Distance is from the peak, so a 5 px FWHM
     # star's r = 5–7 px wing is inside the clamp. max(2, FWHM) had called
     # that region the core.
-    peaks = (filled_img == local_peak) & (filled_img > med + max(8.0 * mad, 0.25 * (float(np.max(filled_img)) - med)))
+    # Per peak, not a fraction of the brightest star. A star at a few percent
+    # of the frame maximum was left unclamped and dug a black ring at r = 4–8.
+    peaks = (filled_img == local_peak) & (filled_img > med + 8.0 * mad)
     if not np.any(peaks):
         return est
     dist = distance_transform_edt(~peaks).astype(np.float32)
@@ -343,7 +345,7 @@ def _tiled(image, psf, iterations, tv, ring, tile: int = TILE) -> np.ndarray:
     return _match_outer_edge(blended, image)
 
 
-def _match_outer_edge(est: np.ndarray, image: np.ndarray) -> np.ndarray:
+def _match_outer_edge(est: np.ndarray, image: np.ndarray, floor: float = 0.97) -> np.ndarray:
     """Put the outer row and column back on the input's edge ratio.
 
     Richardson-Lucy leaves them a few percent low (about 0.945 on a real
@@ -353,7 +355,7 @@ def _match_outer_edge(est: np.ndarray, image: np.ndarray) -> np.ndarray:
     out = np.array(est, dtype=np.float32, copy=True)
 
     def _fix(edge_est, inner_est, edge_in, inner_in):
-        if float(np.median(edge_est)) >= 0.97 * float(np.median(inner_est)):
+        if float(np.median(edge_est)) >= floor * float(np.median(inner_est)):
             return edge_est
         ref = np.maximum(inner_in, np.float32(1e-6))
         ratio = np.clip(edge_in / ref, 0.5, 2.0)
