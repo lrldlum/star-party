@@ -58,6 +58,89 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
     return np.array(src[..., :3], dtype=np.float32, copy=True)
 
 
+def _remove_large_scale(rgb: np.ndarray) -> np.ndarray:
+    """Subtract a low-order sky. Galaxy and star scales are left alone.
+
+    Samples are the faint end of coarse blocks, with the galaxy ellipse and
+    any star block dilated out. The correction is clipped so a pixel cannot
+    fall below the sky median: that is the faint-star halo.
+    """
+    from scipy.ndimage import binary_dilation
+
+    from .gradient import _clip_and_fit, _coord
+
+    src = np.asarray(rgb, dtype=np.float32)
+    lum = (0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]).astype(np.float32)
+    h, w = lum.shape
+    factor = max(8, int(min(h, w) / 40))
+    h2, w2 = h // factor, w // factor
+    if h2 < 6 or w2 < 6:
+        return src
+    view = lum[:h2 * factor, :w2 * factor].reshape(h2, factor, w2, factor)
+    view = view.transpose(0, 2, 1, 3).reshape(h2, w2, factor * factor)
+    # Median, not a low percentile: a low percentile sits on the faint side of
+    # a gradient and the polynomial then misses the corners.
+    coarse = np.median(view, axis=2).astype(np.float32)
+    geom = _fast_ellipse(lum)
+    galaxy = np.zeros(coarse.shape, dtype=bool)
+    if geom is not None and geom["ry"] <= 0.45 * h and geom["rx"] <= 0.45 * w:
+        yy = (np.arange(h2) + 0.5) * factor
+        xx = (np.arange(w2) + 0.5) * factor
+        ry = max(float(geom["ry"]) * 5.5, 1.0)
+        rx = max(float(geom["rx"]) * 5.5, 1.0)
+        ell = ((yy[:, None] - geom["cy"]) / ry) ** 2 + ((xx[None, :] - geom["cx"]) / rx) ** 2
+        galaxy = binary_dilation(ell <= 1.0, iterations=1)
+    use = ~galaxy & np.isfinite(coarse)
+    if int(use.sum()) < 12:
+        use = ~galaxy & np.isfinite(coarse)
+    if int(use.sum()) < 8:
+        return src
+    ys = ((np.arange(h2) + 0.5) * factor)
+    xs = ((np.arange(w2) + 0.5) * factor)
+    yy, xx = np.meshgrid(ys, xs, indexing="ij")
+    flat_y = np.array([_coord(float(p), h) for p in yy[use]])
+    flat_x = np.array([_coord(float(p), w) for p in xx[use]])
+    values = coarse[use]
+    coef, keep = _clip_and_fit(flat_x, flat_y, values, order=2, sigma=3.5, rounds=2)
+    if coef is None or keep is None or int(np.sum(keep)) < 8:
+        return src
+    coef = _lstsq_kept(flat_x, flat_y, values, keep)
+    if coef is None:
+        return src
+    model = _poly2(coef, h, w)
+    pedestal = float(np.median(model))
+    out = src - (model - np.float32(pedestal))[..., None]
+    # Fill only holes well under the sky. The noise around the median stays,
+    # so the stretch does not see a hard floor, and a star annulus cannot go dark.
+    corrected = (0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]).astype(np.float32)
+    finite = np.isfinite(corrected)
+    sample = corrected[finite]
+    faint = sample[sample <= np.percentile(sample, 50)]
+    noise = 1.4826 * float(np.median(np.abs(faint - np.median(faint)))) + 1e-3
+    hole = finite & (corrected < np.float32(pedestal - 2.5 * noise))
+    if np.any(hole):
+        deficit = (np.float32(pedestal) - corrected)[..., None]
+        out = np.where(hole[..., None], out + deficit, out)
+    bad = ~np.isfinite(src)
+    if bad.any():
+        out = np.array(out, dtype=np.float32, copy=True)
+        out[bad] = np.nan
+    return out.astype(np.float32)
+
+
+def _lstsq_kept(xs, ys, vs, keep) -> np.ndarray | None:
+    from .gradient import _lstsq
+    return _lstsq(xs[keep], ys[keep], vs[keep], 2)
+
+
+def _poly2(coef: np.ndarray, h: int, w: int) -> np.ndarray:
+    """Order-2 polynomial. Terms match ``_design_points``: 1, x, x², y, xy, y²."""
+    y = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    x = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    a, b, c, d, e, f = (np.float32(v) for v in coef)
+    return (a + b * x + c * x * x + d * y + e * x * y + f * y * y).astype(np.float32)
+
+
 def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None, local_flatten: bool = False) -> tuple[np.ndarray, dict]:
     """STF measured on luminance and applied to R, G and B together.
 
@@ -69,7 +152,7 @@ def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None, local_fl
         prepared = _grey_saturated(_neutralize_sky(rgb), gains=gains, clip=clip)
         prepared = _flatten_luminance(prepared)
     else:
-        prepared = _grey_saturated(rgb, gains=gains, clip=clip)
+        prepared = _remove_large_scale(_grey_saturated(rgb, gains=gains, clip=clip))
     finite = np.isfinite(prepared).all(axis=2)
     lum = (0.2126 * prepared[..., 0] + 0.7152 * prepared[..., 1] + 0.0722 * prepared[..., 2]).astype(np.float32)
     if finite.any():
@@ -81,6 +164,11 @@ def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None, local_fl
     # A single sky scale crushed detail that sat near the background.
     stretched = np.asarray(shown[..., 0], dtype=np.float32)
     scale = stretched / np.maximum(lum, np.float32(1e-6))
+    if not local_flatten:
+        # The curve is steep at the sky, so a few dozen ADU of leftover
+        # falloff would show. One scale on the sky itself leaves stars and
+        # the galaxy on the per-pixel scale.
+        scale = _equalize_sky_scale(scale, lum)
     out = prepared * scale[..., None]
     peak = np.max(out, axis=2, keepdims=True)
     out = np.where(peak > 1, out / np.maximum(peak, np.float32(1e-6)), out)
@@ -273,6 +361,23 @@ def _clip_from_header(context) -> float:
             if np.isfinite(value) and value > 1000.0:
                 return value
     return float(SENSOR_CLIP)
+
+
+def _equalize_sky_scale(scale: np.ndarray, lum: np.ndarray) -> np.ndarray:
+    finite = np.isfinite(lum) & np.isfinite(scale)
+    if int(finite.sum()) < 32:
+        return scale
+    sample = lum[finite]
+    faint = sample[sample <= np.percentile(sample, 40)]
+    med = float(np.median(faint))
+    mad = 1.4826 * float(np.median(np.abs(faint - med))) + 1e-3
+    band = max(3.0 * mad, 0.008 * abs(med))
+    sky = finite & (np.abs(lum - med) <= band)
+    if int(sky.sum()) < 16:
+        return scale
+    out = np.array(scale, dtype=np.float32, copy=True)
+    out[sky] = np.float32(np.median(scale[sky]))
+    return out
 
 
 def _grey_saturated(rgb: np.ndarray, gains=None, clip: float | None = None) -> np.ndarray:

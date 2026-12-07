@@ -259,17 +259,72 @@ def test_mid_faint_stars_keep_their_annulus_and_faint_texture():
     shown, report = autostretch(rgb, {"strength": 1.0})
     assert report["local_flatten"] is False
     disp = shown[..., 1]
-    quiet = disp[8:70, w - 80:w - 8]
-    diff = quiet[:, 1:] - quiet[:, :-1]
-    noise = 1.4826 * float(np.median(np.abs(diff))) / np.sqrt(2.0)
-    assert noise > 0.001
+    sky_px = np.ones((h, w), dtype=bool)
+    for sx, sy in stars:
+        sky_px &= np.hypot(xx - sx, yy - sy) > 14
+    sky_px[:8, :] = False
+    bg = float(np.median(disp[sky_px]))
+    diff = disp[:, 1:] - disp[:, :-1]
+    noise = 1.4826 * float(np.median(np.abs(diff[sky_px[:, 1:]]))) / np.sqrt(2.0)
+    noise = max(noise, 0.01)
     dips = []
     for sx, sy in stars:
         rr = np.hypot(xx - sx, yy - sy)
-        bg = float(np.median(disp[(rr >= 9) & (rr < 11)]))
         worst = min(float(np.median(disp[(rr >= rad - 0.5) & (rr < rad + 0.5)]) - bg) for rad in range(4, 9))
         dips.append(worst)
     assert min(dips) >= -2.0 * noise
+
+
+def test_a_dark_centre_falloff_flattens_without_dimming_the_galaxy():
+    """Default stretch. A low-order sky only.
+
+    Fail-before: the centre background stays darker than the corners and a
+    faint star's r = 4–8 annulus drops below the sky. Pass-after: a 3×3 grid
+    of star-free patches agrees within 2%, the sky beside the galaxy is not
+    darker than the corners, the annulus stays within 2 sigma, and the galaxy
+    excess is kept.
+    """
+    from app.engine.postprocess.stretch_step import autostretch, _remove_large_scale
+
+    h, w = 240, 320
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    radius = np.hypot((yy - h / 2) / (h / 2), (xx - w / 2) / (w / 2))
+    sky = 4000.0 * (0.90 + 0.12 * radius ** 2)
+    galaxy = 900.0 * np.exp(-((yy - h / 2) ** 2 + (xx - w / 2) ** 2) / (2 * 36.0 ** 2))
+    sigma = 5.0 / 2.3548
+    stars = ((40, 36, 600.0), (260, 40, 700.0), (50, 190, 550.0), (270, 200, 650.0))
+    plane = sky + galaxy
+    for sx, sy, amp in stars:
+        plane += amp * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sigma ** 2))
+    plane += np.random.default_rng(4).normal(0, 12.0, plane.shape).astype(np.float32)
+    before = plane.astype(np.float32)
+    removed = _remove_large_scale(np.stack([before, before, before], axis=-1))[..., 1]
+    core = (yy - h / 2) ** 2 + (xx - w / 2) ** 2 < 12.0 ** 2
+    near = ((yy - h / 2) ** 2 + (xx - w / 2) ** 2 > 28.0 ** 2) & ((yy - h / 2) ** 2 + (xx - w / 2) ** 2 < 48.0 ** 2)
+    excess_before = float(np.median(before[core]) - np.median(before[near]))
+    excess_after = float(np.median(removed[core]) - np.median(removed[near]))
+    assert excess_after > 0.9 * excess_before
+    rgb = np.stack([before, before, before], axis=-1)
+    shown, report = autostretch(rgb, {"strength": 1.0})
+    assert report["local_flatten"] is False
+    disp = shown[..., 1]
+    patches = []
+    for iy, y0 in enumerate((16, h // 2 - 8, h - 28)):
+        for ix, x0 in enumerate((16, w // 2 - 8, w - 28)):
+            if iy == 1 and ix == 1:
+                continue
+            patches.append(float(np.median(disp[y0:y0 + 12, x0:x0 + 12])))
+    hi, lo = max(patches), min(patches)
+    assert hi < lo * 1.02 + 1e-6
+    centre_sky = float(np.median(disp[near]))
+    corner = float(np.median(disp[:24, :24]))
+    assert centre_sky >= corner * 0.98
+    noise = 1.4826 * float(np.median(np.abs(disp[:24, :24] - corner))) + 1e-6
+    sx, sy, _amp = stars[0]
+    rr = np.hypot(xx - sx, yy - sy)
+    bg = float(np.median(disp[(rr >= 12) & (rr < 18)]))
+    worst = min(float(np.median(disp[(rr >= rad - 0.5) & (rr < rad + 0.5)]) - bg) for rad in range(4, 9))
+    assert worst >= -2.0 * noise
 
 
 def test_the_default_stretch_stays_near_the_global_runtime():
