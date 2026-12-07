@@ -275,11 +275,22 @@ test("mock site, dusk, dawn, moonrise and the best banner come from the forecast
   assert.equal(hooks["[data-sky-place]"].textContent.includes("Dark Site"), false);
   assert.equal(hooks["[data-sky-site]"].textContent.includes("Orion"), false);
   assert.match(hooks["[data-sky-site]"].textContent, /40\.44° N 79\.90° W/);
-  assert.equal(hooks["[data-sky-dusk]"].textContent, "5 PM");
-  assert.equal(hooks["[data-sky-dawn]"].textContent, "5 AM");
-  assert.match(hooks["[data-sky-moon-rise]"].textContent, /Rises 6 AM/);
+  assert.equal(hooks["[data-sky-dusk]"].textContent, "5:43 PM");
+  assert.equal(hooks["[data-sky-dawn]"].textContent, "5:16 AM");
+  assert.match(hooks["[data-sky-moon-rise]"].textContent, /Rises 6:04 AM/);
   assert.equal(hooks["[data-best-banner]"].textContent, "Best · 11 PM");
   assert.equal(hooks["[data-best-banner]"].textContent.includes("10 PM"), false);
+});
+
+test("a clock with minutes is not rounded down to the hour", () => {
+  assert.equal(sky.formatClock("2026-12-16T04:12:00Z", {
+    location: { utc_offset_seconds: -18000 },
+    hours: [],
+  }), "11:12 PM");
+  assert.equal(sky.formatClock("2026-12-15T23:00:00Z", {
+    location: { utc_offset_seconds: -18000 },
+    hours: [],
+  }), "6 PM");
 });
 
 test("go / no-go is an em dash when the hour has no weather", () => {

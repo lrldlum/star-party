@@ -7,7 +7,15 @@ line, and no host byte counts.
 
 from __future__ import annotations
 
-from app.dashboard_page import empty_view, render_view, sample_view, view_from_payload
+from pathlib import Path
+
+from app.dashboard_page import asset_dir, empty_view, render_view, sample_view, view_from_payload
+
+
+def test_dashboard_assets_come_from_the_packaged_host_folder():
+    folder = asset_dir()
+    assert folder == Path(__file__).resolve().parents[2] / "backend" / "app" / "static" / "host" / "assets"
+    assert (folder / "bg_app_starfield@3x.jpg").is_file()
 
 
 def test_windows_dashboard_shows_every_rig_state_and_host_storage():

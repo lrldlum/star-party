@@ -24,8 +24,9 @@ It does not write %LOCALAPPDATA%\StarPartyHost\config.json. The ASIAIR address
 
 Install
 -------
-1. Copy StarPartySetup.exe to the laptop. SHA256SUMS.txt lists StarPartySetup.exe
-   and StarParty.exe. The names in that file are the file names, not a nickname.
+1. Copy StarPartySetup.exe to the laptop. The SHA256SUMS.txt beside the installer
+   lists StarPartySetup.exe and StarParty.exe. The copy inside the app lists
+   StarParty.exe. Those names are the file names, not a nickname.
 2. Double-click StarPartySetup.exe. It does not ask for an admin password.
    If SmartScreen says "Windows protected your PC", choose More info, then Run anyway.
 3. It installs for this Windows user only, under:

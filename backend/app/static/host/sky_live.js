@@ -240,8 +240,16 @@
 
   function formatClock(iso, forecast) {
     if (!iso) return "\u2014";
-    var hour = localHour(iso, offsetAt(iso, forecast));
-    return hour == null ? "\u2014" : hourLabel(hour);
+    var match = String(iso).match(/T(\d{2}):(\d{2})/);
+    if (!match) return "\u2014";
+    var offset = offsetAt(iso, forecast);
+    var minutes = Number(match[1]) * 60 + Number(match[2]) + Math.round(offset * 60);
+    minutes = ((minutes % 1440) + 1440) % 1440;
+    var hour = Math.floor(minutes / 60);
+    var minute = minutes % 60;
+    var label = hourLabel(hour);
+    if (!minute) return label;
+    return label.replace(" ", ":" + String(minute).padStart(2, "0") + " ");
   }
 
   function formatPlace(site) {
@@ -277,6 +285,7 @@
     for (var i = 0; i < nodes.length; i++) {
       var cls = String(nodes[i].className || "");
       if (/(^|\s)(tabs5|rcol)(\s|$)/.test(cls)) continue;
+      if (nodes[i] === doc.body || nodes[i] === doc.documentElement) continue;
       nodes[i].textContent = text;
     }
   }
@@ -300,7 +309,7 @@
   }
 
   function blankMock(doc) {
-    ["[data-best-window]", "[data-best-banner]", "[data-next-nights]", "[data-sky-site]", "[data-sky-place]", "[data-sky-darkness]", "[data-sky-dusk]", "[data-sky-dawn]", "[data-sky-moon]", "[data-sky-moon-rise]", "[data-sky-days]", ".kvi.bestk .v", ".phd .sub"].forEach(function (sel) {
+    ["[data-best-window]", "[data-best-banner]", "[data-next-nights]", "[data-sky-site]", "[data-sky-place]", "[data-sky-darkness]", "[data-sky-dusk]", "[data-sky-dawn]", "[data-sky-moon]", "[data-sky-moon-rise]", "[data-sky-days]", "[data-sky-header-dawn]", "[data-sky-party]", "[data-sky-party-detail]", ".kvi.bestk .v", ".phd .sub"].forEach(function (sel) {
       setText(doc, sel, "\u2014");
     });
     paintLists(doc, [], {}, true);
@@ -327,8 +336,14 @@
     var darkText = formatDarkness(forecast);
     setText(doc, "[data-sky-darkness]", darkText);
     var windows = ((forecast && forecast.darkness) || {}).windows || [];
-    setText(doc, "[data-sky-dusk]", windows[0] && windows[0].start ? formatClock(windows[0].start, forecast) : "\u2014");
-    setText(doc, "[data-sky-dawn]", windows[0] && windows[0].end ? formatClock(windows[0].end, forecast) : "\u2014");
+    var dusk = windows[0] && windows[0].start ? formatClock(windows[0].start, forecast) : "\u2014";
+    var dawn = windows[0] && windows[0].end ? formatClock(windows[0].end, forecast) : "\u2014";
+    setText(doc, "[data-sky-dusk]", dusk);
+    setText(doc, "[data-sky-dawn]", dawn);
+    setText(doc, "[data-sky-header-dawn]", dawn);
+    var party = (forecast && forecast.party) || {};
+    setText(doc, "[data-sky-party]", party.name || "\u2014");
+    setText(doc, "[data-sky-party-detail]", party.detail || "\u2014");
     var nights = summary.map(function (row) {
       var when = row.best_time ? formatClock(row.best_time, forecast) : "\u2014";
       return formatDate(row.date) + " " + (row.best_rating || "\u2014") + " " + when;
@@ -407,6 +422,6 @@
     cellText: cellText, paint: paint, href: href, degraded: degraded, ephemerisOnly: ephemerisOnly,
     forecastUrl: forecastUrl, authHeaders: authHeaders,
     rowField: rowField, hourValue: hourValue, localHour: localHour, hourLabel: hourLabel, goBack: goBack,
-    backLinkCss: BACK_LINK_CSS, formatDate: formatDate, formatDarkness: formatDarkness,
+    backLinkCss: BACK_LINK_CSS, formatDate: formatDate, formatClock: formatClock, formatDarkness: formatDarkness,
   };
 });

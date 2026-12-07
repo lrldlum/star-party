@@ -5,3 +5,4 @@ client-unpacked/
 client-stage/
 overlay/
 *.exe
+SHA256SUMS.txt

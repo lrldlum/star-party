@@ -83,42 +83,50 @@
     var source = sourceOf(user);
     var name = (CLASS[Number(klass)] || {}).name || "";
     if (doc.body) {
-      doc.body.setAttribute("data-bortle-source", source || "");
-      doc.body.setAttribute("data-bortle", klass);
+      doc.body.setAttribute("data-sp-bortle-source", source || "");
+      doc.body.setAttribute("data-sp-bortle", klass);
+    }
+    function put(node, text) {
+      if (!node || node === doc.body || node === doc.documentElement) return;
+      node.textContent = text;
     }
     var tile = doc.querySelector(".bmain .bch") || doc.querySelector("[data-bortle-tile]");
     if (tile) {
-      tile.textContent = klass ? "B" + klass : "\u2014";
+      put(tile, klass ? "B" + klass : "\u2014");
       tile.className = String(tile.className || "").replace(/\bb\d\b/g, "").trim() + (klass ? " b" + klass : "");
     }
     var chip = doc.querySelector(".pf .bch");
     if (chip && chip !== tile) {
-      chip.textContent = klass ? "B" + klass : "\u2014";
+      put(chip, klass ? "B" + klass : "\u2014");
     }
     var title = doc.querySelector(".bmain .bt");
-    if (title) title.textContent = klass ? "Bortle " + klass : "Bortle";
+    if (title) put(title, klass ? "Bortle " + klass : "Bortle");
     var sub = doc.querySelector(".bmain .bs");
-    if (sub) sub.textContent = name;
+    if (sub) put(sub, name);
     var src = doc.querySelector(".bmain .src") || doc.querySelector(".bh .src");
-    if (src) src.textContent = label(user);
+    if (src) put(src, label(user));
     var sqm = doc.querySelector("[data-bortle-sqm]") || doc.querySelector("[data-sqm]");
     if (sqm) sqm.value = user.sqm == null ? "" : String(user.sqm);
     var where = placeText(user);
     var place = doc.querySelector("[data-bortle-location]");
-    if (place) place.textContent = where;
+    if (place) put(place, where);
     var named = doc.querySelector("[data-bortle-place]");
-    if (named) named.textContent = where;
+    if (named) put(named, where);
     var coords = doc.querySelector("[data-bortle-coords]");
-    if (coords) coords.textContent = where;
-    var measure = doc.querySelector("[data-bortle-measure]") || doc.querySelector(".bmeas");
-    if (measure && String(measure.className || "").indexOf("srow2") < 0) measure.textContent = measureText(user);
-    var line = doc.querySelector("[data-bortle-source]") || doc.querySelector(".bsrc");
-    if (line) line.textContent = sourceLine(user) + (where === "\u2014" ? "" : " \u00b7 " + where);
+    if (coords) put(coords, where);
+    var measure = doc.querySelector(".bmeas");
+    if (measure) put(measure, measureText(user));
+    var line = doc.querySelector(".bsrc");
+    if (line) put(line, sourceLine(user) + (where === "\u2014" ? "" : " \u00b7 " + where));
+    var party = doc.querySelector("[data-sky-party]");
+    if (party) put(party, "\u2014");
+    var detail = doc.querySelector("[data-sky-party-detail]");
+    if (detail) put(detail, "\u2014");
     var hint = doc.querySelector("[data-bortle-hint]") || doc.querySelector(".bmain .bn");
     if (hint) {
-      hint.textContent = source === "sqm" ? "An SQM reading overrides a manual pick."
+      put(hint, source === "sqm" ? "An SQM reading overrides a manual pick."
         : source === "manual" ? "Manual pick. An SQM reading would override it."
-        : "Estimate from the site. Turn on manual to set your own.";
+        : "Estimate from the site. Turn on manual to set your own.");
     }
     var pick = doc.querySelector(".bmain .pick") || doc.querySelector(".pick");
     if (pick) {

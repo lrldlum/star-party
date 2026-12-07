@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 _CSS = Path(__file__).resolve().parent / "static" / "dashboard"
-_ASSETS = Path(__file__).resolve().parents[2] / "docs" / "design" / "phase1" / "html" / "assets"
+_ASSETS = Path(__file__).resolve().parent / "static" / "host" / "assets"
 
 FILTER_ORDER = ("L", "R", "G", "B", "Ha", "OIII", "SII", "OSC", "UV/IR-cut", "L-eXtreme", "Other")
 FCOL = {

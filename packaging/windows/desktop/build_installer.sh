@@ -49,9 +49,21 @@ npx electron-packager . StarParty \
   --ignore=shot_fixture \
   --ignore=installer-client\\.nsi \
   --ignore=\\.gitignore$ \
+  --ignore=SHA256SUMS \
   --ignore=runtime\\.test\\.js
 mv win-unpacked-stage/StarParty-win32-x64 win-unpacked
 cp -f starparty.ico starparty.png win-unpacked/
+python3 - << PY
+import hashlib
+from pathlib import Path
+here = Path(r"$HERE")
+app = here / "win-unpacked" / "StarParty.exe"
+digest = hashlib.sha256(app.read_bytes()).hexdigest()
+target = here / "win-unpacked" / "resources" / "app" / "SHA256SUMS.txt"
+target.parent.mkdir(parents=True, exist_ok=True)
+target.write_text(f"{digest}  StarParty.exe\n", encoding="utf-8")
+print(f"INAPP SHA256 StarParty.exe {digest}")
+PY
 rmdir win-unpacked-stage 2>/dev/null || rm -rf win-unpacked-stage
 makensis installer.nsi
 python3 - << PY
