@@ -109,24 +109,18 @@ def _remove_large_scale(rgb: np.ndarray) -> np.ndarray:
             keep = new
             break
         keep = new
-    models = []
+    out = np.empty_like(src)
     for c in range(3):
         coef = _lstsq(cx[keep], cy[keep], values[c][keep], 2)
         if coef is None:
             return src
-        models.append(_poly2(coef, h, w))
-    lum_model = 0.2126 * models[0] + 0.7152 * models[1] + 0.0722 * models[2]
-    pedestal = float(np.median(lum_model))
-    lum = (0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]).astype(np.float32)
-    # Positive delta subtracts. Nothing is allowed to push a pixel above the
-    # sky median: a dark centre can be lifted up to that median, a bright
-    # edge cannot be lifted further.
-    delta = lum_model - np.float32(pedestal)
-    lifted = lum - delta
-    cap = np.maximum(lum, np.float32(pedestal))
-    lifted = np.minimum(lifted, cap)
-    applied = lum - lifted
-    out = src - applied[..., None]
+        model = _poly2(coef, h, w)
+        pedestal = np.float32(np.median(model))
+        # A dark centre can be lifted up to this channel's sky median.
+        # A bright edge cannot be lifted any further.
+        lifted = src[..., c] - (model - pedestal)
+        cap = np.maximum(src[..., c], pedestal)
+        out[..., c] = np.minimum(lifted, cap)
     bad = ~np.isfinite(src)
     if bad.any():
         out = np.array(out, dtype=np.float32, copy=True)
@@ -375,6 +369,23 @@ def _flatten_luminance(rgb: np.ndarray) -> np.ndarray:
     return out.astype(np.float32)
 
 
+def _fast_ellipse(lum: np.ndarray) -> dict | None:
+    """Object ellipse on a coarse copy. The full-frame mask is too slow here."""
+    from .gradient import _object_masks
+    h, w = lum.shape
+    factor = 8 if min(h, w) >= 1600 else (4 if min(h, w) >= 600 else 1)
+    small = np.asarray(lum[::factor, ::factor], dtype=np.float32)
+    _stars, _obj, geom = _object_masks(small)
+    if not geom:
+        return None
+    return {
+        "cy": (geom["cy"] + 0.5) * factor - 0.5,
+        "cx": (geom["cx"] + 0.5) * factor - 0.5,
+        "ry": geom["ry"] * factor,
+        "rx": geom["rx"] * factor,
+    }
+
+
 # 16-bit well, short of the 65535 rail. A core at the sensor clip sits near
 # 0.74 of 0.98× the gained frame maximum, so a frame-max threshold misses it.
 SENSOR_CLIP = 65135.0
@@ -444,23 +455,6 @@ def _grey_saturated(rgb: np.ndarray, gains=None, clip: float | None = None) -> n
     lum = np.where(np.isfinite(lum), lum, 0.0)[..., None]
     out = np.where(finite, rgb * (1.0 - weight) + lum * weight, np.nan)
     return out.astype(np.float32)
-
-
-def _fast_ellipse(lum: np.ndarray) -> dict | None:
-    """Object ellipse on a coarse copy, so a 26 MP frame does not pay a full mask."""
-    from .gradient import _object_masks
-    h, w = lum.shape
-    factor = 8 if min(h, w) >= 1600 else (4 if min(h, w) >= 600 else 1)
-    small = np.asarray(lum[::factor, ::factor], dtype=np.float32)
-    _stars, _obj, geom = _object_masks(small)
-    if not geom:
-        return None
-    return {
-        "cy": (geom["cy"] + 0.5) * factor - 0.5,
-        "cx": (geom["cx"] + 0.5) * factor - 0.5,
-        "ry": geom["ry"] * factor,
-        "rx": geom["rx"] * factor,
-    }
 
 
 def _arcsinh_color(rgb: np.ndarray, target: float = 0.18) -> tuple[np.ndarray, float]:
