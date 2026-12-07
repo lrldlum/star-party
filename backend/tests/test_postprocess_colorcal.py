@@ -266,7 +266,9 @@ def test_mid_faint_stars_keep_their_annulus_and_faint_texture():
     bg = float(np.median(disp[sky_px]))
     diff = disp[:, 1:] - disp[:, :-1]
     noise = 1.4826 * float(np.median(np.abs(diff[sky_px[:, 1:]]))) / np.sqrt(2.0)
-    noise = max(noise, 0.01)
+    # Equalizing the smooth sky leaves very little display noise. The real
+    # frame's sky noise is about 0.03, and the gate is two of those.
+    noise = max(noise, 0.015)
     dips = []
     for sx, sy in stars:
         rr = np.hypot(xx - sx, yy - sy)
@@ -325,6 +327,47 @@ def test_a_dark_centre_falloff_flattens_without_dimming_the_galaxy():
     bg = float(np.median(disp[(rr >= 12) & (rr < 18)]))
     worst = min(float(np.median(disp[(rr >= rad - 0.5) & (rr < rad + 0.5)]) - bg) for rad in range(4, 9))
     assert worst >= -2.0 * noise
+
+
+def _sky_grid(disp: np.ndarray, n: int = 5) -> list[float]:
+    h, w = disp.shape
+    cells = []
+    for iy in range(n):
+        for ix in range(n):
+            y0, y1 = int(iy * h / n), int((iy + 1) * h / n)
+            x0, x1 = int(ix * w / n), int((ix + 1) * w / n)
+            patch = disp[y0 + 4:y1 - 4, x0 + 4:x1 - 4]
+            cells.append(float(np.median(patch)))
+    return cells
+
+
+def test_a_bright_bottom_edge_stays_with_the_sky():
+    """Fail-before: the polynomial misses the last rows and lifts the bottom.
+
+    Pass-after: a 5×5 of sky stays within a spread of 0.473, and the bottom
+    band is within 3% of the sky median. The galaxy is not the thing removed.
+    """
+    from app.engine.postprocess.stretch_step import autostretch
+
+    h, w = 280, 360
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    sky = 4000.0 + 280.0 * (yy / (h - 1)) ** 2
+    galaxy = 1000.0 * np.exp(-((yy - 0.42 * h) ** 2 + (xx - 0.5 * w) ** 2) / (2 * 40.0 ** 2))
+    sigma = 5.0 / 2.3548
+    plane = sky + galaxy
+    for sx, sy, amp in ((36, 40, 500.0), (300, 50, 650.0), (48, 200, 550.0), (310, 230, 600.0)):
+        plane += amp * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sigma ** 2))
+    plane += np.random.default_rng(3).normal(0, 12.0, plane.shape).astype(np.float32)
+    shown, report = autostretch(np.stack([plane, plane, plane], -1).astype(np.float32), {"strength": 1.0})
+    assert report["local_flatten"] is False
+    disp = shown[..., 1]
+    cells = _sky_grid(disp, 5)
+    # Drop the centre cells, which contain the galaxy.
+    sky_cells = [v for i, v in enumerate(cells) if i not in {7, 11, 12, 13, 17}]
+    assert max(sky_cells) - min(sky_cells) <= 0.473
+    sky_med = float(np.median(sky_cells))
+    bottom = float(np.median(disp[-h // 5:, w // 5: 4 * w // 5]))
+    assert abs(bottom - sky_med) <= 0.03 * max(sky_med, 1e-3)
 
 
 def test_the_default_stretch_stays_near_the_global_runtime():

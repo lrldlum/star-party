@@ -59,73 +59,107 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
 
 
 def _remove_large_scale(rgb: np.ndarray) -> np.ndarray:
-    """Subtract a low-order sky. Galaxy and star scales are left alone.
+    """Subtract only a slow sky gradient. Stars and the galaxy stay.
 
-    Samples are the faint end of coarse blocks, with the galaxy ellipse and
-    any star block dilated out. The correction is clipped so a pixel cannot
-    fall below the sky median: that is the faint-star halo.
+    Tiles cover the frame through the last row, and the border tiles are
+    anchored so an order-2 fit cannot extrapolate a bright band off the
+    bottom. The correction never lifts a pixel above the sky median.
     """
-    from scipy.ndimage import binary_dilation
-
-    from .gradient import _clip_and_fit, _coord
+    from .gradient import _lstsq
 
     src = np.asarray(rgb, dtype=np.float32)
-    lum = (0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]).astype(np.float32)
-    h, w = lum.shape
-    factor = max(8, int(min(h, w) / 40))
-    h2, w2 = h // factor, w // factor
-    if h2 < 6 or w2 < 6:
+    h, w = src.shape[:2]
+    if min(h, w) < 48:
         return src
-    view = lum[:h2 * factor, :w2 * factor].reshape(h2, factor, w2, factor)
-    view = view.transpose(0, 2, 1, 3).reshape(h2, w2, factor * factor)
-    # Median, not a low percentile: a low percentile sits on the faint side of
-    # a gradient and the polynomial then misses the corners.
-    coarse = np.median(view, axis=2).astype(np.float32)
-    geom = _fast_ellipse(lum)
-    galaxy = np.zeros(coarse.shape, dtype=bool)
-    if geom is not None and geom["ry"] <= 0.45 * h and geom["rx"] <= 0.45 * w:
-        yy = (np.arange(h2) + 0.5) * factor
-        xx = (np.arange(w2) + 0.5) * factor
-        ry = max(float(geom["ry"]) * 5.5, 1.0)
-        rx = max(float(geom["rx"]) * 5.5, 1.0)
-        ell = ((yy[:, None] - geom["cy"]) / ry) ** 2 + ((xx[None, :] - geom["cx"]) / rx) ** 2
-        galaxy = binary_dilation(ell <= 1.0, iterations=1)
-    use = ~galaxy & np.isfinite(coarse)
-    if int(use.sum()) < 12:
-        use = ~galaxy & np.isfinite(coarse)
-    if int(use.sum()) < 8:
-        return src
-    ys = ((np.arange(h2) + 0.5) * factor)
-    xs = ((np.arange(w2) + 0.5) * factor)
+    gy, gx = 18, 24
+    if min(h, w) < 200:
+        gy, gx = 10, 12
+    planes = [src[..., c] for c in range(3)]
+    tiles = [_border_tiles(plane, gy, gx) for plane in planes]
+    ys = ((np.arange(gy) + 0.5) * h / gy)
+    xs = ((np.arange(gx) + 0.5) * w / gx)
     yy, xx = np.meshgrid(ys, xs, indexing="ij")
-    flat_y = np.array([_coord(float(p), h) for p in yy[use]])
-    flat_x = np.array([_coord(float(p), w) for p in xx[use]])
-    values = coarse[use]
-    coef, keep = _clip_and_fit(flat_x, flat_y, values, order=2, sigma=3.5, rounds=2)
-    if coef is None or keep is None or int(np.sum(keep)) < 8:
+    border = np.zeros((gy, gx), dtype=bool)
+    border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
+    finite = np.isfinite(tiles[0]) & np.isfinite(tiles[1]) & np.isfinite(tiles[2])
+    if int(finite.sum()) < 12:
         return src
-    coef = _lstsq_kept(flat_x, flat_y, values, keep)
-    if coef is None:
-        return src
-    model = _poly2(coef, h, w)
-    pedestal = float(np.median(model))
-    out = src - (model - np.float32(pedestal))[..., None]
-    # Fill only holes well under the sky. The noise around the median stays,
-    # so the stretch does not see a hard floor, and a star annulus cannot go dark.
-    corrected = (0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]).astype(np.float32)
-    finite = np.isfinite(corrected)
-    sample = corrected[finite]
-    faint = sample[sample <= np.percentile(sample, 50)]
-    noise = 1.4826 * float(np.median(np.abs(faint - np.median(faint)))) + 1e-3
-    hole = finite & (corrected < np.float32(pedestal - 2.5 * noise))
-    if np.any(hole):
-        deficit = (np.float32(pedestal) - corrected)[..., None]
-        out = np.where(hole[..., None], out + deficit, out)
+    cy = np.array([_coord_fast(float(p), h) for p in yy[finite]])
+    cx = np.array([_coord_fast(float(p), w) for p in xx[finite]])
+    design = _poly_design(cx, cy)
+    values = [tiles[c][finite] for c in range(3)]
+    border_flat = border[finite]
+    keep = np.ones(cy.shape[0], dtype=bool)
+    for _ in range(3):
+        resid = np.zeros(cy.shape[0], dtype=np.float64)
+        for c in range(3):
+            coef = _lstsq(cx[keep], cy[keep], values[c][keep], 2)
+            if coef is None:
+                return src
+            resid = np.maximum(resid, values[c] - design @ coef)
+        centre = resid[keep & ~border_flat]
+        if centre.size < 8:
+            break
+        mad = 1.4826 * float(np.median(np.abs(centre - np.median(centre)))) + 1e-6
+        # Objects sit above the sky. The border stays, so the edge cannot be
+        # clipped away and then extrapolated.
+        dropped = (resid > 3.0 * mad) & ~border_flat
+        new = keep & ~dropped
+        if int(new.sum()) < 12 or np.array_equal(new, keep):
+            keep = new
+            break
+        keep = new
+    models = []
+    for c in range(3):
+        coef = _lstsq(cx[keep], cy[keep], values[c][keep], 2)
+        if coef is None:
+            return src
+        models.append(_poly2(coef, h, w))
+    lum_model = 0.2126 * models[0] + 0.7152 * models[1] + 0.0722 * models[2]
+    pedestal = float(np.median(lum_model))
+    lum = (0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]).astype(np.float32)
+    # Positive delta subtracts. Nothing is allowed to push a pixel above the
+    # sky median: a dark centre can be lifted up to that median, a bright
+    # edge cannot be lifted further.
+    delta = lum_model - np.float32(pedestal)
+    lifted = lum - delta
+    cap = np.maximum(lum, np.float32(pedestal))
+    lifted = np.minimum(lifted, cap)
+    applied = lum - lifted
+    out = src - applied[..., None]
     bad = ~np.isfinite(src)
     if bad.any():
         out = np.array(out, dtype=np.float32, copy=True)
         out[bad] = np.nan
     return out.astype(np.float32)
+
+
+def _border_tiles(plane: np.ndarray, gy: int, gx: int) -> np.ndarray:
+    """Sky level of every tile, including the tiles that touch the frame edge."""
+    h, w = plane.shape
+    ys = np.linspace(0, h, gy + 1).astype(int)
+    xs = np.linspace(0, w, gx + 1).astype(int)
+    out = np.empty((gy, gx), np.float64)
+    for i in range(gy):
+        for j in range(gx):
+            tile = plane[ys[i]:ys[i + 1], xs[j]:xs[j + 1]]
+            tile = tile[np.isfinite(tile)]
+            if tile.size < 16:
+                out[i, j] = np.nan
+                continue
+            med = float(np.median(tile))
+            mad = 1.4826 * float(np.median(np.abs(tile - med))) + 1e-6
+            sky = tile[tile <= med + 2.0 * mad]
+            out[i, j] = float(np.median(sky)) if sky.size else med
+    return out
+
+
+def _coord_fast(pixel: float, n: int) -> float:
+    return (pixel / max(n - 1, 1)) * 2.0 - 1.0
+
+
+def _poly_design(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    return np.stack([np.ones_like(xs), xs, xs * xs, ys, xs * ys, ys * ys], axis=1)
 
 
 def _lstsq_kept(xs, ys, vs, keep) -> np.ndarray | None:
@@ -165,9 +199,6 @@ def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None, local_fl
     stretched = np.asarray(shown[..., 0], dtype=np.float32)
     scale = stretched / np.maximum(lum, np.float32(1e-6))
     if not local_flatten:
-        # The curve is steep at the sky, so a few dozen ADU of leftover
-        # falloff would show. One scale on the sky itself leaves stars and
-        # the galaxy on the per-pixel scale.
         scale = _equalize_sky_scale(scale, lum)
     out = prepared * scale[..., None]
     peak = np.max(out, axis=2, keepdims=True)
@@ -364,15 +395,21 @@ def _clip_from_header(context) -> float:
 
 
 def _equalize_sky_scale(scale: np.ndarray, lum: np.ndarray) -> np.ndarray:
+    """One scale on the smooth sky. High-pass texture keeps its own scale."""
+    from scipy.ndimage import gaussian_filter
+
     finite = np.isfinite(lum) & np.isfinite(scale)
     if int(finite.sum()) < 32:
         return scale
     sample = lum[finite]
     faint = sample[sample <= np.percentile(sample, 40)]
     med = float(np.median(faint))
-    mad = 1.4826 * float(np.median(np.abs(faint - med))) + 1e-3
-    band = max(3.0 * mad, 0.008 * abs(med))
-    sky = finite & (np.abs(lum - med) <= band)
+    filled = np.where(np.isfinite(lum), lum, med).astype(np.float32)
+    smooth = gaussian_filter(filled, 12.0)
+    hp = filled - smooth
+    hp_mad = 1.4826 * float(np.median(np.abs(hp[finite]))) + 1e-3
+    band = max(4.0 * hp_mad, 0.012 * abs(med))
+    sky = finite & (np.abs(smooth - med) <= band) & (np.abs(hp) <= 2.0 * hp_mad)
     if int(sky.sum()) < 16:
         return scale
     out = np.array(scale, dtype=np.float32, copy=True)
