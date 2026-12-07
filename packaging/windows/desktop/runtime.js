@@ -199,6 +199,7 @@ function _rollback(runtimeDir, journal) {
         fs.copyFileSync(step.backup, dest);
         if (String(step.backup).endsWith(".sp-run")) fs.rmSync(step.backup, { force: true });
       }
+      if (step.freshKeep) fs.rmSync(step.freshKeep, { force: true });
     } catch { /* the caller still reports the file that failed */ }
   }
 }
@@ -264,19 +265,21 @@ function applyHostUpdate(runtimeDir, overlayDir, options) {
       const existed = fs.existsSync(dest);
       const keep = dest + ".sp-previous";
       const runCopy = dest + ".sp-run";
-      if (existed) _clearReadonly(dest);
-      if (existed) fs.copyFileSync(dest, runCopy);
-      if (existed && !fs.existsSync(keep)) fs.copyFileSync(dest, keep);
-      const step = { rel, added: !existed, backup: existed ? runCopy : "", phase: "copying" };
-      journal.push(step);
-      _saveJournal(runtimeDir, journal, rel);
       try {
+        if (existed) _clearReadonly(dest);
+        if (existed) fs.copyFileSync(dest, runCopy);
+        const freshKeep = existed && !fs.existsSync(keep);
+        if (freshKeep) fs.copyFileSync(dest, keep);
+        const step = { rel, added: !existed, backup: existed ? runCopy : "", freshKeep: freshKeep ? keep : "", phase: "copying" };
+        journal.push(step);
+        _saveJournal(runtimeDir, journal, rel);
         fs.copyFileSync(staged, dest);
+        step.phase = "done";
+        _saveJournal(runtimeDir, journal, rel);
       } catch (err) {
-        throw new Error("couldn't update " + rel);
+        const named = err && err.message && String(err.message).startsWith("couldn't update");
+        throw named ? err : new Error("couldn't update " + rel);
       }
-      step.phase = "done";
-      _saveJournal(runtimeDir, journal, rel);
       if (existed) replaced.push(rel);
       else added.push(rel);
     }

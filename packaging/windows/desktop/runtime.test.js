@@ -146,6 +146,24 @@ test("a failed second update rolls back to the first, not the original package",
   assert.equal(fs.readFileSync(path.join(host, "app", "a.py"), "utf8"), "v1\n");
   assert.equal(fs.readFileSync(path.join(host, "app", "a.py.sp-previous"), "utf8"), "base\n");
   assert.equal(fs.existsSync(path.join(host, ".sp-journal.json")), false);
+  assert.match(failed.message, /app\/b\.py/);
+});
+
+test("a failed update does not leave a new .sp-previous behind", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-stray-"));
+  const host = path.join(root, "host");
+  const overlay = path.join(root, "overlay");
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.mkdirSync(path.join(overlay, "app"), { recursive: true });
+  fs.writeFileSync(path.join(host, "app", "a.py"), "current\n");
+  fs.writeFileSync(path.join(overlay, "app", "a.py"), "next\n");
+  fs.writeFileSync(path.join(overlay, "app", "b.py"), "next\n");
+  fs.mkdirSync(path.join(host, "app", "b.py"));
+  const failed = runtime.applyHostUpdate(host, overlay, { version: "v2" });
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /app\/b\.py/);
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py"), "utf8"), "current\n");
+  assert.equal(fs.existsSync(path.join(host, "app", "a.py.sp-previous")), false);
 });
 
 test("a journal left by a crash is replayed before the next update", () => {

@@ -40,17 +40,48 @@
     return headers;
   }
 
-  var NAMES = {
-    1: "Excellent dark site", 2: "Typical dark site", 3: "Rural sky",
-    4: "Rural / suburban transition", 5: "Suburban sky", 6: "Bright suburban sky",
-    7: "Suburban / urban transition", 8: "City sky", 9: "Inner-city sky",
+  var CLASS = {
+    1: { name: "Excellent dark site", nelm: "7.6\u20138.0", sqm: "\u2265 21.99" },
+    2: { name: "Typical dark site", nelm: "7.1\u20137.5", sqm: "21.89\u201321.99" },
+    3: { name: "Rural sky", nelm: "6.6\u20137.0", sqm: "21.69\u201321.89" },
+    4: { name: "Rural / suburban transition", nelm: "6.1\u20136.5", sqm: "21.25\u201321.69" },
+    5: { name: "Suburban sky", nelm: "5.6\u20136.0", sqm: "20.49\u201321.25" },
+    6: { name: "Bright suburban sky", nelm: "5.1\u20135.5", sqm: "19.50\u201320.49" },
+    7: { name: "Suburban / urban transition", nelm: "4.6\u20135.0", sqm: "18.94\u201319.50" },
+    8: { name: "City sky", nelm: "4.1\u20134.5", sqm: "18.38\u201318.94" },
+    9: { name: "Inner-city sky", nelm: "\u2264 4.0", sqm: "< 18.38" },
   };
+
+  function placeText(user) {
+    if (!user || user.latitude == null || user.longitude == null) return "\u2014";
+    var lat = Number(user.latitude);
+    var lon = Number(user.longitude);
+    var ns = lat >= 0 ? "N" : "S";
+    var ew = lon >= 0 ? "E" : "W";
+    return Math.abs(lat).toFixed(2) + "\u00b0 " + ns + " " + Math.abs(lon).toFixed(2) + "\u00b0 " + ew;
+  }
+
+  function measureText(user) {
+    var row = CLASS[Number(user.bortle)] || null;
+    if (!row) return "\u2014";
+    if (user.sqm != null && user.sqm !== "") return user.sqm + " mag/arcsec\u00b2 \u00b7 limiting mag " + row.nelm;
+    return "SQM " + row.sqm + " \u00b7 limiting mag " + row.nelm;
+  }
+
+  function sourceLine(user) {
+    var source = sourceOf(user);
+    var how = source === "sqm" ? "SQM measured"
+      : source === "manual" ? "Manual"
+      : source === "estimated" ? "Estimated from location"
+      : "Not set";
+    return user.bortle == null ? how : (how + " \u00b7 Bortle " + user.bortle);
+  }
 
   function render(doc, user) {
     if (!doc || !user) return user;
     var klass = user.bortle == null ? "" : String(user.bortle);
     var source = sourceOf(user);
-    var name = NAMES[Number(klass)] || "";
+    var name = (CLASS[Number(klass)] || {}).name || "";
     if (doc.body) {
       doc.body.setAttribute("data-bortle-source", source || "");
       doc.body.setAttribute("data-bortle", klass);
@@ -72,8 +103,17 @@
     if (src) src.textContent = label(user);
     var sqm = doc.querySelector("[data-bortle-sqm]") || doc.querySelector("[data-sqm]");
     if (sqm) sqm.value = user.sqm == null ? "" : String(user.sqm);
+    var where = placeText(user);
     var place = doc.querySelector("[data-bortle-location]");
-    if (place) place.textContent = (user.latitude == null || user.longitude == null) ? "\u2014" : (user.latitude + "°, " + user.longitude + "°");
+    if (place) place.textContent = where;
+    var named = doc.querySelector("[data-bortle-place]");
+    if (named) named.textContent = where;
+    var coords = doc.querySelector("[data-bortle-coords]");
+    if (coords) coords.textContent = where;
+    var measure = doc.querySelector("[data-bortle-measure]") || doc.querySelector(".bmeas");
+    if (measure && String(measure.className || "").indexOf("srow2") < 0) measure.textContent = measureText(user);
+    var line = doc.querySelector("[data-bortle-source]") || doc.querySelector(".bsrc");
+    if (line) line.textContent = sourceLine(user) + (where === "\u2014" ? "" : " \u00b7 " + where);
     var hint = doc.querySelector("[data-bortle-hint]") || doc.querySelector(".bmain .bn");
     if (hint) {
       hint.textContent = source === "sqm" ? "An SQM reading overrides a manual pick."
@@ -113,6 +153,13 @@
       });
       var host = document.querySelector(".main") || document.body;
       if (host && host.insertBefore) host.insertBefore(back, host.firstChild);
+      if (!document.querySelector("style[data-back-style]") && document.createElement) {
+        var style = document.createElement("style");
+        style.setAttribute("data-back-style", "1");
+        style.textContent = "a[data-back]{color:#d7e2ea;font-weight:650;text-decoration:none;display:inline-flex;margin:10px 16px;font-size:14px}"
+          + "body.red a[data-back],html.red a[data-back],.red a[data-back]{color:#FF0000;background:#000}";
+        (document.head || document.body).appendChild(style);
+      }
     }
     var headers = authHeaders();
     function send(body) {
