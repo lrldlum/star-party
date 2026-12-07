@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live · Stack look</title>
+  <link rel="stylesheet" href="/static/host/stack_look.css?v=5">
+</head>
+<body>
+  <div class="status"><span>9:41</span><span>LTE</span></div>
+  <div class="app">
+    <aside class="sidebar" data-testid="desktop-sidebar" aria-label="Star Party">
+      <div class="brand"><div class="mark">★</div><div><b>Star Party</b><span>Host app</span></div></div>
+      <a class="nav-item" href="/tonight">Tonight</a>
+      <a class="nav-item" href="/static/host/sky.html">Sky</a>
+      <a class="nav-item" href="/party/vote">Vote</a>
+      <a class="nav-item live on" href="#" aria-current="page">Live <span class="badge">LIVE</span></a>
+      <a class="nav-item" href="/party">Telescopes / Array</a>
+      <a class="nav-item" href="#">Quality <span class="soon">SOON</span></a>
+      <a class="nav-item" href="#">Calibration</a>
+      <a class="nav-item" href="/library">Masters</a>
+      <a class="nav-item" href="#">Archive <span class="soon">SOON</span></a>
+      <a class="nav-item" href="#">Chat</a>
+      <a class="nav-item" href="#">Gallery <span class="soon">SOON</span></a>
+      <div class="side-foot">
+        <button class="night" type="button" id="night" aria-pressed="false"><span>Night vision</span><span aria-hidden="true">○</span></button>
+        <div class="who"><div class="avatar">J</div><div><b id="host-name">Justin</b><span id="host-detail">Host · ASI2600MC</span></div></div>
+      </div>
+    </aside>
+    <main class="main">
+      <div class="phone-head">
+        <a class="back" href="/party">‹ Live</a>
+        <div class="kicker-phone" id="phone-kicker">ORION PARTY · LIVE</div>
+        <h1>Stack look</h1>
+        <p class="sub" id="phone-sub">Host adjusts how the combined stack looks for the whole party.</p>
+      </div>
+      <div class="top">
+        <div>
+          <h1>Live</h1>
+          <p class="sub" id="desk-sub">Orion · M42 · 4 h 38 m accepted · stack v42</p>
+        </div>
+        <button class="ghost" type="button" id="pause">Pause preview</button>
+      </div>
+      <div class="cols">
+          <div class="card preview-card" data-testid="live-stack-preview">
+            <div class="kicker">LIVE STACK PREVIEW</div>
+            <div class="stage">
+              <canvas id="nebula" width="960" height="540"></canvas>
+              <img id="preview" alt="Live stack" hidden>
+              <div class="pills"><span class="pill live">● LIVE · v42</span><span class="pill" id="mode-pill">Combined</span></div>
+              <span class="pill hostlook" id="applied-pill">Host look applied</span>
+              <span class="pill age" id="age-pill">Preview · updated just now</span>
+            </div>
+            <div class="hist" id="hist"></div>
+            <div class="hist-labels"><span id="lab-black">Black 0.00 %</span><span id="lab-mid">Midtone 0.50</span><span id="lab-white">White 99.8 %</span></div>
+          </div>
+          <section class="card" id="host-panel" data-testid="stack-look-sliders">
+          <div class="kicker">STACK LOOK <span class="host-tag">HOST ONLY</span></div>
+          <div class="presets" id="presets"></div>
+          <div id="sliders"></div>
+          <div class="actions">
+            <button type="button" id="reset" data-testid="stack-look-reset">Reset</button>
+            <button type="button" class="apply" id="apply" data-testid="stack-look-apply">Apply to party</button>
+          </div>
+          <p class="hint" id="hint">Changes show on your preview at once. Apply to party sends them to everyone's live view.</p>
+        </section>
+        <div class="card participant" data-testid="participant-look">
+            <div class="kicker">WHAT PARTICIPANTS SEE</div>
+            <div class="stage" style="height:132px">
+              <canvas id="nebula-guest" width="960" height="320"></canvas>
+              <img id="preview-guest" alt="" hidden>
+            </div>
+            <div class="chip" id="guest-chip" data-testid="participant-chip">Stretch set by host</div>
+            <p class="note">A read-only chip. Members can still pinch to zoom, but cannot change the look.</p>
+          </div>
+      </div>
+    </main>
+  </div>
+  <nav class="tabbar" data-testid="phone-tabbar" aria-label="Tabs">
+    <a href="/tonight"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></svg>Tonight</a>
+    <a href="/static/host/sky.html"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7 18a5 5 0 01-.5-9 6 6 0 0111.5 1.5A4 4 0 0117 18z"/></svg>Sky</a>
+    <a href="/party/vote"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 12l4 4L19 7"/></svg>Vote</a>
+    <a class="on" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M5 12h2M17 12h2M12 5v2M12 17v2"/></svg>Live</a>
+    <a href="/party"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="9" r="2"/><circle cx="16" cy="9" r="2"/><path d="M4 18c1-3 3-4 4-4s3 1 4 4M12 18c1-3 3-4 4-4s3 1 4 4"/></svg>Party</a>
+  </nav>
+  <script>window.STACK_LOOK_PARTY = "__PARTY_ID__";</script>
+  <script src="/static/host/stack_look.js"></script>
+</body>
+</html>

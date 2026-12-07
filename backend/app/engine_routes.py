@@ -16,6 +16,10 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/stacks/{id}/stretch
     PUT    /api/stacks/{id}/stretch            host only; stored per stack, re-applied on every update
     POST   /api/stacks/{id}/stretch/preview    anyone in the stack; returns a JPEG, nothing stored
+    GET    /api/stacks/{id}/display-look       the host's live-preview sliders (display only)
+    PUT    /api/stacks/{id}/display-look       party host only; co-hosts and members get 403
+    POST   /api/stacks/{id}/display-look/reset party host only; restores the Dec 6 defaults
+    POST   /api/stacks/{id}/display-look/preview  party host only; JPEG, nothing stored
     GET    /api/stacks/{id}/outputs/{kind}     fits | tiff16 | png16 | jpeg | preview
     GET    /api/stacks/{id}/masters            per-filter master tabs: color, L, R, G, B, Ha, OIII, SII
     GET    /api/stacks/{id}/masters/{ch}/{kind}  fits | preview (JPEG) of one filter's master
@@ -1858,6 +1862,97 @@ def put_stretch(stack_id: str, body: dict, who: dict = Depends(current_member)):
             raise HTTPException(422, str(exc))
 
 
+def _display_payload(s: StackSession, who: dict) -> dict:
+    from .engine.display_look import chip_text, read_look, viewer_can_edit
+
+    look = read_look(s.root)
+    version = int(look.get("applied_version") or 0)
+    preview = None
+    jpg = s.root / "outputs" / "display_preview.jpg"
+    png = s.root / "outputs" / "display_preview.png"
+    if version > 0 and (jpg.is_file() or png.is_file()):
+        preview = f"/api/stacks/{s.root.name}/live/display.jpg?v={version}&t={live_preview_token(s.root.name)}"
+    return {
+        "display_look": look,
+        "can_edit": viewer_can_edit(s.m, who["id"]),
+        "chip": chip_text(look),
+        "preview_url": preview,
+    }
+
+
+@router.get("/{stack_id}/display-look")
+def get_display_look(stack_id: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _member_of(s, who)
+    return _display_payload(s, who)
+
+
+@router.put("/{stack_id}/display-look")
+def put_display_look(stack_id: str, body: dict, who: dict = Depends(current_member)):
+    """Store the host's display sliders and debounce a preview re-render.
+
+    The linear master, stretched masters and render_final outputs are not written.
+    """
+    from .engine.display_look import apply_patch, read_look, require_party_host, schedule_publish, write_look
+
+    s = _open(stack_id)
+    require_party_host(s.m, who["id"])
+    try:
+        current = read_look(s.root)
+        look = apply_patch(current, body)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc))
+    look["applied_version"] = int(current.get("applied_version") or 0) + 1
+    look["set_by"] = str(who["id"])
+    with _lock(stack_id):
+        write_look(s.root, look)
+        schedule_publish(s.root)
+    s = _open(stack_id)
+    return _display_payload(s, who)
+
+
+@router.post("/{stack_id}/display-look/reset")
+def reset_display_look(stack_id: str, who: dict = Depends(current_member)):
+    """Put the live preview sliders back on the Dec 6 acceptance defaults."""
+    from .engine.display_look import defaults, read_look, require_party_host, schedule_publish, write_look
+
+    s = _open(stack_id)
+    require_party_host(s.m, who["id"])
+    look = defaults()
+    look["applied_version"] = int(read_look(s.root).get("applied_version") or 0) + 1
+    look["set_by"] = str(who["id"])
+    look["preset"] = "auto"
+    with _lock(stack_id):
+        write_look(s.root, look)
+        schedule_publish(s.root)
+    s = _open(stack_id)
+    return _display_payload(s, who)
+
+
+@router.post("/{stack_id}/display-look/preview")
+def preview_display_look(stack_id: str, body: dict, who: dict = Depends(current_member)):
+    """A JPEG of the slider look. Nothing is stored and no master file is written."""
+    from .engine.display_look import _preview_copy, apply_patch, read_look, render_copy, require_party_host
+
+    s = _open(stack_id)
+    require_party_host(s.m, who["id"])
+    try:
+        look = apply_patch(read_look(s.root), body)
+        image = _preview_copy(s.root)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc))
+    if image is None:
+        raise HTTPException(404, "no linear stack yet")
+    display, _report = render_copy(image, look)
+    from PIL import Image
+
+    from .engine.outputs import to_uint8
+
+    buf = io.BytesIO()
+    Image.fromarray(to_uint8(display)).save(buf, "JPEG", quality=80)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @router.post("/{stack_id}/stretch/preview")
 def preview_stretch(stack_id: str, body: dict, who: dict = Depends(current_member)):
     s = _open(stack_id)
@@ -2042,6 +2137,22 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
             tmp.unlink(missing_ok=True)
             raise
     return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@router.get("/{stack_id}/live/display.jpg")
+def live_display(stack_id: str, t: str = "", v: int = 0):
+    """The host's display-slider preview. Separate from the master files and the fast raw preview."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    root = stacks_root() / stack_id / "outputs"
+    src = root / "display_preview.jpg"
+    if not src.is_file():
+        src = root / "display_preview.png"
+    if not src.is_file():
+        raise HTTPException(404, "no display preview yet")
+    return Response(content=src.read_bytes(), media_type="image/jpeg" if src.suffix == ".jpg" else "image/png",
+                    headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/{stack_id}/live/before.jpg")

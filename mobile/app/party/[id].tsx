@@ -39,6 +39,7 @@ import { colors, font, glassCard, glassPill, motion, type } from "../../src/them
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton, useBottomPad } from "../../src/v5/ui";
 import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
+import { StackLookPanel } from "../../src/StackLookPanel";
 import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
@@ -536,6 +537,13 @@ export default function PartyRoom() {
           <Text style={styles.dashTitle}>{party.target?.name ? `${party.target.name}` : shortName}</Text>
           <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : dashView.countsLabel}</Text>
           <View style={{ marginTop: 12, marginBottom: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
+          <StackLookPanel
+            stackId={engineId}
+            canEdit={!!party.is_host}
+            initial={stack?.display_look}
+            previewUrl={stack?.display_preview_url || stack?.preview_url}
+            server={server}
+          />
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
               {dashView.empty ? <Text style={styles.sub}>Waiting for the first sub.</Text> : dashView.rigs.map((rig) => (

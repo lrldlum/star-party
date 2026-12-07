@@ -694,8 +694,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
     engine re-renders after every accepted sub (the URL carries the stack version, so it refreshes)."""
     try:
         from .engine.session import StackSession
-        from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_url,
-                                    stacks_root)
+        from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_token,
+                                    live_preview_url, stacks_root)
 
         root = stacks_root()
         if not root.exists():
@@ -738,6 +738,19 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     rendered, quick, full_subs, preview_subs, before, updated_at = 0, False, None, None, None, None
                 has_preview = (d / "outputs" / "preview.png").exists() and (accepted > 0 or quick) and rendered > 0
                 calib = _calibration_counts(d)
+                display_look = None
+                display_url = None
+                try:
+                    from .engine.display_look import chip_text, read_look
+
+                    display_look = read_look(d)
+                    applied = int(display_look.get("applied_version") or 0)
+                    if applied > 0 and ((d / "outputs" / "display_preview.jpg").is_file() or (d / "outputs" / "display_preview.png").is_file()):
+                        display_url = f"/api/stacks/{st['id']}/live/display.jpg?v={applied}&t={live_preview_token(st['id'])}"
+                except Exception:
+                    display_look = None
+                    display_url = None
+                preview_url = display_url or (live_preview_url(st["id"], rendered) if has_preview else None)
                 best = {
                     "name": st["name"],
                     "engine_stack_id": st["id"],
@@ -749,7 +762,10 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
-                    "preview_url": live_preview_url(st["id"], rendered) if has_preview else None,
+                    "preview_url": preview_url,
+                    "display_preview_url": display_url,
+                    "display_look": display_look,
+                    "display_chip": chip_text(display_look) if display_look else None,
                     # fullscreen zoom: the full-resolution master, versioned by when the engine last integrated it
                     "full_url": (f"{live_full_url(st['id'])}&m={int((d / 'outputs' / 'master_linear.npy').stat().st_mtime)}"
                                  if has_preview and (d / "outputs" / "master_linear.npy").exists() else None),
