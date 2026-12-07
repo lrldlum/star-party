@@ -573,7 +573,7 @@ Two ingest paths:
 
 ## 10. Phases and QA gate criteria
 
-All gates need: real-size ASIAIR frames (a 52,188,480-byte ASIAIR-format 2600MC light; small 0.6 MB test frames; `backend/tools/cuda_bench/benchmark.py` generates 6248x4176 synthetic frames), a throttled link (`qa/throttle_proxy.py`: TCP proxy that caps each direction, e.g. 2 MB/s and 5 MB/s; QA's `/workspace/astro/web-throttle` export for the web path), tests that clean up their own data (session-temp dirs; `backend/tests/conftest.py` pattern; the app never touches `/workspace/astro/data`), and for every fix a test that fails before and passes after (AGENTS.md).
+All gates need: real-size ASIAIR frames (a 52,188,480-byte ASIAIR-format 2600MC light; small 0.6 MB test frames; `backend/tools/cuda_bench/benchmark.py` generates 6248x4176 synthetic frames), a throttled link (`qa/throttle_proxy.py`: TCP proxy that caps each direction, e.g. 2 MB/s and 5 MB/s), tests that clean up their own data (session-temp dirs; `backend/tests/conftest.py` pattern; the app never touches the live data dir), and for every fix a test that fails before and passes after (AGENTS.md).
 
 ### P0 (this document + repo + briefs): done when
 - `lrldlum/star-party` private, `main`, `host-app-alpha`, `cuda-stacker` pushed; secret audit clean (section 12); DESIGN.md contracts pushed.
