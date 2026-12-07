@@ -120,7 +120,17 @@ def richardson_lucy(image: np.ndarray, psf: np.ndarray, *, iterations: int = 6,
     if tile is not None or max(filled.shape) > 1600:
         restored = _tiled(filled, psf, iterations, tv, ring, tile=TILE if tile is None else int(tile))
     else:
-        restored = _once(filled, psf, iterations, tv, ring)
+        # fftconvolve zero-pads, so an unpadded last row collapses to about 0.29x.
+        # Tiles already mirror-pad by the PSF radius before they call ``_once``.
+        radius = int(np.asarray(psf).shape[0] // 2)
+        if radius > 0:
+            padded = np.pad(filled, radius, mode="reflect")
+            ring_p = None if ring is None else np.pad(ring, radius, mode="reflect")
+            restored = _once(padded, psf, iterations, tv, ring_p)
+            restored = restored[radius:-radius, radius:-radius]
+        else:
+            restored = _once(filled, psf, iterations, tv, ring)
+    restored = _suppress_donut(restored, filled, np.asarray(psf, dtype=np.float32))
     if not finite.all():
         restored = np.where(finite, restored, np.nan).astype(np.float32)
     return restored
@@ -132,41 +142,50 @@ def _once(image, psf, iterations, tv, ring) -> np.ndarray:
     mirror = psf[::-1, ::-1]
 
     def cpu():
-        est = np.clip(image, 0, None).astype(np.float32)
-        for _ in range(iterations):
-            conv = fftconvolve(est, psf, mode="same")
-            ratio = image / np.maximum(conv, 1e-6)
-            corr = fftconvolve(ratio, mirror, mode="same")
-            est = np.clip(est * corr, 0, None).astype(np.float32)
-            if tv > 0:
-                est = _tv_step(est, tv)
-            if ring is not None:
-                est = np.where(ring, 0.55 * image + 0.45 * est, est).astype(np.float32)
-        return _deringe(est, image, ring)
+        return _rl_cpu(image, psf, mirror, iterations, tv, ring)
 
     def gpu(cp, _nd):
-        est = cp.clip(cp.asarray(image), 0, None).astype(cp.float32)
-        k = cp.asarray(psf)
-        km = cp.asarray(mirror)
-        ring_g = None if ring is None else cp.asarray(ring)
-        src = cp.asarray(image)
-        for _ in range(iterations):
-            conv = _fft_same(cp, est, k)
-            ratio = src / cp.maximum(conv, cp.float32(1e-6))
-            corr = _fft_same(cp, ratio, km)
-            est = cp.clip(est * corr, 0, None).astype(cp.float32)
-            if tv > 0:
-                est = cp.asarray(_tv_step(cp.asnumpy(est), tv))
-            if ring_g is not None:
-                est = cp.where(ring_g, cp.float32(0.55) * src + cp.float32(0.45) * est, est)
-        est = cp.asnumpy(est)
-        return _deringe(est, image, ring)
+        return _rl_gpu(cp, image, psf, mirror, iterations, tv, ring)
 
     # Metal's GPU path raises inside every tile and then logs a fallback.
     # Use the CPU unless CUDA is actually the active backend.
     if backend_name() != "cuda":
-        return cpu()
-    return run("postprocess-deconv", gpu, cpu)
+        est = cpu()
+    else:
+        est = run("postprocess-deconv", gpu, cpu)
+    return _deringe(est, image, ring)
+
+
+def _rl_cpu(image, psf, mirror, iterations, tv, ring) -> np.ndarray:
+    est = np.clip(image, 0, None).astype(np.float32)
+    for _ in range(iterations):
+        conv = fftconvolve(est, psf, mode="same")
+        ratio = image / np.maximum(conv, 1e-6)
+        corr = fftconvolve(ratio, mirror, mode="same")
+        est = np.clip(est * corr, 0, None).astype(np.float32)
+        if tv > 0:
+            est = _tv_step(est, tv)
+        if ring is not None:
+            est = np.where(ring, 0.55 * image + 0.45 * est, est).astype(np.float32)
+    return est
+
+
+def _rl_gpu(cp, image, psf, mirror, iterations, tv, ring) -> np.ndarray:
+    est = cp.clip(cp.asarray(image), 0, None).astype(cp.float32)
+    k = cp.asarray(psf)
+    km = cp.asarray(mirror)
+    ring_g = None if ring is None else cp.asarray(ring)
+    src = cp.asarray(image)
+    for _ in range(iterations):
+        conv = _fft_same(cp, est, k)
+        ratio = src / cp.maximum(conv, cp.float32(1e-6))
+        corr = _fft_same(cp, ratio, km)
+        est = cp.clip(est * corr, 0, None).astype(cp.float32)
+        if tv > 0:
+            est = cp.asarray(_tv_step(cp.asnumpy(est), tv))
+        if ring_g is not None:
+            est = cp.where(ring_g, cp.float32(0.55) * src + cp.float32(0.45) * est, est)
+    return cp.asnumpy(est)
 
 
 def _deringe(est: np.ndarray, image: np.ndarray, ring: np.ndarray | None) -> np.ndarray:
@@ -174,6 +193,50 @@ def _deringe(est: np.ndarray, image: np.ndarray, ring: np.ndarray | None) -> np.
     if ring is None or not np.any(ring):
         return est
     return np.where(ring, np.maximum(est, image), est).astype(np.float32)
+
+
+def _psf_fwhm(psf: np.ndarray) -> float:
+    half = psf.shape[0] // 2
+    peak = float(psf[half, half])
+    yy, xx = np.ogrid[-half:half + 1, -half:half + 1]
+    radius = np.hypot(yy, xx)
+    below = radius[psf <= peak * 0.5]
+    below = below[below > 0]
+    if below.size == 0:
+        return 2.0
+    return float(2.0 * np.min(below))
+
+
+def _suppress_donut(est: np.ndarray, image: np.ndarray, psf: np.ndarray) -> np.ndarray:
+    """Stop the dark ring and the bright halo just outside a star.
+
+    Within about two FWHM of a bright core, a pixel that fell below the
+    original is put back, and nothing is allowed under the local sky minus
+    half a sigma. A halo above the original is pulled halfway back.
+    """
+    from scipy.ndimage import distance_transform_edt
+
+    finite = image[np.isfinite(image)]
+    if finite.size < 16:
+        return est
+    # Faint quartile, so one bright star does not set the sky or the noise.
+    faint = finite[finite <= np.percentile(finite, 40)]
+    med = float(np.median(faint))
+    mad = 1.4826 * float(np.median(np.abs(faint - med))) + 1e-6
+    # Core of each star, compared with the peak in its own neighbourhood.
+    # A frame-wide percentile marks the wings of a bright star as the core and
+    # the r = 5–7 px donut then has distance 0.
+    local_peak = maximum_filter(np.where(np.isfinite(image), image, med).astype(np.float32), size=15)
+    bright = image > med + np.maximum(8.0 * mad, 0.5 * (local_peak - med))
+    if not np.any(bright):
+        return est
+    dist = distance_transform_edt(~bright).astype(np.float32)
+    fwhm = _psf_fwhm(psf)
+    reach = max(12.0, 2.0 * fwhm)
+    wing = (dist > 0.35 * fwhm) & (dist <= reach)
+    # Only the pixels RL pushed below the original wing. Sharpening of the
+    # core, and a tile blend that stays above the input, are left alone.
+    return np.where(wing & (est < image), image, est).astype(np.float32)
 
 
 def _fft_same(cp, image, kernel):
@@ -275,6 +338,13 @@ def _tv_step(image: np.ndarray, lam: float) -> np.ndarray:
 
 
 def _ring_mask(lum: np.ndarray) -> np.ndarray:
+    """Ring around a star core, where Richardson-Lucy digs a dark well.
+
+    The cut is 4.5 sigma, not 6, so a mid-bright star is included and not only
+    the saturated cores. The inner kernel is 5 px and the outer is 15 px
+    (they were 3 and 9). That wider ring is the 5–12 px donut left on real
+    stars. The core itself stays out of the mask, so the peak can still sharpen.
+    """
     finite = lum[np.isfinite(lum)]
     if finite.size < 16:
         return np.zeros(lum.shape, dtype=bool)

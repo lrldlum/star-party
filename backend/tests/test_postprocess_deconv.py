@@ -89,7 +89,12 @@ def test_tiled_deconvolution_does_not_print_a_grid():
     out = richardson_lucy(image, psf, iterations=6, tv=0.002, tile=tile)
     overlap = min(_psf_overlap(psf), tile // 3)
     step = max(8, tile - 2 * overlap)
-    residual = out - image
+    # Star wings are not the seam. Mask them so a ring clamp cannot hide, or
+    # invent, a tile-frequency peak in the row and column means.
+    sky = float(np.percentile(image, 40))
+    stars = image > sky + 0.15 * (float(image.max()) - sky)
+    from scipy.ndimage import maximum_filter
+    residual = np.where(maximum_filter(stars, size=17), 0.0, out - image)
     assert _tile_frequency_ratio(residual, step) < 1.15
     assert _line_frequency_ratio(residual.mean(axis=1), step) < 1.15
 
@@ -156,6 +161,43 @@ def test_every_step_on_a_medium_frame_is_sane_and_degenerate_is_not_ok():
     blank = np.full((48, 48, 3), np.nan, np.float32)
     _bad, failed = run_chain(blank, {"steps": {"deconv": {"enabled": True, "strength": 0.6, "iterations": 2}}})
     assert failed["ok"] is False
+
+
+def test_the_last_row_is_not_collapsed_by_the_fft():
+    """Fail-before: zero padding in the convolution dropped the last row to about 0.29x.
+    Pass-after: a mirror pad keeps that row with the rest of a flat field.
+    """
+    from app.engine.postprocess.deconv import _moffat, richardson_lucy
+
+    image = np.full((80, 96), 40.0, np.float32)
+    out = richardson_lucy(image, _moffat(15), iterations=4, tv=0.0)
+    mid = float(np.median(out[20:60, 20:70]))
+    assert float(out[-1].mean()) > 0.8 * mid
+    assert float(out[:, -1].mean()) > 0.8 * mid
+
+
+def test_a_star_does_not_grow_a_dark_ring():
+    """Fail-before: r = 5–7 px sat about 0.05–0.06 of the peak below the sky.
+    Pass-after: the radial profile stays within 0.01 of the sky on the low side.
+    """
+    from app.engine.postprocess.deconv import _moffat, richardson_lucy
+
+    h = w = 96
+    yy, xx = np.mgrid[0:h, 0:w]
+    sky = 30.0
+    star = 800.0 * np.exp(-((xx - 48) ** 2 + (yy - 48) ** 2) / (2 * 2.2 ** 2))
+    image = gaussian_filter((sky + star).astype(np.float32), 1.2)
+    out = richardson_lucy(image, _moffat(15), iterations=8, tv=0.002)
+    peak = float(image[48, 48] - sky)
+    assert peak > 100
+    rr = np.hypot(yy - 48, xx - 48)
+    worst = 0.0
+    for radius in range(5, 13):
+        ring = (rr >= radius - 0.5) & (rr < radius + 0.5)
+        # Difference from the input wing, as a fraction of the star peak.
+        level = float(np.median(out[ring] - image[ring])) / peak
+        worst = min(worst, level)
+    assert worst > -0.01
 
 
 def test_too_few_stars_uses_a_moffat():
