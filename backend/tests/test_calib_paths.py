@@ -117,6 +117,121 @@ def test_synthetic_builders_reject_a_rig_that_leaves_the_session(tmp_path):
     assert outside.read_text() == "keep"
 
 
+def _stack(client) -> str:
+    created = client.post("/api/stacks", json={}, headers={"x-test-user": "1"})
+    assert created.status_code == 200, created.text
+    return created.json()["id"]
+
+
+def _manifest(tmp_path, sid: str) -> dict:
+    import json
+    return json.loads((tmp_path / "stacks" / sid / "manifest.json").read_text())
+
+
+def _stream_names(tmp_path, sid: str) -> list[str]:
+    incoming = tmp_path / "stacks" / sid / "incoming"
+    if not incoming.is_dir():
+        return []
+    return [path.name for path in incoming.iterdir() if path.name.startswith("stream-")]
+
+
+@pytest.mark.parametrize("rig", ["../..", "/etc/passwd", "\x00"])
+def test_plan_apply_to_and_stream_reject_a_rig_that_is_not_a_name(tmp_path, monkeypatch, rig):
+    client = _client(tmp_path, monkeypatch)
+    sid = _stack(client)
+    plan = client.post(
+        f"/api/stacks/{sid}/calibration/plan",
+        json={"kind": "bias", "rig": rig, "headers": []},
+        headers={"x-test-user": "1"},
+    )
+    assert plan.status_code == 422, plan.text
+    chosen = client.post(
+        f"/api/stacks/{sid}/calibration/apply_to",
+        json={"apply_to": "existing", "rig": rig},
+        headers={"x-test-user": "1"},
+    )
+    assert chosen.status_code == 422, chosen.text
+    stored = (_manifest(tmp_path, sid).get("calibration_apply") or {}).get("1") or {}
+    assert rig not in stored
+    started = client.post(
+        f"/api/stacks/{sid}/subs/stream",
+        json={"upload_id": "u1", "filename": "light.fits", "size": 2, "rig": rig},
+        headers={"x-test-user": "1"},
+    )
+    assert started.status_code == 422, started.text
+    assert _stream_names(tmp_path, sid) == []
+
+
+def test_stream_complete_removes_its_files_when_the_light_is_refused(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    sid = _stack(client)
+    started = client.post(
+        f"/api/stacks/{sid}/subs/stream",
+        json={"upload_id": "u2", "filename": "light.fits", "size": 2, "rig": "asiair"},
+        headers={"x-test-user": "1"},
+    )
+    assert started.status_code == 200, started.text
+    token = started.json()["token"]
+    appended = client.put(
+        f"/api/stacks/{sid}/subs/stream/{token}",
+        content=b"xx",
+        headers={"x-test-user": "1", "Upload-Offset": "0", "Content-Length": "2"},
+    )
+    assert appended.status_code == 200, appended.text
+    done = client.post(f"/api/stacks/{sid}/subs/stream/{token}/complete", headers={"x-test-user": "1"})
+    assert done.status_code in {415, 422}, done.text
+    assert _stream_names(tmp_path, sid) == []
+
+
+def test_a_blank_rig_is_the_default_on_every_route(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    sid = _stack(client)
+    headers = {"x-test-user": "1"}
+    light = client.post(
+        f"/api/stacks/{sid}/subs",
+        data={"rig": ""},
+        files={"file": ("light.fits", _fits_bytes(), "application/fits")},
+        headers=headers,
+    )
+    assert light.status_code == 200, light.text
+    assert light.json()["sub"]["rig"] == "default"
+    bias = client.post(
+        f"/api/stacks/{sid}/calibration",
+        data={"kind": "bias", "rig": ""},
+        files=[("files", ("bias.fits", _fits_bytes(), "application/fits"))],
+        headers=headers,
+    )
+    assert bias.status_code == 200, bias.text
+    assert bias.json()["rig"] == "default"
+    auto = client.post(
+        f"/api/stacks/{sid}/calibration/autocal",
+        json={"rig": "", "enabled": False},
+        headers=headers,
+    )
+    assert auto.status_code == 200, auto.text
+    assert "default" in (_manifest(tmp_path, sid).get("autocal") or {}).get("1", {})
+    reused = client.post(
+        f"/api/stacks/{sid}/calibration/reuse",
+        json={"rig": "   ", "header": "not a fits header"},
+        headers=headers,
+    )
+    assert reused.status_code == 200, reused.text
+    assert reused.json()["reused"] == []
+    chosen = client.post(
+        f"/api/stacks/{sid}/calibration/apply_to",
+        json={"apply_to": "future", "rig": ""},
+        headers=headers,
+    )
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["rig"] == "default"
+    started = client.post(
+        f"/api/stacks/{sid}/subs/stream",
+        json={"upload_id": "blank", "filename": "light.fits", "size": 2, "rig": ""},
+        headers=headers,
+    )
+    assert started.status_code == 200, started.text
+
+
 def test_join_with_a_crafted_member_id_is_422_not_500(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     sid = client.post("/api/stacks", json={}, headers={"x-test-user": "1"}).json()["id"]

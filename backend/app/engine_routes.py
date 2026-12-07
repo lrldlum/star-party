@@ -492,11 +492,8 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     _host_guards(file.filename, None, str(who["id"]))
     _reject_cancelled(stack_id, str(who["id"]), job_id)
     ftype = (frame_type or "light").strip().lower()
+    rig = _require_rig(rig)
     s = _open(stack_id)
-    try:
-        rig = s._path_id((rig or "default").strip() or "default", "rig")
-    except SessionError as exc:
-        raise HTTPException(exc.code, str(exc))
     if ftype in CAL_KINDS:
         # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
         # rebuilt once, CAL_DEBOUNCE_S after the last frame (or right before the next light), not per file.
@@ -684,6 +681,7 @@ def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_m
         raise HTTPException(422, f"frame_type must be light or one of {sorted(CAL_KINDS)}")
     if not (0 < body.size <= STREAM_MAX_BYTES):
         raise HTTPException(422, "size must be between 1 byte and 400 MB")
+    body.rig = _require_rig(body.rig)
     _reject_cancelled(stack_id, str(who["id"]), body.job_id)
     token = hashlib.sha256(f"{who['id']}:{body.upload_id}".encode()).hexdigest()[:24]
     data, meta = _stream_paths(stack_id, who, token)
@@ -772,13 +770,15 @@ def stream_complete(stack_id: str, token: str, who: dict = Depends(current_membe
     have = data.stat().st_size if data.exists() else 0
     if have != int(meta["size"]):
         raise HTTPException(409, f"{meta['filename']}: {have} of {meta['size']} bytes arrived; send the rest first")
-    with open(data, "rb") as fh:
-        res = upload_sub(stack_id, file=UploadFile(file=fh, filename=meta["filename"]), rig=meta.get("rig") or "default",
-                         rig_id=meta.get("rig_id"), frame_type=meta.get("frame_type") or "light",
-                         upload_id=meta.get("upload_id"), job_id=None, who=who)
-    data.unlink(missing_ok=True)
-    meta_path.unlink(missing_ok=True)
-    return res
+    try:
+        with open(data, "rb") as fh:
+            return upload_sub(stack_id, file=UploadFile(file=fh, filename=meta["filename"]), rig=meta.get("rig") or "default",
+                             rig_id=meta.get("rig_id"), frame_type=meta.get("frame_type") or "light",
+                             upload_id=meta.get("upload_id"), job_id=None, who=who)
+    finally:
+        # A 422 from the light (a bad rig, a non-FITS file) must not leave the stream behind.
+        data.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
 
 class JobCancel(BaseModel):
     reason: str = "cancelled"
@@ -1628,9 +1628,12 @@ def _cal_index_lock(stack_id: str, member_id: str, rig: str) -> threading.Lock:
 _RIG_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,40}$")
 
 
-def _require_rig(rig: str) -> None:
-    if not _RIG_RE.fullmatch(rig or ""):
+def _require_rig(rig: str | None) -> str:
+    """A rig name safe as one path segment. A blank name is the default rig, on every route."""
+    text = (rig or "").strip() or "default"
+    if not _RIG_RE.fullmatch(text):
         raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    return text
 
 
 @router.post("/{stack_id}/calibration")
@@ -1645,7 +1648,7 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     kind = (kind or "").strip().lower()
     if kind not in CAL_KINDS:
         raise HTTPException(422, f"kind must be one of {sorted(CAL_KINDS)}")
-    _require_rig(rig)
+    rig = _require_rig(rig)
     s = _open(stack_id)
     _member_of(s, who)
     if rig_id:  # the member's database rig (404 if it isn't theirs): the same key its lights get (plan F2)
@@ -1725,7 +1728,7 @@ def set_autocal(stack_id: str, body: AutocalBody, who: dict = Depends(current_me
     Auto (enabled null) is on when this member/rig has no real bias, dark, flat, or flat dark.
     Real masters and library reuse still win when the toggle is forced on. The choice is stored
     on the stack manifest and reported in calibration_state.autocal and the party payload."""
-    _require_rig(body.rig)
+    body.rig = _require_rig(body.rig)
     s = _open(stack_id)
     _member_of(s, who)
     if body.rig_id:
@@ -1750,7 +1753,7 @@ def reuse_calibration(stack_id: str, body: ReuseBody, who: dict = Depends(curren
     same night and filter). ``header`` is the FITS header of the first light. Returns the kinds taken, so the phone
     does not copy those frames off the ASIAIR again."""
     from .engine.master_library import KINDS, find_masters, frame_meta, header_from_text
-    _require_rig(body.rig)
+    body.rig = _require_rig(body.rig)
     if len(body.header) > 2880 * 36:
         raise HTTPException(413, "header too long")
     kinds = [k for k in body.kinds if k in KINDS and k != "darkflat"]  # flat darks match flats, not lights: set_calibration
@@ -2416,9 +2419,9 @@ def calibration_plan(stack_id: str, body: PlanBody, who: dict = Depends(current_
         raise HTTPException(422, f"kind must be one of {sorted(CAL_KINDS)}")
     if len(body.headers) > 64 or any(len(h) > 2880 * 36 for h in body.headers):
         raise HTTPException(413, "too many or too long headers")
+    rig = _require_rig(body.rig)
     s = _open(stack_id)
     _member_of(s, who)
-    rig = body.rig
     if body.rig_id:
         rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, body.rig_id) or {}).get("rig_id"))
     try:
@@ -2440,9 +2443,9 @@ def calibration_apply_to(stack_id: str, body: ApplyToBody, who: dict = Depends(c
     "existing" re-calibrates my subs here once the masters are rebuilt, "future" applies only from now on."""
     if body.apply_to not in ("existing", "future"):
         raise HTTPException(422, "apply_to must be existing or future")
+    rig = _require_rig(body.rig)
     s = _open(stack_id)
     _member_of(s, who)
-    rig = body.rig
     if body.rig_id:
         rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, body.rig_id) or {}).get("rig_id"))
     with s._locked():
