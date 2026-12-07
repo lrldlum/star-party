@@ -45,6 +45,14 @@ export function paintLiveView(settings) {
   if (!settings) return;
   applyView(settings);
   if (settings.steps) fillPostprocess(settings);
+  const note = byId("postprocess-skip");
+  if (!note) return;
+  const skipped = Array.isArray(settings.skipped) ? settings.skipped : [];
+  const parts = [];
+  if (skipped.length) parts.push("Skipped " + skipped.join(", "));
+  if (settings.low_samples) parts.push("Background fit used few sky samples");
+  note.textContent = parts.join(". ");
+  note.hidden = parts.length === 0;
 }
 
 async function loadPostprocess() {

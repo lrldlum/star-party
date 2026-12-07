@@ -516,6 +516,19 @@ def _postprocess_view(state: HostState) -> dict:
         body = party_settings(state.config, party.get("id"))
     body = dict(body)
     body["party_id"] = party.get("id")
+    body["skipped"] = []
+    body["low_samples"] = False
+    root = _party_stack_root(state)
+    if root is not None:
+        try:
+            from app.engine.postprocess.publish import read_state
+            row = read_state(root)
+        except Exception:
+            row = {}
+        skipped = row.get("skipped") if isinstance(row, dict) else None
+        if isinstance(skipped, list):
+            body["skipped"] = [str(name) for name in skipped if name]
+        body["low_samples"] = bool(row.get("low_samples")) if isinstance(row, dict) else False
     return body
 
 
@@ -536,6 +549,8 @@ def _postprocess_body(state: HostState) -> dict:
                 "seconds": row.get("seconds"),
                 "error": row.get("error"),
                 "backend": row.get("backend"),
+                "skipped": row.get("skipped") or [],
+                "low_samples": bool(row.get("low_samples")),
             }
     return {"postprocess": view, "last": last}
 
