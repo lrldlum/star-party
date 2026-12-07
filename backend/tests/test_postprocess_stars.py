@@ -22,6 +22,28 @@ def _area(plane, level) -> int:
     return int(np.sum(plane > level))
 
 
+def test_nan_pixels_are_not_grown_by_the_filters():
+    """Fail-before: the minimum and the gaussian turn a 1 px hole into a 3 px hole.
+    Pass-after: missing pixels stay missing and their neighbours stay finite.
+    """
+    image = _field()
+    image = image.copy()
+    image[:2, :, :] = np.nan
+    image[:, -2:, :] = np.nan
+    image[40, 50, :] = np.nan
+    for fn in (reduce_stars, reduce_noise):
+        out, _report = fn(image, {"enabled": True, "strength": 1.0})
+        assert np.isnan(out[:2]).all()
+        assert np.isnan(out[:, -2:]).all()
+        assert np.isnan(out[40, 50]).all()
+        assert np.isfinite(out[40, 49]).all()
+        assert np.isfinite(out[39, 50]).all()
+        assert np.isfinite(out[41, 50]).all()
+        body = out[4:-4, 2:-4].copy()
+        body[40 - 4, 50 - 2] = 0
+        assert np.isfinite(body).all()
+
+
 def test_star_area_drops_and_the_input_is_unchanged():
     image = _field()
     original = image.copy()

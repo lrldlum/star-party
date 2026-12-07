@@ -116,7 +116,7 @@ def render(folder: Path, out: Path, *, calibrate: bool = False, settings: dict |
         control_linear, _control_stats = _stack(paths, work / "control", calibrate=False)
         processed, report = run_chain(
             final_linear, cfg,
-            context={"root": str(work), "cache_dir": str(work / "gaia"), "solve": True, "network": True},
+            context={"root": str(work), "cache_dir": str(work / "gaia"), "solve": True, "network": False},
         )
         control, _live = live_autostretch(control_linear, flatten=False)
     write_png16(out / "final_16bit.png", processed)

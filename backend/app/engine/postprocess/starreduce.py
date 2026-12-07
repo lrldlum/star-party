@@ -24,11 +24,17 @@ def reduce_stars(image: np.ndarray, step: dict | None = None, context: dict | No
         return (rgb[..., 0] if mono else rgb), {"skipped": True}
     lum = _lum(rgb)
     mask = star_mask(lum)
+    missing = ~np.isfinite(rgb).all(axis=2)
     eroded = np.empty_like(rgb)
     for c in range(3):
-        eroded[..., c] = minimum_filter(rgb[..., c], size=3)
+        # +inf so a missing pixel cannot win the minimum and paint its neighbours.
+        plane = np.where(np.isfinite(rgb[..., c]), rgb[..., c], np.inf)
+        eroded[..., c] = minimum_filter(plane, size=3)
     blend = (mask * np.float32(strength))[..., None]
-    out = rgb * (1.0 - blend) + eroded * blend
+    base = np.where(np.isfinite(rgb), rgb, np.float32(0))
+    eroded = np.where(np.isfinite(eroded), eroded, np.float32(0))
+    out = base * (1.0 - blend) + eroded * blend
+    out[missing] = np.nan
     detail = {"strength": strength, "star_fraction": float(np.mean(mask > 0.2))}
     if mono:
         return out[..., 0].astype(np.float32), detail
@@ -45,12 +51,20 @@ def reduce_noise(image: np.ndarray, step: dict | None = None, context: dict | No
         return (rgb[..., 0] if mono else rgb), {"skipped": True}
     lum = _lum(rgb)
     stars = star_mask(lum)
+    missing = ~np.isfinite(rgb).all(axis=2)
     blurred = np.empty_like(rgb)
     for c in range(3):
-        blurred[..., c] = gaussian_filter(rgb[..., c], 0.8)
+        plane = np.array(rgb[..., c], dtype=np.float32, copy=True)
+        bad = ~np.isfinite(plane)
+        if bad.any():
+            fill = float(np.median(plane[~bad])) if np.any(~bad) else 0.0
+            plane[bad] = fill
+        blurred[..., c] = gaussian_filter(plane, 0.8)
     # Stars keep their pixels. The background only moves part of the way.
     amount = (np.float32(strength) * 0.7 * (1.0 - stars))[..., None]
-    out = rgb * (1.0 - amount) + blurred * amount
+    base = np.where(np.isfinite(rgb), rgb, np.float32(0))
+    out = base * (1.0 - amount) + blurred * amount
+    out[missing] = np.nan
     detail = {"strength": strength}
     if mono:
         return out[..., 0].astype(np.float32), detail
