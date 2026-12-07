@@ -365,6 +365,15 @@ def _match_outer_edge(est: np.ndarray, image: np.ndarray, floor: float = 0.97) -
     out[-1] = _fix(est[-1], est[-4], image[-1], image[-4])
     out[:, 0] = _fix(est[:, 0], est[:, 3], image[:, 0], image[:, 3])
     out[:, -1] = _fix(est[:, -1], est[:, -4], image[:, -1], image[:, -4])
+    # The edge median can be fine while the corner pixel is still low. The
+    # diagonal neighbour is inside the same hole, so use the edge itself.
+    for y in (0, -1):
+        edge = out[y, 8:-8]
+        level = float(np.median(edge))
+        for x in (0, -1):
+            if float(out[y, x]) >= floor * max(level, 1e-6):
+                continue
+            out[y, x] = np.float32(level)
     return out
 
 

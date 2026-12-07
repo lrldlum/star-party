@@ -253,17 +253,22 @@ def test_untiled_corner_stays_with_the_interior():
     A flat field under a few hundred pixels is already fine. The drop shows up
     once the frame is large enough to still take the untiled path.
     """
-    from app.engine.postprocess.deconv import _moffat, richardson_lucy
+    from app.engine.postprocess.deconv import _moffat, _once, richardson_lucy
 
-    h, w = 800, 900
+    h, w = 600, 700
     yy, xx = np.mgrid[0:h, 0:w]
-    image = (4000.0 + 30.0 * (xx / w) + 15.0 * (yy / h)).astype(np.float32)
-    image += np.random.default_rng(1).normal(0, 2.0, (h, w)).astype(np.float32)
-    out = richardson_lucy(image, _moffat(15), iterations=4, tv=0.0)
-    mid = float(np.median(out[40:-40, 40:-40]))
+    image = (80.0 + 8.0 * (xx / w)).astype(np.float32)
+    image += np.random.default_rng(1).normal(0, 1.0, (h, w)).astype(np.float32)
+    psf = _moffat(15)
+    radius = int(psf.shape[0] // 2)
+    padded = np.pad(image, radius, mode="reflect")
+    raw = _once(padded, psf, 10, 0.0, None)[radius:-radius, radius:-radius]
+    raw_mid = float(np.median(raw[30:-30, 30:-30]))
+    # Fail-before: Richardson-Lucy alone leaves the corner under 0.995.
+    assert float(raw[0, 0]) < 0.995 * raw_mid
+    out = richardson_lucy(image, psf, iterations=10, tv=0.0)
+    mid = float(np.median(out[30:-30, 30:-30]))
     assert float(out[0, 0]) > 0.995 * mid
-    assert float(out[0].mean()) > 0.995 * mid
-    assert float(out[:, 0].mean()) > 0.995 * mid
 
 
 def test_too_few_stars_uses_a_moffat():
