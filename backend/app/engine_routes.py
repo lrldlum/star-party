@@ -669,6 +669,11 @@ def _stream_paths(stack_id: str, who: dict, token: str) -> tuple[Path, Path]:
     return inc / f"stream-{token}.stream", inc / f"stream-{token}.meta"
 
 
+def _drop_stream(data: Path, meta_path: Path) -> None:
+    data.unlink(missing_ok=True)
+    meta_path.unlink(missing_ok=True)
+
+
 @router.post("/{stack_id}/subs/stream")
 def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_member)):
     _host_guards(body.filename, body.size, str(who["id"]))
@@ -744,7 +749,12 @@ async def stream_append(stack_id: str, token: str, request: Request, who: dict =
         return JSONResponse({"detail": f"offset mismatch: the server has {have} bytes", "offset": have}, status_code=409)
     if offset == 0 and os.environ.get("HOST_MODE") == "1":
         from host.core.limits import enforce_fits_header
-        enforce_fits_header(body[:80])
+        try:
+            enforce_fits_header(body[:80])
+        except HTTPException:
+            # The start files are still empty: this chunk was refused before it was written.
+            _drop_stream(data, meta)
+            raise
     if have + len(body) > size:
         raise HTTPException(422, f"more bytes than the announced size ({size})")
     with open(data, "ab") as fh:
@@ -764,11 +774,13 @@ def stream_complete(stack_id: str, token: str, who: dict = Depends(current_membe
     if meta.get("member") != str(who["id"]):
         raise HTTPException(404, "no such upload")
     if _job_cancelled(stack_id, str(who["id"]), meta.get("job_id")):
-        data.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
+        _drop_stream(data, meta_path)
         raise HTTPException(409, "this copy job was cancelled or replaced on the phone; its files are not added")
     have = data.stat().st_size if data.exists() else 0
     if have != int(meta["size"]):
+        # Nothing arrived: the start files are empty. A partial stream stays so the rest can be sent.
+        if have == 0:
+            _drop_stream(data, meta_path)
         raise HTTPException(409, f"{meta['filename']}: {have} of {meta['size']} bytes arrived; send the rest first")
     try:
         with open(data, "rb") as fh:
@@ -777,8 +789,7 @@ def stream_complete(stack_id: str, token: str, who: dict = Depends(current_membe
                              upload_id=meta.get("upload_id"), job_id=None, who=who)
     finally:
         # A 422 from the light (a bad rig, a non-FITS file) must not leave the stream behind.
-        data.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
+        _drop_stream(data, meta_path)
 
 class JobCancel(BaseModel):
     reason: str = "cancelled"
