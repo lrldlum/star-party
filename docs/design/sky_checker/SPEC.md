@@ -1,6 +1,6 @@
 # Star Party · Sky Checker + Bortle profile (design only)
 
-Mockups (no app code, no repo edits, no GPU, no spend). One fictional data set drives every screen: **Orion party · Dark Site, ME (44.91° N 69.63° W, Bortle 3)**, tonight = Sun Dec 6, 2026, target M42, member Justin (Bortle 4 estimated).
+Mockups (no app code, no repo edits, no GPU, no spend). One fictional data set drives every screen: **Orion party · Dark Site, ME (45.00° N 69.00° W, Bortle 3)**, tonight = Sun Dec 6, 2026, target M42, member Justin (Bortle 4 estimated).
 
 | File | What |
 |---|---|
@@ -12,7 +12,7 @@ Mockups (no app code, no repo edits, no GPU, no spend). One fictional data set d
 | `*_red.png`, `00_overview.png`, `00_overview_red.png` | Red night versions and overviews |
 | `html/` | Source. `./build_all.sh` rebuilds everything. `compute_astro.py` (needs `ephem`) produced `astro.json` (dusk, dawn, moon, M42 altitude for the fictional site). It is a mockup helper only. |
 
-Shell, tokens and build pipeline are reused from `/workspace/starparty/design/phase1/html/` (copied, untouched). v5 tokens: `--pri #F2A65E`, `--acc #62D6BE`, `--surf2 #132233`, `--line #1E3043`, glass `rgba(13,24,35,.78)`, Inter, starfield, glass cards, pill chips. The phone pages import the real v5 phone CSS. Clear Outside is a functional reference only (hour-by-hour coloured grid); no branding, layout or palette is copied.
+Shell, tokens and build pipeline are reused from `docs/design/phase1/html/` (copied, untouched). v5 tokens: `--pri #F2A65E`, `--acc #62D6BE`, `--surf2 #132233`, `--line #1E3043`, glass `rgba(13,24,35,.78)`, Inter, starfield, glass cards, pill chips. The phone pages import the real v5 phone CSS. Clear Outside is a functional reference only (hour-by-hour coloured grid); no branding, layout or palette is copied.
 
 ## 1 · Sky Checker
 
@@ -57,7 +57,7 @@ Illumination %, phase name, phase glyph, rise line ("Rises 6:04 AM · after dawn
 ### Data fields needed (hourly unless noted)
 `site {name, lat, lon, elevation, bortle}` · per night: `astro_dusk, astro_dawn, sunset, sunrise, moon_phase_name, moon_illum_pct, moon_waxing, moonrise, moonset` · per hour (local time, 6 PM to 6 AM): `cloud_total_pct, cloud_low_pct, cloud_mid_pct, cloud_high_pct, seeing_1_5, transparency_1_5, temp, dew_point, humidity_pct, wind, gust, moon_alt_deg` and, when a target is set, `target_alt_deg` (computed on device from lat, lon and the target's RA/Dec). `updated_at`, `source`. The rating, best window and verdict are computed client-side from these so thresholds can change without a backend change. Total cloud can be taken from the provider or derived from the three layers.
 
-### Data source (TBD for GDL)
+### Data source (TBD)
 Not decided. Candidates: **Open-Meteo** (free, hourly low/mid/high cloud, humidity, dew point, wind and gusts, temperature; no seeing or transparency, so those would be derived or come from another feed), **7Timer! ASTRO** (cloud, seeing, transparency in 3-hour steps; coarse), **Met.no** (hourly cloud layers, humidity, wind; no seeing). Likely a blend: Open-Meteo or Met.no for weather plus 7Timer for seeing and transparency. Moon and darkness math is local (ephemeris on device). Check each provider's terms for attribution and caching.
 
 ### States still to draw (spec only)
@@ -116,7 +116,7 @@ Profile: `observing_location {label, lat, lon}`, `bortle_estimated` (int), `bort
 
 ---
 
-## Decisions (Chief Of Staff, Dec 6 2026, 3:35 PM ET)
+## Decisions (Dec 6 2026)
 The mockups themselves still need Justin's approval. These answers settle the open questions above.
 
 1. **Data sources:** Open-Meteo provides clouds (total/low/mid/high), humidity, dew point, wind and gust, and temperature. 7Timer provides seeing and transparency. Moon phase, illumination, rise/set, altitude and the astronomical darkness window are computed locally on the device.

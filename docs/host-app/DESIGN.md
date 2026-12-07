@@ -1,6 +1,6 @@
 # Star Party Host App: design (P0) and CONTRACTS
 
-Status: P0 design, v1. Written 2026-11-28 by the Game Development Lead (GDL). Owner of this file: GDL. Agents code against
+Status: P0 design, v1. Written 2026-11-28. Contributors code against
 section 3 (CONTRACTS) from day one. A contract change is a PR that edits this file and `host/contracts/` together, titled
 `CONTRACT CHANGE: ...`, and every other agent rebases onto it.
 
@@ -18,7 +18,7 @@ stacks live in one local folder. Frames come in two ways: the host pulls them st
 ASIAIR and send frames to the host over the LAN or a Cloudflare quick tunnel. Nothing central changes; the live server and
 app.polaroystarparty.com are never touched.
 
-Repo: https://github.com/lrldlum/star-party (PRIVATE). `main` = cuda-stacker@0517182 + `.gitignore` (history is a
+Repo: https://github.com/lrldlum/star-party. `main` = cuda-stacker@0517182 + `.gitignore` (history is a
 straight line; live commit 0cede70 is an ancestor). Integration branch: `host-app-alpha`.
 
 ## 1. What exists today (measured from the code at 0517182)
@@ -83,7 +83,7 @@ packaging/mac/                OWNER mac-pkg
 .github/workflows/ci.yml      OWNER core (Linux unit tests)
 backend/app/engine/{gpu,align,debayer,integrate}.py, backend/tests/fake_*  OWNER metal (stacker backend only)
 backend/app/engine/{session,heavy}.py, backend/app/{db,storage,config,security,main,webapp}.py  OWNER core (host-mode changes only, behind HOST_MODE)
-docs/host-app/                OWNER GDL (DESIGN.md); briefs in docs/host-app/briefs/
+docs/host-app/                this design (DESIGN.md)
 ```
 
 ### 3.2 Runtime folders (on the host machine)
@@ -573,7 +573,7 @@ Two ingest paths:
 
 ## 10. Phases and QA gate criteria
 
-All gates need: real-size ASIAIR frames (the box has a 52,188,480-byte ASIAIR-format 2600MC light at `/workspace/astro/qa3/late/Light_M42_60.0s_Bin1_gain100_20261121-213012_-10.0C_0013.fit`; `/workspace/astro/samples/engine-20261114/raw` are small 0.6 MB test frames; `backend/tools/cuda_bench/benchmark.py` generates 6248x4176 synthetic frames), a throttled link (`qa/throttle_proxy.py`: TCP proxy that caps each direction, e.g. 2 MB/s and 5 MB/s; QA's `/workspace/astro/web-throttle` export for the web path), tests that clean up their own data (session-temp dirs; `backend/tests/conftest.py` pattern; the app never touches `/workspace/astro/data`), and for every fix a test that fails before and passes after (AGENTS.md).
+All gates need: real-size ASIAIR frames (a 52,188,480-byte ASIAIR-format 2600MC light; small 0.6 MB test frames; `backend/tools/cuda_bench/benchmark.py` generates 6248x4176 synthetic frames), a throttled link (`qa/throttle_proxy.py`: TCP proxy that caps each direction, e.g. 2 MB/s and 5 MB/s; QA's `/workspace/astro/web-throttle` export for the web path), tests that clean up their own data (session-temp dirs; `backend/tests/conftest.py` pattern; the app never touches `/workspace/astro/data`), and for every fix a test that fails before and passes after (AGENTS.md).
 
 ### P0 (this document + repo + briefs): done when
 - `lrldlum/star-party` private, `main`, `host-app-alpha`, `cuda-stacker` pushed; secret audit clean (section 12); DESIGN.md contracts pushed.
@@ -606,7 +606,7 @@ All gates need: real-size ASIAIR frames (the box has a 52,188,480-byte ASIAIR-fo
 
 ## 12. Repo and secret audit (P0 result)
 
-- Scanned the full history of `/workspace/astro/repo` (228 commits, all branches) with gitleaks 8.30.1 and a path scan, and the pushed ancestry of `cuda-stacker` (the pushed `main`).
+- Scanned the full history of the repo (228 commits, all branches) with gitleaks 8.30.1 and a path scan, and the pushed ancestry of `cuda-stacker` (the pushed `main`).
 - Findings (3, all test fixtures with fake values): `backend/tests/test_log_redact.py` (2 x `generic-api-key`, a fake JWT in a redaction test), `mac-launcher/test/server.test.mjs` (1 x `generic-api-key`, fixture). No real secret found. No `.env`, `.p12`, `.mobileprovision`, `.jks`, keystore, tunnel `credentials.json`, EAS token, Apple cert in the pushed history. `deploy/box/named-tunnel/token-to-credentials.py` is a converter script that reads a token from a file (no token inside).
 - Dev defaults in `docker-compose.yml` (`stack`/`stack`, MinIO `stack`/`stackstack12`, `JWT_SECRET: dev-only-change-me`) are local development values, not production secrets; host mode never uses them.
 - Excluded from the push: all unmerged branches (including `default-rig-picture`, which holds the ZWO/Sky-Watcher rig photos), `data/`, working-tree-only files (`docker-compose.override.yml`, PROGRESS.md edits), FITS, IPAs/APKs, zips, node_modules, venvs. `.gitignore` now blocks secrets, credentials, archives, frames.

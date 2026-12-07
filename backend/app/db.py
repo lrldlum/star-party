@@ -6,7 +6,7 @@ import threading
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-from .config import get_settings
+from .config import get_settings, require_database_url
 
 
 class Base(DeclarativeBase):
@@ -14,7 +14,7 @@ class Base(DeclarativeBase):
 
 
 def _engine():
-    url = get_settings().database_url
+    url = require_database_url(get_settings().database_url)
     kwargs = {}
     if str(url).startswith("sqlite"):
         kwargs["connect_args"] = {"timeout": 5}

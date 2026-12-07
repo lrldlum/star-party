@@ -36,27 +36,60 @@ class Settings:
         return self.data_dir / "cache"
 
 
+class ConfigError(RuntimeError):
+    """A required setting is missing or unsafe. The message says which and how to fix it."""
+
+
+# Values that were once published as defaults. They are public, so they are never accepted.
+PUBLIC_DEFAULT_SECRETS = frozenset({"dev-only-change-me", "stackstack12"})
+
+_HOW = "Set it in the environment or in .env next to docker-compose.yml (copy .env.example)."
+
+
 def _jwt_secret() -> str:
-    secret = os.environ.get("JWT_SECRET", "dev-only-change-me")
-    if os.environ.get("HOST_MODE") == "1" and secret == "dev-only-change-me":
-        raise RuntimeError(
+    secret = os.environ.get("JWT_SECRET", "").strip()
+    if os.environ.get("HOST_MODE") == "1" and secret in PUBLIC_DEFAULT_SECRETS:
+        raise ConfigError(
             "Host mode refuses the default JWT secret. "
             "A random jwt_secret is stored in secrets.json."
         )
+    if not secret:
+        raise ConfigError(
+            "JWT_SECRET is not set. " + _HOW + " Generate one with: "
+            "python -c \"import secrets; print(secrets.token_hex(32))\""
+        )
+    if secret in PUBLIC_DEFAULT_SECRETS:
+        raise ConfigError("JWT_SECRET is a published default and is refused. " + _HOW)
     return secret
+
+
+def require_database_url(url: str) -> str:
+    if not url:
+        raise ConfigError(
+            "DATABASE_URL is not set. " + _HOW
+            + " Example: postgresql+psycopg://stack:<password>@db:5432/stacktogether"
+        )
+    return url
+
+
+def require_s3_credentials(settings: "Settings") -> None:
+    missing = [n for n, v in (("S3_ACCESS_KEY", settings.s3_access_key), ("S3_SECRET_KEY", settings.s3_secret_key)) if not v]
+    if missing:
+        raise ConfigError(", ".join(missing) + " not set (needed for S3/MinIO storage). " + _HOW)
+    if settings.s3_secret_key in PUBLIC_DEFAULT_SECRETS:
+        raise ConfigError("S3_SECRET_KEY is a published default and is refused. " + _HOW)
 
 
 @lru_cache
 def get_settings() -> Settings:
     data = Path(os.environ.get("DATA_DIR", "/tmp/stacktogether"))
     return Settings(
-        database_url=os.environ.get(
-            "DATABASE_URL",
-            "postgresql+psycopg://stack:stack@127.0.0.1:5432/stacktogether",
-        ),
+        # No default with a password in it: db.py raises ConfigError if this is empty.
+        database_url=os.environ.get("DATABASE_URL", "").strip(),
         s3_endpoint=os.environ.get("S3_ENDPOINT", "http://127.0.0.1:9000"),
-        s3_access_key=os.environ.get("S3_ACCESS_KEY", "stack"),
-        s3_secret_key=os.environ.get("S3_SECRET_KEY", "stackstack12"),
+        # No default credentials: storage.client() raises ConfigError if these are empty.
+        s3_access_key=os.environ.get("S3_ACCESS_KEY", "").strip(),
+        s3_secret_key=os.environ.get("S3_SECRET_KEY", "").strip(),
         s3_bucket=os.environ.get("S3_BUCKET", "stacktogether"),
         s3_region=os.environ.get("S3_REGION", "us-east-1"),
         data_dir=data,

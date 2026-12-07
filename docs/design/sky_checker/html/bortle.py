@@ -14,7 +14,7 @@ def bcard(st,cap,outer=True):
     srcchip=f'<span class="src {st}">{ic(ico,2.2)}{lab}</span>'
     if st=='sqm': meas=f'<b>{SQM:.2f}</b> mag/arcsec² · limiting mag {BNELM[n]}'
     else: meas=f'≈ <b>{BTYP[n]:.1f}</b> mag/arcsec² · limiting mag {BNELM[n]}'
-    srcl={'est':('pin',f'Estimated from location · Bortle {EST}','Home · Central Maine · 44.91° N 69.63° W'),
+    srcl={'est':('pin',f'Estimated from location · Bortle {EST}','Home · Dark Site, ME · 45.00° N 69.00° W'),
           'man':('edit',f'Set by you · Bortle {MAN}',f'Location estimate is Bortle {EST}'),
           'sqm':('gauge',f'Measured · SQM {SQM:.2f} → Bortle {n}',f'Overrides manual B{MAN} and estimate B{EST}')}[st]
     pk=''
@@ -99,7 +99,7 @@ def bortle_windows():
     prof=f'''<div class="glass phc"><div class="av pic" style="width:56px;height:56px;--bgi:url(assets/av_justin_44.png);background-size:cover"><i class="hdot" style="width:14px;height:14px"></i></div>
 <div class="pn"><div class="t1" style="font-size:18px;line-height:22px;display:flex;gap:8px;align-items:center">Justin<span class="hostt">HOST</span></div><div class="t3" style="font-size:12.5px">Member since Aug 2026 · 14 parties</div></div>
 <div class="vd"></div><div class="pf"><div class="lbl" style="font-size:10.5px">Rig</div><div class="t1" style="font-size:13.5px;margin-top:3px">ASI2600MC · 600mm Newt</div><div class="t3" style="font-size:12px">Default rig picture</div></div>
-<div class="vd"></div><div class="pf" style="flex:1.3"><div class="lbl" style="font-size:10.5px">Observing location</div><div class="t1" style="font-size:13.5px;margin-top:3px;display:flex;align-items:center;gap:6px"><span style="display:flex;width:15px;color:var(--ink3)">{ic("pin",2)}</span>Home · Central Maine</div><div class="t3" style="font-size:12px">44.91° N 69.63° W · <a style="color:var(--acc);font-weight:700">Change</a></div></div>
+<div class="vd"></div><div class="pf" style="flex:1.3"><div class="lbl" style="font-size:10.5px">Observing location</div><div class="t1" style="font-size:13.5px;margin-top:3px;display:flex;align-items:center;gap:6px"><span style="display:flex;width:15px;color:var(--ink3)">{ic("pin",2)}</span>Home · Dark Site, ME</div><div class="t3" style="font-size:12px">45.00° N 69.00° W · <a style="color:var(--acc);font-weight:700">Change</a></div></div>
 <div class="vd"></div><div class="pf bz"><div class="lbl" style="font-size:10.5px">Bortle</div><div style="display:flex;align-items:center;gap:8px;margin-top:3px">{bchip(EST,"md")}<span class="t3" style="font-size:12px">Estimated</span></div></div></div>'''
     cards=''.join(f'<div style="min-width:0">{bcard(s,c,False)}</div>' for s,c in [('est','State 1 · default'),('man','State 2 · override'),('sqm','State 3 · measured')])
     content=f'''<div class="phd"><div class="tt"><div class="h2">Profile</div><div class="sub">Your rig, location and sky darkness · shown to the party on your rig card</div></div><div class="acts"><div class="btn s" style="height:36px;font-size:13px">Cancel</div><div class="btn p" style="height:36px;font-size:13px">Save</div></div></div>
@@ -138,7 +138,7 @@ def bortle_phone():
 <div class="hd"><div class="kick">Your profile</div><div class="h1">Justin</div><div class="sub" style="font-size:14px;line-height:19px;margin-top:4px">Host · Member since Aug 2026</div></div>
 <div class="body" style="margin-top:14px">
 <div class="card" style="padding:14px 16px"><div class="row" style="gap:12px;align-items:center"><div class="av pic" style="width:52px;height:52px;--bgi:url(assets/av_justin_44.png);background-size:cover;position:relative"><i class="hdot" style="width:13px;height:13px"></i></div><div class="grow"><div class="t1" style="font-size:17px;display:flex;gap:7px;align-items:center">Justin<span class="hostt">HOST</span></div><div class="t3" style="font-size:12.5px;margin-top:2px">ASI2600MC · 600mm Newt</div></div><div style="text-align:right">{bchip(EST,"md")}<div class="t3" style="font-size:11px;margin-top:3px">Estimated</div></div></div>
-<div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);gap:10px"><span style="display:flex;width:18px;color:var(--ink3)">{ic("pin",2)}</span><div class="grow"><div class="t1" style="font-size:14px">Home · Central Maine</div><div class="t3">44.91° N 69.63° W</div></div><a style="color:var(--acc);font-weight:700;font-size:14px">Change</a></div></div>
+<div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);gap:10px"><span style="display:flex;width:18px;color:var(--ink3)">{ic("pin",2)}</span><div class="grow"><div class="t1" style="font-size:14px">Home · Dark Site, ME</div><div class="t3">45.00° N 69.00° W</div></div><a style="color:var(--acc);font-weight:700;font-size:14px">Change</a></div></div>
 <div class="row" style="margin-top:18px;align-items:baseline"><div class="lbl grow" style="margin:0">Sky darkness</div><span class="t3">SQM › manual › estimate</span></div>
 <div style="display:flex;flex-direction:column;gap:14px;margin-top:8px">{cards}</div>
 <div class="lbl" style="margin-top:20px">Bortle scale · darker sky first</div>

@@ -189,15 +189,15 @@ def test_host_sets_the_party_site_and_a_session_class_stays_on_that_party(api):
         party = create_party(db, host, {"name": "M42", "ra": 83.82, "dec": -5.39})
         party_id = party.id
     denied = api.patch(f"/api/parties/{party_id}/site",
-                       json={"name": "Dark Site, ME", "latitude": 44.91, "longitude": -69.63, "elevation_m": 180},
+                       json={"name": "Dark Site, ME", "latitude": 45.00, "longitude": -69.00, "elevation_m": 180},
                        headers=api.headers_for["guest"])
     assert denied.status_code == 403
     saved = api.patch(f"/api/parties/{party_id}/site",
-                      json={"name": "Dark Site, ME", "latitude": 44.91, "longitude": -69.63, "elevation_m": 180},
+                      json={"name": "Dark Site, ME", "latitude": 45.00, "longitude": -69.00, "elevation_m": 180},
                       headers=headers)
     assert saved.status_code == 200, saved.text
     site = saved.json()["site"]
-    assert site["name"] == "Dark Site, ME" and site["latitude"] == pytest.approx(44.91)
+    assert site["name"] == "Dark Site, ME" and site["latitude"] == pytest.approx(45.00)
     assert site["bortle"] is not None and "sqm" not in site
     api.patch("/api/me", json={"latitude": 40.75, "longitude": -73.98}, headers=api.headers_for["guest"])
     with api.Session() as db:

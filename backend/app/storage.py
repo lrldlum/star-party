@@ -8,7 +8,7 @@ import boto3
 from botocore.client import Config
 from botocore.exceptions import ClientError
 
-from .config import get_settings
+from .config import get_settings, require_s3_credentials
 
 _client = None
 
@@ -17,6 +17,7 @@ def client():
     global _client
     if _client is None:
         settings = get_settings()
+        require_s3_credentials(settings)
         _client = boto3.client(
             "s3",
             endpoint_url=settings.s3_endpoint,

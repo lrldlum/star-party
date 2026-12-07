@@ -36,7 +36,7 @@ Steps
 6. Double-click run_benchmark.bat (SmartScreen again: More info > Run anyway). Leave it alone; the laptop is kept
    awake while it runs. To stop early, press Ctrl-C in the window. Please don't close the window instead.
 7. When it finishes, Notepad opens summary.txt. In the same folder, results\<date-time>\, are log.txt and
-   results.json. Send all three files (log.txt, summary.txt, results.json) back to Chief Of Staff in the
+   results.json. Send all three files (log.txt, summary.txt, results.json) back to the project in the
    Grok Bot chat.
 
 Disk space
