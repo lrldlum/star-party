@@ -89,12 +89,7 @@ def test_tiled_deconvolution_does_not_print_a_grid():
     out = richardson_lucy(image, psf, iterations=6, tv=0.002, tile=tile)
     overlap = min(_psf_overlap(psf), tile // 3)
     step = max(8, tile - 2 * overlap)
-    # Star wings are not the seam. Mask them so a ring clamp cannot hide, or
-    # invent, a tile-frequency peak in the row and column means.
-    sky = float(np.percentile(image, 40))
-    stars = image > sky + 0.15 * (float(image.max()) - sky)
-    from scipy.ndimage import maximum_filter
-    residual = np.where(maximum_filter(stars, size=17), 0.0, out - image)
+    residual = out - image
     assert _tile_frequency_ratio(residual, step) < 1.15
     assert _line_frequency_ratio(residual.mean(axis=1), step) < 1.15
 
@@ -176,6 +171,19 @@ def test_the_last_row_is_not_collapsed_by_the_fft():
     assert float(out[:, -1].mean()) > 0.8 * mid
 
 
+def test_tiled_edge_stays_with_the_interior():
+    """The outer row and column of a tiled frame used to sit at about 0.945."""
+    from app.engine.postprocess.deconv import _moffat, richardson_lucy
+
+    image = np.full((400, 520), 50.0, np.float32)
+    out = richardson_lucy(image, _moffat(15), iterations=4, tv=0.0, tile=128)
+    mid = float(np.median(out[60:-60, 60:-60]))
+    assert float(out[0].mean()) > 0.98 * mid
+    assert float(out[-1].mean()) > 0.98 * mid
+    assert float(out[:, 0].mean()) > 0.98 * mid
+    assert float(out[:, -1].mean()) > 0.98 * mid
+
+
 def test_a_star_does_not_grow_a_dark_ring():
     """Fail-before: r = 5–7 px sat about 0.05–0.06 of the peak below the sky.
     Pass-after: the radial profile stays within 0.01 of the sky on the low side.
@@ -191,13 +199,16 @@ def test_a_star_does_not_grow_a_dark_ring():
     peak = float(image[48, 48] - sky)
     assert peak > 100
     rr = np.hypot(yy - 48, xx - 48)
-    worst = 0.0
-    for radius in range(5, 13):
+    low = 0.0
+    high = 0.0
+    for radius in range(5, 14):
         ring = (rr >= radius - 0.5) & (rr < radius + 0.5)
         # Difference from the input wing, as a fraction of the star peak.
         level = float(np.median(out[ring] - image[ring])) / peak
-        worst = min(worst, level)
-    assert worst > -0.01
+        low = min(low, level)
+        high = max(high, level)
+    assert low > -0.01
+    assert high < 0.01
 
 
 def test_too_few_stars_uses_a_moffat():

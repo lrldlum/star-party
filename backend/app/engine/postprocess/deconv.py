@@ -233,10 +233,25 @@ def _suppress_donut(est: np.ndarray, image: np.ndarray, psf: np.ndarray) -> np.n
     dist = distance_transform_edt(~bright).astype(np.float32)
     fwhm = _psf_fwhm(psf)
     reach = max(12.0, 2.0 * fwhm)
-    wing = (dist > 0.35 * fwhm) & (dist <= reach)
-    # Only the pixels RL pushed below the original wing. Sharpening of the
-    # core, and a tile blend that stays above the input, are left alone.
-    return np.where(wing & (est < image), image, est).astype(np.float32)
+    # Stay off the core. The inner couple of pixels are what make the star
+    # sharper; the donut and the bright ring sit further out.
+    wing = (dist > max(2.0, fwhm)) & (dist <= reach)
+    # Dark side: put the original wing back. Bright side: pull the excess
+    # halfway toward the original, then do not sit more than one sigma above it.
+    held = np.where(wing & (est < image), image, est)
+    excess = held - image
+    held = np.where(wing & (excess > 0), image + 0.5 * excess, held)
+    cap = image + np.float32(mad)
+    held = np.where(wing, np.minimum(held, cap), held)
+    # Give the sky back each row's mean so corrected stars do not print a
+    # tile-frequency peak. The cores keep the sharpening.
+    # The cores are left alone, so the sky has to return the whole row's
+    # mean. Otherwise those cores leave a bump at the tile pitch.
+    delta = (held - est).mean(axis=1, keepdims=True)
+    skyish = image < med + 8.0 * mad
+    sky_count = np.maximum(skyish.sum(axis=1, keepdims=True), 1)
+    held = np.where(skyish, held - delta * (held.shape[1] / sky_count), held)
+    return held.astype(np.float32)
 
 
 def _fft_same(cp, image, kernel):
@@ -300,18 +315,19 @@ def _tiled(image, psf, iterations, tv, ring, tile: int = TILE) -> np.ndarray:
     overlap = min(overlap, tile // 3)
     step = max(8, tile - 2 * overlap)
     radius = int(psf.shape[0] // 2)
+    pad = radius
     acc = np.zeros((h, w), np.float32)
     weight = np.zeros((h, w), np.float32)
     for y0 in _tile_starts(h, step, tile):
         for x0 in _tile_starts(w, step, tile):
             y1 = min(h, y0 + tile)
             x1 = min(w, x0 + tile)
-            patch = np.pad(image[y0:y1, x0:x1], radius, mode="reflect")
+            patch = np.pad(image[y0:y1, x0:x1], pad, mode="reflect")
             ring_p = None
             if ring is not None:
-                ring_p = np.pad(ring[y0:y1, x0:x1], radius, mode="reflect")
+                ring_p = np.pad(ring[y0:y1, x0:x1], pad, mode="reflect")
             restored = _once(patch, psf, iterations, tv, ring_p)
-            restored = restored[radius:radius + (y1 - y0), radius:radius + (x1 - x0)]
+            restored = restored[pad:pad + (y1 - y0), pad:pad + (x1 - x0)]
             nh, nw = y1 - y0, x1 - x0
             fade_y0 = min(overlap if y0 > 0 else 0, nh // 2)
             fade_y1 = min(overlap if y1 < h else 0, nh - fade_y0)
@@ -320,7 +336,31 @@ def _tiled(image, psf, iterations, tv, ring, tile: int = TILE) -> np.ndarray:
             window = _raised_cosine(nh, fade_y0, fade_y1)[:, None] * _raised_cosine(nw, fade_x0, fade_x1)[None, :]
             acc[y0:y1, x0:x1] += restored * window
             weight[y0:y1, x0:x1] += window
-    return acc / np.maximum(weight, 1e-6)
+    blended = acc / np.maximum(weight, 1e-6)
+    return _match_outer_edge(blended, image)
+
+
+def _match_outer_edge(est: np.ndarray, image: np.ndarray) -> np.ndarray:
+    """Put the outer row and column back on the input's edge ratio.
+
+    Richardson-Lucy leaves them a few percent low (about 0.945 on a real
+    frame) even with a mirror pad. The pixel just inside already agrees
+    with the field, so scale it by the input's own edge-to-interior ratio.
+    """
+    out = np.array(est, dtype=np.float32, copy=True)
+
+    def _fix(edge_est, inner_est, edge_in, inner_in):
+        if float(np.median(edge_est)) >= 0.97 * float(np.median(inner_est)):
+            return edge_est
+        ref = np.maximum(inner_in, np.float32(1e-6))
+        ratio = np.clip(edge_in / ref, 0.5, 2.0)
+        return inner_est * ratio
+
+    out[0] = _fix(est[0], est[3], image[0], image[3])
+    out[-1] = _fix(est[-1], est[-4], image[-1], image[-4])
+    out[:, 0] = _fix(est[:, 0], est[:, 3], image[:, 0], image[:, 3])
+    out[:, -1] = _fix(est[:, -1], est[:, -4], image[:, -1], image[:, -4])
+    return out
 
 
 def _tv_step(image: np.ndarray, lam: float) -> np.ndarray:
