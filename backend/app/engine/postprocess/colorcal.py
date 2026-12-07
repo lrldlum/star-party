@@ -204,17 +204,22 @@ def _aperture(rgb: np.ndarray, x: float, y: float, radius: float = 3.0):
     if int(ap.sum()) < 5 or int(ann.sum()) < 8:
         return None
     patch = rgb[y0:y1, x0:x1]
+    # A star whose aperture or sky annulus touches a missing pixel has no colour.
+    if not np.isfinite(patch[ap]).all() or not np.isfinite(patch[ann]).all():
+        return None
     # A flat-topped core is saturated and has no colour. A sharp peak is fine.
-    peak = float(np.max(patch[ap]))
+    peak = float(np.nanmax(patch[ap]))
     image_max = float(np.nanmax(rgb))
     if image_max > 0 and peak >= 0.98 * image_max:
         core = patch[ap]
-        if float(np.mean(np.max(core, axis=-1) > 0.95 * peak)) > 0.35:
+        if float(np.mean(np.nanmax(core, axis=-1) > 0.95 * peak)) > 0.35:
             return None
     vals = []
     for c in range(3):
-        sky = float(np.median(patch[..., c][ann]))
-        flux = float(np.sum(patch[..., c][ap] - sky))
+        sky = float(np.nanmedian(patch[..., c][ann]))
+        if not np.isfinite(sky):
+            return None
+        flux = float(np.nansum(patch[..., c][ap] - sky))
         vals.append(flux)
     if min(vals) <= 0:
         return None

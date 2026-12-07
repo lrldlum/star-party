@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..stretch import live_autostretch, mtf, normalize01
+from ..stretch import live_autostretch, normalize01
 
 
 def autostretch(image: np.ndarray, step: dict | None = None, context: dict | None = None):
@@ -55,26 +55,85 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
 
 
 def _linked_stf(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
-    """STF measured on luminance and applied to R, G and B together."""
-    finite = np.isfinite(rgb).all(axis=2)
-    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
+    """STF measured on luminance and applied to R, G and B together.
+
+    A per-channel local sky is removed down to one pedestal first. Otherwise a
+    residual of a few percent sits next to a single black point and the
+    stretch turns it into colour blotches, or clips a channel to zero.
+    Star excess, and so the colour-calibration gains, is left in place.
+    """
+    balanced = _neutralize_sky(rgb)
+    finite = np.isfinite(balanced).all(axis=2)
+    lum = (0.2126 * balanced[..., 0] + 0.7152 * balanced[..., 1] + 0.0722 * balanced[..., 2]).astype(np.float32)
     if finite.any():
         lum = np.where(finite, lum, float(np.median(lum[finite])))
     else:
         lum = np.zeros(lum.shape, np.float32)
-    _shown, report = live_autostretch(lum, flatten=False)
-    lo = float(report["lo"][0]) if report["lo"] else 0.0
-    span = max(float(report["span"][0]) if report["span"] else 1.0, 1e-12)
-    black = float(report["black"][0]) if report["black"] else 0.0
-    mid = float(report["midtones"][0]) if report["midtones"] else 0.5
-    filled = np.where(np.isfinite(rgb), rgb, np.float32(lo)).astype(np.float32)
-    x = np.clip((filled - np.float32(lo)) / np.float32(span), 0, 1)
-    y = np.clip((x - np.float32(black)) / np.float32(max(1.0 - black, 1e-9)), 0, 1)
-    out = np.asarray(mtf(mid, y), dtype=np.float32)
+    shown, report = live_autostretch(lum, flatten=False)
+    # One multiplier per pixel. Applying the black point to each channel's ADU
+    # turns a 1 ADU sky residual into a coloured blotch, because that black
+    # point sits only a few ADU under the sky. Scaling keeps R:G:B, including
+    # the colour-calibration gains.
+    stretched = np.asarray(shown[..., 0], dtype=np.float32)
+    scale = stretched / np.maximum(lum, np.float32(1e-6))
+    out = balanced * scale[..., None]
+    peak = np.max(out, axis=2, keepdims=True)
+    out = np.where(peak > 1, out / np.maximum(peak, np.float32(1e-6)), out)
+    out = np.clip(out, 0, 1).astype(np.float32)
     out[~finite] = np.nan
     report.pop("_models", None)
     report["linked"] = True
+    report["neutralized"] = True
     return out, report
+
+
+def _local_sky(plane: np.ndarray, tiles: int = 12) -> np.ndarray:
+    """Smooth sky from the faint pixels of a coarse grid, upsampled."""
+    from scipy.ndimage import zoom
+
+    h, w = plane.shape
+    gy = max(4, min(tiles, h // 8))
+    gx = max(4, min(tiles, w // 8))
+    meds = np.empty((gy, gx), np.float32)
+    th = h / gy
+    tw = w / gx
+    for iy in range(gy):
+        for ix in range(gx):
+            y0, y1 = int(iy * th), int((iy + 1) * th)
+            x0, x1 = int(ix * tw), int((ix + 1) * tw)
+            tile = plane[y0:y1, x0:x1]
+            finite = tile[np.isfinite(tile)]
+            if finite.size < 9:
+                meds[iy, ix] = np.nan
+                continue
+            # The faint quartile, so a coloured star in the block does not lift that channel's sky.
+            meds[iy, ix] = float(np.percentile(finite, 25))
+    if not np.isfinite(meds).any():
+        return np.zeros((h, w), np.float32)
+    fill = float(np.nanmedian(meds))
+    meds = np.where(np.isfinite(meds), meds, fill).astype(np.float32)
+    sky = zoom(meds, (h / gy, w / gx), order=1)
+    return sky[:h, :w].astype(np.float32)
+
+
+def _neutralize_sky(rgb: np.ndarray) -> np.ndarray:
+    """Replace each channel's local sky with one shared sky map.
+
+    A constant pedestal leaves a few ADU of channel residual, and the linked
+    stretch sits so close to the sky that those ADU become a visible cast.
+    Putting the same sky map back under every channel removes that residual
+    and keeps the star excess, which is where the colour-calibration gains live.
+    """
+    skies = [_local_sky(rgb[..., c]) for c in range(3)]
+    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
+    shared = _local_sky(lum)
+    out = np.empty_like(rgb, dtype=np.float32)
+    for c in range(3):
+        out[..., c] = rgb[..., c] - skies[c] + shared
+    bad = ~np.isfinite(rgb)
+    if bad.any():
+        out[bad] = np.nan
+    return out
 
 
 def _arcsinh_color(rgb: np.ndarray, target: float = 0.18) -> tuple[np.ndarray, float]:
