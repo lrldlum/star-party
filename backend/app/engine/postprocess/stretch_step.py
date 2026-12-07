@@ -18,6 +18,7 @@ from ..stretch import live_autostretch, normalize01
 
 def autostretch(image: np.ndarray, step: dict | None = None, context: dict | None = None):
     gains = None if context is None else context.get("color_gains")
+    clip = _clip_from_header(context)
     step = step or {}
     strength = float(step.get("strength", 1.0))
     arcsinh = bool(step.get("arcsinh", False))
@@ -32,7 +33,7 @@ def autostretch(image: np.ndarray, step: dict | None = None, context: dict | Non
     else:
         # One curve for every channel. A per-channel STF re-scales each channel
         # to the same sky and cancels the colour-calibration gains.
-        curved, _report = _linked_stf(rgb, gains=gains)
+        curved, _report = _linked_stf(rgb, gains=gains, clip=clip)
         beta = None
         mode = "stf"
     if saturation != 1.0:
@@ -54,7 +55,7 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
     return np.array(src[..., :3], dtype=np.float32, copy=True)
 
 
-def _linked_stf(rgb: np.ndarray, gains=None) -> tuple[np.ndarray, dict]:
+def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None) -> tuple[np.ndarray, dict]:
     """STF measured on luminance and applied to R, G and B together.
 
     A per-channel local sky is removed down to one pedestal first. Otherwise a
@@ -62,7 +63,7 @@ def _linked_stf(rgb: np.ndarray, gains=None) -> tuple[np.ndarray, dict]:
     stretch turns it into colour blotches, or clips a channel to zero.
     Star excess, and so the colour-calibration gains, is left in place.
     """
-    prepared = _grey_saturated(_neutralize_sky(rgb), gains=gains)
+    prepared = _grey_saturated(_neutralize_sky(rgb), gains=gains, clip=clip)
     prepared = _flatten_luminance(prepared)
     finite = np.isfinite(prepared).all(axis=2)
     lum = (0.2126 * prepared[..., 0] + 0.7152 * prepared[..., 1] + 0.0722 * prepared[..., 2]).astype(np.float32)
@@ -86,6 +87,37 @@ def _linked_stf(rgb: np.ndarray, gains=None) -> tuple[np.ndarray, dict]:
     return out, report
 
 
+def _star_halo(plane: np.ndarray, radius: float = 10.0) -> np.ndarray:
+    """Pixels within ``radius`` of a peak that clears the sky by 8 MAD."""
+    from scipy.ndimage import distance_transform_edt, maximum_filter
+
+    finite = np.isfinite(plane)
+    if int(finite.sum()) < 16:
+        return np.zeros(plane.shape, dtype=bool)
+    sample = plane[finite]
+    faint = sample[sample <= np.percentile(sample, 40)]
+    med = float(np.median(faint))
+    mad = 1.4826 * float(np.median(np.abs(faint - med))) + 1e-6
+    filled = np.where(finite, plane, med).astype(np.float32)
+    local = maximum_filter(filled, size=9)
+    peaks = (filled == local) & (filled > med + 8.0 * mad)
+    if not np.any(peaks):
+        return np.zeros(plane.shape, dtype=bool)
+    return distance_transform_edt(~peaks) <= float(radius)
+
+
+def _finite_percentile(samples: np.ndarray, pct: float) -> np.ndarray:
+    """Percentile along the last axis, ignoring NaN. Too few samples → NaN."""
+    finite = np.isfinite(samples)
+    count = finite.sum(axis=-1)
+    order = np.argsort(np.where(finite, samples, np.inf), axis=-1)
+    idx = np.clip((count * (pct / 100.0)).astype(int), 0, samples.shape[-1] - 1)
+    picked = np.take_along_axis(np.take_along_axis(samples, order, axis=-1), idx[..., None], axis=-1)[..., 0]
+    picked = picked.astype(np.float32)
+    picked[count < 8] = np.nan
+    return picked
+
+
 def _local_sky(plane: np.ndarray, tiles: int = 48, geom: dict | None = None) -> np.ndarray:
     """Star-masked sky on a fine grid, with the corners pinned.
 
@@ -106,14 +138,24 @@ def _local_sky(plane: np.ndarray, tiles: int = 48, geom: dict | None = None) -> 
         finite = plane[np.isfinite(plane)]
         level = float(np.median(finite)) if finite.size else 0.0
         return np.full((h, w), level, np.float32)
-    view = np.asarray(plane[:h2 * factor, :w2 * factor], dtype=np.float32)
+    # An 8–12 px halo around every 8-MAD peak. Without it the faint percentile
+    # of a block is the wing, and r = 4–8 is subtracted below the true sky.
+    masked = np.array(plane, dtype=np.float32, copy=True)
+    masked[_star_halo(plane, radius=10.0)] = np.nan
+    view = masked[:h2 * factor, :w2 * factor]
     view = view.reshape(h2, factor, w2, factor).transpose(0, 2, 1, 3).reshape(h2, w2, factor * factor)
-    coarse = np.percentile(view, 20, axis=2).astype(np.float32)
+    coarse = _finite_percentile(view, 20)
+    # A block that is mostly halo has only the wing left. Drop it.
+    coarse[np.isfinite(view).mean(axis=-1) < 0.5] = np.nan
     if geom is not None and geom["ry"] <= 0.45 * h and geom["rx"] <= 0.45 * w:
+        # The fitted ellipse stops at the bright core. The wings outside it
+        # would otherwise be read as sky and lift the whole model.
         yy = (np.arange(h2) + 0.5) * factor
         xx = (np.arange(w2) + 0.5) * factor
-        ell = ((yy[:, None] - geom["cy"]) / max(geom["ry"], 1.0)) ** 2
-        ell = ell + ((xx[None, :] - geom["cx"]) / max(geom["rx"], 1.0)) ** 2
+        grow = 1.8 if min(float(geom["ry"]), float(geom["rx"])) > 24.0 else 1.0
+        ry = max(float(geom["ry"]), 1.0) * grow
+        rx = max(float(geom["rx"]), 1.0) * grow
+        ell = ((yy[:, None] - geom["cy"]) / ry) ** 2 + ((xx[None, :] - geom["cx"]) / rx) ** 2
         coarse = np.where(ell <= 1.0, np.nan, coarse)
     finite = np.isfinite(coarse)
     if int(finite.sum()) < 8:
@@ -152,7 +194,9 @@ def _local_sky(plane: np.ndarray, tiles: int = 48, geom: dict | None = None) -> 
         cleaned = cleaned[iy, ix]
     cleaned = gaussian_filter(cleaned.astype(np.float32), 0.6)
     sky = zoom(cleaned, (h / h2, w / w2), order=1)
-    return sky[:h, :w].astype(np.float32)
+    # Drop structure finer than the vignette, so an 8 px texture is not subtracted.
+    sky = gaussian_filter(sky[:h, :w].astype(np.float32), 8.0)
+    return sky.astype(np.float32)
 
 
 def _neutralize_sky(rgb: np.ndarray) -> np.ndarray:
@@ -183,6 +227,22 @@ def _flatten_luminance(rgb: np.ndarray) -> np.ndarray:
     finite = np.isfinite(sky)
     pedestal = float(np.median(sky[finite])) if finite.any() else 0.0
     out = rgb - (sky - np.float32(pedestal))[..., None]
+    lum_out = lum - sky + np.float32(pedestal)
+    diff = lum_out[:, 1:] - lum_out[:, :-1]
+    finite_d = np.isfinite(diff)
+    if finite_d.any():
+        abs_d = np.abs(diff[finite_d])
+        quiet = abs_d[abs_d <= np.percentile(abs_d, 60)]
+        noise = 1.4826 * float(np.median(quiet)) / np.sqrt(2.0)
+    else:
+        noise = 0.0
+    # A sky estimate that still includes the wing must not push the annulus
+    # more than one sigma under the pre-flatten background.
+    floor = np.float32(pedestal - max(noise, 0.0))
+    deficit = np.zeros(lum.shape, np.float32)
+    ok = np.isfinite(lum_out)
+    deficit[ok] = np.maximum(floor - lum_out[ok], 0.0)
+    out = out + deficit[..., None]
     bad = ~np.isfinite(rgb)
     if bad.any():
         out = np.array(out, dtype=np.float32, copy=True)
@@ -195,13 +255,29 @@ def _flatten_luminance(rgb: np.ndarray) -> np.ndarray:
 SENSOR_CLIP = 65135.0
 
 
-def _grey_saturated(rgb: np.ndarray, gains=None) -> np.ndarray:
-    """Grey each channel at the sensor clip, feathered over 2 px.
+def _clip_from_header(context) -> float:
+    """Sensor clip from SATURATE or DATAMAX. 65135 is the fallback."""
+    header = None if context is None else context.get("header")
+    if header is not None:
+        for key in ("SATURATE", "DATAMAX"):
+            try:
+                value = float(header[key])
+            except (KeyError, TypeError, ValueError, IndexError):
+                continue
+            if np.isfinite(value) and value > 1000.0:
+                return value
+    return float(SENSOR_CLIP)
 
-    The clip is 0.95×65135×that channel's colour gain. Comparing with the
-    frame maximum misses every core the gains did not push to the top.
+
+def _grey_saturated(rgb: np.ndarray, gains=None, clip: float | None = None) -> np.ndarray:
+    """Grey the whole core when any channel hits the sensor clip.
+
+    The clip is 0.95× the FITS saturation (65135 if the header has none) times
+    that channel's colour gain. The mask is dilated by 2 px and feathered.
+    Blending only the clipped channel leaves the other two coloured.
     """
-    from scipy.ndimage import gaussian_filter
+    from scipy.ndimage import binary_dilation, gaussian_filter
+
     finite = np.isfinite(rgb)
     if not finite.any():
         return rgb
@@ -209,16 +285,16 @@ def _grey_saturated(rgb: np.ndarray, gains=None) -> np.ndarray:
         applied = np.ones(3, np.float32)
     else:
         applied = np.asarray(gains, dtype=np.float32).reshape(3)
-    clip = np.float32(0.95 * SENSOR_CLIP) * applied
-    hot = (np.where(finite, rgb, 0.0) >= clip).astype(np.float32)
-    if float(hot.max()) == 0.0:
+    level = float(SENSOR_CLIP if clip is None else clip)
+    threshold = np.float32(0.95 * level) * applied
+    hot = np.any(np.where(finite, rgb, -np.inf) >= threshold, axis=2)
+    if not np.any(hot):
         return rgb
-    # Per channel. A 3D filter would mix a clipped green core into the red one.
-    weight = np.stack([gaussian_filter(hot[..., c], 2.0) for c in range(3)], axis=-1)
-    weight = np.clip(weight, 0.0, 1.0)
+    grown = binary_dilation(hot, iterations=2)
+    weight = np.clip(gaussian_filter(grown.astype(np.float32), 1.0), 0.0, 1.0)[..., None]
     lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
-    lum = np.where(np.isfinite(lum), lum, 0.0)
-    out = np.where(finite, rgb * (1.0 - weight) + lum[..., None] * weight, np.nan)
+    lum = np.where(np.isfinite(lum), lum, 0.0)[..., None]
+    out = np.where(finite, rgb * (1.0 - weight) + lum * weight, np.nan)
     return out.astype(np.float32)
 
 

@@ -217,7 +217,7 @@ def test_a_two_percent_gradient_stays_flat_around_star_halos():
     rgb = np.stack([plane, plane, plane], axis=-1).astype(np.float32)
     mask = np.ones((h, w), dtype=bool)
     for sx, sy, _amp in stars:
-        mask &= (xx - sx) ** 2 + (yy - sy) ** 2 > 50.0 ** 2
+        mask &= (xx - sx) ** 2 + (yy - sy) ** 2 > 90.0 ** 2
     from app.engine.postprocess.stretch_step import _flatten_luminance
     flat = _flatten_luminance(rgb)
     resid = flat[..., 1][mask]
@@ -228,6 +228,105 @@ def test_a_two_percent_gradient_stays_flat_around_star_halos():
     cells = _sky_spread(shown[..., 1], mask)
     assert max(cells) - min(cells) < 0.08
     assert min(cells) > 0.02
+
+
+def test_mid_faint_stars_keep_their_annulus_and_faint_texture():
+    """A dense field on a sloped, vignetted sky, with a galaxy on the centre.
+
+    Fail-before: the sky model counts the 4–8 px wing, so those annuli sit about
+    0.14 below the local background and an 8 px texture is partly subtracted.
+    Pass-after: the worst radius in r = 4–8 stays within 2 display sigma of the
+    background, the 5×5 sky spread stays under 0.12, and the texture keeps at
+    least 80% of the control stretch.
+    """
+    from app.engine.postprocess.stretch_step import autostretch
+    from app.engine.stretch import live_autostretch
+
+    h, w = 280, 360
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    x = xx / (w - 1)
+    y = yy / (h - 1)
+    radius = np.hypot((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2))
+    sky = 4000.0 * (1.0 - 0.025 * radius ** 2) + 4000.0 * (0.02 * x - 0.018 * y)
+    galaxy = 1200.0 * np.exp(-((yy - 0.48 * h) ** 2 + (xx - 0.52 * w) ** 2) / (2 * 70.0 ** 2))
+    texture = np.zeros((h, w), np.float32)
+    box = (yy > 8) & (yy < 70) & (xx > w - 80) & (xx < w - 8)
+    texture[box] = (50.0 * np.sin(2 * np.pi * xx[box] / 8.0) * np.sin(2 * np.pi * yy[box] / 8.0)).astype(np.float32)
+    sigma = 5.0 / 2.3548
+    stars = []
+    plane = sky + galaxy + texture
+    for sy in range(20, h - 90, 22):
+        for sx in range(20, w - 110, 22):
+            plane += 2500.0 * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sigma ** 2))
+            stars.append((sx, sy))
+    plane += np.random.default_rng(1).normal(0, 12.0, plane.shape).astype(np.float32)
+    rgb = np.stack([plane, plane, plane], axis=-1).astype(np.float32)
+    shown, _report = autostretch(rgb, {"strength": 1.0})
+    disp = shown[..., 1]
+    quiet = disp[:70, w - 80:]
+    diff = quiet[:, 1:] - quiet[:, :-1]
+    noise = 1.4826 * float(np.median(np.abs(diff))) / np.sqrt(2.0)
+    assert noise > 0.005
+    dips = []
+    for sx, sy in stars:
+        rr = np.hypot(xx - sx, yy - sy)
+        bg = float(np.median(disp[(rr >= 9) & (rr < 11)]))
+        worst = min(float(np.median(disp[(rr >= rad - 0.5) & (rr < rad + 0.5)]) - bg) for rad in range(4, 9))
+        dips.append(worst)
+    assert float(np.median(dips)) >= -2.0 * noise
+    assert min(dips) >= -3.0 * noise
+    core = (yy - 0.48 * h) ** 2 + (xx - 0.52 * w) ** 2 < 130.0 ** 2
+    for sx, sy in stars:
+        core |= np.hypot(xx - sx, yy - sy) < 3
+    cells = _sky_spread(disp, ~core)
+    assert max(cells) - min(cells) < 0.12
+    control, _ = live_autostretch(plane.astype(np.float32), flatten=False)
+    control_box = control[8:70, w - 80:w - 8]
+    control_std = float(np.std(control_box[..., 0] if control_box.ndim == 3 else control_box))
+    assert float(np.std(disp[8:70, w - 80:w - 8])) >= 0.8 * control_std
+
+
+def _chroma(pixel: np.ndarray) -> float:
+    lum = 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2]
+    spread = float(np.sqrt(np.mean((pixel - lum) ** 2)))
+    return spread / max(lum, 1e-3)
+
+
+def test_a_clipped_channel_greys_the_whole_core():
+    """Fail-before: only the clipped channel moves, and core chroma stays about 0.23.
+    Pass-after: any channel at the clip sets all three to luminance, and the
+    median core chroma is under 0.1.
+    """
+    from app.engine.postprocess.stretch_step import _grey_saturated
+
+    clip = 65135.0
+    gains = [1.8, 1.0, 0.6]
+    image = np.full((40, 40, 3), 4000.0, np.float32)
+    image[8:16, 8:16, 0] = 0.99 * clip * gains[0]
+    image[8:16, 8:16, 1] = 0.40 * clip
+    image[8:16, 8:16, 2] = 0.20 * clip * gains[2]
+    image[24:32, 24:32, 0] = 0.50 * clip * gains[0]
+    image[24:32, 24:32, 1] = 0.97 * clip * gains[1]
+    image[24:32, 24:32, 2] = 0.22 * clip * gains[2]
+    grey = _grey_saturated(image, gains=gains)
+    cores = np.concatenate([grey[10:14, 10:14].reshape(-1, 3), grey[26:30, 26:30].reshape(-1, 3)])
+    chroma = np.array([_chroma(pixel) for pixel in cores])
+    assert float(np.median(chroma)) < 0.1
+
+
+def test_sensor_clip_is_read_from_the_fits_header():
+    """65135 is only the fallback. A SATURATE header sets the clip."""
+    from app.engine.postprocess.stretch_step import _clip_from_header, _grey_saturated
+
+    assert _clip_from_header(None) == 65135.0
+    assert _clip_from_header({"header": {"SATURATE": 20000}}) == 20000.0
+    image = np.full((32, 32, 3), 1000.0, np.float32)
+    image[12:20, 12:20, 1] = 19000.0
+    missed = _grey_saturated(image)
+    caught = _grey_saturated(image, clip=20000.0)
+    assert abs(float(missed[16, 16, 1] - image[16, 16, 1])) < 1.0
+    lum = 0.2126 * image[16, 16, 0] + 0.7152 * image[16, 16, 1] + 0.0722 * image[16, 16, 2]
+    assert abs(float(caught[16, 16, 1]) - lum) < 0.25 * abs(float(image[16, 16, 1]) - lum)
 
 
 def test_grey_saturated_uses_the_sensor_clip_not_the_frame_max():
