@@ -80,12 +80,13 @@ def run_chain(image: np.ndarray, settings: dict | None = None, *, context: dict 
             "detail": detail,
         }
         if isinstance(detail, dict) and detail.get("skipped") and detail.get("reason"):
-            row["ok"] = False
+            # The step is recorded as skipped. The rest of the chain still publishes.
+            row["ok"] = True
             row["skipped"] = detail["reason"]
         steps.append(row)
     finite = np.isfinite(work)
     degenerate = work.size == 0 or float(finite.mean()) < 0.5
-    failed = any(row.get("error") or row.get("ok") is False for row in steps) or degenerate
+    failed = any(row.get("error") for row in steps) or degenerate
     report = {
         "ok": not failed,
         "steps": steps,
@@ -96,10 +97,12 @@ def run_chain(image: np.ndarray, settings: dict | None = None, *, context: dict 
     }
     if any(row.get("error") for row in steps):
         report["error"] = next(row["error"] for row in steps if row.get("error"))
-    elif any(row.get("skipped") for row in steps):
-        report["reason"] = next(str(row["skipped"]) for row in steps if row.get("skipped"))
-        report["error"] = report["reason"]
     elif degenerate:
         report["error"] = "output is not finite"
-        report["reason"] = "output is not finite"
+        report["reason"] = next(
+            (str(row["skipped"]) for row in steps if row.get("skipped")),
+            "output is not finite",
+        )
+    elif any(row.get("skipped") for row in steps):
+        report["reason"] = next(str(row["skipped"]) for row in steps if row.get("skipped"))
     return work, report

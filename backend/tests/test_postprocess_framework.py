@@ -284,6 +284,52 @@ def test_dense_stars_on_a_large_frame_still_fit():
     assert _column_slope(out[..., 0]) < before * 0.35
 
 
+def test_channels_share_the_luminance_sky_samples():
+    """A chromatic gradient used to keep different tiles per channel.
+
+    Fail-before: red and green kept a few dozen samples and blue kept hundreds.
+    Pass-after: every channel is fitted on the same luminance sample set.
+    """
+    h, w = 180, 220
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    x = xx / (w - 1)
+    y = yy / (h - 1)
+    base = 100.0 + 40.0 * x + 12.0 * y
+    image = np.stack([
+        base * (1.0 + 0.05 * x),
+        base,
+        base * (1.0 - 0.05 * y),
+    ], axis=-1).astype(np.float32)
+    _out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2})
+    counts = [ch["samples"] for ch in report["channels"]]
+    assert report["channels"][0]["fitted"] is True
+    assert counts[0] == counts[1] == counts[2]
+    assert counts[0] >= 8
+    assert report["relaxed"] is False
+
+
+def test_relaxed_samples_still_skip_the_object_ellipse():
+    """Stars dense enough to miss the strict cut must not then sample the galaxy."""
+    h, w = 480, 480
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    plane = 80.0 + 20.0 * (xx / w) + 6.0 * (yy / h)
+    cy, cx = h / 2.0, w / 2.0
+    r2 = (yy - cy) ** 2 + (xx - cx) ** 2
+    plane = plane + 220.0 * np.exp(-r2 / (2 * 36.0 ** 2))
+    # One star per ~20 px tile. Dilated, that is enough to miss the 2% cut
+    # and not enough to miss the relaxed cut.
+    plane[10::20, 10::20] += np.float32(900)
+    image = np.repeat(plane[..., None], 3, axis=2)
+    out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2})
+    assert report["relaxed"] is True
+    assert report["channels"][0]["fitted"] is True
+    assert report["channels"][0]["relaxed"] is True
+    done = out[..., 0]
+    core = float(np.median(done[int(cy) - 6:int(cy) + 6, int(cx) - 6:int(cx) + 6]))
+    sky = float(np.median(done[:30, :30]))
+    assert core > sky + 80
+
+
 def test_unfittable_background_is_skipped_with_a_reason():
     image = np.full((64, 80, 3), np.nan, np.float32)
     out, report = extract_background(image, {"enabled": True, "strength": 1.0, "order": 2})
@@ -331,6 +377,25 @@ def test_a_step_error_is_not_published_as_ok(tmp_path, monkeypatch):
     assert state["ok"] is False
     assert "tile failed" in state["error"]
     assert (tmp_path / "outputs" / "processed_preview.jpg").read_bytes() == jpg
+
+
+def test_a_skipped_step_still_publishes(tmp_path, monkeypatch):
+    image = _gradient_frame()
+    _write_running(tmp_path, image)
+
+    def skip(src, _step, _ctx):
+        return src, {"skipped": True, "reason": "too few sky samples"}
+
+    monkeypatch.setattr("app.engine.postprocess.gradient.extract_background", skip)
+    settings = defaults()
+    settings["steps"]["gradient"]["enabled"] = True
+    settings["steps"]["stretch"]["enabled"] = True
+    result = publish_processed(tmp_path, settings=settings, subs=4, force=True)
+    assert result["ran"] is True and result["kept"] is False
+    state = json.loads((tmp_path / "outputs" / "processed_state.json").read_text())
+    assert state["ok"] is True
+    assert state["skipped"] == ["gradient"]
+    assert (tmp_path / "outputs" / "processed_preview.jpg").is_file()
 
 
 def test_gaia_network_defaults_off():

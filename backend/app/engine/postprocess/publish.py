@@ -139,6 +139,7 @@ def publish_processed(root: Path, *, settings: dict | None = None, force: bool =
         "backend": report.get("backend"),
         "error": None,
         "steps": [row.get("name") for row in report.get("steps") or []],
+        "skipped": [row.get("name") for row in report.get("steps") or [] if row.get("skipped")],
     }
     _write_state(root, fresh)
     return {"ran": True, "version": version, "seconds": report.get("seconds"), "kept": False}

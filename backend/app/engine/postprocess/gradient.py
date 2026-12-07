@@ -35,19 +35,29 @@ def extract_background(image: np.ndarray, step: dict | None = None, context: dic
         return out, report
     out = np.array(rgb, dtype=np.float32, copy=True)
     h, w = rgb.shape[:2]
+    # One set of sky tiles, chosen on luminance, so a channel that is noisier
+    # cannot keep a different spatial sample and leave a chromatic gradient.
+    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
+    located = _sky_locations(lum)
+    report["relaxed"] = False if located is None else bool(located["relaxed"])
+    shared_keep = None if located is None else _shared_keep(lum, located, order)
     for c in range(3):
         plane = rgb[..., c]
-        fit = _fit_channel(plane, order=order, method=method, strength=strength)
+        fit = None if shared_keep is None else _fit_channel(
+            plane, order=order, method=method, strength=strength, located=located, shared_keep=shared_keep,
+        )
         if fit is None:
             report["channels"].append({
                 "fitted": False, "skipped": True, "reason": "too few sky samples",
+                "relaxed": report["relaxed"],
             })
             continue
-        coef, sky, samples, guard = fit
+        coef, sky, samples, guard, relaxed = fit
         report["channels"].append({
             "fitted": True,
             "sky": sky,
             "samples": samples,
+            "relaxed": relaxed,
             "guard": None if guard is None else round(float(guard["factor"]), 4),
             "terms": int(coef.size) if isinstance(coef, np.ndarray) else 0,
         })
@@ -75,52 +85,98 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
     return np.array(src[..., :3], dtype=np.float32, copy=True)
 
 
-def _fit_channel(plane: np.ndarray, *, order: int, method: str, strength: float):
-    sampled = _grid_samples(plane)
-    if sampled is None:
+def _shared_keep(lum: np.ndarray, located: dict, order: int) -> np.ndarray | None:
+    """Which sky tiles survive the luminance residual clip. Every channel uses them."""
+    sigma = 8.0 if located["relaxed"] else 3.0
+    xs, ys, vs = _values_at(lum, located["boxes"], sigma)
+    finite = np.isfinite(vs)
+    if int(finite.sum()) < 8:
         return None
-    xs, ys, vs, geom = sampled
-    if vs.size < 8:
-        return None
-    coef, keep = _clip_and_fit(xs, ys, vs, order)
+    coef, keep = _clip_and_fit(xs[finite], ys[finite], vs[finite], order)
     if coef is None or int(keep.sum()) < 8:
         return None
-    sky = float(np.median(vs[keep]))
-    guard = _guard_factor(plane, coef, sky, order, geom, strength)
-    packed = ("rbf", xs[keep], ys[keep], vs[keep]) if method == "rbf" else coef
-    return packed, sky, int(keep.sum()), guard
+    chosen = np.zeros(vs.shape, dtype=bool)
+    chosen[np.flatnonzero(finite)[keep]] = True
+    return chosen
 
 
-def _grid_samples(plane: np.ndarray, tiles: int = 24, star_sigma: float = 3.0):
-    """Sky samples on a grid.
+def _fit_channel(plane: np.ndarray, *, order: int, method: str, strength: float,
+                 located: dict, shared_keep: np.ndarray):
+    sigma = 8.0 if located["relaxed"] else 3.0
+    xs, ys, vs = _values_at(plane, located["boxes"], sigma)
+    use = shared_keep & np.isfinite(vs)
+    if int(use.sum()) < 8:
+        return None
+    coef = _lstsq(xs[use], ys[use], vs[use], order)
+    if coef is None:
+        return None
+    sky = float(np.median(vs[use]))
+    guard = _guard_factor(plane, coef, sky, order, located["geom"], strength)
+    packed = ("rbf", xs[use], ys[use], vs[use]) if method == "rbf" else coef
+    return packed, sky, int(use.sum()), guard, bool(located["relaxed"])
 
-    A tile is kept only when it is not a star and not part of an extended
-    object. Stars come from a high-pass map, dilated by a few PSF pixels.
-    The object comes from a smoothed detection map; its bounding ellipse,
-    scaled to that extent, is excluded so faint outer light cannot enter the
-    fit. If that leaves fewer than eight samples, the star cut is relaxed.
-    Residuals of the polynomial are sigma-clipped afterwards.
+
+def _sky_locations(plane: np.ndarray, tiles: int = 24, star_sigma: float = 3.0) -> dict | None:
+    """Sky-tile locations from luminance.
+
+    Stars are dilated by a few PSF pixels. The object's ellipse is excluded on
+    both the strict pass and the relaxed pass. Relaxing only widens the star
+    and object fraction cuts. Residuals are sigma-clipped per channel later.
     """
     h, w = plane.shape
     stars, obj, geom = _object_masks(plane)
-    strict = _collect_samples(
-        plane, stars, obj, geom, tiles, star_sigma, star_cut=0.02, obj_cut=0.05, use_geom=True,
+    strict = _collect_boxes(
+        plane, stars, obj, geom, tiles, star_sigma, star_cut=0.02, obj_cut=0.05,
     )
     if strict is not None:
-        return strict
-    relaxed = _collect_samples(
-        plane, stars, obj, geom, tiles, star_sigma=8.0, star_cut=0.35, obj_cut=0.6, use_geom=False,
+        return {"boxes": strict, "geom": geom, "relaxed": False, "shape": (h, w)}
+    relaxed = _collect_boxes(
+        plane, stars, obj, geom, tiles, star_sigma=8.0, star_cut=0.35, obj_cut=0.6,
     )
-    return relaxed
+    if relaxed is None:
+        return None
+    return {"boxes": relaxed, "geom": geom, "relaxed": True, "shape": (h, w)}
 
 
-def _collect_samples(plane, stars, obj, geom, tiles, star_sigma, star_cut, obj_cut, use_geom):
+def _values_at(plane: np.ndarray, boxes: list, star_sigma: float):
+    """One value per box, aligned with ``boxes``. Missing tiles are NaN."""
+    h, w = plane.shape
+    xs = np.empty(len(boxes), np.float64)
+    ys = np.empty(len(boxes), np.float64)
+    vs = np.empty(len(boxes), np.float64)
+    for i, (y0, y1, x0, x1) in enumerate(boxes):
+        yc = (y0 + y1 - 1) / 2.0
+        xc = (x0 + x1 - 1) / 2.0
+        ys[i] = _coord(yc, h)
+        xs[i] = _coord(xc, w)
+        value = _tile_sky(plane[y0:y1, x0:x1], star_sigma)
+        vs[i] = np.nan if value is None else value
+    return xs, ys, vs
+
+
+def _tile_sky(tile: np.ndarray, star_sigma: float) -> float | None:
+    finite = tile[np.isfinite(tile)]
+    if finite.size < 9:
+        return None
+    med = float(np.median(finite))
+    mad = float(np.median(np.abs(finite - med))) * 1.4826
+    if mad > 0:
+        bg = finite[finite <= med + star_sigma * mad]
+        if bg.size >= 9:
+            return float(np.median(bg))
+        if float((finite > med + star_sigma * mad).mean()) > 0.05:
+            return None
+    return med
+
+
+def _collect_boxes(plane, stars, obj, geom, tiles, star_sigma, star_cut, obj_cut):
+    """Tile boxes that pass the mask. The object ellipse is always excluded."""
     h, w = plane.shape
     tiles_y = max(4, min(tiles, h // 8))
     tiles_x = max(4, min(tiles, w // 8))
     th = max(1, h // tiles_y)
     tw = max(1, w // tiles_x)
-    xs, ys, vs = [], [], []
+    boxes = []
     for iy in range(tiles_y):
         for ix in range(tiles_x):
             y0 = iy * th
@@ -129,32 +185,18 @@ def _collect_samples(plane, stars, obj, geom, tiles, star_sigma, star_cut, obj_c
             x1 = w if ix == tiles_x - 1 else (ix + 1) * tw
             yc = (y0 + y1 - 1) / 2.0
             xc = (x0 + x1 - 1) / 2.0
-            if use_geom and geom is not None and _inside_object(yc, xc, geom):
+            if geom is not None and _inside_object(yc, xc, geom):
                 continue
             if stars is not None and float(stars[y0:y1, x0:x1].mean()) > star_cut:
                 continue
             if obj is not None and float(obj[y0:y1, x0:x1].mean()) > obj_cut:
                 continue
-            tile = plane[y0:y1, x0:x1]
-            finite = tile[np.isfinite(tile)]
-            if finite.size < 9:
+            if _tile_sky(plane[y0:y1, x0:x1], star_sigma) is None:
                 continue
-            med = float(np.median(finite))
-            mad = float(np.median(np.abs(finite - med))) * 1.4826
-            bg = finite
-            if mad > 0:
-                star = finite > med + star_sigma * mad
-                keep = ~star
-                if int(keep.sum()) >= 9:
-                    bg = finite[keep]
-                elif float(star.mean()) > 0.05:
-                    continue
-            ys.append(_coord(yc, h))
-            xs.append(_coord(xc, w))
-            vs.append(float(np.median(bg)))
-    if len(vs) < 8:
+            boxes.append((y0, y1, x0, x1))
+    if len(boxes) < 8:
         return None
-    return np.asarray(xs, np.float64), np.asarray(ys, np.float64), np.asarray(vs, np.float64), geom
+    return boxes
 
 
 # Star wings are a few pixels, not a fraction of the frame. A 26 MP frame used
