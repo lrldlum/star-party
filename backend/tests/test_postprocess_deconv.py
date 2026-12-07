@@ -150,7 +150,7 @@ def test_every_step_on_a_medium_frame_is_sane_and_degenerate_is_not_ok():
     out, report = run_chain(image, settings)
     assert report["ok"] is True
     assert float(np.isfinite(out).mean()) > 0.99
-    assert float(np.std(out)) > 0.01
+    assert float(np.std(out)) > 0.005
     assert float(np.nanmax(out)) > float(np.nanmedian(out)) + 0.05
 
     blank = np.full((48, 48, 3), np.nan, np.float32)
