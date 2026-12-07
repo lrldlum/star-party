@@ -183,6 +183,67 @@ def test_stream_complete_removes_its_files_when_the_light_is_refused(tmp_path, m
     assert _stream_names(tmp_path, sid) == []
 
 
+def test_an_empty_stream_is_removed_when_complete_is_still_short(tmp_path, monkeypatch):
+    """Start leaves an empty .meta and .stream. Complete's 409 is before the cleanup, so they stayed."""
+    client = _client(tmp_path, monkeypatch)
+    sid = _stack(client)
+    started = client.post(
+        f"/api/stacks/{sid}/subs/stream",
+        json={"upload_id": "empty", "filename": "light.fits", "size": 8, "rig": "asiair"},
+        headers={"x-test-user": "1"},
+    )
+    assert started.status_code == 200, started.text
+    assert _stream_names(tmp_path, sid)
+    done = client.post(
+        f"/api/stacks/{sid}/subs/stream/{started.json()['token']}/complete",
+        headers={"x-test-user": "1"},
+    )
+    assert done.status_code == 409, done.text
+    assert _stream_names(tmp_path, sid) == []
+
+
+def test_a_partial_stream_stays_when_complete_asks_for_the_rest(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    sid = _stack(client)
+    started = client.post(
+        f"/api/stacks/{sid}/subs/stream",
+        json={"upload_id": "part", "filename": "light.fits", "size": 4, "rig": "asiair"},
+        headers={"x-test-user": "1"},
+    )
+    assert started.status_code == 200, started.text
+    token = started.json()["token"]
+    appended = client.put(
+        f"/api/stacks/{sid}/subs/stream/{token}",
+        content=b"ab",
+        headers={"x-test-user": "1", "Upload-Offset": "0", "Content-Length": "2"},
+    )
+    assert appended.status_code == 200, appended.text
+    done = client.post(f"/api/stacks/{sid}/subs/stream/{token}/complete", headers={"x-test-user": "1"})
+    assert done.status_code == 409, done.text
+    assert _stream_names(tmp_path, sid)
+
+
+def test_a_host_415_on_put_removes_the_empty_stream(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    sid = _stack(client)
+    started = client.post(
+        f"/api/stacks/{sid}/subs/stream",
+        json={"upload_id": "bad", "filename": "light.fits", "size": 2, "rig": "asiair"},
+        headers={"x-test-user": "1"},
+    )
+    assert started.status_code == 200, started.text
+    assert _stream_names(tmp_path, sid)
+    monkeypatch.setenv("HOST_MODE", "1")
+    token = started.json()["token"]
+    rejected = client.put(
+        f"/api/stacks/{sid}/subs/stream/{token}",
+        content=b"xx",
+        headers={"x-test-user": "1", "Upload-Offset": "0", "Content-Length": "2"},
+    )
+    assert rejected.status_code == 415, rejected.text
+    assert _stream_names(tmp_path, sid) == []
+
+
 def test_a_blank_rig_is_the_default_on_every_route(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     sid = _stack(client)
