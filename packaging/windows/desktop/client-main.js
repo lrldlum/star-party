@@ -104,11 +104,27 @@ function findRuntimeDir() {
   );
 }
 
+function listOverlay(dir, prefix, out) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const name of names) {
+    const abs = path.join(dir, name);
+    const rel = (prefix ? prefix + "/" : "") + name;
+    let stat;
+    try { stat = fs.statSync(abs); } catch { continue; }
+    if (stat.isDirectory()) listOverlay(abs, rel, out);
+    else if (!runtime.preservedRel(rel)) out.push(rel);
+  }
+}
+
 function applyOverlay(runtimeDir) {
   const overlayDir = path.join(__dirname, "overlay");
   if (!fs.existsSync(overlayDir)) return;
-  for (const row of runtime.overlayPlan(runtimeDir, overlayDir)) {
+  const files = [];
+  listOverlay(overlayDir, "", files);
+  for (const row of runtime.overlayPlan(runtimeDir, overlayDir, files)) {
     if (!fs.existsSync(row.from)) continue;
+    if (runtime.preservedRel(row.rel)) continue;
     fs.mkdirSync(path.dirname(row.to), { recursive: true });
     if (fs.existsSync(row.to) && !fs.existsSync(row.backup)) fs.copyFileSync(row.to, row.backup);
     fs.copyFileSync(row.from, row.to);
@@ -141,11 +157,20 @@ async function whenHealthy(portGuess, readyFile) {
   throw new Error("host-timeout");
 }
 
-function attachDesktopHeader(port) {
-  const filter = { urls: ["http://127.0.0.1:" + port + "/*", "http://localhost:" + port + "/*"] };
-  session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+function attachDesktopHeader(mainPort, desktopPort, installSecret) {
+  const mainFilter = { urls: ["http://127.0.0.1:" + mainPort + "/*", "http://localhost:" + mainPort + "/*"] };
+  session.defaultSession.webRequest.onBeforeSendHeaders(mainFilter, (details, callback) => {
     const headers = details.requestHeaders;
     headers["X-StarParty-Desktop"] = "1";
+    delete headers["X-StarParty-Desktop-Secret"];
+    delete headers["x-starparty-desktop-secret"];
+    callback({ requestHeaders: headers });
+  });
+  const deskFilter = { urls: ["http://127.0.0.1:" + desktopPort + "/*", "http://localhost:" + desktopPort + "/*"] };
+  session.defaultSession.webRequest.onBeforeSendHeaders(deskFilter, (details, callback) => {
+    const headers = details.requestHeaders;
+    headers["X-StarParty-Desktop"] = "1";
+    headers["X-StarParty-Desktop-Secret"] = installSecret;
     callback({ requestHeaders: headers });
   });
 }
@@ -160,14 +185,19 @@ async function injectSession(origin, token) {
   });
 }
 
+async function desktopAlive(port) {
+  const hit = await httpGet(runtime.healthUrl(port));
+  return !!(hit && hit.status === 200);
+}
+
 async function waitForPortFile(file, budgetMs = 180000) {
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
     if (quitting) throw new Error("quitting");
-    try {
-      const port = runtime.readReadyPort(fs.readFileSync(file, "utf8"));
-      if (port) return port;
-    } catch { /* the host has not published the desktop listener yet */ }
+    let text = "";
+    try { text = fs.readFileSync(file, "utf8"); } catch { text = ""; }
+    const candidate = runtime.readReadyPort(text);
+    if (candidate && await desktopAlive(candidate)) return candidate;
     await sleep(200);
   }
   throw new Error("desktop-port");
@@ -183,13 +213,13 @@ async function signInAndConnect(port, desktopPort) {
   try { token = JSON.parse(auth.body).token; } catch { token = ""; }
   if (!token) throw new Error("auth");
   await injectSession(origin, token);
-  attachDesktopHeader(port);
+  attachDesktopHeader(port, desktopPort, secret);
   if (shell.shouldConnect(connectState, true)) {
     const spec = shell.asiairConnectRequest(desktopOrigin, secret);
     await postJson(spec.url, spec.headers, spec.body);
   }
   if (win && !quitting) {
-    await win.loadURL(origin + "/dashboard");
+    await win.loadURL(desktopOrigin + "/host/dashboard");
     win.setTitle("Star Party");
   }
 }

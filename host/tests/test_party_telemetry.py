@@ -79,6 +79,15 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     root = tmp_path / "home" / "data" / "stacks" / party["stack_id"]
     seeded = _seed(root)
 
+    import app.party_telemetry as party_telemetry
+
+    class _Usage:
+        def __init__(self):
+            self.total = 50 * 1024 ** 3
+            self.used = 10 * 1024 ** 3
+            self.free = 40 * 1024 ** 3
+
+    monkeypatch.setattr(party_telemetry.shutil, "disk_usage", lambda _path: _Usage())
     body = client.get("/host/api/party/telemetry").json()
     assert body["party"]["id"] == party["id"]
     assert body["party"]["name"] == "Cherry Springs"
@@ -159,7 +168,7 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     assert abs(age - expected_age) < 5
 
     assert body["storage"]["used_bytes"] == dir_size(root)
-    assert body["storage"]["free_bytes"] == shutil.disk_usage(root).free
+    assert body["storage"]["free_bytes"] == 40 * 1024 ** 3
 
     # A joiner reads the same session and does not see host disk figures.
     assert client.get(f"/api/parties/{party['id']}/telemetry").status_code == 401

@@ -10,7 +10,9 @@ const runtime = require("./runtime");
 const COLOR_DEFAULT = "full";
 
 const SIDEBAR = [
-  { id: "dashboard", label: "Dashboard", href: "/dashboard" },
+  { id: "tonight", label: "Tonight", href: "/tonight" },
+  { id: "sky", label: "Sky", href: "/static/host/sky.html?embed=1" },
+  { id: "dashboard", label: "Dashboard", href: "/host/dashboard" },
   { id: "live", label: "Live View", href: "/party", live: true },
   { id: "party", label: "Party", href: "/party" },
   { id: "asiair", label: "ASIAIR", href: "/asiair" },

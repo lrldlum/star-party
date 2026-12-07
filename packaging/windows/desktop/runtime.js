@@ -5,15 +5,23 @@
 
 const DEFAULT_RUNTIME = "C:\\StarParty\\StarPartyHost-60bb9dd3cb5b";
 
-// Keep this list equal to overlay.js OVERLAY_MAP destinations. The build copies
-// those sources from the checkout; a saved copy of app.py is what rolled the
-// host back on the laptop.
+// The installer walks the staged overlay. This fallback is only for tests that
+// do not pass a file list. A saved copy of app.py is what rolled the host back.
 const OVERLAY_FILES = [
   "app/host/core/app.py",
   "app/backend/app/webapp.py",
   "app/backend/app/party_logic.py",
   "app/host/asiair/smb_io.py",
 ];
+
+const PRESERVE_NAMES = new Set(["config.json", "secrets.json"]);
+const PRESERVE_DIRS = new Set(["data", "spool", "logs", "stacks"]);
+
+function preservedRel(rel) {
+  const parts = String(rel || "").replace(/\\/g, "/").split("/");
+  if (PRESERVE_NAMES.has(parts[parts.length - 1] || "")) return true;
+  return parts.some((part) => PRESERVE_DIRS.has(part));
+}
 
 const MISSING_RUNTIME =
   "Star Party could not find the host on this PC.\n\n" +
@@ -100,12 +108,20 @@ function readReadyPort(text) {
   return null;
 }
 
-function overlayPlan(runtimeDir, overlayDir) {
-  return OVERLAY_FILES.map((rel) => {
-    const parts = rel.split("/");
+function overlayPlan(runtimeDir, overlayDir, files) {
+  const list = (files && files.length ? files : OVERLAY_FILES).filter((rel) => !preservedRel(rel));
+  return list.map((rel) => {
+    const parts = String(rel).replace(/\\/g, "/").split("/");
     const to = joinWin(runtimeDir, ...parts);
-    return { rel, from: joinWin(overlayDir, ...parts), to, backup: to + ".sp-previous" };
+    return { rel: parts.join("/"), from: joinWin(overlayDir, ...parts), to, backup: to + ".sp-previous" };
   });
+}
+
+function chooseDesktopPort(text, alive) {
+  const port = readReadyPort(text);
+  if (!port) return null;
+  if (typeof alive === "function" && !alive(port)) return null;
+  return port;
 }
 
 function trayTooltip(startedByUs) {
@@ -129,5 +145,7 @@ module.exports = {
   configuredPort,
   readReadyPort,
   overlayPlan,
+  preservedRel,
+  chooseDesktopPort,
   trayTooltip,
 };

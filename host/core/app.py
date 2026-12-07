@@ -827,11 +827,30 @@ def _too_many(retry: float) -> HTTPException:
     )
 
 
+def _fresh_backend_app() -> FastAPI:
+    """Backend routes on a new FastAPI. Never mutates the process-wide app.main.app.
+
+    A second create_app (the uploader stream test, after another test has already
+    started the singleton) cannot add middleware to an app that has started.
+    """
+    import app.main as backend
+
+    if not hasattr(backend, "_pristine_routes"):
+        backend._pristine_routes = tuple(backend.app.router.routes)
+        backend._pristine_middleware = tuple(backend.app.user_middleware)
+        backend._pristine_handlers = dict(backend.app.exception_handlers)
+    fresh = FastAPI(title="StackTogether", docs_url=None, redoc_url=None, openapi_url=None)
+    fresh.router.routes.extend(backend._pristine_routes)
+    fresh.user_middleware = list(backend._pristine_middleware)
+    fresh.exception_handlers.update(backend._pristine_handlers)
+    return fresh
+
+
 def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     if mount_backend:
         from app.config import get_settings
         get_settings.cache_clear()
-        from app.main import app
+        app = _fresh_backend_app()
     else:
         app = FastAPI(title="Star Party Host", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -980,7 +999,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         created["links"] = state.network.invite_links(created["token"])
         return created
 
-    @app.get("/dashboard")
+    @app.get("/host/dashboard")
     def dashboard_page(request: Request):
         """Windows host dashboard, or the phone layout with ?layout=phone.
 
@@ -998,6 +1017,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         red = request.query_params.get("night") == "1"
         page = render_dashboard(payload, kind=kind, red=red, asset_prefix="/dashboard-assets")
         return HTMLResponse(page)
+
+    if not mount_backend:
+        app.add_api_route("/dashboard", dashboard_page, methods=["GET"])
 
     @app.put("/host/api/party")
     def put_party(body: PartyBody, request: Request):

@@ -4,33 +4,40 @@ Star Party on the ASUS TUF (Windows 11)
 This is the iPhone app in its own window. It is not the host admin page and it
 is not a browser tab. The window title is Star Party. There is no address bar.
 
-The installer does not include the 2.9 GB Python runtime or CUDA. It uses the
-folder already on this laptop:
+The installer does not replace the CUDA runtime already on this laptop. It
+updates the host program inside:
 
   C:\StarParty\StarPartyHost-60bb9dd3cb5b
 
-That folder must contain python\pythonw.exe and launch_host.py. The first launch
-copies three updated files into it (the phone screen at the desktop window, and
-automatic sign-in). The previous copies are kept beside them as *.sp-previous.
-Python, CuPy, and your frames are not replaced.
+That folder must already contain python\pythonw.exe and launch_host.py. The
+first launch copies every host file that changed since that package, including
+the Sky Checker pages and the phone-app export, and it adds sspilib and
+smbprotocol into python\Lib\site-packages. Each replaced file is kept once
+beside it as *.sp-previous. Python, CuPy, and your frames are not replaced.
+
+It does not write %LOCALAPPDATA%\StarPartyHost\config.json. The ASIAIR address
+(asiair.manual_host) and the frames under that folder stay where they are.
 
 Install
 -------
-1. Copy StarPartySetup.exe to the laptop. If it arrived as parts, join them in
-   that folder (Command Prompt):
-
-     copy /b StarPartySetup.exe.part00 + StarPartySetup.exe.part01 StarPartySetup.exe
-
-   Check the sha256 in StarPartySetup.exe.sha256 if one was sent with the file.
+1. Copy StarPartySetup.exe to the laptop. Check it against SHA256SUMS.txt.
 2. Double-click StarPartySetup.exe. It does not ask for an admin password.
    If SmartScreen says "Windows protected your PC", choose More info, then Run anyway.
 3. It installs for this Windows user only, under:
 
      %LOCALAPPDATA%\StarParty
 
-   It adds a Star Party icon on the desktop and under Start > Star Party.
-   Start > Star Party > Uninstall Star Party removes the window app.
-   It does not delete %LOCALAPPDATA%\StarPartyHost (frames, stacks, host key).
+   It adds one Star Party icon on the desktop and under Start > Star Party.
+   Start > Star Party > Uninstall Star Party removes the window app only.
+   It does not delete %LOCALAPPDATA%\StarPartyHost (config, frames, stacks, host key).
+
+Upgrade and rollback
+--------------------
+A second install replaces the window app in place. The host files are copied
+again on the next launch. The first copy of each replaced file stays as
+*.sp-previous, so a bad host file can be put back by copying that backup over
+the new file and opening Star Party again. Config and data are not part of
+that copy, so they are not rolled back and not overwritten.
 
 Open
 ----
@@ -38,14 +45,16 @@ Open
    Host (GPU) shortcut is not installed, and an old one is removed.
 5. The host starts hidden (pythonw, no console window) if it is not already
    running. The window says "Starting the local host…" until the host answers,
-   then shows the app with the left sidebar, in full color. Sign-in is automatic.
-   You are not asked for a host key.
+   then opens the live dashboard from the private loopback listener. Sign-in
+   is the per-install secret on that listener only. You are not asked for a
+   host key.
 6. Closing the window stops the host this app started.
    If a host from the older start_host.bat is still open, the app asks you to
    close that window first, then open Star Party again.
-7. Red night mode is a switch on Profile. The window opens in full color.
+7. Red night mode is a switch on the dashboard and on Profile. The window
+   opens in full color until that switch is on.
 
 GPU
 ---
-Stacking still uses the CUDA stacker in that existing package when CuPy imports,
-and the CPU stacker when it does not. Nothing in this installer changes that.
+Stacking still uses the CUDA stacker in the existing package when CuPy imports,
+and the CPU stacker when it does not.

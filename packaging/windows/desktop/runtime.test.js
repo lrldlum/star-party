@@ -67,6 +67,12 @@ test("Windows occlusion is off so the window is not painted black", () => {
   assert.match(next, /app\.commandLine\.appendSwitch\("disable-features", "CalculateNativeWinOcclusion"\)/);
 });
 
+test("a stale desktop port is ignored until it answers", () => {
+  assert.equal(runtime.chooseDesktopPort("43111", () => false), null);
+  assert.equal(runtime.chooseDesktopPort("not-a-port", () => true), null);
+  assert.equal(runtime.chooseDesktopPort("43111", () => true), 43111);
+});
+
 test("tray text says Quit stops a host this app started", () => {
   assert.match(runtime.trayTooltip(true), /Quit to stop it/);
   assert.match(runtime.trayTooltip(false), /already running/);

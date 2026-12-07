@@ -369,12 +369,23 @@ def serve(app, sock, state=None) -> None:
         original = server.startup
 
         async def startup(sockets=None):  # noqa: A002 — matches uvicorn.Server.startup
+            loop = asyncio.get_running_loop()
+
+            def _quiet_cancel(loop, context):
+                exc = context.get("exception")
+                if isinstance(exc, asyncio.CancelledError):
+                    return
+                loop.default_exception_handler(context)
+
+            loop.set_exception_handler(_quiet_cancel)
             await original(sockets=sockets)
             listener.set_loop(asyncio.get_running_loop())
 
         server.startup = startup  # type: ignore[method-assign]
     try:
         server.run(sockets=sockets)
+    except asyncio.CancelledError:
+        return
     finally:
         if state is not None:
             _quit(state)
