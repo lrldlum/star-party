@@ -65,20 +65,14 @@ def _prepare_sky() -> None:
     _light.rig = rig
 
 
-def _wait_rendered(root: Path, version: int, timeout: float = 30.0):
-    from app.engine.session import StackSession
+def _wait_rendered(root: Path, subs: int, timeout: float = 120.0):
+    """Wait until the engine has published a live preview that includes ``subs`` lights."""
+    from app.engine.session import wait_for_live_preview
 
-    deadline = time.monotonic() + timeout
-    last = None
-    while time.monotonic() < deadline:
-        manifest = StackSession(root).m
-        rendered = int(((manifest.get("last_render") or {}).get("version")) or 0)
-        preview = root / "outputs" / "preview.png"
-        if rendered >= version and preview.is_file():
-            return manifest
-        last = rendered
-        time.sleep(0.05)
-    raise AssertionError(f"preview did not reach version {version} (last {last})")
+    try:
+        return wait_for_live_preview(root, subs, timeout=timeout)
+    except TimeoutError as exc:
+        raise AssertionError(str(exc)) from exc
 
 
 def test_each_accepted_frame_refreshes_the_live_preview(tmp_path, monkeypatch):
@@ -88,6 +82,9 @@ def test_each_accepted_frame_refreshes_the_live_preview(tmp_path, monkeypatch):
     from host.core.ingest import _engine_upload, _host_member
 
     monkeypatch.setenv("LIVE_PREVIEW_INTERVAL_S", "0")
+    # A full suite imports backend tests first, which set BACKGROUND_INTEGRATE=0 before this
+    # module is imported. These tests need the live-preview thread, not an inline restack.
+    monkeypatch.setattr(routes, "BACKGROUND_INTEGRATE", True)
     monkeypatch.setattr(routes, "REFINE_DELAY_S", 3600.0)
     _prepare_sky()
     client = _client(tmp_path, monkeypatch)
@@ -135,6 +132,7 @@ def test_a_throttled_burst_still_publishes_the_full_stack(tmp_path, monkeypatch)
     import app.engine_routes as routes
     from host.core.ingest import _engine_upload, _host_member
 
+    monkeypatch.setattr(routes, "BACKGROUND_INTEGRATE", True)
     monkeypatch.setattr(routes, "REFINE_DELAY_S", 3600.0)
     gate = threading.Event()
     real = routes._live_worker
@@ -155,12 +153,7 @@ def test_a_throttled_burst_still_publishes_the_full_stack(tmp_path, monkeypatch)
     routes._last_preview_at[party["stack_id"]] = time.monotonic()
     monkeypatch.setenv("LIVE_PREVIEW_INTERVAL_S", "100000")
     gate.set()
-    manifest = _wait_rendered(root, 1)
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline and int((manifest.get("live_preview") or {}).get("subs") or 0) < 3:
-        time.sleep(0.05)
-        from app.engine.session import StackSession
-        manifest = StackSession(root).m
+    manifest = _wait_rendered(root, 3)
     assert manifest["live_preview"]["subs"] == 3
     # The two earlier lights stayed in the running stack. Only the last one rewrote the preview.
     assert int(manifest["last_render"]["version"]) == 1
@@ -179,6 +172,7 @@ def test_preview_publish_retries_when_windows_locks_the_file(tmp_path, monkeypat
     from host.core.ingest import _engine_upload, _host_member
 
     monkeypatch.setenv("LIVE_PREVIEW_INTERVAL_S", "0")
+    monkeypatch.setattr(routes, "BACKGROUND_INTEGRATE", True)
     monkeypatch.setattr(routes, "REFINE_DELAY_S", 3600.0)
     _prepare_sky()
     client = _client(tmp_path, monkeypatch)

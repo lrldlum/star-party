@@ -179,6 +179,21 @@ def test_a_picked_folder_is_used_when_the_target_name_does_not_match(tmp_path: P
         source.stop()
 
 
+def test_a_light_from_the_party_start_second_is_pulled(tmp_path: Path):
+    """ASIAIR names only have one-second resolution, so that second is this party, not an earlier one."""
+    root = tmp_path / "emmc"
+    name = "Light_same_second.fit"
+    _light(root, "Autorun/Light/M42", name, PARTY_START, 7)
+    source = _source(tmp_path, {"EMMC Images": DirShare(root)})
+    source.set_import(drive="onboard", folder=None, target="M42", party_start=PARTY_START)
+    sink = MemorySink()
+    source.start(sink)
+    try:
+        wait_until(lambda: any(frame.name == name for frame in sink.frames), detail="same-second light was skipped")
+    finally:
+        source.stop()
+
+
 def test_frames_before_party_start_are_skipped_despite_backfill_and_the_seen_list(tmp_path: Path):
     """Filename time wins. A recent mtime and a huge backfill still do not pull a pre-party frame.
 
