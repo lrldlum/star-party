@@ -124,6 +124,9 @@ test("client sources and the installer have no local-host strings and add no fir
   assert.match(main, /new Tray/);
   assert.match(main, /Restore previous host/);
   assert.match(main, /--restore-host/);
+  assert.match(main, /Sign in again/);
+  assert.match(main, /clearSignIn/);
+  assert.match(main, /child\.on\("exit"[\s\S]*desktopPortFile/);
   const boot = main.slice(main.indexOf("async function boot"));
   const guard = boot.indexOf("if (!applyOverlay(runtimeDir).ok) return;");
   const spawn = boot.indexOf("hostChildSpec");

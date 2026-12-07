@@ -138,10 +138,14 @@ function chooseDesktopPort(text, alive) {
   return port;
 }
 
-function healthMacOk(body, secret, challenge) {
+function healthMacOk(body, secret, challenge, port) {
   if (!body || body.app !== "starparty-host") return false;
   if (!secret || !challenge || !body.desktop_nonce || !body.desktop_mac) return false;
-  const mac = crypto.createHmac("sha256", String(secret)).update(String(challenge) + String(body.desktop_nonce)).digest("hex");
+  const listener = port == null ? body.desktop_port : port;
+  if (listener == null || listener === "") return false;
+  const mac = crypto.createHmac("sha256", String(secret))
+    .update(String(challenge) + String(body.desktop_nonce) + String(listener))
+    .digest("hex");
   const got = Buffer.from(String(body.desktop_mac));
   const expect = Buffer.from(mac);
   if (got.length !== expect.length) return false;
@@ -193,6 +197,7 @@ function _rollback(runtimeDir, journal) {
       } else if (step.backup && fs.existsSync(step.backup)) {
         _clearReadonly(dest);
         fs.copyFileSync(step.backup, dest);
+        if (String(step.backup).endsWith(".sp-run")) fs.rmSync(step.backup, { force: true });
       }
     } catch { /* the caller still reports the file that failed */ }
   }
@@ -255,12 +260,14 @@ function applyHostUpdate(runtimeDir, overlayDir, options) {
     for (const rel of files) {
       const dest = winLongPath(nodePath.join(runtimeDir, ...rel.split("/")));
       const staged = nodePath.join(stage, ...rel.split("/"));
-      const backup = dest + ".sp-previous";
       fs.mkdirSync(nodePath.dirname(dest), { recursive: true });
       const existed = fs.existsSync(dest);
+      const keep = dest + ".sp-previous";
+      const runCopy = dest + ".sp-run";
       if (existed) _clearReadonly(dest);
-      if (existed && !fs.existsSync(backup)) fs.copyFileSync(dest, backup);
-      const step = { rel, added: !existed, backup: existed ? backup : "", phase: "copying" };
+      if (existed) fs.copyFileSync(dest, runCopy);
+      if (existed && !fs.existsSync(keep)) fs.copyFileSync(dest, keep);
+      const step = { rel, added: !existed, backup: existed ? runCopy : "", phase: "copying" };
       journal.push(step);
       _saveJournal(runtimeDir, journal, rel);
       try {
@@ -273,7 +280,12 @@ function applyHostUpdate(runtimeDir, overlayDir, options) {
       if (existed) replaced.push(rel);
       else added.push(rel);
     }
-    const manifest = { version: payloadVersion, added, replaced, skip: false };
+    const carried = new Set((previous && previous.added) || []);
+    for (const rel of added) carried.add(rel);
+    for (const step of journal) {
+      if (step.backup) fs.rmSync(step.backup, { force: true });
+    }
+    const manifest = { version: payloadVersion, added: [...carried], replaced, skip: false };
     fs.rmSync(skipFile, { force: true });
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
     fs.rmSync(_journalFile(runtimeDir), { force: true });
@@ -281,6 +293,7 @@ function applyHostUpdate(runtimeDir, overlayDir, options) {
     return { ok: true, skipped: false, version: payloadVersion, added, replaced };
   } catch (err) {
     _rollback(runtimeDir, journal);
+    fs.rmSync(_journalFile(runtimeDir), { force: true });
     fs.rmSync(stage, { recursive: true, force: true });
     const message = err && err.message && String(err.message).startsWith("couldn't update")
       ? err.message
@@ -295,7 +308,9 @@ function _pruneEmpty(dir, stop) {
     let names = [];
     try { names = fs.readdirSync(current); } catch { return; }
     if (names.length) return;
-    fs.rmdirSync(current);
+    try { fs.rmdirSync(current); } catch (err) {
+      return err && err.message ? err.message : "couldn't remove an empty folder";
+    }
     current = nodePath.dirname(current);
   }
 }
@@ -314,15 +329,17 @@ function restoreHost(runtimeDir) {
       fs.rmSync(backup, { force: true });
     }
   }
+  const warnings = [];
   for (const rel of manifest.added || []) {
     const dest = winLongPath(nodePath.join(runtimeDir, ...rel.split("/")));
     fs.rmSync(dest, { force: true });
-    _pruneEmpty(nodePath.dirname(dest), runtimeDir);
+    const problem = _pruneEmpty(nodePath.dirname(dest), runtimeDir);
+    if (problem) warnings.push(problem);
   }
   fs.rmSync(manifestPath, { force: true });
   fs.rmSync(_journalFile(runtimeDir), { force: true });
   if (version) fs.writeFileSync(nodePath.join(runtimeDir, ".sp-skip"), version + "\n", "utf8");
-  return { ok: true, restored: true };
+  return { ok: true, restored: true, warnings };
 }
 
 function trayTooltip(startedByUs) {

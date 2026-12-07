@@ -171,6 +171,18 @@ function attachDesktopHeader(mainPort, desktopPort, installSecret) {
   });
 }
 
+async function clearSignIn() {
+  try {
+    const cookies = await session.defaultSession.cookies.get({});
+    for (const cookie of cookies) {
+      if (cookie.name !== "st_session" && cookie.name !== "st_boot") continue;
+      const host = String(cookie.domain || "127.0.0.1").replace(/^\./, "");
+      const url = (cookie.secure ? "https://" : "http://") + host + (cookie.path || "/");
+      await session.defaultSession.cookies.remove(url, cookie.name);
+    }
+  } catch { /* the dialog still asks them to sign in */ }
+}
+
 async function injectSession(origin, token) {
   await session.defaultSession.cookies.set({
     url: origin + "/",
@@ -195,7 +207,7 @@ async function desktopAlive(port) {
   const hit = await httpGet(runtime.healthUrl(port) + "?challenge=" + encodeURIComponent(challenge));
   if (!hit || hit.status !== 200) return false;
   try {
-    return runtime.healthMacOk(JSON.parse(hit.body), secret, challenge);
+    return runtime.healthMacOk(JSON.parse(hit.body), secret, challenge, port);
   } catch {
     return false;
   }
@@ -340,6 +352,7 @@ async function boot() {
       spawn(command, args, options) {
         const child = spawn(command, args, options);
         child.on("exit", () => {
+          try { fs.rmSync(desktopPortFile, { force: true }); } catch { /* already gone */ }
           if (quitting || !attached) return;
           shell.noteCrash(connectState);
           setTimeout(() => {
@@ -379,9 +392,13 @@ function openTray(runtimeDir) {
       label: "Restore previous host",
       click() {
         const result = runtimeDir ? runtime.restoreHost(runtimeDir) : { ok: false };
-        dialog.showMessageBox({
-            message: result.ok ? "Restored the previous host files." : (result.message || "Restore failed."),
-        });
+        const lines = [];
+        if (result.ok) {
+          lines.push("Restored the previous host files. Sign in again.");
+          clearSignIn();
+        } else lines.push(result.message || "Restore failed.");
+        if (result.warnings && result.warnings.length) lines.push(result.warnings[0]);
+        dialog.showMessageBox({ message: lines.join("\n") });
       },
     },
     {
@@ -403,8 +420,10 @@ if (!app.requestSingleInstanceLock()) {
     if (process.argv.includes("--restore-host")) {
       const dir = findRuntimeDir();
       const result = dir ? runtime.restoreHost(dir) : { ok: false, message: runtime.MISSING_RUNTIME };
+      if (result.ok) clearSignIn();
+      const extra = result.warnings && result.warnings.length ? "\n" + result.warnings[0] : "";
       dialog.showMessageBox({
-        message: result.ok ? "Restored the previous host files." : (result.message || "Restore failed."),
+        message: (result.ok ? "Restored the previous host files. Sign in again." : (result.message || "Restore failed.")) + extra,
       }).finally(() => app.quit());
       return;
     }

@@ -55,31 +55,40 @@
       doc.body.setAttribute("data-bortle-source", source || "");
       doc.body.setAttribute("data-bortle", klass);
     }
-    doc.querySelectorAll(".bch").forEach(function (node) {
-      node.textContent = klass ? "B" + klass : "\u2014";
-      node.className = node.className.replace(/\bb\d\b/g, "").trim() + (klass ? " b" + klass : "");
-    });
-    doc.querySelectorAll(".bt").forEach(function (node) {
-      node.textContent = klass ? "Bortle " + klass : "Bortle";
-    });
-    doc.querySelectorAll(".bs").forEach(function (node) { node.textContent = name; });
-    doc.querySelectorAll(".src").forEach(function (node) { node.textContent = label(user); });
-    doc.querySelectorAll(".pf .t3, .t3").forEach(function (node) {
-      if (/estimated|manual|sqm/i.test(node.textContent || "")) node.textContent = label(user);
-    });
-    doc.querySelectorAll(".pk").forEach(function (node) {
-      var on = String(node.textContent || "").trim() === klass;
-      node.classList.toggle("sel", on);
-    });
-    var manual = source === "manual";
-    doc.querySelectorAll(".tg2").forEach(function (node) { node.classList.toggle("on", manual); });
-    doc.querySelectorAll(".pick").forEach(function (node) { node.classList.toggle("dis", !manual && source !== "sqm" ? false : source === "sqm"); });
-    var place = doc.querySelector("[data-bortle-location]");
-    if (!place) place = doc.querySelector(".bloc, .site");
-    if (place) {
-      if (user.latitude == null || user.longitude == null) place.textContent = "\u2014";
-      else place.textContent = user.latitude + "\u00b0, " + user.longitude + "\u00b0";
+    var tile = doc.querySelector(".bmain .bch") || doc.querySelector("[data-bortle-tile]");
+    if (tile) {
+      tile.textContent = klass ? "B" + klass : "\u2014";
+      tile.className = String(tile.className || "").replace(/\bb\d\b/g, "").trim() + (klass ? " b" + klass : "");
     }
+    var chip = doc.querySelector(".pf .bch");
+    if (chip && chip !== tile) {
+      chip.textContent = klass ? "B" + klass : "\u2014";
+    }
+    var title = doc.querySelector(".bmain .bt");
+    if (title) title.textContent = klass ? "Bortle " + klass : "Bortle";
+    var sub = doc.querySelector(".bmain .bs");
+    if (sub) sub.textContent = name;
+    var src = doc.querySelector(".bmain .src") || doc.querySelector(".bh .src");
+    if (src) src.textContent = label(user);
+    var sqm = doc.querySelector("[data-bortle-sqm]") || doc.querySelector("[data-sqm]");
+    if (sqm) sqm.value = user.sqm == null ? "" : String(user.sqm);
+    var place = doc.querySelector("[data-bortle-location]");
+    if (place) place.textContent = (user.latitude == null || user.longitude == null) ? "\u2014" : (user.latitude + "°, " + user.longitude + "°");
+    var hint = doc.querySelector("[data-bortle-hint]") || doc.querySelector(".bmain .bn");
+    if (hint) {
+      hint.textContent = source === "sqm" ? "An SQM reading overrides a manual pick."
+        : source === "manual" ? "Manual pick. An SQM reading would override it."
+        : "Estimate from the site. Turn on manual to set your own.";
+    }
+    var pick = doc.querySelector(".bmain .pick") || doc.querySelector(".pick");
+    if (pick) {
+      pick.classList.toggle("dis", source !== "manual");
+      pick.querySelectorAll(".pk").forEach(function (node) {
+        node.classList.toggle("sel", String(node.textContent || "").trim() === klass);
+      });
+    }
+    var toggle = doc.querySelector(".tg2");
+    if (toggle) toggle.classList.toggle("on", source === "manual");
     var rows = doc.querySelectorAll("[data-b]");
     for (var i = 0; i < rows.length; i++) {
       rows[i].classList.toggle("on", String(rows[i].getAttribute("data-b")) === klass);
@@ -87,8 +96,24 @@
     return user;
   }
 
+  function goBack() {
+    if (typeof location !== "undefined") location.assign("/host/dashboard");
+  }
+
   function boot() {
     if (typeof document === "undefined" || typeof fetch === "undefined") return;
+    if (typeof location !== "undefined" && new URLSearchParams(location.search).get("embed") === "1") {
+      var back = document.createElement("a");
+      back.setAttribute("data-back", "dashboard");
+      back.href = "/host/dashboard";
+      back.textContent = "\u2039 Dashboard";
+      back.addEventListener("click", function (event) {
+        event.preventDefault();
+        goBack();
+      });
+      var host = document.querySelector(".main") || document.body;
+      if (host && host.insertBefore) host.insertBefore(back, host.firstChild);
+    }
     var headers = authHeaders();
     function send(body) {
       return fetch("/api/me", {
@@ -129,5 +154,5 @@
     else boot();
   }
 
-  return { sourceOf: sourceOf, label: label, patchBody: patchBody, render: render, authHeaders: authHeaders };
+  return { sourceOf: sourceOf, label: label, patchBody: patchBody, render: render, authHeaders: authHeaders, goBack: goBack };
 });

@@ -44,30 +44,74 @@
     return "/api/sky/forecast?nights=1&lat=" + encodeURIComponent(me.latitude) + "&lon=" + encodeURIComponent(me.longitude);
   }
 
-  var ROW_FIELD = [
-    ["go / no-go", "rating"],
-    ["cloud total", "cloud_cover"],
-    ["low", "cloud_cover_low"],
-    ["mid", "cloud_cover_mid"],
-    ["high", "cloud_cover_high"],
-    ["seeing", "seeing"],
-    ["transparency", "transparency"],
-    ["humidity", "relative_humidity_2m"],
-    ["dew", "dew_point_2m"],
-    ["wind", "wind_speed_10m"],
-    ["temperature", "temperature_2m"],
-    ["moon", "moon_altitude_deg"],
-    ["altitude", "target_altitude_deg"],
-  ];
   var TO_FIVE = [5, 5, 4, 3, 2, 2, 1, 1];
 
+  var FIELD_UNIT = {
+    rating: "",
+    cloud_cover: "%",
+    cloud_cover_low: "%",
+    cloud_cover_mid: "%",
+    cloud_cover_high: "%",
+    seeing: "1-5",
+    transparency: "1-5",
+    relative_humidity_2m: "%",
+    dew_point_2m: "°F",
+    wind_speed_ms: "mph",
+    temperature_2m: "°F",
+    moon_altitude_deg: "°",
+    target_altitude_deg: "°",
+  };
+  var LABEL_FIELD = {
+    "go / no-go": "rating",
+    "cloud total": "cloud_cover",
+    "low": "cloud_cover_low",
+    "mid": "cloud_cover_mid",
+    "high": "cloud_cover_high",
+    "seeing": "seeing",
+    "transparency": "transparency",
+    "humidity": "relative_humidity_2m",
+    "dew point": "dew_point_2m",
+    "wind / gust": "wind_speed_ms",
+    "temperature": "temperature_2m",
+    "moon altitude": "moon_altitude_deg",
+  };
+
+  function normalizeLabel(label) {
+    return String(label || "").toLowerCase().replace(/\s+/g, " ")
+      .replace(/(1–5|1-5|%|°f|°|mph)/g, "").trim();
+  }
+
   function rowField(label) {
-    var text = String(label || "").toLowerCase();
-    for (var i = 0; i < ROW_FIELD.length; i++) {
-      if (text.indexOf(ROW_FIELD[i][0]) >= 0) return ROW_FIELD[i][1];
-    }
+    var key = normalizeLabel(label);
+    if (LABEL_FIELD[key]) return LABEL_FIELD[key];
+    if (key.indexOf("altitude") >= 0) return "target_altitude_deg";
     return "";
   }
+
+  function offsetHours(forecast) {
+    var loc = (forecast && forecast.location) || {};
+    var lon = loc.longitude;
+    if (lon == null) lon = loc.rounded_longitude;
+    var n = Number(lon);
+    return Number.isFinite(n) ? n / 15 : 0;
+  }
+
+  function localHour(iso, offset) {
+    var match = String(iso || "").match(/T(\d{2}):(\d{2})/);
+    if (!match) return null;
+    var utc = Number(match[1]) + Number(match[2]) / 60;
+    var local = utc + offset;
+    local = ((local % 24) + 24) % 24;
+    return Math.floor(local + 1e-6) % 24;
+  }
+
+  function hourLabel(hour) {
+    var hr = ((hour % 24) + 24) % 24;
+    return (hr % 12 || 12) + (hr < 12 ? " AM" : " PM");
+  }
+
+  function cToF(c) { return Math.round(Number(c) * 1.8 + 32); }
+  function msToMph(ms) { return Math.round(Number(ms) * 2.2369362920544); }
 
   function hourValue(hour, field) {
     if (!hour) return "\u2014";
@@ -76,6 +120,15 @@
       if (hour.rating === "yellow") return "FAIR";
       if (hour.rating === "red") return "NO";
       return "\u2014";
+    }
+    if (field === "wind_speed_ms") {
+      var ms = hour.wind_speed_ms;
+      if (ms == null) ms = hour.wind_speed_10m;
+      return ms == null ? "\u2014" : String(msToMph(ms));
+    }
+    if (field === "temperature_2m" || field === "dew_point_2m") {
+      var c = hour[field];
+      return c == null ? "\u2014" : String(cToF(c));
     }
     var value = hour[field];
     if (value == null) return "\u2014";
@@ -89,35 +142,53 @@
 
   function eveningHours(forecast) {
     var hours = (forecast && forecast.hours) || [];
-    var byHour = {};
+    var offset = offsetHours(forecast);
+    var byLocal = {};
     hours.forEach(function (hour) {
-      var stamp = String(hour.time || "");
-      var match = stamp.match(/T(\d{2})/);
-      if (match) byHour[Number(match[1])] = hour;
+      var local = localHour(hour.time, offset);
+      if (local != null && byLocal[local] == null) byLocal[local] = hour;
     });
     var order = [18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4, 5];
-    var picked = order.map(function (hour) { return byHour[hour] || null; });
-    if (picked.some(Boolean)) return picked;
-    return hours.slice(0, 12);
+    return order.map(function (hour) { return byLocal[hour] || null; });
   }
 
   function paint(doc, forecast) {
     var state = cellText(forecast, "69");
     var rows = doc.querySelectorAll ? doc.querySelectorAll(".gr") : [];
     var evenings = eveningHours(forecast);
+    var offset = offsetHours(forecast);
     for (var r = 0; r < rows.length; r++) {
-      var label = rows[r].querySelector ? (rows[r].querySelector(".rl") || {}).textContent : "";
-      var field = rowField(label);
+      var row = rows[r];
+      var labelNode = row.querySelector ? row.querySelector(".rl") : null;
+      var label = labelNode ? labelNode.textContent : "";
+      var cls = row.className || "";
+      if (cls.indexOf("hd") >= 0) {
+        var heads = row.querySelectorAll(".c");
+        for (var h = 0; h < heads.length && h < 12; h++) {
+          var title = hourLabel([18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4, 5][h]);
+          var bold = heads[h].querySelector && heads[h].querySelector("b");
+          if (bold) bold.textContent = title;
+          else heads[h].textContent = title;
+        }
+        continue;
+      }
+      var field = row.getAttribute && row.getAttribute("data-field");
+      if (!field) field = rowField(label);
       if (!field) continue;
-      var cells = rows[r].querySelectorAll(".c");
+      if (row.setAttribute) {
+        row.setAttribute("data-field", field);
+        row.setAttribute("data-unit", FIELD_UNIT[field] || "");
+      }
+      var cells = row.querySelectorAll(".c");
       for (var c = 0; c < cells.length; c++) {
         cells[c].textContent = state.degraded ? "\u2014" : hourValue(evenings[c], field);
       }
     }
-    if (!rows.length) {
-      var nodes = doc.querySelectorAll(".pc.tn, .c.tn");
-      for (var i = 0; i < nodes.length; i++) nodes[i].textContent = state.text;
-    }
+    ensureHooks(doc);
+    if (state.degraded) blankMock(doc, forecast);
+    else fillSummary(doc, forecast, offset);
+    var fallback = doc.querySelectorAll(".pc.tn, .c.tn");
+    for (var i = 0; i < fallback.length; i++) fallback[i].textContent = state.degraded ? "\u2014" : state.text;
     var old = doc.querySelector("[data-testid='sky-degraded']");
     if (old && old.parentNode) old.parentNode.removeChild(old);
     if (state.degraded) {
@@ -126,42 +197,78 @@
       note.textContent = state.label;
       var main = doc.querySelector(".main") || doc.body;
       if (main && main.insertBefore) main.insertBefore(note, main.firstChild);
-      blankMock(doc, forecast);
-    } else {
-      fillSummary(doc, forecast);
     }
     return state;
   }
 
-  function blankMock(doc, forecast) {
-    [".kvi.bestk .v", ".phd .sub", "[data-next-nights]"].forEach(function (sel) {
-      var node = doc.querySelector(sel);
-      if (node) node.textContent = "\u2014";
+  function ensureHooks(doc) {
+    ["best-window", "next-nights", "sky-site", "sky-darkness", "sky-moon", "sky-days"].forEach(function (name) {
+      if (doc.querySelector("[data-" + name + "]")) return;
+      var main = doc.querySelector(".main") || doc.body;
+      if (!main || !doc.createElement || !main.appendChild) return;
+      var node = doc.createElement("div");
+      node.setAttribute("data-" + name, "1");
+      main.appendChild(node);
     });
-    var site = forecast && forecast.location;
-    var line = doc.querySelector(".kvi .s");
-    if (line && site && site.latitude != null) {
-      line.textContent = site.latitude + "\u00b0, " + site.longitude + "\u00b0";
+  }
+
+  function setText(doc, sel, text) {
+    var node = doc.querySelector(sel);
+    if (!node) return;
+    var cls = String(node.className || "");
+    if (/(^|\s)(tabs5|rcol)(\s|$)/.test(cls)) return;
+    node.textContent = text;
+  }
+
+  function paintLists(doc, summary, offset, dash) {
+    var cards = doc.querySelectorAll ? doc.querySelectorAll(".nc") : [];
+    var bits = doc.querySelectorAll ? doc.querySelectorAll(".tabs5 span, .tabs5 em") : [];
+    var i;
+    for (i = 0; i < cards.length; i++) {
+      var row = !dash && summary[i] ? summary[i] : null;
+      if (!row) cards[i].textContent = "\u2014";
+      else {
+        var when = row.best_time ? hourLabel(localHour(row.best_time, offset)) : "\u2014";
+        cards[i].textContent = (row.date || "") + " " + (row.best_rating || "\u2014") + " " + when;
+      }
+    }
+    for (i = 0; i < bits.length; i++) {
+      var day = !dash && summary[i] ? summary[i] : null;
+      bits[i].textContent = day && day.date ? day.date : "\u2014";
     }
   }
 
-  function fillSummary(doc, forecast) {
+  function blankMock(doc) {
+    ["[data-best-window]", "[data-next-nights]", "[data-sky-site]", "[data-sky-darkness]", "[data-sky-moon]", "[data-sky-days]", ".kvi.bestk .v", ".phd .sub", "[data-sky-darkness]", "[data-sky-moon]"].forEach(function (sel) {
+      setText(doc, sel, "\u2014");
+    });
+    paintLists(doc, [], 0, true);
+  }
+
+  function fillSummary(doc, forecast, offset) {
     var summary = (forecast && forecast.nights_summary) || [];
-    var best = doc.querySelector(".kvi.bestk .v");
-    if (best) best.textContent = summary[0] && summary[0].label && summary[0].label !== "\u2014"
-      ? (summary[0].best_time || "\u2014")
-      : (summary[0] && summary[0].best_time ? summary[0].best_time : "\u2014");
-    var site = forecast && forecast.location;
-    var sub = doc.querySelector(".phd .sub");
-    if (sub && site && site.latitude != null) {
-      sub.textContent = site.latitude + "\u00b0, " + site.longitude + "\u00b0";
-    }
-    var nights = doc.querySelector("[data-next-nights]");
-    if (nights) {
-      nights.textContent = summary.map(function (row) {
-        return (row.date || "") + " " + (row.best_rating || "\u2014");
-      }).join(" · ") || "\u2014";
-    }
+    var first = summary[0] || {};
+    var best = first.best_time ? hourLabel(localHour(first.best_time, offset)) : "\u2014";
+    if (first.label === "\u2014" || first.best_rating === "\u2014") best = "\u2014";
+    setText(doc, "[data-best-window]", best);
+    setText(doc, ".kvi.bestk .v", best);
+    var site = (forecast && forecast.location) || {};
+    var siteText = site.latitude == null ? "\u2014" : (site.latitude + "°, " + site.longitude + "°");
+    setText(doc, "[data-sky-site]", siteText);
+    setText(doc, ".phd .sub", siteText);
+    var moon = (forecast && forecast.moon) || {};
+    var moonText = moon.phase_name ? (moon.phase_name + (moon.illumination == null ? "" : " · " + Math.round(moon.illumination * 100) + "%")) : "\u2014";
+    setText(doc, "[data-sky-moon]", moonText);
+    var dark = (forecast && forecast.darkness) || {};
+    var darkText = dark.sun_altitude_deg == null ? "\u2014" : (Math.round(dark.sun_altitude_deg) + "° sun");
+    setText(doc, "[data-sky-darkness]", darkText);
+    var nights = summary.map(function (row) {
+      var when = row.best_time ? hourLabel(localHour(row.best_time, offset)) : "\u2014";
+      return (row.date || "") + " " + (row.best_rating || "\u2014") + " " + when;
+    }).join(" · ") || "\u2014";
+    setText(doc, "[data-next-nights]", nights);
+    setText(doc, "[data-sky-days]", nights);
+    paintLists(doc, summary, offset, false);
   }
 
   function href(partyId, red) {
@@ -171,13 +278,23 @@
     return "/static/host/sky.html?" + q;
   }
 
+  function goBack() {
+    if (typeof location !== "undefined") location.assign("/host/dashboard");
+  }
+
   function boot() {
     if (typeof document === "undefined") return;
     var params = new URLSearchParams(location.search);
     if (params.get("embed") === "1") {
-      var style = document.createElement("style");
-      style.textContent = ".side,.tbar{display:none!important}.main{left:0!important;top:0!important}";
-      document.head.appendChild(style);
+      var back = document.createElement("a");
+      back.setAttribute("data-back", "dashboard");
+      back.href = "/host/dashboard";
+      back.textContent = "\u2039 Dashboard";
+      back.addEventListener("click", function (event) {
+        event.preventDefault();
+        goBack();
+      });
+      (document.querySelector(".main") || document.body).insertBefore(back, (document.querySelector(".main") || document.body).firstChild);
     }
     var party = params.get("party");
     var headers = authHeaders();
@@ -212,6 +329,7 @@
 
   return {
     cellText: cellText, paint: paint, href: href, degraded: degraded, ephemerisOnly: ephemerisOnly,
-    forecastUrl: forecastUrl, authHeaders: authHeaders, rowField: rowField, hourValue: hourValue,
+    forecastUrl: forecastUrl, authHeaders: authHeaders,
+    rowField: rowField, hourValue: hourValue, localHour: localHour, hourLabel: hourLabel, goBack: goBack,
   };
 });

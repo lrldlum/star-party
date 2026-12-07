@@ -87,10 +87,11 @@ test("the health mac binds a fresh challenge to the nonce", () => {
   const secret = "install-secret";
   const nonce = "nonce-1";
   const challenge = "challenge-a";
-  const mac = crypto.createHmac("sha256", secret).update(challenge + nonce).digest("hex");
-  const body = { app: "starparty-host", desktop_nonce: nonce, desktop_mac: mac };
-  assert.equal(runtime.healthMacOk(body, secret, challenge), true);
-  assert.equal(runtime.healthMacOk(body, secret, "challenge-b"), false);
+  const mac = crypto.createHmac("sha256", secret).update(challenge + nonce + "43111").digest("hex");
+  const body = { app: "starparty-host", desktop_nonce: nonce, desktop_port: 43111, desktop_mac: mac };
+  assert.equal(runtime.healthMacOk(body, secret, challenge, 43111), true);
+  assert.equal(runtime.healthMacOk(body, secret, "challenge-b", 43111), false);
+  assert.equal(runtime.healthMacOk(body, secret, challenge, 1), false);
   assert.equal(runtime.healthMacOk({ app: "other", desktop_nonce: nonce, desktop_mac: mac }, secret, challenge), false);
   assert.equal(runtime.healthMacOk({ ok: true }, secret, challenge), false);
 });
@@ -121,6 +122,50 @@ test("applyHostUpdate swaps once, skips the same version, and restores", () => {
   assert.equal(fs.existsSync(path.join(host, "app", "new.py")), false);
   const again = runtime.applyHostUpdate(host, overlay, { version: "v1" });
   assert.equal(again.skipped, true);
+});
+
+test("a failed second update rolls back to the first, not the original package", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-rollback-"));
+  const host = path.join(root, "host");
+  const v1 = path.join(root, "v1");
+  const v2 = path.join(root, "v2");
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.mkdirSync(path.join(v1, "app"), { recursive: true });
+  fs.mkdirSync(path.join(v2, "app"), { recursive: true });
+  fs.writeFileSync(path.join(host, "app", "a.py"), "base\n");
+  fs.writeFileSync(path.join(v1, "app", "a.py"), "v1\n");
+  fs.writeFileSync(path.join(v1, "app", "b.py"), "v1b\n");
+  fs.writeFileSync(path.join(v2, "app", "a.py"), "v2\n");
+  fs.writeFileSync(path.join(v2, "app", "b.py"), "v2b\n");
+  assert.equal(runtime.applyHostUpdate(host, v1, { version: "v1" }).ok, true);
+  fs.rmSync(path.join(host, "app", "b.py"));
+  fs.mkdirSync(path.join(host, "app", "b.py"));
+  const failed = runtime.applyHostUpdate(host, v2, { version: "v2" });
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /couldn't update/);
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py"), "utf8"), "v1\n");
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py.sp-previous"), "utf8"), "base\n");
+  assert.equal(fs.existsSync(path.join(host, ".sp-journal.json")), false);
+});
+
+test("a journal left by a crash is replayed before the next update", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-journal-"));
+  const host = path.join(root, "host");
+  const overlay = path.join(root, "overlay");
+  fs.mkdirSync(path.join(host, "app"), { recursive: true });
+  fs.mkdirSync(path.join(overlay, "app"), { recursive: true });
+  fs.writeFileSync(path.join(host, "app", "a.py"), "good\n");
+  fs.writeFileSync(path.join(host, "app", "a.py.sp-run"), "good\n");
+  fs.writeFileSync(path.join(host, "app", "a.py"), "partial\n");
+  fs.writeFileSync(path.join(host, ".sp-journal.json"), JSON.stringify({
+    current: "app/a.py",
+    steps: [{ rel: "app/a.py", added: false, backup: path.join(host, "app", "a.py.sp-run"), phase: "copying" }],
+  }));
+  fs.writeFileSync(path.join(overlay, "app", "a.py"), "next\n");
+  const result = runtime.applyHostUpdate(host, overlay, { version: "v9" });
+  assert.equal(result.ok, true);
+  assert.equal(fs.readFileSync(path.join(host, "app", "a.py"), "utf8"), "next\n");
+  assert.equal(fs.existsSync(path.join(host, ".sp-journal.json")), false);
 });
 
 test("tray text says Quit stops a host this app started", () => {

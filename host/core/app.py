@@ -887,8 +887,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         desk_secret = os.environ.get("STARPARTY_DESKTOP_SECRET") or ""
         challenge = (request.query_params.get("challenge") or "").strip()
         if _on_desktop_listener(state, request) and challenge and nonce and desk_secret:
+            listener = int(getattr(state, "desktop_port", 0) or 0)
             body["desktop_nonce"] = nonce
-            material = challenge + str(nonce)
+            body["desktop_port"] = listener
+            material = challenge + str(nonce) + str(listener)
             body["desktop_mac"] = hmac.new(desk_secret.encode(), material.encode(), hashlib.sha256).hexdigest()
         return body
 
