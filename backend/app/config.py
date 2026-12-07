@@ -48,7 +48,7 @@ _HOW = "Set it in the environment or in .env next to docker-compose.yml (copy .e
 
 def _jwt_secret() -> str:
     secret = os.environ.get("JWT_SECRET", "").strip()
-    if os.environ.get("HOST_MODE") == "1" and secret in PUBLIC_DEFAULT_SECRETS:
+    if os.environ.get("HOST_MODE") == "1" and (not secret or secret in PUBLIC_DEFAULT_SECRETS):
         raise ConfigError(
             "Host mode refuses the default JWT secret. "
             "A random jwt_secret is stored in secrets.json."

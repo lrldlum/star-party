@@ -464,7 +464,7 @@ def test_setup_and_run_scripts_and_readme():
                  "python-for-nvidia-setting.txt", "Do NOT pick venv\\Scripts\\python.exe", "93 %",
                  "older zips", "NOT comparable with this one",
                  "More info", "Run anyway", "Unblock", "45-90 minutes", "log.txt, summary.txt, results.json",
-                 "Chief Of Staff", "58 GB", "CUDA - Sysmem Fallback Policy", "Prefer No Sysmem Fallback",
+                 "back to the project", "58 GB", "CUDA - Sysmem Fallback Policy", "Prefer No Sysmem Fallback",
                  "press Ctrl-C", "don't close the window", "NOT comparable"):
         assert must in rd, must
     assert "deleted at the end, also after an error or Ctrl-C. To remove" not in rd  # the old over-promise
