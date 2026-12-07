@@ -1,8 +1,8 @@
 # Getting started
 
-StackTogether is for the person who is outside with a camera, not for a cluster admin. The phone app is the main way in. The website is where you look at the shared master and where you pair a spare computer. A desktop bridge is optional.
+Star Party is for the person who is outside with a camera, not for a cluster admin. The phone app is the main way in. The website is where you look at the shared master and where you pair a spare computer. A desktop bridge is optional.
 
-You are uploading **calibrated light frames**. Darks, bias, and flats should already have been applied, in the ASIAIR's own stacker or later. StackTogether does not calibrate. That is deliberate for this version.
+You are uploading light frames. The simplest path is **calibrated lights**: darks, bias, and flats already applied, in the ASIAIR's own stacker or later. The party stack engine can also take bias, darks and flats per member and rig and calibrate on the server (see [Stacking engine](STACKING_ENGINE.md)); the older plate-solved field pipeline expects calibrated lights.
 
 ## 1. Create an account
 
@@ -24,7 +24,7 @@ npx expo start
 
 Scan the QR code with Expo Go on Android, or the camera app on iOS. Expo Go is a test build. It is not a store listing.
 
-Set the server on the **Capture** tab. On the same Wi-Fi as the machine running StackTogether, that is `http://<that-computer>:8741`. The Android emulator uses `http://10.0.2.2:8741`.
+Set the server on the **Capture** tab. On the same Wi-Fi as the machine running Star Party, that is `http://<that-computer>:8741`. The Android emulator uses `http://10.0.2.2:8741`.
 
 ![Phone welcome](images/app-welcome.png)
 
@@ -59,7 +59,7 @@ Expo Go and a browser cannot open the SMB port. Use **Import FITS** there, or a 
 stacktogether-bridge watch-asiair --host 192.168.1.40 --port 445
 ```
 
-If the only network is the ASIAIR's own hotspot (`ASIAIR_xxxxxx`, initial password `12345678` per the Plus manual), a Wi-Fi-only tablet usually has no internet. The phone copies each finished file into its own storage and uploads after you are back on a network that can reach StackTogether. The bridge, on a laptop that is also on the hotspot, has the same limit: it can read the share and will retry the upload when the server is reachable.
+If the only network is the ASIAIR's own hotspot (`ASIAIR_xxxxxx`, initial password `12345678` per the Plus manual), a Wi-Fi-only tablet usually has no internet. The phone copies each finished file into its own storage and uploads after you are back on a network that can reach Star Party. The bridge, on a laptop that is also on the hotspot, has the same limit: it can read the share and will retry the upload when the server is reachable.
 
 A plain folder still works, if the share is awkward:
 
@@ -83,7 +83,7 @@ On the phone, open the field to see the same preview, the contributor list, and 
 
 On the field page, **Download 32-bit FITS**. On the phone, **Share 32-bit FITS** hands the file to the share sheet (Files, PixInsight if it is installed, AirDrop, Drive). The file is float32, with a WCS, the total exposure, and the contributor names in the header.
 
-Open it in PixInsight and do the cosmetic work there: color calibration, stretch, noise reduction. StackTogether has already done the combine.
+Open it in PixInsight and do the cosmetic work there: color calibration, stretch, noise reduction. Star Party has already done the combine.
 
 ## 7. When something is wrong
 
