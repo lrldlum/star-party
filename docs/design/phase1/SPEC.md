@@ -15,7 +15,7 @@ Tokens: `--pri #F2A65E`, `--acc #62D6BE`, `--surf2 #132233`, `--line #1E3043`, g
 - **Right column: Live array** table, 10 rows × 44 px: Rig (avatar, name, HOST tag, last frame age) · Status chip · Filter + exposure + target · Upload state (+ progress bar when uploading) · Frames accepted / rejected + rate · Hours uploaded (↑) and accepted (✓). Legend footer shows the status age thresholds. More than 10 rigs: the table body scrolls inside the card, header and footer stay.
 
 ## B · iPhone joiner view (390×844 logical, rendered 3×, 2737 pt long)
-Standard v5 Live View chrome: back, ••• button, kicker, h1, three-segment tab control (**Dashboard** · Frames · Timeline), and the fixed dock (Back · Chat · Add subs) at the bottom. Proposal for GDL/Justin: Dashboard becomes the first tab; Histogram moves under •••. v5 has no sidebar and no bottom tab bar on Live View, so none is added.
+Standard v5 Live View chrome: back, ••• button, kicker, h1, three-segment tab control (**Dashboard** · Frames · Timeline), and the fixed dock (Back · Chat · Add subs) at the bottom. Proposal: Dashboard becomes the first tab; Histogram moves under •••. v5 has no sidebar and no bottom tab bar on Live View, so none is added.
 Order: preview tile (LIVE · v42, Tap to zoom, **Preview · updated 42 s ago**) → 2×2 KPIs (Array online 8/10, Integration, Accept rate, My hours) → small host-storage line → Integration by filter → **Live array** (per rig: avatar, name, status chip, filter · exposure · target, upload state, frames in/rejected, last frame age) → **Hours by member** (accepted vs uploaded, two-tone bar).
 
 ## States

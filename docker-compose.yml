@@ -3,11 +3,12 @@ services:
     restart: unless-stopped
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: stack
-      POSTGRES_PASSWORD: stack
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env (copy .env.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (copy .env.example)}
       POSTGRES_DB: stacktogether
     ports:
-      - "5433:5432"
+      # Loopback only: the api and worker reach Postgres as db:5432 on the compose network.
+      - "127.0.0.1:5433:5432"
     volumes:
       # Bind mounts under /workspace (survives a box move; named volumes in /var/lib/docker did not). See deploy/box/restore.sh.
       - ${ASTRO_DATA:-/workspace/astro/data}/pg:/var/lib/postgresql/data
@@ -22,13 +23,14 @@ services:
     image: cgr.dev/chainguard/minio:latest
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: stack
-      MINIO_ROOT_PASSWORD: stackstack12
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env (copy .env.example)}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (copy .env.example)}
     volumes:
       - ${ASTRO_DATA:-/workspace/astro/data}/minio:/data
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      # Loopback only: the api and worker reach MinIO as minio:9000 on the compose network.
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
 
   asiair:
     restart: unless-stopped
@@ -51,13 +53,13 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment: &appenv
-      DATABASE_URL: postgresql+psycopg://stack:stack@host.docker.internal:5433/stacktogether
-      S3_ENDPOINT: http://host.docker.internal:9000
-      S3_ACCESS_KEY: stack
-      S3_SECRET_KEY: stackstack12
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/stacktogether
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       S3_BUCKET: stacktogether
       DATA_DIR: /data
-      JWT_SECRET: dev-only-change-me
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (copy .env.example)}
       RETENTION_DAYS: "14"
       STACK_DEBOUNCE_SEC: "4"
       STACK_MAX_EDGE: "1400"

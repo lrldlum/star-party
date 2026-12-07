@@ -10,6 +10,7 @@ if os.environ.get("STACK_FAKE_CUPY") == "1":
 if os.environ.get("STACK_FAKE_METAL") == "1":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_metal"))
 
+os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef0123456789abcdef")  # tests only; real deploys must set their own
 os.environ.setdefault("BACKGROUND_INTEGRATE", "0")
 os.environ.setdefault("ASYNC_INGEST", "0")  # most API tests check the sub right after upload; async has its own tests
 os.environ.setdefault("REFRESH_LIVE_LOOKS", "0")  # the startup Live-look refresh has its own test

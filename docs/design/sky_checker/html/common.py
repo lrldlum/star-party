@@ -173,4 +173,4 @@ def phase_name(illum,waxing):
     if illum<55: return 'first quarter' if waxing else 'last quarter'
     if illum<99: return ('waxing' if waxing else 'waning')+' gibbous'
     return 'full moon'
-SITE=dict(name='Dark Site, ME',lat='44.91° N',lon='69.63° W',party='Orion party',bortle=3)
+SITE=dict(name='Dark Site, ME',lat='45.00° N',lon='69.00° W',party='Orion party',bortle=3)

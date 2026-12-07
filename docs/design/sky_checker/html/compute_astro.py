@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One-off: precompute fictional-site astronomy (needs `pip install ephem`) -> astro.json. The mockup builders only read the JSON (stdlib only).
-Site: 'Dark Site, ME' 44.91 N 69.63 W (fictional). Local time = EST (UTC-5)."""
+Site: 'Dark Site, ME' 45.00 N 69.00 W (fictional). Local time = EST (UTC-5)."""
 import ephem, math, datetime, json
-LAT,LON=44.91,-69.63
+LAT,LON=45.00,-69.00
 o=ephem.Observer(); o.lat=str(LAT); o.lon=str(LON); o.elevation=150; o.pressure=0
 star=ephem.FixedBody(); star._ra='5:35:17'; star._dec='-5:23:28'; star._epoch='2000'   # M42
 Z=datetime.timedelta(hours=5)
