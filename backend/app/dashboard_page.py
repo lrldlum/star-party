@@ -22,6 +22,7 @@ _STATUS_COLOR = {"imaging": "var(--acc)", "uploading": "var(--pri)", "idle": "va
 _NAV = (
     ("moon", "Tonight", "", "/tonight"),
     ("sky", "Sky", "", "/static/host/sky.html"),
+    ("bortle", "Bortle", "", "/static/host/bortle.html"),
     ("vote", "Vote", "", "/party/vote"),
     ("live", "Live", "on", "/dashboard"),
     ("array", "Telescopes / Array", "", "/asiair"),
@@ -36,6 +37,7 @@ _NAV = (
 _ICONS = {
     "moon": '<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
     "sky": '<path d="M7 18a4.5 4.5 0 01-.6-8.96A6 6 0 0118 10.5a3.75 3.75 0 01-.5 7.5z"/>',
+    "bortle": '<path d="M12 21s7-5.8 7-11a7 7 0 10-14 0c0 5.2 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
     "vote": '<path d="M4 13l4 4 8-9"/><rect x="3" y="3" width="18" height="18" rx="4"/>',
     "live": '<circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 000 8.4M16.2 7.8a6 6 0 010 8.4M5 5a10 10 0 000 14M19 5a10 10 0 010 14"/>',
     "array": '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
@@ -571,6 +573,8 @@ def _windows(view: dict, red: bool, assets: str) -> str:
         if icon == "sky":
             party = view.get("party_id")
             href = "/static/host/sky.html?" + (f"party={party}&" if party else "") + "embed=1" + ("&red=1" if red else "")
+        if icon == "bortle":
+            href = "/static/host/bortle.html?embed=1"
         href_attr = f' data-href="{_e(href)}"' if href else ""
         nav += f'<button type="button" class="ni navbtn {state}"{href_attr} onclick="{("location.href=\'"+href+"\'" if href else "")}">{_ic(icon)}<span>{_e(label)}</span>{extra}</button>'
     counts = view["counts"]

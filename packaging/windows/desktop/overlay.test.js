@@ -18,6 +18,8 @@ test("staged overlay bytes match the current tree", () => {
   const { stageOverlay, OVERLAY_MAP } = require("./overlay");
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "sp-overlay-"));
   const staged = stageOverlay(REPO, dest);
+  const { assertChunksPresent } = require("./overlay");
+  assertChunksPresent(REPO, dest);
   assert.ok(staged.length >= 4);
   const sources = OVERLAY_MAP.map((row) => row[0]);
   assert.ok(sources.includes("host/core/app.py"));

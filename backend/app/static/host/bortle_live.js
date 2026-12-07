@@ -40,21 +40,50 @@
     return headers;
   }
 
+  var NAMES = {
+    1: "Excellent dark site", 2: "Typical dark site", 3: "Rural sky",
+    4: "Rural / suburban transition", 5: "Suburban sky", 6: "Bright suburban sky",
+    7: "Suburban / urban transition", 8: "City sky", 9: "Inner-city sky",
+  };
+
   function render(doc, user) {
     if (!doc || !user) return user;
+    var klass = user.bortle == null ? "" : String(user.bortle);
+    var source = sourceOf(user);
+    var name = NAMES[Number(klass)] || "";
     if (doc.body) {
-      doc.body.setAttribute("data-bortle-source", sourceOf(user) || "");
-      doc.body.setAttribute("data-bortle", user.bortle == null ? "" : String(user.bortle));
+      doc.body.setAttribute("data-bortle-source", source || "");
+      doc.body.setAttribute("data-bortle", klass);
+    }
+    doc.querySelectorAll(".bch").forEach(function (node) {
+      node.textContent = klass ? "B" + klass : "\u2014";
+      node.className = node.className.replace(/\bb\d\b/g, "").trim() + (klass ? " b" + klass : "");
+    });
+    doc.querySelectorAll(".bt").forEach(function (node) {
+      node.textContent = klass ? "Bortle " + klass : "Bortle";
+    });
+    doc.querySelectorAll(".bs").forEach(function (node) { node.textContent = name; });
+    doc.querySelectorAll(".src").forEach(function (node) { node.textContent = label(user); });
+    doc.querySelectorAll(".pf .t3, .t3").forEach(function (node) {
+      if (/estimated|manual|sqm/i.test(node.textContent || "")) node.textContent = label(user);
+    });
+    doc.querySelectorAll(".pk").forEach(function (node) {
+      var on = String(node.textContent || "").trim() === klass;
+      node.classList.toggle("sel", on);
+    });
+    var manual = source === "manual";
+    doc.querySelectorAll(".tg2").forEach(function (node) { node.classList.toggle("on", manual); });
+    doc.querySelectorAll(".pick").forEach(function (node) { node.classList.toggle("dis", !manual && source !== "sqm" ? false : source === "sqm"); });
+    var place = doc.querySelector("[data-bortle-location]");
+    if (!place) place = doc.querySelector(".bloc, .site");
+    if (place) {
+      if (user.latitude == null || user.longitude == null) place.textContent = "\u2014";
+      else place.textContent = user.latitude + "\u00b0, " + user.longitude + "\u00b0";
     }
     var rows = doc.querySelectorAll("[data-b]");
     for (var i = 0; i < rows.length; i++) {
-      var on = String(rows[i].getAttribute("data-b")) === String(user.bortle);
-      rows[i].classList.toggle("on", on);
+      rows[i].classList.toggle("on", String(rows[i].getAttribute("data-b")) === klass);
     }
-    var chip = doc.querySelector(".src");
-    if (chip) chip.textContent = label(user);
-    var sqm = doc.querySelector("[data-sqm]");
-    if (sqm && user.sqm != null) sqm.value = String(user.sqm);
     return user;
   }
 

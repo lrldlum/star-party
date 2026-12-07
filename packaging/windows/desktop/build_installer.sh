@@ -47,6 +47,8 @@ npx electron-packager . StarParty \
   --ignore=client-preload\\.js \
   --ignore=\\.test\\.js$ \
   --ignore=shot_fixture \
+  --ignore=installer-client\\.nsi \
+  --ignore=\\.gitignore$ \
   --ignore=runtime\\.test\\.js
 mv win-unpacked-stage/StarParty-win32-x64 win-unpacked
 cp -f starparty.ico starparty.png win-unpacked/

@@ -31,26 +31,62 @@ function allowedFile(rel) {
   return ALLOWED_EXT.has(path.extname(norm).toLowerCase());
 }
 
-function referencedWebBundles(repoRoot) {
-  const indexPath = path.join(repoRoot, "backend/app/static/webapp/index.html");
-  let text = "";
-  try { text = fs.readFileSync(indexPath, "utf8"); } catch { return null; }
-  const found = new Set();
-  const re = /_expo\/static\/js\/web\/[^"'()\s]+/g;
-  let match;
-  while ((match = re.exec(text))) found.add("backend/app/static/webapp/" + match[0]);
-  return found;
-}
-
-function isRuntimePath(rel, bundles) {
+function isRuntimePath(rel) {
   if (rel.startsWith("host/") === false && rel.startsWith("backend/") === false) return false;
   if (preservedRel(rel)) return false;
   if (!allowedFile(rel)) return false;
   const parts = rel.split("/");
   if (parts.some((part) => SKIP_DIRS.has(part.toLowerCase()))) return false;
   if (/\.test\./.test(rel) || rel.endsWith(".pyc")) return false;
-  if (rel.includes("backend/app/static/webapp/_expo/") && bundles && !bundles.has(rel)) return false;
   return true;
+}
+
+function headWebChunks(root, run) {
+  let listed = "";
+  try {
+    listed = run("git", ["ls-files", "backend/app/static/webapp/_expo/static/js/web"]);
+  } catch {
+    listed = "";
+  }
+  return String(listed).split("\n").map((line) => line.trim()).filter((rel) => rel.endsWith(".js"));
+}
+
+function referencedChunkRels(repoRoot) {
+  const dir = path.join(repoRoot, "backend/app/static/webapp/_expo/static/js/web");
+  const files = [path.join(repoRoot, "backend/app/static/webapp/index.html")];
+  if (fs.existsSync(dir)) {
+    for (const name of fs.readdirSync(dir)) {
+      if (name.endsWith(".js")) files.push(path.join(dir, name));
+    }
+  }
+  const found = new Set();
+  const re = /_expo\/static\/js\/web\/[A-Za-z0-9_.+\-[\]]+\.js/g;
+  for (const file of files) {
+    let text = "";
+    try { text = fs.readFileSync(file, "utf8"); } catch { continue; }
+    let match;
+    while ((match = re.exec(text))) found.add("backend/app/static/webapp/" + match[0]);
+  }
+  return [...found].sort();
+}
+
+function assertChunksPresent(repoRoot, overlayDir, runner) {
+  const root = repoRoot || path.resolve(__dirname, "../../..");
+  const run = runner || ((cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8" }));
+  const missing = [];
+  for (const rel of referencedChunkRels(root)) {
+    const inOverlay = fs.existsSync(path.join(overlayDir, "app", ...rel.split("/")));
+    if (inOverlay) continue;
+    try {
+      run("git", ["cat-file", "-e", TUF_BASE + ":" + rel]);
+    } catch {
+      missing.push(rel);
+    }
+  }
+  if (missing.length) {
+    throw new Error("web chunks missing from the overlay and the 60bb9dd package: " + missing.join(", "));
+  }
+  return referencedChunkRels(root);
 }
 
 function overlayMap(repoRoot, runner) {
@@ -71,10 +107,15 @@ function overlayMap(repoRoot, runner) {
       names.push(rel);
     }
   }
-  const bundles = referencedWebBundles(root);
+  for (const rel of headWebChunks(root, run)) {
+    if (!seen.has(rel)) {
+      seen.add(rel);
+      names.push(rel);
+    }
+  }
   const map = [];
   for (const rel of names) {
-    if (!isRuntimePath(rel, bundles)) continue;
+    if (!isRuntimePath(rel)) continue;
     const src = path.join(root, ...rel.split("/"));
     let stat;
     try { stat = fs.statSync(src); } catch { continue; }
@@ -113,9 +154,11 @@ if (require.main === module) {
     process.exit(1);
   }
   const staged = stageOverlay(repo, dest);
+  assertChunksPresent(repo, dest);
   process.stdout.write("staged " + staged.length + "\n");
 }
 
 module.exports = {
   TUF_BASE, OVERLAY_MAP, overlayMap, stageOverlay, isRuntimePath, preservedRel, allowedFile,
+  referencedChunkRels, assertChunksPresent,
 };

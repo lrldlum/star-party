@@ -64,6 +64,7 @@ DESKTOP_STYLE = (
     '<a data-nav="uploads" href="/capture">Uploads/Members</a>'
     '<a data-nav="stacks" href="/library">Stacks</a>'
     '<a data-nav="settings" href="/profile">Settings</a>'
+    '<a data-nav="bortle" href="/static/host/bortle.html?embed=1">Bortle</a>'
     '</nav>'
     '<script id="starparty-desktop-nav">(function(){'
     'function mount(){var nav=document.getElementById("starparty-sidebar");if(!nav||!document.body)return;'

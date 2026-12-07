@@ -4,6 +4,7 @@
 // A second launch focuses this window. It does not start another Electron.
 
 const { app, BrowserWindow, dialog, ipcMain, session, Tray, Menu } = require("electron");
+const crypto = require("node:crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -122,9 +123,7 @@ function applyOverlay(runtimeDir) {
   const overlayDir = path.join(__dirname, "overlay");
   if (!fs.existsSync(overlayDir)) return { ok: true, skipped: true };
   const result = runtime.applyHostUpdate(runtimeDir, overlayDir);
-  if (!result.ok) {
-    fail(result.message || "couldn't update the host");
-  }
+  if (!result.ok) fail(result.message || "couldn't update the host");
   return result;
 }
 
@@ -192,10 +191,11 @@ async function injectSession(origin, token) {
 }
 
 async function desktopAlive(port) {
-  const hit = await httpGet(runtime.healthUrl(port));
+  const challenge = crypto.randomBytes(16).toString("hex");
+  const hit = await httpGet(runtime.healthUrl(port) + "?challenge=" + encodeURIComponent(challenge));
   if (!hit || hit.status !== 200) return false;
   try {
-    return runtime.healthMacOk(JSON.parse(hit.body), secret);
+    return runtime.healthMacOk(JSON.parse(hit.body), secret, challenge);
   } catch {
     return false;
   }
@@ -324,7 +324,7 @@ async function boot() {
       fail(runtime.MISSING_RUNTIME);
       return;
     }
-    applyOverlay(runtimeDir);
+    if (!applyOverlay(runtimeDir).ok) return;
     try { fs.rmSync(readyFile, { force: true }); } catch { /* none */ }
     try { fs.rmSync(desktopPortFile, { force: true }); } catch { /* none */ }
     const spec = shell.hostChildSpec({
@@ -380,9 +380,7 @@ function openTray(runtimeDir) {
       click() {
         const result = runtimeDir ? runtime.restoreHost(runtimeDir) : { ok: false };
         dialog.showMessageBox({
-          message: result.ok
-            ? "Restored the previous host files. Open Star Party again."
-            : (result.message || "Restore failed."),
+            message: result.ok ? "Restored the previous host files." : (result.message || "Restore failed."),
         });
       },
     },

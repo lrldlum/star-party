@@ -19,6 +19,7 @@ const SIDEBAR = [
   { id: "uploads", label: "Uploads/Members", href: "/capture" },
   { id: "stacks", label: "Stacks", href: "/library" },
   { id: "settings", label: "Settings", href: "/profile" },
+  { id: "bortle", label: "Bortle", href: "/static/host/bortle.html?embed=1" },
 ];
 
 function ensureInstallSecret(dir, io) {

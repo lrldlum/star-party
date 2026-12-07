@@ -138,10 +138,10 @@ function chooseDesktopPort(text, alive) {
   return port;
 }
 
-function healthMacOk(body, secret) {
+function healthMacOk(body, secret, challenge) {
   if (!body || body.app !== "starparty-host") return false;
-  if (!secret || !body.desktop_nonce || !body.desktop_mac) return false;
-  const mac = crypto.createHmac("sha256", String(secret)).update(String(body.desktop_nonce)).digest("hex");
+  if (!secret || !challenge || !body.desktop_nonce || !body.desktop_mac) return false;
+  const mac = crypto.createHmac("sha256", String(secret)).update(String(challenge) + String(body.desktop_nonce)).digest("hex");
   const got = Buffer.from(String(body.desktop_mac));
   const expect = Buffer.from(mac);
   if (got.length !== expect.length) return false;
@@ -198,12 +198,36 @@ function _rollback(runtimeDir, journal) {
   }
 }
 
+function _journalFile(runtimeDir) {
+  return nodePath.join(runtimeDir, ".sp-journal.json");
+}
+
+function _saveJournal(runtimeDir, steps, current) {
+  fs.writeFileSync(_journalFile(runtimeDir), JSON.stringify({ steps, current: current || "" }, null, 2));
+}
+
+function recoverJournal(runtimeDir) {
+  const saved = _readJson(_journalFile(runtimeDir));
+  if (!saved || !Array.isArray(saved.steps) || saved.steps.length === 0) {
+    if (saved) fs.rmSync(_journalFile(runtimeDir), { force: true });
+    return false;
+  }
+  _rollback(runtimeDir, saved.steps);
+  fs.rmSync(_journalFile(runtimeDir), { force: true });
+  return true;
+}
+
 function applyHostUpdate(runtimeDir, overlayDir, options) {
+  recoverJournal(runtimeDir);
   const version = (options && options.version) || ((_readJson(nodePath.join(overlayDir, "VERSION.txt")) || {}).version) || "";
   const versionFile = nodePath.join(overlayDir, "VERSION.txt");
   let payloadVersion = version;
   if (!payloadVersion) {
     try { payloadVersion = fs.readFileSync(versionFile, "utf8").trim(); } catch { payloadVersion = ""; }
+  }
+  const skipFile = nodePath.join(runtimeDir, ".sp-skip");
+  if (!(options && options.force) && payloadVersion && fs.existsSync(skipFile) && fs.readFileSync(skipFile, "utf8").trim() === payloadVersion) {
+    return { ok: true, skipped: true, version: payloadVersion };
   }
   const manifestPath = nodePath.join(runtimeDir, MANIFEST);
   const previous = _readJson(manifestPath);
@@ -236,17 +260,23 @@ function applyHostUpdate(runtimeDir, overlayDir, options) {
       const existed = fs.existsSync(dest);
       if (existed) _clearReadonly(dest);
       if (existed && !fs.existsSync(backup)) fs.copyFileSync(dest, backup);
+      const step = { rel, added: !existed, backup: existed ? backup : "", phase: "copying" };
+      journal.push(step);
+      _saveJournal(runtimeDir, journal, rel);
       try {
         fs.copyFileSync(staged, dest);
       } catch (err) {
         throw new Error("couldn't update " + rel);
       }
-      journal.push({ rel, added: !existed, backup: existed ? backup : "" });
+      step.phase = "done";
+      _saveJournal(runtimeDir, journal, rel);
       if (existed) replaced.push(rel);
       else added.push(rel);
     }
     const manifest = { version: payloadVersion, added, replaced, skip: false };
+    fs.rmSync(skipFile, { force: true });
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+    fs.rmSync(_journalFile(runtimeDir), { force: true });
     fs.rmSync(stage, { recursive: true, force: true });
     return { ok: true, skipped: false, version: payloadVersion, added, replaced };
   } catch (err) {
@@ -259,23 +289,39 @@ function applyHostUpdate(runtimeDir, overlayDir, options) {
   }
 }
 
+function _pruneEmpty(dir, stop) {
+  let current = dir;
+  while (current && current !== stop && current.startsWith(stop)) {
+    let names = [];
+    try { names = fs.readdirSync(current); } catch { return; }
+    if (names.length) return;
+    fs.rmdirSync(current);
+    current = nodePath.dirname(current);
+  }
+}
+
 function restoreHost(runtimeDir) {
   const manifestPath = nodePath.join(runtimeDir, MANIFEST);
   const manifest = _readJson(manifestPath);
   if (!manifest) return { ok: false, message: "no host update to restore" };
+  const version = manifest.version || "";
   for (const rel of manifest.replaced || []) {
     const dest = winLongPath(nodePath.join(runtimeDir, ...rel.split("/")));
     const backup = dest + ".sp-previous";
-    if (!fs.existsSync(backup)) continue;
-    _clearReadonly(dest);
-    fs.copyFileSync(backup, dest);
+    if (fs.existsSync(backup)) {
+      _clearReadonly(dest);
+      fs.copyFileSync(backup, dest);
+      fs.rmSync(backup, { force: true });
+    }
   }
   for (const rel of manifest.added || []) {
     const dest = winLongPath(nodePath.join(runtimeDir, ...rel.split("/")));
     fs.rmSync(dest, { force: true });
+    _pruneEmpty(nodePath.dirname(dest), runtimeDir);
   }
-  manifest.skip = true;
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  fs.rmSync(manifestPath, { force: true });
+  fs.rmSync(_journalFile(runtimeDir), { force: true });
+  if (version) fs.writeFileSync(nodePath.join(runtimeDir, ".sp-skip"), version + "\n", "utf8");
   return { ok: true, restored: true };
 }
 

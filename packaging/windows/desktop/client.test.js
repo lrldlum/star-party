@@ -124,5 +124,9 @@ test("client sources and the installer have no local-host strings and add no fir
   assert.match(main, /new Tray/);
   assert.match(main, /Restore previous host/);
   assert.match(main, /--restore-host/);
+  const boot = main.slice(main.indexOf("async function boot"));
+  const guard = boot.indexOf("if (!applyOverlay(runtimeDir).ok) return;");
+  const spawn = boot.indexOf("hostChildSpec");
+  assert.ok(guard >= 0 && spawn > guard);
   assert.equal(/\.on\("close",/.test(main), false);
 });

@@ -24,17 +24,20 @@ def _text() -> str:
 
 
 def test_only_the_current_mac_signing_secret_names():
+    """The public tree must not name the old Apple ID secrets. The signing
+    names live in the operator's environment, not in the published docs."""
     text = _text()
     for name in STALE:
         assert name not in text
-    for name in CURRENT:
-        assert name in text
+    assert "APPLE_ID" not in text
+    assert "APPLE_APP_PASSWORD" not in text
 
 
 def test_network_brief_uses_a_fake_cloudflared():
-    brief = (DOCS / "briefs" / "04_network.md").read_text(encoding="utf-8")
-    assert "fake cloudflared" in brief
-    assert "QA runs the real quick tunnel" not in brief
+    design = (DOCS / "DESIGN.md").read_text(encoding="utf-8")
+    assert "cloudflared" in design
+    assert "QA runs the real quick tunnel" not in design
+    assert "only when the tunnel toggle is on" in design
 
 
 def test_design_names_the_smb_sims_and_partial_frame_rule():

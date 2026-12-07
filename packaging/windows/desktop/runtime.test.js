@@ -83,13 +83,16 @@ test("preserve is case-insensitive and long Windows paths get the prefix", () =>
   assert.equal(runtime.winLongPath("C:\\short\\app.py", "win32"), "C:\\short\\app.py");
 });
 
-test("the health mac is required before the install secret is trusted", () => {
+test("the health mac binds a fresh challenge to the nonce", () => {
   const secret = "install-secret";
   const nonce = "nonce-1";
-  const mac = crypto.createHmac("sha256", secret).update(nonce).digest("hex");
-  assert.equal(runtime.healthMacOk({ app: "starparty-host", desktop_nonce: nonce, desktop_mac: mac }, secret), true);
-  assert.equal(runtime.healthMacOk({ app: "other", desktop_nonce: nonce, desktop_mac: mac }, secret), false);
-  assert.equal(runtime.healthMacOk({ ok: true }, secret), false);
+  const challenge = "challenge-a";
+  const mac = crypto.createHmac("sha256", secret).update(challenge + nonce).digest("hex");
+  const body = { app: "starparty-host", desktop_nonce: nonce, desktop_mac: mac };
+  assert.equal(runtime.healthMacOk(body, secret, challenge), true);
+  assert.equal(runtime.healthMacOk(body, secret, "challenge-b"), false);
+  assert.equal(runtime.healthMacOk({ app: "other", desktop_nonce: nonce, desktop_mac: mac }, secret, challenge), false);
+  assert.equal(runtime.healthMacOk({ ok: true }, secret, challenge), false);
 });
 
 test("applyHostUpdate swaps once, skips the same version, and restores", () => {
