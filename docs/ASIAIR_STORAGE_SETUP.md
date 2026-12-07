@@ -22,7 +22,7 @@ The ASIAIR Pro manual says a USB memory stick supports **FAT32, exFAT, and NTFS*
 
 On the official transfer guide, ZWO support replied to a customer that **NTFS and exFAT are both fine**, and that a 128 GB stick is fine. [Same transfer guide, comment from sara.liu, 28 September 2021](https://www.zwoastro.com/2020/03/31/asiair-guide-how-to-transfer-images-from-asiair-updated/).
 
-The manual lists three formats and does not rank them. StackTogether suggests **exFAT** for a USB 3 flash drive or SSD because it is one of those three, it works on Windows and macOS, and it does not have FAT32's 4 GB file limit. Your 2600MC lights are about 50 MB, so the 4 GB limit is not the reason. The reason is a big disk that you will also use on a computer.
+The manual lists three formats and does not rank them. Star Party suggests **exFAT** for a USB 3 flash drive or SSD because it is one of those three, it works on Windows and macOS, and it does not have FAT32's 4 GB file limit. Your 2600MC lights are about 50 MB, so the 4 GB limit is not the reason. The reason is a big disk that you will also use on a computer.
 
 Format the disk on the computer, then confirm the ASIAIR sees it under Storage Settings. The Plus manual does not print a "choose save location" click-path beyond Storage Settings, Image Management, and the Files page note from ZWO staff. Use those, and check that the volume you want **is in use** before you press start.
 
@@ -34,7 +34,7 @@ Eject or switch away from the USB disk in the app, then use **Slide to Shutdown*
 
 On that hotspot, a computer reaches the share at **`\\10.0.0.1`** (Windows) or **`smb://10.0.0.1`** (Mac). That address is in ZWO's transfer guide, method three.
 
-A phone joined only to this hotspot often has **no internet**. The Plus quick guide even warns that a Wi-Fi-only iPad cannot activate the unit until you switch networks. StackTogether expects that: the phone copies subs locally and uploads later.
+A phone joined only to this hotspot often has **no internet**. The Plus quick guide even warns that a Wi-Fi-only iPad cannot activate the unit until you switch networks. Star Party expects that: the phone copies subs locally and uploads later.
 
 **Home Wi-Fi.** Manual section 3.2.2 calls it **Wi-Fi Bridge mode**, under ASIAIR Settings → Network. After you follow the on-screen steps, the ASIAIR is on the house network and the manual says the phone **keeps internet access**. That is the mode you want for live upload.
 
@@ -54,7 +54,7 @@ The on-disk session folders are not drawn in the Plus manual. They are the layou
 - `Autorun/Dark`, `Autorun/Flat`, `Autorun/Bias` for calibration frames
 - `Plan/Light/<target>/` for plan mode
 
-ZWO staff have said Plan mode and Autorun **write FITS the same way** ([forum reply on a Plan-mode save problem](https://bbs.zwoastro.com/d/16296-file-saving-problem-in-plan-mode)). The manual's names for those modes are **Scheduled Imaging** and **Multiple Targets** (section 3.3). StackTogether watches the Light folders above, and it skips Dark, Flat, Bias, Preview, and anything already named like a master. It only reads.
+ZWO staff have said Plan mode and Autorun **write FITS the same way** ([forum reply on a Plan-mode save problem](https://bbs.zwoastro.com/d/16296-file-saving-problem-in-plan-mode)). The manual's names for those modes are **Scheduled Imaging** and **Multiple Targets** (section 3.3). Star Party watches the Light folders above, and it skips Dark, Flat, Bias, Preview, and anything already named like a master. It only reads.
 
 The bridge and the phone copy a file only after its size has stopped changing, so a sub that is still being written is left alone.
 
@@ -77,4 +77,4 @@ A 32 GB eMMC is enough for a night of long subs and not enough for a night of sh
 - **You are on the hotspot and the address is not 10.0.0.1.** The hotspot address in ZWO's guide is 10.0.0.1. On home Wi-Fi the address is whatever your router gave the ASIAIR. The transfer guide's exclamation-mark step is how you read it.
 - **The phone app says it cannot open SMB.** Expo Go and the browser cannot. Use Import FITS, a development build, or `stacktogether-bridge watch-asiair`.
 - **Files are on the USB stick in the ASIAIR but not when you plug the stick into the computer.** Confirm the volume that was in use, and shut down softly before unplugging. A half-written FITS will not plate-solve.
-- **The disk is full in the app after you deleted files.** ZWO support has told people to format the stick in that case (transfer guide comments). Copy anything you still need first. StackTogether will not delete it for you.
+- **The disk is full in the app after you deleted files.** ZWO support has told people to format the stick in that case (transfer guide comments). Copy anything you still need first. Star Party will not delete it for you.

@@ -1,28 +1,93 @@
-# StackTogether
+# Star Party
 
-Collaborative, live stacking for people who image the same object on the same night.
+**Star Party lets an astronomy club or a group of friends stack their telescope frames together, live.** Everyone images the same object on the same night. Frames from each person's rig flow into one shared stack on a host computer, and the whole group watches the combined picture get deeper as the night goes on.
 
-You upload calibrated sub-exposures while the session is still going. Other people upload theirs. The server plate-solves each light, groups by where it sits on the sky, and stacks a shared 32-bit FITS master that is deeper than any one contributor's data. The phone app is the main way in. The website is the public view of those masters. A small desktop bridge is optional.
+[![Star Party: Windows host, iPhone client, live dashboard and Sky Checker](docs/media/starparty_demo.gif)](https://app.polaroystarparty.com)
 
-The gear this was shaped around is a 600 mm Newtonian, a ZWO ASI2600MC Pro Duo (one-shot color, Bayer), an ASIAIR, and PixInsight for the finish. The pipeline is not limited to that camera. It reads `BAYERPAT`, `FOCALLEN`, `XPIXSZ`, `RA` / `DEC` or `OBJCTRA` / `OBJCTDEC`, and a WCS if the file already has one.
+*The picture on the left is a real stack of IC 342 (89 frames of 240 s, ASI2600MC), post-processing still a work in progress. The two panels on the right are design mockups with sample data, not the live app.*
 
-**Lights only.** Subs are assumed to be calibrated (darks and flats already applied). StackTogether does not build calibration masters. Optional calibration-frame upload is future work, noted below.
+**Live app: [Star Party](https://app.polaroystarparty.com)**
 
-## Run it
+## What is in this repo
 
-Docker is the supported setup.
+| # | Feature | Status |
+|---|---|---|
+| 1 | Windows CUDA host app | On `main` |
+| 2 | iPhone client | On `main` |
+| 3 | ASIAIR import (drive picker and party-folder import over SMB, read-only) | On `main` |
+| 4 | Live dashboard | On `main` |
+| 5 | Sky Checker, with a Bortle number in your profile | On `main` |
+| 6 | Auto-calibration from lights | **In review**, not on `main` yet |
+| 7 | GPU post-processing (gradient removal, colour calibration, deconvolution, star reduction) | **In review**, not on `main` yet |
+
+### 1. Windows CUDA host app
+
+The host runs on the host's own PC. It is the Star Party API in single-host mode with local files and a local SQLite database, plus the stacker. On Windows the stacker runs on the GPU through CuPy/CUDA and falls back to the CPU if CUDA is not available (`STACK_BACKEND=cpu|cuda|auto`). A Mac host with a Metal stacker is also in the tree. Frames and stacks stay in a folder on that computer. Guests can reach the host over the LAN or an optional Cloudflare tunnel.
+
+The Windows window app (Electron) runs the same app UI in its own window and starts the host hidden. It signs in only over a private loopback listener, with a per-install secret. See [host/README.md](host/README.md), [packaging/windows/README.txt](packaging/windows/README.txt) (portable zip) and [packaging/windows/desktop/INSTALL.txt](packaging/windows/desktop/INSTALL.txt) (window app). The Windows build has so far been tested on one laptop (an ASUS TUF Gaming A15 with an RTX 2060). It is an unsigned alpha.
+
+### 2. iPhone client
+
+`mobile/` is an Expo (React Native) app that covers iOS and Android with one project. It handles accounts, joining a party, uploading frames, live view, chat and the leaderboard. See [docs/MOBILE.md](docs/MOBILE.md).
+
+### 3. ASIAIR import
+
+The host (and the phone app) can read light frames straight off a ZWO ASIAIR over its SMB share. The host app lets you pick which ASIAIR drive to use (onboard storage, USB or SD) and imports a party's folder, skipping frames from before the party began. Access is **read-only**: Star Party lists and reads, and never writes, renames or deletes anything on the ASIAIR. See [docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md](docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md) and [docs/ASIAIR_STORAGE_SETUP.md](docs/ASIAIR_STORAGE_SETUP.md).
+
+### 4. Live dashboard
+
+A sidebar dashboard for the host, in full colour with a red night mode. It shows the party's live telemetry: who is imaging, upload progress, accepted and rejected frames, integration time, storage, and pause and invite actions. Design notes and mockups are in [docs/design/phase1](docs/design/phase1/SPEC.md).
+
+### 5. Sky Checker and Bortle
+
+A forecast for a party's site and target: cloud cover, humidity, dew point, wind, seeing and transparency, moon and darkness, and the best imaging window. Each member can set a Bortle number on their profile, either by hand, from a sky-quality-meter reading, or as an estimate from location. The estimate is a rough population model, not a satellite map or a measurement, and the app says so. See [docs/design/sky_checker](docs/design/sky_checker/SPEC.md) and [docs/sky_data_licenses.md](docs/sky_data_licenses.md).
+
+### 6. Auto-calibration from lights (in review)
+
+Builds calibration help from the light frames themselves when you have no calibration frames: dither detection, pedestal and hot/cold pixel maps, and a synthetic super-flat. This is open as pull requests and has not landed on `main`.
+
+### 7. GPU post-processing (in review)
+
+An optional chain on the live stack: gradient removal, photometric colour calibration, luminance deconvolution and star reduction, with a tile blend to avoid seams. It is open as pull requests, has had a QA round that found bugs, and has not landed on `main`.
+
+## How it fits together
+
+```
+ ASIAIR ──SMB, read-only──▶ Host app (Windows PC, Mac)
+ (SMB share)                 ├─ API in host mode (FastAPI) + SQLite
+ phone / guest uploader ───▶ ├─ Stacker (CUDA, Metal or CPU)
+ (resumable uploads)         ├─ Local folder: frames, stacks, previews
+                             └─ Optional Cloudflare tunnel for guests
+                                       │
+                 iPhone / Android app, web viewer, host dashboard
+```
+
+- **Host app** (`host/`, `packaging/`): runs the API in host mode next to the stacker, pulls frames off the host's own ASIAIR, accepts guest uploads, and serves the host pages.
+- **Backend** (`backend/`): the FastAPI app and the stacking engine (`backend/app/engine`). It also runs as a server with Postgres and S3-compatible storage through `docker compose`.
+- **Mobile** (`mobile/`): the Expo app. It can read an ASIAIR directly and uploads frames with resumable streams.
+- **How frames flow:** a light frame comes off the ASIAIR (read by the host, or by a phone or uploader beside the ASIAIR) and is uploaded to the party's stack. The engine reads the FITS header, applies bias, dark and flat calibration if the member supplied them, debayers, detects stars, registers each rig to the stack by star patterns, rejects trailed frames, and integrates with weights. Each accepted frame refreshes the live preview that members see. The output is a 32-bit linear FITS master plus a stretched preview. Details are in [docs/STACKING_ENGINE.md](docs/STACKING_ENGINE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/STAR_PARTY.md](docs/STAR_PARTY.md).
+
+## Quick start from source
+
+Python 3.12 is what the Windows build pins. Run the host app with the ASIAIR, network and uploader stubs (no ASIAIR needed):
 
 ```bash
+pip install -r backend/requirements.txt
+PYTHONPATH=.:backend python -m host.core.run --root /tmp/starparty-home --no-browser --stubs
+```
+
+It prints the host page address (`http://127.0.0.1:8741/host/`) and a one-time sign-in link. Stop it with Ctrl-C. If port 8741 is busy, set `STARPARTY_PORT`.
+
+Run the server stack (API, worker, Postgres, MinIO and a simulated read-only ASIAIR share) with Docker. Secrets are not in the repo: copy `.env.example` to `.env` and fill in your own values first (compose refuses to start without them).
+
+```bash
+cp .env.example .env    # then edit .env
 docker compose up --build
 ```
 
-Then open [http://127.0.0.1:8741](http://127.0.0.1:8741).
+Then open [http://127.0.0.1:8741](http://127.0.0.1:8741). Postgres and MinIO listen on 127.0.0.1 only.
 
-That starts Postgres, MinIO (S3), a simulated ASIAIR Samba share on port **1445**, the API, and the stacking worker. Solving and stacking are CPU-only. A GPU is not required.
-
-The simulated ASIAIR exposes a read-only share named `EMMC Images` with `Autorun/Light/<target>` and `Plan/Light/<target>`, which is the layout current ASIAIR units write. See [docs/ASIAIR_STORAGE_SETUP.md](docs/ASIAIR_STORAGE_SETUP.md) for the ZWO sources.
-
-## Phone app
+Run the phone app:
 
 ```bash
 cd mobile
@@ -30,77 +95,40 @@ npm install
 npx expo start
 ```
 
-Expo Go covers accounts, the guides, live fields, FITS import, buffering, and sharing the master. Talking to the ASIAIR share over SMB needs a development build: the phone joins the ASIAIR's own Wi-Fi, finds it, lists the light subs and copies them (read-only) into the party stack, live as they are shot. See [Direct ASIAIR connection](docs/MOBILE.md#direct-asiair-connection-dev-build). Store builds, Apple and Google accounts, and the fact that this repo does not publish either listing are in [docs/MOBILE.md](docs/MOBILE.md).
+Expo Go covers accounts, live fields, FITS import and uploads. Reading an ASIAIR over SMB from the phone needs a development build (see [docs/MOBILE.md](docs/MOBILE.md)).
 
-## Desktop bridge
-
-Optional. Python 3.11+, Windows, macOS, or a Raspberry Pi.
+Run the host and backend tests (the full suite is large and takes a while):
 
 ```bash
-cd bridge
-pip install .
-stacktogether-bridge pair --server http://127.0.0.1:8741 --code ABCD2345 --name pier-pi
-stacktogether-bridge watch-asiair --host 127.0.0.1 --port 1445
-stacktogether-bridge watch-folder --dir ~/Lights
+PYTHONPATH=.:backend STACK_FAKE_CUPY=1 STARPARTY_PLATFORM=fake pytest host backend -q
 ```
 
-Get the code from **Pair a device** on the website after you sign up. The bridge is read-only toward the ASIAIR: it lists and reads, and it never deletes or writes. It waits until a file stops growing, resumes an interrupted upload, and skips a hash it has already sent. `watch-folder` is the fallback when you already have the FITS on disk.
+More: [Getting started](docs/GETTING_STARTED.md), [host app](host/README.md), [Windows packaging](packaging/windows/README.txt).
 
-## Prove two rigs beat either one
+## Data and privacy
 
-The automated test builds synthetic OSC lights for two cameras (different pixel scale and rotation), plate-solves them with astrometry.net against a tiny index of that same star field, rejects a trailed frame, groups the good frames into one target, and checks that the joint stack has a higher aperture SNR than either rig alone.
+- **The ASIAIR is read-only.** Star Party never writes to it.
+- **Your frames stay where you put them.** On a host app, frames and stacks are in a folder on the host's computer, not in a central service.
+- **Locations are optional.** If you share a location, the app uses it for altitude, the forecast and the Bortle estimate. Other members see your Bortle number and where it came from, not your coordinates.
+- **Secrets are not in the repo.** Each host install generates its own random secrets. The server stack reads its secrets from `.env` and refuses to start without them or with an old published default.
+- Accounts are an email and a password. This is a small-group app, not a multi-tenant observatory login.
 
-```bash
-pip install -r backend/requirements.txt
-PYTHONPATH=backend pytest backend/tests/test_pipeline.py
-```
+## Data sources and credits
 
-`solve-field` and `build-astrometry-index` have to be on `PATH` (`apt install astrometry.net`).
+- **Weather:** [Open-Meteo](https://open-meteo.com/), data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). "Weather data by Open-Meteo.com".
+- **Seeing and transparency:** [7Timer!](https://7timer.info/) (non-commercial use). The forecast is free in the app for that reason.
+- **Light pollution estimate:** [Natural Earth](https://www.naturalearthdata.com/) populated places (public domain).
+- **Moon, sun and target altitude:** [astropy](https://www.astropy.org/).
+- **Object catalog:** CDS/SIMBAD (ODbL 1.0). *This research has made use of the SIMBAD database, operated at CDS, Strasbourg, France* (Wenger et al. 2000, A&AS 143, 9).
 
-## Star Party
+Terms, limits and what is not used are in [docs/sky_data_licenses.md](docs/sky_data_licenses.md).
 
-Star Party is the button on the home screen. Everyone nominates a target and casts one vote. If you share a location, each candidate shows its altitude and how many hours it stays above 30°. When voting closes, the leader opens a room: a websocket chat (report, host mute, host delete, and a short rate limit), the live master with a before/after slider, and a leaderboard by minutes. A solved sub from the phone or the ASIAIR bridge joins that room automatically when it lands on the winning field. Closed parties keep the final master, the chat, and the credits at `/parties`. Several parties can run at once on any Messier, NGC or IC object, named object or RA/Dec, and the host can change the target; see [docs/STAR_PARTY.md](docs/STAR_PARTY.md). Target positions: CDS/SIMBAD (ODbL 1.0), Wenger et al. 2000, A&AS 143, 9.
+## Status
 
-## How a sub becomes part of a master
+This is an alpha built by one person for a small group of imagers. Known limits: the Windows host is tested on a single machine; one-shot colour is the path that was built, and mono is stacked as luminance; auto-calibration and post-processing are not merged yet. This repository does not publish store listings for the apps.
 
-1. Debayer when `BAYERPAT` is set (RGGB, BGGR, GRBG, GBRG). Mono or a `FILTER` card is stacked as luminance and does not crash the color stack. Per-filter combination is not done yet.
-2. Quality: star count, median FWHM, eccentricity, background. Trails and starved frames are rejected. A merely soft frame is down-weighted.
-3. Plate solve with `solve-field`, hinted by the header's RA/Dec and by the arcseconds-per-pixel implied by `FOCALLEN` and `XPIXSZ`. If the file already has a WCS, that is used.
-4. Group by footprint overlap, not by filename.
-5. Reproject onto one north-up grid, scale ADU by pixel area so different rigs share a flux zero point, weight by exposure and sky noise, winsorized-sigma-clip.
+There is no `LICENSE` file yet, so all rights are reserved until one is added.
 
-The field page polls for a new stretched PNG. The download is float32 FITS for PixInsight.
+## Built with
 
-Real sky needs real index files. The image ships a **demo index of the synthetic field only**, so the test and the Samba demo solve offline. Mount astrometry.net indexes (for example Debian's `astrometry-data-tycho2` packages) at `INDEX_DIR` for backyard data. Wide 2600MC fields are a better match for the larger-scale indexes than for a narrow planetary catalog.
-
-Object names come from a small bundled bright-object list. Set `SIMBAD_ENABLED=1` to ask SIMBAD when the bundled list misses. The compose file leaves that off so a night with no outbound network still names M42.
-
-## Core stacking engine
-
-`backend/app/engine` is the self-contained engine behind Star Party live stacks. It needs no plate solver. It reads ASIAIR/ZWO FITS headers, applies optional bias, dark and flat calibration, debayers, detects stars, and registers rigs with different scopes and cameras to each other by star patterns. It then normalizes, applies winsorized or sigma clipping, integrates with weights, and tracks each member's contribution. The output is a linear float32 FITS plus an applied stretch: STF, arcsinh or GHS, linked or unlinked, with background neutralization and color calibration. The stretch is written as a 16-bit TIFF, a 16-bit PNG and a JPEG. When a member leaves a party, their subs stay in the stack by default. They can choose to pull them out instead. Details, API and tests are in [docs/STACKING_ENGINE.md](docs/STACKING_ENGINE.md).
-
-## Storage
-
-Raw subs, previews, and masters are in object storage. Users, scores, and the job queue are in Postgres. Raw subs are deleted `RETENTION_DAYS` after they join a master (default 14). Masters are kept. A thousand 2600MC lights are about 50 GB. The numbers and the layout are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Guides
-
-- [Getting started](docs/GETTING_STARTED.md), also on the site at `/guide`
-- [ASIAIR storage](docs/ASIAIR_STORAGE_SETUP.md), also at `/guide/asiair`
-- [Phone builds](docs/MOBILE.md)
-
-## Limits
-
-- The plate-solved field pipeline (`app/pipeline`) still expects calibrated lights. The party stack engine (`app/engine`) accepts bias, darks and flats per member and rig, and calibrates on the server.
-- One-shot color is the path that was built. Mono is accepted and stacked as luminance. A mixed OSC-plus-mono field copies luminance into three channels and says so. Filter-by-filter masters are future work.
-- The default master is capped at `STACK_MAX_EDGE` (1600 in compose) so restacks stay interactive. Set it to `0` for full resolution. Full-frame 2600MC stacks are slow on a small CPU and use a few hundred megabytes per master.
-- Accounts are email and a password, plus a pairing code for the bridge. This is not a multi-tenant observatory login.
-- The phone's direct SMB client needs a dev build. Expo Go imports files instead. The bridge is the unattended SMB watcher.
-- Push to a locked phone needs an EAS project id. In-app updates work without one.
-- The simulated share is for the demo. A real ASIAIR is read the same way: guest SMB, read-only, Light folders only.
-
-## Core requirement: direct ASIAIR connection
-See [docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md](docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md).
-
-## For coding agents
-Read [AGENTS.md](AGENTS.md) (workflow rules) and [PROGRESS.md](PROGRESS.md) (current state) before changing anything.
+Built with Grok Bot and Grok Build.

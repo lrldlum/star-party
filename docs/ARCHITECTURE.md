@@ -1,6 +1,6 @@
 # Architecture
 
-StackTogether keeps three kinds of state apart.
+Star Party keeps three kinds of state apart.
 
 ## Object storage
 

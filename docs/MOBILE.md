@@ -1,6 +1,6 @@
 # Phone app builds
 
-The app in `mobile/` is the primary StackTogether client. It is Expo SDK 58, so one project covers iOS and Android. Plate solving and stacking stay on the server.
+The app in `mobile/` is the primary Star Party client. It is Expo SDK 58, so one project covers iOS and Android. Plate solving and stacking stay on the server.
 
 ## Run it tonight (no store account)
 
