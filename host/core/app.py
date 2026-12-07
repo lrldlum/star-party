@@ -495,7 +495,12 @@ def _active_backend() -> tuple[str, object]:
         return "cpu", None
 
 
-def _party_stack_root(state: HostState):
+def _postprocess_root(state: HostState):
+    """Stack directory for the open party, or None when no party is open.
+
+    ``_party_stack_root`` raises 409. Status must stay 200 with no party, so
+    the post-process reads use this instead.
+    """
     party = state.party or {}
     sid = party.get("stack_id")
     if not sid:
@@ -518,7 +523,7 @@ def _postprocess_view(state: HostState) -> dict:
     body["party_id"] = party.get("id")
     body["skipped"] = []
     body["low_samples"] = False
-    root = _party_stack_root(state)
+    root = _postprocess_root(state)
     if root is not None:
         try:
             from app.engine.postprocess.publish import read_state
@@ -535,7 +540,7 @@ def _postprocess_view(state: HostState) -> dict:
 def _postprocess_body(state: HostState) -> dict:
     view = _postprocess_view(state)
     last = None
-    root = _party_stack_root(state)
+    root = _postprocess_root(state)
     if root is not None:
         try:
             from app.engine.postprocess.publish import read_state
@@ -1173,7 +1178,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             state.config_mtime = state.config_path.stat().st_mtime
         except OSError:
             pass
-        root = _party_stack_root(state)
+        root = _postprocess_root(state)
         if root is not None:
             try:
                 write_stack_settings(root, updated)

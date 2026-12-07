@@ -72,14 +72,23 @@ def reduce_noise(image: np.ndarray, step: dict | None = None, context: dict | No
 
 
 def star_mask(lum: np.ndarray) -> np.ndarray:
-    """Soft mask in 0..1. Stars are high, sky is zero."""
+    """Soft mask in 0..1. Stars are high, sky and a smooth galaxy are zero.
+
+    Built on a high-pass with an absolute floor. After the sky scale, display
+    noise is tiny, and ``median + 4 sigma`` then marks most of the frame,
+    including the galaxy.
+    """
     finite = np.isfinite(lum)
     if not finite.any():
         return np.zeros(lum.shape, np.float32)
-    sample = lum[finite]
-    med = float(np.median(sample))
-    mad = float(np.median(np.abs(sample - med))) * 1.4826 + 1e-6
-    hard = finite & (lum > med + 4.0 * mad)
+    work = np.array(lum, dtype=np.float32, copy=True)
+    work[~finite] = float(np.median(lum[finite]))
+    hp = work - gaussian_filter(work, 2.0)
+    hp_mad = 1.4826 * float(np.median(np.abs(hp - np.median(hp)))) + 1e-6
+    # 0.015 display units, or 8 high-pass sigma, whichever is higher.
+    # On linear data the high-pass of a star is many ADU, so the floor is moot.
+    floor = max(8.0 * hp_mad, 0.015)
+    hard = finite & (hp > floor)
     from scipy.ndimage import maximum_filter
     grown = maximum_filter(hard, size=3)
     soft = gaussian_filter(grown.astype(np.float32), 0.7)

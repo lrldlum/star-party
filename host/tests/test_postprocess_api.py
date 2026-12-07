@@ -7,6 +7,15 @@ import json
 from host.tests.test_routes import _auth, _client
 
 
+def test_status_is_ok_before_a_party_is_open(tmp_path, monkeypatch):
+    monkeypatch.setenv("STACKS_DIR", str(tmp_path / "stacks"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    client = _auth(_client(tmp_path))
+    status = client.get("/host/api/status")
+    assert status.status_code == 200, status.text
+    assert status.json()["party"] is None
+
+
 def test_postprocess_is_stored_per_party_and_rejects_a_bad_strength(tmp_path, monkeypatch):
     monkeypatch.setenv("STACKS_DIR", str(tmp_path / "stacks"))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))

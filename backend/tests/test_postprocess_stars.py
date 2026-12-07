@@ -44,6 +44,20 @@ def test_nan_pixels_are_not_grown_by_the_filters():
         assert np.isfinite(body).all()
 
 
+def test_star_mask_stays_under_five_percent_on_sky_and_a_galaxy():
+    """Display noise after the sky scale used to mark half the frame, and the galaxy."""
+    rng = np.random.default_rng(0)
+    sky = np.full((180, 220), 0.14, np.float32) + rng.normal(0, 0.001, (180, 220)).astype(np.float32)
+    from app.engine.postprocess.starreduce import star_mask
+    assert float((star_mask(sky) > 0.2).mean()) < 0.05
+    yy, xx = np.mgrid[0:180, 0:220]
+    galaxy = 0.06 * np.exp(-((yy - 90) ** 2 + (xx - 110) ** 2) / (2 * 28.0 ** 2))
+    covered = star_mask((sky + galaxy).astype(np.float32)) > 0.2
+    assert float(covered.mean()) < 0.05
+    core = (yy - 90) ** 2 + (xx - 110) ** 2 < 20.0 ** 2
+    assert float(covered[core].mean()) < 0.05
+
+
 def test_star_area_drops_and_the_input_is_unchanged():
     image = _field()
     original = image.copy()
