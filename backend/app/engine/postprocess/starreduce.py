@@ -84,11 +84,13 @@ def star_mask(lum: np.ndarray) -> np.ndarray:
     work = np.array(lum, dtype=np.float32, copy=True)
     work[~finite] = float(np.median(lum[finite]))
     hp = work - gaussian_filter(work, 2.0)
-    hp_mad = 1.4826 * float(np.median(np.abs(hp - np.median(hp)))) + 1e-6
-    # 0.015 display units, or 8 high-pass sigma, whichever is higher.
-    # On linear data the high-pass of a star is many ADU, so the floor is moot.
-    floor = max(8.0 * hp_mad, 0.015)
-    hard = finite & (hp > floor)
+    # Divide by the local noise so a steep stretch, which makes the bottom
+    # noisier than the top, does not mark the sky. A smooth galaxy stays
+    # under this bar; a star does not.
+    from scipy.ndimage import uniform_filter
+    local = uniform_filter(np.abs(hp), size=48)
+    local = np.maximum(local, 1e-4)
+    hard = finite & (hp > 8.0 * local)
     from scipy.ndimage import maximum_filter
     grown = maximum_filter(hard, size=3)
     soft = gaussian_filter(grown.astype(np.float32), 0.7)

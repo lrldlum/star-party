@@ -58,6 +58,23 @@ def test_star_mask_stays_under_five_percent_on_sky_and_a_galaxy():
     assert float(covered[core].mean()) < 0.05
 
 
+def test_stretched_sky_noise_is_not_a_star_mask():
+    """Fail-before: a 0.015 floor on a quiet display marks the sky and the galaxy.
+
+    Pass-after: the floor follows the high-pass noise, and a smooth galaxy
+    plus stretched sky stays under 3% coverage.
+    """
+    rng = np.random.default_rng(1)
+    sky = np.full((200, 240), 0.13, np.float32) + rng.normal(0, 0.02, (200, 240)).astype(np.float32)
+    yy, xx = np.mgrid[0:200, 0:240]
+    galaxy = 0.25 * np.exp(-((yy - 100) ** 2 + (xx - 120) ** 2) / (2 * 40.0 ** 2))
+    from app.engine.postprocess.starreduce import star_mask
+    covered = star_mask((sky + galaxy).astype(np.float32)) > 0.2
+    assert float(covered.mean()) < 0.03
+    core = (yy - 100) ** 2 + (xx - 120) ** 2 < 24.0 ** 2
+    assert float(covered[core].mean()) < 0.03
+
+
 def test_star_area_drops_and_the_input_is_unchanged():
     image = _field()
     original = image.copy()
