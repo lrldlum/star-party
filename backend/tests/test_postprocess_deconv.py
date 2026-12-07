@@ -150,7 +150,7 @@ def test_every_step_on_a_medium_frame_is_sane_and_degenerate_is_not_ok():
     out, report = run_chain(image, settings)
     assert report["ok"] is True
     assert float(np.isfinite(out).mean()) > 0.99
-    assert float(np.std(out)) > 0.005
+    assert float(np.std(out)) > 0.01
     assert float(np.nanmax(out)) > float(np.nanmedian(out)) + 0.05
 
     blank = np.full((48, 48, 3), np.nan, np.float32)
@@ -185,30 +185,34 @@ def test_tiled_edge_stays_with_the_interior():
 
 
 def test_a_star_does_not_grow_a_dark_ring():
-    """Fail-before: r = 5–7 px sat about 0.05–0.06 of the peak below the sky.
-    Pass-after: the radial profile stays within 0.01 of the sky on the low side.
+    """A 5 px FWHM star on a real-like sky. r = 4–8 must stay within 0.0045 of the peak.
+
+    The old wing started past max(2, FWHM), so r = 5–7 was treated as core and
+    dug a black moat. The bright side at r = 11 was about +15% of the wing.
     """
     from app.engine.postprocess.deconv import _moffat, richardson_lucy
 
-    h = w = 96
+    h = w = 128
     yy, xx = np.mgrid[0:h, 0:w]
-    sky = 30.0
-    star = 800.0 * np.exp(-((xx - 48) ** 2 + (yy - 48) ** 2) / (2 * 2.2 ** 2))
-    image = gaussian_filter((sky + star).astype(np.float32), 1.2)
-    out = richardson_lucy(image, _moffat(15), iterations=8, tv=0.002)
-    peak = float(image[48, 48] - sky)
-    assert peak > 100
-    rr = np.hypot(yy - 48, xx - 48)
+    sky = 4000.0
+    # sigma = FWHM / 2.355 ≈ 2.12 for a 5 px FWHM Gaussian.
+    sigma = 5.0 / 2.3548
+    star = 8000.0 * np.exp(-((xx - 64) ** 2 + (yy - 64) ** 2) / (2 * sigma ** 2))
+    rng = np.random.default_rng(11)
+    image = (sky + star + rng.normal(0, 12.0, (h, w))).astype(np.float32)
+    out = richardson_lucy(image, _moffat(15), iterations=6, tv=0.002)
+    peak = float(np.median(image[62:67, 62:67]) - sky)
+    assert peak > 1000
+    rr = np.hypot(yy - 64, xx - 64)
     low = 0.0
     high = 0.0
-    for radius in range(5, 14):
+    for radius in range(4, 12):
         ring = (rr >= radius - 0.5) & (rr < radius + 0.5)
-        # Difference from the input wing, as a fraction of the star peak.
         level = float(np.median(out[ring] - image[ring])) / peak
         low = min(low, level)
         high = max(high, level)
-    assert low > -0.01
-    assert high < 0.01
+    assert low > -0.0045
+    assert high < 0.0045
 
 
 def test_too_few_stars_uses_a_moffat():

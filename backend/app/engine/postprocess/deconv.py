@@ -128,8 +128,9 @@ def richardson_lucy(image: np.ndarray, psf: np.ndarray, *, iterations: int = 6,
             ring_p = None if ring is None else np.pad(ring, radius, mode="reflect")
             restored = _once(padded, psf, iterations, tv, ring_p)
             restored = restored[radius:-radius, radius:-radius]
+            restored = _match_outer_edge(restored, filled)
         else:
-            restored = _once(filled, psf, iterations, tv, ring)
+            restored = _match_outer_edge(_once(filled, psf, iterations, tv, ring), filled)
     restored = _suppress_donut(restored, filled, np.asarray(psf, dtype=np.float32))
     if not finite.all():
         restored = np.where(finite, restored, np.nan).astype(np.float32)
@@ -226,23 +227,25 @@ def _suppress_donut(est: np.ndarray, image: np.ndarray, psf: np.ndarray) -> np.n
     # Core of each star, compared with the peak in its own neighbourhood.
     # A frame-wide percentile marks the wings of a bright star as the core and
     # the r = 5–7 px donut then has distance 0.
-    local_peak = maximum_filter(np.where(np.isfinite(image), image, med).astype(np.float32), size=15)
-    bright = image > med + np.maximum(8.0 * mad, 0.5 * (local_peak - med))
-    if not np.any(bright):
+    filled_img = np.where(np.isfinite(image), image, med).astype(np.float32)
+    local_peak = maximum_filter(filled_img, size=9)
+    # Centres, not a fat core. Distance is from the peak, so a 5 px FWHM
+    # star's r = 5–7 px wing is inside the clamp. max(2, FWHM) had called
+    # that region the core.
+    peaks = (filled_img == local_peak) & (filled_img > med + max(8.0 * mad, 0.25 * (float(np.max(filled_img)) - med)))
+    if not np.any(peaks):
         return est
-    dist = distance_transform_edt(~bright).astype(np.float32)
-    fwhm = _psf_fwhm(psf)
-    reach = max(12.0, 2.0 * fwhm)
-    # Stay off the core. The inner couple of pixels are what make the star
-    # sharper; the donut and the bright ring sit further out.
-    wing = (dist > max(2.0, fwhm)) & (dist <= reach)
-    # Dark side: put the original wing back. Bright side: pull the excess
-    # halfway toward the original, then do not sit more than one sigma above it.
+    dist = distance_transform_edt(~peaks).astype(np.float32)
+    fwhm = max(_psf_fwhm(psf), 5.0)
+    reach = max(14.0, 2.2 * fwhm)
+    wing = (dist >= 4.0) & (dist <= reach)
+    amp = np.maximum(local_peak - np.float32(med), np.float32(1e-3))
     held = np.where(wing & (est < image), image, est)
     excess = held - image
     held = np.where(wing & (excess > 0), image + 0.5 * excess, held)
-    cap = image + np.float32(mad)
-    held = np.where(wing, np.minimum(held, cap), held)
+    # Half the excess, and never more than 0.4% of the local peak above
+    # the original. A +15% wing at r = 11 is what this cap removes.
+    held = np.where(wing, np.minimum(held, image + np.float32(0.004) * amp), held)
     # Give the sky back each row's mean so corrected stars do not print a
     # tile-frequency peak. The cores keep the sharpening.
     # The cores are left alone, so the sky has to return the whole row's
