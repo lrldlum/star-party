@@ -259,6 +259,8 @@ def test_login_page_and_session_refuse_the_tunnel(tmp_path, monkeypatch):
 
 def test_ci_installs_browser_and_smb_deps_and_matches_pytest():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    host_reqs = (ROOT / "host" / "requirements-host.txt").read_text(encoding="utf-8")
+    assert "impacket==0.12.0" in host_reqs
     assert "impacket" in workflow
     assert "playwright" in workflow
     assert "python -m playwright install --with-deps chromium" in workflow

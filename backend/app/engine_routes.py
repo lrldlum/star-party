@@ -319,7 +319,10 @@ def rig_snapshot_for(who: dict, rig_id: int | None) -> dict | None:
 @router.post("/{stack_id}/join")
 def join_stack(stack_id: str, body: JoinBody | None = None, who: dict = Depends(current_member)):
     s = _open(stack_id)
-    return s.join(who["id"], who["name"], rig=rig_snapshot_for(who, (body or JoinBody()).rig_id))
+    try:
+        return s.join(who["id"], who["name"], rig=rig_snapshot_for(who, (body or JoinBody()).rig_id))
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc))
 
 
 @router.post("/{stack_id}/leave")
@@ -489,6 +492,11 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     _host_guards(file.filename, None, str(who["id"]))
     _reject_cancelled(stack_id, str(who["id"]), job_id)
     ftype = (frame_type or "light").strip().lower()
+    s = _open(stack_id)
+    try:
+        rig = s._path_id((rig or "default").strip() or "default", "rig")
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc))
     if ftype in CAL_KINDS:
         # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
         # rebuilt once, CAL_DEBOUNCE_S after the last frame (or right before the next light), not per file.
@@ -1440,7 +1448,7 @@ _cal_pending_lock = threading.Lock()
 
 def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
     s = _open(stack_id)
-    raw = s.root / "calib" / member_id / rig / "raw"
+    raw = s._calib_dir(str(member_id), rig) / "raw"
 
     def listing(k):
         d = raw / k
@@ -1616,6 +1624,15 @@ def _cal_index_lock(stack_id: str, member_id: str, rig: str) -> threading.Lock:
         return _cal_index_locks.setdefault((stack_id, str(member_id), rig), threading.Lock())
 
 
+# ``.`` and ``..`` match the character class and collapse to a parent directory. They are not rig names.
+_RIG_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,40}$")
+
+
+def _require_rig(rig: str) -> None:
+    if not _RIG_RE.fullmatch(rig or ""):
+        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+
+
 @router.post("/{stack_id}/calibration")
 def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadFile] = File(...),
                        rig: str = Form("default"), who: dict = Depends(current_member), defer: bool = False,
@@ -1628,8 +1645,7 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     kind = (kind or "").strip().lower()
     if kind not in CAL_KINDS:
         raise HTTPException(422, f"kind must be one of {sorted(CAL_KINDS)}")
-    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", rig or ""):
-        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    _require_rig(rig)
     s = _open(stack_id)
     _member_of(s, who)
     if rig_id:  # the member's database rig (404 if it isn't theirs): the same key its lights get (plan F2)
@@ -1643,7 +1659,10 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
             raise HTTPException(422, "apply_to must be existing or future")
         with s._locked():
             s.m.setdefault("calibration_apply", {}).setdefault(who["id"], {})[rig] = apply_to
-    raw = s.root / "calib" / who["id"] / rig / "raw"
+    try:
+        raw = s._calib_dir(str(who["id"]), rig) / "raw"
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc))
     folder = raw / kind
     # Only this member/rig's calibration index is touched here, so do not wait for the stack lock (held for tens of
     # seconds while masters are rebuilt, lights are recalibrated or the stack integrates): frames are written
@@ -1706,8 +1725,7 @@ def set_autocal(stack_id: str, body: AutocalBody, who: dict = Depends(current_me
     Auto (enabled null) is on when this member/rig has no real bias, dark, flat, or flat dark.
     Real masters and library reuse still win when the toggle is forced on. The choice is stored
     on the stack manifest and reported in calibration_state.autocal and the party payload."""
-    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", body.rig or ""):
-        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    _require_rig(body.rig)
     s = _open(stack_id)
     _member_of(s, who)
     if body.rig_id:
@@ -1732,8 +1750,7 @@ def reuse_calibration(stack_id: str, body: ReuseBody, who: dict = Depends(curren
     same night and filter). ``header`` is the FITS header of the first light. Returns the kinds taken, so the phone
     does not copy those frames off the ASIAIR again."""
     from .engine.master_library import KINDS, find_masters, frame_meta, header_from_text
-    if not re.match(r"^[A-Za-z0-9_.-]{1,40}$", body.rig or ""):
-        raise HTTPException(422, "rig must be letters, digits, dot, dash or underscore")
+    _require_rig(body.rig)
     if len(body.header) > 2880 * 36:
         raise HTTPException(413, "header too long")
     kinds = [k for k in body.kinds if k in KINDS and k != "darkflat"]  # flat darks match flats, not lights: set_calibration

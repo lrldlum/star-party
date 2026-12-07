@@ -464,8 +464,8 @@ class AsiairSourceImpl:
         remote_key = f"{share_name}/{item.path}"
         party_start = self._party_start
         light = is_light_path(item.path)
-        if party_start is not None and light and capture_epoch(item.name, item.mtime_ns) <= float(party_start):
-            # Older than the party. backfill_minutes and the seen list do not bring it in.
+        if party_start is not None and light and capture_epoch(item.name, item.mtime_ns) < float(party_start):
+            # Older than the party. The same second is kept: ASIAIR filenames only resolve to one second.
             self._ignored.add(remote_key)
             return
         if remote_key in self._ignored:

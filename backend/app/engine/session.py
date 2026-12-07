@@ -551,11 +551,18 @@ class StackSession:
         return text
 
     def _calib_dir(self, member_id: str, rig: str) -> Path:
-        """``calib/<member>/<rig>`` after the ids are checked, and only if it stays under this session."""
+        """``calib/<member>/<rig>`` after the ids are checked, and only if it stays inside this session.
+
+        The check is against the session root, not against ``calib`` after it has been resolved.
+        A ``calib`` symlink that points outside the session would otherwise look contained.
+        """
         member_id = self._path_id(member_id, "member")
         rig = self._path_id(rig, "rig")
-        root = (self.root / "calib").resolve()
+        session = self.root.resolve()
+        root = (session / "calib").resolve()
         folder = (root / member_id / rig).resolve()
+        if folder != session and session not in folder.parents:
+            raise SessionError("calibration path escapes the session", 422)
         if folder != root and root not in folder.parents:
             raise SessionError("calibration path escapes the session", 422)
         return folder
@@ -795,11 +802,12 @@ class StackSession:
         picks what removes it, in this order (docs/calibration_offset.md): a master bias from this member's library
         that matches the light; this rig's master flat dark when it matches the light's camera/gain/offset; else a
         pedestal fitted per light from the flat's vignetting (estimate_pedestal)."""
-        info = self.m["calibration"].get(member_id, {}).get(rig)
+        rig = self._path_id((rig or "default").strip() or "default", "rig")
+        folder = self._calib_dir(str(member_id), rig)
+        info = self.m["calibration"].get(str(member_id), {}).get(rig)
         cal = CalibrationSet()
         if not info:
             return cal
-        folder = self.root / "calib" / member_id / rig
         bias_path = folder / "master_bias.fits"
         if bias_path.exists():
             cal.bias = load_master(bias_path)
@@ -872,7 +880,8 @@ class StackSession:
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
                 integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None,
                 content_sha: str | None = None, frame_type: str | None = None) -> dict:
-        member_id = str(member_id)
+        member_id = self._path_id(str(member_id), "member")
+        rig = self._path_id((rig or "default").strip() or "default", "rig")
         path = Path(path)
         mem = self.m["members"].get(member_id)
         if mem is None:
