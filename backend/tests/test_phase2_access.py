@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from app.db import _SQLITE_COLUMNS
 from app.party_access import ON_TARGET_ARCMIN, VOTE_WIN_ORDER, offset_band, pick_winner
+from app.phase2_pages import format_countdown
 from app.phase2_pages import render_sample
 from test_party_multi import env  # noqa: F401
 
@@ -21,29 +22,32 @@ def _voting(client, auth, who="Justin", **extra):
     return response.json()
 
 
-def test_win_order_is_total_then_average_then_host_pick():
-    assert VOTE_WIN_ORDER == ("total_score", "average_score", "host_pick")
-    higher_score = pick_winner([
-        {"id": 1, "votes": 9, "total": 40, "average": 40, "user_id": 2, "vetoed": False},
-        {"id": 2, "votes": 1, "total": 90, "average": 80, "user_id": 3, "vetoed": False},
-    ], "total_score", host_id=2)
-    assert higher_score["id"] == 2
-    higher_average = pick_winner([
-        {"id": 1, "votes": 4, "total": 80, "average": 60, "user_id": 2, "vetoed": False},
-        {"id": 2, "votes": 1, "total": 80, "average": 75, "user_id": 3, "vetoed": False},
-    ], "total_score", host_id=2)
-    assert higher_average["id"] == 2
+def test_votes_decide_guide_score_breaks_ties_and_a_veto_cannot_win():
+    assert VOTE_WIN_ORDER == ("votes", "guide_score", "host_pick")
+    more_votes = pick_winner([
+        {"id": 1, "votes": 5, "total": 40, "user_id": 2, "vetoed": False},
+        {"id": 2, "votes": 1, "total": 99, "user_id": 3, "vetoed": False},
+    ], "votes", host_id=2)
+    assert more_votes["id"] == 1
+    guide_breaks_the_tie = pick_winner([
+        {"id": 1, "votes": 3, "total": 40, "user_id": 2, "vetoed": False},
+        {"id": 2, "votes": 3, "total": 90, "user_id": 8, "vetoed": False},
+    ], "votes", host_id=2)
+    assert guide_breaks_the_tie["id"] == 2
     host_pick = pick_winner([
-        {"id": 5, "votes": 0, "total": 70, "average": 70, "user_id": 8, "vetoed": False},
-        {"id": 9, "votes": 0, "total": 70, "average": 70, "user_id": 8, "vetoed": False},
-        {"id": 4, "votes": 0, "total": 70, "average": 70, "user_id": 3, "vetoed": False},
-    ], "total_score", host_id=3)
+        {"id": 5, "votes": 2, "total": 70, "user_id": 8, "vetoed": False},
+        {"id": 4, "votes": 2, "total": 70, "user_id": 3, "vetoed": False},
+    ], "votes", host_id=3)
     assert host_pick["id"] == 4
-    skipped = pick_winner([
-        {"id": 1, "total": 99, "average": 99, "user_id": 1, "votes": 3, "vetoed": True},
-        {"id": 2, "total": 10, "average": 10, "user_id": 2, "votes": 0, "vetoed": False},
-    ], "total_score", host_id=1)
-    assert skipped["id"] == 2
+    vetoed_never_wins = pick_winner([
+        {"id": 1, "total": 99, "user_id": 1, "votes": 9, "vetoed": True},
+        {"id": 2, "total": 10, "user_id": 2, "votes": 1, "vetoed": False},
+    ], "votes", host_id=1)
+    assert vetoed_never_wins["id"] == 2
+    now = datetime(2026, 12, 8, 4, 36, tzinfo=timezone.utc)
+    open_vote = format_countdown(now.replace(hour=6, minute=0), now)
+    assert open_vote["clock"] == "1h 24m" and open_vote["closed"] is False
+    assert format_countdown(now, now)["clock"] == "Closed"
 
 
 def test_on_target_is_within_two_arcminutes():
@@ -190,6 +194,43 @@ def test_one_vote_deadline_veto_and_framing_versions(env, monkeypatch):
     assert refused.status_code == 400
 
 
+def test_a_vetoed_candidate_never_leads_and_the_winner_waits_for_the_deadline(env, monkeypatch):
+    client, _old, auth, Session, _ = env
+    made = _voting(client, auth, name="Ballot call")
+    pid = made["id"]
+    popular = made["nominations"][0]["id"]
+    other = made["nominations"][1]["id"]
+    assert client.post(f"/api/parties/{pid}/join", headers=auth["Amy"]).status_code == 200
+    assert client.post(f"/api/parties/{pid}/join", headers=auth["Eve"]).status_code == 200
+    assert client.post(f"/api/parties/{pid}/votes", json={"nomination_id": popular}, headers=auth["Amy"]).status_code == 200
+    assert client.post(f"/api/parties/{pid}/votes", json={"nomination_id": popular}, headers=auth["Eve"]).status_code == 200
+    veto = client.post(f"/api/parties/{pid}/veto", json={"nomination_id": other, "reason": "Not tonight."}, headers=auth["Justin"])
+    assert veto.status_code == 200, veto.text
+    open_room = client.get(f"/api/parties/{pid}", headers=auth["Justin"]).json()["party"]
+    assert open_room["ballot"]["phase"] == "leading"
+    assert open_room["ballot"]["nomination_id"] == popular
+    assert open_room["leading_id"] == popular
+    assert open_room["ballot"]["nomination_id"] != other
+    vetoed = next(item for item in open_room["nominations"] if item["id"] == other)
+    assert vetoed["vetoed"] is True and vetoed["votes"] == 0
+
+    from app import party_routes
+    from app.party_logic import maybe_close_voting
+
+    monkeypatch.setattr(party_routes, "maybe_close_voting", maybe_close_voting)
+    with Session() as db:
+        from app.models import Party
+        party = db.get(Party, pid)
+        party.vote_closes_at = party.vote_closes_at - timedelta(days=2)
+        db.commit()
+    assert client.get(f"/api/parties/{pid}", headers=auth["Justin"]).status_code == 200
+    closed = client.get(f"/api/parties/{pid}", headers=auth["Justin"]).json()["party"]
+    assert closed["status"] == "live"
+    assert closed["ballot"]["phase"] == "winner"
+    assert closed["ballot"]["nomination_id"] == popular
+    assert closed["winning_nomination_id"] == popular or closed["ballot"]["nomination_id"] == popular
+
+
 def test_score_payload_does_not_carry_home_coordinates(env):
     client, _old, auth, Session, _ = env
     made = _voting(client, auth, name="Sky")
@@ -217,7 +258,10 @@ def test_phase2_pages_and_migration_names():
     assert 'data-testid="party-switcher"' in settings
     assert 'class="ni on"' not in settings
     assert 'data-testid="vote-screen"' in vote and 'data-testid="vote-tally"' in vote
-    assert "Highest total score" in vote
+    assert "Most votes win" in vote
+    assert "1h 24m" in vote and 'data-phase="leading"' in vote
+    assert "M42 Orion Nebula" in vote.split('data-testid="vote-result"')[1][:400]
+    assert "before the deadline" not in vote
     assert 'data-testid="join-flow"' in phone and 'data-testid="accept-terms"' in phone
     assert 'data-testid="framing-lock"' in framing and "within 2" in framing
     assert 'data-testid="framing-lock"' in phone_frame

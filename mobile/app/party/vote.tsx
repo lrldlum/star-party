@@ -107,7 +107,7 @@ function PartyVote() {
     <ScrollView style={styles.screen}>
       <Text style={styles.kicker}>{party.night_label.toUpperCase()}</Text>
       <Text style={styles.title}>Star Party</Text>
-      <Text style={styles.muted}>One vote. Closes {closes}. {WIN_ORDER}</Text>
+      <Text style={styles.muted}>{party.status === "voting" ? `Leading until ${closes}.` : `Winner. Closed ${closes}.`} {WIN_ORDER}</Text>
       <FramingLockCard framing={party.framing} />
       <TallyBar votes={(party.nominations || []).map((item: any) => ({ name: item.name, votes: item.votes || 0 }))} eligible={party.member_count} />
       <Text style={styles.label}>Your latitude / longitude</Text>

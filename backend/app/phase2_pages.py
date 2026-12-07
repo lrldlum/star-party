@@ -8,7 +8,7 @@ Components use plain class names so a later mockup pass can restyle them.
 from __future__ import annotations
 
 import html
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .dashboard_page import _NAV, _css, _ic
 from .party_access import (
@@ -202,6 +202,30 @@ def _settings_body(view: dict, kind: str) -> str:
 </div></div>'''
 
 
+def format_countdown(closes_at: datetime | None, now: datetime, *, closed: bool = False) -> dict:
+    """A real remaining time, or Closed once the deadline has passed."""
+    if closed or closes_at is None or closes_at <= now:
+        return {"label": "Voting closed", "clock": "Closed", "detail": "", "closed": True}
+    seconds = int((closes_at - now).total_seconds())
+    hours, rem = divmod(seconds, 3600)
+    minutes = rem // 60
+    clock = f"{hours}h {minutes:02d}m" if hours else (f"{minutes}m" if minutes else "under a minute")
+    return {"label": "Voting closes in", "clock": clock, "detail": closes_at.strftime("closes %H:%M UTC"), "closed": False}
+
+
+def _result_card(view: dict) -> str:
+    phase = view.get("phase") or "leading"
+    title = "Winner" if phase == "winner" else "Leading"
+    note = "Framing locks next, as suggested settings." if phase == "winner" else "Not final until the deadline. A vetoed target cannot win."
+    leader = view["leader"]
+    return (
+        f'<div class="card" style="border-color:var(--pri-line)" data-testid="vote-result" data-phase="{phase}">'
+        f'<h3>{title}</h3><b>{_e(leader["name"])}</b>'
+        f'<div style="color:var(--ink3);font-size:13px">{leader["votes"]} votes · guide {leader["score"]["total"]:.0f}/100</div>'
+        f'<div style="font-size:12px;color:var(--ink3);margin-top:6px">{note}</div></div>'
+    )
+
+
 def _vote_body(view: dict) -> str:
     rows = '<div class="cand head"><span>Candidate</span><span>Altitude</span><span>Moon</span><span>Sky</span><span>Filters</span><span>Score</span><span>Votes</span><span></span></div>'
     veto_note = ""
@@ -209,11 +233,12 @@ def _vote_body(view: dict) -> str:
         score = cand["score"]
         vetoed = cand.get("vetoed")
         name_cls = "struck" if vetoed else ""
+        lead = " lead" if cand.get("leading") and not vetoed else ""
         action = '<span class="chip">Vetoed</span>' if vetoed else (
             '<button class="btn p" type="button">Your vote</button>' if cand.get("mine") else '<button class="btn g" type="button">Vote</button>'
         )
         rows += (
-            f'<div class="cand" data-testid="score-row"><div><b class="{name_cls}">{_e(cand["name"])}</b>'
+            f'<div class="cand{lead}" data-testid="score-row" data-leading="{"1" if cand.get("leading") else "0"}"><div><b class="{name_cls}">{_e(cand["name"])}</b>'
             f'<div style="color:var(--ink3);font-size:12px">{_e(cand["window"])}</div></div>'
             f'<div>{_part(score["score_alt"])}</div><div>{_part(score["score_moon"])}</div>'
             f'<div>{_part(score["score_sky"])}</div><div>{_part(score["score_filters"])}</div>'
@@ -232,27 +257,26 @@ def _vote_body(view: dict) -> str:
             continue
         bits.append(f'<i style="width:{cand["votes"] / total_votes * 100:.1f}%;background:{color}"></i>')
         tally_w.append(f'<span style="color:{color}">● {_e(cand["name"].split(" ")[0])} {cand["votes"]}</span>')
-    rule = "Highest total score wins. A tie goes to the higher average score, then the host's pick."
+    rule = "Most votes win. A tie uses the guide score, then the host's pick. A vetoed target cannot win."
+    clock = view["countdown"]
     return f'''
 <div class="p2h"><div><h1>Vote</h1><div style="color:var(--ink3)">{_e(view["subtitle"])}</div></div></div>
 <div data-testid="vote-screen" style="display:grid;grid-template-columns:1.4fr .6fr;gap:12px">
-<div class="card"><h3>Target candidates <span style="margin-left:auto;font-weight:650;letter-spacing:0;text-transform:none;color:var(--ink3)">Score = four parts, 25 points each</span></h3>
+<div class="card"><h3>Target candidates <span style="margin-left:auto;font-weight:650;letter-spacing:0;text-transform:none;color:var(--ink3)">Guide score, 25 points each part. Votes decide.</span></h3>
 {rows}{veto_note}
 <div data-testid="vote-tally" style="margin-top:12px"><div class="tally">{"".join(bits)}</div>
 <div style="display:flex;gap:10px;margin-top:6px;font-size:12px">{"".join(tally_w)}</div>
-<div style="color:var(--ink3);font-size:12.5px;margin-top:6px">{view["voted"]} of {view["eligible"]} voted. {rule} The host can veto only with a reason that stays visible.</div></div>
+<div style="color:var(--ink3);font-size:12.5px;margin-top:6px">{view["voted"]} of {view["eligible"]} voted. {rule}</div></div>
 </div>
 <div>
-<div class="card"><h3>Voting closes in</h3><div class="clock" data-testid="vote-deadline">{_e(view["clock"])}</div>
-<div class="bar"><i style="width:70%"></i></div></div>
+<div class="card"><h3>{_e(clock["label"])}</h3><div class="clock" data-testid="vote-deadline">{_e(clock["clock"])}</div>
+<div style="color:var(--ink3);font-size:13px">{_e(clock["detail"])}</div>
+<div class="bar"><i style="width:{0 if clock["closed"] else 70}%"></i></div></div>
 <div class="card"><h3>Host veto <span class="hostag">HOST ONLY</span></h3>
 <div style="font-size:12px;color:var(--err);font-weight:750">REASON · REQUIRED</div>
 <textarea data-testid="veto-reason" placeholder="Say why this target is out" style="width:100%;height:72px;margin-top:6px;border-radius:12px;border:1px solid var(--err-line);background:transparent;color:var(--ink);padding:8px"></textarea>
 <button class="btn bad" type="button" style="margin-top:8px">Veto candidate</button></div>
-<div class="card" style="border-color:var(--pri-line)"><h3>Winner · after the deadline</h3>
-<b>{_e(view["leader"]["name"])}</b>
-<div style="color:var(--ink3);font-size:13px">{view["leader"]["score"]["total"]:.0f}/100 · average {view["leader"]["score"]["average"]:.0f}</div>
-<div style="font-size:12px;color:var(--ink3);margin-top:6px">Framing locks next, as suggested settings.</div></div>
+{_result_card(view)}
 </div></div>'''
 
 
@@ -312,7 +336,19 @@ def _phone_vote(view: dict) -> str:
             f'<div>Filters {_part(score["score_filters"])}</div>'
             f'<div style="margin-top:6px">{cand["votes"]} votes</div></div>'
         )
-    return f'<h1 style="font-size:30px">Vote</h1><div data-testid="vote-deadline" class="clock">{_e(view["clock"])}</div>{blocks}<div class="card" data-testid="vote-tally">Highest total score wins. Ties: higher average, then the host\'s pick.</div>'
+    clock = view["countdown"]
+    phase = view.get("phase") or "leading"
+    title = "Winner" if phase == "winner" else "Leading"
+    return (
+        f'<h1 style="font-size:30px">Vote</h1>'
+        f'<div style="color:var(--ink3);font-size:12px">{_e(clock["label"])}</div>'
+        f'<div data-testid="vote-deadline" class="clock">{_e(clock["clock"])}</div>'
+        f'<div style="color:var(--ink3);font-size:12px">{_e(clock["detail"])}</div>'
+        f'{blocks}'
+        f'<div class="card" data-testid="vote-result" data-phase="{phase}"><b>{title} · {_e(view["leader"]["name"])}</b>'
+        f'<div>{view["leader"]["votes"]} votes</div></div>'
+        f'<div class="card" data-testid="vote-tally">Most votes win. A tie uses the guide score, then the host\'s pick. A vetoed target cannot win.</div>'
+    )
 
 
 def _phone_framing(view: dict) -> str:
@@ -374,7 +410,16 @@ def sample_view() -> dict:
             "reason": "Too low for the rigs that shared a site. Pick it another night." if vetoed else None,
             "score": _score_for(ra, dec, when),
         })
-    leader = max(candidates, key=lambda row: (row["score"]["total"], row["score"]["average"], row["votes"]))
+    from .party_access import ballot_key
+
+    live = [row for row in candidates if not row["vetoed"]]
+    leader = max(live, key=lambda row: ballot_key({
+        "id": candidates.index(row) + 1, "votes": row["votes"], "score": row["score"], "by_host": row["name"].startswith("M42"),
+    }, None))
+    for row in candidates:
+        row["leading"] = row is leader
+    now = datetime(2026, 12, 8, 4, 36, tzinfo=timezone.utc)
+    closes = now + timedelta(hours=1, minutes=24)
     return {
         "party": "Orion",
         "target": "M42",
@@ -389,7 +434,7 @@ def sample_view() -> dict:
         "cohost_can_approve": True,
         "must_accept": True,
         "terms": "1. Frames stack on the host. The result can be shared under the export terms.\n"
-                 "2. One vote each. Highest total score wins.\n"
+                 "2. One vote each. Most votes win. The guide score breaks a tie.\n"
                  "3. The host can remove a rig that sends bad data.\n"
                  "4. Be kind in chat.\n"
                  "Remote control is off. The ASIAIR is read-only.",
@@ -398,7 +443,8 @@ def sample_view() -> dict:
             {"initials": "TR", "name": "Tomas Reyes", "role": "Contributor", "detail": "Waiting for approval"},
         ],
         "subtitle": "Tonight's target · scores are a guide · one vote each",
-        "clock": "before the deadline",
+        "countdown": format_countdown(closes, now),
+        "phase": "leading",
         "eligible": 8,
         "voted": 8,
         "candidates": candidates,

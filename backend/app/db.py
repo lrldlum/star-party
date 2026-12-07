@@ -172,7 +172,7 @@ _SQLITE_COLUMNS = (
     ("parties", "voting_policy", "TEXT"),
     ("parties", "acquisition_policy", "TEXT"),
     ("parties", "export_policy", "TEXT"),
-    ("parties", "tie_break", "VARCHAR(24) DEFAULT 'total_score'"),
+    ("parties", "tie_break", "VARCHAR(24) DEFAULT 'votes'"),
     ("parties", "remote_control", "INTEGER DEFAULT 0"),
     ("parties", "max_spectators", "INTEGER DEFAULT 25"),
     ("parties", "waitlist_enabled", "INTEGER DEFAULT 0"),
@@ -229,7 +229,7 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS voting_policy TEXT"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS acquisition_policy TEXT"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS export_policy TEXT"))
-    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS tie_break VARCHAR(24) DEFAULT 'total_score'"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS tie_break VARCHAR(24) DEFAULT 'votes'"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS remote_control BOOLEAN DEFAULT FALSE"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS max_spectators INTEGER DEFAULT 25"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS waitlist_enabled BOOLEAN DEFAULT FALSE"))

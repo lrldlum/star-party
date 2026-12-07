@@ -18,11 +18,11 @@ from sqlalchemy.orm import Session
 from .models import FramingLock, Nomination, Party, PartyMember, PartyMessage, User, VoteVeto, utcnow
 
 VISIBILITIES = ("public", "invite", "unlisted")
-# Winner: highest total score (the four parts, out of 100). A tie goes to the higher
-# average score across shared sites, then to the host's pick.
-DEFAULT_TIE_BREAK = "total_score"
-VOTE_WIN_ORDER = ("total_score", "average_score", "host_pick")
-TIE_BREAKS = ("total_score", "earliest", "host_nomination", "highest_score")
+# Voters decide. Most votes win. A tie uses the scorer's guide (the /100), then the host's pick.
+# A vetoed candidate is never in the running. The guide score is not a vote.
+DEFAULT_TIE_BREAK = "votes"
+VOTE_WIN_ORDER = ("votes", "guide_score", "host_pick")
+TIE_BREAKS = ("votes", "earliest", "host_nomination")
 DEFAULT_MAX_RIGS = 12
 DEFAULT_MAX_SPECTATORS = 25
 # A framing lock counts as on target inside this many arcminutes. Near is out to 5′.
@@ -76,14 +76,16 @@ def normalize_tie_break(value: str | None) -> str:
         "first": "earliest",
         "host": "host_nomination",
         "host_pick": "host_nomination",
-        "score": "total_score",
-        "highest": "total_score",
-        "highest_score": "total_score",
-        "total": "total_score",
+        "score": "votes",
+        "highest": "votes",
+        "highest_score": "votes",
+        "total": "votes",
+        "total_score": "votes",
+        "votes_first": "votes",
     }
     text = aliases.get(text, text)
     if text not in TIE_BREAKS:
-        raise ValueError("Tie-break is total_score, earliest, or host_nomination.")
+        raise ValueError("Tie-break is votes, earliest, or host_nomination.")
     return text
 
 
@@ -310,29 +312,42 @@ def apply_access(party: Party, fields: dict, *, locked: bool) -> None:
         party.join_approval = True
 
 
-def pick_winner(rows: list[dict], tie_break: str, host_id: int | None) -> dict:
-    """One winner. Vetoed nominations are out.
+def guide_score(row: dict) -> float:
+    """The scorer's /100. It breaks a tie. It is not a vote."""
+    raw = row.get("score")
+    if isinstance(raw, dict):
+        return float(raw.get("total") or 0)
+    if isinstance(raw, (int, float)) and row.get("total") is None:
+        return float(raw)
+    return float(row.get("total") or (raw if isinstance(raw, (int, float)) else 0) or 0)
 
-    The default order is VOTE_WIN_ORDER: highest total score, then higher average
-    score, then the host's pick. ``earliest`` keeps the older most-votes rule.
+
+def ballot_key(row: dict, host_id: int | None) -> tuple:
+    """Most votes, then the guide score, then the host's own nomination."""
+    votes = int(row.get("votes") or 0)
+    host_pick = 1 if host_id is not None and (row.get("user_id") == host_id or row.get("by_host")) else 0
+    return (votes, guide_score(row), host_pick, -int(row["id"]))
+
+
+def pick_winner(rows: list[dict], tie_break: str, host_id: int | None) -> dict:
+    """One winner. Vetoed nominations are out and can never win.
+
+    Default order is VOTE_WIN_ORDER: the voters' tally, then the scorer's guide
+    score for a tie, then the host's pick. ``earliest`` is tally, then oldest id.
     """
     live = [row for row in rows if not row.get("vetoed")]
     if not live:
         raise ValueError("Every candidate was vetoed. Add another target before closing the vote.")
-    policy = tie_break if tie_break in TIE_BREAKS else DEFAULT_TIE_BREAK
-    if policy == "highest_score":
-        policy = "total_score"
+    policy = normalize_tie_break(tie_break) if tie_break else DEFAULT_TIE_BREAK
 
     def key(row: dict):
         votes = int(row.get("votes") or 0)
-        total = float(row.get("total") if row.get("total") is not None else row.get("score") or 0)
-        average = float(row.get("average") if row.get("average") is not None else total)
-        host_pick = 1 if host_id is not None and row.get("user_id") == host_id else 0
+        host_pick = 1 if host_id is not None and (row.get("user_id") == host_id or row.get("by_host")) else 0
         if policy == "host_nomination":
-            return (votes, host_pick, total, -int(row["id"]))
+            return (votes, host_pick, guide_score(row), -int(row["id"]))
         if policy == "earliest":
             return (votes, -int(row["id"]))
-        return (total, average, host_pick, -int(row["id"]))
+        return ballot_key(row, host_id)
 
     return max(live, key=key)
 

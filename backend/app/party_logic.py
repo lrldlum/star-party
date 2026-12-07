@@ -450,6 +450,7 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
         "visibility": sky,
         "score": score,
         "vetoed": vetoed,
+        "by_host": nomination.user_id == party.host_user_id,
     }
 
 
@@ -475,7 +476,7 @@ def _party_site(db: Session, party: Party) -> dict | None:
 
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     from .party_access import (
-        access_summary, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
+        access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
         needs_approval, rights_for, shared_sites, terms_payload, veto_payload, vetoed_ids,
     )
 
@@ -483,12 +484,8 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     array = {"sites": shared_sites(db, party), "fovs": member_fovs(db, party)}
     nominations = db.scalars(select(Nomination).where(Nomination.party_id == party.id).order_by(Nomination.id)).all()
     cards = [nomination_payload(db, party, item, viewer, array, item.id in blocked) for item in nominations]
-    open_cards = [card for card in cards if not card.get("vetoed")] or cards
-    leading = max(open_cards, key=lambda card: (
-        ((card.get("score") or {}).get("total") or 0),
-        ((card.get("score") or {}).get("average") or 0),
-        card["votes"],
-    ))["id"] if open_cards else None
+    open_cards = [card for card in cards if not card.get("vetoed")]
+    leading = max(open_cards, key=lambda card: ballot_key(card, party.host_user_id))["id"] if open_cards else None
     host = db.get(User, party.host_user_id)
     target = db.get(Target, party.target_id) if party.target_id else None
     member = party_member(db, party, viewer) if viewer is not None else None
@@ -508,7 +505,12 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "host": {"id": host.id, "display_name": host.display_name} if host else None,
         "is_host": bool(viewer and viewer.id == party.host_user_id),
         "nominations": cards,
-        "leading_id": leading,
+        "leading_id": leading if party.status == "voting" else (party.winning_nomination_id or leading),
+        "winning_nomination_id": party.winning_nomination_id,
+        "ballot": {
+            "phase": "leading" if party.status == "voting" else "winner",
+            "nomination_id": leading if party.status == "voting" else (party.winning_nomination_id or leading),
+        },
         "target_id": party.target_id,
         "viewer_location": (
             {"latitude": viewer.latitude, "longitude": viewer.longitude}

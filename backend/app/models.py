@@ -225,7 +225,7 @@ class Party(Base):
     voting_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
     acquisition_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
     export_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
-    tie_break: Mapped[str] = mapped_column(String(24), default="total_score", server_default="total_score")
+    tie_break: Mapped[str] = mapped_column(String(24), default="votes", server_default="votes")
     max_spectators: Mapped[int] = mapped_column(Integer, default=25, server_default="25")
     waitlist_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     cohost_can_approve: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

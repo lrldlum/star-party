@@ -2,7 +2,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, font } from "../theme";
 
-export const WIN_ORDER = "Highest total score wins. A tie goes to the higher average score, then the host's pick.";
+export const WIN_ORDER = "Most votes win. A tie uses the guide score, then the host's pick. A vetoed target cannot win.";
 export const ON_TARGET_ARCMIN = 2;
 
 export type ScoreCard = {
