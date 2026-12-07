@@ -163,7 +163,36 @@ _SQLITE_COLUMNS = (
     ("rigs", "photo_updated_at", "DATETIME"),
     ("devices", "expires_at", "DATETIME"),
     ("devices", "invite_id", "VARCHAR(32)"),
+    # Phase 2 party access, vote policy, and member roles (Dec 2026).
+    ("parties", "visibility", "VARCHAR(16) NOT NULL DEFAULT 'public'"),
+    ("parties", "session_starts_at", "DATETIME"),
+    ("parties", "session_ends_at", "DATETIME"),
+    ("parties", "max_rigs", "INTEGER NOT NULL DEFAULT 12"),
+    ("parties", "join_approval", "INTEGER NOT NULL DEFAULT 0"),
+    ("parties", "voting_policy", "TEXT"),
+    ("parties", "acquisition_policy", "TEXT"),
+    ("parties", "export_policy", "TEXT"),
+    ("parties", "tie_break", "VARCHAR(24) NOT NULL DEFAULT 'votes'"),
+    ("parties", "remote_control", "INTEGER NOT NULL DEFAULT 0"),
+    ("parties", "max_spectators", "INTEGER NOT NULL DEFAULT 25"),
+    ("parties", "waitlist_enabled", "INTEGER NOT NULL DEFAULT 0"),
+    ("parties", "cohost_can_approve", "INTEGER NOT NULL DEFAULT 1"),
+    ("party_members", "role", "VARCHAR(16) NOT NULL DEFAULT 'contributor'"),
+    ("party_members", "terms_accepted_at", "DATETIME"),
+    ("party_members", "join_status", "VARCHAR(16) NOT NULL DEFAULT 'active'"),
 )
+
+
+def _apply_sql_file(conn, name: str) -> None:
+    """Run one migration script. Comments are dropped. Each statement ends with a semicolon."""
+    from pathlib import Path
+
+    raw = (Path(__file__).resolve().parent.parent / "migrations" / name).read_text(encoding="utf-8")
+    lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
+    for statement in "\n".join(lines).split(";"):
+        statement = statement.strip()
+        if statement:
+            conn.execute(text(statement))
 
 
 def _patch_schema(conn, database_url: str) -> None:
@@ -203,6 +232,8 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS invite_id VARCHAR(32)"))
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
+    # Phase 2 lives in one file. Postgres runs it. SQLite uses the matching column list above.
+    _apply_sql_file(conn, "002_phase2_party_access.sql")
 
 
 def _sqlite_patch(conn) -> None:
@@ -219,6 +250,21 @@ def _sqlite_patch(conn) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client "
         "ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"
     ))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS vote_vetoes ("
+        "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+        "nomination_id INTEGER NOT NULL, reason VARCHAR(500) NOT NULL, created_at DATETIME)"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_vote_vetoes_party ON vote_vetoes (party_id)"))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS framing_locks ("
+        "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, version INTEGER NOT NULL, "
+        "ra FLOAT NOT NULL, dec FLOAT NOT NULL, reference_field VARCHAR(160) NOT NULL, "
+        "rotation_deg FLOAT NOT NULL DEFAULT 0, mosaic_tile VARCHAR(80), filters_json TEXT NOT NULL DEFAULT '[]', "
+        "note VARCHAR(500), created_by INTEGER, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "UNIQUE (party_id, version))"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_framing_locks_party ON framing_locks (party_id)"))
 
 
 def session():

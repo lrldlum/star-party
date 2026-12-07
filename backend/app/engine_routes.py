@@ -229,6 +229,7 @@ class LeaveBody(BaseModel):
 def create_stack(body: CreateBody, who: dict = Depends(current_member)):
     import uuid
 
+    _require_stack_officer(body.party_id, who.get("id"))
     stack_id = uuid.uuid4().hex[:12]
     try:
         s = StackSession.create(stacks_root() / stack_id, name=body.name, session_id=stack_id,
@@ -253,10 +254,13 @@ def list_stacks(party_id: int | None = None, who: dict = Depends(current_member)
                 st = StackSession(d).status()
             except SessionError:
                 continue
-            if party_id is None or st.get("party_id") == party_id:
-                joined = any(m["id"] == who["id"] and m["status"] == ACTIVE for m in st["members"])
-                out.append({"id": st["id"], "name": st["name"], "party_id": st.get("party_id"), "joined": joined,
-                            "accepted": st["counts"].get("accepted", 0)})
+            if party_id is not None and st.get("party_id") != party_id:
+                continue
+            if not _stack_listed_for(st.get("party_id"), who.get("id")):
+                continue
+            joined = any(m["id"] == who["id"] and m["status"] == ACTIVE for m in st["members"])
+            out.append({"id": st["id"], "name": st["name"], "party_id": st.get("party_id"), "joined": joined,
+                        "accepted": st["counts"].get("accepted", 0)})
     return {"stacks": out}
 
 
@@ -319,6 +323,7 @@ def rig_snapshot_for(who: dict, rig_id: int | None) -> dict | None:
 @router.post("/{stack_id}/join")
 def join_stack(stack_id: str, body: JoinBody | None = None, who: dict = Depends(current_member)):
     s = _open(stack_id)
+    _require_active_party(s.m.get("party_id"), who.get("id"))
     try:
         return s.join(who["id"], who["name"], rig=rig_snapshot_for(who, (body or JoinBody()).rig_id))
     except SessionError as exc:
@@ -497,6 +502,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     if ftype in CAL_KINDS:
         # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
         # rebuilt once, CAL_DEBOUNCE_S after the last frame (or right before the next light), not per file.
+        _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
         info = upload_calibration(stack_id, ftype, [file], rig, who, defer=True, rig_id=rig_id)
         return {"sub": {"id": f"cal-{ftype}-{info['frames'][ftype]}", "status": "calibration", "frame_type": ftype,
                         "filename": file.filename}, "calibration": info}
@@ -506,6 +512,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
         raise HTTPException(409, "you left this party; rejoin to add subs")
+    _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
     if ASYNC_INGEST:
         return _ingest_async(stack_id, file, rig, rig_id, who, upload_id)
     return _ingest_sync(stack_id, file, rig, rig_id, who, upload_id)
@@ -681,6 +688,7 @@ def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_m
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
         raise HTTPException(409, "you left this party; rejoin to add subs")
+    _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
     ftype = (body.frame_type or "light").strip().lower()
     if ftype != "light" and ftype not in CAL_KINDS:
         raise HTTPException(422, f"frame_type must be light or one of {sorted(CAL_KINDS)}")
@@ -705,6 +713,8 @@ def stream_start(stack_id: str, body: StreamStart, who: dict = Depends(current_m
 
 @router.put("/{stack_id}/subs/stream/{token}")
 async def stream_append(stack_id: str, token: str, request: Request, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
     data, meta = _stream_paths(stack_id, who, token)
     if not meta.exists() or json.loads(meta.read_text()).get("member") != str(who["id"]):
         raise HTTPException(404, "no such upload")
@@ -1662,6 +1672,7 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     rig = _require_rig(rig)
     s = _open(stack_id)
     _member_of(s, who)
+    _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
     if rig_id:  # the member's database rig (404 if it isn't theirs): the same key its lights get (plan F2)
         rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id"))
     if s.frames_cleared():  # raw retention: the old frames are gone, a rebuild would drop them from the master
@@ -2256,27 +2267,161 @@ def get_palette_output(stack_id: str, name: str, kind: str, who: dict = Depends(
 
 # ---------------------------------------------------------------- downloads (every member, every master)
 def party_member(party_id: int | None, user_id: str) -> bool:
-    """Is this user in the Star Party (present or left; they still own their share of the masters)?"""
+    """Active members only. Pending, denied, and people who left do not count."""
     if party_id is None:
         return False
     try:
-        from sqlalchemy import select
-
+        pid, uid = int(party_id), int(user_id)
+    except (TypeError, ValueError):
+        return False
+    try:
         from .db import session
-        from .models import PartyMember
+        from .models import Party
+        from .party_access import is_active_member
 
         with session() as db:
-            return db.scalar(select(PartyMember.id).where(PartyMember.party_id == int(party_id),
-                                                         PartyMember.user_id == int(user_id))) is not None
-    except Exception:  # no database (engine-only deployments, tests) or a non-numeric user id
+            party = db.get(Party, pid)
+            if party is None:
+                return False
+            if uid == party.host_user_id:
+                return True
+            from sqlalchemy import select
+
+            from .models import PartyMember
+
+            member = db.scalar(select(PartyMember).where(
+                PartyMember.party_id == pid, PartyMember.user_id == uid))
+            return is_active_member(member)
+    except Exception:
         return False
+
+
+def _party_db(party_id, user_id):
+    """(party, user id) or (None, None) when this is not a database party.
+
+    A non-numeric user id, or a party id with no row, is a legacy stack. Database
+    errors are not swallowed: the caller turns them into 503.
+    """
+    if party_id is None:
+        return None, None
+    try:
+        pid = int(party_id)
+    except (TypeError, ValueError):
+        return None, None
+    from .db import session
+    from .models import Party
+
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        # Engine tests use names ("amy") as member ids. Real accounts are integers.
+        return None, None
+    with session() as db:
+        party = db.get(Party, pid)
+        if party is None:
+            return None, None
+        db.expunge(party)
+        return party, uid
+
+
+def _require_active_party(party_id, user_id) -> None:
+    """A real party requires an active member. Legacy stacks with no party row are unchanged."""
+    try:
+        party, uid = _party_db(party_id, user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Party membership could not be checked.") from exc
+    if party is None:
+        return
+    from .db import session
+    from .party_access import enforce_party_right
+
+    try:
+        with session() as db:
+            enforce_party_right(db, party.id, uid, "view")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Party membership could not be checked.") from exc
+
+
+def _require_stack_officer(party_id, user_id) -> None:
+    """Opening a stack on a real party is host or co-host only."""
+    try:
+        party, uid = _party_db(party_id, user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Party membership could not be checked.") from exc
+    if party is None:
+        return
+    from sqlalchemy import select
+
+    from .db import session
+    from .models import PartyMember
+    from .party_access import effective_role, is_active_member
+
+    try:
+        with session() as db:
+            party = db.get(type(party), party.id)
+            if uid == party.host_user_id:
+                return
+            member = db.scalar(select(PartyMember).where(
+                PartyMember.party_id == party.id, PartyMember.user_id == uid))
+            if is_active_member(member) and effective_role(party, member, uid) == "co-host":
+                return
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Party membership could not be checked.") from exc
+    raise HTTPException(403, "Only the host or a co-host can open a stack for this party.")
+
+
+def _stack_listed_for(party_id, user_id) -> bool:
+    """Legacy stacks stay listed. A real party is listed for active members, and a public one for any signed-in caller."""
+    try:
+        party, uid = _party_db(party_id, user_id)
+    except HTTPException:
+        return False
+    except Exception:
+        return False
+    if party is None:
+        return True
+    if (party.visibility or "public") == "public":
+        return True
+    return party_member(party.id, uid)
+
+
+def _enforce_party_right(party_id, user_id, right: str) -> None:
+    """Upload, download, and publish follow the active role. Fail closed for a real party."""
+    try:
+        party, uid = _party_db(party_id, user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Party membership could not be checked.") from exc
+    if party is None:
+        return
+    from .db import session
+    from .party_access import enforce_party_right
+
+    try:
+        with session() as db:
+            enforce_party_right(db, party.id, uid, right)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Party membership could not be checked.") from exc
 
 
 def _can_download(s: StackSession, who: dict) -> None:
     if who["id"] in s.m["members"] or party_member(s.m.get("party_id"), who["id"]):
+        _enforce_party_right(s.m.get("party_id"), who.get("id"), "download")
         return
     # A stack retired when the host changed the party's target stays downloadable by that party's members.
     if s.m.get("retired_party_id") is not None and party_member(s.m.get("retired_party_id"), who["id"]):
+        _enforce_party_right(s.m.get("retired_party_id"), who.get("id"), "download")
         return
     raise HTTPException(403, "Only members of this Star Party can download its masters")
 

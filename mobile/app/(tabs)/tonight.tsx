@@ -5,6 +5,7 @@ import { useFocusEffect } from "expo-router";
 import { api, ApiError, getToken, setToken } from "../../src/api";
 import { colors, font } from "../../src/theme";
 import { TonightSkyCard } from "../../src/TonightSkyCard";
+import { FramingLockCard } from "../../src/phase2/cards";
 import { withV5 } from "../../src/v5/withV5";
 
 function Tonight() {
@@ -13,6 +14,7 @@ function Tonight() {
   const [subs, setSubs] = useState<any[]>([]);
   const [notes, setNotes] = useState<any[]>([]);
   const [partyId, setPartyId] = useState<number | null>(null);
+  const [framing, setFraming] = useState<any>(null);
   const [error, setError] = useState("");
   const load = useCallback(async function loadNight(retried = false): Promise<void> {
     const token = await getToken();
@@ -29,7 +31,14 @@ function Tonight() {
       setMe(profile);
       setSubs(mine.subs);
       setNotes(notifications.notifications.slice(0, 3));
-      api("/api/parties?status=active").then((p) => setPartyId(p.parties?.[0]?.id ?? null)).catch(() => {});
+      api("/api/parties?status=active").then(async (p) => {
+        const first = p.parties?.[0];
+        setPartyId(first?.id ?? null);
+        if (first?.id) {
+          const room = await api(`/api/parties/${first.id}`);
+          setFraming(room.party?.framing ?? null);
+        } else setFraming(null);
+      }).catch(() => {});
       setError("");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -71,6 +80,7 @@ function Tonight() {
         </View>
       ) : null}
       <TonightSkyCard partyId={partyId} />
+      <FramingLockCard framing={framing} />
       <Text style={styles.h2}>Master updates</Text>
       {notes.length === 0 ? <Text style={styles.muted}>When a shared master is rebuilt, it shows up here and as a notification.</Text> : notes.map((note) => (
         <Link key={note.id} href="/party" asChild>

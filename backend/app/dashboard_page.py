@@ -20,10 +20,10 @@ FCOL = {
 }
 _STATUS_COLOR = {"imaging": "var(--acc)", "uploading": "var(--pri)", "idle": "var(--ink3)", "offline": "var(--line2)"}
 _NAV = (
-    ("moon", "Tonight", "", "/tonight"),
+    ("moon", "Tonight", "", "/host/tonight"),
     ("sky", "Sky", "", "/static/host/sky.html"),
     ("bortle", "Bortle", "", "/static/host/bortle.html"),
-    ("vote", "Vote", "", "/party/vote"),
+    ("vote", "Vote", "", "/host/vote"),
     ("live", "Live", "on", "/dashboard"),
     ("array", "Telescopes / Array", "", "/asiair"),
     ("quality", "Quality", "off", ""),
@@ -682,7 +682,7 @@ html.native-caption .caption{{visibility:hidden}}
 <div class="win"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
 <div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<span class="sp"></span>{_caption()}</div>
 <div class="side"><div class="brand"><div class="bm">{_ic("star", 2)}</div><div><b>Star Party</b><span>Host app</span></div></div>
-<div class="pty"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></div>
+<a class="pty" href="/host/party-settings" data-testid="party-switcher" style="text-decoration:none;color:inherit"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></a>
 <div class="nav">{nav}</div>
 <div class="sfoot"><button type="button" class="nv" id="night-toggle" data-testid="night-vision" aria-pressed="{str(red).lower()}"><i></i>Night vision<span class="tg"></span></button>
 <div class="me">{_avatar({"name": view["host_name"], "photo": view["rigs"][0]["photo"] if view["rigs"] else "", "host": True}, 30, assets)}<div><div class="t">{_e(view["host_name"])}</div><div class="s">{_e(view["host_detail"])}</div></div></div></div></div>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
@@ -60,6 +61,19 @@ class CreatePartyBody(BaseModel):
     tz_offset_min: int | None = None  # the device's Date.getTimezoneOffset(): the default name uses its local date
     voting: bool = False  # True: open a vote (the host's pick, if any, is on the ballot with suggestions)
     vote_hours: float = 3.0
+    visibility: str | None = None  # public | invite | unlisted
+    max_rigs: int | None = Field(default=None, ge=1, le=500)
+    join_approval: bool | None = None
+    voting_policy: str | None = Field(default=None, max_length=4000)
+    acquisition_policy: str | None = Field(default=None, max_length=4000)
+    export_policy: str | None = Field(default=None, max_length=4000)
+    tie_break: str | None = None
+    session_starts_at: datetime | None = None
+    session_ends_at: datetime | None = None
+    remote_control: bool | None = None
+    max_spectators: int | None = Field(default=None, ge=0, le=500)
+    waitlist_enabled: bool | None = None
+    cohost_can_approve: bool | None = None
 
 
 class PatchPartyBody(BaseModel):
@@ -83,6 +97,62 @@ class ReadBody(BaseModel):
 
 class LeaveBody(BaseModel):
     remove_subs: bool = False  # default: subs stay in the shared stack
+
+
+class JoinAccessBody(BaseModel):
+    accept_terms: bool = False
+    role: str = "contributor"
+
+
+class AccessBody(BaseModel):
+    visibility: str | None = None
+    max_rigs: int | None = Field(default=None, ge=1, le=500)
+    join_approval: bool | None = None
+    voting_policy: str | None = Field(default=None, max_length=4000)
+    acquisition_policy: str | None = Field(default=None, max_length=4000)
+    export_policy: str | None = Field(default=None, max_length=4000)
+    tie_break: str | None = None
+    session_starts_at: datetime | None = None
+    session_ends_at: datetime | None = None
+    remote_control: bool | None = None
+    max_spectators: int | None = Field(default=None, ge=0, le=500)
+    waitlist_enabled: bool | None = None
+    cohost_can_approve: bool | None = None
+
+
+class RoleBody(BaseModel):
+    role: str
+
+
+class ReviewBody(BaseModel):
+    decision: str  # approve | deny
+    role: str | None = None
+
+
+class VetoBody(BaseModel):
+    nomination_id: int
+    reason: str = ""
+
+
+class FramingBody(BaseModel):
+    ra: float
+    dec: float
+    reference_field: str = Field(min_length=2, max_length=160)
+    rotation_deg: float = 0
+    mosaic_tile: str | None = Field(default=None, max_length=80)
+    filters: list[str] | None = None
+    note: str | None = Field(default=None, max_length=500)
+    force: bool = False
+    command: bool = False
+
+
+def _access_fields(body) -> dict:
+    keys = (
+        "visibility", "max_rigs", "join_approval", "voting_policy", "acquisition_policy",
+        "export_policy", "tie_break", "session_starts_at", "session_ends_at", "remote_control",
+        "max_spectators", "waitlist_enabled", "cohost_can_approve",
+    )
+    return {key: getattr(body, key) for key in keys if getattr(body, key, None) is not None}
 
 
 class LocationBody(BaseModel):
@@ -197,8 +267,11 @@ def create_new_party(body: CreatePartyBody, request: Request):
         spec = _target_spec(body.target)
         if spec is None and not body.voting:
             raise HTTPException(status_code=400, detail="Pick a target, or start a vote.")
-        party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name,
-                             tz_offset_min=body.tz_offset_min)
+        try:
+            party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name,
+                                 tz_offset_min=body.tz_offset_min, access=_access_fields(body) or None)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {**party_payload(db, party, viewer), "is_member": True}
     finally:
         db.close()
@@ -267,10 +340,14 @@ def current_party(request: Request):
 
 
 @router.get("/api/parties")
-def list_parties(request: Request, status: str = "active"):
+def list_parties(request: Request, status: str = "active", q: str = ""):
     """Default (Nov 22 2026): only ACTIVE parties the caller hosts or belongs to (idle ones auto-end first);
-    signed out: none. status=open (voting or live), closed, or all: every party, as before."""
+    signed out: none. status=open (voting or live), closed, or all: every party, as before.
+
+    Unlisted parties are left out of open, closed, and all, and out of ``q`` search. The caller's own
+    active list still includes an unlisted party they host. Open any party by its id."""
     from .models import PartyMember
+    from .party_access import active_filter
     from .party_logic import auto_end_if_idle, party_members, stack_activity
 
     db = session()
@@ -279,8 +356,8 @@ def list_parties(request: Request, status: str = "active"):
         if status == "active":
             if viewer is None:
                 return {"parties": []}
-            mine_ids = set(db.scalars(select(PartyMember.party_id).where(PartyMember.user_id == viewer.id,
-                                                                         PartyMember.left_at.is_(None))).all())
+            mine_ids = set(db.scalars(select(PartyMember.party_id).where(
+                PartyMember.user_id == viewer.id, PartyMember.left_at.is_(None), active_filter())).all())
             rows = db.scalars(select(Party).where(Party.status != "closed",
                                                   (Party.host_user_id == viewer.id) | Party.id.in_(mine_ids or {-1}))
                               .order_by(Party.id.desc())).all()
@@ -298,13 +375,22 @@ def list_parties(request: Request, status: str = "active"):
             query = query.where(Party.status.in_(("voting", "live")))
         elif status == "closed":
             query = query.where(Party.status == "closed")
+        from .party_access import listed
+
         rows = db.scalars(query).all()
         mine = set()
         if viewer is not None:
-            mine = set(db.scalars(select(PartyMember.party_id).where(PartyMember.user_id == viewer.id,
-                                                                     PartyMember.left_at.is_(None))).all())
+            mine = set(db.scalars(select(PartyMember.party_id).where(
+                PartyMember.user_id == viewer.id, PartyMember.left_at.is_(None), active_filter())).all())
+        needle = (q or "").strip().lower()
         out = []
         for row in rows:
+            if not listed(row, viewer, mine):
+                continue
+            if needle:
+                blob = " ".join(str(part) for part in (row.name, row.night_label, row.target_label, row.id) if part)
+                if needle not in blob.lower():
+                    continue
             payload = party_payload(db, row, viewer)
             members = party_members(db, row)
             payload["is_member"] = bool(viewer and (row.id in mine or row.host_user_id == viewer.id))
@@ -375,6 +461,7 @@ def nominate(party_id: int, body: NominateBody, request: Request):
         party = _party_or_404(db, party_id)
         if party.status != "voting":
             raise HTTPException(status_code=400, detail="Voting is closed.")
+        _require_right(db, party, viewer, "nominate")
         name, ra, dec = _resolve_target(body)
         existing = db.scalars(select(Nomination).where(Nomination.party_id == party.id)).all()
         for item in existing:
@@ -395,6 +482,7 @@ def cast_vote(party_id: int, body: VoteBody, request: Request):
         party = _party_or_404(db, party_id)
         if party.status != "voting":
             raise HTTPException(status_code=400, detail="Voting is closed.")
+        _require_right(db, party, viewer, "vote")
         nomination = db.get(Nomination, body.nomination_id)
         if nomination is None or nomination.party_id != party.id:
             raise HTTPException(status_code=404, detail="That target is not on tonight's list.")
@@ -443,10 +531,26 @@ def end_now(party_id: int, request: Request):
         db.close()
 
 
+def _require_right(db, party: Party, viewer: User, right: str) -> None:
+    from .party_access import allows, effective_role
+
+    member = party_member(db, party, viewer)
+    if member is None:
+        raise HTTPException(status_code=403, detail="Join the party first.")
+    role = effective_role(party, member, viewer.id)
+    if right == "approve" and role == "co-host" and getattr(party, "cohost_can_approve", True) is False:
+        raise HTTPException(status_code=403, detail="The host has not let co-hosts approve joiners.")
+    if not allows(role, right):
+        from .party_access import _RIGHT_DENIED
+
+        raise HTTPException(status_code=403, detail=_RIGHT_DENIED.get(right, "Your role can't do that."))
+
+
 @router.post("/api/parties/{party_id}/join")
-def join_now(party_id: int, request: Request):
+def join_now(party_id: int, request: Request, body: JoinAccessBody | None = None):
     from .party_logic import join_party
 
+    body = body or JoinAccessBody()
     with session() as db:
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
@@ -454,17 +558,213 @@ def join_now(party_id: int, request: Request):
             raise HTTPException(status_code=409, detail="This party is over.")
         before = party_member(db, party, viewer)
         since = _last_message_id(db, party.id)
-        member = join_party(db, party, viewer)
-        if before is None and viewer.id != party.host_user_id:
+        try:
+            member = join_party(db, party, viewer, accept_terms=body.accept_terms, role=body.role)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        pending = (member.join_status or "active") != "active"
+        if before is None and not pending and viewer.id != party.host_user_id:
             db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=f"{viewer.display_name} joined the party."))
             db.commit()
-        out = {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat()}
+        out = {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat(),
+               "status": member.join_status or "active", "role": member.role or "contributor"}
         event = _members_event(db, party)
         out["members"] = event["members"]
         out["member_count"] = event["member_count"]
         _publish_since(db, party, since)
     hub.publish(party_id, event)
     return out
+
+
+@router.patch("/api/parties/{party_id}/access")
+def patch_access(party_id: int, body: AccessBody, request: Request):
+    from .party_access import apply_access, others_have_joined
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can change party access.")
+        fields = _access_fields(body)
+        # Empty string clears a policy. Distinguish "not sent" (None) from "clear" ("").
+        for key in ("voting_policy", "acquisition_policy", "export_policy"):
+            if key in body.model_fields_set:
+                fields[key] = getattr(body, key)
+        if not fields:
+            raise HTTPException(status_code=400, detail="Nothing to change.")
+        try:
+            apply_access(party, fields, locked=others_have_joined(db, party))
+        except ValueError as exc:
+            code = 409 if "before anyone joins" in str(exc) else 400
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+        db.commit()
+        db.refresh(party)
+        return {**party_payload(db, party, viewer), "is_member": True}
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/members/{user_id}/role")
+def set_member_role(party_id: int, user_id: int, body: RoleBody, request: Request):
+    from .models import PartyMember
+    from .party_access import IMAGING_ROLES, allows, capacity_of, effective_role, imaging_count
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_right(db, party, viewer, "approve")
+        role = (body.role or "").strip().lower()
+        if role not in {"co-host", "contributor", "spectator"}:
+            raise HTTPException(status_code=400, detail="Role is co-host, contributor, or spectator.")
+        actor = effective_role(party, party_member(db, party, viewer), viewer.id)
+        if role == "co-host" and not allows(actor, "settings"):
+            raise HTTPException(status_code=403, detail="Only the host can name a co-host.")
+        if user_id == party.host_user_id:
+            raise HTTPException(status_code=403, detail="The host keeps the host role.")
+        member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user_id,
+                                                     PartyMember.left_at.is_(None)))
+        if member is None or (member.join_status or "active") != "active":
+            raise HTTPException(status_code=404, detail="That person is not in the party.")
+        previous = effective_role(party, member, user_id)
+        if role in IMAGING_ROLES and previous not in IMAGING_ROLES and imaging_count(db, party) >= capacity_of(party):
+            raise HTTPException(status_code=409, detail=f"This party is at capacity ({capacity_of(party)} imaging rigs).")
+        member.role = role
+        user = db.get(User, user_id)
+        db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
+                            body=f"{viewer.display_name} set {user.display_name if user else 'a member'} to {role}."))
+        db.commit()
+        return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/members/{user_id}/review")
+def review_join(party_id: int, user_id: int, body: ReviewBody, request: Request):
+    from .models import PartyMember, utcnow
+    from .party_access import IMAGING_ROLES, capacity_of, effective_role, imaging_count
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_right(db, party, viewer, "approve")
+        decision = (body.decision or "").strip().lower()
+        if decision not in {"approve", "deny"}:
+            raise HTTPException(status_code=400, detail="Decision is approve or deny.")
+        member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user_id))
+        if member is None or (member.join_status or "") != "pending":
+            raise HTTPException(status_code=404, detail="No one is waiting with that id.")
+        user = db.get(User, user_id)
+        if decision == "deny":
+            member.join_status = "denied"
+            member.left_at = utcnow()
+            db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
+                                body=f"{viewer.display_name} declined {user.display_name if user else 'a request'}."))
+            db.commit()
+            return {"status": "denied", "user_id": user_id}
+        role = (body.role or member.role or "contributor").strip().lower()
+        if role not in {"co-host", "contributor", "spectator"}:
+            raise HTTPException(status_code=400, detail="Role is co-host, contributor, or spectator.")
+        if role == "co-host" and viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can name a co-host.")
+        previous = effective_role(party, member, user_id)
+        if role in IMAGING_ROLES and previous not in IMAGING_ROLES and imaging_count(db, party) >= capacity_of(party):
+            raise HTTPException(status_code=409, detail=f"This party is at capacity ({capacity_of(party)} imaging rigs).")
+        # A pending contributor is not imaging yet, so capacity counts the people already in.
+        if role in IMAGING_ROLES and imaging_count(db, party) >= capacity_of(party):
+            raise HTTPException(status_code=409, detail=f"This party is at capacity ({capacity_of(party)} imaging rigs).")
+        member.role = role
+        member.join_status = "active"
+        member.left_at = None
+        name = user.display_name if user else "A member"
+        db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=f"{name} joined the party as {role}."))
+        db.commit()
+        return {"status": "active", "role": role, "user_id": user_id}
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/veto")
+def veto_nomination(party_id: int, body: VetoBody, request: Request):
+    from .party_access import record_veto
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can veto, and only with a reason.")
+        nomination = db.get(Nomination, body.nomination_id)
+        if nomination is None or nomination.party_id != party.id:
+            raise HTTPException(status_code=404, detail="That target is not on tonight's list.")
+        try:
+            record_veto(db, party, viewer, nomination, body.reason)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db.commit()
+        return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/framing")
+def get_framing(party_id: int, request: Request):
+    from .party_access import framing_state
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party to see the framing lock.")
+        state = framing_state(db, party.id)
+        return {"framing": state, "suggested": True, "forced": False, "asiair": "read-only", "remote_control": False,
+                "viewer_id": viewer.id if viewer else None}
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/framing")
+def post_framing(party_id: int, body: FramingBody, request: Request):
+    from .party_access import write_framing
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can change the framing lock.")
+        if party.status == "closed":
+            raise HTTPException(status_code=409, detail="This party is over.")
+        try:
+            write_framing(db, party, viewer, body.model_dump(), announce=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db.commit()
+        db.refresh(party)
+        return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/publish")
+def publish_party(party_id: int, request: Request):
+    """Record that this role may publish. Does not run a pipeline or talk to a mount."""
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_right(db, party, viewer, "publish")
+        db.add(PartyMessage(
+            party_id=party.id, user_id=None, kind="system",
+            body=f"{viewer.display_name} published under the export terms. The ASIAIR stays read-only.",
+        ))
+        db.commit()
+        return {"ok": True, "remote_control": False, "asiair": "read-only"}
+    finally:
+        db.close()
 
 
 @router.post("/api/parties/{party_id}/leave")

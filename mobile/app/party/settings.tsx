@@ -1,0 +1,125 @@
+// Party settings. Opens from the party switcher (the party list), not a sidebar item.
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import { api } from "../../src/api";
+import { TermsCard } from "../../src/phase2/cards";
+import { colors, font } from "../../src/theme";
+import { withV5 } from "../../src/v5/withV5";
+
+const VIS = [
+  ["public", "Public", "Listed in search. Anyone can ask to join."],
+  ["unlisted", "Unlisted", "Hidden from search and listings. Open it with the code."],
+  ["invite", "Invite-only", "The host approves every joiner."],
+] as const;
+
+function PartySettings() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const router = useRouter();
+  const [party, setParty] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [voting, setVoting] = useState("");
+  const [acquisition, setAcquisition] = useState("");
+  const [exp, setExp] = useState("");
+  const load = useCallback(async () => {
+    if (!id) return;
+    try {
+      const body = await api(`/api/parties/${encodeURIComponent(String(id))}`);
+      const next = body.party || body;
+      setParty(next);
+      setVoting(next.terms?.voting_policy || "");
+      setAcquisition(next.terms?.acquisition_policy || "");
+      setExp(next.terms?.export_policy || "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load settings.");
+    }
+  }, [id]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  async function save(patch: Record<string, unknown>) {
+    setError("");
+    try {
+      const next = await api(`/api/parties/${party.id}/access`, { method: "PATCH", body: JSON.stringify(patch) });
+      setParty(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save.");
+    }
+  }
+
+  async function review(userId: number, decision: "approve" | "deny") {
+    await api(`/api/parties/${party.id}/members/${userId}/review`, { method: "POST", body: JSON.stringify({ decision }) });
+    load();
+  }
+
+  if (!party) {
+    return <View style={styles.screen}><Text style={styles.title}>Party settings</Text><Text style={styles.muted}>{error || "Loading…"}</Text></View>;
+  }
+  const access = party.access || {};
+  const cap = access.capacity || {};
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} testID="party-settings">
+      <Stack.Screen options={{ title: "Party settings" }} />
+      <Text style={styles.kicker}>HOST ONLY · FROM THE PARTY SWITCHER</Text>
+      <Text style={styles.title}>{party.name || "Party settings"}</Text>
+      <Text style={styles.muted}>Code {access.code || `P${party.id}`} · {cap.rigs_used ?? party.imaging_rigs ?? 1} of {cap.rigs ?? party.max_rigs ?? 12} rigs · ASIAIR read-only</Text>
+      <Text style={styles.label}>Visibility</Text>
+      <View style={{ gap: 8 }}>
+        {VIS.map(([key, title, copy]) => (
+          <Pressable key={key} onPress={() => save({ visibility: key })} testID={`visibility-${key}`}
+            style={[styles.opt, party.visibility === key && styles.on]}>
+            <Text style={styles.optTitle}>{title}</Text>
+            <Text style={styles.muted}>{copy}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <TermsCard terms={{ ...party.terms, voting_policy: voting, acquisition_policy: acquisition, export_policy: exp }} />
+      {party.is_host ? (
+        <View>
+          <Text style={styles.label}>Voting policy</Text>
+          <TextInput style={styles.input} value={voting} onChangeText={setVoting} placeholder="One vote each" placeholderTextColor={colors.ink3} />
+          <Text style={styles.label}>Acquisition policy</Text>
+          <TextInput style={styles.input} value={acquisition} onChangeText={setAcquisition} placeholder="How frames are taken" placeholderTextColor={colors.ink3} />
+          <Text style={styles.label}>Export / data-use policy</Text>
+          <TextInput style={styles.input} value={exp} onChangeText={setExp} placeholder="Who may share the stack" placeholderTextColor={colors.ink3} />
+          <Pressable style={styles.btn} onPress={() => save({ voting_policy: voting, acquisition_policy: acquisition, export_policy: exp })} testID="save-terms">
+            <Text style={styles.btnText}>Save terms</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      <Text style={styles.label}>Waiting to join</Text>
+      {(access.join_requests || []).length === 0 ? <Text style={styles.muted}>No one is waiting.</Text> : null}
+      {(access.join_requests || []).map((person: any) => (
+        <View key={person.user_id} style={styles.opt} testID="join-request">
+          <Text style={styles.optTitle}>{person.display_name} · {person.role}</Text>
+          {party.is_host || party.rights?.approve ? (
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+              <Pressable onPress={() => review(person.user_id, "deny")}><Text style={styles.muted}>Deny</Text></Pressable>
+              <Pressable onPress={() => review(person.user_id, "approve")} testID="approve-request"><Text style={styles.link}>Approve</Text></Pressable>
+            </View>
+          ) : null}
+        </View>
+      ))}
+      {error ? <Text style={styles.err}>{error}</Text> : null}
+      <Pressable onPress={() => router.back()} style={{ marginTop: 16 }}><Text style={styles.link}>Back</Text></Pressable>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: "transparent" },
+  kicker: { color: colors.pri, fontFamily: font.b, fontSize: 11, letterSpacing: 1 },
+  title: { color: colors.ink, fontFamily: font.b, fontSize: 28, marginTop: 4 },
+  label: { color: colors.ink3, fontFamily: font.b, fontSize: 12, marginTop: 14, marginBottom: 6, letterSpacing: 0.6 },
+  muted: { color: colors.ink3, fontFamily: font.r, fontSize: 13 },
+  opt: { borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, backgroundColor: colors.glass2 },
+  on: { borderColor: colors.pri },
+  optTitle: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
+  input: { backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, padding: 12, fontFamily: font.r },
+  btn: { marginTop: 12, backgroundColor: colors.pri, borderRadius: 24, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  btnText: { color: colors.priInk, fontFamily: font.b },
+  link: { color: colors.acc, fontFamily: font.b },
+  err: { color: colors.err, marginTop: 8, fontFamily: font.r },
+});
+
+export default withV5(PartySettings, { art: "app" });

@@ -122,7 +122,8 @@ def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -
 
 
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
-                 vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None) -> Party:
+                 vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None,
+                 access: dict | None = None) -> Party:
     """A new party, alongside any others. With a target and no vote it goes live on that field at once;
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
@@ -132,7 +133,11 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
                   latitude=host.latitude, longitude=host.longitude)
     db.add(party)
     db.flush()
-    db.add(PartyMember(party_id=party.id, user_id=host.id))
+    db.add(PartyMember(party_id=party.id, user_id=host.id, role="host", join_status="active"))
+    if access:
+        from .party_access import apply_access
+
+        apply_access(party, access, locked=False)
     if target and not voting:
         record = target_for_field(db, target["name"], target["ra"], target["dec"])
         party.status = "live"
@@ -142,6 +147,12 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
         db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
                             body=f"{host.display_name} started a party on {target['name']}. "
                                  "Subs uploaded here stack into this party's master."))
+        from .party_access import write_framing
+
+        write_framing(db, party, host, {
+            "ra": target["ra"], "dec": target["dec"], "reference_field": target["name"],
+            "rotation_deg": 0, "filters": [],
+        }, announce=True)
     else:
         _seed_suggestions(db, party, target)
         db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
@@ -185,6 +196,13 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
                  " new subs start a fresh stack on the new field.")
     elif was_voting:
         note += " Voting is closed."
+    from .party_access import write_framing
+
+    write_framing(db, party, user, {
+        "ra": target["ra"], "dec": target["dec"], "reference_field": target["name"],
+        "rotation_deg": 0, "filters": [],
+    }, announce=False)
+    note += " Suggested framing was updated (not a command). The ASIAIR stays read-only."
     db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=note))
     db.commit()
     db.refresh(party)
@@ -291,7 +309,30 @@ def close_voting(db: Session, party: Party) -> Party:
             .group_by(Vote.nomination_id)
         ).all()
     )
-    winner = max(nominations, key=lambda item: (counts.get(item.id, 0), -item.id))
+    from .party_access import member_fovs, pick_winner, shared_sites, vetoed_ids, write_framing
+    from .party_score import score_candidate
+
+    blocked = vetoed_ids(db, party.id)
+    sites = shared_sites(db, party)
+    fovs = member_fovs(db, party)
+    ranked = []
+    by_id = {}
+    for item in nominations:
+        by_id[item.id] = item
+        scored = score_candidate(item.ra, item.dec, sites, fovs)
+        total = scored.get("total") or 0
+        ranked.append({
+            "id": item.id,
+            "votes": counts.get(item.id, 0),
+            "score": total,
+            "total": total,
+            "average": scored.get("average") if scored.get("average") is not None else total,
+            "user_id": item.user_id,
+            "vetoed": item.id in blocked,
+        })
+    from .party_access import DEFAULT_TIE_BREAK
+
+    winner = by_id[pick_winner(ranked, getattr(party, "tie_break", None) or DEFAULT_TIE_BREAK, party.host_user_id)["id"]]
     target = _target_for_nomination(db, winner)
     party.status = "live"
     party.winning_nomination_id = winner.id
@@ -304,6 +345,10 @@ def close_voting(db: Session, party: Party) -> Party:
             body=f"Voting closed. Tonight is {winner.name}. Subs that plate-solve onto this field join the party master.",
         )
     )
+    write_framing(db, party, None, {
+        "ra": winner.ra, "dec": winner.dec, "reference_field": winner.name,
+        "rotation_deg": 0, "filters": [],
+    }, announce=True)
     db.commit()
     db.refresh(party)
     return party
@@ -380,7 +425,8 @@ def note_master_updated(db: Session, target: Target) -> None:
         )
 
 
-def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer: User | None) -> dict:
+def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer: User | None,
+                       array: dict | None = None, vetoed: bool = False) -> dict:
     votes = db.scalar(select(func.count()).select_from(Vote).where(Vote.nomination_id == nomination.id)) or 0
     mine = None
     if viewer:
@@ -388,6 +434,11 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
     sky = None
     if viewer and viewer.latitude is not None and viewer.longitude is not None:
         sky = visibility(nomination.ra, nomination.dec, viewer.latitude, viewer.longitude)
+    score = None
+    if array is not None:
+        from .party_score import score_candidate
+
+        score = score_candidate(nomination.ra, nomination.dec, array.get("sites"), array.get("fovs"))
     return {
         "id": nomination.id,
         "name": nomination.name,
@@ -397,6 +448,9 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
         "mine": mine == nomination.id,
         "suggested": nomination.user_id is None,
         "visibility": sky,
+        "score": score,
+        "vetoed": vetoed,
+        "by_host": nomination.user_id == party.host_user_id,
     }
 
 
@@ -421,11 +475,23 @@ def _party_site(db: Session, party: Party) -> dict | None:
 
 
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
+    from .party_access import (
+        access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
+        needs_approval, rights_for, shared_sites, terms_payload, veto_payload, vetoed_ids,
+    )
+
+    blocked = vetoed_ids(db, party.id)
+    array = {"sites": shared_sites(db, party), "fovs": member_fovs(db, party)}
     nominations = db.scalars(select(Nomination).where(Nomination.party_id == party.id).order_by(Nomination.id)).all()
-    cards = [nomination_payload(db, party, item, viewer) for item in nominations]
-    leading = max(cards, key=lambda card: card["votes"])["id"] if cards else None
+    cards = [nomination_payload(db, party, item, viewer, array, item.id in blocked) for item in nominations]
+    open_cards = [card for card in cards if not card.get("vetoed")]
+    leading = max(open_cards, key=lambda card: ballot_key(card, party.host_user_id))["id"] if open_cards else None
     host = db.get(User, party.host_user_id)
     target = db.get(Target, party.target_id) if party.target_id else None
+    member = party_member(db, party, viewer) if viewer is not None else None
+    role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
+    terms = terms_payload(party)
+    ballots = sum(card["votes"] for card in cards)
     return {
         "id": party.id,
         "name": party_name(db, party),
@@ -439,7 +505,12 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "host": {"id": host.id, "display_name": host.display_name} if host else None,
         "is_host": bool(viewer and viewer.id == party.host_user_id),
         "nominations": cards,
-        "leading_id": leading,
+        "leading_id": leading if party.status == "voting" else (party.winning_nomination_id or leading),
+        "winning_nomination_id": party.winning_nomination_id,
+        "ballot": {
+            "phase": "leading" if party.status == "voting" else "winner",
+            "nomination_id": leading if party.status == "voting" else (party.winning_nomination_id or leading),
+        },
         "target_id": party.target_id,
         "viewer_location": (
             {"latitude": viewer.latitude, "longitude": viewer.longitude}
@@ -457,6 +528,21 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "target": _target_card(db, party, target, viewer),
         "member_count": member_count(db, party),
         "previous_stacks": retired_stacks(party.id),
+        "visibility": terms["visibility"],
+        "max_rigs": capacity_of(party),
+        "imaging_rigs": imaging_count(db, party),
+        "join_approval": needs_approval(party),
+        "tie_break": terms["tie_break"],
+        "session": terms["session"],
+        "terms": terms,
+        "access": access_summary(db, party),
+        "remote_control": False,
+        "asiair": "read-only",
+        "my_role": role,
+        "rights": rights_for(role) if role else None,
+        "framing": framing_state(db, party.id),
+        "vetoes": veto_payload(db, party.id),
+        "tally": {"ballots": ballots, "candidates": len(cards), "deadline": party.vote_closes_at.isoformat() if party.vote_closes_at else None},
     }
 
 
@@ -613,10 +699,12 @@ def party_members(db: Session, party: Party) -> list[dict]:
 def _party_members_basic(db: Session, party: Party) -> list[dict]:
     from .models import PartyMember
 
+    from .party_access import active_filter, effective_role
+
     rows = db.execute(
         select(PartyMember, User)
         .join(User, User.id == PartyMember.user_id)
-        .where(PartyMember.party_id == party.id, PartyMember.left_at.is_(None))
+        .where(PartyMember.party_id == party.id, PartyMember.left_at.is_(None), active_filter())
         .order_by(PartyMember.joined_at.asc(), PartyMember.id.asc())
     ).all()
     seen: set[int] = set()
@@ -628,10 +716,12 @@ def _party_members_basic(db: Session, party: Party) -> list[dict]:
         seen.add(user.id)
         from .bortle import bortle_card
 
+        role = effective_role(party, pm, user.id)
         entry = {
             "id": user.id,
             "display_name": user.display_name,
             "is_host": user.id == party.host_user_id,
+            "role": role,
             "joined_at": pm.joined_at.isoformat() if pm.joined_at else None,
             "bortle": bortle_card(user, public=True, session_bortle=pm.session_bortle),
         }
@@ -648,6 +738,7 @@ def _party_members_basic(db: Session, party: Party) -> list[dict]:
                 "id": host.id,
                 "display_name": host.display_name,
                 "is_host": True,
+                "role": "host",
                 "joined_at": party.created_at.isoformat() if party.created_at else None,
                 "bortle": bortle_card(host, public=True),
             }
@@ -657,11 +748,13 @@ def _party_members_basic(db: Session, party: Party) -> list[dict]:
 def member_count(db: Session, party: Party) -> int:
     from .models import PartyMember
 
+    from .party_access import active_filter
+
     n = db.scalar(select(func.count()).select_from(PartyMember)
-                  .where(PartyMember.party_id == party.id, PartyMember.left_at.is_(None))) or 0
+                  .where(PartyMember.party_id == party.id, PartyMember.left_at.is_(None), active_filter())) or 0
     host_in = db.scalar(select(PartyMember.id).where(PartyMember.party_id == party.id,
                                                      PartyMember.user_id == party.host_user_id,
-                                                     PartyMember.left_at.is_(None)))
+                                                     PartyMember.left_at.is_(None), active_filter()))
     return int(n) + (0 if host_in else 1)
 
 
@@ -844,17 +937,65 @@ SUBS_KEPT = "kept"
 SUBS_WITHDRAWN = "withdrawn"
 
 
-def join_party(db: Session, party: Party, user: User) -> "PartyMember":
+def join_party(db: Session, party: Party, user: User, *, accept_terms: bool = False,
+               role: str = "contributor") -> "PartyMember":
     from .models import PartyMember
+    from .party_access import (
+        IMAGING_ROLES, JOIN_ROLES, capacity_of, effective_role, imaging_count, is_active_member,
+        needs_approval, role_count, session_open, spectator_capacity, terms_required, waitlist_on,
+    )
 
+    chosen = "host" if user.id == party.host_user_id else (role or "contributor").strip().lower()
+    if chosen not in JOIN_ROLES and chosen != "host":
+        raise ValueError("Join as a contributor or a spectator.")
+    if user.id != party.host_user_id and not session_open(party):
+        raise ValueError("This party is outside its session window.")
     member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user.id))
+    if terms_required(party) and user.id != party.host_user_id and not accept_terms:
+        if member is None or member.terms_accepted_at is None:
+            raise ValueError("Accept the party terms to join.")
+    already = is_active_member(member)
+    already_imaging = bool(already and effective_role(party, member, user.id) in IMAGING_ROLES)
+    hold = False
+    if chosen == "spectator" and not (already and effective_role(party, member, user.id) == "spectator"):
+        if role_count(db, party, "spectator") >= spectator_capacity(party):
+            if already or not waitlist_on(party):
+                raise ValueError(f"This party is at spectator capacity ({spectator_capacity(party)}).")
+            hold = True
+    elif chosen in IMAGING_ROLES and not already_imaging and imaging_count(db, party) >= capacity_of(party):
+        if already or not waitlist_on(party):
+            raise ValueError(f"This party is at capacity ({capacity_of(party)} imaging rigs).")
+        hold = True
     if member is None:
-        member = PartyMember(party_id=party.id, user_id=user.id)
+        member = PartyMember(party_id=party.id, user_id=user.id, role=chosen, join_status="active")
         db.add(member)
     else:
         # Rejoining does not bring withdrawn subs back; it only lets new subs in.
         member.left_at = None
         member.subs_on_leave = None
+    if accept_terms:
+        member.terms_accepted_at = utcnow()
+    if user.id == party.host_user_id:
+        member.role = "host"
+        member.join_status = "active"
+    elif already:
+        current = effective_role(party, member, user.id)
+        upgrading = current == "spectator" and chosen in IMAGING_ROLES
+        if upgrading or hold:
+            # A spectator does not promote themselves. Capacity was checked above.
+            # The host's role route is what makes them a contributor.
+            member.role = chosen
+            member.join_status = "pending"
+        else:
+            # Same role, or a downgrade to spectator, stays active.
+            member.role = chosen
+            member.join_status = "active"
+    elif needs_approval(party) or hold:
+        member.role = chosen
+        member.join_status = "pending"
+    else:
+        member.role = chosen
+        member.join_status = "active"
     db.commit()
     db.refresh(member)
     return member
@@ -918,15 +1059,19 @@ def party_member(db: Session, party: Party, user: User | None):
 
     if user is None:
         return None
+    from .party_access import is_active_member
+
     member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user.id))
-    if member is not None and member.left_at is None:
+    if is_active_member(member):
         return member
     if user.id == party.host_user_id:
         if member is None:
-            member = PartyMember(party_id=party.id, user_id=user.id)
+            member = PartyMember(party_id=party.id, user_id=user.id, role="host", join_status="active")
             db.add(member)
         else:
             member.left_at = None
+            member.join_status = "active"
+            member.role = "host"
         db.commit()
         db.refresh(member)
         return member
