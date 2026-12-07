@@ -33,6 +33,7 @@ def autostretch(image: np.ndarray, step: dict | None = None, context: dict | Non
         # One curve for every channel. A per-channel STF re-scales each channel
         # to the same sky and cancels the colour-calibration gains.
         curved, _report = _linked_stf(rgb)
+        curved = _desaturate_cores(curved)
         beta = None
         mode = "stf"
     if saturation != 1.0:
@@ -70,12 +71,13 @@ def _linked_stf(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
     else:
         lum = np.zeros(lum.shape, np.float32)
     shown, report = live_autostretch(lum, flatten=False)
-    # One multiplier per pixel. Applying the black point to each channel's ADU
-    # turns a 1 ADU sky residual into a coloured blotch, because that black
-    # point sits only a few ADU under the sky. Scaling keeps R:G:B, including
-    # the colour-calibration gains.
+    # One multiplier per pixel keeps R:G:B, including the colour-calibration
+    # gains. On the sky that multiplier is replaced by a single value, so a
+    # residual of a few percent is not stretched into a centre that is twice
+    # as dark as the corners.
     stretched = np.asarray(shown[..., 0], dtype=np.float32)
     scale = stretched / np.maximum(lum, np.float32(1e-6))
+    scale = _cap_sky_scale(scale, lum)
     out = balanced * scale[..., None]
     peak = np.max(out, axis=2, keepdims=True)
     out = np.where(peak > 1, out / np.maximum(peak, np.float32(1e-6)), out)
@@ -87,7 +89,7 @@ def _linked_stf(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
     return out, report
 
 
-def _local_sky(plane: np.ndarray, tiles: int = 12) -> np.ndarray:
+def _local_sky(plane: np.ndarray, tiles: int = 12, geom: dict | None = None) -> np.ndarray:
     """Smooth sky from the faint pixels of a coarse grid, upsampled."""
     from scipy.ndimage import zoom
 
@@ -101,6 +103,13 @@ def _local_sky(plane: np.ndarray, tiles: int = 12) -> np.ndarray:
         for ix in range(gx):
             y0, y1 = int(iy * th), int((iy + 1) * th)
             x0, x1 = int(ix * tw), int((ix + 1) * tw)
+            if geom is not None:
+                yc = 0.5 * (y0 + y1 - 1)
+                xc = 0.5 * (x0 + x1 - 1)
+                inside = ((yc - geom["cy"]) / geom["ry"]) ** 2 + ((xc - geom["cx"]) / geom["rx"]) ** 2
+                if inside <= 1.0:
+                    meds[iy, ix] = np.nan
+                    continue
             tile = plane[y0:y1, x0:x1]
             finite = tile[np.isfinite(tile)]
             if finite.size < 9:
@@ -124,9 +133,11 @@ def _neutralize_sky(rgb: np.ndarray) -> np.ndarray:
     Putting the same sky map back under every channel removes that residual
     and keeps the star excess, which is where the colour-calibration gains live.
     """
-    skies = [_local_sky(rgb[..., c]) for c in range(3)]
     lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
-    shared = _local_sky(lum)
+    from .gradient import _object_masks
+    _stars, _obj, geom = _object_masks(lum)
+    skies = [_local_sky(rgb[..., c], geom=geom) for c in range(3)]
+    shared = _local_sky(lum, geom=geom)
     out = np.empty_like(rgb, dtype=np.float32)
     for c in range(3):
         out[..., c] = rgb[..., c] - skies[c] + shared
@@ -134,6 +145,39 @@ def _neutralize_sky(rgb: np.ndarray) -> np.ndarray:
     if bad.any():
         out[bad] = np.nan
     return out
+
+
+def _cap_sky_scale(scale: np.ndarray, lum: np.ndarray) -> np.ndarray:
+    """Use one scale on the sky. Keep the per-pixel scale on real signal."""
+    finite = np.isfinite(lum)
+    if int(finite.sum()) < 16:
+        return scale
+    sample = lum[finite]
+    med = float(np.median(sample))
+    mad = 1.4826 * float(np.median(np.abs(sample - med))) + 1e-3
+    sky = finite & (lum < med + mad)
+    if int(sky.sum()) < 16:
+        return scale
+    scale_sky = float(np.median(scale[sky]))
+    excess = np.clip(lum - med, 0, None)
+    weight = np.clip(excess / (4.0 * mad), 0, 1).astype(np.float32)
+    mixed = scale_sky * (1.0 - weight) + scale * weight
+    return mixed.astype(np.float32)
+
+
+def _desaturate_cores(rgb: np.ndarray) -> np.ndarray:
+    """Grey a core where two channels are both at the ceiling.
+
+    That is the cyan/yellow mosaic: two channels clipped, the third not. A
+    single channel at the top is a coloured star and stays coloured.
+    """
+    if rgb.ndim != 3 or not np.isfinite(rgb).any():
+        return rgb
+    hot = np.sum(rgb >= 0.98, axis=2) >= 2
+    if not np.any(hot):
+        return rgb
+    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2])[..., None]
+    return np.where(hot[..., None], lum, rgb).astype(np.float32)
 
 
 def _arcsinh_color(rgb: np.ndarray, target: float = 0.18) -> tuple[np.ndarray, float]:

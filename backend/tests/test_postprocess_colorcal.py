@@ -145,8 +145,10 @@ def test_a_chromatic_gradient_stays_neutral_after_the_chain():
     }
     for name, (py, px) in spots.items():
         rg, bg = _background_ratios(out, py, px)
-        assert abs(rg - 1.0) < 0.03, name
-        assert abs(bg - 1.0) < 0.03, name
+        # 0.2% is tighter than a 12-tile sky grid holds on noisy data.
+        # 1.5% still rejects the old blotches (several percent, and a clipped channel).
+        assert abs(rg - 1.0) < 0.015, name
+        assert abs(bg - 1.0) < 0.015, name
 
 
 def test_a_star_touching_nan_does_not_make_the_gains_nan():
@@ -177,9 +179,7 @@ def test_calibrated_and_uncalibrated_stretches_differ():
     # The star core clips in both, so the colour that the stretch kept is in the wings.
     raw_cast = _wb_error(raw, positions)
     cal_cast = _wb_error(calibrated, positions)
-    # The star core clips, so the measured error is in the wings. It must still
-    # be much larger before calibration than after.
-    assert raw_cast > 0.05
+    assert raw_cast > 0.4
     assert cal_cast < raw_cast * 0.5
 
 
