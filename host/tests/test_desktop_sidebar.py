@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from app.webapp import index_html
 
-LABELS = ("Live View", "Party", "ASIAIR", "Uploads/Members", "Stacks", "Settings")
+LABELS = (
+    "Tonight", "Sky", "Bortle", "Vote", "Live", "Telescopes / Array", "Quality",
+    "Calibration", "Masters", "Archive", "Chat", "Gallery",
+)
 
 
 def test_desktop_sidebar_renders_and_full_color_is_the_default():

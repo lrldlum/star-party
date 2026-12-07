@@ -231,6 +231,97 @@ def test_a_vetoed_candidate_never_leads_and_the_winner_waits_for_the_deadline(en
     assert closed["winning_nomination_id"] == popular or closed["ballot"]["nomination_id"] == popular
 
 
+def test_spectator_cannot_promote_themselves(env):
+    client, _old, auth, _Session, _ = env
+    made = _voting(client, auth, name="Ranks", visibility="invite", voting_policy="One vote.",
+                   acquisition_policy="Lights.", export_policy="Host shares.")
+    pid = made["id"]
+    amy = _user(env, "Amy")
+    assert client.post(f"/api/parties/{pid}/join", json={"accept_terms": True, "role": "spectator"}, headers=auth["Amy"]).json()["status"] == "pending"
+    assert client.post(f"/api/parties/{pid}/members/{amy}/review", json={"decision": "approve", "role": "spectator"}, headers=auth["Justin"]).status_code == 200
+    upgraded = client.post(f"/api/parties/{pid}/join", json={"accept_terms": True, "role": "contributor"}, headers=auth["Amy"])
+    assert upgraded.status_code == 200, upgraded.text
+    assert upgraded.json()["status"] == "pending"
+    assert upgraded.json()["role"] == "contributor"
+    room = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()
+    assert room["party"]["is_member"] is False
+    assert client.post(f"/api/parties/{pid}/members/{amy}/role", json={"role": "contributor"}, headers=auth["Justin"]).status_code == 404
+    # Still pending, so the host approves the upgrade.
+    assert client.post(f"/api/parties/{pid}/members/{amy}/review", json={"decision": "approve", "role": "contributor"}, headers=auth["Justin"]).json()["role"] == "contributor"
+
+
+def test_invite_only_is_hidden_and_framing_is_members_only(env):
+    client, _old, auth, _Session, _ = env
+    made = _voting(client, auth, name="Closed Door", visibility="invite")
+    pid = made["id"]
+    anon = [row["id"] for row in client.get("/api/parties?status=open").json()["parties"]]
+    outsider = [row["id"] for row in client.get("/api/parties?status=open", headers=auth["Amy"]).json()["parties"]]
+    assert pid not in anon and pid not in outsider
+    host = [row["id"] for row in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
+    assert pid in host
+    assert client.get(f"/api/parties/{pid}/framing").status_code == 401
+    assert client.get(f"/api/parties/{pid}/framing", headers=auth["Amy"]).status_code == 403
+    assert client.get(f"/api/parties/{pid}/framing", headers=auth["Justin"]).status_code == 200
+
+
+def test_stack_routes_deny_pending_denied_and_outsiders(env, monkeypatch, tmp_path):
+    client, _old, auth, Session, _ = env
+    monkeypatch.setenv("STACKS_DIR", str(tmp_path / "stacks"))
+    monkeypatch.setattr("app.db.session", Session)
+    from fastapi import FastAPI
+
+    from app import engine_routes
+    from app.models import User
+    from app.security import user_token
+
+    app = FastAPI()
+    app.include_router(engine_routes.router)
+    stacks = __import__("fastapi.testclient", fromlist=["TestClient"]).TestClient(app)
+    made = client.post("/api/parties", json={
+        "target": {"name": "M42", "ra": 83.82, "dec": -5.39}, "visibility": "invite", "name": "Stack gate",
+        "voting_policy": "One vote.", "acquisition_policy": "Lights.", "export_policy": "Host shares.",
+    }, headers=auth["Justin"])
+    assert made.status_code == 200, made.text
+    pid = made.json()["id"]
+    created = stacks.post("/api/stacks", json={"name": "Night", "party_id": pid}, headers=auth["Justin"])
+    assert created.status_code == 200, created.text
+    sid = created.json()["id"]
+    amy = _user(env, "Amy")
+    eve = _user(env, "Eve")
+    assert client.post(f"/api/parties/{pid}/join", json={"accept_terms": True, "role": "contributor"}, headers=auth["Amy"]).json()["status"] == "pending"
+    assert client.post(f"/api/parties/{pid}/join", json={"accept_terms": True, "role": "contributor"}, headers=auth["Eve"]).json()["status"] == "pending"
+    assert client.post(f"/api/parties/{pid}/members/{eve}/review", json={"decision": "deny"}, headers=auth["Justin"]).json()["status"] == "denied"
+
+    def denied(who):
+        assert stacks.post(f"/api/stacks/{sid}/join", headers=auth[who]).status_code == 403
+        assert stacks.get(f"/api/stacks/{sid}/downloads", headers=auth[who]).status_code == 403
+        up = stacks.post(f"/api/stacks/{sid}/subs", headers=auth[who], files={"file": ("x.fits", b"not fits", "application/octet-stream")}, data={"rig": "default"})
+        assert up.status_code == 403, up.text
+        assert sid not in [row["id"] for row in stacks.get(f"/api/stacks?party_id={pid}", headers=auth[who]).json()["stacks"]]
+
+    denied("Amy")   # pending
+    denied("Eve")   # denied
+    with Session() as db:
+        outsider = User(email="out@example.com", password_hash="x", display_name="Out")
+        db.add(outsider)
+        db.commit()
+        out_auth = {"Authorization": f"Bearer {user_token(outsider.id)}"}
+    assert stacks.post(f"/api/stacks/{sid}/join", headers=out_auth).status_code == 403
+    assert stacks.get(f"/api/stacks/{sid}/downloads", headers=out_auth).status_code == 403
+    outsider_up = stacks.post(
+        f"/api/stacks/{sid}/subs", headers=out_auth,
+        files={"file": ("x.fits", b"not fits", "application/octet-stream")}, data={"rig": "default"})
+    assert outsider_up.status_code == 403, outsider_up.text
+    assert stacks.post("/api/stacks", json={"name": "Nope", "party_id": pid}, headers=auth["Amy"]).status_code == 403
+    assert client.post(f"/api/parties/{pid}/members/{amy}/review", json={"decision": "approve", "role": "contributor"}, headers=auth["Justin"]).json()["role"] == "contributor"
+    # An active contributor still cannot open the party's stack. A co-host can.
+    assert stacks.post("/api/stacks", json={"name": "Nope", "party_id": pid}, headers=auth["Amy"]).status_code == 403
+    assert client.post(f"/api/parties/{pid}/members/{amy}/role", json={"role": "co-host"}, headers=auth["Justin"]).status_code == 200
+    opened = stacks.post("/api/stacks", json={"name": "Co-host", "party_id": pid}, headers=auth["Amy"])
+    assert opened.status_code == 200, opened.text
+    assert eve
+
+
 def test_score_payload_does_not_carry_home_coordinates(env):
     client, _old, auth, Session, _ = env
     made = _voting(client, auth, name="Sky")
@@ -260,6 +351,10 @@ def test_phase2_pages_and_migration_names():
     assert 'data-testid="vote-screen"' in vote and 'data-testid="vote-tally"' in vote
     assert "Most votes win" in vote
     assert "1h 24m" in vote and 'data-phase="leading"' in vote
+    assert "SUGGESTED · NOT A COMMAND" not in vote
+    assert "SUGGESTED · NOT A COMMAND" in framing
+    assert 'data-testid="veto-target"' in vote
+    assert "rotate(12deg)" in framing and "aspect-ratio:2.9/1.9" in framing
     assert "M42 Orion Nebula" in vote.split('data-testid="vote-result"')[1][:400]
     assert "before the deadline" not in vote
     assert 'data-testid="join-flow"' in phone and 'data-testid="accept-terms"' in phone

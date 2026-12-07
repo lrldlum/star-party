@@ -134,10 +134,11 @@ def rights_for(role: str) -> dict:
 
 
 def enforce_party_right(db: Session, party_id: int | None, user_id: int | None, right: str) -> None:
-    """Refuse when this person has a party role that lacks the right.
+    """Fail closed once this stack belongs to a real party.
 
-    No party, or no membership row, leaves the older engine checks in charge so a stack that
-    is not a Star Party keeps working.
+    A missing party row is a legacy stack id with no Star Party behind it, and the older
+    stack checks stay in charge. A real party requires an active member (or the host).
+    Pending, denied, and former members are refused.
     """
     if party_id is None or user_id is None:
         return
@@ -146,8 +147,8 @@ def enforce_party_right(db: Session, party_id: int | None, user_id: int | None, 
         return
     member = db.scalar(select(PartyMember).where(
         PartyMember.party_id == party.id, PartyMember.user_id == int(user_id)))
-    if member is None and int(user_id) != party.host_user_id:
-        return
+    if int(user_id) != party.host_user_id and not is_active_member(member):
+        raise HTTPException(status_code=403, detail="Join the party before you can do that.")
     role = effective_role(party, member, int(user_id))
     if allows(role, right):
         return
@@ -199,9 +200,19 @@ def terms_payload(party: Party) -> dict:
 
 
 def listed(party: Party, viewer: User | None = None, member_ids: set[int] | None = None) -> bool:
-    """Unlisted parties never appear in a search or a listing. Members still open them by id."""
-    del viewer, member_ids
-    return (getattr(party, "visibility", None) or "public") != "unlisted"
+    """Public listings only.
+
+    Unlisted parties never appear. Invite-only parties appear only to the host and to
+    people who have already joined. Anyone else, including a signed-out caller, does not see them.
+    """
+    vis = getattr(party, "visibility", None) or "public"
+    if vis == "unlisted":
+        return False
+    if vis == "invite":
+        if viewer is None:
+            return False
+        return party.host_user_id == viewer.id or party.id in (member_ids or set())
+    return True
 
 
 def imaging_count(db: Session, party: Party) -> int:

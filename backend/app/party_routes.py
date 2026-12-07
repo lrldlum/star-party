@@ -380,12 +380,12 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
         rows = db.scalars(query).all()
         mine = set()
         if viewer is not None:
-            mine = set(db.scalars(select(PartyMember.party_id).where(PartyMember.user_id == viewer.id,
-                                                                     PartyMember.left_at.is_(None))).all())
+            mine = set(db.scalars(select(PartyMember.party_id).where(
+                PartyMember.user_id == viewer.id, PartyMember.left_at.is_(None), active_filter())).all())
         needle = (q or "").strip().lower()
         out = []
         for row in rows:
-            if not listed(row):
+            if not listed(row, viewer, mine):
                 continue
             if needle:
                 blob = " ".join(str(part) for part in (row.name, row.night_label, row.target_label, row.id) if part)
@@ -715,8 +715,10 @@ def get_framing(party_id: int, request: Request):
 
     db = session()
     try:
-        viewer = _viewer(db, request, required=False)
+        viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party to see the framing lock.")
         state = framing_state(db, party.id)
         return {"framing": state, "suggested": True, "forced": False, "asiair": "read-only", "remote_control": False,
                 "viewer_id": viewer.id if viewer else None}

@@ -979,8 +979,17 @@ def join_party(db: Session, party: Party, user: User, *, accept_terms: bool = Fa
         member.role = "host"
         member.join_status = "active"
     elif already:
-        member.role = chosen
-        member.join_status = "active"
+        current = effective_role(party, member, user.id)
+        upgrading = current == "spectator" and chosen in IMAGING_ROLES
+        if upgrading or hold:
+            # A spectator does not promote themselves. Capacity was checked above.
+            # The host's role route is what makes them a contributor.
+            member.role = chosen
+            member.join_status = "pending"
+        else:
+            # Same role, or a downgrade to spectator, stays active.
+            member.role = chosen
+            member.join_status = "active"
     elif needs_approval(party) or hold:
         member.role = chosen
         member.join_status = "pending"
