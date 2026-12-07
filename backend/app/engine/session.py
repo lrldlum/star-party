@@ -795,8 +795,8 @@ class StackSession:
 
     def _split_cal_kinds(self, member_id: str, rig: str, cal: CalibrationSet) -> tuple[set, set, int | None]:
         """Real master kinds versus synthetic kinds loaded into ``cal``. Synthetic never counts as real."""
+        folder = self._calib_dir(str(member_id), rig)
         member_id = str(member_id)
-        folder = self.root / "calib" / member_id / rig
         info = ((self.m.get("calibration") or {}).get(member_id) or {}).get(rig) or {}
         real = {k for k in ("bias", "dark", "flat") if info.get(k) or (folder / f"master_{k}.fits").is_file()}
         active = rig_report(self.m, member_id, rig, self.root)["active"]
@@ -813,9 +813,9 @@ class StackSession:
 
     def _load_synthetic(self, cal: CalibrationSet, member_id: str, rig: str) -> None:
         """Fill gaps with master_synth_* when this rig's toggle is active. Real masters already on ``cal`` stay."""
+        folder = self._calib_dir(str(member_id), rig)
         if not rig_report(self.m, str(member_id), rig, self.root)["active"]:
             return
-        folder = self.root / "calib" / str(member_id) / rig
         bias = folder / "master_synth_bias.fits"
         if cal.bias is None and bias.is_file():
             cal.bias = load_master(bias)
@@ -876,11 +876,11 @@ class StackSession:
         Real calibration wins: this returns without writing when the toggle is off or a real master exists.
         Not dithering: delete any stale synth pedestal and hot map. Cosmetic correction (single frame) is
         the only pixel fix in that case. The FITS OFFSET header is not read."""
+        folder = self._calib_dir(str(member_id), rig)
         member_id = str(member_id)
         if member_id not in self.m["members"]:
             raise SessionError("join the stack first", 403)
         report = self.autocal_rig(member_id, rig)
-        folder = self.root / "calib" / member_id / rig
         if not report["active"]:
             return report
         if frames is None:

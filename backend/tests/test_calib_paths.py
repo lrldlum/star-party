@@ -102,6 +102,21 @@ def test_a_calib_symlink_outside_the_session_is_not_a_place_to_write(tmp_path):
     assert not (outside / "1").exists()
 
 
+def test_synthetic_builders_reject_a_rig_that_leaves_the_session(tmp_path):
+    from app.engine.calibration import CalibrationSet
+
+    s = _session(tmp_path)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("keep")
+    with pytest.raises(SessionError):
+        s.build_autocal("1", "../..")
+    with pytest.raises(SessionError):
+        s._load_synthetic(CalibrationSet(), "1", "..")
+    with pytest.raises(SessionError):
+        s._split_cal_kinds("1", "..", CalibrationSet())
+    assert outside.read_text() == "keep"
+
+
 def test_join_with_a_crafted_member_id_is_422_not_500(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     sid = client.post("/api/stacks", json={}, headers={"x-test-user": "1"}).json()["id"]
