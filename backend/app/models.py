@@ -215,6 +215,21 @@ class Party(Base):
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     site_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Phase 2 access. visibility: public | invite | unlisted. Unlisted never appears in search or listing.
+    # Policies are the terms a joiner accepts. remote_control stays false: the ASIAIR is read-only.
+    visibility: Mapped[str] = mapped_column(String(16), default="public", server_default="public")
+    session_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    session_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    max_rigs: Mapped[int] = mapped_column(Integer, default=12, server_default="12")
+    join_approval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    voting_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
+    acquisition_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
+    export_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tie_break: Mapped[str] = mapped_column(String(24), default="total_score", server_default="total_score")
+    max_spectators: Mapped[int] = mapped_column(Integer, default=25, server_default="25")
+    waitlist_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    cohost_can_approve: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    remote_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class Nomination(Base):
@@ -301,6 +316,11 @@ class PartyMember(Base):
     last_read_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Dark-site trip: this party only. Null means the profile class. Never carries home coordinates.
     session_bortle: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # host | co-host | contributor | spectator. Null on older rows means host for the host, else contributor.
+    role: Mapped[str] = mapped_column(String(16), default="contributor", server_default="contributor")
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # active | pending | denied. Pending is waiting on the host for an invite-only party.
+    join_status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
 
 
 class Rig(Base):
@@ -320,6 +340,37 @@ class Rig(Base):
     photo_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     photo_blurhash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     photo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class VoteVeto(Base):
+    """Host veto of a nomination. The reason is required and stays visible."""
+
+    __tablename__ = "vote_vetoes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    nomination_id: Mapped[int] = mapped_column(ForeignKey("nominations.id"), index=True)
+    reason: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FramingLock(Base):
+    """Suggested framing after the vote. Never a command to a mount. Versioned; the host edits it."""
+
+    __tablename__ = "framing_locks"
+    __table_args__ = (UniqueConstraint("party_id", "version"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    ra: Mapped[float] = mapped_column(Float)
+    dec: Mapped[float] = mapped_column(Float)
+    reference_field: Mapped[str] = mapped_column(String(160))
+    rotation_deg: Mapped[float] = mapped_column(Float, default=0.0)
+    mosaic_tile: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    filters_json: Mapped[str] = mapped_column(Text, default="[]")
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Invite(Base):

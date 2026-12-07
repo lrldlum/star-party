@@ -497,6 +497,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     if ftype in CAL_KINDS:
         # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
         # rebuilt once, CAL_DEBOUNCE_S after the last frame (or right before the next light), not per file.
+        _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
         info = upload_calibration(stack_id, ftype, [file], rig, who, defer=True, rig_id=rig_id)
         return {"sub": {"id": f"cal-{ftype}-{info['frames'][ftype]}", "status": "calibration", "frame_type": ftype,
                         "filename": file.filename}, "calibration": info}
@@ -506,6 +507,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     mem = _member_of(s, who)
     if mem["status"] != ACTIVE:
         raise HTTPException(409, "you left this party; rejoin to add subs")
+    _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
     if ASYNC_INGEST:
         return _ingest_async(stack_id, file, rig, rig_id, who, upload_id)
     return _ingest_sync(stack_id, file, rig, rig_id, who, upload_id)
@@ -1662,6 +1664,7 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
     rig = _require_rig(rig)
     s = _open(stack_id)
     _member_of(s, who)
+    _enforce_party_right(s.m.get("party_id"), who.get("id"), "upload")
     if rig_id:  # the member's database rig (404 if it isn't theirs): the same key its lights get (plan F2)
         rig = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id"))
     if s.frames_cleared():  # raw retention: the old frames are gone, a rebuild would drop them from the master
@@ -2272,11 +2275,33 @@ def party_member(party_id: int | None, user_id: str) -> bool:
         return False
 
 
+def _enforce_party_right(party_id, user_id, right: str) -> None:
+    """Spectators cannot upload. Download and publish follow the role. No party row means no extra check."""
+    if party_id is None or user_id is None:
+        return
+    try:
+        pid, uid = int(party_id), int(user_id)
+    except (TypeError, ValueError):
+        return
+    try:
+        from .db import session
+        from .party_access import enforce_party_right
+
+        with session() as db:
+            enforce_party_right(db, pid, uid, right)
+    except HTTPException:
+        raise
+    except Exception:
+        return
+
+
 def _can_download(s: StackSession, who: dict) -> None:
     if who["id"] in s.m["members"] or party_member(s.m.get("party_id"), who["id"]):
+        _enforce_party_right(s.m.get("party_id"), who.get("id"), "download")
         return
     # A stack retired when the host changed the party's target stays downloadable by that party's members.
     if s.m.get("retired_party_id") is not None and party_member(s.m.get("retired_party_id"), who["id"]):
+        _enforce_party_right(s.m.get("retired_party_id"), who.get("id"), "download")
         return
     raise HTTPException(403, "Only members of this Star Party can download its masters")
 

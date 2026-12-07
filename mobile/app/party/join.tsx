@@ -4,6 +4,8 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { listJoinable, partyTitle, type PartySummary } from "../../src/parties";
+import { api } from "../../src/api";
+import { TermsCard } from "../../src/phase2/cards";
 import { colors, font } from "../../src/theme";
 import { partyNumber } from "../../src/partyName";
 import { withV5 } from "../../src/v5/withV5";
@@ -13,13 +15,50 @@ function JoinParty() {
   const [list, setList] = useState<PartySummary[] | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+  const [chosen, setChosen] = useState<any>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [role, setRole] = useState<"contributor" | "spectator">("contributor");
   useEffect(() => { listJoinable().then(setList).catch((e) => { setList([]); setError(e instanceof Error ? e.message : "Could not load parties."); }); }, []);
-  const open = (id: number | string) => router.replace({ pathname: "/party/[id]", params: { id: String(id) } });
+  async function open(id: number | string) {
+    setError("");
+    try {
+      const body = await api(`/api/parties/${encodeURIComponent(String(id))}`);
+      const party = body.party || body;
+      if (party.terms?.must_accept || party.visibility === "invite" || party.join_approval) {
+        setChosen(party);
+        setAccepted(false);
+        return;
+      }
+    } catch { /* still open the room */ }
+    router.replace({ pathname: "/party/[id]", params: { id: String(id) } });
+  }
+  async function requestJoin() {
+    if (!chosen) return;
+    if (chosen.terms?.must_accept && !accepted) return setError("Accept the party terms to join.");
+    try {
+      const result = await api(`/api/parties/${chosen.id}/join`, { method: "POST", body: JSON.stringify({ accept_terms: accepted || !chosen.terms?.must_accept, role }) });
+      if (result.status === "pending") return setError("Request sent. The host still has to approve you.");
+      router.replace({ pathname: "/party/[id]", params: { id: String(chosen.id) } });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not join.");
+    }
+  }
   const num = partyNumber(code);
   return (
     <ScrollView style={st.screen} contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
       <Text style={st.kicker}>JOIN PARTY</Text>
       <Text style={st.title}>Join a party</Text>
+      {chosen ? (
+        <View testID="join-flow">
+          <Text style={st.cardTitle}>{partyTitle(chosen)}</Text>
+          <TermsCard terms={chosen.terms} accepted={accepted} onToggle={() => setAccepted((v) => !v)} />
+          <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+            <Pressable onPress={() => setRole("contributor")}><Text style={st.muted}>{role === "contributor" ? "●" : "○"} Contributor</Text></Pressable>
+            <Pressable onPress={() => setRole("spectator")}><Text style={st.muted}>{role === "spectator" ? "●" : "○"} Spectator</Text></Pressable>
+          </View>
+          <Pressable style={[st.go, { marginTop: 10 }]} onPress={requestJoin} testID="request-join"><Text style={st.goText}>{chosen.join_approval ? "Request to join" : "Join"}</Text></Pressable>
+        </View>
+      ) : null}
       <Text style={st.label}>Party number or invite</Text>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <TextInput style={[st.input, { flex: 1 }]} value={code} onChangeText={setCode} placeholder="e.g. 42 or paste the invite" placeholderTextColor={colors.muted}

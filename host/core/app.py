@@ -1034,6 +1034,26 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         page = render_dashboard(payload, kind=kind, red=red, asset_prefix="/dashboard-assets")
         return HTMLResponse(page)
 
+    def _phase2(request: Request, screen: str):
+        _require_dashboard_operator(state, request)
+        from app.phase2_pages import render_sample
+
+        kind = "phone" if request.query_params.get("layout") == "phone" else "windows"
+        return HTMLResponse(render_sample(screen, kind))
+
+    @app.get("/host/vote")
+    def host_vote(request: Request):
+        return _phase2(request, "vote")
+
+    @app.get("/host/party-settings")
+    def host_party_settings(request: Request):
+        return _phase2(request, "settings")
+
+    @app.get("/host/tonight")
+    def host_tonight(request: Request):
+        """Framing lock lives on Tonight. Suggested settings, never a mount command."""
+        return _phase2(request, "framing")
+
     if not mount_backend:
         app.add_api_route("/dashboard", dashboard_page, methods=["GET"])
 

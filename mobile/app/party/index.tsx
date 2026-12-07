@@ -137,7 +137,14 @@ export default function PartyList() {
         {parties === null && !error ? <Text style={styles.sub}>Loading parties…</Text> : null}
 
         {(parties || []).length ? <Label style={{ marginTop: 8 }}>YOUR PARTIES</Label> : null}
-        {(parties || []).map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} onMember={(m) => openMember(p, m)} testID={`party-${p.id}`} />)}
+        {(parties || []).map((p) => (
+          <View key={p.id}>
+            <PartyCard p={p} onPress={() => open(p)} onMember={(m) => openMember(p, m)} testID={`party-${p.id}`} />
+            {p.is_host ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", paddingVertical: 4 }}>
+              <Text style={styles.link}>Party settings</Text>
+            </Pressable> : null}
+          </View>
+        ))}
 
         {openParties.length ? (
           <View testID="open-parties-section">

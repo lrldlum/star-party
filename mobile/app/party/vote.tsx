@@ -7,6 +7,7 @@ import { api } from "../../src/api";
 import { isDesktopHostShell } from "../../src/hosting";
 import { colors, font } from "../../src/theme";
 import { parseRaDec } from "../../src/coords";
+import { FramingLockCard, ScoreParts, TallyBar, WIN_ORDER } from "../../src/phase2/cards";
 import { withV5 } from "../../src/v5/withV5";
 
 function PartyVote() {
@@ -19,6 +20,8 @@ function PartyVote() {
   const [error, setError] = useState("");
   const [lat, setLat] = useState("");
   const [lon, setLon] = useState("");
+  const [reason, setReason] = useState("");
+  const [vetoId, setVetoId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -74,6 +77,17 @@ function PartyVote() {
       setError(err instanceof Error ? err.message : "Location needs a signed-in account.");
     }
   }
+  async function veto() {
+    if (!vetoId) return setError("Pick a candidate, then give a reason.");
+    if (reason.trim().length < 3) return setError("A veto needs a visible reason.");
+    try {
+      const next = await api(`/api/parties/${party.id}/veto`, { method: "POST", body: JSON.stringify({ nomination_id: vetoId, reason }) });
+      setParty(next);
+      setReason("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not veto.");
+    }
+  }
   async function closeVote() {
     const next = await api(`/api/parties/${party.id}/close-voting`, { method: "POST" });
     router.replace(`/party/${next.id}`);
@@ -93,7 +107,9 @@ function PartyVote() {
     <ScrollView style={styles.screen}>
       <Text style={styles.kicker}>{party.night_label.toUpperCase()}</Text>
       <Text style={styles.title}>Star Party</Text>
-      <Text style={styles.muted}>One vote. Closes {closes}. The leader is highlighted.</Text>
+      <Text style={styles.muted}>One vote. Closes {closes}. {WIN_ORDER}</Text>
+      <FramingLockCard framing={party.framing} />
+      <TallyBar votes={(party.nominations || []).map((item: any) => ({ name: item.name, votes: item.votes || 0 }))} eligible={party.member_count} />
       <Text style={styles.label}>Your latitude / longitude</Text>
       <View style={styles.row}>
         <TextInput style={[styles.input, { flex: 1 }]} value={lat} onChangeText={setLat} placeholder="34.0" placeholderTextColor={colors.muted} />
@@ -102,13 +118,14 @@ function PartyVote() {
       <Pressable style={styles.ghost} onPress={savePlace}><Text style={styles.ghostText}>Save location</Text></Pressable>
       {party.nominations.map((item: any) => {
         const leading = item.id === party.leading_id && item.votes > 0;
-        const sky = item.visibility ? `${item.visibility.altitude}° now · ${item.visibility.hours_above_30} h above 30°` : "Add a location to see altitude";
+        const sky = item.score?.hours_above_30 != null ? `${item.score.hours_above_30} h above 30° where a location is shared` : (item.visibility ? `${item.visibility.altitude}° now · ${item.visibility.hours_above_30} h above 30°` : "Share a location to score altitude");
         return (
-          <View key={item.id} style={[styles.card, leading && styles.lead]}>
-            <Text style={styles.cardTitle}>{item.name}{leading ? " · leading" : ""}</Text>
+          <View key={item.id} style={[styles.card, leading && styles.lead, item.vetoed && { opacity: 0.55 }]}>
+            <Text style={[styles.cardTitle, item.vetoed && { textDecorationLine: "line-through" }]}>{item.name}{leading ? " · leading" : ""}</Text>
             <Text style={styles.muted}>{sky}</Text>
-            <Text style={styles.muted}>{item.votes} {item.votes === 1 ? "vote" : "votes"}</Text>
-            <Pressable style={styles.button} onPress={() => vote(item.id)}><Text style={styles.buttonText}>{item.mine ? "Your vote" : "Vote"}</Text></Pressable>
+            <ScoreParts score={item.score} />
+            <Text style={styles.muted}>{item.votes} {item.votes === 1 ? "vote" : "votes"}{item.vetoed ? " · vetoed" : ""}</Text>
+            {item.vetoed ? null : <Pressable style={styles.button} onPress={() => vote(item.id)}><Text style={styles.buttonText}>{item.mine ? "Your vote" : "Vote"}</Text></Pressable>}
           </View>
         );
       })}
@@ -121,6 +138,17 @@ function PartyVote() {
           placeholder={"Dec -05°23'28\" / -5.39"} placeholderTextColor={colors.muted} testID="nominate-dec" accessibilityLabel="Declination" />
       </View>
       <Pressable style={styles.ghost} onPress={nominate}><Text style={styles.ghostText}>Add target</Text></Pressable>
+      {party.is_host ? (
+        <View style={styles.card} testID="host-veto">
+          <Text style={styles.cardTitle}>Host veto</Text>
+          <Text style={styles.muted}>Pick a candidate, then give a reason. The party sees it.</Text>
+          {party.nominations.map((item: any) => (
+            <Pressable key={item.id} onPress={() => setVetoId(item.id)}><Text style={[styles.muted, vetoId === item.id && { color: colors.pri }]}>{item.name}</Text></Pressable>
+          ))}
+          <TextInput style={styles.input} value={reason} onChangeText={setReason} placeholder="Reason (required)" placeholderTextColor={colors.muted} testID="veto-reason" />
+          <Pressable style={styles.ghost} onPress={veto}><Text style={styles.ghostText}>Veto candidate</Text></Pressable>
+        </View>
+      ) : null}
       {party.is_host && isDesktopHostShell() ? <Pressable style={styles.button} onPress={closeVote}><Text style={styles.buttonText}>Close voting</Text></Pressable> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </ScrollView>

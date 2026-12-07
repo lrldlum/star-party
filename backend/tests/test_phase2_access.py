@@ -1,0 +1,234 @@
+"""Phase 2 access, scored votes, and framing lock. Each test uses its own sqlite and leaves nothing behind."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from unittest.mock import Mock
+
+import pytest
+from fastapi import HTTPException
+
+from app.db import _SQLITE_COLUMNS
+from app.party_access import ON_TARGET_ARCMIN, VOTE_WIN_ORDER, offset_band, pick_winner
+from app.phase2_pages import render_sample
+from test_party_multi import env  # noqa: F401
+
+
+def _voting(client, auth, who="Justin", **extra):
+    body = {"voting": True, "name": extra.pop("name", "Phase 2"), **extra}
+    response = client.post("/api/parties", json=body, headers=auth[who])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_win_order_is_total_then_average_then_host_pick():
+    assert VOTE_WIN_ORDER == ("total_score", "average_score", "host_pick")
+    higher_score = pick_winner([
+        {"id": 1, "votes": 9, "total": 40, "average": 40, "user_id": 2, "vetoed": False},
+        {"id": 2, "votes": 1, "total": 90, "average": 80, "user_id": 3, "vetoed": False},
+    ], "total_score", host_id=2)
+    assert higher_score["id"] == 2
+    higher_average = pick_winner([
+        {"id": 1, "votes": 4, "total": 80, "average": 60, "user_id": 2, "vetoed": False},
+        {"id": 2, "votes": 1, "total": 80, "average": 75, "user_id": 3, "vetoed": False},
+    ], "total_score", host_id=2)
+    assert higher_average["id"] == 2
+    host_pick = pick_winner([
+        {"id": 5, "votes": 0, "total": 70, "average": 70, "user_id": 8, "vetoed": False},
+        {"id": 9, "votes": 0, "total": 70, "average": 70, "user_id": 8, "vetoed": False},
+        {"id": 4, "votes": 0, "total": 70, "average": 70, "user_id": 3, "vetoed": False},
+    ], "total_score", host_id=3)
+    assert host_pick["id"] == 4
+    skipped = pick_winner([
+        {"id": 1, "total": 99, "average": 99, "user_id": 1, "votes": 3, "vetoed": True},
+        {"id": 2, "total": 10, "average": 10, "user_id": 2, "votes": 0, "vetoed": False},
+    ], "total_score", host_id=1)
+    assert skipped["id"] == 2
+
+
+def test_on_target_is_within_two_arcminutes():
+    assert ON_TARGET_ARCMIN == 2
+    assert offset_band(0.3) == "on"
+    assert offset_band(2) == "on"
+    assert offset_band(2.1) == "near"
+    assert offset_band(6.2) == "far"
+    assert offset_band(None) == "offline"
+
+
+def test_unlisted_is_hidden_from_search_and_listing(env):
+    client, _old, auth, _Session, _ = env
+    made = _voting(client, auth, name="Hidden Dell", visibility="unlisted")
+    open_ids = [row["id"] for row in client.get("/api/parties?status=open").json()["parties"]]
+    assert made["id"] not in open_ids
+    found = client.get("/api/parties?status=open&q=Hidden").json()["parties"]
+    assert found == []
+    mine = [row["id"] for row in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
+    assert made["id"] in mine
+    assert client.get(f"/api/parties/{made['id']}", headers=auth["Amy"]).status_code == 200
+    blob = client.get(f"/api/parties/{made['id']}", headers=auth["Amy"]).text
+    assert "12.345678" not in blob
+
+
+def test_invite_only_waits_for_approval_and_terms(env):
+    client, _old, auth, _Session, _ = env
+    made = _voting(
+        client, auth, name="Invite Night", visibility="invite",
+        voting_policy="One vote each.", acquisition_policy="Lights only.", export_policy="The host may share the stack.",
+    )
+    pid = made["id"]
+    refused = client.post(f"/api/parties/{pid}/join", json={"accept_terms": False}, headers=auth["Amy"])
+    assert refused.status_code == 409
+    assert "terms" in refused.json()["detail"].lower()
+    pending = client.post(f"/api/parties/{pid}/join", json={"accept_terms": True, "role": "contributor"}, headers=auth["Amy"])
+    assert pending.status_code == 200, pending.text
+    assert pending.json()["status"] == "pending"
+    room = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()
+    assert room["party"]["is_member"] is False
+    assert [m["display_name"] for m in room["members"]] == ["Justin"]
+    assert client.post(f"/api/parties/{pid}/messages", json={"body": "hi"}, headers=auth["Amy"]).status_code == 403
+    promoted = client.post(f"/api/parties/{pid}/members/{room['party']['host']['id']}/role", json={"role": "co-host"}, headers=auth["Justin"])
+    assert promoted.status_code == 403
+    assert client.post(f"/api/parties/{pid}/members/{_user(env, 'Amy')}/review", json={"decision": "approve"}, headers=auth["Justin"]).status_code == 200
+    eve = client.post(f"/api/parties/{pid}/join", json={"accept_terms": True}, headers=auth["Eve"])
+    assert eve.json()["status"] == "pending"
+    assert client.post(f"/api/parties/{pid}/veto", json={"nomination_id": 1, "reason": "no"}, headers=auth["Amy"]).status_code == 403
+    amy_id = _user(env, "Amy")
+    assert client.post(f"/api/parties/{pid}/members/{amy_id}/role", json={"role": "co-host"}, headers=auth["Justin"]).status_code == 200
+    eve_id = _user(env, "Eve")
+    approved = client.post(f"/api/parties/{pid}/members/{eve_id}/review", json={"decision": "approve"}, headers=auth["Amy"])
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "active"
+    assert client.post(f"/api/parties/{pid}/framing", json={
+        "ra": 83.8, "dec": -5.4, "reference_field": "M42", "rotation_deg": 1,
+    }, headers=auth["Amy"]).status_code == 403
+    assert client.post(f"/api/parties/{pid}/publish", headers=auth["Amy"]).status_code == 200
+
+
+def test_capacity_blocks_a_rig_and_a_spectator_cannot_upload(env, monkeypatch):
+    client, _old, auth, Session, _ = env
+    made = client.post("/api/parties", json={"target": {"name": "M42", "ra": 83.82, "dec": -5.39}, "max_rigs": 1, "name": "Full"}, headers=auth["Justin"])
+    assert made.status_code == 200, made.text
+    pid = made.json()["id"]
+    blocked = client.post(f"/api/parties/{pid}/join", json={"role": "contributor"}, headers=auth["Amy"])
+    assert blocked.status_code == 409
+    assert "capacity" in blocked.json()["detail"].lower()
+    joined = client.post(f"/api/parties/{pid}/join", json={"role": "spectator"}, headers=auth["Amy"])
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["role"] == "spectator"
+    assert client.post(f"/api/parties/{pid}/messages", json={"body": "watching"}, headers=auth["Amy"]).status_code == 200
+    amy = _user(env, "Amy")
+    monkeypatch.setattr("app.db.session", Session)
+    from app import engine_routes
+
+    class Stack:
+        m = {"party_id": pid, "members": {str(amy): {"status": "active"}}, "retired_party_id": None}
+
+    monkeypatch.setattr(engine_routes, "_open", lambda _stack: Stack())
+    monkeypatch.setattr(engine_routes, "_member_of", lambda _s, _who: {"status": "active"})
+    upload = Mock()
+    with pytest.raises(HTTPException) as raised:
+        engine_routes.upload_sub("abc123", file=upload, frame_type="light", rig="default", rig_id=None, job_id=None, who={"id": str(amy)}, request=None)
+    assert raised.value.status_code == 403
+    upload.read.assert_not_called()
+    with pytest.raises(HTTPException) as download:
+        engine_routes._can_download(Stack(), {"id": str(amy)})
+    assert download.value.status_code == 403
+    assert client.post(f"/api/parties/{pid}/publish", headers=auth["Amy"]).status_code == 403
+
+
+def test_one_vote_deadline_veto_and_framing_versions(env, monkeypatch):
+    client, _old, auth, Session, _ = env
+    made = _voting(client, auth, name="Ballot", visibility="public")
+    pid = made["id"]
+    assert client.post(f"/api/parties/{pid}/join", json={}, headers=auth["Amy"]).status_code == 200
+    first = made["nominations"][0]["id"]
+    second = made["nominations"][1]["id"]
+    assert client.post(f"/api/parties/{pid}/votes", json={"nomination_id": first}, headers=auth["Amy"]).status_code == 200
+    again = client.post(f"/api/parties/{pid}/votes", json={"nomination_id": second}, headers=auth["Amy"])
+    assert again.status_code == 200, again.text
+    card = next(item for item in again.json()["nominations"] if item["id"] == second)
+    other = next(item for item in again.json()["nominations"] if item["id"] == first)
+    assert card["votes"] == 1 and card["mine"] is True and other["votes"] == 0
+    assert again.json()["tally"]["ballots"] == 1
+    bare = client.post(f"/api/parties/{pid}/veto", json={"nomination_id": second, "reason": "  "}, headers=auth["Justin"])
+    assert bare.status_code == 400
+    vetoed = client.post(f"/api/parties/{pid}/veto", json={"nomination_id": second, "reason": "Below the tree line for too much of the night."}, headers=auth["Justin"])
+    assert vetoed.status_code == 200, vetoed.text
+    assert any(row["reason"].startswith("Below") for row in vetoed.json()["vetoes"])
+    chat = client.get(f"/api/parties/{pid}/messages", headers=auth["Justin"]).json()["messages"]
+    assert any("Below the tree line" in row["body"] for row in chat)
+    # A spectator who joined another way cannot add a second ballot. Amy already voted once.
+    client.post(f"/api/parties/{pid}/members/{_user(env, 'Amy')}/role", json={"role": "spectator"}, headers=auth["Justin"])
+    assert client.post(f"/api/parties/{pid}/votes", json={"nomination_id": first}, headers=auth["Amy"]).status_code == 403
+
+    from app import party_routes
+    from app.party_logic import maybe_close_voting
+
+    monkeypatch.setattr(party_routes, "maybe_close_voting", maybe_close_voting)
+    with Session() as db:
+        from app.models import Party
+        party = db.get(Party, pid)
+        party.vote_closes_at = party.vote_closes_at - timedelta(days=3)
+        db.commit()
+    closed = client.post(f"/api/parties/{pid}/votes", json={"nomination_id": first}, headers=auth["Justin"])
+    assert closed.status_code == 400
+    room = client.get(f"/api/parties/{pid}", headers=auth["Justin"]).json()["party"]
+    assert room["status"] == "live"
+    assert room["framing"]["version"] == 1
+    assert room["framing"]["suggested"] is True and room["framing"]["forced"] is False
+    assert room["framing"]["tolerance_arcmin"] == 2
+    updated = client.post(f"/api/parties/{pid}/framing", json={
+        "ra": 83.82, "dec": -5.39, "reference_field": "M42", "rotation_deg": 12, "filters": ["L", "Ha"],
+    }, headers=auth["Justin"])
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["framing"]["version"] == 2
+    assert updated.json()["framing"]["versions"][0]["version"] == 1
+    notes = client.get(f"/api/parties/{pid}/messages", headers=auth["Justin"]).json()["messages"]
+    assert any("v2" in row["body"] and "suggested" in row["body"].lower() for row in notes)
+    assert "12.345678" not in updated.text and "latitude" not in updated.json()["framing"]
+    refused = client.patch(f"/api/parties/{pid}/access", json={"remote_control": True}, headers=auth["Justin"])
+    assert refused.status_code == 400
+
+
+def test_score_payload_does_not_carry_home_coordinates(env):
+    client, _old, auth, Session, _ = env
+    made = _voting(client, auth, name="Sky")
+    with Session() as db:
+        from app.models import User
+        amy = db.query(User).filter(User.display_name == "Amy").one()
+        amy.latitude = 12.345678
+        amy.longitude = 98.765432
+        db.commit()
+    client.post(f"/api/parties/{made['id']}/join", headers=auth["Amy"])
+    body = client.get(f"/api/parties/{made['id']}", headers=auth["Amy"]).json()
+    dumped = str(body["party"]["nominations"])
+    assert "12.345678" not in dumped and "98.765432" not in dumped
+    score = body["party"]["nominations"][0]["score"]
+    assert "latitude" not in score and "longitude" not in score
+    assert set(score["parts"]) == {"alt", "moon", "sky", "filters"}
+
+
+def test_phase2_pages_and_migration_names():
+    settings = render_sample("settings", "windows")
+    vote = render_sample("vote", "windows")
+    phone = render_sample("settings", "phone")
+    framing = render_sample("framing", "windows")
+    phone_frame = render_sample("framing", "phone")
+    assert 'data-testid="party-switcher"' in settings
+    assert 'class="ni on"' not in settings
+    assert 'data-testid="vote-screen"' in vote and 'data-testid="vote-tally"' in vote
+    assert "Highest total score" in vote
+    assert 'data-testid="join-flow"' in phone and 'data-testid="accept-terms"' in phone
+    assert 'data-testid="framing-lock"' in framing and "within 2" in framing
+    assert 'data-testid="framing-lock"' in phone_frame
+    assert "12.345678" not in settings + vote + framing
+    names = {column for _table, column, _typ in _SQLITE_COLUMNS}
+    for column in ("visibility", "max_rigs", "tie_break", "role", "join_status", "max_spectators"):
+        assert column in names
+
+
+def _user(env, name: str) -> int:
+    _client, _old, _auth, Session, _ = env
+    with Session() as db:
+        from app.models import User
+        return db.query(User).filter(User.display_name == name).one().id

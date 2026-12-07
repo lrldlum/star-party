@@ -655,7 +655,7 @@ export default function PartyRoom() {
                     </View>
                   ) : null}
 
-                  {isMember && !closed ? <PrimaryButton title="Upload from ASIAIR" height={50} onPress={openWizard} testID="sheet-upload" /> : null}
+                  {isMember && party.my_role !== "spectator" && !closed ? <PrimaryButton title="Upload from ASIAIR" height={50} onPress={openWizard} testID="sheet-upload" /> : null}
 
                   {isMember && engineId ? (
                     <View testID="sheet-calibration">

@@ -163,6 +163,23 @@ _SQLITE_COLUMNS = (
     ("rigs", "photo_updated_at", "DATETIME"),
     ("devices", "expires_at", "DATETIME"),
     ("devices", "invite_id", "VARCHAR(32)"),
+    # Phase 2 party access, vote policy, and member roles (Dec 2026).
+    ("parties", "visibility", "VARCHAR(16) DEFAULT 'public'"),
+    ("parties", "session_starts_at", "DATETIME"),
+    ("parties", "session_ends_at", "DATETIME"),
+    ("parties", "max_rigs", "INTEGER DEFAULT 12"),
+    ("parties", "join_approval", "INTEGER DEFAULT 0"),
+    ("parties", "voting_policy", "TEXT"),
+    ("parties", "acquisition_policy", "TEXT"),
+    ("parties", "export_policy", "TEXT"),
+    ("parties", "tie_break", "VARCHAR(24) DEFAULT 'total_score'"),
+    ("parties", "remote_control", "INTEGER DEFAULT 0"),
+    ("parties", "max_spectators", "INTEGER DEFAULT 25"),
+    ("parties", "waitlist_enabled", "INTEGER DEFAULT 0"),
+    ("parties", "cohost_can_approve", "INTEGER DEFAULT 1"),
+    ("party_members", "role", "VARCHAR(16) DEFAULT 'contributor'"),
+    ("party_members", "terms_accepted_at", "DATETIME"),
+    ("party_members", "join_status", "VARCHAR(16) DEFAULT 'active'"),
 )
 
 
@@ -203,6 +220,39 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS invite_id VARCHAR(32)"))
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
+    # Phase 2 (backend/migrations/002_phase2_party_access.sql).
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS visibility VARCHAR(16) DEFAULT 'public'"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS session_starts_at TIMESTAMP WITH TIME ZONE"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS session_ends_at TIMESTAMP WITH TIME ZONE"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS max_rigs INTEGER DEFAULT 12"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS join_approval BOOLEAN DEFAULT FALSE"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS voting_policy TEXT"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS acquisition_policy TEXT"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS export_policy TEXT"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS tie_break VARCHAR(24) DEFAULT 'total_score'"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS remote_control BOOLEAN DEFAULT FALSE"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS max_spectators INTEGER DEFAULT 25"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS waitlist_enabled BOOLEAN DEFAULT FALSE"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS cohost_can_approve BOOLEAN DEFAULT TRUE"))
+    conn.execute(text("ALTER TABLE party_members ADD COLUMN IF NOT EXISTS role VARCHAR(16) DEFAULT 'contributor'"))
+    conn.execute(text("ALTER TABLE party_members ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP WITH TIME ZONE"))
+    conn.execute(text("ALTER TABLE party_members ADD COLUMN IF NOT EXISTS join_status VARCHAR(16) DEFAULT 'active'"))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS vote_vetoes ("
+        "id SERIAL PRIMARY KEY, party_id INTEGER NOT NULL REFERENCES parties(id), "
+        "user_id INTEGER NOT NULL REFERENCES users(id), nomination_id INTEGER NOT NULL REFERENCES nominations(id), "
+        "reason VARCHAR(500) NOT NULL, created_at TIMESTAMP WITH TIME ZONE)"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_vote_vetoes_party ON vote_vetoes (party_id)"))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS framing_locks ("
+        "id SERIAL PRIMARY KEY, party_id INTEGER NOT NULL REFERENCES parties(id), version INTEGER NOT NULL, "
+        "ra DOUBLE PRECISION NOT NULL, dec DOUBLE PRECISION NOT NULL, reference_field VARCHAR(160) NOT NULL, "
+        "rotation_deg DOUBLE PRECISION DEFAULT 0, mosaic_tile VARCHAR(80), filters_json TEXT DEFAULT '[]', "
+        "note VARCHAR(500), created_by INTEGER REFERENCES users(id), created_at TIMESTAMP WITH TIME ZONE, "
+        "UNIQUE (party_id, version))"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_framing_locks_party ON framing_locks (party_id)"))
 
 
 def _sqlite_patch(conn) -> None:
@@ -219,6 +269,20 @@ def _sqlite_patch(conn) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client "
         "ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"
     ))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS vote_vetoes ("
+        "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+        "nomination_id INTEGER NOT NULL, reason VARCHAR(500) NOT NULL, created_at DATETIME)"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_vote_vetoes_party ON vote_vetoes (party_id)"))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS framing_locks ("
+        "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, version INTEGER NOT NULL, "
+        "ra FLOAT NOT NULL, dec FLOAT NOT NULL, reference_field VARCHAR(160) NOT NULL, "
+        "rotation_deg FLOAT DEFAULT 0, mosaic_tile VARCHAR(80), filters_json TEXT DEFAULT '[]', "
+        "note VARCHAR(500), created_by INTEGER, created_at DATETIME, UNIQUE (party_id, version))"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_framing_locks_party ON framing_locks (party_id)"))
 
 
 def session():
