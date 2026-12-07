@@ -22,6 +22,7 @@ def autostretch(image: np.ndarray, step: dict | None = None, context: dict | Non
     step = step or {}
     strength = float(step.get("strength", 1.0))
     arcsinh = bool(step.get("arcsinh", False))
+    local_flatten = bool(step.get("local_flatten", False))
     saturation = float(step.get("saturation", 1.0))
     src = np.asarray(image)
     mono = src.ndim == 2
@@ -33,9 +34,10 @@ def autostretch(image: np.ndarray, step: dict | None = None, context: dict | Non
     else:
         # One curve for every channel. A per-channel STF re-scales each channel
         # to the same sky and cancels the colour-calibration gains.
-        curved, _report = _linked_stf(rgb, gains=gains, clip=clip)
+        curved, _report = _linked_stf(rgb, gains=gains, clip=clip, local_flatten=local_flatten)
         beta = None
         mode = "stf"
+        local_flatten = bool(_report.get("local_flatten", False))
     if saturation != 1.0:
         curved = _saturate(curved, saturation)
     mixed = (1.0 - strength) * base + strength * np.clip(curved, 0, 1)
@@ -43,6 +45,7 @@ def autostretch(image: np.ndarray, step: dict | None = None, context: dict | Non
     detail = {
         "mode": mode, "linked": True, "strength": strength,
         "saturation": saturation, "arcsinh_beta": beta,
+        "local_flatten": local_flatten,
     }
     if mono:
         return mixed[..., 0], detail
@@ -55,16 +58,18 @@ def _as_rgb(src: np.ndarray) -> np.ndarray:
     return np.array(src[..., :3], dtype=np.float32, copy=True)
 
 
-def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None) -> tuple[np.ndarray, dict]:
+def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None, local_flatten: bool = False) -> tuple[np.ndarray, dict]:
     """STF measured on luminance and applied to R, G and B together.
 
-    A per-channel local sky is removed down to one pedestal first. Otherwise a
-    residual of a few percent sits next to a single black point and the
-    stretch turns it into colour blotches, or clips a channel to zero.
-    Star excess, and so the colour-calibration gains, is left in place.
+    The default is the global curve. ``local_flatten`` opts into removing each
+    channel's local sky first; that pass is what dug halos around faint stars.
+    Saturated cores are greyed either way.
     """
-    prepared = _grey_saturated(_neutralize_sky(rgb), gains=gains, clip=clip)
-    prepared = _flatten_luminance(prepared)
+    if local_flatten:
+        prepared = _grey_saturated(_neutralize_sky(rgb), gains=gains, clip=clip)
+        prepared = _flatten_luminance(prepared)
+    else:
+        prepared = _grey_saturated(rgb, gains=gains, clip=clip)
     finite = np.isfinite(prepared).all(axis=2)
     lum = (0.2126 * prepared[..., 0] + 0.7152 * prepared[..., 1] + 0.0722 * prepared[..., 2]).astype(np.float32)
     if finite.any():
@@ -83,7 +88,8 @@ def _linked_stf(rgb: np.ndarray, gains=None, clip: float | None = None) -> tuple
     out[~finite] = np.nan
     report.pop("_models", None)
     report["linked"] = True
-    report["neutralized"] = True
+    report["local_flatten"] = bool(local_flatten)
+    report["neutralized"] = bool(local_flatten)
     return out, report
 
 

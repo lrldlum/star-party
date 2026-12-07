@@ -18,7 +18,7 @@ from typing import Any, Mapping
 STEP_DEFAULTS: dict[str, dict] = {
     "gradient": {"enabled": False, "strength": 1.0, "order": 3, "method": "polynomial"},
     "colorcal": {"enabled": False, "strength": 1.0},
-    "stretch": {"enabled": False, "strength": 1.0, "arcsinh": False, "saturation": 1.0},
+    "stretch": {"enabled": False, "strength": 1.0, "arcsinh": False, "saturation": 1.0, "local_flatten": False},
 }
 
 _METHODS = {"polynomial", "rbf"}
@@ -76,6 +76,8 @@ def _merge_step(name: str, base: dict, patch: Mapping) -> dict:
         out["method"] = method
     if "arcsinh" in patch:
         out["arcsinh"] = _bool(patch["arcsinh"], "stretch arcsinh")
+    if "local_flatten" in patch:
+        out["local_flatten"] = _bool(patch["local_flatten"], "stretch local_flatten")
     if "saturation" in patch:
         out["saturation"] = _number(patch["saturation"], "stretch saturation", 0.0, 3.0)
     if "iterations" in patch:

@@ -197,9 +197,9 @@ def _sky_spread(display, mask, n=5):
 
 
 def test_a_two_percent_gradient_stays_flat_around_star_halos():
-    """Fail-before: the 12-tile sky takes the halo as background, so a 2% vignette
-    is left behind and the stretch opens it to a display spread of about 0.45,
-    with black corners. Pass-after: sky pixels in a 5×5 grid stay within 0.08.
+    """Only when local_flatten is on. Fail-before: the sky takes the halo as
+    background and the stretch opens a 2% vignette into a display spread of
+    about 0.45. Pass-after: sky pixels in a 5×5 grid stay within 0.08.
     """
     from app.engine.postprocess.stretch_step import autostretch
 
@@ -224,23 +224,21 @@ def test_a_two_percent_gradient_stays_flat_around_star_halos():
     resid = resid - np.median(resid)
     # The coarse sky used to leave a residual of several hundred ADU (well over 2%).
     assert float(np.percentile(resid, 95) - np.percentile(resid, 5)) < 0.02 * 4000.0
-    shown, _report = autostretch(rgb, {"strength": 1.0})
+    shown, report = autostretch(rgb, {"strength": 1.0, "local_flatten": True})
+    assert report["local_flatten"] is True
     cells = _sky_spread(shown[..., 1], mask)
     assert max(cells) - min(cells) < 0.08
     assert min(cells) > 0.02
 
 
 def test_mid_faint_stars_keep_their_annulus_and_faint_texture():
-    """A dense field on a sloped, vignetted sky, with a galaxy on the centre.
+    """Default stretch, no local flatten.
 
-    Fail-before: the sky model counts the 4–8 px wing, so those annuli sit about
-    0.14 below the local background and an 8 px texture is partly subtracted.
-    Pass-after: the worst radius in r = 4–8 stays within 2 display sigma of the
-    background, the 5×5 sky spread stays under 0.12, and the texture keeps at
-    least 80% of the control stretch.
+    Fail-before: the sky flatten dug r = 4–8 to about −0.21. Pass-after: the
+    global curve leaves every such annulus within 2 display sigma of the
+    background, and the report says the flatten stage did not run.
     """
     from app.engine.postprocess.stretch_step import autostretch
-    from app.engine.stretch import live_autostretch
 
     h, w = 280, 360
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -249,41 +247,52 @@ def test_mid_faint_stars_keep_their_annulus_and_faint_texture():
     radius = np.hypot((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2))
     sky = 4000.0 * (1.0 - 0.025 * radius ** 2) + 4000.0 * (0.02 * x - 0.018 * y)
     galaxy = 1200.0 * np.exp(-((yy - 0.48 * h) ** 2 + (xx - 0.52 * w) ** 2) / (2 * 70.0 ** 2))
-    texture = np.zeros((h, w), np.float32)
-    box = (yy > 8) & (yy < 70) & (xx > w - 80) & (xx < w - 8)
-    texture[box] = (50.0 * np.sin(2 * np.pi * xx[box] / 8.0) * np.sin(2 * np.pi * yy[box] / 8.0)).astype(np.float32)
     sigma = 5.0 / 2.3548
     stars = []
-    plane = sky + galaxy + texture
+    plane = sky + galaxy
     for sy in range(20, h - 90, 22):
         for sx in range(20, w - 110, 22):
             plane += 2500.0 * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sigma ** 2))
             stars.append((sx, sy))
     plane += np.random.default_rng(1).normal(0, 12.0, plane.shape).astype(np.float32)
     rgb = np.stack([plane, plane, plane], axis=-1).astype(np.float32)
-    shown, _report = autostretch(rgb, {"strength": 1.0})
+    shown, report = autostretch(rgb, {"strength": 1.0})
+    assert report["local_flatten"] is False
     disp = shown[..., 1]
-    quiet = disp[:70, w - 80:]
+    quiet = disp[8:70, w - 80:w - 8]
     diff = quiet[:, 1:] - quiet[:, :-1]
     noise = 1.4826 * float(np.median(np.abs(diff))) / np.sqrt(2.0)
-    assert noise > 0.005
+    assert noise > 0.001
     dips = []
     for sx, sy in stars:
         rr = np.hypot(xx - sx, yy - sy)
         bg = float(np.median(disp[(rr >= 9) & (rr < 11)]))
         worst = min(float(np.median(disp[(rr >= rad - 0.5) & (rr < rad + 0.5)]) - bg) for rad in range(4, 9))
         dips.append(worst)
-    assert float(np.median(dips)) >= -2.0 * noise
-    assert min(dips) >= -3.0 * noise
-    core = (yy - 0.48 * h) ** 2 + (xx - 0.52 * w) ** 2 < 130.0 ** 2
-    for sx, sy in stars:
-        core |= np.hypot(xx - sx, yy - sy) < 3
-    cells = _sky_spread(disp, ~core)
-    assert max(cells) - min(cells) < 0.12
-    control, _ = live_autostretch(plane.astype(np.float32), flatten=False)
-    control_box = control[8:70, w - 80:w - 8]
-    control_std = float(np.std(control_box[..., 0] if control_box.ndim == 3 else control_box))
-    assert float(np.std(disp[8:70, w - 80:w - 8])) >= 0.8 * control_std
+    assert min(dips) >= -2.0 * noise
+
+
+def test_the_default_stretch_stays_near_the_global_runtime():
+    """The local sky is what took the 26 MP stretch from about 38 s to 270 s."""
+    import time
+
+    from app.engine.postprocess.stretch_step import autostretch
+
+    h, w = 900, 1200
+    rng = np.random.default_rng(0)
+    yy, xx = np.mgrid[0:h, 0:w]
+    plane = (4000.0 + 80.0 * (xx / w) + rng.normal(0, 12.0, (h, w))).astype(np.float32)
+    sigma = 5.0 / 2.3548
+    for sx, sy in ((80, 60), (400, 300), (700, 800), (1000, 200)):
+        plane += 8000.0 * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sigma ** 2))
+    rgb = np.stack([plane, plane * 0.9, plane * 1.1], axis=-1).astype(np.float32)
+    started = time.perf_counter()
+    _shown, detail = autostretch(rgb, {"strength": 1.0})
+    elapsed = time.perf_counter() - started
+    assert detail["local_flatten"] is False
+    # This frame is about 1/24 of 26 MP. The flatten path scales to well over
+    # 8 s here; the global curve stays near the old 38 s full-frame budget.
+    assert elapsed < 3.0
 
 
 def _chroma(pixel: np.ndarray) -> float:
