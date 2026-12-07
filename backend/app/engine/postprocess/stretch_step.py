@@ -33,7 +33,6 @@ def autostretch(image: np.ndarray, step: dict | None = None, context: dict | Non
         # One curve for every channel. A per-channel STF re-scales each channel
         # to the same sky and cancels the colour-calibration gains.
         curved, _report = _linked_stf(rgb)
-        curved = _desaturate_cores(curved)
         beta = None
         mode = "stf"
     if saturation != 1.0:
@@ -63,22 +62,20 @@ def _linked_stf(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
     stretch turns it into colour blotches, or clips a channel to zero.
     Star excess, and so the colour-calibration gains, is left in place.
     """
-    balanced = _neutralize_sky(rgb)
-    finite = np.isfinite(balanced).all(axis=2)
-    lum = (0.2126 * balanced[..., 0] + 0.7152 * balanced[..., 1] + 0.0722 * balanced[..., 2]).astype(np.float32)
+    prepared = _grey_saturated(_neutralize_sky(rgb))
+    prepared = _flatten_luminance(prepared)
+    finite = np.isfinite(prepared).all(axis=2)
+    lum = (0.2126 * prepared[..., 0] + 0.7152 * prepared[..., 1] + 0.0722 * prepared[..., 2]).astype(np.float32)
     if finite.any():
         lum = np.where(finite, lum, float(np.median(lum[finite])))
     else:
         lum = np.zeros(lum.shape, np.float32)
     shown, report = live_autostretch(lum, flatten=False)
-    # One multiplier per pixel keeps R:G:B, including the colour-calibration
-    # gains. On the sky that multiplier is replaced by a single value, so a
-    # residual of a few percent is not stretched into a centre that is twice
-    # as dark as the corners.
+    # Per-pixel scale keeps colour-calibration gains and faint contrast.
+    # A single sky scale crushed detail that sat near the background.
     stretched = np.asarray(shown[..., 0], dtype=np.float32)
     scale = stretched / np.maximum(lum, np.float32(1e-6))
-    scale = _cap_sky_scale(scale, lum)
-    out = balanced * scale[..., None]
+    out = prepared * scale[..., None]
     peak = np.max(out, axis=2, keepdims=True)
     out = np.where(peak > 1, out / np.maximum(peak, np.float32(1e-6)), out)
     out = np.clip(out, 0, 1).astype(np.float32)
@@ -134,8 +131,7 @@ def _neutralize_sky(rgb: np.ndarray) -> np.ndarray:
     and keeps the star excess, which is where the colour-calibration gains live.
     """
     lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
-    from .gradient import _object_masks
-    _stars, _obj, geom = _object_masks(lum)
+    geom = _fast_ellipse(lum)
     skies = [_local_sky(rgb[..., c], geom=geom) for c in range(3)]
     shared = _local_sky(lum, geom=geom)
     out = np.empty_like(rgb, dtype=np.float32)
@@ -147,37 +143,54 @@ def _neutralize_sky(rgb: np.ndarray) -> np.ndarray:
     return out
 
 
-def _cap_sky_scale(scale: np.ndarray, lum: np.ndarray) -> np.ndarray:
-    """Use one scale on the sky. Keep the per-pixel scale on real signal."""
-    finite = np.isfinite(lum)
-    if int(finite.sum()) < 16:
-        return scale
-    sample = lum[finite]
-    med = float(np.median(sample))
-    mad = 1.4826 * float(np.median(np.abs(sample - med))) + 1e-3
-    sky = finite & (lum < med + mad)
-    if int(sky.sum()) < 16:
-        return scale
-    scale_sky = float(np.median(scale[sky]))
-    excess = np.clip(lum - med, 0, None)
-    weight = np.clip(excess / (4.0 * mad), 0, 1).astype(np.float32)
-    mixed = scale_sky * (1.0 - weight) + scale * weight
-    return mixed.astype(np.float32)
+def _flatten_luminance(rgb: np.ndarray) -> np.ndarray:
+    """Subtract the smooth luminance sky and put one pedestal back."""
+    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
+    sky = _local_sky(lum, geom=_fast_ellipse(lum))
+    finite = np.isfinite(sky)
+    pedestal = float(np.median(sky[finite])) if finite.any() else 0.0
+    out = rgb - (sky - np.float32(pedestal))[..., None]
+    bad = ~np.isfinite(rgb)
+    if bad.any():
+        out = np.array(out, dtype=np.float32, copy=True)
+        out[bad] = np.nan
+    return out.astype(np.float32)
 
 
-def _desaturate_cores(rgb: np.ndarray) -> np.ndarray:
-    """Grey a core where two channels are both at the ceiling.
-
-    That is the cyan/yellow mosaic: two channels clipped, the third not. A
-    single channel at the top is a coloured star and stays coloured.
-    """
-    if rgb.ndim != 3 or not np.isfinite(rgb).any():
+def _grey_saturated(rgb: np.ndarray) -> np.ndarray:
+    """Grey linear cores at ≥0.98 of the frame maximum, feathered over 2 px."""
+    from scipy.ndimage import gaussian_filter
+    finite = np.isfinite(rgb)
+    if not finite.any():
         return rgb
-    hot = np.sum(rgb >= 0.98, axis=2) >= 2
-    if not np.any(hot):
+    peak = float(np.nanmax(rgb))
+    if peak <= 0:
         return rgb
-    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2])[..., None]
-    return np.where(hot[..., None], lum, rgb).astype(np.float32)
+    hot = (np.max(np.where(finite, rgb, 0.0), axis=2) >= 0.98 * peak).astype(np.float32)
+    if float(hot.max()) == 0.0:
+        return rgb
+    weight = np.clip(gaussian_filter(hot, 2.0), 0.0, 1.0)[..., None]
+    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float32)
+    lum = np.where(np.isfinite(lum), lum, 0.0)[..., None]
+    out = np.where(finite, rgb * (1.0 - weight) + lum * weight, np.nan)
+    return out.astype(np.float32)
+
+
+def _fast_ellipse(lum: np.ndarray) -> dict | None:
+    """Object ellipse on a coarse copy, so a 26 MP frame does not pay a full mask."""
+    from .gradient import _object_masks
+    h, w = lum.shape
+    factor = 8 if min(h, w) >= 1600 else (4 if min(h, w) >= 600 else 1)
+    small = np.asarray(lum[::factor, ::factor], dtype=np.float32)
+    _stars, _obj, geom = _object_masks(small)
+    if not geom:
+        return None
+    return {
+        "cy": (geom["cy"] + 0.5) * factor - 0.5,
+        "cx": (geom["cx"] + 0.5) * factor - 0.5,
+        "ry": geom["ry"] * factor,
+        "rx": geom["rx"] * factor,
+    }
 
 
 def _arcsinh_color(rgb: np.ndarray, target: float = 0.18) -> tuple[np.ndarray, float]:

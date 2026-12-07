@@ -145,10 +145,8 @@ def test_a_chromatic_gradient_stays_neutral_after_the_chain():
     }
     for name, (py, px) in spots.items():
         rg, bg = _background_ratios(out, py, px)
-        # 0.2% is tighter than a 12-tile sky grid holds on noisy data.
-        # 1.5% still rejects the old blotches (several percent, and a clipped channel).
-        assert abs(rg - 1.0) < 0.015, name
-        assert abs(bg - 1.0) < 0.015, name
+        assert abs(rg - 1.0) < 0.005, name
+        assert abs(bg - 1.0) < 0.005, name
 
 
 def test_a_star_touching_nan_does_not_make_the_gains_nan():
