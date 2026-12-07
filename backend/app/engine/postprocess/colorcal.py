@@ -55,6 +55,8 @@ def photometric_color(image: np.ndarray, step: dict | None = None, context: dict
         gains, source = star_white_balance(rgb)
         matched = 0
     out = _apply(rgb, gains, strength)
+    applied = 1.0 + float(strength) * (np.asarray(gains, dtype=np.float64) - 1.0)
+    context["color_gains"] = [float(g) for g in applied]
     detail = {"source": source, "gains": [float(g) for g in gains], "matched": int(matched), "strength": strength}
     if mono:
         return out[..., 0], detail

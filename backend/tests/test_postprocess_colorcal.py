@@ -181,6 +181,83 @@ def test_calibrated_and_uncalibrated_stretches_differ():
     assert cal_cast < raw_cast * 0.5
 
 
+def _sky_spread(display, mask, n=5):
+    """Median of the sky pixels in each cell of an n×n grid."""
+    h, w = mask.shape
+    cells = []
+    for iy in range(n):
+        for ix in range(n):
+            y0, y1 = int(iy * h / n), int((iy + 1) * h / n)
+            x0, x1 = int(ix * w / n), int((ix + 1) * w / n)
+            m = mask[y0:y1, x0:x1]
+            if int(m.sum()) < 20:
+                continue
+            cells.append(float(np.median(display[y0:y1, x0:x1][m])))
+    return cells
+
+
+def test_a_two_percent_gradient_stays_flat_around_star_halos():
+    """Fail-before: the 12-tile sky takes the halo as background, so a 2% vignette
+    is left behind and the stretch opens it to a display spread of about 0.45,
+    with black corners. Pass-after: sky pixels in a 5×5 grid stay within 0.08.
+    """
+    from app.engine.postprocess.stretch_step import autostretch
+
+    h, w = 360, 480
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    radius = np.hypot((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2))
+    sky = 4000.0 * (1.0 - 0.02 * radius ** 2)
+    rng = np.random.default_rng(1)
+    plane = sky + rng.normal(0, 12.0, sky.shape).astype(np.float32)
+    sigma = 14.0
+    stars = ((40, 30, 40000), (440, 40, 35000), (60, 320, 30000),
+             (400, 300, 45000), (240, 180, 50000), (180, 80, 28000))
+    for sx, sy, amp in stars:
+        plane += amp * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sigma ** 2))
+    rgb = np.stack([plane, plane, plane], axis=-1).astype(np.float32)
+    mask = np.ones((h, w), dtype=bool)
+    for sx, sy, _amp in stars:
+        mask &= (xx - sx) ** 2 + (yy - sy) ** 2 > 50.0 ** 2
+    from app.engine.postprocess.stretch_step import _flatten_luminance
+    flat = _flatten_luminance(rgb)
+    resid = flat[..., 1][mask]
+    resid = resid - np.median(resid)
+    # The coarse sky used to leave a residual of several hundred ADU (well over 2%).
+    assert float(np.percentile(resid, 95) - np.percentile(resid, 5)) < 0.02 * 4000.0
+    shown, _report = autostretch(rgb, {"strength": 1.0})
+    cells = _sky_spread(shown[..., 1], mask)
+    assert max(cells) - min(cells) < 0.08
+    assert min(cells) > 0.02
+
+
+def test_grey_saturated_uses_the_sensor_clip_not_the_frame_max():
+    """Fail-before: 0.98× the frame maximum, after the colour gains, greys 2 of 21
+    cores. A core at the sensor clip sits near 0.74 of that threshold and stays coloured.
+    Pass-after: each channel greys at 0.95×65135×that channel's gain.
+    """
+    from app.engine.postprocess.stretch_step import _grey_saturated
+
+    clip = 65135.0
+    gains = [1.8, 1.0, 0.6]
+    image = np.full((48, 48, 3), 4000.0, np.float32)
+    # The brightest pixel is a gained red core, so the frame maximum is far
+    # above every other saturated core.
+    image[10:16, 10:16, 0] = 0.99 * clip * gains[0]
+    image[10:16, 10:16, 1] = 0.40 * clip * gains[1]
+    image[10:16, 10:16, 2] = 0.20 * clip * gains[2]
+    # This core's green channel is at the sensor clip. Its brightest channel
+    # is about 0.74 of 0.98× the frame maximum, so the old rule misses it.
+    image[30:36, 30:36, 0] = 0.72 * 0.98 * float(image[..., 0].max()) / 1.0
+    image[30:36, 30:36, 1] = 0.96 * clip * gains[1]
+    image[30:36, 30:36, 2] = 0.25 * clip * gains[2]
+    before = image[33, 33].copy()
+    assert float(before.max()) < 0.98 * float(image.max())
+    grey = _grey_saturated(image, gains=gains)
+    after = grey[33, 33]
+    lum = 0.2126 * before[0] + 0.7152 * before[1] + 0.0722 * before[2]
+    assert abs(float(after[1]) - lum) < 0.6 * abs(float(before[1]) - lum)
+
+
 def test_astap_creates_the_cache_and_removes_its_temp_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(colorcal.shutil, "which", lambda name: "/usr/bin/astap" if name == "astap" else None)
     monkeypatch.setattr(colorcal.subprocess, "run", lambda *_a, **_k: None)
