@@ -223,6 +223,13 @@ class SqliteInviteStore:
             existing = db.scalar(select(Party).where(Party.status != "closed").order_by(Party.id.desc()))
             if existing is not None:
                 stack_id = _stack_for_party(existing.id)
+                if stack_id is None:
+                    # A party made from the app's Create party button has no engine stack yet. Without one
+                    # the ASIAIR frames have nowhere to stack, so make it now.
+                    stack_id = secrets.token_hex(6)
+                    root = stacks_root() / stack_id
+                    StackSession.create(root, name=existing.name or name or "Star Party", session_id=stack_id, party_id=existing.id)
+                    StackSession(root).join(str(existing.host_user_id), "Host", host=True)
                 count = len(db.scalars(select(PartyMember).where(PartyMember.party_id == existing.id)).all())
                 return {
                     "id": existing.id,
@@ -323,6 +330,14 @@ class SqliteInviteStore:
                 return None
             count = len(db.scalars(select(PartyMember).where(PartyMember.party_id == party.id)).all())
             stack_id = _stack_for_party(party.id)
+            if stack_id is None:
+                # Made from the app's Create party button: no engine stack yet, so frames would have nowhere to stack.
+                from app.engine.session import StackSession
+                from app.engine_routes import stacks_root
+                stack_id = secrets.token_hex(6)
+                root = stacks_root() / stack_id
+                StackSession.create(root, name=party.name or "Star Party", session_id=stack_id, party_id=party.id)
+                StackSession(root).join(str(party.host_user_id), "Host", host=True)
             subs = 0
             if stack_id:
                 from host.core.ingest import stack_accepted

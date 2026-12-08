@@ -19,7 +19,7 @@ function BortleScreen() {
   const [error, setError] = useState("");
   const [needsLocation, setNeedsLocation] = useState(false);
   useEffect(() => {
-    api("/api/me/light-pollution").then(setLp).catch((e) => (e instanceof ApiError && e.status === 422) ? setNeedsLocation(true) : setError(e instanceof Error ? e.message : "Could not read the light-pollution atlas."));
+    api("/api/me/light-pollution").then((b) => (b && b.available === false ? setError("The light-pollution atlas is not reachable right now. Try again in a minute.") : setLp(b))).catch((e) => (e instanceof ApiError && e.status === 422) ? setNeedsLocation(true) : setError(e instanceof Error ? e.message : "Could not read the light-pollution atlas."));
   }, []);
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>

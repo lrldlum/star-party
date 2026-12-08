@@ -96,7 +96,11 @@ function Tonight() {
         </View>
       ))}
       <Pressable onPress={() => router.push("/profile")}><Text style={styles.link}>Profile · rigs and ASIAIR</Text></Pressable>
-      <Pressable onPress={async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); await setToken(null); router.replace("/"); }}><Text style={styles.link}>Log out</Text></Pressable>
+      <Pressable onPress={async () => {
+        // The desktop window signs in by itself through the host, so sign-in is the host dashboard, not a login form.
+        if ((globalThis as any)?.window?.__STARPARTY_DESKTOP__) { (globalThis as any).window.location.assign("/host/dashboard"); return; }
+        await api("/api/auth/logout", { method: "POST" }).catch(() => {}); await setToken(null); router.replace("/");
+      }}><Text style={styles.link}>Log out</Text></Pressable>
     </ScrollView>
   );
 }

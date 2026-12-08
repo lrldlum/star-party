@@ -242,9 +242,9 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       <Text style={styles.label}>Wi-Fi password (blank if none)</Text>
       <TextInput style={styles.input} autoCapitalize="none" secureTextEntry value={password} onChangeText={setPassword} />
       <Pressable style={styles.ghost} onPress={join}><Text style={styles.ghostText}>Join ASIAIR Wi-Fi</Text></Pressable>
-      <Pressable style={styles.ghost} onPress={() => (Platform.OS === "ios" ? Linking.openURL("App-Prefs:WIFI").catch(() => Linking.openSettings()) : Linking.sendIntent("android.settings.WIFI_SETTINGS").catch(() => Linking.openSettings()))}>
+      {Platform.OS === "ios" || Platform.OS === "android" ? <Pressable style={styles.ghost} onPress={() => (Platform.OS === "ios" ? Linking.openURL("App-Prefs:WIFI").catch(() => Linking.openSettings()) : Linking.sendIntent("android.settings.WIFI_SETTINGS").catch(() => Linking.openSettings()))}>
         <Text style={styles.ghostText}>Open Wi-Fi settings</Text>
-      </Pressable>
+      </Pressable> : null}
       <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
       <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="10.0.0.1 or 192.168.1.40" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">

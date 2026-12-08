@@ -150,4 +150,6 @@ def my_light_pollution(request: Request):
     try:
         return lookup(lat, lon)
     except LightPollutionError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        # The atlas cannot be reached right now: an empty answer, not an error. The screen says so.
+        return {"available": False, "bortle": None, "sqm": None, "zone": None, "lpi": None, "source": None, "source_url": None,
+                "fetched_at": None, "note": str(exc)}

@@ -1041,18 +1041,22 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         kind = "phone" if request.query_params.get("layout") == "phone" else "windows"
         return HTMLResponse(render_sample(screen, kind))
 
+    # The design samples are not served any more: these go to the real screens (no hardcoded target, no dead controls).
     @app.get("/host/vote")
     def host_vote(request: Request):
-        return _phase2(request, "vote")
+        _require_dashboard_operator(state, request)
+        return RedirectResponse("/party/vote", status_code=302)
 
     @app.get("/host/party-settings")
     def host_party_settings(request: Request):
-        return _phase2(request, "settings")
+        _require_dashboard_operator(state, request)
+        pid = (state.party or {}).get("id")
+        return RedirectResponse(f"/party/settings?id={pid}" if pid else "/party", status_code=302)
 
     @app.get("/host/tonight")
     def host_tonight(request: Request):
-        """Framing lock lives on Tonight. Suggested settings, never a mount command."""
-        return _phase2(request, "framing")
+        _require_dashboard_operator(state, request)
+        return RedirectResponse("/tonight", status_code=302)
 
     if not mount_backend:
         app.add_api_route("/dashboard", dashboard_page, methods=["GET"])

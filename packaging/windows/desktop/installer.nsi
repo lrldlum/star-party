@@ -29,13 +29,13 @@ UninstallIcon "starparty.ico"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "1.0.0.6"
-VIFileVersion "1.0.0.6"
+VIProductVersion "1.0.0.7"
+VIFileVersion "1.0.0.7"
 VIAddVersionKey "ProductName" "Star Party"
 VIAddVersionKey "FileDescription" "Star Party"
 VIAddVersionKey "CompanyName" "Star Party"
 VIAddVersionKey "LegalCopyright" "Star Party"
-VIAddVersionKey "FileVersion" "1.0.0.6"
+VIAddVersionKey "FileVersion" "1.0.0.7"
 
 Section "Install"
   ; Upgrade in place for this user. Frames stay under %LOCALAPPDATA%\StarPartyHost.

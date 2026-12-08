@@ -20,8 +20,9 @@ function card(field) {
   </div></a>`;
 }
 async function load() {
-  const payload = await fetch("/api/targets").then((r) => r.json());
+  const payload = await fetch("/api/targets").then((r) => (r.ok ? r.json() : { targets: [] })).catch(() => ({ targets: [] }));
   const host = document.getElementById("cards");
+  payload.targets = payload.targets || [];
   host.innerHTML = payload.targets.length ? payload.targets.map(card).join("") : "<p class='muted'>No fields yet. The first calibrated light opens one.</p>";
 }
 load();

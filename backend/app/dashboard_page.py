@@ -141,7 +141,11 @@ _PAGE_JS = """
   var pause=document.getElementById("pause-preview");
   if(pause) pause.addEventListener("click", function(){
     var paused=pause.getAttribute("data-paused")!=="1";
-    post("/host/api/party/preview",{paused:paused}).then(function(){location.reload();});
+    post("/host/api/party/preview",{paused:paused}).then(function(r){
+      if(r.ok){location.reload();return;}
+      r.json().then(function(b){return (b&&b.detail)||"Could not change the preview.";},function(){return "Could not change the preview.";}).then(function(msg){
+        var keep=pause.innerHTML;pause.textContent=msg;setTimeout(function(){pause.innerHTML=keep;},3500);});
+    }).catch(function(){var keep=pause.innerHTML;pause.textContent="Could not reach the host.";setTimeout(function(){pause.innerHTML=keep;},3500);});
   });
   var invite=document.getElementById("invite-btn");
   function closeInvite(){var m=document.getElementById("invite-modal");if(m)m.remove();}
@@ -173,7 +177,7 @@ _PAGE_JS = """
         if(!x.ok){res.style.color="#C9BCFF";res.textContent=(x.b&&x.b.detail)||"Could not create the invite.";return;}
         var l=(x.b.links&&(x.b.links.lan||x.b.links.tunnel))||x.b.token||"";
         if(!l){res.style.color="#C9BCFF";res.textContent="The host made no link. Open a party first.";return;}
-        link=l;res.style.color="#7FD3BF";res.textContent="Invite for "+label+": "+l;copy.hidden=false;
+        link=l;res.style.color="#7FD3BF";res.textContent="Invite for "+label+(l.indexOf("http")===0?": ":" (invite code): ")+l;copy.hidden=false;
         var line=document.getElementById("invite-line");if(line){line.hidden=false;line.textContent="Invite link for "+label+": "+l;}
       }).catch(function(){go.disabled=false;res.style.color="#C9BCFF";res.textContent="Could not reach the host.";});
     };
@@ -603,7 +607,7 @@ def _windows(view: dict, red: bool, assets: str) -> str:
         if state == "off":
             extra = '<span class="soon">Soon</span>'
         href_attr = f' data-href="{_e(href)}"' if href else ""
-        nav += f'<button type="button" class="ni navbtn {state}"{href_attr} onclick="{("location.href=\'"+href+"\'" if href else "")}">{_ic(icon)}<span>{_e(label)}</span>{extra}</button>'
+        nav += f'<button type="button" class="ni navbtn {state}"{href_attr} onclick="{("if(location.pathname!==\'"+href+"\')location.href=\'"+href+"\'" if href else "")}">{_ic(icon)}<span>{_e(label)}</span>{extra}</button>'
     counts = view["counts"]
     rate = view["accept_rate"]
     rate_txt = "—" if rate is None else f"{rate * 100:.1f}"
@@ -704,20 +708,22 @@ html.native-caption .caption{{visibility:hidden}}
 .stage .ov{{position:absolute}}
 .gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#F3F5FA;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:13px;height:13px}}
 .ni.navbtn{{width:100%}}
+button.btn{{font-family:inherit;appearance:none;-webkit-appearance:none;border:0;cursor:pointer;color:inherit}}
+.gchip,.chip,.stage{{cursor:default}}
 #invite-line{{font-size:12px;color:var(--ink2);padding:0 4px}}
 </style></head><body class="{cls}" data-testid="dashboard-root" data-layout="windows" data-role="{_e(view["role"])}" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
 <div class="win"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
 <div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<span class="sp"></span>{_caption()}</div>
 <div class="side"><div class="brand"><div class="bm">{_ic("star", 2)}</div><div><b>Star Party</b><span>Host app</span></div></div>
-<a class="pty" href="/party/settings" data-testid="party-switcher" style="text-decoration:none;color:inherit"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></a>
+<a class="pty" href="/party/settings{("?id=" + str(view["party_id"])) if view.get("party_id") else ""}" data-testid="party-switcher" style="text-decoration:none;color:inherit"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></a>
 <div class="nav">{nav}</div>
 <div class="sfoot"><button type="button" class="nv" id="night-toggle" data-testid="night-vision" aria-pressed="{str(red).lower()}"><i></i>Night vision<span class="tg"></span></button>
 <div class="me" data-testid="profile-link" role="link" tabindex="0" style="cursor:pointer" onclick="location.href='/profile'">{_avatar({"name": view["host_name"], "photo": view["rigs"][0]["photo"] if view["rigs"] else "", "host": True}, 30, assets)}<div><div class="t">{_e(view["host_name"])}</div><div class="s">{_e(view["host_detail"])}</div></div></div></div></div>
 <div class="main">
 <div class="phd"><div class="tt"><div class="h2">{_e(view["name"])}{live}</div><div class="sub">{_e(view["target_title"])} · host dashboard · {view["array_size"]} rigs</div></div>
 <div class="acts"><span class="chip ok" style="height:32px;padding:0 12px">{_ic("users")}{view["online"]}/{view["array_size"]} online</span>
-<div class="btn s" id="pause-preview" data-paused="{paused}" data-testid="pause-preview" style="height:36px;font-size:13.5px">{_ic("pause")}{_e(pause_label)}</div>
-<div class="btn p" id="invite-btn" data-testid="invite" style="height:36px;font-size:13.5px">{_ic("plus")}Invite</div></div></div>
+<button type="button" class="btn s" id="pause-preview" data-paused="{paused}" data-testid="pause-preview" style="height:36px;font-size:13.5px">{_ic("pause")}{_e(pause_label)}</button>
+<button type="button" class="btn p" id="invite-btn" data-testid="invite" style="height:36px;font-size:13.5px">{_ic("plus")}Invite</button></div></div>
 <div id="invite-line" hidden></div>
 <div class="kprow">{kpis}</div>
 <div class="cols">

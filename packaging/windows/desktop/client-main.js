@@ -314,6 +314,25 @@ function createWindow() {
   win.webContents.on("render-process-gone", (_e, d) => logWindowEvent("render process gone: " + (d && d.reason)));
   win.webContents.on("did-fail-load", (_e, code, desc, url) => logWindowEvent("load failed " + code + " " + desc + " " + String(url).replace(/\?.*/, "")));
   win.webContents.on("did-navigate", (_e, url) => logWindowEvent("navigated " + String(url).replace(/\?.*/, "")));
+  // Every page: a drag strip that never covers the page controls, and a way back on pages that have no sidebar.
+  win.webContents.on("did-finish-load", () => {
+    const script = `(function(){try{
+      if(document.getElementById("sp-shell-guard"))return;
+      var st=document.createElement("style");st.id="sp-shell-guard";
+      st.textContent="#sp-drag{position:fixed;top:0;left:0;right:150px;height:8px;z-index:2147483000;-webkit-app-region:drag}"+
+        "#sp-nav{position:fixed;top:8px;left:8px;z-index:2147483001;display:flex;gap:6px;-webkit-app-region:no-drag}"+
+        "#sp-nav a,#sp-nav button{font:700 12px Inter,system-ui,sans-serif;color:#F3F5FA;background:#121A2A;border:1px solid #1E2A3D;border-radius:12px;padding:6px 12px;cursor:pointer;text-decoration:none}";
+      document.head.appendChild(st);
+      if(!document.querySelector(".tbar")){var d=document.createElement("div");d.id="sp-drag";document.body.appendChild(d);}
+      if(!document.getElementById("starparty-sidebar")&&!document.querySelector(".side")&&!/^\\/host\\/dashboard/.test(location.pathname)){
+        var n=document.createElement("div");n.id="sp-nav";
+        n.innerHTML='<button type="button" id="sp-back">\\u2039 Back</button><a href="/host/dashboard" id="sp-home">Star Party home</a>';
+        document.body.appendChild(n);
+        document.getElementById("sp-back").onclick=function(){if(history.length>1)history.back();else location.href="/host/dashboard";};
+      }
+    }catch(e){}})();`;
+    try { win.webContents.executeJavaScript(script, true).catch(() => {}); } catch {}
+  });
   win.setMenuBarVisibility(false);
   win.removeMenu();
   win.on("page-title-updated", (event) => {

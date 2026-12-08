@@ -363,10 +363,8 @@ def pick_winner(rows: list[dict], tie_break: str, host_id: int | None) -> dict:
     return max(live, key=key)
 
 
-def access_summary(db: Session, party: Party) -> dict:
+def access_summary(db: Session, party: Party, with_profiles: bool = False) -> dict:
     """Settings fields for the party switcher. No coordinates."""
-    from .bortle import bortle_card
-
     requests = []
     rows = db.execute(
         select(PartyMember, User)
@@ -374,13 +372,25 @@ def access_summary(db: Session, party: Party) -> dict:
         .where(PartyMember.party_id == party.id, PartyMember.join_status == "pending", PartyMember.left_at.is_(None))
         .order_by(PartyMember.id)
     ).all()
+    from .bortle import bortle_card
+    from .join_profile import join_request_extras, requester_stats
+    # rating / calibration of a requester are for the people who can approve (host, co-host); everyone else sees the old shape
+    stats = requester_stats([user.id for _m, user in rows]) if with_profiles else {}
+    fits: dict = {}
+    if with_profiles and rows:
+        from .join_profile import rig_compare
+        fits = {user.id: rig_compare(db, party, user.id) for _m, user in rows}
     for member, user in rows:
-        card = bortle_card(user, public=True, session_bortle=member.session_bortle)
+        if with_profiles:
+            extras = join_request_extras(user, member, stats.get(user.id, {}),
+                                        {**fits[user.id], "has_rig": fits[user.id]["theirs"] is not None})
+        else:
+            extras = {"bortle": bortle_card(user, public=True, session_bortle=member.session_bortle).get("bortle")}
         requests.append({
             "user_id": user.id,
             "display_name": user.display_name,
             "role": member.role or "contributor",
-            "bortle": card.get("bortle"),
+            **extras,
             "created_at": member.joined_at.isoformat() if member.joined_at else None,
         })
     return {
