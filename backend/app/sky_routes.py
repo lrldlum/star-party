@@ -102,3 +102,47 @@ def party_sky_forecast(
         return out
     finally:
         db.close()
+
+
+def _saved_location(user: User) -> tuple[float, float]:
+    if user.latitude is None or user.longitude is None:
+        raise HTTPException(status_code=422, detail="Set your location on your profile first.")
+    return float(user.latitude), float(user.longitude)
+
+
+@router.get("/api/me/sky/forecast")
+def my_sky_forecast(request: Request, nights: int = Query(3, ge=1, le=4)):
+    """Forecast at the signed-in user's saved location (Open-Meteo clouds, 7Timer seeing/transparency, local moon)."""
+    db = session()
+    try:
+        user = _viewer(db, request)
+        lat, lon = _saved_location(user)
+    finally:
+        db.close()
+    out = _run(lat, lon, None, None, nights)
+    out["location"]["source"] = "profile"
+    try:
+        from .light_pollution import lookup
+
+        lp = lookup(lat, lon)
+        out["site"] = {"bortle": lp["bortle"], "sqm": lp["sqm"], "light_pollution": lp}
+    except Exception:
+        out["site"] = {"bortle": None}
+    return out
+
+
+@router.get("/api/me/light-pollution")
+def my_light_pollution(request: Request):
+    """Artificial sky brightness at the saved location: atlas zone, SQM, Bortle class, source and fetch time."""
+    from .light_pollution import LightPollutionError, lookup
+
+    db = session()
+    try:
+        user = _viewer(db, request)
+        lat, lon = _saved_location(user)
+    finally:
+        db.close()
+    try:
+        return lookup(lat, lon)
+    except LightPollutionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

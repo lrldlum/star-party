@@ -22,8 +22,8 @@ function SkyChecker() {
   const [day, setDay] = useState(0);
   const party = params.party;
   useEffect(() => {
-    if (!party) { setError("Open Sky Checker from a party, or set a party site."); return; }
-    api(`/api/parties/${party}/sky/forecast?nights=4`).then(setBody).catch((e) => setError(e instanceof Error ? e.message : "Could not load the forecast."));
+    // No party: the forecast at the location saved on your profile (same backend forecast as a party's).
+    api(party ? `/api/parties/${party}/sky/forecast?nights=4` : "/api/me/sky/forecast?nights=4").then(setBody).catch((e) => setError(e instanceof Error ? e.message : "Could not load the forecast."));
   }, [party]);
   const nights = useMemo(() => (body ? groupNights(body) : []), [body]);
   const night = nights[day] || nights[0];
@@ -49,8 +49,13 @@ function SkyChecker() {
       {body?.location ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
           {body.site?.bortle || body.location.bortle ? <BortleChip bortle={body.site?.bortle || body.location.bortle} red={red} size="sm" /> : null}
-          <Text style={{ color: red ? "#FF0000" : colors.ink2, fontFamily: font.m, fontSize: 13 }}>{fmt(body.location.latitude, true)} {fmt(body.location.longitude, false)}</Text>
+          <Text style={{ color: red ? "#FF0000" : colors.ink2, fontFamily: font.m, fontSize: 13 }}>{body.location.source === "profile" ? "Your saved location" : `${fmt(body.location.latitude, true)} ${fmt(body.location.longitude, false)}`}</Text>
         </View>
+      ) : null}
+      {body?.generated_at ? (
+        <Text testID="sky-sources" style={{ color: muted, fontFamily: font.r, fontSize: 12.5, marginTop: 6 }}>
+          Clouds: Open-Meteo ({body.source_status?.open_meteo}) · Seeing & transparency: 7Timer! ({body.source_status?.["7timer"]}) · Moon: computed ({body.source_status?.ephemeris}) · fetched {fetchedText(body)}
+        </Text>
       ) : null}
       {error ? <Text style={{ color: red ? "#FF0000" : colors.err, marginTop: 8 }}>{error}</Text> : null}
       {down ? <Text testID="sky-degraded" style={{ color: muted, marginTop: 8 }}>A source is down. Missing seeing or transparency is left out of the rating.</Text> : null}
@@ -195,3 +200,9 @@ function groupNights(body: any): Night[] {
 }
 
 export default withV5(SkyChecker, { art: "app" });
+
+/** When the sources were read: the forecast time minus the cache age, in this device's time. */
+function fetchedText(body: any): string {
+  const at = Date.parse(body.generated_at) - (Number(body.cache_age_s) || 0) * 1000;
+  return Number.isFinite(at) ? new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+}
