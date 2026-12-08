@@ -77,7 +77,7 @@ DESKTOP_STYLE = (
 
 # Every route of the app (expo-router file routes). Unknown deep links still get the app (+not-found screen).
 SPA_ROUTES = [
-    "/", "/login", "/signup", "/party", "/party/join", "/party/vote", "/party/{party_id}", "/sky", "/master",
+    "/", "/login", "/signup", "/party", "/party/join", "/party/vote", "/party/{party_id}", "/sky", "/sky-checker", "/master",
     "/library", "/asiair", "/asiair/{rest:path}", "/profile", "/profile/{rest:path}", "/tonight", "/capture", "/settings",
 ]
 
