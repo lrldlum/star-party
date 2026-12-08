@@ -535,7 +535,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "tie_break": terms["tie_break"],
         "session": terms["session"],
         "terms": terms,
-        "access": access_summary(db, party),
+        "access": access_summary(db, party, with_profiles=bool(role and rights_for(role).get("approve"))),
         "remote_control": False,
         "asiair": "read-only",
         "my_role": role,
