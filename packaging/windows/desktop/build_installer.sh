@@ -15,11 +15,11 @@ OVERLAY="$HERE/overlay"
 rm -rf "$OVERLAY"
 node overlay.js "$ROOT" "$OVERLAY"
 git -C "$ROOT" rev-parse HEAD > "$OVERLAY/VERSION.txt"
-# sspilib only. smbprotocol, cryptography and pyspnego stay at the versions
+# sspilib, and tzdata (the embeddable Python has no time zone database; the Sky Checker needs it). smbprotocol, cryptography and pyspnego stay at the versions
 # already in the TUF package. --no-deps keeps this from upgrading them.
 python3 -m pip install --target "$OVERLAY/python/Lib/site-packages" \
   --platform win_amd64 --python-version 312 --implementation cp --only-binary=:all: \
-  --no-deps --no-compile 'sspilib==0.6.0'
+  --no-deps --no-compile 'sspilib==0.6.0' 'tzdata==2025.2'
 rm -rf "$OVERLAY/python/Lib/site-packages/bin" "$OVERLAY/python/Lib/site-packages"/__pycache__
 
 if [ ! -d node_modules/electron ]; then

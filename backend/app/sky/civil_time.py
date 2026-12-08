@@ -6,7 +6,7 @@ offset of an IANA zone instead.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 def iana_timezone(lat: float, lon: float) -> str:
@@ -41,8 +41,13 @@ def iana_timezone(lat: float, lon: float) -> str:
 
 
 def offset_seconds(zone_name: str, moment: datetime) -> int:
-    zone = ZoneInfo(zone_name)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
+    try:
+        zone = ZoneInfo(zone_name)
+    except ZoneInfoNotFoundError:
+        # No tz database (Windows embeddable Python without tzdata): use this computer's own offset at that moment.
+        local = moment.astimezone(timezone.utc).astimezone()
+        return int(local.utcoffset().total_seconds())
     local = moment.astimezone(timezone.utc).astimezone(zone)
     return int(local.utcoffset().total_seconds())
