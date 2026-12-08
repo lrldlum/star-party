@@ -20,12 +20,12 @@ def _ascii(value: str, limit: int = 68) -> str:
     return value.encode("ascii", "ignore").decode()[:limit]
 
 
-def write_master_fits(path, image: np.ndarray, *, meta: dict) -> Path:
+def write_master_fits(path, image: np.ndarray, *, meta: dict, wcs_header: fits.Header | None = None) -> Path:
     path = Path(path) if isinstance(path, (str, Path)) else path  # a path, or a file object (downloads)
     data = np.asarray(image, dtype=np.float32)
     payload = np.moveaxis(data, -1, 0) if data.ndim == 3 else data
-    hdr = fits.Header()
-    hdr["BUNIT"] = ("ADU", "linear, normalized to the reference frame")
+    hdr = fits.Header() if wcs_header is None else wcs_header.copy()
+    hdr["BUNIT"] = ("ADU", meta.get("unit_comment", "linear, normalized to the reference frame"))
     hdr["CREATOR"] = "StackTogether engine"
     hdr["STACKED"] = True
     if data.ndim == 3:

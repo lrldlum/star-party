@@ -78,12 +78,14 @@ def build_party_wcs(
     *,
     timeout: float = 60,
     config: str | Path | None = None,
+    coarsest: bool = False,
 ) -> tuple[WCS, tuple[int, int]]:
     """Return a north-up ICRS TAN WCS and its (height, width) array shape.
 
     Members are primary FITS images or their headers. Headers must include
     image dimensions and a celestial WCS. FITS paths without a usable WCS are
-    passed to solve-field. A member failure raises PartyWCSError.
+    passed to solve-field. A member failure raises PartyWCSError. Set
+    coarsest for a wide grid at the largest native pixel scale.
     """
     fields = []
     for index, member in enumerate(members, start=1):
@@ -103,7 +105,7 @@ def build_party_wcs(
 
         fields.append((wcs, (height, width)))
 
-    grid, outlines, margins = _project_footprints(fields)
+    grid, outlines, margins = _project_footprints(fields, coarse=coarsest)
     return grid, _fit_union(grid, outlines, margins)
 
 
