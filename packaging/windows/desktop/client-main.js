@@ -243,7 +243,7 @@ async function signInAndConnect(port, desktopPort) {
     await postJson(spec.url, spec.headers, spec.body);
   }
   if (win && !quitting) {
-    await win.loadURL(desktopOrigin + "/host/dashboard");
+    await win.loadURL(desktopOrigin + "/");
     win.setTitle("Star Party");
   }
 }

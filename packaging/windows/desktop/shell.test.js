@@ -162,20 +162,12 @@ test("the desktop chrome is a left sidebar in full color", () => {
   const labels = ["Live View", "Party", "ASIAIR", "Uploads/Members", "Stacks", "Settings"];
   for (const label of labels) assert.match(html, new RegExp(label));
   const py = fs.readFileSync(path.resolve(HERE, "../../../backend/app/webapp.py"), "utf8");
-  // The backend injects the Phase 2 navigation when serving the desktop web app.
-  for (const [id, href] of [
-    ["switcher", "/host/party-settings"],
-    ["tonight", "/host/tonight"],
-    ["vote", "/host/vote"],
-    ["live", "/party"],
-    ["array", "/asiair"],
-    ["calib", "/library"],
-    ["masters", "/library"],
-  ]) {
-    assert.ok(py.includes(`data-nav="${id}"`), id);
-    assert.ok(py.includes(`href="${href}"`), href);
+  // The desktop marker loads the v5 Starboard frame and shared stylesheet.
+  assert.ok(py.includes('/static/starboard/starboard.css'));
+  const ui = fs.readFileSync(path.resolve(HERE, "../../../mobile/src/Starboard.tsx"), "utf8");
+  for (const label of ["Home", "Star Parties", "My Equipment", "Library", "Profile", "Settings"]) {
+    assert.ok(ui.includes(`label: "${label}"`), label);
   }
-  assert.ok(py.includes('data-color-default="full"'));
   assert.ok(py.includes('content="desktop"'));
   assert.equal(py.includes("max-width:390px"), false);
 });

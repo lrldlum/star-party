@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld("starparty", {
 
 if (process.platform === "win32") {
   window.addEventListener("DOMContentLoaded", () => {
-    document.documentElement.classList.add("native-caption");
+    const root = document.documentElement;
+    root.classList.add("native-caption");
+    if (document.querySelector('meta[name="starparty-desktop"]')) {
+      const syncNight = () => ipcRenderer.send("starparty-night", root.classList.contains("night"));
+      new MutationObserver(syncNight).observe(root, { attributes: true, attributeFilter: ["class"] });
+      syncNight();
+    }
   });
 }

@@ -1,0 +1,267 @@
+{
+  "M31": {
+    "thumbnail": "M31_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      193,
+      92
+    ],
+    "wide": "M31_wide.jpg",
+    "detail": "M31_detail.jpg",
+    "detail_note": "crop, not independent telescope data"
+  },
+  "M33": {
+    "thumbnail": "M33_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ],
+    "wide": "M33_wide.jpg",
+    "detail": "M33_detail.jpg",
+    "detail_note": "crop, not independent telescope data"
+  },
+  "M51": {
+    "thumbnail": "M51_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ],
+    "wide": "M51_wide.jpg",
+    "detail": "M51_detail.jpg",
+    "detail_note": "crop, not independent telescope data"
+  },
+  "M81-M82": {
+    "thumbnail": "M81-M82_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M101": {
+    "thumbnail": "M101_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M104": {
+    "thumbnail": "M104_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "NGC4565": {
+    "thumbnail": "NGC4565_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ]
+  },
+  "M64": {
+    "thumbnail": "M64_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      174,
+      92
+    ]
+  },
+  "M42": {
+    "thumbnail": "M42_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      193,
+      92
+    ]
+  },
+  "M8": {
+    "thumbnail": "M8_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ]
+  },
+  "M17": {
+    "thumbnail": "M17_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M20": {
+    "thumbnail": "M20_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M16": {
+    "thumbnail": "M16_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M27": {
+    "thumbnail": "M27_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M57": {
+    "thumbnail": "M57_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ]
+  },
+  "NGC7293": {
+    "thumbnail": "NGC7293_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      174,
+      92
+    ]
+  },
+  "IC1805": {
+    "thumbnail": "IC1805_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      193,
+      92
+    ]
+  },
+  "IC1848": {
+    "thumbnail": "IC1848_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ]
+  },
+  "NGC2237": {
+    "thumbnail": "NGC2237_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "NGC7000": {
+    "thumbnail": "NGC7000_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "NGC1499": {
+    "thumbnail": "NGC1499_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "IC434": {
+    "thumbnail": "IC434_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "NGC2024": {
+    "thumbnail": "NGC2024_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ]
+  },
+  "IC2118": {
+    "thumbnail": "IC2118_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      174,
+      92
+    ]
+  },
+  "M13": {
+    "thumbnail": "M13_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      193,
+      92
+    ]
+  },
+  "M45": {
+    "thumbnail": "M45_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ]
+  },
+  "M3": {
+    "thumbnail": "M3_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M44": {
+    "thumbnail": "M44_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "M1": {
+    "thumbnail": "M1_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "NGC6960": {
+    "thumbnail": "NGC6960_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      178,
+      92
+    ]
+  },
+  "IC443": {
+    "thumbnail": "IC443_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      177,
+      92
+    ]
+  },
+  "NGC7023": {
+    "thumbnail": "NGC7023_thumb.png",
+    "source": "AI-generated contact sheet crop",
+    "size": [
+      174,
+      92
+    ]
+  }
+}
