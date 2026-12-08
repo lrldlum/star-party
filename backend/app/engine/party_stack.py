@@ -96,6 +96,16 @@ class PartyStack:
         load: Callable[[str], np.ndarray], rig_for: Callable[[str], str], *, render: bool = True,
     ) -> tuple[np.ndarray, int] | None:
         self.prune(set(members))
+        accumulator = self.accumulate(members, load, rig_for, render=render)
+        if accumulator is None:
+            return None
+        return accumulator.master(self.channel), int(accumulator.coverage(self.channel).max())
+
+    def accumulate(
+        self, members: dict[str, list[tuple[str, int, float]]],
+        load: Callable[[str], np.ndarray], rig_for: Callable[[str], str], *, render: bool = True,
+    ) -> PartyAccumulator | None:
+        """Load or refresh the specified contributions without pruning other groups."""
         accumulator = None
         for member, inputs in members.items():
             preempt_check()
@@ -105,6 +115,4 @@ class PartyStack:
                 if accumulator is None:
                     accumulator = PartyAccumulator(sums.shape)
                 accumulator.replace(member, self.channel, sums, weights, copy=False)
-        if accumulator is None:
-            return None
-        return accumulator.master(self.channel), int(accumulator.coverage(self.channel).max())
+        return accumulator
