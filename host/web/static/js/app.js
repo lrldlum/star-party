@@ -346,8 +346,7 @@ function restoreDim() {
   } catch { /* private mode */ }
   if (saved) byId("dimmer").value = saved;
   applyDim(byId("dimmer").value, false);
-  const hour = new Date().getHours();
-  const on = night === "1" || (night !== "0" && (hour >= 18 || hour < 6));
+  const on = night === "1";
   document.documentElement.classList.toggle("night", on);
 }
 

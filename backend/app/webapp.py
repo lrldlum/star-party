@@ -102,7 +102,7 @@ DESKTOP_STYLE = (
     'window.addEventListener("popstate",mount);'
     '})();</script>'
     # Full colour is the desktop default, day or night. Red is only the Profile switch.
-    # The shared web boot script still follows the clock; this runs after it and wins.
+    # The web boot script no longer follows the clock either: red is only the Profile switch.
     '<script id="starparty-desktop-night">(function(){'
     'var KEY="sp-night";'
     'function on(){try{return localStorage.getItem(KEY)==="1";}catch(e){return false;}}'
