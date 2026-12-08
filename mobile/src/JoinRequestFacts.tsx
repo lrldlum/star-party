@@ -17,7 +17,7 @@ const SOURCE: Record<string, string> = { estimated: "estimated", manual: "set by
 export function ratingText(r: JoinRequestInfo["rating"]): string {
   if (!r) return NO_DATA;
   const avg = r.avg_stars != null ? ` · avg ${r.avg_stars}★` : "";
-  return `${r.star_hours.toFixed(1)} ★·h · ${r.hours.toFixed(1)} h imaged${avg}`;
+  return `${r.star_hours.toFixed(1)} star-hours · ${r.hours.toFixed(1)} h imaged${avg}`;
 }
 
 export function bortleText(p: JoinRequestInfo): string {

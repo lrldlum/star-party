@@ -1,5 +1,5 @@
 /* Star Party Phase 1 (design only). Tokens copied 1:1 from redesign_v5/src/style.css (:root + .red night set) */
-@font-face{font-family:Inter;src:url("file:///usr/share/fonts/truetype/sand-box/google/Inter/Inter-VariableFont_opsz,wght.ttf");font-weight:100 900}
+@font-face{font-family:Inter;src:url("/static/fonts/Inter-Variable.ttf");font-weight:100 900}
 :root{
  --bg:#080C16;--bg2:#0C1220;--surf:#101827;--surf2:#121A2A;--surf3:#18223A;--line:#1E2A3D;--line2:#2A3852;
  --ink:#F3F5FA;--ink2:#9AA6BF;--ink3:#76839E;--pri:#644DC4;--pri2:#A997FF;--pri-ink:#FFFFFF;

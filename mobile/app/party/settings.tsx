@@ -26,9 +26,15 @@ function PartySettings() {
   const [acquisition, setAcquisition] = useState("");
   const [exp, setExp] = useState("");
   const load = useCallback(async () => {
-    if (!id) return;
     try {
-      const body = await api(`/api/parties/${encodeURIComponent(String(id))}`);
+      let pid = id ? String(id) : "";
+      if (!pid) {
+        // Opened without ?id=: use the current party.
+        const cur = await api("/api/parties/current");
+        pid = cur && cur.party && cur.party.id ? String(cur.party.id) : "";
+        if (!pid) { setError("No party is open. Create or open a party, then open its settings."); return; }
+      }
+      const body = await api(`/api/parties/${encodeURIComponent(pid)}`);
       const next = body.party || body;
       setParty(next);
       setVoting(next.terms?.voting_policy || "");

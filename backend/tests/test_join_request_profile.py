@@ -26,7 +26,7 @@ def test_join_requests_carry_rating_bortle_and_calibration(env, monkeypatch):  #
     by = {r["display_name"]: r for r in reqs}
     a, e = by["Amy"], by["Eve"]
     # 10 min x 5 stars + 20 min x 3 stars (the duplicate sha counts once) = 110 star-minutes = 1.83 star-hours over 0.5 h
-    assert a["rating"]["star_hours"] == 1.83 and a["rating"]["hours"] == 0.5 and a["rating_label"] == "1.8 ★·h"
+    assert a["rating"]["star_hours"] == 1.83 and a["rating"]["hours"] == 0.5 and a["rating_label"] == "1.8 star-hours"
     assert a["calibration"] == {"known": True, "flats": True, "darks": True, "bias": False}
     assert e["rating"] is None and e["rating_label"] == "No data yet"
     assert e["calibration"]["known"] is False and e["calibration_label"] == "No data yet"

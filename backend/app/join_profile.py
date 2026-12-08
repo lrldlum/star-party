@@ -74,7 +74,7 @@ def requester_stats(user_ids: list[int]) -> dict[int, dict]:
         star_hours = row["points_exact"] / 60.0
         out[uid]["rating"] = {"star_hours": round(star_hours, 2), "hours": round(hours, 2),
                               "avg_stars": row["avg_stars"], "subs": row["subs"],
-                              "label": f"{star_hours:.1f} ★·h"}
+                              "label": f"{star_hours:.1f} star-hours"}
     for mid, c in cal.items():
         if mid in has_data and mid.isdigit() and int(mid) in out:
             out[int(mid)]["calibration"] = c

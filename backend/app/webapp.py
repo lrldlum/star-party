@@ -89,7 +89,7 @@ DESKTOP_STYLE = (
     'var links=nav.querySelectorAll("a");'
     'for(var i=0;i<links.length;i++){var a=links[i];var href=a.getAttribute("href");var on=false;'
     'if(a.getAttribute("data-settings"))on=path==="/party/settings";'
-    'else if(a.getAttribute("data-live"))on=path.indexOf("/party/")===0&&path!=="/party/settings";'
+    'else if(a.getAttribute("data-live"))on=path.indexOf("/party/")===0&&path!=="/party/settings"&&path!=="/party/vote";'
     'else if(a.getAttribute("data-nav")==="party")on=path==="/party";'
     'else on=path===href||path.indexOf(href+"/")===0;'
     'if(on)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");}}'

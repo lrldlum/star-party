@@ -100,7 +100,7 @@ function Tonight() {
         // The desktop window signs in by itself through the host, so sign-in is the host dashboard, not a login form.
         if ((globalThis as any)?.window?.__STARPARTY_DESKTOP__) { (globalThis as any).window.location.assign("/host/dashboard"); return; }
         await api("/api/auth/logout", { method: "POST" }).catch(() => {}); await setToken(null); router.replace("/");
-      }}><Text style={styles.link}>Log out</Text></Pressable>
+      }}><Text style={styles.link}>{(globalThis as any)?.window?.__STARPARTY_DESKTOP__ ? "Back to host dashboard" : "Log out"}</Text></Pressable>
     </ScrollView>
   );
 }
