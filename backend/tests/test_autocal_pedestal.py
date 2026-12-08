@@ -183,7 +183,7 @@ def test_recalibrate_records_synthetic_kinds_separately_from_real_masters(tmp_pa
 
     rig = synth.Rig(width=160, height=120, seed=4, hot_fraction=0.0, vignetting=0.05, bias=700,
                     read_noise=2.0, dark_rate=0.0)
-    sky = synth.make_sky(seed=4, n_stars=80, extent_arcsec=500)
+    sky = synth.make_sky(seed=4, n_stars=200, extent_arcsec=500)  # step 2: few-star subs are no longer let in by the phase fallback
     s = _session(tmp_path)
     accepted = []
     for i, (dx, dy) in enumerate(DITHERED):
