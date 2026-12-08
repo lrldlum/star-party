@@ -242,20 +242,17 @@ def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, mo
     party = _open(client)
     member = _host_member()
     entered = threading.Event()
-    holding = {"on": True}
+    release = threading.Event()
 
     def blocking_integrate(self, *args, **kwargs):
         entered.set()
-        deadline = time.monotonic() + 8
-        while holding["on"] and time.monotonic() < deadline:
+        while not release.wait(0.02):
             preempt_check()
-            time.sleep(0.02)
         return None
 
     monkeypatch.setattr(StackSession, "integrate", blocking_integrate)
     first = _frame(tmp_path / "light-0.fits", _fits(), "light-0.fits")
     _engine_upload(party["stack_id"], member, first)
-    assert entered.wait(8), "the full restack never started"
 
     def rest() -> None:
         for index in range(1, 6):
@@ -265,13 +262,16 @@ def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, mo
             _engine_upload(party["stack_id"], member, frame)
 
     thread = threading.Thread(target=rest)
-    started = time.monotonic()
-    thread.start()
-    thread.join(3)
-    elapsed = time.monotonic() - started
-    holding["on"] = False
-    assert not thread.is_alive()
-    assert elapsed < 3.0, elapsed
+    try:
+        assert entered.wait(8), "the full restack never started"
+        thread.start()
+        thread.join(10)
+        assert not thread.is_alive(), "the pulls waited for the blocked restack to finish"
+    finally:
+        release.set()
+        if thread.ident is not None:
+            thread.join(10)
+        routes.wait_integrations(timeout=10)
     status = client.get("/host/api/status").json()
     assert status["stacks"][0]["subs"] >= 6
 
@@ -535,7 +535,10 @@ def test_a_retryable_failure_is_queued_again(tmp_path, monkeypatch):
     frame = _frame(tmp_path / "retry.fits", _fits(), "retry.fits")
     sink.accept(frame)
     deadline = time.monotonic() + 3
-    while time.monotonic() < deadline and not (calls["n"] >= 2 and sink.status().uploaded >= 1):
+    # The uploaded count is published before the worker removes the spool file.
+    while time.monotonic() < deadline:
+        if sink.status().uploaded >= 1 and not _queued_named(client, frame.sha256):
+            break
         time.sleep(0.05)
     assert calls["n"] >= 2
     assert sink.status().uploaded == 1
