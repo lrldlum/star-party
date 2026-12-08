@@ -1,7 +1,7 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { api } from "../src/api";
+import { api, ApiError } from "../src/api";
 import { BortleChip } from "../src/BortleChip";
 import { bestText, bestWindow, combinedCloud, msToMph, nightVerdict, rateHour, toFive, type Rate, type RatedHour } from "../src/skyRating";
 import { colors, font, type } from "../src/theme";
@@ -18,12 +18,17 @@ function SkyChecker() {
   const params = useLocalSearchParams<{ party?: string }>();
   const [body, setBody] = useState<any>(null);
   const [error, setError] = useState("");
+  const [needsLocation, setNeedsLocation] = useState(false);
   const [red, setRed] = useState(false);
   const [day, setDay] = useState(0);
   const party = params.party;
   useEffect(() => {
     // No party: the forecast at the location saved on your profile (same backend forecast as a party's).
-    api(party ? `/api/parties/${party}/sky/forecast?nights=4` : "/api/me/sky/forecast?nights=4").then(setBody).catch((e) => setError(e instanceof Error ? e.message : "Could not load the forecast."));
+    api(party ? `/api/parties/${party}/sky/forecast?nights=4` : "/api/me/sky/forecast?nights=4").then(setBody).catch((e) => {
+      // 422 = no location saved yet (yours or the party's): ask for one instead of a dead "unavailable".
+      if (e instanceof ApiError && e.status === 422) { setNeedsLocation(true); return; }
+      setError(e instanceof Error ? e.message : "Could not load the forecast.");
+    });
   }, [party]);
   const nights = useMemo(() => (body ? groupNights(body) : []), [body]);
   const night = nights[day] || nights[0];
@@ -58,6 +63,15 @@ function SkyChecker() {
         </Text>
       ) : null}
       {error ? <Text style={{ color: red ? "#FF0000" : colors.err, marginTop: 8 }}>{error}</Text> : null}
+      {needsLocation ? (
+        <View testID="sky-needs-location" style={{ marginTop: 14, padding: 14, borderRadius: 16, backgroundColor: red ? "#000" : colors.surf2, borderWidth: 1, borderColor: red ? "#4D0000" : colors.line }}>
+          <Text style={{ color: ink, fontFamily: font.sb }}>Set your location to see the sky forecast</Text>
+          <Text style={{ color: muted, fontFamily: font.r, marginTop: 4 }}>The forecast and Bortle class come from where you observe. Your location stays private.</Text>
+          <Pressable testID="sky-set-location" onPress={() => router.push("/profile")} style={{ alignSelf: "flex-start", marginTop: 10, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 12, backgroundColor: red ? "#300000" : colors.pri }}>
+            <Text style={{ color: red ? "#FF0000" : colors.priInk, fontFamily: font.b }}>Set location on Profile</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {down ? <Text testID="sky-degraded" style={{ color: muted, marginTop: 8 }}>A source is down. Missing seeing or transparency is left out of the rating.</Text> : null}
       {nights.length > 1 ? (
         <View testID="sky-days" style={{ flexDirection: "row", gap: 6, marginTop: 14, backgroundColor: red ? "#0A0000" : colors.glass, borderRadius: 16, padding: 3, borderWidth: 1, borderColor: red ? "#4D0000" : colors.hair }}>
@@ -146,12 +160,12 @@ function rowTone(r: Rate, red: boolean) {
   }
   if (r === "g") return { backgroundColor: "rgba(110,220,147,0.15)" };
   if (r === "m") return { backgroundColor: "rgba(246,203,98,0.17)" };
-  if (r === "n") return { backgroundColor: "rgba(255,92,92,0.18)" };
+  if (r === "n") return { backgroundColor: "rgba(118,131,158,0.14)" };
   return { backgroundColor: "transparent" };
 }
 function dot(r: Rate, red: boolean) {
-  const bg = red ? (r === "g" ? "#FF0000" : r === "m" ? "#5A0000" : "#000000") : (r === "g" ? "rgba(110,220,147,0.15)" : r === "m" ? "rgba(246,203,98,0.17)" : r === "n" ? "rgba(255,92,92,0.18)" : "transparent");
-  const border = red ? (r === "g" ? "#FF0000" : r === "m" ? "#C00000" : "#7A0000") : (r === "g" ? "rgba(110,220,147,0.45)" : r === "m" ? "rgba(246,203,98,0.5)" : r === "n" ? "rgba(255,122,122,0.5)" : colors.line2);
+  const bg = red ? (r === "g" ? "#FF0000" : r === "m" ? "#5A0000" : "#000000") : (r === "g" ? "rgba(110,220,147,0.15)" : r === "m" ? "rgba(246,203,98,0.17)" : r === "n" ? "rgba(118,131,158,0.14)" : "transparent");
+  const border = red ? (r === "g" ? "#FF0000" : r === "m" ? "#C00000" : "#7A0000") : (r === "g" ? "rgba(110,220,147,0.45)" : r === "m" ? "rgba(246,203,98,0.5)" : r === "n" ? "rgba(154,166,191,0.5)" : colors.line2);
   return { width: 22, height: 22, borderRadius: 11, alignItems: "center" as const, justifyContent: "center" as const, backgroundColor: bg, borderWidth: 1.5, borderColor: border, borderStyle: (r === "n" ? "dashed" : "solid") as "dashed" | "solid" };
 }
 function dotInk(r: Rate, red: boolean) {

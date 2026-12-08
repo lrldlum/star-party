@@ -1,8 +1,9 @@
 // Bortle at your saved location from the light-pollution atlas (backend/app/light_pollution.py): zone, SQM, class,
 // source and fetch time. Nothing is made up: when the atlas can't be read, the screen says so.
 import { useEffect, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
-import { api } from "../src/api";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { router } from "expo-router";
+import { api, ApiError } from "../src/api";
 import { colors, font, type } from "../src/theme";
 import { withV5 } from "../src/v5/withV5";
 
@@ -16,8 +17,9 @@ const CLASS_NAME: Record<number, string> = {
 function BortleScreen() {
   const [lp, setLp] = useState<LP | null>(null);
   const [error, setError] = useState("");
+  const [needsLocation, setNeedsLocation] = useState(false);
   useEffect(() => {
-    api("/api/me/light-pollution").then(setLp).catch((e) => setError(e instanceof Error ? e.message : "Could not read the light-pollution atlas."));
+    api("/api/me/light-pollution").then(setLp).catch((e) => (e instanceof ApiError && e.status === 422) ? setNeedsLocation(true) : setError(e instanceof Error ? e.message : "Could not read the light-pollution atlas."));
   }, []);
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
@@ -25,7 +27,15 @@ function BortleScreen() {
       <Text style={[type.h1, { color: colors.ink }]}>Bortle</Text>
       <Text style={{ color: colors.ink2, fontFamily: font.m, fontSize: 13, marginTop: 4 }}>Your saved location</Text>
       {error ? <Text testID="bortle-error" style={{ color: colors.err, marginTop: 14, fontFamily: font.r }}>{error}</Text> : null}
-      {!lp && !error ? <Text style={{ color: colors.ink2, marginTop: 14 }}>Reading the atlas…</Text> : null}
+      {needsLocation ? (
+        <View testID="bortle-needs-location" style={{ marginTop: 14, padding: 14, borderRadius: 16, backgroundColor: colors.surf2, borderWidth: 1, borderColor: colors.line }}>
+          <Text style={{ color: colors.ink, fontFamily: font.sb }}>Set your location to see your Bortle class</Text>
+          <Pressable testID="bortle-set-location" onPress={() => router.push("/profile")} style={{ alignSelf: "flex-start", marginTop: 10, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.pri }}>
+            <Text style={{ color: colors.priInk, fontFamily: font.b }}>Set location on Profile</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {!lp && !error && !needsLocation ? <Text style={{ color: colors.ink2, marginTop: 14 }}>Reading the atlas…</Text> : null}
       {lp ? (
         <>
           <View style={{ flexDirection: "row", gap: 12, marginTop: 16 }}>

@@ -63,13 +63,13 @@ _ICONS = {
     "star": '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
 }
 _SHARED = """
-:root{--f-osc:#F2A65E;--f-l:#DCE6F0;--f-r:#FF7A7A;--f-g:#7FD88F;--f-b:#7FA8FF;--f-ha:#E0566A;--f-oiii:#62D6BE;--f-sii:#C9B6FF;--f-uv:#9DB8FF;--f-lex:#F7A8C8;--f-other:#7F93A7}
+:root{--f-osc:#F2A65E;--f-l:#DCE6F0;--f-r:#FF7A7A;--f-g:#7FD88F;--f-b:#7FA8FF;--f-ha:#E0566A;--f-oiii:#62D6BE;--f-sii:#C9B6FF;--f-uv:#9DB8FF;--f-lex:#F7A8C8;--f-other:#76839E}
 .red{--f-osc:#FF0000;--f-l:#FF0000;--f-r:#D00000;--f-g:#A00000;--f-b:#780000;--f-ha:#E00000;--f-oiii:#B00000;--f-sii:#900000;--f-uv:#780000;--f-lex:#C00000;--f-other:#7A0000}
 .av{position:relative}
 .sch{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px 0 9px;border-radius:12px;font-size:12px;font-weight:700;white-space:nowrap;border:1px solid transparent}
 .sch svg{width:13px;height:13px}
 .sch.ok{color:var(--acc);background:var(--acc-bg);border-color:rgba(98,214,190,.28)}
-.sch.pri{color:var(--pri);background:rgba(242,166,94,.13);border-color:rgba(242,166,94,.34)}
+.sch.pri{color:var(--pri);background:rgba(100,77,196,.13);border-color:rgba(100,77,196,.34)}
 .sch.mut2{color:var(--ink2);background:rgba(163,180,197,.10);border-color:rgba(163,180,197,.22)}
 .sch.off{color:var(--ink3);background:transparent;border:1px dashed var(--line2)}
 .pd{width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 3px rgba(98,214,190,.22);display:inline-block}
@@ -80,8 +80,8 @@ _SHARED = """
 .fdot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
 .hdot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;background:var(--pri);border:2px solid #0B1520}
 .mbar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}.mbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--pri),var(--pri2))}
-.ratebar{background:rgba(255,122,122,.55)}
-.hostt{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.06em;color:var(--pri);border:1px solid rgba(242,166,94,.5);border-radius:4px;padding:0 4px;line-height:13px;vertical-align:1px}
+.ratebar{background:rgba(201,188,255,.45)}
+.hostt{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.06em;color:var(--pri);border:1px solid rgba(100,77,196,.5);border-radius:4px;padding:0 4px;line-height:13px;vertical-align:1px}
 .red .sch.ok,.red .sch.pri,.red .sch.mut2{background:#140000;border-color:#4D0000;color:#FF0000}
 /* Offline chip stays readable in red night: #940000 is 58% of full red. The row
    stays dim; the chip is not faded a second time by the row opacity. */
@@ -668,14 +668,14 @@ def _windows(view: dict, red: bool, assets: str) -> str:
 .tbar{{-webkit-app-region:drag}}
 .tbar .mk,.tbar .caption,.tbar button{{-webkit-app-region:no-drag}}
 .caption{{display:flex;height:32px;margin-right:-14px}}
-.caption button{{width:46px;height:32px;border:0;background:transparent;color:#A3B4C5;display:grid;place-items:center;padding:0}}
+.caption button{{width:46px;height:32px;border:0;background:transparent;color:#9AA6BF;display:grid;place-items:center;padding:0}}
 .caption button svg{{width:10px;height:10px}}
 .caption button.close:hover{{background:#E81123;color:#fff}}
 .red .caption button{{color:#FF0000}}
 .red .caption button.close:hover{{background:#FF0000;color:#000}}
 html.native-caption .caption{{visibility:hidden}}
 .stage .ov{{position:absolute}}
-.gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#EEF3F8;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:13px;height:13px}}
+.gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#F3F5FA;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:13px;height:13px}}
 .ni.navbtn{{width:100%}}
 #invite-line{{font-size:12px;color:var(--ink2);padding:0 4px}}
 </style></head><body class="{cls}" data-testid="dashboard-root" data-layout="windows" data-role="{_e(view["role"])}" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
@@ -782,10 +782,10 @@ html,body{{width:390px;height:auto!important;overflow:visible!important}}
 .dock{{position:absolute}}.hi{{position:absolute}}
 .stage{{position:relative;overflow:hidden;border:1px solid var(--hair);box-shadow:var(--shadow);background:#02050A}}
 .stage .ov{{position:absolute;z-index:3}}
-.gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#EEF3F8;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:14px;height:14px}}
+.gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#F3F5FA;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:14px;height:14px}}
 .tabs5 div,.tabs5 button{{height:40px;font-size:14px}}
 .tabs5 button{{font:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:12px;flex:1;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}}
-.tabs5 button.on{{background:rgba(242,166,94,.16);color:var(--pri);border-color:rgba(242,166,94,.35)}}
+.tabs5 button.on{{background:rgba(100,77,196,.16);color:var(--pri);border-color:rgba(100,77,196,.35)}}
 </style></head><body class="{cls}" data-testid="dashboard-root" data-layout="phone" data-role="joiner" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
 <div class="ph"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg);background-size:cover"></div><div class="bgscrim"></div>{sb}
 <div class="tb"><div class="bk">{_ic("back")}Parties</div><div class="tbr"><div class="ibtn" data-testid="party-tools-btn" aria-label="More">{_ic("dots")}</div></div></div>
