@@ -35,7 +35,8 @@ export function RigSheet({ data, onClose, onEdit, testID = "rig-sheet" }: { data
         <Pressable onPress={onClose} style={st.done} hitSlop={10} accessibilityRole="button"><Text style={st.doneText}>Done</Text></Pressable>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16 }}>
           <View style={st.head}>
-            <RigAvatar name={data.display_name} photo={rig?.photo} blurhash={rig?.blurhash} size={112} ring={you ? colors.acc : colors.line2} ringGap={3} />
+            <RigAvatar name={data.display_name} photo={rig?.photo} blurhash={rig?.blurhash} size={112} ring={you ? colors.acc : colors.line2} ringGap={3}
+              rig={rig} slot="profile_112" />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <Text style={st.name} numberOfLines={1}>{data.display_name}</Text>

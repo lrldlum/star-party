@@ -4,12 +4,21 @@
 # Needs JAVA_HOME (17) and ANDROID_HOME (SDK with build-tools + NDK). Uses the eas.json "preview" env (live URLs),
 # a clean RELEASE prebuild (APP_VARIANT unset: no expo-dev-client), the patch-package'd node_modules from `npm ci`,
 # and the env-driven signing from plugins/withAndroidReleaseSigning.js. Never pass the password on the command line.
+# Runs release:check first. EXPO_PUBLIC_DEFAULT_RIG_PHOTO stays off unless ALLOW_TEST_RIG_PHOTOS=1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:-$PWD/apk-out}
 : "${STARPARTY_KEYSTORE_PATH:?set STARPARTY_KEYSTORE_PATH}" "${STARPARTY_KEYSTORE_PASSWORD:?set STARPARTY_KEYSTORE_PASSWORD}"
 unset APP_VARIANT
-eval "$(node -e 'const e=require("./eas.json").build.preview.env;for(const[k,v]of Object.entries(e))console.log(`export ${k}=${JSON.stringify(v)}`)')"
+node tools/check-no-test-rig-photos.mjs
+eval "$(node tools/apk-build-env.mjs)"
+unset EAS_BUILD_PROFILE
+if [ "${ALLOW_TEST_RIG_PHOTOS:-}" = "1" ]; then
+  export EXPO_PUBLIC_DEFAULT_RIG_PHOTO=1
+else
+  # A defined value stops Expo filling the flag from an untracked .env.
+  export EXPO_PUBLIC_DEFAULT_RIG_PHOTO=0
+fi
 export EXPO_PUBLIC_GIT_SHA=${EXPO_PUBLIC_GIT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo local)}
 export NODE_ENV=production CI=1
 grep -q "safeExtGet('compileSdkVersion'" node_modules/react-native-wifi-reborn/android/build.gradle \

@@ -1,7 +1,10 @@
 // Rig avatars (SPEC 1.2-1.4): fallback badge colours match the design's gen.py, photo size choice, the card stack.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { avatarStack, badgeColors, badgeShowsInitial, gearLine, initialOf, memberRowText, opticsLine, photoFor } from "../src/avatar";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { avatarStack, avatarStackZIndex, badgeColors, badgeShowsInitial, gearLine, initialOf, memberRowText, opticsLine, photoFor } from "../src/avatar";
 
 test("fallback badge colours = design gen.py (FNV-1a of the lower-cased name, hsl 42/30 and 85/86)", () => {
   assert.deepEqual(badgeColors("Justin"), { hue: 292, bg: "#642C6C", glyph: "#F1BCF9" });
@@ -44,4 +47,21 @@ test("gear and optics lines", () => {
   assert.equal(gearLine(null), "No rig yet");
   assert.equal(opticsLine({ image_scale: 3.1023, fov_deg: [5.38, 3.6] }), "3.10″/px · 5.4° × 3.6°");
   assert.equal(opticsLine({ image_scale: null }), null);
+});
+
+test("avatar stack z-order: host / leftmost (index 0) sits on top of later members (SPEC 1.2, design gen.py)", () => {
+  // Host is first in the API list; first item gets the highest zIndex and sits on top.
+  // 10-i matches the official stack HTML (z-index:{10-i}).
+  assert.equal(avatarStackZIndex(0), 10);
+  assert.equal(avatarStackZIndex(1), 9);
+  assert.equal(avatarStackZIndex(2), 8);
+  assert.ok(avatarStackZIndex(0) > avatarStackZIndex(1), "Justin (first) must render on top of Maya (second), not underneath");
+  const ms = ["Justin", "Maya", "Sam"].map((n, i) => ({ id: i, display_name: n, is_host: i === 0 }));
+  assert.deepEqual(avatarStack(ms).shown.map((m) => m.display_name), ["Justin", "Maya", "Sam"]);
+  assert.ok(avatarStackZIndex(0) > avatarStackZIndex(ms.length - 1));
+  const stackSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/AvatarStack.tsx"), "utf8");
+  assert.match(stackSrc, /zIndex:\s*avatarStackZIndex\(i\)/);
+  assert.match(stackSrc, /elevation:\s*avatarStackZIndex\(i\)/);
+  // Must not invert the order (later items on top).
+  assert.doesNotMatch(stackSrc, /avatarStackZIndex\([^)]*length/);
 });

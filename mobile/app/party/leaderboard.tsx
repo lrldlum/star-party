@@ -71,7 +71,7 @@ export default function Leaderboard() {
             return (
               <Pressable key={r.member} style={[st.pod, first && { marginTop: -8 }]} onPress={() => open(r)} testID={`lb-pod-${r.rank}`}>
                 <View>
-                  <RigAvatar name={r.name} photo={(r.avatar as any)?.photo} size={first ? 84 : 64} ring={ring} ringGap={3} />
+                  <RigAvatar name={r.name} photo={(r.avatar as any)?.photo} rig={r.avatar as any} size={first ? 84 : 64} ring={ring} ringGap={3} />
                   <View style={[st.rank, first && { backgroundColor: colors.pri2 }]}><Text style={[st.rankText, first && { color: colors.priInk }]}>{r.rank}</Text></View>
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 8 }}>
@@ -91,7 +91,7 @@ export default function Leaderboard() {
           {rows.slice(3).map((r, i, arr) => (
             <Pressable key={r.member} style={[st.row, i < arr.length - 1 && st.sep]} onPress={() => open(r)} testID={`lb-row-${r.rank}`}>
               <Text style={st.rowRank}>{r.rank}</Text>
-              <RigAvatar name={r.name} photo={(r.avatar as any)?.photo} size={42} />
+              <RigAvatar name={r.name} photo={(r.avatar as any)?.photo} rig={r.avatar as any} size={42} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={st.rowName} numberOfLines={1}>{r.name} <Text style={st.rowMeta}>· {meta(r)}</Text></Text>
                 <Text style={st.rowRig} numberOfLines={1}>{[(r.rig ?? (r.avatar as any))?.camera, (r.rig ?? (r.avatar as any))?.telescope].filter(Boolean).join(" · ")}</Text>

@@ -31,7 +31,9 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://app.polaroystarparty.com",
-        "EXPO_PUBLIC_CONFIG_URL": "https://raw.githubusercontent.com/lrldlum/starparty-config/main/server.json"
+        "EXPO_PUBLIC_CONFIG_URL": "https://raw.githubusercontent.com/lrldlum/starparty-config/main/server.json",
+        "EXPO_PUBLIC_DEFAULT_RIG_PHOTO": "1",
+        "EAS_BUILD_PROFILE": "preview"
       }
     },
     "production": {

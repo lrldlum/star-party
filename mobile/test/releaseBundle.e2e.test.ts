@@ -21,7 +21,7 @@ for (const platform of ["ios", "android"] as const) {
       const out = join(dir, "main.jsbundle");
       execFileSync("npx", ["expo", "export:embed", "--platform", platform, "--dev", "false", "--minify", "true",
         "--entry-file", "node_modules/expo-router/entry.js", "--bundle-output", out, "--assets-dest", dir, "--reset-cache"],
-        { cwd: root, env: { ...process.env, ...env, NODE_ENV: "production" }, stdio: ["ignore", "ignore", "inherit"] });
+        { cwd: root, env: { ...process.env, ...env, NODE_ENV: "production", EAS_BUILD_PROFILE: "preview" }, stdio: ["ignore", "ignore", "inherit"] });
       const js = readFileSync(out, "utf8");
       const hits = FORBIDDEN.flatMap((s) => {
         const found: string[] = [];

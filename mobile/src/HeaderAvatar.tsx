@@ -29,9 +29,10 @@ export function HeaderAvatar({ partyId, testID = "header-avatar" }: { partyId?: 
   }
   return (
     <>
-      <Pressable onPress={open} hitSlop={{ left: 4, right: 4, top: 0, bottom: 0 }} style={{ width: 36, height: 44, alignItems: "center", justifyContent: "center" }}
+      <Pressable onPress={open} hitSlop={{ left: 4, right: 4, top: 0, bottom: 0 }} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
         accessibilityRole="button" accessibilityLabel="Your rig profile" testID={testID}>
-        <RigAvatar name={me.display_name} photo={me.avatar?.photo} blurhash={me.avatar?.blurhash} size={36} ring={colors.acc} ringGap={2} />
+        <RigAvatar name={me.display_name} photo={me.avatar?.photo} blurhash={me.avatar?.blurhash} size={36} ring={colors.acc} ringGap={2}
+          rig={me.avatar} slot="header_36" />
       </Pressable>
       <RigSheet data={sheet} onClose={() => setSheet(null)} testID="my-rig-sheet"
         onEdit={() => { const id = me.avatar?.rig_id; setSheet(null); router.push(id ? { pathname: "/profile/rig", params: { id: String(id) } } : "/profile/rig"); }} />

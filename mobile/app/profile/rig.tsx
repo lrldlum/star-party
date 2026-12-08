@@ -4,6 +4,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { CropHint, CropPreviews, PhotoCropper, pickRigPhoto, renderCrop, uploadRigPhoto, type PickedPhoto } from "../../src/PhotoCropper";
+import { noPhotoAvatarHint } from "../../src/defaultRigPhoto";
 import { RigAvatar } from "../../src/RigAvatar";
 import type { CropState } from "../../src/rigPhoto";
 import { Icon } from "../../src/v5/ui";
@@ -147,7 +148,7 @@ function RigEditor() {
           </>
         ) : (
           <View style={{ alignItems: "center", gap: 12 }}>
-            <RigAvatar name={spec.name || "Rig"} photo={saved?.photo} blurhash={saved?.blurhash} size={cropSize * 0.6} ring={colors.line2} ringGap={3} />
+            <RigAvatar name={spec.name || "Rig"} photo={saved?.photo} blurhash={saved?.blurhash} size={cropSize * 0.6} ring={colors.line2} ringGap={3} slot="profile_112" rig={{ camera: spec.camera.model, telescope: { model: spec.telescope.model, focal_mm: spec.telescope.focal_mm }, photo: saved?.photo }} />
             <View style={{ flexDirection: "row", gap: 10 }}>
               <Pressable style={s.photoBtn} onPress={() => choose("camera")} accessibilityRole="button" testID="rig-photo-take">
                 <Icon name="camera" size={16} color={colors.acc} /><Text style={[s.photoBtnText, { color: colors.acc }]}>Take photo</Text>
@@ -156,7 +157,7 @@ function RigEditor() {
                 <Icon name="layers" size={16} color={colors.ink} /><Text style={s.photoBtnText}>Choose photo</Text>
               </Pressable>
             </View>
-            <Text style={s.hint}>{saved?.photo ? "This photo is your rig's avatar." : "No photo? We'll use a badge like the one above."}</Text>
+            <Text style={s.hint}>{saved?.photo ? "This photo is your rig's avatar." : noPhotoAvatarHint({ camera: spec.camera.model, telescope: { model: spec.telescope.model, focal_mm: spec.telescope.focal_mm }, photo: saved?.photo })}</Text>
           </View>
         )}
       </View>

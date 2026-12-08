@@ -55,7 +55,10 @@
     "test:asiair-write": "tsx --test test/asiair.write.e2e.test.ts",
     "test:wizard": "tsx --test test/wizard.unit.test.ts",
     "test:auth": "tsx --test test/authStorage.unit.test.ts",
-    "test:release-bundle": "tsx --test --test-concurrency=1 test/releaseBundle.e2e.test.ts",
+    "test:release-bundle": "node tools/check-no-test-rig-photos.mjs && tsx --test --test-concurrency=1 test/releaseBundle.e2e.test.ts",
+    "release:check": "node tools/check-no-test-rig-photos.mjs",
+    "release:check:public": "node tools/check-no-test-rig-photos.mjs --public",
+    "eas-build-pre-install": "node tools/check-no-test-rig-photos.mjs --eas",
     "bump-build": "node tools/bump-build.mjs",
     "postinstall": "patch-package",
     "test:android-release": "bash tools/android-release-check.sh"
