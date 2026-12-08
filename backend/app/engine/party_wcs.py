@@ -68,8 +68,8 @@ def _footprint(wcs: WCS, width: int, height: int) -> SkyCoord:
     x = np.arange(width + 1, dtype=float) - 0.5
     y = np.arange(height + 1, dtype=float) - 0.5
     return wcs.pixel_to_world(
-        np.concatenate((x, x, np.full_like(y, x[0]), np.full_like(y, x[-1]))),
-        np.concatenate((np.full_like(x, y[0]), np.full_like(x, y[-1]), y, y)),
+        np.concatenate((x[:-1], np.full(height, x[-1]), x[:0:-1], np.full(height, x[0]))),
+        np.concatenate((np.full(width, y[0]), y[:-1], np.full(width, y[-1]), y[:0:-1])),
     ).icrs
 
 
@@ -87,9 +87,7 @@ def build_party_wcs(
     passed to solve-field. A member failure raises PartyWCSError. Set
     coarsest for a wide grid at the largest native pixel scale.
     """
-    footprints = []
-    centers = []
-    scales = []
+    fields = []
     for index, member in enumerate(members, start=1):
         try:
             header = member if isinstance(member, fits.Header) else fits.getheader(member, 0)
@@ -105,6 +103,21 @@ def build_party_wcs(
         if wcs is None:
             raise PartyWCSError(f"No usable celestial WCS for member {index}")
 
+        fields.append((wcs, (height, width)))
+
+    grid, outlines, margins = _project_footprints(fields, coarse=coarsest)
+    return grid, _fit_union(grid, outlines, margins)
+
+
+def _project_footprints(
+    fields: Iterable[tuple[WCS, tuple[int, int]]], *, coarse: bool = False,
+) -> tuple[WCS, list[np.ndarray], np.ndarray]:
+    """Project ordered member outlines into a north-up grid with pixel origin at CRVAL."""
+    footprints = []
+    centers = []
+    scales = []
+    margins = []
+    for index, (wcs, (height, width)) in enumerate(fields, start=1):
         try:
             footprint = _footprint(wcs, width, height)
             center = wcs.pixel_to_world((width - 1) / 2, (height - 1) / 2).icrs
@@ -117,9 +130,11 @@ def build_party_wcs(
         curved_edges = wcs.has_distortion or not all(
             axis.endswith("-TAN") for axis in wcs.wcs.ctype
         )
-        footprints.append((footprint, curved_edges))
+        footprints.append(footprint)
         centers.append(center.cartesian.xyz.value)
         scales.append(float(min(proj_plane_pixel_scales(wcs))))
+        # Allow for extrema between samples along curved edges in the union.
+        margins.append(0.5 if curved_edges else 0)
 
     if not footprints:
         raise PartyWCSError("At least one party member is required")
@@ -129,7 +144,7 @@ def build_party_wcs(
     if np.linalg.norm(direction) < 1e-12:
         raise PartyWCSError("Member footprints do not fit a single TAN projection")
     reference = SkyCoord(*direction, representation_type="cartesian", frame="icrs").spherical
-    scale = max(scales) if coarsest else min(scales)
+    scale = max(scales) if coarse else min(scales)
     grid = WCS(naxis=2)
     grid.wcs.ctype = ["RA---TAN", "DEC--TAN"]
     grid.wcs.radesys = "ICRS"
@@ -137,19 +152,23 @@ def build_party_wcs(
     grid.wcs.crpix = [1, 1]
     grid.wcs.cdelt = [-scale, scale]
 
-    lower_bounds = []
-    upper_bounds = []
-    for footprint, curved_edges in footprints:
-        pixels = np.asarray(grid.world_to_pixel(footprint))
+    outlines = []
+    for footprint in footprints:
+        pixels = np.asarray(grid.world_to_pixel(footprint)).T
         if not np.isfinite(pixels).all():
             raise PartyWCSError("Member footprints do not fit a single TAN projection")
-        # Leave a margin for extrema between samples along curved edges.
-        margin = 0.5 if curved_edges else 0
-        lower_bounds.append(pixels.min(axis=1) - margin)
-        upper_bounds.append(pixels.max(axis=1) + margin)
-    lower = np.min(lower_bounds, axis=0)
-    upper = np.max(upper_bounds, axis=0)
+        outlines.append(pixels)
+    return grid, outlines, np.asarray(margins)
+
+
+def _fit_union(grid: WCS, outlines: list[np.ndarray], margins: np.ndarray) -> tuple[int, int]:
+    lower = np.min(np.asarray([outline.min(axis=0) for outline in outlines]) - margins[:, None], axis=0)
+    upper = np.max(np.asarray([outline.max(axis=0) for outline in outlines]) + margins[:, None], axis=0)
+    return _fit_bounds(grid, lower, upper)
+
+
+def _fit_bounds(grid: WCS, lower: np.ndarray, upper: np.ndarray) -> tuple[int, int]:
     width, height = (max(1, math.ceil(span)) for span in upper - lower)
     grid.wcs.crpix = 0.5 - lower
     grid.array_shape = (height, width)
-    return grid, grid.array_shape
+    return grid.array_shape

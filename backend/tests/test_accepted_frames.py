@@ -161,7 +161,10 @@ def _burst_both(root: str) -> None:
         for index in range(count):
             routes._enqueue_ingest(stack, _digest(index))
         deadline = time.time() + 30
-        while time.time() < deadline and len(stacked) < count:
+        while time.time() < deadline:
+            # The worker removes the incoming file after recording the accepted frame.
+            if len(stacked) >= count and not any(incoming.glob("*.fits")):
+                break
             if not routes._ingest_workers.get(stack, 0) and len(stacked) < count:
                 for index in range(count):
                     digest = _digest(index)

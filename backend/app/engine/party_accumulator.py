@@ -61,8 +61,8 @@ class PartyAccumulator:
         with self._lock:
             self._contributions.pop((participant, filter), None)
 
-    def master(self, filter: Hashable) -> np.ndarray:
-        """Return the weighted mean, with zero wherever total weight is zero."""
+    def master(self, filter: Hashable, *, uncovered: float = 0.0) -> np.ndarray:
+        """Return the weighted mean, filling pixels with no weight with ``uncovered``."""
         weighted = np.zeros(self._shape, dtype=np.float32)
         weights = np.zeros_like(weighted)
         with self._lock:
@@ -70,13 +70,16 @@ class PartyAccumulator:
                 if contribution_filter == filter:
                     weighted += S
                     weights += W
-        return np.divide(weighted, weights, out=np.zeros_like(weighted), where=weights != 0)
+        return np.divide(weighted, weights, out=np.full_like(weighted, uncovered), where=weights != 0)
 
-    def coverage(self, filter: Hashable) -> np.ndarray:
+    def coverage(self, filter: Hashable, *, per_pixel: bool = False) -> np.ndarray:
         """Count participants with positive accumulated weight at each pixel."""
-        coverage = np.zeros(self._shape, dtype=np.int32)
+        collapse_color = per_pixel and len(self._shape) == 3
+        shape = self._shape[:2] if collapse_color else self._shape
+        coverage = np.zeros(shape, dtype=np.int32)
         with self._lock:
             for (_, contribution_filter), (_, W) in self._contributions.items():
                 if contribution_filter == filter:
-                    coverage += W > 0
+                    covered = W > 0
+                    coverage += covered.any(axis=-1) if collapse_color else covered
         return coverage
