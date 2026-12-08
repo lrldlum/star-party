@@ -1815,6 +1815,10 @@ class StackSession:
     def _party_channel(self, channel: str, ids: list[str], *, preview: bool = False,
                        render: bool = True) -> tuple[np.ndarray, int] | None:
         """Refresh member contributions from registered, normalized frames."""
+        party, members, load, rig_for = self._party_inputs(channel, ids, preview)
+        return party.update(members, load, rig_for, render=render)
+
+    def _party_inputs(self, channel: str, ids: list[str], preview: bool, *, group: str = ""):
         subs = self.m["subs"]
         members: dict[str, list[tuple[str, int, float]]] = {}
         cache = self.root / "cache"
@@ -1829,8 +1833,43 @@ class StackSession:
             return frame
 
         resolution = f"preview{LIVE_PREVIEW_EDGE}" if preview else "full"
-        party = PartyStack(cache, channel, resolution)
-        return party.update(members, load, lambda sid: subs[sid].get("rig") or "default", render=render)
+        party = PartyStack(cache, channel, resolution + group)
+        return party, members, load, lambda sid: subs[sid].get("rig") or "default"
+
+    def personal_view_groups(self, member: str) -> dict[tuple[str, str, str], list[str]]:
+        """The caller's accepted lights, grouped by rig, optical filter and channel."""
+        groups: dict[tuple[str, str, str], list[str]] = {}
+        for sid in self.accepted_ids(include_excluded=True):
+            sub = self.m["subs"][sid]
+            if sub["member"] != member:
+                continue
+            channel = self._channel(sub)
+            filter_name = str((sub.get("header") or {}).get("filter_name") or "").strip()
+            optical_filter = filter_name.casefold() or channel
+            key = (sub.get("rig") or "default", optical_filter, channel)
+            groups.setdefault(key, []).append(sid)
+        return groups
+
+    def party_view_image(self, view: str, *, preview: bool,
+                         personal: tuple[str, tuple[str, str, str]] | None = None,
+                         channel: str | None = None) -> np.ndarray:
+        group = ""
+        if personal is not None:
+            member, key = personal
+            ids = self.personal_view_groups(member).get(key, [])
+            channel = key[2]
+            # Separate cache namespace so personal groups never replace the global contribution.
+            group = "-personal-" + hashlib.sha256(json.dumps(key).encode()).hexdigest()
+        else:
+            channel = channel or self.primary_channel()
+            ids = self.accepted_ids(channel) if channel else []
+        if not ids or self.frames_cleared():
+            raise SessionError("no master yet for this view", 404)
+        party, members, load, rig_for = self._party_inputs(channel, ids, preview, group=group)
+        accumulator = party.accumulate(members, load, rig_for)
+        if view == "coverage":
+            return accumulator.coverage(channel, per_pixel=True)
+        return accumulator.master(channel)
 
     def _integrate_channel(self, channel: str, params: IntegrationParams) -> np.ndarray | None:
         """Integrate one filter's subs into its own master. Returns the linear image (None if empty)."""

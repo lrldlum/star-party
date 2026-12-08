@@ -17,6 +17,8 @@ host (creator) can re-integrate and change the shared stretch.
     PUT    /api/stacks/{id}/stretch            host only; stored per stack, re-applied on every update
     POST   /api/stacks/{id}/stretch/preview    anyone in the stack; returns a JPEG, nothing stored
     GET    /api/stacks/{id}/outputs/{kind}     fits | tiff16 | png16 | jpeg | preview
+    GET    /api/stacks/{id}/views/{global|coverage}   Live PNG or full-grid array (?format=npy)
+    GET    /api/stacks/{id}/views/personal     caller's rig/filter catalog; add format, rig, filter and channel for an image
     GET    /api/stacks/{id}/masters            per-filter master tabs: color, L, R, G, B, Ha, OIII, SII
     GET    /api/stacks/{id}/masters/{ch}/{kind}  fits | preview (JPEG) of one filter's master
     POST   /api/stacks/{id}/blend              {"source": "Ha"|"OIII"|"SII", "target": "R"|"G"|"B"|"L", "strength": 0..1, "mode": ...}
@@ -56,10 +58,11 @@ import uuid
 from contextlib import contextmanager, nullcontext
 import time as _time
 from pathlib import Path
+from typing import Literal
 
 from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .config import party_accumulator_enabled
@@ -2121,6 +2124,81 @@ def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{name}")
 
 
+@router.get("/{stack_id}/views/{view}")
+def party_view(
+    stack_id: str, view: Literal["global", "personal", "coverage"],
+    format: Literal["png", "npy"] | None = None,
+    channel: str | None = None, rig: str | None = None, filter: str | None = None,
+    who: dict = Depends(current_member),
+):
+    """Live PNGs or full-grid NPY arrays. Personal without a format lists the caller's masters."""
+    import numpy as np
+    from PIL import Image
+
+    from .engine.outputs import to_uint8
+    from .engine.stretch import live_autostretch
+
+    headers = {"Cache-Control": "private, no-store"}
+    member = str(who["id"])
+    s = _open(stack_id)
+    party_id = s.m.get("party_id") or s.m.get("retired_party_id")
+    if not _require_active_party(party_id, member) and _member_of(s, who).get("status") != ACTIVE:
+        raise HTTPException(403, "join this stack first")
+
+    enabled = party_accumulator_enabled()
+    if not enabled:
+        headers["X-Party-View-Fallback"] = "current-stack"
+    if view == "personal" and format is None:
+        groups = s.personal_view_groups(member) if enabled and not s.frames_cleared() else {}
+        return JSONResponse({
+            "fallback": not enabled,
+            "masters": [
+                {"rig": key[0], "filter": key[1], "channel": key[2], "subs": len(ids)}
+                for key, ids in sorted(groups.items())
+            ],
+        }, headers=headers)
+
+    if channel is not None and channel not in CHANNELS + (OTHER,):
+        raise HTTPException(404, "unknown channel")
+    preview = format != "npy"
+    # Use the published Live image for the default Global view and the flag-off fallback.
+    if preview and (not enabled or (view == "global" and channel is None)):
+        path = s.root / "outputs" / "preview.png"
+        if path.is_file():
+            return FileResponse(path, media_type="image/png", headers=headers)
+        if not enabled:
+            raise HTTPException(404, "no preview yet")
+
+    personal = None
+    if view == "personal" and enabled:
+        if rig is None or filter is None or channel is None:
+            raise HTTPException(422, "select a rig, filter and channel")
+        personal = (member, (rig, filter, channel))
+    try:
+        with _lock(stack_id):
+            s = _open(stack_id)
+            if not enabled:
+                image = s.linear_master()
+            elif view == "global" and s.frames_cleared():
+                image = s.channel_master(channel) if channel else s.linear_master()
+            else:
+                image = s.party_view_image(view, preview=preview, personal=personal, channel=channel)
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc), headers=headers) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "registered frames are unavailable", headers=headers) from exc
+    buffer = io.BytesIO()
+    if not preview:
+        np.save(buffer, image, allow_pickle=False)
+        return Response(buffer.getvalue(), media_type="application/octet-stream", headers=headers)
+    if view == "coverage":
+        display = image / max(int(image.max()), 1)
+    else:
+        display, _ = live_autostretch(image)
+    Image.fromarray(to_uint8(display)).save(buffer, "PNG")
+    return Response(buffer.getvalue(), media_type="image/png", headers=headers)
+
+
 CHANNEL_FILES = {"fits": ("master.fits", "application/fits"), "preview": ("preview.jpg", "image/jpeg")}
 
 
@@ -2334,8 +2412,8 @@ def _party_db(party_id, user_id):
         return party, uid
 
 
-def _require_active_party(party_id, user_id) -> None:
-    """A real party requires an active member. Legacy stacks with no party row are unchanged."""
+def _require_active_party(party_id, user_id) -> bool:
+    """Enforce view rights for a real party and report whether one was found."""
     try:
         party, uid = _party_db(party_id, user_id)
     except HTTPException:
@@ -2343,7 +2421,7 @@ def _require_active_party(party_id, user_id) -> None:
     except Exception as exc:
         raise HTTPException(503, "Party membership could not be checked.") from exc
     if party is None:
-        return
+        return False
     from .db import session
     from .party_access import enforce_party_right
 
@@ -2354,6 +2432,7 @@ def _require_active_party(party_id, user_id) -> None:
         raise
     except Exception as exc:
         raise HTTPException(503, "Party membership could not be checked.") from exc
+    return True
 
 
 def _require_stack_officer(party_id, user_id) -> None:
