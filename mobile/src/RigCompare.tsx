@@ -30,7 +30,7 @@ export function rigRows(a: Rig, b: Rig): [string, string, string][] {
   ];
 }
 
-const TONE = { close: colors.acc, moderate: "#E0A94A", far: colors.err } as const;
+const TONE = { close: colors.acc, moderate: colors.pri2, far: "#E0A94A" } as const; // amber, not red: a big gap is information, never an error
 
 export function RigCompare({ partyId, userId, name }: { partyId: number; userId: number; name: string }) {
   const [data, setData] = useState<any>(null);

@@ -57,6 +57,6 @@ A "…" button (36x28, round border) on the right of each request's name line to
 1. Header "Rig comparison", columns: requester name | "You (host)".
 2. Rows: Scope (model, aperture), Focal length (effective mm, f/ratio, reducer), Camera (model, colour/mono), Sensor (mm and px),
    Pixel size (µm, bin), Mount, Filters, Image scale, Field of view. Missing = grey italic "Not set".
-3. "SCALE GAP" bar: 8 px track `#1E2A3D`, fill = `bar` %, colour teal `#3D8273` (close), amber `#E0A94A` (moderate), red `#FF8A7A` (far).
+3. "SCALE GAP" bar: 8 px track `#1E2A3D`, fill = `bar` %, teal `#3D8273` (close), light violet `#A997FF` (moderate), amber `#E0A94A` (far). Never red: a big gap is not an error.
 4. Bold label in the same colour, then "Image scale 3.1"/px vs 0.78"/px (4.0x) · field 4.0x apart", then the `note` in grey.
 5. Teal line: "Wide and narrow rigs can mix. This never blocks a request."
