@@ -497,6 +497,9 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     target = db.get(Target, party.target_id) if party.target_id else None
     member = party_member(db, party, viewer) if viewer is not None else None
     role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
+    # Site coordinates and site name are for people in the party (host, co-host, members, spectators). Anonymous callers,
+    # outsiders and pending requesters get none of them (QA, Dec 8 2026).
+    insider = member is not None
     terms = terms_payload(party)
     ballots = sum(card["votes"] for card in cards)
     return {
@@ -526,10 +529,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         ),
         "location": (
             {"latitude": party.latitude, "longitude": party.longitude}
-            if party.latitude is not None and party.longitude is not None
+            if insider and party.latitude is not None and party.longitude is not None
             else None
         ),
-        "site": _party_site(db, party),
+        "site": _party_site(db, party) if insider else None,
         "stack": party_stack_summary(target, party.id),
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
