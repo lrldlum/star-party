@@ -1,23 +1,26 @@
-// Star Party v5 (from design/redesign_v5/src/style.css :root). Dark only, no red mode.
+// Star Party STARLINKED palette (design PDF p-08): deep navy, violet primary, teal status. No red: red is only the
+// opt-in Night vision switch (web, Profile), never a clock rule.
 // Legacy keys (card, muted, amber, amberInk, teal, rose) stay as aliases so every screen re-skins at once.
 export const colors = {
-  bg: "#04080E", bg2: "#0A1420", surf: "#0D1823", surf2: "#132233", surf3: "#1A2C40",
-  line: "#1E3043", line2: "#2A4058",
-  ink: "#EEF3F8", ink2: "#A3B4C5", ink3: "#7F93A7",
-  pri: "#F2A65E", pri2: "#FFC184", priInk: "#1A1007",
-  acc: "#62D6BE", accBg: "rgba(98,214,190,0.12)",
-  err: "#FF7A7A", errBg: "rgba(255,92,92,0.10)", errLine: "rgba(255,122,122,0.55)",
-  warn: "#F6CB62", warnBg: "rgba(246,203,98,0.10)",
-  live: "#FF5D6C", track: "#1B2B3C",
-  glass: "rgba(13,24,35,0.78)",   // RN-native glass (no blur): chips, pills, HUD
-  glass2: "rgba(19,34,51,0.82)",  // cards on art
-  hair: "rgba(255,255,255,0.08)", // 1 px hairline on glass
-  hud: "rgba(4,8,14,0.62)",       // on-image HUD pills
-  composer: "rgba(4,8,14,0.86)",
-  sheet: "#0B1520", backdrop: "rgba(0,0,0,0.55)",
-  field: "rgba(8,16,26,0.62)", fieldLine: "rgba(255,255,255,0.11)",
+  bg: "#080C16", bg2: "#0C1220", surf: "#101827", surf2: "#121A2A", surf3: "#18223A",
+  window: "#121A2A", panel: "#101827", navSel: "#302752",
+  line: "#1E2A3D", line2: "#2A3852",
+  ink: "#F3F5FA", ink2: "#9AA6BF", ink3: "#76839E",
+  pri: "#644DC4", pri2: "#A997FF", priInk: "#FFFFFF",
+  acc: "#3D8273", accBg: "#203946",
+  // Errors and warnings in light violet / amber, never red (no red outside night mode).
+  err: "#C9BCFF", errBg: "rgba(169,151,255,0.12)", errLine: "rgba(169,151,255,0.55)",
+  warn: "#E8C46A", warnBg: "rgba(232,196,106,0.10)",
+  live: "#A997FF", track: "#1A2336",
+  glass: "rgba(16,24,39,0.80)",   // RN-native glass (no blur): chips, pills, HUD
+  glass2: "rgba(18,26,42,0.86)",  // cards on art
+  hair: "rgba(255,255,255,0.07)", // 1 px hairline on glass
+  hud: "rgba(8,12,22,0.66)",      // on-image HUD pills
+  composer: "rgba(8,12,22,0.88)",
+  sheet: "#0E1524", backdrop: "rgba(0,0,0,0.55)",
+  field: "rgba(12,18,32,0.70)", fieldLine: "#1E2A3D",
   // legacy aliases (keep until every file is migrated)
-  card: "#0D1823", muted: "#A3B4C5", amber: "#F2A65E", amberInk: "#1A1007", teal: "#62D6BE", rose: "#FF7A7A",
+  card: "#101827", muted: "#9AA6BF", amber: "#644DC4", amberInk: "#FFFFFF", teal: "#3D8273", rose: "#C9BCFF",
 };
 export const radii = { chip: 13, field: 14, card: 16, cardLg: 18, partyCard: 22, sheet: 22, pill: 999, btn56: 28, btn50: 25, btn34: 17, hud: 14, thumb: 12 };
 export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 20, xxl: 24, screen: 16, dock: 56 };

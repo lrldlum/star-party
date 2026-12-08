@@ -1120,6 +1120,26 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _require_admin(state, request)
         return _asiair_body(state)
 
+    @app.get("/host/api/asiair/paths")
+    def asiair_paths_get(request: Request):
+        _require_admin(state, request)
+        from app.asiair_paths import paths_for_email, view
+        return view(paths_for_email(HOST_EMAIL))
+
+    @app.put("/host/api/asiair/paths")
+    async def asiair_paths_put(request: Request):
+        _require_admin(state, request)
+        from app.asiair_paths import PathsError, save_for_email, view
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=422, detail="Send JSON.")
+        try:
+            merged = save_for_email(HOST_EMAIL, body if isinstance(body, dict) else None)
+        except PathsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return view(merged)
+
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):
         _require_admin(state, request)
@@ -1455,6 +1475,15 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     from app.db import DbBusyMiddleware
     app.add_middleware(DbBusyMiddleware)
 
+    # A change from the iPhone app, the web site or this computer reaches the ASIAIR pull at once.
+    from app.asiair_paths import on_change as _on_paths_change
+
+    def _paths_changed(email: str, _paths: dict) -> None:
+        if email == HOST_EMAIL:
+            _push_import(state)
+
+    _on_paths_change(_paths_changed)
+
     from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
     bind_connection_limits(state, authorize=_upload_authorized)
@@ -1569,7 +1598,20 @@ def _push_import(state: HostState) -> None:
         folder=party.get("asiair_folder"),
         target=party.get("target"),
         party_start=_party_epoch(party.get("created_at")),
+        paths=_host_asiair_paths(),
     )
+
+
+HOST_EMAIL = "host@localhost"
+
+
+def _host_asiair_paths() -> dict:
+    """The per-frame-type ASIAIR folders on the host account (the one the Windows Host app signs in with)."""
+    try:
+        from app.asiair_paths import paths_for_email
+        return paths_for_email(HOST_EMAIL)
+    except Exception:
+        return {}
 
 
 def _asiair_body(state: HostState) -> dict:

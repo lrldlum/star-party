@@ -138,6 +138,7 @@ def init_db() -> None:
 _SQLITE_COLUMNS = (
     ("users", "latitude", "FLOAT"),
     ("users", "longitude", "FLOAT"),
+    ("users", "asiair_paths", "TEXT"),
     ("users", "bortle", "INTEGER"),
     ("users", "bortle_source", "VARCHAR(16)"),
     ("users", "bortle_manual", "INTEGER"),
@@ -234,6 +235,7 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
     # Phase 2 lives in one file. Postgres runs it. SQLite uses the matching column list above.
     _apply_sql_file(conn, "002_phase2_party_access.sql")
+    _apply_sql_file(conn, "003_asiair_paths.sql")
 
 
 def _sqlite_patch(conn) -> None:

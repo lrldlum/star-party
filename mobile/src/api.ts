@@ -58,6 +58,10 @@ export async function getAsiairDrive() { return read(DRIVE_KEY); }
 export async function setAsiairDrive(name: string | null) { await write(DRIVE_KEY, name); }
 export async function getAsiairFolder() { return read(FOLDER_KEY); }
 export async function setAsiairFolder(name: string | null) { await write(FOLDER_KEY, name); }
+/** Local copy of the per-frame-type ASIAIR folders (asiair/framePaths): the ASIAIR hotspot has no internet. */
+const PATHS_KEY = "st_asiair_paths";
+export async function getLocalFramePaths() { return read(PATHS_KEY); }
+export async function setLocalFramePaths(json: string | null) { await write(PATHS_KEY, json); }
 export async function getAsiairSeen(): Promise<string[]> {
   const raw = await read(SEEN_KEY);
   if (!raw) return [];

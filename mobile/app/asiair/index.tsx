@@ -15,6 +15,7 @@ import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
+import { FramePathsCard } from "../../src/FramePathsCard";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
 
@@ -127,7 +128,7 @@ function UploadWizard() {
 
         {step === "flats" ? (
           <>
-            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in your flats folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
             {flatDarkLines(counts.darkFlatCount) ? (
               <View style={styles.fdBlock} testID="wizard-flat-darks">
                 <Text style={styles.fdMain} numberOfLines={1}>{flatDarkLines(counts.darkFlatCount)!.main}</Text>
@@ -270,6 +271,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
           {s.timeNotice ? <Text style={styles.muted} testID="party-start-unknown">{s.timeNotice}</Text> : <Text style={styles.mutedSmall}>Only frames saved after the party started are uploaded.</Text>}
         </View>
       ) : null}
+      {presentDrives(s.shares).length ? <FramePathsCard /> : null}
       {s.error ? <Text style={styles.error}>{s.error}</Text> : null}
       {note ? <Text style={styles.note}>{note}</Text> : null}
       {s.steps.length ? (
