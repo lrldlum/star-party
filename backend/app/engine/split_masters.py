@@ -69,9 +69,9 @@ class SplitMasters:
             if optical_filter == "L":
                 self._accumulator.add(participant, channel, plane, plane_weights)
 
-    def master(self, channel: str) -> np.ndarray:
-        """Return a named L/R/G/B/Ha/OIII/SII master, zero where uncovered."""
-        return self._accumulator.master(channel)
+    def master(self, channel: str, *, uncovered: float = 0.0) -> np.ndarray:
+        """Return a named filter master, with the given fill for uncovered pixels."""
+        return self._accumulator.master(channel, uncovered=uncovered)
 
     def color_baseline(self, filter_name: str | None = None) -> np.ndarray:
         """Return the OSC-only RGB master for the named optical filter."""
