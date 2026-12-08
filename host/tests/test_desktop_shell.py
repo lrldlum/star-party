@@ -186,10 +186,10 @@ def test_desktop_stays_in_colour_until_night_mode_is_turned_on():
     from app.webapp import index_html
     plain = index_html(desktop=False)
     desk = index_html(desktop=True)
-    assert "h>=18||h<6" in plain
+    assert "h>=18||h<6" not in plain and "getHours" not in plain
     assert "starparty-desktop-night" not in plain
     start = desk.find('id="starparty-desktop-night"')
-    assert start > desk.find("getHours")
+    assert start > 0
     script = desk[start:desk.find("</script>", start)]
     assert "getHours" not in script
     assert 'localStorage.getItem(KEY)==="1"' in script

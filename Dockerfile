@@ -10,7 +10,9 @@ COPY backend/requirements.txt /srv/backend/requirements.txt
 RUN pip install --no-cache-dir -r /srv/backend/requirements.txt
 COPY backend /srv/backend
 COPY docs /srv/docs
-ENV PYTHONPATH=/srv/backend \
+# backend/app imports host.core.* (engine_routes.py, party_routes.py, security.py ...): ship the host package too.
+COPY host /srv/host
+ENV PYTHONPATH=/srv/backend:/srv \
     DATA_DIR=/data \
     PYTHONUNBUFFERED=1
 EXPOSE 8741
