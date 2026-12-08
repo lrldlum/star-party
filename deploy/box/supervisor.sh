@@ -36,6 +36,12 @@ ensure_docker() {
 
 ensure_stack() {
   local want running
+  # Load persisted images if /var/lib/docker was wiped. Never rebuild from $REPO (may be a newer main).
+  # ensure-images.sh logs the missing line once per state change; do not run compose up (which would
+  # spam "No such image: repo-asiair:latest" every 5 minutes) until the tags exist.
+  if ! "$OPS/ensure-images.sh" >> "$SLOG" 2>&1; then
+    return 1
+  fi
   want=$(cd "$REPO" && sudo -n docker compose config --services | sort)
   running=$(cd "$REPO" && sudo -n docker compose ps --status running --services 2>/dev/null | sort)
   if [ "$want" != "$running" ]; then

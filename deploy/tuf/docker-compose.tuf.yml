@@ -1,0 +1,6 @@
+# TUF override (WSL distro StarPartyLive): api published on 127.0.0.1:8751 so it never collides with the
+# Windows one-user test host on 8741. Everything else identical to the box.
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:8751:8741"
