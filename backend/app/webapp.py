@@ -69,7 +69,7 @@ DESKTOP_STYLE = (
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
     'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'
     '<nav id="starparty-sidebar" data-testid="desktop-sidebar" data-color-default="full" aria-label="Star Party">'
-    '<div class="brand"><div class="bm"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg></div><div><b>Star Party</b><span>Host app</span></div></div>'
+    '<div class="brand"><div class="bm" style="background:none"><img src="/static/starparty-icon.png" alt="" width="34" height="34" style="display:block;border-radius:8px"></div><div><b>Star Party</b><span>Host app</span></div></div>'
     '<a class="pty" data-testid="party-switcher" data-nav="switcher" data-settings="1" href="/party/settings"><div><b>Current party</b><span>Open settings</span></div></a>'
     '<a class="ni" data-nav="tonight" href="/tonight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></svg><span>Tonight</span></a>'
     '<a class="ni" data-nav="sky" href="/sky-checker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M7 18a4.5 4.5 0 01-.6-8.96A6 6 0 0118 10.5a3.75 3.75 0 01-.5 7.5z"/></svg><span>Sky</span></a>'

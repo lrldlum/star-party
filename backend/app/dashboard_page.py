@@ -713,8 +713,8 @@ button.btn{{font-family:inherit;appearance:none;-webkit-appearance:none;border:0
 #invite-line{{font-size:12px;color:var(--ink2);padding:0 4px}}
 </style></head><body class="{cls}" data-testid="dashboard-root" data-layout="windows" data-role="{_e(view["role"])}" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
 <div class="win"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
-<div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<span class="sp"></span>{_caption()}</div>
-<div class="side"><div class="brand"><div class="bm">{_ic("star", 2)}</div><div><b>Star Party</b><span>Host app</span></div></div>
+<div class="tbar"><span class="mk"><img src="/static/starparty-icon.png" alt="" width="18" height="18" style="display:block;border-radius:4px"></span>Star Party<span class="sp"></span>{_caption()}</div>
+<div class="side"><div class="brand"><div class="bm" style="background:none"><img src="/static/starparty-icon.png" alt="" width="34" height="34" style="display:block;border-radius:8px"></div><div><b>Star Party</b><span>Host app</span></div></div>
 <a class="pty" href="/party/settings{("?id=" + str(view["party_id"])) if view.get("party_id") else ""}" data-testid="party-switcher" style="text-decoration:none;color:inherit"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></a>
 <div class="nav">{nav}</div>
 <div class="sfoot"><button type="button" class="nv" id="night-toggle" data-testid="night-vision" aria-pressed="{str(red).lower()}"><i></i>Night vision<span class="tg"></span></button>
