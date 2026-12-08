@@ -1,0 +1,200 @@
+[
+  {
+    "id": "M31",
+    "category": "Galaxies",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M33",
+    "category": "Galaxies",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M51",
+    "category": "Galaxies",
+    "asset": "m51.png",
+    "status": "illustrative crop"
+  },
+  {
+    "id": "M81",
+    "category": "Galaxies",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M82",
+    "category": "Galaxies",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M101",
+    "category": "Galaxies",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M104",
+    "category": "Galaxies",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 4565",
+    "category": "Galaxies",
+    "asset": "ngc4565.png",
+    "status": "illustrative crop"
+  },
+  {
+    "id": "IC 342",
+    "category": "Galaxies",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M42",
+    "category": "Nebulae",
+    "asset": "m42.png",
+    "status": "illustrative crop"
+  },
+  {
+    "id": "M8",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M16",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M17",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M20",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M27",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M57",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "IC 1805",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "IC 1848",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 2237",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 7000",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 1499",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "B33",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 2024",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "IC 2118",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 7023",
+    "category": "Nebulae",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M13",
+    "category": "Clusters",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M45",
+    "category": "Clusters",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M3",
+    "category": "Clusters",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M44",
+    "category": "Clusters",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "M1",
+    "category": "Remnants",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 6960",
+    "category": "Remnants",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "NGC 6992",
+    "category": "Remnants",
+    "asset": null,
+    "status": "asset pending"
+  },
+  {
+    "id": "IC 443",
+    "category": "Remnants",
+    "asset": "ic443.png",
+    "status": "illustrative crop"
+  }
+]

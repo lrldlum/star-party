@@ -1,0 +1,15 @@
+# Acceptance tests (to execute against actual repository)
+- [ ] Login retains existing authentication; no credentials in logs or demo.
+- [ ] Create/join preserve all three visibility policies and approval behavior.
+- [ ] Voting rules and host veto match existing backend.
+- [ ] ASIAIR folder selection never writes or deletes device files.
+- [ ] Phone wizard preserves all eight steps.
+- [ ] Global/Personal/Coverage work in v5; permissions and rig/filter selection verified.
+- [ ] Empty, loading, stale, offline and error states visible; no fake live preview.
+- [ ] Host pause, invite, approve/deny and end work; no self-link.
+- [ ] Masters no longer blank; compare and export enforce policy.
+- [ ] Fields header does not overlap; one active sidebar item.
+- [ ] Red mode and reduced motion work across all screens.
+- [ ] Windows native shell regression passes before mobile builds.
+- [ ] Keyboard navigation, contrast and 390px layout tested.
+- [ ] No private location or device credentials exposed.

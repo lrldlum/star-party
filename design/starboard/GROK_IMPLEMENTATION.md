@@ -1,0 +1,17 @@
+# Instructions for Grok / Codex
+Work in the existing repository lrldlum/star-party, subject to user confirmation. First inspect the current branch, framework, routes, authentication, desktop shell, tests, and actual API contracts. The supplied guide describes Windows 1.0.0.8 build 4ec6846 and main through PR #71 as of Dec 8; do not assume current HEAD matches. Report differences and propose a migration plan before modifying code. Create a branch; preserve backend, database, stacking, calibration, auth, permissions, exports and read-only ASIAIR behavior. Do not replace working endpoints with mock data. Windows first; defer iPhone/Mac builds until Windows is accepted, then align versions.
+
+## Design contract
+Near-black #080F1C, panels #111D2B, borders #304257, cyan #21DCE8 primary, violet #8B79F6 secondary, text #F2F6FC, muted #A8B7CA, success #46E88C. System sans, 28–32px page headings, 16px body, 12–14px metadata, 8px spacing grid, 12px card radius, visible focus, 44px touch targets. Red night mode must cover images, dialogs, status colors and animation; retain text labels. Respect reduced motion; static login fallback. Desktop sidebar Home / Star Parties / My Equipment / Library / Profile / Settings; contextual Tonight, Sky, Bortle, Fields, host tools. Mobile collapse to compact navigation. One active nav item. Never show fake live data when disconnected.
+
+## Migration order
+1. Inventory current v5 routes and tests; screenshot current Windows build. 2. Shared tokens and shell, login and home. 3. Create/join and voting. 4. Equipment and folder picker, preserve eight-step phone wizard. 5. Image-first live room: port Global/Personal/Coverage from legacy room to v5 using verified contracts. 6. Host, library, profile, sky, fields and empty/error states. 7. Windows regression, then cross-platform. Commit each slice separately. Do not silently add unsupported APIs; flag gaps.
+
+## Stacking and privacy
+Display only server-reported accepted integration, frame counts and revision. Personal masters keyed by rig/filter; global master must use existing validated engine, not naïve averaging of finished masters. Coverage is an overlap map, not a claim of uniform resolution. WCS transforms, pixel scale, filter compatibility and quality weights belong in engine; do not fabricate detail or interpolate it as real data. Show stale timestamps, rejected frames and reconnect state. ASIAIR read-only; calibration handling must follow existing local processing policy. Never expose exact home coordinates, credentials, private LAN addresses or private party previews to unauthorized viewers. Spectator mode and matching are proposed features; gate until supported. Respect export/data-use policy.
+
+## Login animation
+Use the included earlier video only as a placeholder. Final creative direction: two realistic rigs under night sky, M51 fixed framing, same field progressively denoised as exposure count rises; crossfade loop, muted, 10–15 seconds, dark left overlay for readable login. No fake progress in actual live rooms. Authentication remains real and unchanged.
+
+## Catalog assets
+Use catalog.json as an initial target backlog. Only four illustrative thumbnail crops are included; generate or license remaining images, record attribution and distinguish illustrations from actual captures. Use verified coordinates and object metadata from the existing catalog, not generated imagery. Never treat a generated close-up as a registered footprint.

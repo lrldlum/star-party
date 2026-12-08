@@ -1,0 +1,2 @@
+# Starboard / Star Party — implementation handoff
+Start with GROK_IMPLEMENTATION.md, then GUI_Design_Guide.pdf and assets/approved.png. Open prototype/index.html locally for a clickable, mock-data layout reference. The original app guide and screenshots are in reference/gui_pack. The approved collage is the visual authority; its six crops are not independent high-resolution renders. Existing login.mp4 is an earlier simulated animation, not the final cinematic video. Catalog thumbnails are illustrative crops, not scientific images. No repository code was changed or verified.
