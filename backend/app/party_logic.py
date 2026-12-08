@@ -474,6 +474,13 @@ def _party_site(db: Session, party: Party) -> dict | None:
     }
 
 
+def _can_approve(party: Party, role: str | None) -> bool:
+    """Host, or a co-host the host let approve joiners (same rule as _require_right(..., "approve"))."""
+    if role == "host":
+        return True
+    return role == "co-host" and getattr(party, "cohost_can_approve", True) is not False
+
+
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     from .party_access import (
         access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
@@ -490,6 +497,9 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     target = db.get(Target, party.target_id) if party.target_id else None
     member = party_member(db, party, viewer) if viewer is not None else None
     role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
+    # Site coordinates and site name are for people in the party (host, co-host, members, spectators). Anonymous callers,
+    # outsiders and pending requesters get none of them (QA, Dec 8 2026).
+    insider = member is not None
     terms = terms_payload(party)
     ballots = sum(card["votes"] for card in cards)
     return {
@@ -519,10 +529,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         ),
         "location": (
             {"latitude": party.latitude, "longitude": party.longitude}
-            if party.latitude is not None and party.longitude is not None
+            if insider and party.latitude is not None and party.longitude is not None
             else None
         ),
-        "site": _party_site(db, party),
+        "site": _party_site(db, party) if insider else None,
         "stack": party_stack_summary(target, party.id),
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
@@ -535,7 +545,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "tie_break": terms["tie_break"],
         "session": terms["session"],
         "terms": terms,
-        "access": access_summary(db, party),
+        "access": access_summary(db, party, with_profiles=_can_approve(party, role)),
         "remote_control": False,
         "asiair": "read-only",
         "my_role": role,
