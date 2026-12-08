@@ -28,12 +28,20 @@ def requester_stats(user_ids: list[int]) -> dict[int, dict]:
     out = {int(u): _empty() for u in user_ids}
     if not want:
         return out
+    from .engine_routes import stacks_root
     from .leaderboard import _manifests
+    root = stacks_root()
     seen: dict[tuple[str, str], str] = {}
     kept_by_stack: list[dict] = []
     cal: dict[str, dict] = {}
     has_data: set[str] = set()
     for stack_id, m in _manifests():
+        # Uploaded calibration frames are indexed in calib/<member>/<rig>/raw/frames.json as soon as they arrive;
+        # manifest.calibration is only written when the masters are rebuilt (up to ~45 s later).
+        for mid, kind in _raw_calibration_kinds(root, stack_id, want):
+            e = cal.setdefault(mid, {k: False for k, _ in CAL_KEYS})
+            e[kind] = True
+            has_data.add(mid)
         for mid, rigs in (m.get("calibration") or {}).items():
             if str(mid) not in want:
                 continue
@@ -82,6 +90,25 @@ def requester_stats(user_ids: list[int]) -> dict[int, dict]:
         if mid.isdigit() and int(mid) in out and out[int(mid)]["calibration"] is None:
             out[int(mid)]["calibration"] = {k: False for k, _ in CAL_KEYS}
     return out
+
+
+def _raw_calibration_kinds(root, stack_id: str, want: set[str]):
+    """(member, "flats"|"darks"|"bias") for each calibration frame in the member's upload index of one stack."""
+    import json as _json
+    names = {"flat": "flats", "dark": "darks", "bias": "bias"}
+    d = root / stack_id
+    for f in d.glob("calib/*/*/raw/frames.json"):
+        mid = f.parent.parent.parent.name
+        if mid not in want:
+            continue
+        try:
+            entries = _json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        for fr in entries if isinstance(entries, list) else []:
+            kind = names.get(str((fr or {}).get("kind") or "").lower())
+            if kind:
+                yield mid, kind
 
 
 def join_request_extras(user, member, stats: dict, fit: dict | None = None) -> dict:

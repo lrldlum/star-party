@@ -33,10 +33,10 @@ def test_join_requests_carry_rating_bortle_and_calibration(env, monkeypatch):  #
     assert e["bortle"] is None and e["bortle_label"] == "No data yet"
     blob = json.dumps(reqs).lower()
     assert "latitude" not in blob and "longitude" not in blob and "sqm" not in blob
-    # a non-approver sees the old minimal shape
+    # a member (approved Amy) gets no requester details at all
     client.post(f"/api/parties/{pid}/members/{amy}/review", json={"decision": "approve"}, headers=auth["Justin"])
-    seen = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()["party"]["access"]["join_requests"]
-    assert seen and "rating" not in seen[0] and "calibration" not in seen[0]
+    acc = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()["party"]["access"]
+    assert acc["join_requests"] == [] and acc["pending_count"] == 1
 
 
 def _rig(Session, user_id, name, focal, pixel=3.76, w=6248, h=4176):
@@ -75,3 +75,64 @@ def test_rig_compare_shows_the_gap_never_blocks_and_marks_missing(env, monkeypat
     assert client.get(url(amy), headers=auth["Eve"]).status_code in (401, 403, 404)
     assert client.post(f"/api/parties/{pid}/members/{amy}/review", json={"decision": "approve"}, headers=auth["Justin"]).status_code == 200
     assert "latitude" not in str(got).lower()
+
+
+def _join_entries(node):
+    """Every join_requests list anywhere in a response."""
+    found = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "join_requests":
+                found.append(v)
+            found += _join_entries(v)
+    elif isinstance(node, list):
+        for v in node:
+            found += _join_entries(v)
+    return found
+
+
+def _new_user(Session, tag):
+    from app.models import User
+    from app.security import user_token
+    with Session() as db:
+        u = User(email=f"jrpriv-{tag}@example.com", password_hash="x", display_name=tag.title()); db.add(u); db.commit(); db.refresh(u)
+        return {"Authorization": f"Bearer {user_token(u.id)}"}, u.id
+
+
+def test_requester_details_only_for_host_and_cohost(env, monkeypatch):  # noqa: F811
+    from app.models import User
+    client, _old, auth, Session, _ = env
+    monkeypatch.setattr("app.leaderboard._manifests", lambda: iter([]))
+    pid = _voting(client, auth, name="Privacy", visibility="invite")["id"]
+    people = {t: _new_user(Session, t) for t in ("cohost", "member", "spectator", "outsider", "requester")}
+    hdr = {t: v[0] for t, v in people.items()}
+    for t, role in (("cohost", "contributor"), ("member", "contributor"), ("spectator", "spectator")):
+        r = client.post(f"/api/parties/{pid}/join", json={"accept_terms": True, "role": role}, headers=hdr[t])
+        assert r.status_code == 200, (t, r.text)
+        if r.json().get("status") == "pending":
+            assert client.post(f"/api/parties/{pid}/members/{people[t][1]}/review", json={"decision": "approve", "role": role}, headers=auth["Justin"]).status_code == 200
+    assert client.post(f"/api/parties/{pid}/members/{people['cohost'][1]}/role", json={"role": "co-host"}, headers=auth["Justin"]).status_code == 200
+    r = client.post(f"/api/parties/{pid}/join", json={"accept_terms": True, "role": "contributor"}, headers=hdr["requester"])
+    assert r.json().get("status") == "pending", r.text
+    with Session() as db:
+        u = db.get(User, people["requester"][1]); u.bortle, u.bortle_source = 4, "manual"; db.commit()
+    for who in (auth["Justin"], hdr["cohost"]):
+        acc = client.get(f"/api/parties/{pid}", headers=who).json()["party"]["access"]
+        assert len(acc["join_requests"]) == 1 and acc["join_requests"][0]["bortle"] == 4 and acc["pending_count"] == 1
+    for who in (hdr["member"], hdr["spectator"], hdr["outsider"], hdr["requester"], {}):
+        for path in (f"/api/parties/{pid}", "/api/parties", "/api/parties?status=all", "/api/parties/current"):
+            r = client.get(path, headers=who)
+            assert r.status_code == 200, (path, r.status_code)
+            for lst in _join_entries(r.json()):
+                assert lst == [], (path, lst)
+
+
+def test_calibration_pills_use_uploaded_frames_before_masters(tmp_path, monkeypatch):
+    import json as _json
+    from app import join_profile as J
+    monkeypatch.setattr("app.leaderboard._manifests", lambda: iter([("aaaaaaaaaaaa", {"party_id": 1})]))
+    monkeypatch.setattr("app.engine_routes.stacks_root", lambda: tmp_path)
+    raw = tmp_path / "aaaaaaaaaaaa" / "calib" / "7" / "default" / "raw"; raw.mkdir(parents=True)
+    (raw / "frames.json").write_text(_json.dumps([{"kind": "flat"}, {"kind": "dark"}, {"kind": "flat"}]))
+    assert J.requester_stats([7, 8])[7]["calibration"] == {"flats": True, "darks": True, "bias": False}
+    assert J.requester_stats([7, 8])[8]["calibration"] is None

@@ -60,3 +60,10 @@ A "…" button (36x28, round border) on the right of each request's name line to
 3. "SCALE GAP" bar: 8 px track `#1E2A3D`, fill = `bar` %, teal `#3D8273` (close), light violet `#A997FF` (moderate), amber `#E0A94A` (far). Never red: a big gap is not an error.
 4. Bold label in the same colour, then "Image scale 3.1"/px vs 0.78"/px (4.0x) · field 4.0x apart", then the `note` in grey.
 5. Teal line: "Wide and narrow rigs can mix. This never blocks a request."
+
+# Privacy hotfix (QA B1)
+`join_requests` (with name, rating, Bortle, calibration, rig fit) is now returned ONLY to the host, or to a co-host when
+"Let the co-host approve too" is on. Members, spectators, outsiders and anonymous callers get `join_requests: []` and a new
+`access.pending_count` (a number, no details). The same applies to `GET /api/parties` and `/api/parties/current`, which use the
+same payload. Don't show requester names or Bortle to anyone who can't approve.
+Calibration pills also read `calib/<member>/<rig>/raw/frames.json`, so they are right immediately after upload, before masters rebuild.
