@@ -13,14 +13,21 @@ function card(field) {
   const img = field.preview_url
     ? `<img src="${field.preview_url}" alt="Preview of ${field.name}">`
     : `<img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`;
-  return `<a class="card field-card" href="/fields/${field.id}">${img}<div>
+  const href = field.href === undefined ? `/fields/${field.id}` : field.href;
+  const open = href ? `<a class="card field-card" href="${href}">` : `<div class="card field-card">`;
+  const close = href ? "</a>" : "</div>";
+  return `${open}${img}<div>
     <h3>${field.name}</h3>
     <p class="muted">${field.accepted_count} subs · ${hours} h · ${field.contributor_count} ${field.contributor_count === 1 ? "imager" : "imagers"}</p>
     <span class="pill ${field.status === "live" ? "ok" : "wait"}">${field.status}</span>
-  </div></a>`;
+  </div>${close}`;
 }
 async function load() {
-  const payload = await fetch("/api/targets").then((r) => (r.ok ? r.json() : { targets: [] })).catch(() => ({ targets: [] }));
+  let payload = await fetch("/api/targets").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!payload) {
+    // Host mode hides the legacy /api/targets: use this host's own stacks and targets.
+    payload = await fetch("/host/api/fields", { credentials: "include" }).then((r) => (r.ok ? r.json() : { targets: [] })).catch(() => ({ targets: [] }));
+  }
   const host = document.getElementById("cards");
   payload.targets = payload.targets || [];
   host.innerHTML = payload.targets.length ? payload.targets.map(card).join("") : "<p class='muted'>No fields yet. The first calibrated light opens one.</p>";

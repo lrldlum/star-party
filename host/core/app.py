@@ -1053,6 +1053,65 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         pid = (state.party or {}).get("id")
         return RedirectResponse(f"/party/settings?id={pid}" if pid else "/party", status_code=302)
 
+    @app.get("/host/api/fields")
+    def host_fields(request: Request):
+        """Fields on this host: one per engine stack that has subs, plus the host's target rows.
+        Host mode hides the legacy /api/targets, so the Fields page reads this."""
+        import json as _json
+
+        from app.db import session as _session
+        from app.engine_routes import live_preview_url, stacks_root
+        from app.models import Party, Target
+
+        _refuse_off_machine(state, request)
+        fields = []
+        seen = set()
+        db = _session()
+        try:
+            root = stacks_root()
+            for d in sorted(root.iterdir()) if root.exists() else []:
+                mf = d / "manifest.json"
+                if not mf.exists():
+                    continue
+                try:
+                    m = _json.loads(mf.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                subs = list((m.get("subs") or {}).values())
+                if not subs:
+                    continue
+                acc = [x for x in subs if x.get("status") == "accepted"]
+                exposure = float(sum(((x.get("header") or {}).get("exptime") or 0) for x in acc))
+                rigs = {(x.get("member"), x.get("rig")) for x in acc}
+                party = db.get(Party, m["party_id"]) if m.get("party_id") else None
+                name = (party.target_label if party is not None and party.target_label else None) or m.get("name") or "Stack"
+                rendered = int(((m.get("last_render") or {}).get("version")) or 0)
+                has_preview = (d / "outputs" / "preview.png").exists()
+                fields.append({
+                    "id": "stack-" + d.name,
+                    "name": name,
+                    "accepted_count": len(acc),
+                    "rejected_count": len([x for x in subs if x.get("status") == "rejected"]),
+                    "total_exposure": exposure,
+                    "contributor_count": len({r for r in rigs if r[0]}),
+                    "status": "live" if party is not None and party.status in ("live", "open") else "saved",
+                    "preview_url": live_preview_url(d.name, rendered) if has_preview else None,
+                    "href": f"/library",
+                })
+                seen.add(name.strip().lower())
+            from sqlalchemy import select as _select
+            for t in db.scalars(_select(Target)).all():
+                if t.name.strip().lower() in seen or not (t.accepted_count or 0):
+                    continue
+                fields.append({
+                    "id": t.id, "name": t.name, "accepted_count": t.accepted_count,
+                    "rejected_count": t.rejected_count, "total_exposure": t.total_exposure,
+                    "contributor_count": 0, "status": t.status, "preview_url": None, "href": None,
+                })
+        finally:
+            db.close()
+        return {"targets": fields}
+
     @app.get("/host/tonight")
     def host_tonight(request: Request):
         _require_dashboard_operator(state, request)

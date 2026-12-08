@@ -53,6 +53,13 @@ npx electron-packager . StarParty \
   --ignore=runtime\\.test\\.js
 mv win-unpacked-stage/StarParty-win32-x64 win-unpacked
 cp -f starparty.ico starparty.png win-unpacked/
+# Embed starparty.ico in StarParty.exe itself (Explorer, taskbar pin, Start menu). Pure-Python PE edit; no Wine.
+ICON_PY="$(command -v python3)"
+if ! "$ICON_PY" -c "import lief" 2>/dev/null; then
+  [ -x /workspace/pe-tools/.venv/bin/python ] && ICON_PY=/workspace/pe-tools/.venv/bin/python
+fi
+"$ICON_PY" "$HERE/set_exe_icon.py" win-unpacked/StarParty.exe starparty.ico win-unpacked/StarParty.exe.icon
+mv -f win-unpacked/StarParty.exe.icon win-unpacked/StarParty.exe
 python3 - << PY
 import hashlib
 from pathlib import Path

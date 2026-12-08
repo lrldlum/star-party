@@ -138,6 +138,10 @@ function applyOverlay(runtimeDir) {
   if (!fs.existsSync(overlayDir)) return { ok: true, skipped: true };
   const result = runtime.applyHostUpdate(runtimeDir, overlayDir);
   if (!result.ok) fail(result.message || "couldn't update the host");
+  try {
+    const pruned = runtime.pruneStaleWebapp(runtimeDir, overlayDir);
+    if (pruned.removed.length) console.log("removed stale web files: " + pruned.removed.length);
+  } catch {}
   return result;
 }
 

@@ -32,7 +32,7 @@ function allowedFile(rel) {
 }
 
 function isRuntimePath(rel) {
-  if (rel.startsWith("host/") === false && rel.startsWith("backend/") === false) return false;
+  if (rel.startsWith("host/") === false && rel.startsWith("backend/") === false && rel.startsWith("docs/") === false) return false;
   if (preservedRel(rel)) return false;
   if (!allowedFile(rel)) return false;
   const parts = rel.split("/");
@@ -106,6 +106,14 @@ function overlayMap(repoRoot, runner) {
       seen.add(rel);
       names.push(rel);
     }
+  }
+  // Guide pages read docs/*.md and /guide-media serves docs/images.
+  for (const line of String(run("git", ["ls-files", "docs"])).split("\n")) {
+    const rel = line.trim();
+    if (!rel || seen.has(rel)) continue;
+    if (!/^docs\/[^/]+\.md$/.test(rel) && !rel.startsWith("docs/images/")) continue;
+    seen.add(rel);
+    names.push(rel);
   }
   for (const rel of headWebChunks(root, run)) {
     if (!seen.has(rel)) {
