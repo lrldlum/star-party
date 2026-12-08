@@ -20,18 +20,16 @@ FCOL = {
 }
 _STATUS_COLOR = {"imaging": "var(--acc)", "uploading": "var(--pri)", "idle": "var(--ink3)", "offline": "var(--line2)"}
 _NAV = (
-    ("moon", "Tonight", "", "/host/tonight"),
-    ("sky", "Sky", "", "/static/host/sky.html"),
-    ("bortle", "Bortle", "", "/static/host/bortle.html"),
-    ("vote", "Vote", "", "/host/vote"),
-    ("live", "Live", "on", "/dashboard"),
+    ("moon", "Tonight", "", "/tonight"),
+    ("sky", "Sky", "", "/sky-checker"),
+    ("bortle", "Bortle", "", "/bortle"),
+    ("vote", "Vote", "", "/party/vote"),
+    ("live", "Live", "on", "/host/dashboard"),
     ("array", "Telescopes / Array", "", "/asiair"),
-    ("quality", "Quality", "off", ""),
     ("calib", "Calibration", "", "/library"),
-    ("masters", "Masters", "", "/library"),
-    ("archive", "Archive", "off", ""),
+    ("masters", "Masters", "", "/party/masters"),
     ("chat", "Chat", "", "/party"),
-    ("gallery", "Gallery", "off", ""),
+    ("users", "Profile", "", "/profile"),
 )
 
 _ICONS = {
@@ -117,7 +115,7 @@ _PAGE_JS = """
     document.body.classList.toggle("red", next);
     var nv=document.getElementById("night-toggle");
     if(nv) nv.setAttribute("aria-pressed", next ? "true" : "false");
-    var sky=document.querySelector("[data-href*='sky.html']");
+    var sky=null;
     if(sky){
       var href=sky.getAttribute("data-href")||"";
       var base=href.replace(/([?&])red=1&?/,"$1").replace(/[?&]$/,"");
@@ -135,18 +133,52 @@ _PAGE_JS = """
   function post(url, body){
     return fetch(url,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","X-StarParty-Desktop":"1"},body:JSON.stringify(body)});
   }
+  fetch("/host/api/status",{credentials:"include",headers:{"X-StarParty-Desktop":"1"}}).then(function(r){return r.ok?r.json():null;}).then(function(st){
+    var b=st&&st.backend; var acts=document.querySelector(".acts"); if(!b||!acts||document.getElementById("gpu-chip"))return;
+    var chip=document.createElement("span"); chip.id="gpu-chip"; chip.className="chip ok"; chip.setAttribute("data-testid","stack-backend"); chip.style.cssText="height:32px;padding:0 12px";
+    chip.textContent="Stacking: "+(b.active||"cpu")+" · "+(b.gpu_name||"no graphics card"); acts.insertBefore(chip,acts.firstChild);
+  }).catch(function(){});
   var pause=document.getElementById("pause-preview");
   if(pause) pause.addEventListener("click", function(){
     var paused=pause.getAttribute("data-paused")!=="1";
     post("/host/api/party/preview",{paused:paused}).then(function(){location.reload();});
   });
   var invite=document.getElementById("invite-btn");
+  function closeInvite(){var m=document.getElementById("invite-modal");if(m)m.remove();}
   if(invite) invite.addEventListener("click", function(){
-    post("/host/api/party/invite",{label:"Guest",max_uses:8}).then(function(r){return r.json();}).then(function(body){
-      var line=document.getElementById("invite-line");
-      var link=(body.links&&(body.links.lan||body.links.tunnel))||body.token||"";
-      if(line){line.hidden=false;line.textContent=link?("Invite link "+link):"Could not create an invite."; }
-    }).catch(function(){});
+    closeInvite();
+    var m=document.createElement("div"); m.id="invite-modal"; m.setAttribute("data-testid","invite-modal");
+    m.style.cssText="position:fixed;inset:0;z-index:60;background:rgba(3,6,11,.7);display:grid;place-items:center";
+    m.innerHTML='<div style="width:420px;max-width:92vw;background:#121A2A;border:1px solid #1E2A3D;border-radius:18px;padding:20px;color:#F3F5FA;font:600 14px Inter,system-ui,sans-serif">'+
+      '<div style="font-size:18px;font-weight:800">Invite to this party</div>'+
+      '<div style="color:#9AA6BF;margin:6px 0 12px;font-weight:500">Type the name or email of the person. This makes a private invite link for them that you can copy and send.</div>'+
+      '<input id="invite-who" data-testid="invite-who" placeholder="Name or email" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid #1E2A3D;background:#080C16;color:#F3F5FA;font:600 14px Inter,system-ui,sans-serif">'+
+      '<div id="invite-result" data-testid="invite-result" style="margin-top:10px;word-break:break-all;color:#9AA6BF;font-weight:500"></div>'+
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">'+
+      '<button type="button" id="invite-cancel" style="padding:9px 16px;border-radius:12px;border:1px solid #1E2A3D;background:transparent;color:#F3F5FA;font:700 14px Inter,system-ui,sans-serif">Close</button>'+
+      '<button type="button" id="invite-copy" hidden style="padding:9px 16px;border-radius:12px;border:1px solid #1E2A3D;background:transparent;color:#F3F5FA;font:700 14px Inter,system-ui,sans-serif">Copy link</button>'+
+      '<button type="button" id="invite-go" data-testid="invite-create" style="padding:9px 16px;border-radius:12px;border:0;background:#644DC4;color:#fff;font:700 14px Inter,system-ui,sans-serif">Create invite</button></div></div>';
+    document.body.appendChild(m);
+    var who=document.getElementById("invite-who"); who.focus();
+    document.getElementById("invite-cancel").onclick=closeInvite;
+    m.addEventListener("click",function(ev){if(ev.target===m)closeInvite();});
+    document.addEventListener("keydown",function esc(ev){if(ev.key==="Escape"){closeInvite();document.removeEventListener("keydown",esc);}});
+    var res=document.getElementById("invite-result"),go=document.getElementById("invite-go"),copy=document.getElementById("invite-copy"),link="";
+    go.onclick=function(){
+      var label=(who.value||"").trim();
+      if(!label){res.style.color="#C9BCFF";res.textContent="Type a name or email first.";return;}
+      go.disabled=true;res.style.color="#9AA6BF";res.textContent="Creating the invite…";
+      post("/host/api/party/invite",{label:label.slice(0,60),max_uses:1}).then(function(r){return r.json().then(function(b){return {ok:r.ok,b:b};});}).then(function(x){
+        go.disabled=false;
+        if(!x.ok){res.style.color="#C9BCFF";res.textContent=(x.b&&x.b.detail)||"Could not create the invite.";return;}
+        var l=(x.b.links&&(x.b.links.lan||x.b.links.tunnel))||x.b.token||"";
+        if(!l){res.style.color="#C9BCFF";res.textContent="The host made no link. Open a party first.";return;}
+        link=l;res.style.color="#7FD3BF";res.textContent="Invite for "+label+": "+l;copy.hidden=false;
+        var line=document.getElementById("invite-line");if(line){line.hidden=false;line.textContent="Invite link for "+label+": "+l;}
+      }).catch(function(){go.disabled=false;res.style.color="#C9BCFF";res.textContent="Could not reach the host.";});
+    };
+    copy.onclick=function(){try{navigator.clipboard.writeText(link);copy.textContent="Copied";}catch(e){copy.textContent="Select and copy the link above";}};
+    who.addEventListener("keydown",function(ev){if(ev.key==="Enter")go.click();});
   });
 })();
 </script>
@@ -570,11 +602,6 @@ def _windows(view: dict, red: bool, assets: str) -> str:
             extra = '<span class="bdg" style="background:var(--live);min-width:auto;height:18px;border-radius:5px;font-size:9.5px;letter-spacing:.06em;padding:0 5px">LIVE</span>'
         if state == "off":
             extra = '<span class="soon">Soon</span>'
-        if icon == "sky":
-            party = view.get("party_id")
-            href = "/static/host/sky.html?" + (f"party={party}&" if party else "") + "embed=1" + ("&red=1" if red else "")
-        if icon == "bortle":
-            href = "/static/host/bortle.html?embed=1"
         href_attr = f' data-href="{_e(href)}"' if href else ""
         nav += f'<button type="button" class="ni navbtn {state}"{href_attr} onclick="{("location.href=\'"+href+"\'" if href else "")}">{_ic(icon)}<span>{_e(label)}</span>{extra}</button>'
     counts = view["counts"]
@@ -682,10 +709,10 @@ html.native-caption .caption{{visibility:hidden}}
 <div class="win"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
 <div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<span class="sp"></span>{_caption()}</div>
 <div class="side"><div class="brand"><div class="bm">{_ic("star", 2)}</div><div><b>Star Party</b><span>Host app</span></div></div>
-<a class="pty" href="/host/party-settings" data-testid="party-switcher" style="text-decoration:none;color:inherit"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></a>
+<a class="pty" href="/party/settings" data-testid="party-switcher" style="text-decoration:none;color:inherit"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></a>
 <div class="nav">{nav}</div>
 <div class="sfoot"><button type="button" class="nv" id="night-toggle" data-testid="night-vision" aria-pressed="{str(red).lower()}"><i></i>Night vision<span class="tg"></span></button>
-<div class="me">{_avatar({"name": view["host_name"], "photo": view["rigs"][0]["photo"] if view["rigs"] else "", "host": True}, 30, assets)}<div><div class="t">{_e(view["host_name"])}</div><div class="s">{_e(view["host_detail"])}</div></div></div></div></div>
+<div class="me" data-testid="profile-link" role="link" tabindex="0" style="cursor:pointer" onclick="location.href='/profile'">{_avatar({"name": view["host_name"], "photo": view["rigs"][0]["photo"] if view["rigs"] else "", "host": True}, 30, assets)}<div><div class="t">{_e(view["host_name"])}</div><div class="s">{_e(view["host_detail"])}</div></div></div></div></div>
 <div class="main">
 <div class="phd"><div class="tt"><div class="h2">{_e(view["name"])}{live}</div><div class="sub">{_e(view["target_title"])} · host dashboard · {view["array_size"]} rigs</div></div>
 <div class="acts"><span class="chip ok" style="height:32px;padding:0 12px">{_ic("users")}{view["online"]}/{view["array_size"]} online</span>

@@ -56,7 +56,9 @@ export default function RootLayout() {
         doc.addEventListener("keydown", (ev: KeyboardEvent) => {
           const tag = (ev.target as HTMLElement | null)?.tagName || "";
           if (ev.key !== "n" && ev.key !== "N") return;
-          if (/input|textarea/i.test(tag)) return;
+          // Never while typing: inputs, selects, editable text, an IME composition, held keys or a shortcut chord.
+          const el = ev.target as HTMLElement | null;
+          if (/input|textarea|select/i.test(tag) || el?.isContentEditable || ev.isComposing || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
           const on = !doc.documentElement.classList.contains("night");
           try { doc.defaultView.localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private */ }
           applyNight();

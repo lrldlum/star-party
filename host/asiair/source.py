@@ -221,6 +221,33 @@ class AsiairSourceImpl:
                 "missing_paths": list(self._missing_paths),
             }
 
+    def browse(self, drive: str, folder: str = "") -> dict:
+        """Read-only listing of one folder on one drive of the connected ASIAIR (folders and a FITS count)."""
+        from host.asiair.smb_io import SmbSession
+        from host.asiair.import_pick import share_for_drive
+        from host.asiair.names import is_fits_name
+        pick = frame_paths.PICK_DRIVE.get(str(drive or "").lower())
+        if pick is None:
+            raise ValueError("Choose eMMC, USB, or SD.")
+        with self._lock:
+            names = list(self._opened)
+            address = self._status.address
+        share_name = share_for_drive(pick, names)
+        if not share_name or not address:
+            raise FileNotFoundError("That drive is not on the ASIAIR right now.")
+        clean = "/".join(part for part in str(folder or "").replace("\\", "/").split("/") if part)
+        if ".." in clean.split("/"):
+            raise ValueError("That folder name is not allowed.")
+        session = SmbSession(address)
+        try:
+            entries = session.open_share(share_name).scandir(clean)
+        finally:
+            session.close()
+        dirs = sorted(({"name": e.name, "path": (clean + "/" if clean else "") + e.name} for e in entries
+                       if e.is_dir and not e.name.startswith(".")), key=lambda d: d["name"].lower())
+        fits = sum(1 for e in entries if not e.is_dir and is_fits_name(e.name))
+        return {"drive": drive, "share": share_name, "folder": clean, "dirs": dirs, "fits": fits}
+
     def pause(self, reason: str = "user") -> None:
         with self._lock:
             self._status.paused_reason = reason if reason in _PAUSE_OK else "user"

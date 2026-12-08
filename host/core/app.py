@@ -1140,6 +1140,23 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return view(merged)
 
+    @app.get("/host/api/asiair/browse")
+    def asiair_browse(request: Request, drive: str = "emmc", folder: str = ""):
+        """Folders on the connected ASIAIR for the folder picker. Lists only. Nothing is read, written or deleted."""
+        _require_admin(state, request)
+        browse = getattr(state.asiair, "browse", None)
+        if not callable(browse):
+            raise HTTPException(status_code=409, detail="Connect to the ASIAIR first.")
+        try:
+            return browse(drive, folder)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            logging.getLogger("starparty.asiair").warning("ASIAIR folder listing failed: %s: %s", type(exc).__name__, exc)
+            raise HTTPException(status_code=502, detail="Could not read that folder on the ASIAIR.") from exc
+
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):
         _require_admin(state, request)

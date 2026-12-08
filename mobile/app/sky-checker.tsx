@@ -8,7 +8,7 @@ import { colors, font, type } from "../src/theme";
 import { Icon } from "../src/v5/ui";
 import { withV5 } from "../src/v5/withV5";
 
-type Hour = RatedHour & { cloud: number | null; seeing: number | null; dew: string | null; date: string };
+type Hour = RatedHour & { cloud: number | null; seeing: number | null; dew: string | null; date: string; why: string };
 type Night = { date: string; label: string; hours: Hour[] };
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -92,6 +92,7 @@ function SkyChecker() {
           <Text style={[type.label, { color: muted }]}>BEST TONIGHT</Text>
           <Text style={{ color: ink, fontFamily: font.b, fontSize: 25, lineHeight: 30 }}>{bestText(hours, win) || "none"}</Text>
           <Text style={{ color: red ? "#FF0000" : colors.ink2, fontFamily: font.m, fontSize: 14, marginTop: 2 }}>{verdict.label} · {verdict.go} h go</Text>
+          {!win && hours.find((h) => h.why) ? <Text testID="sky-why" style={{ color: muted, fontSize: 13, marginTop: 2 }}>Held back by {hours.find((h) => h.why)!.why}</Text> : null}
           {body?.moon ? <Text numberOfLines={1} style={{ color: muted, marginTop: 4, fontSize: 13 }}>{Math.round((body.moon.illumination || 0) * 100)}% · {body.moon.phase_name}</Text> : null}
         </View>
       ) : null}
@@ -114,7 +115,7 @@ function SkyChecker() {
           <View style={dot(h.rating, red)}>
             {h.rating === "t" ? <View style={{ width: 10, height: 2, backgroundColor: dotInk(h.rating, red) }} /> : <Icon name={h.rating === "n" ? "x" : h.rating === "m" ? "alertc" : "check"} size={12} color={dotInk(h.rating, red)} />}
           </View>
-          <Text style={{ color: ink, fontFamily: font.m, fontSize: 13, flex: 1 }}>{h.cloud == null ? "n/a" : `${h.cloud}%`} cloud{h.seeing == null ? "" : ` · see ${h.seeing}`}{h.dew === "n" || h.dew === "m" ? " · dew" : ""}</Text>
+          <Text style={{ color: ink, fontFamily: font.m, fontSize: 13, flex: 1 }}>{h.cloud == null ? "n/a" : `${h.cloud}%`} cloud{h.seeing == null ? "" : ` · see ${h.seeing}`}{h.dew === "n" || h.dew === "m" ? " · dew" : ""}{h.why ? ` · ${h.why}` : ""}</Text>
         </View>
       ))}
       {dewHours.length ? (
@@ -181,13 +182,14 @@ function fmt(v: number, lat: boolean) {
   return `${Math.abs(v).toFixed(2)}° ${hemi}`;
 }
 function groupNights(body: any): Night[] {
-  const off = Math.round((body.location?.longitude ?? 0) / 15);
+  const fallbackOff = body.location?.utc_offset_seconds != null ? body.location.utc_offset_seconds / 3600 : Math.round((body.location?.longitude ?? 0) / 15);
   const want = new Set([18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4, 5]);
   const illum = (body.moon?.illumination ?? 0) * 100;
   const by = new Map<string, Hour[]>();
   for (const h of body.hours || []) {
     const utc = new Date(h.time);
-    const shifted = new Date(utc.getTime() + off * 3600000);
+    const offH = h.utc_offset_seconds != null ? h.utc_offset_seconds / 3600 : fallbackOff;
+    const shifted = new Date(utc.getTime() + offH * 3600000);
     const local = shifted.getUTCHours();
     if (!want.has(local)) continue;
     const date = shifted.toISOString().slice(0, 10);
@@ -200,7 +202,9 @@ function groupNights(body: any): Night[] {
       gustMph: h.wind_gusts_ms == null ? null : msToMph(h.wind_gusts_ms),
       spreadF, moonAlt: h.moon_altitude_deg, moonIllumPct: illum,
     });
-    const row: Hour = { localHour: local, rating: rated.rating, targetAlt: h.target_altitude_deg, cloud, seeing: toFive(h.seeing), dew: rated.dew, date };
+    const gust = h.wind_gusts_ms == null ? null : Math.round(msToMph(h.wind_gusts_ms));
+    const why = rated.rating === "g" || rated.rating === "t" ? "" : rated.reasons.filter((r: string) => r !== "dew-watch").map((r: string) => (r === "wind" ? `wind gusts ${gust ?? "?"} mph` : r)).join(", ");
+    const row: Hour = { localHour: local, rating: rated.rating, targetAlt: h.target_altitude_deg, cloud, seeing: toFive(h.seeing), dew: rated.dew, date, why };
     const list = by.get(date) || [];
     list.push(row);
     by.set(date, list);

@@ -51,6 +51,8 @@ Section "Install"
   CreateShortCut "$DESKTOP\Star Party.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
   CreateShortCut "$SMPROGRAMS\Star Party\Star Party.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
   CreateShortCut "$SMPROGRAMS\Star Party\Uninstall Star Party.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\starparty.ico" 0
+  ; Refresh the icon cache so the new icon shows now (no reboot).
+  nsExec::Exec '"$SYSDIR\ie4uinit.exe" -show'
   WriteRegStr HKCU "Software\Star Party" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "DisplayName" "Star Party"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""

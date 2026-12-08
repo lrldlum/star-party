@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { presentDrives } from "./asiair/sessionPick";
+import { hostAsiairBrowse, hostAsiairStatus, isDesktopWindow, pickerDrive, type HostAsiair } from "./hostAsiair";
 import { DEFAULT_FOLDERS, describeSlot, DRIVE_IDS, DRIVE_LABEL, driveOfShare, DriveId, FRAME_SLOTS, FrameSlot, SLOT_LABEL } from "./asiair/framePaths";
 import type { FolderEntry } from "./asiair/listing";
 import { colors, font } from "./theme";
@@ -17,19 +18,32 @@ export function FramePathsCard() {
   const [dirs, setDirs] = useState<FolderEntry[] | null>(null);
   const [fits, setFits] = useState(0);
   const [err, setErr] = useState("");
-  const connected = s.phase === "connected";
+  // The desktop window reads the ASIAIR through its own host. Elsewhere the phone connection is used.
+  const desktop = isDesktopWindow();
+  const [host, setHost] = useState<HostAsiair | null>(null);
+  useEffect(() => {
+    if (!desktop) return;
+    let alive = true;
+    const poll = () => hostAsiairStatus().then((h) => { if (alive) setHost(h); }).catch(() => { if (alive) setHost(null); });
+    poll();
+    const t = setInterval(poll, 5000);
+    return () => { alive = false; clearInterval(t); };
+  }, [desktop]);
+  const connected = desktop ? host?.state === "connected" : s.phase === "connected";
 
   useEffect(() => { if (!s.framePathsLoaded) void asiair.loadFramePaths(); }, []);
   useEffect(() => {
     if (!open || !connected) { setDirs(null); return; }
     let alive = true;
-    asiair.browse(drive, folder)
+    (desktop ? hostAsiairBrowse(drive, folder) : asiair.browse(drive, folder))
       .then((r) => { if (alive) { setDirs(r.dirs); setFits(r.fits); setErr(""); } })
       .catch((e) => { if (alive) { setDirs([]); setFits(0); setErr((e as Error).message); } });
     return () => { alive = false; };
   }, [open, drive, folder, connected]);
 
-  const drives: DriveId[] = connected
+  const drives: DriveId[] = connected && desktop
+    ? ((host?.drives || []).map((d) => pickerDrive(d.id)).filter(Boolean) as DriveId[])
+    : connected
     ? (presentDrives(s.shares).map((d) => driveOfShare(d.share)).filter(Boolean) as DriveId[])
     : DRIVE_IDS;
 

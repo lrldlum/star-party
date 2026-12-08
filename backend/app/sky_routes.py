@@ -120,6 +120,11 @@ def my_sky_forecast(request: Request, nights: int = Query(3, ge=1, le=4)):
     finally:
         db.close()
     out = _run(lat, lon, None, None, nights)
+    # The saved location never leaves the server: no coordinates in this response, only the zone and offset.
+    loc = out.get("location") or {}
+    for key in ("latitude", "longitude", "rounded_latitude", "rounded_longitude"):
+        loc.pop(key, None)
+    out["location"] = loc
     out["location"]["source"] = "profile"
     try:
         from .light_pollution import lookup

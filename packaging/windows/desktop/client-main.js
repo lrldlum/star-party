@@ -16,6 +16,20 @@ const shell = require("./shell");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 app.setAppUserModelId(client.APP_ID);
 
+// Diagnostics. Window events (page console errors, a hung or crashed page, failed loads) go to
+// %APPDATA%\Star Party\window-events.log. Remote debugging is off unless the file debug-port.txt
+// (a port number) exists in that folder, and it only listens on 127.0.0.1.
+function logWindowEvent(line) {
+  try { fs.appendFileSync(path.join(app.getPath("userData"), "window-events.log"), new Date().toISOString() + " " + line + "\n"); } catch { /* best effort */ }
+}
+try {
+  const portText = fs.readFileSync(path.join(app.getPath("userData"), "debug-port.txt"), "utf8").trim();
+  if (/^\d{2,5}$/.test(portText)) {
+    app.commandLine.appendSwitch("remote-debugging-port", portText);
+    app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+  }
+} catch { /* no debug port file */ }
+
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
 let win = null;
@@ -292,6 +306,14 @@ function createWindow() {
     },
   });
   bindWindowChrome(win);
+  win.webContents.on("console-message", (_e, level, message, line, source) => {
+    if (level >= 2) logWindowEvent("console[" + level + "] " + String(message).slice(0, 300) + " (" + String(source).slice(-60) + ":" + line + ")");
+  });
+  win.webContents.on("unresponsive", () => logWindowEvent("window unresponsive"));
+  win.webContents.on("responsive", () => logWindowEvent("window responsive again"));
+  win.webContents.on("render-process-gone", (_e, d) => logWindowEvent("render process gone: " + (d && d.reason)));
+  win.webContents.on("did-fail-load", (_e, code, desc, url) => logWindowEvent("load failed " + code + " " + desc + " " + String(url).replace(/\?.*/, "")));
+  win.webContents.on("did-navigate", (_e, url) => logWindowEvent("navigated " + String(url).replace(/\?.*/, "")));
   win.setMenuBarVisibility(false);
   win.removeMenu();
   win.on("page-title-updated", (event) => {

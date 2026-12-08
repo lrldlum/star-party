@@ -41,8 +41,7 @@ export function TonightSkyCard({ partyId, narrowband = false }: { partyId?: numb
 }
 
 function mapHours(body: any, narrowband: boolean): RatedHour[] {
-  const lon = body.location?.longitude ?? 0;
-  const off = Math.round(lon / 15);
+  const off = body.location?.utc_offset_seconds != null ? Math.round(body.location.utc_offset_seconds / 3600) : Math.round((body.location?.longitude ?? 0) / 15);
   const want = new Set([18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4, 5]);
   const illum = (body.moon?.illumination ?? 0) * 100;
   const out: RatedHour[] = [];
