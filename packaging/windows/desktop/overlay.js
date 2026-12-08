@@ -14,7 +14,7 @@ const PRESERVE_DIRS = new Set(["data", "spool", "logs", "stacks"]);
 
 const ALLOWED_EXT = new Set([
   ".py", ".html", ".js", ".css", ".json", ".png", ".jpg", ".jpeg", ".webp", ".svg",
-  ".txt", ".pyd", ".dll", ".pem",
+  ".txt", ".pyd", ".dll", ".pem", ".ttf", ".woff2",
 ]);
 
 function preservedRel(rel) {
