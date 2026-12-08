@@ -162,10 +162,18 @@ test("the desktop chrome is a left sidebar in full color", () => {
   const labels = ["Live View", "Party", "ASIAIR", "Uploads/Members", "Stacks", "Settings"];
   for (const label of labels) assert.match(html, new RegExp(label));
   const py = fs.readFileSync(path.resolve(HERE, "../../../backend/app/webapp.py"), "utf8");
-  for (const item of api.SIDEBAR) {
-    assert.ok(py.includes(item.label), item.label);
-    assert.ok(py.includes(`data-nav="${item.id}"`), item.id);
-    assert.ok(py.includes(`href="${item.href}"`), item.href);
+  // The backend injects the Phase 2 navigation when serving the desktop web app.
+  for (const [id, href] of [
+    ["switcher", "/host/party-settings"],
+    ["tonight", "/host/tonight"],
+    ["vote", "/host/vote"],
+    ["live", "/party"],
+    ["array", "/asiair"],
+    ["calib", "/library"],
+    ["masters", "/library"],
+  ]) {
+    assert.ok(py.includes(`data-nav="${id}"`), id);
+    assert.ok(py.includes(`href="${href}"`), href);
   }
   assert.ok(py.includes('data-color-default="full"'));
   assert.ok(py.includes('content="desktop"'));

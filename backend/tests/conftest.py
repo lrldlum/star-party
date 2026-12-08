@@ -14,6 +14,8 @@ os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef012345
 os.environ.setdefault("BACKGROUND_INTEGRATE", "0")
 os.environ.setdefault("ASYNC_INGEST", "0")  # most API tests check the sub right after upload; async has its own tests
 os.environ.setdefault("REFRESH_LIVE_LOOKS", "0")  # the startup Live-look refresh has its own test
+# Recalibration tests need retained lights even on small test volumes. Disk guard tests set their own threshold.
+os.environ.setdefault("RAW_DISK_MIN_FREE_GB", "0")
 
 # ---- automatic end-of-run cleanup (Justin, Nov 23 2026): no test run leaves data behind, pass or fail.
 # Everything a test writes goes under ONE session directory (DATA_DIR, STACKS_DIR unset -> DATA_DIR/stacks, TMPDIR,

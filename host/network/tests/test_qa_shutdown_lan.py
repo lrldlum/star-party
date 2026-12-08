@@ -146,6 +146,15 @@ def _port_accepts(host: str, port: int) -> bool:
         sock.close()
 
 
+def _host_responds(port: int) -> bool:
+    # The listening socket can accept connections before the app can serve requests.
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/host/api/health", timeout=1) as response:
+            return response.status == 200
+    except (OSError, urllib.error.URLError):
+        return False
+
+
 def _wait_until(predicate, timeout: float = 60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -273,7 +282,7 @@ def test_new26_sigterm_exits_promptly_with_the_tunnel_up(tmp_path: Path) -> None
     _write_cloudflared(tmp_path)
     proc = _start_host(tmp_path, port)
     try:
-        assert _wait_until(lambda: _port_accepts("127.0.0.1", port), timeout=90)
+        assert _wait_until(lambda: _host_responds(port), timeout=90)
         jar = urllib.request.HTTPCookieProcessor()
         opener = urllib.request.build_opener(jar)
         _session(port, tmp_path, opener)
@@ -294,7 +303,7 @@ def test_new1_host_shutdown_stops_the_tunnel(tmp_path: Path) -> None:
     _write_cloudflared(tmp_path)
     proc = _start_host(tmp_path, port)
     try:
-        assert _wait_until(lambda: _port_accepts("127.0.0.1", port), timeout=90)
+        assert _wait_until(lambda: _host_responds(port), timeout=90)
         jar = urllib.request.HTTPCookieProcessor()
         opener = urllib.request.build_opener(jar)
         _session(port, tmp_path, opener)
@@ -334,7 +343,7 @@ def test_new1_parent_death_kills_the_tunnel_group(tmp_path: Path) -> None:
     _write_cloudflared(tmp_path)
     proc = _start_host(tmp_path, port)
     try:
-        assert _wait_until(lambda: _port_accepts("127.0.0.1", port), timeout=90)
+        assert _wait_until(lambda: _host_responds(port), timeout=90)
         jar = urllib.request.HTTPCookieProcessor()
         opener = urllib.request.build_opener(jar)
         _session(port, tmp_path, opener)
@@ -364,7 +373,7 @@ def test_new2_lan_mode_serves_the_chosen_address(tmp_path: Path) -> None:
     port = free_port()
     proc = _start_host(tmp_path, port)
     try:
-        assert _wait_until(lambda: _port_accepts("127.0.0.1", port), timeout=90)
+        assert _wait_until(lambda: _host_responds(port), timeout=90)
         jar = urllib.request.HTTPCookieProcessor()
         opener = urllib.request.build_opener(jar)
         _session(port, tmp_path, opener)

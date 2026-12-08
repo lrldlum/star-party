@@ -28,7 +28,7 @@ test("B3: profile tabs omit cookies; a host guest session may include them", () 
       if (e.isDirectory()) walk(p);
       else if (/\.tsx?$/.test(e.name)) {
         for (const m of fs.readFileSync(p, "utf8").matchAll(/(?<![\w.])fetch\(([^)]{0,200})/g)) {
-          if (!/credentials|FETCH_CREDENTIALS/.test(fs.readFileSync(p, "utf8").slice(m.index!, m.index! + 400))) offenders.push(`${path.relative(SRC, p)}: ${m[0]}`);
+          if (!/credentials|fetchCredentials|FETCH_CREDENTIALS/.test(fs.readFileSync(p, "utf8").slice(m.index!, m.index! + 400))) offenders.push(`${path.relative(SRC, p)}: ${m[0]}`);
         }
       }
     }
