@@ -47,14 +47,14 @@ class PartyAccumulator:
                 self._contributions[key] = (previous[0] + weighted, previous[1] + weights)
 
     def replace(
-        self, participant: Hashable, filter: Hashable, S: np.ndarray, W: np.ndarray
+        self, participant: Hashable, filter: Hashable, S: np.ndarray, W: np.ndarray, *, copy: bool = True
     ) -> None:
-        """Set the participant's complete contribution for this filter."""
+        """Set the complete contribution. With copy=False the arrays must stay immutable."""
         weighted = np.asarray(S, dtype=np.float32)
         weights = np.asarray(W, dtype=np.float32)
         self._validate_pair(weighted, weights)
         with self._lock:
-            self._contributions[participant, filter] = (weighted.copy(), weights.copy())
+            self._contributions[participant, filter] = (weighted.copy(), weights.copy()) if copy else (weighted, weights)
 
     def remove(self, participant: Hashable, filter: Hashable) -> None:
         """Discard this participant's contribution for the filter, if present."""
