@@ -1,0 +1,82 @@
+"""Combine participant contributions already aligned to a shared grid."""
+
+from __future__ import annotations
+
+from collections.abc import Hashable
+from threading import Lock
+
+import numpy as np
+
+
+class PartyAccumulator:
+    """Store float32 weighted sums and weight sums on a fixed grid."""
+
+    def __init__(self, shape: tuple[int, ...]) -> None:
+        self._shape = tuple(shape)
+        self._contributions: dict[
+            tuple[Hashable, Hashable], tuple[np.ndarray, np.ndarray]
+        ] = {}
+        self._lock = Lock()
+
+    def _validate_pair(self, values: np.ndarray, weights: np.ndarray) -> None:
+        if values.shape != self._shape or weights.shape != self._shape:
+            raise ValueError(
+                f"Expected both arrays to have grid shape {self._shape}, "
+                f"got {values.shape} and {weights.shape}"
+            )
+
+    def add(
+        self,
+        participant: Hashable,
+        filter: Hashable,
+        frame: np.ndarray,
+        weight_map: np.ndarray,
+    ) -> None:
+        """Accumulate one new frame for this participant and filter."""
+        frame = np.asarray(frame, dtype=np.float32)
+        weights = np.asarray(weight_map, dtype=np.float32)
+        self._validate_pair(frame, weights)
+        weighted = np.zeros(self._shape, dtype=np.float32)
+        np.multiply(frame, weights, out=weighted, where=weights != 0)
+        key = (participant, filter)
+        with self._lock:
+            previous = self._contributions.get(key)
+            if previous is None:
+                self._contributions[key] = (weighted, weights.copy())
+            else:
+                self._contributions[key] = (previous[0] + weighted, previous[1] + weights)
+
+    def replace(
+        self, participant: Hashable, filter: Hashable, S: np.ndarray, W: np.ndarray
+    ) -> None:
+        """Set the participant's complete contribution for this filter."""
+        weighted = np.asarray(S, dtype=np.float32)
+        weights = np.asarray(W, dtype=np.float32)
+        self._validate_pair(weighted, weights)
+        with self._lock:
+            self._contributions[participant, filter] = (weighted.copy(), weights.copy())
+
+    def remove(self, participant: Hashable, filter: Hashable) -> None:
+        """Discard this participant's contribution for the filter, if present."""
+        with self._lock:
+            self._contributions.pop((participant, filter), None)
+
+    def master(self, filter: Hashable) -> np.ndarray:
+        """Return the weighted mean, with zero wherever total weight is zero."""
+        weighted = np.zeros(self._shape, dtype=np.float32)
+        weights = np.zeros_like(weighted)
+        with self._lock:
+            for (_, contribution_filter), (S, W) in self._contributions.items():
+                if contribution_filter == filter:
+                    weighted += S
+                    weights += W
+        return np.divide(weighted, weights, out=np.zeros_like(weighted), where=weights != 0)
+
+    def coverage(self, filter: Hashable) -> np.ndarray:
+        """Count participants with positive accumulated weight at each pixel."""
+        coverage = np.zeros(self._shape, dtype=np.int32)
+        with self._lock:
+            for (_, contribution_filter), (_, W) in self._contributions.items():
+                if contribution_filter == filter:
+                    coverage += W > 0
+        return coverage
