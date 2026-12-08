@@ -30,8 +30,8 @@ boot = (
     "<style>html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}"
     "html.night [data-testid=live-badge]{background:transparent!important;border:1px solid #ff2414!important}"
     "html.night [data-testid=live-badge] *{color:#ff2414!important;background:transparent!important}html.night [data-testid=live-badge] > :first-child{background:#ff2414!important}</style>"
-    "<script>try{var n=localStorage.getItem('sp-night');var h=new Date().getHours();"
-    "if(n==='1'||(n!=='0'&&(h>=18||h<6)))document.documentElement.classList.add('night');}"
+    "<script>try{var n=localStorage.getItem('sp-night');"
+    "if(n==='1')document.documentElement.classList.add('night');}"
     "catch(e){}</script>"
 )
 if "sp-night" not in html and "</head>" in html:

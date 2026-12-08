@@ -29,7 +29,7 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
           return (
             <Pressable key={m.id} onPress={() => open(m)} style={[st.row, i === shown.length - 1 && members.length <= limit && { borderBottomWidth: 0 }]}
               accessibilityRole="button" accessibilityLabel={`${m.display_name}, ${gearLine(m.rig)}, ${badge.label}`} testID={`${testID}-row-${m.id}`}>
-              <RigAvatar name={m.display_name} photo={m.rig?.photo} blurhash={m.rig?.blurhash} size={32} />
+              <RigAvatar name={m.display_name} photo={m.rig?.photo} blurhash={m.rig?.blurhash} size={32} rig={m.rig} slot="stack_32" />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Text style={st.name} numberOfLines={1}>{m.display_name}</Text>

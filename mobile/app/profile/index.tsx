@@ -1,5 +1,6 @@
 // Profile: your avatar (= the active rig's photo, rig-avatars 03/06), Rigs (create, edit, duplicate, delete,
 // make active) and the paired ASIAIR.
+import { FramePathsCard } from "../../src/FramePathsCard";
 import { router, Stack, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -67,7 +68,9 @@ function Profile() {
       {me ? (
         <View style={[s.card, s.meCard]} testID="profile-avatar-card">
           <View>
-            <RigAvatar name={active?.name ? me.name : me.name} photo={active?.photo} blurhash={active?.blurhash} size={88} ring={active?.photo ? colors.acc : undefined} ringGap={3} />
+            <RigAvatar name={me.name} photo={active?.photo} blurhash={active?.blurhash} size={88} ring={active?.photo ? colors.acc : undefined} ringGap={3}
+              rig={active ? { camera: active.camera.model, telescope: { model: active.telescope.model, focal_mm: active.telescope.focal_mm }, photo: active.photo } : undefined}
+              slot="profile_112" />
             {!active?.photo ? (
               <Pressable style={s.camBadge} onPress={() => router.push({ pathname: "/profile/rig", params: active ? { id: String(active.id), photo: "library" } : { photo: "library" } })}
                 accessibilityRole="button" accessibilityLabel="Add a photo of your rig" testID="profile-add-photo">
@@ -115,7 +118,8 @@ function Profile() {
       {rigs.map((r) => (
         <Pressable key={r.id} style={[s.card, s.rigRow, r.is_default && s.cardOn]} onPress={() => router.push({ pathname: "/profile/rig", params: { id: String(r.id) } })}
           onLongPress={() => more(r)} accessibilityRole="button" accessibilityHint="Long-press for Make active, Duplicate and Delete" testID={`rig-${r.id}`}>
-          <RigAvatar name={r.name} photo={r.photo} blurhash={r.blurhash} size={56} style={{ borderRadius: 14 }} />
+          <RigAvatar name={r.name} photo={r.photo} blurhash={r.blurhash} size={56} shape="card" slot="card_64"
+            rig={{ camera: r.camera.model, telescope: { model: r.telescope.model, focal_mm: r.telescope.focal_mm }, photo: r.photo }} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text style={s.name} numberOfLines={1}>{r.name}</Text>
@@ -142,6 +146,7 @@ function Profile() {
         <Text style={s.muted}>Send to ASIAIR only ever writes to this device, into StarParty/… It never overwrites or deletes your files.</Text>
         {a.pairedHost ? <Pressable onPress={() => asiair.forgetPairedAsiair()}><Text style={s.link}>Forget this ASIAIR</Text></Pressable> : null}
       </View>
+      <FramePathsCard />
       {error ? <Text style={s.err}>{error}</Text> : null}
     </ScrollView>
   );

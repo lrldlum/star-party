@@ -640,7 +640,7 @@ export default function PartyRoom() {
                             const on = r.id === joinRig(rigs, rigId);
                             return (
                               <Pressable key={r.id} onPress={() => setRigId(r.id)} accessibilityRole="radio" accessibilityState={{ checked: on }} style={[styles.rigChip, on && styles.rigChipOn, { flexDirection: "row", alignItems: "center", gap: 10 }]}>
-                                <RigAvatar name={r.name} photo={(r as any).photo} blurhash={(r as any).blurhash} size={36} />
+                                <RigAvatar name={r.name} photo={(r as any).photo} blurhash={(r as any).blurhash} size={36} slot="header_36" rig={{ camera: r.camera.model, telescope: { model: r.telescope.model, focal_mm: r.telescope.focal_mm }, photo: (r as any).photo }} />
                                 <View>
                                   <Text style={[styles.rigName, on && { color: colors.acc }]}>{r.name}</Text>
                                   <Text style={styles.rigSub}>{r.camera.model}{r.telescope.model ? ` · ${r.telescope.model}` : ""}</Text>

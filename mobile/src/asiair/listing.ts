@@ -2,7 +2,7 @@
 
 import type { AsiairConnection } from "./connection";
 import { FITS_BLOCK, parseFitsHeader, SubMeta, subMeta } from "./fits";
-import { CALIBRATION_ROOTS, calibrationKindOf, CalibrationKind, FrameType, isLightPath, joinPath, LIGHT_ROOTS, NameMeta, nightOf, parseAsiairName } from "./names";
+import { CALIBRATION_ROOTS, calibrationKindOf, CalibrationKind, FrameType, isFitsName, isLightPath, joinPath, LIGHT_ROOTS, NameMeta, nightOf, parseAsiairName } from "./names";
 import { SmbError, SmbTree, STATUS } from "./smb/client";
 
 export type RemoteSub = {
@@ -62,7 +62,8 @@ export async function listLights(conn: AsiairConnection, share: string, opts: Li
           continue;
         }
         if (!isLightPath(full)) continue;
-        const target = rel ? rel.split("/")[0] : "Unsorted";
+        // A lights folder the member chose (not Autorun/Plan Light) is itself the target folder.
+        const target = rel ? rel.split("/")[0] : LIGHT_ROOTS.includes(root) ? "Unsorted" : (root.split("/").filter(Boolean).pop() ?? "Unsorted");
         const meta = parseAsiairName(e.name);
         const capturedAt = meta.capturedAt ?? e.mtime;
         out.push({ share, path: full, name: e.name, root, target, size: e.size, mtime: e.mtime, capturedAt, night: nightOf(capturedAt), meta });
@@ -148,7 +149,8 @@ export async function readHeaders(conn: AsiairConnection, subs: RemoteSub[], max
  * A file named or filed as a flat dark (DarkFlat_…, a DarkFlats folder) is a darkflat wherever it sits; Bias_/Dark_
  * frames at a flat's exposure become darkflats in tagFlatDarks (the ASIAIR has no flat-dark frame type).
  */
-export async function listCalibration(conn: AsiairConnection, share: string, kinds: CalibrationKind[], maxDepth = 2): Promise<RemoteSub[]> {
+export async function listCalibration(conn: AsiairConnection, share: string, kinds: CalibrationKind[], maxDepth = 2,
+  opts: { roots?: string[] } = {}): Promise<RemoteSub[]> {
   if (!kinds.length) return [];
   return conn.withTree(share, async (tree) => {
     const out: RemoteSub[] = [];
@@ -161,8 +163,16 @@ export async function listCalibration(conn: AsiairConnection, share: string, kin
           if (depth < maxDepth) await walk(root, relPath, depth + 1, kind);
           continue;
         }
-        const found = calibrationKindOf(full);
-        const as = found === "darkflat" && kinds.includes("darkflat") ? "darkflat" : found === kind ? kind : null;
+        // In a folder the member chose for this frame type, every FITS file is that type (a DarkFlat_ name still
+        // counts as a dark flat in the bias & dark flats folder).
+        let as: CalibrationKind | null;
+        if (opts.roots) {
+          const f = isFitsName(e.name) ? calibrationKindOf(full) : null;
+          as = !isFitsName(e.name) ? null : f && kinds.includes(f) ? f : kinds[0];
+        } else {
+          const found = calibrationKindOf(full);
+          as = found === "darkflat" && kinds.includes("darkflat") ? "darkflat" : found === kind ? kind : null;
+        }
         if (!as || seen.has(full)) continue;
         seen.add(full);
         const meta = parseAsiairName(e.name);
@@ -171,7 +181,8 @@ export async function listCalibration(conn: AsiairConnection, share: string, kin
           capturedAt, night: nightOf(capturedAt), meta, frameType: as });
       }
     };
-    for (const kind of kinds) for (const root of CALIBRATION_ROOTS[kind]) await walk(root, "", 0, kind);
+    if (opts.roots) { for (const root of opts.roots) await walk(root, "", 0, kinds[0]); }
+    else for (const kind of kinds) for (const root of CALIBRATION_ROOTS[kind]) await walk(root, "", 0, kind);
     return out.sort((a, b) => a.path.localeCompare(b.path));
   });
 }
@@ -189,4 +200,16 @@ export function lightSources(subs: RemoteSub[]): LightSource[] {
     if (!src.targets.includes(s.target)) src.targets.push(s.target);
   }
   return [...map.values()].sort((a, b) => b.count - a.count);
+}
+
+export type FolderEntry = { name: string; path: string };
+/** Sub-folders of one folder on one share, for the folder picker, plus how many FITS files sit right there. */
+export async function browseFolder(conn: AsiairConnection, share: string, folder: string): Promise<{ dirs: FolderEntry[]; fits: number }> {
+  return conn.withTree(share, async (tree) => {
+    const entries = await listOrEmpty(tree, folder);
+    const dirs = entries.filter((e) => e.isDirectory && e.name && !e.name.startsWith("."))
+      .map((e) => ({ name: e.name, path: joinPath(folder, e.name) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { dirs, fits: entries.filter((e) => !e.isDirectory && isFitsName(e.name)).length };
+  });
 }

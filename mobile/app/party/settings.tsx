@@ -4,6 +4,8 @@ import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
+import { RigCompare } from "../../src/RigCompare";
+import { JoinRequestFacts } from "../../src/JoinRequestFacts";
 import { TermsCard } from "../../src/phase2/cards";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
@@ -19,13 +21,20 @@ function PartySettings() {
   const router = useRouter();
   const [party, setParty] = useState<any>(null);
   const [error, setError] = useState("");
+  const [menu, setMenu] = useState<number | null>(null);
   const [voting, setVoting] = useState("");
   const [acquisition, setAcquisition] = useState("");
   const [exp, setExp] = useState("");
   const load = useCallback(async () => {
-    if (!id) return;
     try {
-      const body = await api(`/api/parties/${encodeURIComponent(String(id))}`);
+      let pid = id ? String(id) : "";
+      if (!pid) {
+        // Opened without ?id=: use the current party.
+        const cur = await api("/api/parties/current");
+        pid = cur && cur.party && cur.party.id ? String(cur.party.id) : "";
+        if (!pid) { setError("No party is open. Create or open a party, then open its settings."); return; }
+      }
+      const body = await api(`/api/parties/${encodeURIComponent(pid)}`);
       const next = body.party || body;
       setParty(next);
       setVoting(next.terms?.voting_policy || "");
@@ -91,7 +100,15 @@ function PartySettings() {
       {(access.join_requests || []).length === 0 ? <Text style={styles.muted}>No one is waiting.</Text> : null}
       {(access.join_requests || []).map((person: any) => (
         <View key={person.user_id} style={styles.opt} testID="join-request">
-          <Text style={styles.optTitle}>{person.display_name} · {person.role}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <Text style={styles.optTitle}>{person.display_name} · {person.role}</Text>
+            {party.is_host || party.rights?.approve ? (
+              <Pressable onPress={() => setMenu(menu === person.user_id ? null : person.user_id)} accessibilityLabel="Rig comparison" testID="join-request-menu"
+                style={styles.dots}><Text style={styles.dotsText}>…</Text></Pressable>
+            ) : null}
+          </View>
+          {person.rating !== undefined || person.calibration !== undefined ? <JoinRequestFacts person={person} /> : null}
+          {menu === person.user_id ? <RigCompare partyId={party.id} userId={person.user_id} name={person.display_name} /> : null}
           {party.is_host || party.rights?.approve ? (
             <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
               <Pressable onPress={() => review(person.user_id, "deny")}><Text style={styles.muted}>Deny</Text></Pressable>
@@ -118,6 +135,8 @@ const styles = StyleSheet.create({
   input: { backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, padding: 12, fontFamily: font.r },
   btn: { marginTop: 12, backgroundColor: colors.pri, borderRadius: 24, minHeight: 48, alignItems: "center", justifyContent: "center" },
   btnText: { color: colors.priInk, fontFamily: font.b },
+  dots: { minWidth: 36, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: 14, borderWidth: 1, borderColor: colors.line2 },
+  dotsText: { color: colors.ink, fontFamily: font.b, fontSize: 18, lineHeight: 20 },
   link: { color: colors.acc, fontFamily: font.b },
   err: { color: colors.err, marginTop: 8, fontFamily: font.r },
 });

@@ -1,7 +1,8 @@
 // Party card member row (SPEC 1.2): 32 pt avatars overlapping -10 with a 2 pt card-base ring, max 4 + a "+N" disc,
 // host amber dot; then "7 rigs shooting now" (or the first names). Its own line under the meta.
+// z-order: first item (host, leftmost) gets the highest zIndex / elevation and sits on top.
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { avatarStack, memberRowText, type AvatarMember } from "./avatar";
+import { avatarStack, avatarStackZIndex, memberRowText, type AvatarMember } from "./avatar";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 
@@ -19,8 +20,9 @@ export function AvatarStack<M extends AvatarMember>({ members, size = 32, overla
         {shown.map((m, i) => (
           <Pressable key={m.id} onPress={onMember ? () => onMember(m) : undefined} disabled={!onMember} hitSlop={4}
             accessibilityRole={onMember ? "button" : undefined} accessibilityLabel={`${m.display_name}'s rig`}
-            style={[st.slot, { width: size + 4, height: size + 4, borderRadius: (size + 4) / 2, marginLeft: i ? -overlap : 0, zIndex: 10 - i }]}>
-            <RigAvatar name={m.display_name} photo={m.rig?.photo} blurhash={m.rig?.blurhash} size={size} hostDot={!!m.is_host} testID={`${testID}-av-${m.id}`} />
+            style={[st.slot, { width: size + 4, height: size + 4, borderRadius: (size + 4) / 2, marginLeft: i ? -overlap : 0, zIndex: avatarStackZIndex(i), elevation: avatarStackZIndex(i), position: "relative" }]}>
+            <RigAvatar name={m.display_name} photo={m.rig?.photo} blurhash={m.rig?.blurhash} size={size} hostDot={!!m.is_host}
+              rig={m.rig} slot="stack_32" testID={`${testID}-av-${m.id}`} />
           </Pressable>
         ))}
         {extra ? (

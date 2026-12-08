@@ -115,7 +115,7 @@ export default function PartyMasters() {
       {members.map((m) => (
         <Pressable key={m.member} onPress={() => setSel(m.member)} style={st.swItem} testID={`sw-${m.member}`} accessibilityRole="tab" accessibilityState={{ selected: sel === m.member }}>
           <View>
-            <RigAvatar name={m.name} photo={av(m.member)?.photo} size={46} ring={sel === m.member ? colors.pri : undefined} ringGap={2} />
+            <RigAvatar name={m.name} photo={av(m.member)?.photo} size={46} ring={sel === m.member ? colors.pri : undefined} ringGap={2} rig={av(m.member)} slot="switcher_44" />
             <View style={[st.calDot, { backgroundColor: m.calibration?.flat ? colors.acc : colors.warn }]} />
           </View>
           <Text style={[st.swName, sel === m.member && { color: colors.ink }]} numberOfLines={1}>{m.name}</Text>
@@ -129,7 +129,7 @@ export default function PartyMasters() {
     const out = (data?.exclude_members ?? []).includes(m.member);
     return (
       <Pressable key={m.member} style={st.mRow} onPress={() => (toggles ? null : setSel(m.member))} testID={`m-row-${m.member}`}>
-        <RigAvatar name={m.name} photo={rig?.photo} size={40} />
+        <RigAvatar name={m.name} photo={rig?.photo} size={40} rig={rig} slot="switcher_44" />
         <View style={{ flex: 1, minWidth: 0, opacity: out ? 0.55 : 1 }}>
           <Text style={st.mName} numberOfLines={1}>{m.name} <Text style={st.mMeta}>{m.subs} subs · {Math.round(m.minutes)} min</Text></Text>
           <Text style={st.mRig} numberOfLines={1}>{out ? "Excluded from group" : [rig?.camera, rig?.telescope].filter(Boolean).join(" · ")}</Text>
@@ -152,7 +152,7 @@ export default function PartyMasters() {
         <View style={[st.hero, { width: heroW, height: Math.round(heroW * 0.6) }]} testID="masters-hero">
           {heroUri ? <Image source={{ uri: heroUri, headers }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : null}
           <View style={st.heroTag}>
-            {cur ? <RigAvatar name={cur.name} photo={av(cur.member)?.photo} size={18} /> : <Icon name="layers" size={13} color={colors.pri} />}
+            {cur ? <RigAvatar name={cur.name} photo={av(cur.member)?.photo} size={18} rig={av(cur.member)} /> : <Icon name="layers" size={13} color={colors.pri} />}
             <Text style={[st.heroTagText, !cur && { color: colors.pri }]}>{cur ? `${cur.name} · ${av(cur.member)?.camera ?? ""} · ${av(cur.member)?.telescope ?? ""}` : `GROUP · ${group.subs} subs · ${Math.round(group.minutes)} min · ${group.rigs} rigs`}</Text>
           </View>
           <View style={st.expand}><Icon name="expand" size={14} color={colors.ink} /></View>
@@ -259,7 +259,7 @@ export default function PartyMasters() {
             <View style={[st.sheet, { paddingBottom: bpad }]} testID="exclude-sheet">
               <View style={st.grab} />
               <View style={{ flexDirection: "row", gap: 10, alignItems: "center", marginTop: 10 }}>
-                <RigAvatar name={confirm.name} photo={av(confirm.member)?.photo} size={34} />
+                <RigAvatar name={confirm.name} photo={av(confirm.member)?.photo} size={34} rig={av(confirm.member)} slot="stack_32" />
                 <Text style={st.sheetTitle}>{e.title}</Text>
               </View>
               <View style={[st.card, { marginTop: 12, padding: 12, gap: 8 }]}>

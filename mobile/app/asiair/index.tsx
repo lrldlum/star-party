@@ -15,6 +15,8 @@ import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
+import { FramePathsCard } from "../../src/FramePathsCard";
+import { hostAsiairConnect, hostAsiairDisconnect, hostAsiairStatus, isDesktopWindow, type HostAsiair } from "../../src/hostAsiair";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
 
@@ -127,7 +129,7 @@ function UploadWizard() {
 
         {step === "flats" ? (
           <>
-            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in your flats folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
             {flatDarkLines(counts.darkFlatCount) ? (
               <View style={styles.fdBlock} testID="wizard-flat-darks">
                 <Text style={styles.fdMain} numberOfLines={1}>{flatDarkLines(counts.darkFlatCount)!.main}</Text>
@@ -240,9 +242,9 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       <Text style={styles.label}>Wi-Fi password (blank if none)</Text>
       <TextInput style={styles.input} autoCapitalize="none" secureTextEntry value={password} onChangeText={setPassword} />
       <Pressable style={styles.ghost} onPress={join}><Text style={styles.ghostText}>Join ASIAIR Wi-Fi</Text></Pressable>
-      <Pressable style={styles.ghost} onPress={() => (Platform.OS === "ios" ? Linking.openURL("App-Prefs:WIFI").catch(() => Linking.openSettings()) : Linking.sendIntent("android.settings.WIFI_SETTINGS").catch(() => Linking.openSettings()))}>
+      {Platform.OS === "ios" || Platform.OS === "android" ? <Pressable style={styles.ghost} onPress={() => (Platform.OS === "ios" ? Linking.openURL("App-Prefs:WIFI").catch(() => Linking.openSettings()) : Linking.sendIntent("android.settings.WIFI_SETTINGS").catch(() => Linking.openSettings()))}>
         <Text style={styles.ghostText}>Open Wi-Fi settings</Text>
-      </Pressable>
+      </Pressable> : null}
       <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
       <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="10.0.0.1 or 192.168.1.40" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
@@ -270,6 +272,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
           {s.timeNotice ? <Text style={styles.muted} testID="party-start-unknown">{s.timeNotice}</Text> : <Text style={styles.mutedSmall}>Only frames saved after the party started are uploaded.</Text>}
         </View>
       ) : null}
+      {presentDrives(s.shares).length ? <FramePathsCard /> : null}
       {s.error ? <Text style={styles.error}>{s.error}</Text> : null}
       {note ? <Text style={styles.note}>{note}</Text> : null}
       {s.steps.length ? (
@@ -357,4 +360,60 @@ const nav = {
   btn: { flex: 1, marginTop: 0 },
 };
 
-export default withV5(UploadWizard, { art: "app" });
+/** Windows desktop: the host on this PC reads the ASIAIR. Connect, see the drives, choose each frame type's folder. */
+function DesktopAsiair() {
+  const [h, setH] = useState<HostAsiair | null>(null);
+  const [addr, setAddr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const refresh = () => hostAsiairStatus().then((x) => { setH(x); if (x.address && x.state === "connected") setAddr(x.address); }).catch((e) => setErr(e instanceof Error ? e.message : "Could not reach the host."));
+  useEffect(() => { void refresh(); const t = setInterval(refresh, 3000); return () => clearInterval(t); }, []);
+  async function connect() {
+    setBusy(true); setErr("");
+    try { setH(await hostAsiairConnect(addr.trim() || undefined)); } catch (e) { setErr(e instanceof Error ? e.message : "Could not connect."); }
+    setBusy(false);
+  }
+  async function disconnect() {
+    setBusy(true); setErr("");
+    try { setH(await hostAsiairDisconnect()); } catch (e) { setErr(e instanceof Error ? e.message : "Could not disconnect."); }
+    setBusy(false);
+  }
+  const connected = h?.state === "connected";
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
+      <Text style={{ color: colors.ink3, fontFamily: font.b, fontSize: 12, letterSpacing: 1, marginTop: 10 }}>TELESCOPES / ARRAY</Text>
+      <Text style={{ color: colors.ink, fontFamily: font.xb, fontSize: 28 }}>ASIAIR on this PC</Text>
+      <View testID="asiair-host-status" style={{ marginTop: 14, padding: 16, borderRadius: 18, backgroundColor: colors.surf2, borderWidth: 1, borderColor: colors.line }}>
+        <Text style={{ color: connected ? colors.acc : colors.ink2, fontFamily: font.b, fontSize: 16 }}>{connected ? "● Connected" : h ? `Not connected (${h.state})` : "Checking…"}</Text>
+        {connected ? (
+          <Text style={{ color: colors.ink2, fontFamily: font.r, marginTop: 6 }}>
+            {h?.address} · reading {h?.drives.map((d) => d.label).join(", ") || "no drive yet"} · read-only, nothing on the ASIAIR is changed
+          </Text>
+        ) : (
+          <Text style={{ color: colors.ink2, fontFamily: font.r, marginTop: 6 }}>{h?.last_error || "Join the ASIAIR Wi-Fi (ASIAIR_…) on this PC, then connect. It finds the ASIAIR on its own; the address below is used first."}</Text>
+        )}
+        <Text style={{ color: colors.ink3, fontFamily: font.b, fontSize: 12, marginTop: 12 }}>ASIAIR ADDRESS (OPTIONAL)</Text>
+        <TextInput testID="asiair-host-address" value={addr} placeholder="Leave empty to find it automatically" onChangeText={setAddr} autoCapitalize="none" autoCorrect={false}
+          style={{ marginTop: 6, color: colors.ink, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 10, backgroundColor: colors.bg, fontFamily: font.m }} />
+        <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+          <Pressable testID="asiair-host-connect" onPress={connect} disabled={busy} style={{ paddingVertical: 10, paddingHorizontal: 18, borderRadius: 12, backgroundColor: colors.pri, opacity: busy ? 0.6 : 1 }}>
+            <Text style={{ color: colors.priInk, fontFamily: font.b }}>{busy ? "Connecting…" : connected ? "Reconnect" : "Connect ASIAIR"}</Text>
+          </Pressable>
+          {connected ? (
+            <Pressable testID="asiair-host-disconnect" onPress={disconnect} disabled={busy} style={{ paddingVertical: 10, paddingHorizontal: 18, borderRadius: 12, borderWidth: 1, borderColor: colors.line }}>
+              <Text style={{ color: colors.ink, fontFamily: font.b }}>Disconnect</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {err ? <Text style={{ color: colors.err, marginTop: 10 }}>{err}</Text> : null}
+      </View>
+      <FramePathsCard />
+    </ScrollView>
+  );
+}
+
+function AsiairScreen() {
+  return isDesktopWindow() ? <DesktopAsiair /> : <UploadWizard />;
+}
+
+export default withV5(AsiairScreen, { art: "app" });

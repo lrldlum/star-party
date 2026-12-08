@@ -33,6 +33,8 @@ class User(Base):
     sqm_device: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
     bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # ASIAIR storage + folder per frame type, JSON (app/asiair_paths.py). NULL = ASIAIR defaults.
+    asiair_paths: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

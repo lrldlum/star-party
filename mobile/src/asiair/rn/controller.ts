@@ -3,12 +3,13 @@
 
 import { useSyncExternalStore } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { api, FETCH_CREDENTIALS, getAsiairDrive, getAsiairFolder, getAsiairSeen, getPairedAsiair, getServer, getToken, setAsiairDrive, setAsiairFolder, setAsiairSeen, setPairedAsiair, setServer } from "../../api";
+import { api, FETCH_CREDENTIALS, getAsiairDrive, getAsiairFolder, getAsiairSeen, getLocalFramePaths, setLocalFramePaths, getPairedAsiair, getServer, getToken, setAsiairDrive, setAsiairFolder, setAsiairSeen, setPairedAsiair, setServer } from "../../api";
 import { probeServer, recoverServer } from "../../serverConfig";
 import type { AsiairConnection } from "../connection";
 import { discoverAsiair, DiscoveryStep, isAsiairSsid, asiairNetworkProblem } from "../discovery";
 import { AsiairStorage, sendToAsiair, SendError, SendItem, SendProgress, SentFile } from "../sendToAsiair";
-import { groupSubs, lightSources, LightSource, listCalibration, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
+import { browseFolder, groupSubs, lightSources, LightSource, listCalibration, listLights, readHeaders, RemoteSub, SubGroup } from "../listing";
+import { DRIVE_LABEL, DriveId, emptyPaths, FramePath, FramePaths, FrameSlot, keepCalibration, listPlan, normFolder, parseFramePaths, shareForDrive, withSlot } from "../framePaths";
 import { jobProgress, JobProgress, uploadOrder, UploadJob } from "../job";
 import { diag } from "../../diag";
 import { calibrationPlan } from "../wizard";
@@ -66,6 +67,13 @@ export type AsiairState = {
   watch: (WatchState & { partyId: string; stackId: string }) | null;
   /** The file being sent to the server right now: bytes up so far and MB/s. */
   upload: { name: string; frameType: string; sent: number; total: number; mbps: number | null; startedAt: number } | null;
+  /** ASIAIR drive + folder per frame type (asiair/framePaths). null slot = ASIAIR default folders. */
+  framePaths: FramePaths;
+  framePathsLoaded: boolean;
+  /** Not yet saved to the server (changed on the ASIAIR hotspot); retried on the next load. */
+  framePathsDirty: boolean;
+  /** Chosen frame types whose drive is not on the ASIAIR right now (USB unplugged). */
+  missingPaths: FrameSlot[];
 };
 
 const initial: AsiairState = {
@@ -90,6 +98,10 @@ const initial: AsiairState = {
   appState: "active",
   watch: null,
   upload: null,
+  framePaths: emptyPaths(),
+  framePathsLoaded: false,
+  framePathsDirty: false,
+  missingPaths: [],
 };
 
 let state = initial;
@@ -549,6 +561,52 @@ export const asiair = {
     return true;
   },
 
+  /** Local copy first (works on the ASIAIR hotspot), then the server; an unsaved local change is pushed. */
+  async loadFramePaths() {
+    let local: { paths: FramePaths; dirty: boolean } = { paths: emptyPaths(), dirty: false };
+    try {
+      const raw = await getLocalFramePaths();
+      if (raw) { const j = JSON.parse(raw); local = { paths: parseFramePaths(j?.paths ?? j), dirty: !!j?.dirty }; }
+    } catch { /* unreadable: defaults */ }
+    set({ framePaths: local.paths, framePathsDirty: local.dirty, framePathsLoaded: true });
+    try {
+      if (local.dirty) await pushFramePaths(local.paths);
+      else {
+        const res = await api("/api/me/asiair-paths");
+        if (!res || typeof res !== "object" || !("paths" in res)) throw new Error("no paths");
+        const server = parseFramePaths(res);
+        await saveLocalPaths(server, false);
+        set({ framePaths: server, framePathsDirty: false });
+      }
+    } catch { /* offline or signed out: the local copy stands */ }
+    return state.framePaths;
+  },
+
+  /** Choose (or with null, reset to the default) the drive + folder for one frame type. Saved locally and on the server. */
+  async setFramePath(slot: FrameSlot, value: FramePath | null) {
+    if (!state.framePathsLoaded) await this.loadFramePaths();
+    const next = withSlot(state.framePaths, slot, value);
+    set({ framePaths: next, framePathsDirty: true });
+    await saveLocalPaths(next, true);
+    if (slot === "light") {
+      // The chosen lights folder is the selection: drop the old target-folder pick, follow its drive.
+      await setAsiairFolder(null).catch(() => {});
+      set({ folder: null, folderChoice: null });
+      const share = value ? shareForDrive(value.drive, state.shares) : null;
+      if (share) { await setAsiairDrive(share).catch(() => {}); set({ drive: share }); }
+    }
+    await pushFramePaths(next).catch(() => {});
+    if (conn) await this.list().catch(() => {});
+  },
+
+  /** Sub-folders of a folder on one drive of the connected ASIAIR, for the folder picker. */
+  async browse(drive: DriveId, folder: string) {
+    if (!conn) throw new Error("Connect to the ASIAIR to browse its folders.");
+    const share = shareForDrive(drive, state.shares);
+    if (!share) throw new Error(`No ${DRIVE_LABEL[drive]} on this ASIAIR right now.`);
+    return browseFolder(conn, share, normFolder(folder));
+  },
+
   async chooseDrive(name: string) {
     await setAsiairDrive(name).catch(() => {});
     set({ drive: name });
@@ -567,10 +625,27 @@ export const asiair = {
     try {
       const all: RemoteSub[] = [];
       const found: RemoteSub[] = [];
-      for (const share of state.shares) {
-        all.push(...(await listLights(conn, share)));
-        found.push(...(await listCalibration(conn, share, ["flat", "dark", "bias", "darkflat"])));
+      if (!state.framePathsLoaded) await this.loadFramePaths().catch(() => {});
+      // Each frame type from its chosen drive + folder; unset types keep the ASIAIR defaults on every drive.
+      const paths = state.framePaths;
+      const plan = listPlan(paths, state.shares);
+      const chosenCal = new Set<string>();
+      const seenCal = new Set<string>();
+      for (const step of plan.steps) {
+        if (step.kind === "light") {
+          all.push(...(await listLights(conn, step.share, step.roots ? { roots: step.roots } : {})));
+          continue;
+        }
+        for (const f of await listCalibration(conn, step.share, step.kinds, 2, step.roots ? { roots: step.roots } : {})) {
+          const key = `${f.share}/${f.path}`;
+          if (seenCal.has(key)) continue;
+          seenCal.add(key);
+          if (step.chosen) chosenCal.add(key);
+          found.push(f);
+        }
       }
+      const lightShare = paths.light ? shareForDrive(paths.light.drive, state.shares) : null;
+      set({ missingPaths: plan.missing });
       // ASIAIR flat darks are Bias_/Dark_ frames at the flats' exposure: file them as darkflat. A Dark_ that matches
       // the PICKED lights' exposure goes back to the darks in pickCalibration (QA P3-D), not here.
       const tagged = tagFlatDarks(found);
@@ -589,23 +664,23 @@ export const asiair = {
           set({ targetName: target, partyStartMs: Number.isFinite(start) ? start : null });
         } catch { /* the list still shows; the time filter waits for created_at */ }
       }
-      const savedDrive = await getAsiairDrive().catch(() => null);
-      const savedFolder = await getAsiairFolder().catch(() => null);
+      const savedDrive = lightShare ?? (await getAsiairDrive().catch(() => null));
+      const savedFolder = lightShare ? null : await getAsiairFolder().catch(() => null);
       const driveGuess = savedDrive && state.shares.includes(savedDrive) ? savedDrive : state.shares[0];
       const headerSubs = (driveGuess ? all.filter((s) => s.share === driveGuess) : all).slice(-40);
       if (headerSubs.length) await readHeaders(conn, headerSubs).catch(() => {});
       const seen = await seenKeys();
       const applied = applySession(all, state.shares, {
-        savedDrive, savedFolder: state.folder || savedFolder, target: state.targetName, partyStart: state.partyStartMs, seen,
+        savedDrive, savedFolder: lightShare ? null : state.folder || savedFolder, target: lightShare ? null : state.targetName, partyStart: state.partyStartMs, seen,
       });
       if (applied.drive && applied.drive !== savedDrive) await setAsiairDrive(applied.drive).catch(() => {});
       const lights = applied.subs;
-      const onDrive = applied.drive ? tagged.files.filter((f) => f.share === applied.drive) : tagged.files;
+      const onDrive = keepCalibration(tagged.files, applied.drive, chosenCal);
       const calDrive = { flat: [] as RemoteSub[], dark: [] as RemoteSub[], bias: [] as RemoteSub[], darkflat: [] as RemoteSub[] };
       for (const f of onDrive) calDrive[f.frameType as "flat" | "dark" | "bias" | "darkflat"].push(f);
       if (withHeaders) await readHeaders(conn, lights.slice(-50));
       set({
-        drive: applied.drive, folder: state.folder || savedFolder, folderChoice: applied.folderChoice,
+        drive: applied.drive, folder: lightShare ? (paths.light?.folder || "/") : state.folder || savedFolder, folderChoice: applied.folderChoice,
         groups: groupSubs(lights), sources: lightSources(lights), calibration: calDrive, listedAt: Date.now(),
         timeNotice: state.partyStartMs == null
           ? "The party start time is not known, so frames already in the folder are included."
@@ -1101,4 +1176,17 @@ AppState.addEventListener?.("change", (next) => {
 
 export function useAsiair(): AsiairState {
   return useSyncExternalStore(asiair.subscribe, asiair.get, asiair.get);
+}
+
+async function saveLocalPaths(paths: FramePaths, dirty: boolean) {
+  await setLocalFramePaths(JSON.stringify({ paths, dirty })).catch(() => {});
+}
+
+/** PUT the full setting; on success the local copy is clean. Throws when offline (the dirty flag stays). */
+async function pushFramePaths(paths: FramePaths) {
+  const res = await api("/api/me/asiair-paths", { method: "PUT", body: JSON.stringify(paths) });
+  if (!res || typeof res !== "object" || !("paths" in res)) throw new Error("The server did not save the folders.");
+  const saved = parseFramePaths(res);
+  await saveLocalPaths(saved, false);
+  set({ framePaths: saved, framePathsDirty: false });
 }

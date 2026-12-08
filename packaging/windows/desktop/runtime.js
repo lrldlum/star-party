@@ -352,7 +352,26 @@ function trayTooltip(startedByUs) {
   return "Star Party is open. The host was already running and stays running after Quit.";
 }
 
+// Remove web bundle files under static/webapp that this overlay does not ship (stale chunks from older builds).
+function pruneStaleWebapp(runtimeDir, overlayDir) {
+  const sub = ["app", "backend", "app", "static", "webapp"];
+  const shipped = nodePath.join(overlayDir, ...sub);
+  const installed = nodePath.join(runtimeDir, ...sub);
+  if (!fs.existsSync(shipped) || !fs.existsSync(installed)) return { removed: [] };
+  const keep = new Set(listOverlayFiles(shipped));
+  const removed = [];
+  for (const rel of listOverlayFiles(installed)) {
+    if (/\.sp-(previous|run)$/.test(rel)) continue;
+    // Only built web assets; keep anything else that lives beside them.
+    if (!/\.(js|css|map|html)$/.test(rel)) continue;
+    if (keep.has(rel)) continue;
+    try { fs.rmSync(nodePath.join(installed, ...rel.split("/")), { force: true }); removed.push(rel); } catch {}
+  }
+  return { removed };
+}
+
 module.exports = {
+  pruneStaleWebapp,
   DEFAULT_RUNTIME,
   OVERLAY_FILES,
   MISSING_RUNTIME,

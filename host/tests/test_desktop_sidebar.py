@@ -9,9 +9,10 @@ from __future__ import annotations
 from app.webapp import index_html
 
 LABELS = (
-    "Tonight", "Sky", "Bortle", "Vote", "Live", "Telescopes / Array", "Quality",
-    "Calibration", "Masters", "Archive", "Chat", "Gallery",
+    "Tonight", "Sky", "Bortle", "Vote", "Live", "Telescopes / Array",
+    "Calibration", "Masters", "Chat", "Profile",
 )
+GONE = ("Quality", "Archive", "Gallery", "Soon")
 
 
 def test_desktop_sidebar_renders_and_full_color_is_the_default():
@@ -24,10 +25,17 @@ def test_desktop_sidebar_renders_and_full_color_is_the_default():
         assert label in desk
     assert 'class="night"' not in desk
     start = desk.find('id="starparty-desktop-night"')
-    assert start > desk.find("getHours")
+    assert start > 0
     script = desk[start:desk.find("</script>", start)]
     assert "getHours" not in script
     assert 'localStorage.getItem(KEY)==="1"' in script
     plain = index_html(desktop=False)
     assert 'data-testid="desktop-sidebar"' not in plain
     assert 'data-color-default="full"' not in plain
+
+
+def test_no_soon_items_and_no_static_mockup_links():
+    desk = index_html(desktop=True)
+    for word in GONE:
+        assert word not in desk.split('id="starparty-sidebar"', 1)[1].split("</nav>", 1)[0]
+    assert "/static/host/sky.html" not in desk and "#soon" not in desk

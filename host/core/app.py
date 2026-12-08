@@ -1041,18 +1041,81 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         kind = "phone" if request.query_params.get("layout") == "phone" else "windows"
         return HTMLResponse(render_sample(screen, kind))
 
+    # The design samples are not served any more: these go to the real screens (no hardcoded target, no dead controls).
     @app.get("/host/vote")
     def host_vote(request: Request):
-        return _phase2(request, "vote")
+        _require_dashboard_operator(state, request)
+        return RedirectResponse("/party/vote", status_code=302)
 
     @app.get("/host/party-settings")
     def host_party_settings(request: Request):
-        return _phase2(request, "settings")
+        _require_dashboard_operator(state, request)
+        pid = (state.party or {}).get("id")
+        return RedirectResponse(f"/party/settings?id={pid}" if pid else "/party", status_code=302)
+
+    @app.get("/host/api/fields")
+    def host_fields(request: Request):
+        """Fields on this host: one per engine stack that has subs, plus the host's target rows.
+        Host mode hides the legacy /api/targets, so the Fields page reads this."""
+        import json as _json
+
+        from app.db import session as _session
+        from app.engine_routes import live_preview_url, stacks_root
+        from app.models import Party, Target
+
+        _refuse_off_machine(state, request)
+        fields = []
+        seen = set()
+        db = _session()
+        try:
+            root = stacks_root()
+            for d in sorted(root.iterdir()) if root.exists() else []:
+                mf = d / "manifest.json"
+                if not mf.exists():
+                    continue
+                try:
+                    m = _json.loads(mf.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                subs = list((m.get("subs") or {}).values())
+                if not subs:
+                    continue
+                acc = [x for x in subs if x.get("status") == "accepted"]
+                exposure = float(sum(((x.get("header") or {}).get("exptime") or 0) for x in acc))
+                rigs = {(x.get("member"), x.get("rig")) for x in acc}
+                party = db.get(Party, m["party_id"]) if m.get("party_id") else None
+                name = (party.target_label if party is not None and party.target_label else None) or m.get("name") or "Stack"
+                rendered = int(((m.get("last_render") or {}).get("version")) or 0)
+                has_preview = (d / "outputs" / "preview.png").exists()
+                fields.append({
+                    "id": "stack-" + d.name,
+                    "name": name,
+                    "accepted_count": len(acc),
+                    "rejected_count": len([x for x in subs if x.get("status") == "rejected"]),
+                    "total_exposure": exposure,
+                    "contributor_count": len({r for r in rigs if r[0]}),
+                    "status": "live" if party is not None and party.status in ("live", "open") else "saved",
+                    "preview_url": live_preview_url(d.name, rendered) if has_preview else None,
+                    "href": f"/library",
+                })
+                seen.add(name.strip().lower())
+            from sqlalchemy import select as _select
+            for t in db.scalars(_select(Target)).all():
+                if t.name.strip().lower() in seen or not (t.accepted_count or 0):
+                    continue
+                fields.append({
+                    "id": t.id, "name": t.name, "accepted_count": t.accepted_count,
+                    "rejected_count": t.rejected_count, "total_exposure": t.total_exposure,
+                    "contributor_count": 0, "status": t.status, "preview_url": None, "href": None,
+                })
+        finally:
+            db.close()
+        return {"targets": fields}
 
     @app.get("/host/tonight")
     def host_tonight(request: Request):
-        """Framing lock lives on Tonight. Suggested settings, never a mount command."""
-        return _phase2(request, "framing")
+        _require_dashboard_operator(state, request)
+        return RedirectResponse("/tonight", status_code=302)
 
     if not mount_backend:
         app.add_api_route("/dashboard", dashboard_page, methods=["GET"])
@@ -1119,6 +1182,43 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def asiair_status(request: Request):
         _require_admin(state, request)
         return _asiair_body(state)
+
+    @app.get("/host/api/asiair/paths")
+    def asiair_paths_get(request: Request):
+        _require_admin(state, request)
+        from app.asiair_paths import paths_for_email, view
+        return view(paths_for_email(HOST_EMAIL))
+
+    @app.put("/host/api/asiair/paths")
+    async def asiair_paths_put(request: Request):
+        _require_admin(state, request)
+        from app.asiair_paths import PathsError, save_for_email, view
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=422, detail="Send JSON.")
+        try:
+            merged = save_for_email(HOST_EMAIL, body if isinstance(body, dict) else None)
+        except PathsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return view(merged)
+
+    @app.get("/host/api/asiair/browse")
+    def asiair_browse(request: Request, drive: str = "emmc", folder: str = ""):
+        """Folders on the connected ASIAIR for the folder picker. Lists only. Nothing is read, written or deleted."""
+        _require_admin(state, request)
+        browse = getattr(state.asiair, "browse", None)
+        if not callable(browse):
+            raise HTTPException(status_code=409, detail="Connect to the ASIAIR first.")
+        try:
+            return browse(drive, folder)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            logging.getLogger("starparty.asiair").warning("ASIAIR folder listing failed: %s: %s", type(exc).__name__, exc)
+            raise HTTPException(status_code=502, detail="Could not read that folder on the ASIAIR.") from exc
 
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):
@@ -1248,8 +1348,7 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             f"<title>{title}</title>"
             "<link rel=\"stylesheet\" href=\"/host/css/host.css\">"
             "<script>(function(){try{var n=localStorage.getItem('sp-night');"
-            "var h=new Date().getHours();"
-            "if(n==='1'||(n!=='0'&&(h>=18||h<6)))document.documentElement.classList.add('night');"
+            "if(n==='1')document.documentElement.classList.add('night');"
             "}catch(e){}})();</script></head><body class=\"join-page\">"
             "<main class=\"join-card\">"
             f"<h1>{title}</h1><p>{detail}</p>{button}"
@@ -1455,6 +1554,15 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     from app.db import DbBusyMiddleware
     app.add_middleware(DbBusyMiddleware)
 
+    # A change from the iPhone app, the web site or this computer reaches the ASIAIR pull at once.
+    from app.asiair_paths import on_change as _on_paths_change
+
+    def _paths_changed(email: str, _paths: dict) -> None:
+        if email == HOST_EMAIL:
+            _push_import(state)
+
+    _on_paths_change(_paths_changed)
+
     from host.core.http_limits import bind_connection_limits
     from host.core.upload_guard import install_upload_guard
     bind_connection_limits(state, authorize=_upload_authorized)
@@ -1569,7 +1677,20 @@ def _push_import(state: HostState) -> None:
         folder=party.get("asiair_folder"),
         target=party.get("target"),
         party_start=_party_epoch(party.get("created_at")),
+        paths=_host_asiair_paths(),
     )
+
+
+HOST_EMAIL = "host@localhost"
+
+
+def _host_asiair_paths() -> dict:
+    """The per-frame-type ASIAIR folders on the host account (the one the Windows Host app signs in with)."""
+    try:
+        from app.asiair_paths import paths_for_email
+        return paths_for_email(HOST_EMAIL)
+    except Exception:
+        return {}
 
 
 def _asiair_body(state: HostState) -> dict:

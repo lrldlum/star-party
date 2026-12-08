@@ -90,7 +90,7 @@ export function DownloadAllSheet({ visible, onClose, stackId, server, headers, t
               title="Group master" sub={`${group.subs} subs · ${Math.round(group.minutes)} min · ${group.rigs} rigs`} size={group.bytes ? mb(group.bytes * f) : undefined} />
             {shown.map((m) => (
               <Row key={m.id} on={!off.has(m.member!)} onPress={() => toggle(m.member!)} testID={`dl-member-${m.member}`}
-                icon={<RigAvatar name={m.member_name ?? ""} photo={m.photo} size={34} />}
+                icon={<RigAvatar name={m.member_name ?? ""} photo={m.photo} size={34} rig={m} slot="stack_32" />}
                 title={`${m.member_name}'s master${multi ? ` · ${m.channel}` : ""}`} sub={m.line ?? `${m.subs ?? 0} subs`}
                 badge={m.calibrated ? { text: "Flats ✓" } : { text: "No flats", warn: true }} size={m.bytes ? mb(m.bytes * f) : undefined} />
             ))}

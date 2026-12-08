@@ -40,7 +40,8 @@ from host.asiair.names import is_derived_product, is_light_path
 from host.asiair.pick import pick_active_share
 from host.asiair.seen import SeenStore
 from host.asiair.settle import Deferred, StableFile, wait_until_stable
-from host.asiair.share import DirShare, list_candidates
+from host.asiair.share import DirShare, list_candidates, walk_files
+from host.asiair import paths as frame_paths
 from host.asiair.tuner import ReadTuner
 
 log = logging.getLogger("host.asiair")
@@ -121,6 +122,9 @@ class AsiairSourceImpl:
         self._target: str | None = None
         self._party_start: float | None = None
         self._present_drives: list[dict] = []
+        self._paths: dict = {}
+        self._opened: dict = {}
+        self._missing_paths: list[str] = []
         self._active_folder: str | None = None
         self._folder_choices: list[str] = []
         self.status_history: list[AsiairStatus] = []
@@ -189,9 +193,11 @@ class AsiairSourceImpl:
         folder: str | None,
         target: str | None,
         party_start: float | None,
+        paths: dict | None = None,
     ) -> dict:
-        """Drive, folder, target, and party start for this computer's own ASIAIR."""
+        """Drive, folder, target, party start, and the per-frame-type folders for this computer's own ASIAIR."""
         with self._lock:
+            self._paths = dict(paths or {})
             self._drive = drive or None
             self._folder = folder or None
             self._target = target or None
@@ -211,7 +217,36 @@ class AsiairSourceImpl:
                 "folder": self._active_folder or self._folder,
                 "target": self._target,
                 "party_start": self._party_start,
+                "paths": dict(self._paths),
+                "missing_paths": list(self._missing_paths),
             }
+
+    def browse(self, drive: str, folder: str = "") -> dict:
+        """Read-only listing of one folder on one drive of the connected ASIAIR (folders and a FITS count)."""
+        from host.asiair.smb_io import SmbSession
+        from host.asiair.import_pick import share_for_drive
+        from host.asiair.names import is_fits_name
+        pick = frame_paths.PICK_DRIVE.get(str(drive or "").lower())
+        if pick is None:
+            raise ValueError("Choose eMMC, USB, or SD.")
+        with self._lock:
+            names = list(self._opened)
+            address = self._status.address
+        share_name = share_for_drive(pick, names)
+        if not share_name or not address:
+            raise FileNotFoundError("That drive is not on the ASIAIR right now.")
+        clean = "/".join(part for part in str(folder or "").replace("\\", "/").split("/") if part)
+        if ".." in clean.split("/"):
+            raise ValueError("That folder name is not allowed.")
+        session = SmbSession(address)
+        try:
+            entries = session.open_share(share_name).scandir(clean)
+        finally:
+            session.close()
+        dirs = sorted(({"name": e.name, "path": (clean + "/" if clean else "") + e.name} for e in entries
+                       if e.is_dir and not e.name.startswith(".")), key=lambda d: d["name"].lower())
+        fits = sum(1 for e in entries if not e.is_dir and is_fits_name(e.name))
+        return {"drive": drive, "share": share_name, "folder": clean, "dirs": dirs, "fits": fits}
 
     def pause(self, reason: str = "user") -> None:
         with self._lock:
@@ -409,7 +444,10 @@ class AsiairSourceImpl:
         opened = {name: conn.open_share(name) for name in names}
         self._conn = conn
         self._present_drives = present_drives(names)
-        selected = share_for_drive(self._drive, names)
+        self._opened = opened
+        # A lights folder chosen in the setting wins over the party drive; else the party drive; else the newest.
+        selected = frame_paths.slot_share(self._paths, "light", names) or share_for_drive(self._drive, names)
+        self._missing_paths = frame_paths.missing_slots(self._paths, names)
         self._share_name = selected if selected in opened else pick_active_share(opened)
         self._share = opened[self._share_name]
         self._host_verified = True
@@ -420,7 +458,7 @@ class AsiairSourceImpl:
             self._bind(self._conn)
         assert self._share is not None and self._share_name is not None
         try:
-            files = list_candidates(self._share)
+            files = self._list_files()
         except Exception as exc:
             link = as_link(exc)
             if link is not None:
@@ -432,10 +470,42 @@ class AsiairSourceImpl:
                 raise Stopped()
             if self._paused():
                 return
-            self._consider(item)
+            share_name, item = item
+            if share_name == self._share_name:
+                self._consider(item)
+            else:
+                self._consider(item, self._opened.get(share_name), share_name)
+
+    def _list_files(self) -> list:
+        """(share name, file) pairs. With no setting this is exactly the old list_candidates walk."""
+        active = self._share_name or ""
+        if not frame_paths.any_set(self._paths) or self._folder_mode:
+            return [(active, item) for item in list_candidates(self._share)]
+        out: list = []
+        seen: set[str] = set()
+        for share_name, root in frame_paths.scan_plan(self._paths, list(self._opened), active):
+            share = self._share if share_name == active else self._opened.get(share_name)
+            if share is None:
+                continue
+            for item in walk_files(share, root):
+                key = f"{share_name}/{item.path}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append((share_name, item))
+        return out
 
     def _apply_folder(self, files):
-        """Use Autorun/Light/<target>, or the folder the host picked. No match: offer the folders."""
+        """Use Autorun/Light/<target>, or the folder the host picked. No match: offer the folders.
+
+        `files` are (share name, file) pairs. A lights folder from the per-frame-type setting is the choice
+        itself: no target matching inside it.
+        """
+        chosen_root = frame_paths.light_folder(self._paths)
+        if chosen_root is not None and not self._folder_mode:
+            self._folder_choices = []
+            self._active_folder = chosen_root or "/"
+            return files
         target = self._target
         chosen = self._folder
         if not target and not chosen:
@@ -449,18 +519,19 @@ class AsiairSourceImpl:
         if match is None:
             self._folder_choices = folders
             self._active_folder = None
-            return [item for item in files if not is_light_path(item.path)]
+            return [pair for pair in files if not is_light_path(pair[1].path)]
         self._folder_choices = []
         self._active_folder = match
         return [
-            item
-            for item in files
-            if (not is_light_path(item.path)) or in_target_folder(item.path, match)
+            pair
+            for pair in files
+            if (not is_light_path(pair[1].path)) or in_target_folder(pair[1].path, match)
         ]
 
-    def _consider(self, item) -> None:
-        share = self._share
-        share_name = self._share_name or ""
+    def _consider(self, item, share=None, share_name: str | None = None) -> None:
+        other = share is not None and share_name is not None and share_name != self._share_name
+        share = share if share is not None else self._share
+        share_name = share_name if share_name is not None else (self._share_name or "")
         remote_key = f"{share_name}/{item.path}"
         party_start = self._party_start
         light = is_light_path(item.path)
@@ -495,6 +566,10 @@ class AsiairSourceImpl:
             return
         if decision.frame_type != "light":
             self._count_once(remote_key, calibration=True)
+            self._ignored.add(remote_key)
+            return
+        if other:
+            # Lights are pulled from the lights drive only. A light in a calibration folder on another drive is skipped.
             self._ignored.add(remote_key)
             return
         if party_start is None:

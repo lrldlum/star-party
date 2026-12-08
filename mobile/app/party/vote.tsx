@@ -26,10 +26,7 @@ function PartyVote() {
   const load = useCallback(async () => {
     try {
       const payload = id ? { party: await api(`/api/parties/${encodeURIComponent(String(id))}`).then((r) => r.party) } : await api("/api/parties/current");
-      if (payload.party && payload.party.status !== "voting") {
-        router.replace(`/party/${payload.party.id}`);
-        return;
-      }
+      // The Vote tab always shows the vote screen (ballot, nominations, tally), also when the party is already live.
       setParty(payload.party);
       if (payload.party?.viewer_location) {
         setLat(String(payload.party.viewer_location.latitude));

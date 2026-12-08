@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import html
 import re
 
@@ -88,9 +90,17 @@ def inline(text: str) -> str:
     return escaped
 
 
+_GUIDE_IMAGES = Path(__file__).resolve().parents[2] / "docs" / "images"
+
+
 def _image(match: re.Match) -> str:
     alt = match.group(1)
     src = match.group(2)
     if src.startswith("images/"):
-        src = "/guide-media/" + src[len("images/") :]
-    return f'<figure><img src="{html.escape(src)}" alt="{alt}"><figcaption>{alt}</figcaption></figure>'
+        name = src[len("images/") :]
+        if not (_GUIDE_IMAGES / name).is_file():
+            # The guide refers to an image that is not shipped: skip it instead of a broken image.
+            return ""
+        src = "/guide-media/" + name
+    return (f'<figure><img src="{html.escape(src)}" alt="{alt}" '
+            f'onerror="this.closest(\'figure\').style.display=\'none\'"><figcaption>{alt}</figcaption></figure>')

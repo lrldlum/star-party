@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { md4, md5, hmacMd5 } from "../src/asiair/smb/hash";
 import { utf16le, fromUtf16le, u64, Writer, filetimeToMs, msToFiletime } from "../src/asiair/smb/bytes";
 import { negotiateMessage, parseChallenge, authenticateMessage, spnegoInit, extractNtlm } from "../src/asiair/smb/ntlm";
@@ -53,7 +53,7 @@ test("NTLM messages are well formed (guest NTLMv2 and anonymous)", () => {
   assert.equal(anon[20] | (anon[21] << 8), 0); // empty NT response
 });
 
-test("FITS header parse on the public sample (first block only)", () => {
+test("FITS header parse on the public sample (first block only)", { skip: existsSync(new URL("M13_blue_0001.fits", PUBLIC)) ? false : "fixture M13_blue_0001.fits is gitignored and not present in this worktree" }, () => {
   const bytes = new Uint8Array(readFileSync(new URL("M13_blue_0001.fits", PUBLIC)));
   const h = parseFitsHeader(bytes.subarray(0, 2880 * 2));
   assert.ok(h.complete);

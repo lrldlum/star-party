@@ -43,7 +43,7 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
   const kindTitle = CAL_KINDS.find((x) => x.kind === kind)!.title.toLowerCase();
   const rigHead = rig ? (
     <View style={st.rigRow}>
-      <RigAvatar name={rig.name} photo={rig.photo} size={22} />
+      <RigAvatar name={rig.name} photo={rig.photo} size={22} rig={rig} />
       <Text style={st.rigText} numberOfLines={1}>{rig.name} · {rig.line}</Text>
     </View>
   ) : null;

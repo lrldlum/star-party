@@ -36,7 +36,7 @@ export default function Score() {
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: ins.bottom + 24 }}>
         <View style={st.card} testID="score-head">
           <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
-            <RigAvatar name={sm?.name ?? ""} photo={rig?.photo} size={52} />
+            <RigAvatar name={sm?.name ?? ""} photo={rig?.photo} size={52} rig={rig} slot="switcher_44" />
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text style={st.name}>{sm?.name}</Text>

@@ -50,14 +50,15 @@ export default function RootLayout() {
         const applyNight = () => {
           let saved: string | null = null;
           try { saved = doc.defaultView.localStorage.getItem("sp-night"); } catch { /* private */ }
-          const hour = new Date().getHours();
-          doc.documentElement.classList.toggle("night", saved === "1" || (saved !== "0" && (hour >= 18 || hour < 6)));
+          doc.documentElement.classList.toggle("night", saved === "1");
         };
         applyNight();
         doc.addEventListener("keydown", (ev: KeyboardEvent) => {
           const tag = (ev.target as HTMLElement | null)?.tagName || "";
           if (ev.key !== "n" && ev.key !== "N") return;
-          if (/input|textarea/i.test(tag)) return;
+          // Never while typing: inputs, selects, editable text, an IME composition, held keys or a shortcut chord.
+          const el = ev.target as HTMLElement | null;
+          if (/input|textarea|select/i.test(tag) || el?.isContentEditable || ev.isComposing || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
           const on = !doc.documentElement.classList.contains("night");
           try { doc.defaultView.localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private */ }
           applyNight();
@@ -104,6 +105,7 @@ export default function RootLayout() {
           <Stack.Screen name="master" options={{ title: "Master" }} />
           <Stack.Screen name="sky" options={{ title: "Sky view" }} />
           <Stack.Screen name="sky-checker" options={{ title: "Sky Checker" }} />
+          <Stack.Screen name="bortle" options={{ title: "Bortle" }} />
           <Stack.Screen name="library" options={{ title: "Library" }} />
           <Stack.Screen name="party/join" options={{ title: "Join a party" }} />
           <Stack.Screen name="party/masters" options={{ title: "Masters" }} />

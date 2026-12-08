@@ -23,7 +23,7 @@
 </style>
 </head>
 <body>
-<script>(function(){try{var n=localStorage.getItem("sp-night");var h=new Date().getHours();if(n==="1"||(n!=="0"&&(h>=18||h<6)))document.documentElement.classList.add("night");}catch(e){}})();</script>
+<script>(function(){try{var n=localStorage.getItem("sp-night");if(n==="1")document.documentElement.classList.add("night");}catch(e){}})();</script>
 <main>
 <h1>Star Party uploader</h1>
 <p id="banner" class="card">@@MESSAGE@@</p>

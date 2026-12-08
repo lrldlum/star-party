@@ -37,7 +37,7 @@ export default function CompareMasters() {
   const A = side(a), B = side(b);
   const rows = compareRows(A, B, data?.group?.noise ?? null);
   const w = win.width - 32;
-  const icon = (s: { id: string; name: string }) => (s.id === "group" ? <Icon name="layers" size={13} color={colors.pri} /> : <RigAvatar name={s.name} photo={byId[s.id]?.rig?.photo} size={18} />);
+  const icon = (s: { id: string; name: string }) => (s.id === "group" ? <Icon name="layers" size={13} color={colors.pri} /> : <RigAvatar name={s.name} photo={byId[s.id]?.rig?.photo} size={18} rig={byId[s.id]?.rig} />);
   return (
     <View style={st.screen}>
       <ScrollView contentContainerStyle={{ padding: 16 }}>

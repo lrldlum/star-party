@@ -61,6 +61,11 @@ export function photoFor(photo: RigPhoto, size: number, server = ""): string | n
   return url ? (url.startsWith("http") ? url : server + url) : null;
 }
 
+/** SPEC 1.2 / design gen.py: first item (host, leftmost; the API already orders host first) has the highest zIndex and sits on top. */
+export function avatarStackZIndex(index: number): number {
+  return 10 - index; // 10, 9, 8, … so index 0 is on top of later members
+}
+
 /** Party card member row (SPEC 1.2): at most 4 avatars + "+N"; host first (the API already orders the list). */
 export function avatarStack<T>(members: T[], max = 4): { shown: T[]; extra: number } {
   // SPEC: max 4 avatars + a "+N" disc of the same size (screen 01: 4 photos + "+3" for 7 rigs).
