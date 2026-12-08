@@ -104,7 +104,9 @@ test("denylist: a real ZWO/Sky-Watcher fixture fails when the design folder is p
   }
 });
 
-test("denylist: v1 red-camera stills from 61172f2 are blocked in hygiene and public mode", () => {
+// 61172f2 lives in the original local history; a clone of lrldlum/star-party does not have it (the denylist hashes still apply).
+const HAS_61172F2 = (() => { try { execFileSync("git", ["-C", repo, "cat-file", "-e", "61172f2^{commit}"], { stdio: "ignore" }); return true; } catch { return false; } })();
+test("denylist: v1 red-camera stills from 61172f2 are blocked in hygiene and public mode", { skip: !HAS_61172F2 && "61172f2 is not in this clone" }, () => {
   // The 15 merlot/finned stills shipped in 61172f2 must not appear in any later build.
   // Bytes are read from git history (not /workspace/astro/design) into a throwaway scan dir.
   const v1Files = execFileSync(

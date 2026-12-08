@@ -318,7 +318,10 @@ export function checkTree({ repo, easJson = null, scan = [], publicMode = false,
         denied.map((h) => `  ${h.rel} (${h.name}, ${h.hash.slice(0, 12)}…)`).join("\n"),
     );
   }
-  const ownOutside = hits.filter((h) => h.own && !h.inTestOnly);
+  // The Sky / Bortle host pages (backend/app/static/host, live since d8ad94a) use two of our OWN renders as the
+  // sample avatar. Own renders, not ZWO/Sky-Watcher photos (the denylist above still applies), and never in the app bundle.
+  const OWN_ALLOWED = new Set(["backend/app/static/host/assets/av_justin_32.png", "backend/app/static/host/assets/av_justin_44.png"]);
+  const ownOutside = hits.filter((h) => h.own && !h.inTestOnly && !OWN_ALLOWED.has(String(h.rel).replace(/\\/g, "/")));
   if (ownOutside.length) {
     errors.push(
       "own default-rig images found outside mobile/assets/test-only/:\n" +
