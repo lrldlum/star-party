@@ -13,6 +13,7 @@ fi
 # Stage the host overlay from this checkout. Do not commit packaging/windows/desktop/overlay.
 OVERLAY="$HERE/overlay"
 rm -rf "$OVERLAY"
+rm -rf "$OVERLAY/app/docs"  # never carry stale docs (design mockups) from an earlier staging
 node overlay.js "$ROOT" "$OVERLAY"
 git -C "$ROOT" rev-parse HEAD > "$OVERLAY/VERSION.txt"
 # sspilib, and tzdata (the embeddable Python has no time zone database; the Sky Checker needs it). smbprotocol, cryptography and pyspnego stay at the versions

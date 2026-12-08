@@ -14,7 +14,7 @@ const PRESERVE_DIRS = new Set(["data", "spool", "logs", "stacks"]);
 
 const ALLOWED_EXT = new Set([
   ".py", ".html", ".js", ".css", ".json", ".png", ".jpg", ".jpeg", ".webp", ".svg",
-  ".txt", ".pyd", ".dll", ".pem", ".ttf", ".woff2",
+  ".txt", ".pyd", ".dll", ".pem", ".ttf", ".woff2", ".md",
 ]);
 
 function preservedRel(rel) {
@@ -123,6 +123,7 @@ function overlayMap(repoRoot, runner) {
   }
   const map = [];
   for (const rel of names) {
+    if (rel.startsWith("docs/") && !/^docs\/[^/]+\.md$/.test(rel) && !rel.startsWith("docs/images/")) continue;
     if (!isRuntimePath(rel)) continue;
     const src = path.join(root, ...rel.split("/"));
     let stat;
