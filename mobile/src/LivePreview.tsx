@@ -38,7 +38,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
   return (
     <View>
       <Pressable onPress={() => shown && setFull(true)} disabled={!shown} accessibilityRole="imagebutton" accessibilityLabel="Open the live view fullscreen" testID="live-open-fullscreen">
-      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#03080d", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }}>
+      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#080C16", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }}>
         {shown ? <Image source={{ uri: shown }} style={{ position: "absolute", width, height: "100%" }} resizeMode="contain" testID="live-preview" /> : null}
         {uri && uri !== shown ? (
           <Image key={uri} source={{ uri }} style={{ position: "absolute", width, height: "100%", opacity: shown ? 0 : 1 }} resizeMode="contain"
@@ -75,7 +75,7 @@ export function WatchCard({ partyId }: { partyId: string }) {
   }, [watching]);
   if (!w || w.status === "stopped") return null;
   return (
-    <View style={[glassCard, { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, gap: 6 }, watching && { borderColor: "rgba(98,214,190,0.35)" }]} testID="watch-card">
+    <View style={[glassCard, { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, gap: 6 }, watching && { borderColor: "rgba(61,130,115,0.35)" }]} testID="watch-card">
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: watching ? colors.acc : colors.ink3 }} />
         <Text style={{ color: colors.ink, fontSize: 15, fontFamily: font.b, flex: 1 }} testID="watch-status">{watching ? "Watching for new subs" : "Watch paused"}</Text>

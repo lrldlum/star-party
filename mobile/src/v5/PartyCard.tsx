@@ -32,7 +32,7 @@ export function PartyCard({ p, onPress, compact, cta, onMember, testID }: { p: P
           <Text style={s.chipText}>{partyPhase(p) === "live" ? "LIVE" : partyPhase(p) === "voting" ? "VOTING" : "ENDED"}</Text>
         </View>
         <View style={s.chip}><Text style={s.chipText}>{subs} {subs === 1 ? "sub" : "subs"}{h ? ` · ${h}` : ""}</Text></View>
-        {p.is_member ? <View style={[s.chip, { borderColor: "rgba(98,214,190,0.5)" }]}><Text style={[s.chipText, { color: colors.acc }]}>YOU’RE IN</Text></View> : null}
+        {p.is_member ? <View style={[s.chip, { borderColor: "rgba(61,130,115,0.5)" }]}><Text style={[s.chipText, { color: colors.acc }]}>YOU’RE IN</Text></View> : null}
       </View>
       <View style={s.bottom}>
         <View style={{ flex: 1, minWidth: 0 }}>

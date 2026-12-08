@@ -170,7 +170,7 @@ const st = StyleSheet.create({
   label: { color: colors.ink3, fontFamily: font.b, fontSize: 11.5, letterSpacing: 1.15, marginTop: 16, marginBottom: 8 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   kind: { width: "48.6%", borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, padding: 11, gap: 4 },
-  kindOn: { borderColor: colors.acc, backgroundColor: "rgba(98,214,190,0.08)" },
+  kindOn: { borderColor: colors.acc, backgroundColor: "rgba(61,130,115,0.08)" },
   kindTitle: { color: colors.ink, fontFamily: font.b, fontSize: 15 },
   kindDesc: { color: colors.ink2, fontFamily: font.r, fontSize: 12, lineHeight: 16 },
   kindSug: { color: colors.ink3, fontFamily: font.sb, fontSize: 11.5 },
@@ -198,7 +198,7 @@ const st = StyleSheet.create({
   // CDS 75b2656 must-fix 8: 32 pt secondary buttons (sbtn) under the banner text.
   warnActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
   sbtn: { height: 32, borderRadius: 16, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.surf3, borderWidth: 1, borderColor: colors.line2 },
-  sbtnAcc: { backgroundColor: colors.accBg, borderColor: "rgba(98,214,190,0.45)" },
+  sbtnAcc: { backgroundColor: colors.accBg, borderColor: "rgba(61,130,115,0.45)" },
   sbtnText: { color: colors.ink, fontFamily: font.sb, fontSize: 13.5 },
   rawLine: { color: colors.ink2, fontFamily: font.sb, fontSize: 12.5, marginTop: 10 },
   note: { color: colors.ink3, fontFamily: font.r, fontSize: 12, lineHeight: 16, marginTop: 10 },

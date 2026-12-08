@@ -6,9 +6,9 @@ export const colors = {
   ink: "#F4F6FB", ink2: "#A3B2C8", ink3: "#7F8EA6",
   pri: "#644DC4", pri2: "#A997FF", priInk: "#FFFFFF",
   acc: "#3D8273", accBg: "#203946",
-  err: "#A997FF", errBg: "rgba(100,77,196,0.18)", errLine: "rgba(169,151,255,0.55)",
+  err: "#FF8A7A", errBg: "rgba(255,92,92,0.10)", errLine: "rgba(255,138,122,0.55)",
   warn: "#F6CB62", warnBg: "rgba(246,203,98,0.10)",
-  live: "#A997FF", track: "#1E2A3D",
+  live: "#FF5D6C", track: "#1E2A3D",
   glass: "rgba(16,24,39,0.78)",   // RN-native glass (no blur): chips, pills, HUD
   glass2: "rgba(18,26,42,0.82)",  // cards on art
   hair: "rgba(255,255,255,0.08)", // 1 px hairline on glass
@@ -17,7 +17,7 @@ export const colors = {
   sheet: "#121A2A", backdrop: "rgba(0,0,0,0.55)",
   field: "rgba(8,16,26,0.62)", fieldLine: "rgba(255,255,255,0.11)",
   // legacy aliases (keep until every file is migrated)
-  card: "#101827", muted: "#A3B2C8", amber: "#644DC4", amberInk: "#FFFFFF", teal: "#3D8273", rose: "#A997FF",
+  card: "#101827", muted: "#A3B2C8", amber: "#644DC4", amberInk: "#FFFFFF", teal: "#3D8273", rose: "#FF8A7A",
 };
 export const radii = { chip: 13, field: 14, card: 16, cardLg: 18, partyCard: 22, sheet: 22, pill: 999, btn56: 28, btn50: 25, btn34: 17, hud: 14, thumb: 12 };
 export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 20, xxl: 24, screen: 16, dock: 56 };

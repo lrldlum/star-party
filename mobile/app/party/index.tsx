@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
   h2: { ...type.h2, color: colors.ink },
   sub: { color: colors.ink2, fontSize: 14, lineHeight: 19, fontFamily: font.r },
   link: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
-  picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(98,214,190,0.4)", paddingHorizontal: 14, marginVertical: 10 },
+  picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(61,130,115,0.4)", paddingHorizontal: 14, marginVertical: 10 },
   pickedText: { color: colors.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
   empty: { alignItems: "center", gap: 8, paddingVertical: 48 },
   dock: { backgroundColor: colors.composer, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 10 },
