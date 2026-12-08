@@ -78,12 +78,14 @@ def build_party_wcs(
     *,
     timeout: float = 60,
     config: str | Path | None = None,
+    coarsest: bool = False,
 ) -> tuple[WCS, tuple[int, int]]:
     """Return a north-up ICRS TAN WCS and its (height, width) array shape.
 
     Members are primary FITS images or their headers. Headers must include
     image dimensions and a celestial WCS. FITS paths without a usable WCS are
-    passed to solve-field. A member failure raises PartyWCSError.
+    passed to solve-field. A member failure raises PartyWCSError. Set
+    coarsest for a wide grid at the largest native pixel scale.
     """
     footprints = []
     centers = []
@@ -127,7 +129,7 @@ def build_party_wcs(
     if np.linalg.norm(direction) < 1e-12:
         raise PartyWCSError("Member footprints do not fit a single TAN projection")
     reference = SkyCoord(*direction, representation_type="cartesian", frame="icrs").spherical
-    scale = min(scales)
+    scale = max(scales) if coarsest else min(scales)
     grid = WCS(naxis=2)
     grid.wcs.ctype = ["RA---TAN", "DEC--TAN"]
     grid.wcs.radesys = "ICRS"
