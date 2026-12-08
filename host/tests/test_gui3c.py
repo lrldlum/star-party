@@ -33,6 +33,19 @@ def _gui3c_database(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
+def _redeem_guest(client) -> dict:
+    # Redeeming joins both the database party and the stack manifest.
+    invite = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 1})
+    assert invite.status_code == 201, invite.text
+    redeemed = client.post(
+        "/host/api/public/redeem",
+        json={"token": invite.json()["token"], "device_name": "Sam"},
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    user = redeemed.json()["user"]
+    return {"id": str(user["id"]), "name": user["display_name"]}
+
+
 def _queued_named(client, digest: str, *, sidecar: bool = False) -> list:
     folder = client.host_state.data_dir / "spool" / "queued"
     if not folder.is_dir():
@@ -83,7 +96,7 @@ def test_a_guest_upload_stays_async_while_the_host_pulls(tmp_path, monkeypatch):
         return real(self, member_id, *args, **kwargs)
 
     monkeypatch.setattr(StackSession, "add_sub", blocked)
-    StackSession(routes.stacks_root() / party["stack_id"]).join("99", "Sam", host=False)
+    who = _redeem_guest(client)
     sink = HostIngest(client.host_state)
     body = _fits()
     frame = _frame(tmp_path / "host.fits", body, "host.fits")
@@ -106,7 +119,7 @@ def test_a_guest_upload_stays_async_while_the_host_pulls(tmp_path, monkeypatch):
                 frame_type="light",
                 upload_id="guest-1",
                 job_id=None,
-                who={"id": "99", "name": "Sam"},
+                who=who,
             ))
 
     worker = threading.Thread(target=guest, daemon=True)
@@ -118,6 +131,7 @@ def test_a_guest_upload_stays_async_while_the_host_pulls(tmp_path, monkeypatch):
     assert result_box, "the guest upload did not finish while the host pull was in progress"
     assert getattr(result_box[0], "status_code", None) == 202
     assert routes.ASYNC_INGEST is True
+    routes.wait_ingest_stack(party["stack_id"], timeout=8)
 
 
 def test_overlapping_drains_leave_async_ingest_on_and_do_not_overlap(tmp_path, monkeypatch):
@@ -389,7 +403,6 @@ def test_a_host_pull_and_a_guest_upload_of_the_same_file_are_one_sub(tmp_path, m
     """Force the window after the guest has claimed the sha and before it is stored."""
     import app.engine.session as session_mod
     import app.engine_routes as routes
-    from app.engine.session import StackSession
 
     from host.core.ingest import _engine_upload, _host_member
 
@@ -398,7 +411,7 @@ def test_a_host_pull_and_a_guest_upload_of_the_same_file_are_one_sub(tmp_path, m
     monkeypatch.setattr(routes, "ASYNC_INGEST", True)
     monkeypatch.setattr(routes, "_schedule_live", lambda *args, **kwargs: None)
     monkeypatch.setattr(routes, "_schedule_integrate", lambda *args, **kwargs: None)
-    StackSession(routes.stacks_root() / party["stack_id"]).join("99", "Sam", host=False)
+    who = _redeem_guest(client)
     body = _fits()
     frame = _frame(tmp_path / "light.fits", body, "Light_0006.fits")
     guest_path = tmp_path / "guest.fits"
@@ -431,7 +444,7 @@ def test_a_host_pull_and_a_guest_upload_of_the_same_file_are_one_sub(tmp_path, m
                 frame_type="light",
                 upload_id="guest-same",
                 job_id=None,
-                who={"id": "99", "name": "Sam"},
+                who=who,
             )
 
     threading.Thread(target=guest, daemon=True).start()

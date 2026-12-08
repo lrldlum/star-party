@@ -18,9 +18,9 @@ test("relative time uses the host page wording", () => {
 
 test("byte sizes use 1024-based units", () => {
   assert.equal(formatBytes(0), "0 B");
-  assert.equal(formatBytes(1536), "1.5 KB");
-  assert.equal(formatBytes(12 * 2 ** 30), "12.0 GB");
-  assert.equal(formatBytes(100 * 2 ** 30), "100.0 GB");
+  assert.equal(formatBytes(1536), "1.5 KiB");
+  assert.equal(formatBytes(12 * 2 ** 30), "12.0 GiB");
+  assert.equal(formatBytes(100 * 2 ** 30), "100.0 GiB");
 });
 
 test("storage percent stays on the bar", () => {
