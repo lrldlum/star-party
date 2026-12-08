@@ -53,7 +53,7 @@ import tempfile
 import logging
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import time as _time
 from pathlib import Path
 
@@ -62,6 +62,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from .config import party_accumulator_enabled
 from .engine import heavy, preempt
 from .engine.channels import BLEND_MODES, CHANNELS, COMBINE_MODES, OTHER
 from .engine.fitsio import truncation_problem
@@ -1385,6 +1386,12 @@ def _wait_quiet(stack_id: str) -> None:
         _refine_kick.wait(min(left, 1.0))
 
 
+def _merge_integration_jobs(pending: str | None, sid: str) -> str:
+    if party_accumulator_enabled() and pending and pending != sid:
+        return "*"  # the lights may belong to different filters
+    return pending or sid
+
+
 def _integrate_worker(stack_id: str) -> None:
     while True:
         with _integrate_state_lock:
@@ -1405,7 +1412,7 @@ def _integrate_worker(stack_id: str) -> None:
                     preempt.check()
                     s = _open(stack_id)
                     if sid == "*":  # every channel (group exclude / include)
-                        if s.accepted_ids():
+                        if s.accepted_ids() or party_accumulator_enabled():
                             s.integrate()
                     else:
                         sub = s.m["subs"].get(sid)
@@ -1419,7 +1426,7 @@ def _integrate_worker(stack_id: str) -> None:
                 if stopping(stack_id):
                     st["pending"], st["running"] = None, False
                     return
-                st["pending"] = st["pending"] or sid or "*"
+                st["pending"] = _merge_integration_jobs(st["pending"], sid or "*")
         except Exception as exc:  # keep the worker alive and run the restack again
             log.warning("background integrate failed for %s: %s", stack_id, exc)
             with _integrate_state_lock:
@@ -1428,7 +1435,7 @@ def _integrate_worker(stack_id: str) -> None:
                 if stopping(stack_id) or fails >= 3:
                     st["pending"] = None
                 else:
-                    st["pending"] = st["pending"] or sid or "*"
+                    st["pending"] = _merge_integration_jobs(st["pending"], sid or "*")
 
 
 def _schedule_integrate(stack_id: str, sid: str) -> None:
@@ -1439,7 +1446,10 @@ def _schedule_integrate(stack_id: str, sid: str) -> None:
         if stopping(stack_id):
             return
         st["fails"] = 0  # a newly accepted light gets a fresh retry budget
-        st["pending"] = "*" if st["pending"] == "*" else sid  # a full restack is not narrowed to one channel
+        if party_accumulator_enabled():
+            st["pending"] = _merge_integration_jobs(st["pending"], sid)
+        else:
+            st["pending"] = "*" if st["pending"] == "*" else sid
         if st["running"]:
             return
         st["running"] = True
@@ -2632,7 +2642,8 @@ def group_exclude(stack_id: str, body: ExcludeBody, who: dict = Depends(current_
     s = _open(stack_id)
     _host(s, who)
     try:
-        out = s.set_excluded(body.member, body.excluded, by=who["id"])
+        with (_lock(stack_id) if party_accumulator_enabled() else nullcontext()):
+            out = s.set_excluded(body.member, body.excluded, by=who["id"])
     except SessionError as exc:
         raise HTTPException(exc.code, str(exc))
     if out["changed"]:

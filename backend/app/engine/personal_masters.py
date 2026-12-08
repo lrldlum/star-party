@@ -54,3 +54,17 @@ def build_personal_master(
     if not matching:
         return None
     return integrate([sub.frame for sub in matching], [sub.weight for sub in matching], params)
+
+
+def add_weighted_sub(
+    sums: np.ndarray, weights: np.ndarray, sub: PersonalMasterSub,
+) -> None:
+    """Fold a registered sub into a personal master's additive statistics."""
+    for start in range(0, sub.frame.shape[0], 256):
+        rows = slice(start, start + 256)
+        pixels = sub.frame[rows]
+        valid = np.isfinite(pixels)
+        weighted = np.zeros_like(pixels, dtype=np.float32)
+        np.multiply(pixels, np.float32(sub.weight), out=weighted, where=valid)
+        sums[rows] += weighted
+        np.add(weights[rows], np.float32(sub.weight), out=weights[rows], where=valid)

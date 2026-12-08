@@ -63,6 +63,7 @@ services:
       RETENTION_DAYS: "14"
       STACK_DEBOUNCE_SEC: "4"
       STACK_MAX_EDGE: "1400"
+      PARTY_ACCUMULATOR_ENABLED: ${PARTY_ACCUMULATOR_ENABLED:-false}
       PUBLIC_BASE_URL: http://127.0.0.1:8741
       SIMBAD_ENABLED: "0"
       # QA 44e5528 P3-6: glibc's per-thread malloc arenas kept GBs of freed 26 MP buffers resident; 2 arenas return them.
