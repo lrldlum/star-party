@@ -34,17 +34,23 @@ function Brand() {
 
 export function StarboardNav() {
   const path = usePathname();
-  if (path === "/login" || path === "/signup") return null;
+  const standalone = path === "/login" || path === "/signup";
+  const surface = path === "/" || path === "/login" || path === "/settings";
   const current = nav.find((item) => item.match.test(path))?.path;
   return (
-    <nav className="sb-nav" data-testid="desktop-sidebar" aria-label="Star Party">
-      <Brand />
-      {nav.map((item) => (
-        <Link key={item.path} href={item.path} asChild>
-          <a aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
-        </Link>
-      ))}
-    </nav>
+    <>
+      {surface && <span className="sb-active-surface" hidden />}
+      {!standalone && (
+        <nav className="sb-nav" data-testid="desktop-sidebar" aria-label="Star Party">
+          <Brand />
+          {nav.map((item) => (
+            <Link key={item.path} href={item.path} asChild>
+              <a aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
+            </Link>
+          ))}
+        </nav>
+      )}
+    </>
   );
 }
 

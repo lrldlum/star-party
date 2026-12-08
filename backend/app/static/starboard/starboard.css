@@ -32,9 +32,9 @@ html.night {
 
 html, body { background: var(--sb-bg); }
 #root:has(.sb-nav) { box-sizing: border-box; padding-inline-start: var(--sb-sidebar); }
-html.night:has(.sb-page)::after { display: none; }
+html.night:has(.sb-active-surface)::after { display: none; }
 @media (min-width: 701px) {
-  html.native-caption:has(.sb-page)::before {
+  html.native-caption:has(.sb-active-surface)::before {
     position: fixed;
     inset: 0 144px auto 0;
     z-index: 30;
