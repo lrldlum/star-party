@@ -305,3 +305,86 @@ def saturation_level(header_info) -> float | None:
             except (TypeError, ValueError):
                 pass
     return None
+
+
+# ---------------------------------------------------------------- relative rejection against the rig's own subs (step 2)
+# Justin's multi-camera workflow: throw out bad subs (clouds, trails, poor tracking). The absolute checks in assess()
+# stay. On top of them, once a member+rig has MIN_RIG_SUBS accepted subs, a new sub is compared with THAT rig's accepted
+# subs only (never another rig's: different scopes and cameras have different star counts, FWHM and sky levels).
+MIN_RIG_SUBS = 3
+REL_MAX_FWHM = 1.5  # FWHM > 1.5 x rig median: soft focus / poor seeing
+REL_MIN_STARS = 0.5  # star count < 0.5 x rig median: clouds / haze
+REL_BACKGROUND_MADS = 3.0  # background > rig median + 3 MAD: bright sky (clouds, moon, twilight)
+# The background limit never sits closer than this fraction of the median, so a rig whose sky barely varies (MAD ~ 0)
+# does not reject a normal sub.
+REL_BACKGROUND_MIN_FRAC = 0.10
+
+
+@dataclass
+class RigBaseline:
+    n: int
+    fwhm: float
+    star_count: float
+    background: float
+    background_mad: float
+
+    def to_dict(self) -> dict:
+        return {"subs": self.n, "fwhm_px": round(self.fwhm, 3), "star_count": round(self.star_count, 1),
+                "background": round(self.background, 3), "background_mad": round(self.background_mad, 4)}
+
+
+def _mad(values: np.ndarray) -> float:
+    return float(np.median(np.abs(values - np.median(values))))
+
+
+def rig_baseline(qualities: list[dict]) -> RigBaseline | None:
+    """Medians of FWHM, star count and background over one member+rig's accepted subs (None if too few)."""
+    f, n, b = [], [], []
+    for q in qualities:
+        if not q:
+            continue
+        try:
+            fw, sc, bg = float(q.get("fwhm_px")), float(q.get("star_count")), float(q.get("background"))
+        except (TypeError, ValueError):
+            continue
+        if not (np.isfinite(fw) and np.isfinite(sc) and np.isfinite(bg)) or fw <= 0:
+            continue
+        f.append(fw)
+        n.append(sc)
+        b.append(bg)
+    if len(f) < MIN_RIG_SUBS:
+        return None
+    bb = np.asarray(b, float)
+    return RigBaseline(len(f), float(np.median(f)), float(np.median(n)), float(np.median(bb)), _mad(bb))
+
+
+def background_limit(base: RigBaseline) -> float:
+    spread = max(REL_BACKGROUND_MADS * base.background_mad, REL_BACKGROUND_MIN_FRAC * abs(base.background))
+    return base.background + spread
+
+
+def relative_reject(quality: dict, base: RigBaseline | None) -> tuple[str | None, list[str]]:
+    """(reason, flags) when this sub is well outside its rig's baseline, else (None, [])."""
+    if base is None or not quality:
+        return None, []
+    try:
+        fw, sc, bg = float(quality.get("fwhm_px")), float(quality.get("star_count")), float(quality.get("background"))
+    except (TypeError, ValueError):
+        return None, []
+    reasons, flags = [], []
+    if np.isfinite(fw) and base.fwhm > 0 and fw > REL_MAX_FWHM * base.fwhm:
+        reasons.append(f"soft or poor tracking: FWHM {fw:.2f} px is over {REL_MAX_FWHM:g}x this rig's median "
+                       f"{base.fwhm:.2f} px")
+        flags.append("rel_fwhm")
+    if np.isfinite(sc) and base.star_count > 0 and sc < REL_MIN_STARS * base.star_count:
+        reasons.append(f"clouds or haze: {int(sc)} stars is under {REL_MIN_STARS:g}x this rig's median "
+                       f"{base.star_count:.0f}")
+        flags.append("rel_stars")
+    limit = background_limit(base)
+    if np.isfinite(bg) and bg > limit:
+        reasons.append(f"bright background: {bg:.1f} is over this rig's median {base.background:.1f} + "
+                       f"{REL_BACKGROUND_MADS:g} MAD ({limit:.1f})")
+        flags.append("rel_background")
+    if not reasons:
+        return None, []
+    return "; ".join(reasons) + f" ({base.n} accepted subs of this rig)", flags

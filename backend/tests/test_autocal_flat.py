@@ -250,7 +250,7 @@ def test_eval_script_compares_stacks_and_cleans_up(tmp_path):
     ev = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ev)
 
-    rig = synth.Rig(width=96, height=72, seed=5, hot_fraction=0.0008, vignetting=0.4, bias=600,
+    rig = synth.Rig(width=160, height=120, seed=5, hot_fraction=0.0008, vignetting=0.4, bias=600,
                     read_noise=2.0, dark_rate=0.0, sky_rate=8.0)
     sky = synth.make_sky(seed=5, n_stars=60, extent_arcsec=400)
     folder = tmp_path / "lights"

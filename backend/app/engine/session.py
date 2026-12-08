@@ -60,7 +60,7 @@ from .integrate import (IntegrationParams, RunningStack, compute_normalization, 
                         robust_stats_banded)
 from .outputs import (ensure_master_npy, load_master_npy, master_npy_readable, publish_tmp, sweep_stale_tmp, write_jpeg,
                        write_master_fits, write_npy_atomic, write_png16, write_preview_png, write_tiff16)
-from .stars import assess, detect_stars, luminance
+from .stars import assess, detect_stars, luminance, relative_reject, rig_baseline
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
 log = logging.getLogger(__name__)
@@ -1050,6 +1050,16 @@ class StackSession:
         cal.fit_pedestal = True
 
     # ------------------------------------------------------------ subs
+    def _rig_baseline(self, member_id: str, rig: str, channel: str | None):
+        """Step 2: medians of FWHM, star count and background over this member+rig's accepted subs of the same filter
+        (None under 3). Per filter too: a mono rig's Ha subs naturally have fewer stars and a different sky level than
+        its L or broadband subs, so comparing across filters would reject good narrowband subs."""
+        member_id, rig = str(member_id), (rig or "default")
+        qs = [r.get("quality") for r in self.m["subs"].values()
+              if str(r.get("member")) == member_id and (r.get("rig") or "default") == rig
+              and self._channel(r) == channel and r.get("status") == "accepted"]
+        return rig_baseline(qs)
+
     def accepted_ids(self, channel: str | None = None, include_excluded: bool = False) -> list[str]:
         """Accepted subs in the GROUP master: a member the host left out (exclude_members, SPEC 3.3) is not in it,
         unless ``include_excluded`` (their own master, points and Download all still count them)."""
@@ -1150,13 +1160,18 @@ class StackSession:
             stars = detect_stars(lum)
             q = assess(stars)
             rec["quality"] = q.to_dict()
-            few_stars = q.status != "accepted" and "few_stars" in q.flags
             live = LiveParams.from_dict(self.m["live"])
-            if q.status != "accepted" and not (few_stars and live.phase_fallback):
+            # Step 2: the phase-correlation fallback no longer lets a sub with fewer stars than the threshold in.
+            if q.status != "accepted":
                 rec["status"], rec["reason"] = "rejected", q.reason
                 return self._store_sub(rec)
-            if few_stars:
-                rec["flags"] = ["low_stars"]
+            base = self._rig_baseline(member_id, rig, channel)
+            rel_reason, rel_flags = relative_reject(rec["quality"], base)
+            if rel_reason:
+                rec["status"], rec["reason"] = "rejected", rel_reason
+                rec["flags"] = rel_flags
+                rec["rig_baseline"] = base.to_dict()
+                return self._store_sub(rec)
             ref = self.m["reference"]
             if ref is None:
                 transform = Transform.identity()
@@ -1182,7 +1197,7 @@ class StackSession:
                         why = str(exc)
                 else:
                     why = "too few stars for pattern matching"
-                sparse = len(stars) < 8 or len(ref_xy) < 8
+                sparse = len(ref_xy) < 8  # step 2: only a star-poor reference; this sub already passed the star check
                 # Phase correlation is only a fallback for star-poor frames; a frame with
                 # plenty of stars that does not pattern-match is a different field.
                 if transform is None and sparse and live.phase_fallback and list(lum.shape) == list(ref["shape"]):
