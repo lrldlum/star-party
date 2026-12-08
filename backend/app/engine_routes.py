@@ -69,7 +69,7 @@ from .config import party_accumulator_enabled
 from .engine import heavy, preempt
 from .engine.channels import BLEND_MODES, CHANNELS, COMBINE_MODES, OTHER
 from .engine.fitsio import truncation_problem
-from .engine.session import ACTIVE, SessionError, StackSession
+from .engine.session import ACTIVE, SessionError, StackSession, preview_source
 from .engine.stretch import StretchParams, apply_stretch
 
 router = APIRouter(prefix="/api/stacks", tags=["stacks"])
@@ -2166,8 +2166,6 @@ def party_view(
         path = s.root / "outputs" / "preview.png"
         if path.is_file():
             return FileResponse(path, media_type="image/png", headers=headers)
-        if not enabled:
-            raise HTTPException(404, "no preview yet")
 
     personal = None
     if view == "personal" and enabled:
@@ -2191,10 +2189,10 @@ def party_view(
     if not preview:
         np.save(buffer, image, allow_pickle=False)
         return Response(buffer.getvalue(), media_type="application/octet-stream", headers=headers)
-    if view == "coverage":
+    if enabled and view == "coverage":
         display = image / max(int(image.max()), 1)
     else:
-        display, _ = live_autostretch(image)
+        display, _ = live_autostretch(preview_source(image))
     Image.fromarray(to_uint8(display)).save(buffer, "PNG")
     return Response(buffer.getvalue(), media_type="image/png", headers=headers)
 

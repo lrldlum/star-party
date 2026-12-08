@@ -8,10 +8,9 @@ from PIL import Image
 
 from app import engine_routes
 from app.engine.session import StackSession
-from app.models import PartyMember, utcnow
+from app.models import PartyMember, User, utcnow
 from test_live_party_accumulator import record_sub
 from test_party_multi import env  # noqa: F401
-from test_phase2_access import _user
 
 
 @pytest.fixture
@@ -19,16 +18,18 @@ def views(env, monkeypatch):
     _, party_id, auth, session, root = env
     monkeypatch.setattr("app.db.session", session)
     monkeypatch.setenv("PARTY_ACCUMULATOR_ENABLED", "true")
-    host, amy = (str(_user(env, name)) for name in ("Justin", "Amy"))
     with session() as db:
-        db.add(PartyMember(party_id=party_id, user_id=int(amy)))
-        db.add(PartyMember(party_id=party_id, user_id=_user(env, "Eve"), join_status="pending"))
+        users = {user.display_name: user.id for user in db.query(User).all()}
+        db.add(PartyMember(party_id=party_id, user_id=users["Amy"]))
+        db.add(PartyMember(party_id=party_id, user_id=users["Eve"], join_status="pending"))
         db.commit()
+    host, amy = str(users["Justin"]), str(users["Amy"])
     stack_id = "123abcdef"
     stack = StackSession.create(root / stack_id, session_id=stack_id, party_id=party_id,
                                 live={"write_outputs": False}, integration={"weighting": "uniform"})
     stack.join(host, host=True)
     stack.join(amy)
+    stack.join(str(users["Eve"]))  # Pending in the party despite a stale active engine membership.
     # Same contributor on two rigs, a filter change on one rig, and disjoint RGB planes at one pixel.
     for sid, member, value, optical_filter, channel in (
         ("a", host, 10, "L-eXtreme", "color"),
@@ -133,9 +134,16 @@ def test_party_view_flag_off_uses_current_stack(views, monkeypatch):
     source = (stack.root / "outputs" / "preview.png").read_bytes()
     for view in ("global", "personal", "coverage"):
         account = auth["Amy"]
-        assert client.get(f"{url}/{view}?format=png", headers=account).content == source
+        response = client.get(f"{url}/{view}?format=png", headers=account)
+        assert response.headers["x-party-view-fallback"] == "current-stack"
+        assert response.content == source
         np.testing.assert_array_equal(
             _array(client.get(f"{url}/{view}?format=npy", headers=account)), stack.linear_master(),
         )
     assert client.get(f"{url}/personal", headers=auth["Amy"]).json() == {"fallback": True, "masters": []}
     assert not list((stack.root / "cache").glob("party-v1-*.npy"))
+    (stack.root / "outputs" / "preview.png").unlink()
+    renders = [client.get(f"{url}/{view}?format=png", headers=auth["Amy"])
+               for view in ("global", "personal", "coverage")]
+    assert all(render.status_code == 200 for render in renders)
+    assert renders[0].content == renders[1].content == renders[2].content
