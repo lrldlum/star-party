@@ -1,0 +1,322 @@
+[
+  {
+    "id": "IC342",
+    "thumbnail": "thumbnails/IC342.png",
+    "width": 178,
+    "height": 107,
+    "standalone": "previews/IC342.png",
+    "generated": true
+  },
+  {
+    "id": "NGC2404",
+    "thumbnail": "thumbnails/NGC2404.png",
+    "width": 178,
+    "height": 107,
+    "standalone": "previews/NGC2404.png",
+    "generated": true
+  },
+  {
+    "id": "LeoTriplet",
+    "thumbnail": "thumbnails/LeoTriplet.png",
+    "width": 178,
+    "height": 107,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC891",
+    "thumbnail": "thumbnails/NGC891.png",
+    "width": 177,
+    "height": 107,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC7331",
+    "thumbnail": "thumbnails/NGC7331.png",
+    "width": 178,
+    "height": 107,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "Hickson92",
+    "thumbnail": "thumbnails/Hickson92.png",
+    "width": 178,
+    "height": 107,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "M63",
+    "thumbnail": "thumbnails/M63.png",
+    "width": 178,
+    "height": 107,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "M94",
+    "thumbnail": "thumbnails/M94.png",
+    "width": 176,
+    "height": 107,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC6946",
+    "thumbnail": "thumbnails/NGC6946.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC5907",
+    "thumbnail": "thumbnails/NGC5907.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC4631",
+    "thumbnail": "thumbnails/NGC4631.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC4656",
+    "thumbnail": "thumbnails/NGC4656.png",
+    "width": 177,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "M106",
+    "thumbnail": "thumbnails/M106.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "M74",
+    "thumbnail": "thumbnails/M74.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC253",
+    "thumbnail": "thumbnails/NGC253.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC1300",
+    "thumbnail": "thumbnails/NGC1300.png",
+    "width": 176,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC4038-4039",
+    "thumbnail": "thumbnails/NGC4038-4039.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC4725",
+    "thumbnail": "thumbnails/NGC4725.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC2841",
+    "thumbnail": "thumbnails/NGC2841.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC2683",
+    "thumbnail": "thumbnails/NGC2683.png",
+    "width": 177,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC6888",
+    "thumbnail": "thumbnails/NGC6888.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC7635",
+    "thumbnail": "thumbnails/NGC7635.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC281",
+    "thumbnail": "thumbnails/NGC281.png",
+    "width": 178,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "IC1396",
+    "thumbnail": "thumbnails/IC1396.png",
+    "width": 176,
+    "height": 102,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "IC405",
+    "thumbnail": "thumbnails/IC405.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "IC410",
+    "thumbnail": "thumbnails/IC410.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC7380",
+    "thumbnail": "thumbnails/NGC7380.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC7008",
+    "thumbnail": "thumbnails/NGC7008.png",
+    "width": 177,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC6543",
+    "thumbnail": "thumbnails/NGC6543.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC2392",
+    "thumbnail": "thumbnails/NGC2392.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC1491",
+    "thumbnail": "thumbnails/NGC1491.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "Sh2-155",
+    "thumbnail": "thumbnails/Sh2-155.png",
+    "width": 176,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "Sh2-132",
+    "thumbnail": "thumbnails/Sh2-132.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "Sh2-240",
+    "thumbnail": "thumbnails/Sh2-240.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC2174",
+    "thumbnail": "thumbnails/NGC2174.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC2359",
+    "thumbnail": "thumbnails/NGC2359.png",
+    "width": 177,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC2264",
+    "thumbnail": "thumbnails/NGC2264.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC869-884",
+    "thumbnail": "thumbnails/NGC869-884.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "NGC457",
+    "thumbnail": "thumbnails/NGC457.png",
+    "width": 178,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  },
+  {
+    "id": "M92",
+    "thumbnail": "thumbnails/M92.png",
+    "width": 176,
+    "height": 104,
+    "standalone": null,
+    "generated": true
+  }
+]

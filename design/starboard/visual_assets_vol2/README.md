@@ -1,0 +1,1 @@
+40 new target thumbnail crops from a generated concept sheet; two standalone illustrations (IC342 and NGC2404 in NGC2403). Not 4K, not scientific imagery. Remaining 38 standalone images are not included. Use for catalog previews only, never plate solving or real stacking. LeoTriplet refers to M65/M66/NGC3628. Ignore promotional claims on concept sheet.
