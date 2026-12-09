@@ -1,6 +1,6 @@
 # Starboard migration plan
 
-Baseline: `main` at `3bc056c`. Design kit: `design/starboard-kit` at `42e447b`. The approved collage governs screen layout; the prototype supplies mock layout examples. The guide describes Windows 1.0.0.8 build `4ec6846` and main through PR #71. This checkout includes #71 (`d8dd3c8`) and the subsequent #70 merge for resumable CPU final reprocessing. Treat the engine as the authority for integration, revision, and availability.
+Baseline: `main` at `3bc056c7265c743844d61df724b28ac240bee9b8`. Design kit: `design/starboard-kit` at `42e447b`. The approved collage governs screen layout; the prototype supplies mock layout examples. The guide describes Windows 1.0.0.8 build `4ec6846` and main through PR #71. This checkout includes #71 (`d8dd3c8`) and the subsequent #70 merge for resumable CPU final reprocessing. Treat the engine as the authority for integration, revision, and availability.
 
 ## 1. Inventory and baseline
 

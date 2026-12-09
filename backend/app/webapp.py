@@ -19,7 +19,9 @@ from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import Match, Route
 
 WEBAPP_DIR = Path(__file__).resolve().parent / "static" / "webapp"
 MARKER = '<meta name="starparty-api" content="same-origin"><script>window.__STARPARTY_SAME_ORIGIN__=true</script>'
@@ -127,6 +129,16 @@ class _ImmutableStatic(StaticFiles):
         return response
 
 
+class _DesktopFieldsRoute(Route):
+    """Keep the public Fields template and use the SPA for the desktop view."""
+
+    def matches(self, scope):
+        match, child_scope = super().matches(scope)
+        if match is not Match.NONE and Headers(scope=scope).get("x-starparty-desktop") != "1":
+            return Match.NONE, {}
+        return match, child_scope
+
+
 def register_spa(app: FastAPI) -> bool:
     """Mount the export's /_expo and /assets and claim the app routes. Returns False when no export is present."""
     if not available():
@@ -142,6 +154,8 @@ def register_spa(app: FastAPI) -> bool:
 
     for route in SPA_ROUTES:
         app.add_api_route(route, spa, methods=["GET"], response_class=HTMLResponse, include_in_schema=False)
+
+    app.router.routes.append(_DesktopFieldsRoute("/fields", spa, methods=["GET"], include_in_schema=False))
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():

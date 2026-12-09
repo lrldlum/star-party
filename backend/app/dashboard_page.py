@@ -93,6 +93,7 @@ _SHARED = """
 .red .mbar i{background:#FF0000 !important}.red .hdot{background:#FF0000 !important;border-color:#000 !important}
 .red .hostt{color:#FF0000 !important;border-color:#FF0000 !important}
 html.red,body.red{background:#000 !important}
+body.red{filter:url("/static/starboard/red-channel.svg#red-channel")}
 .red .win,.red .stage{background:#000 !important}
 .red .live,.red .livechip,.red .chip.live{color:#000 !important;background:#FF0000 !important}
 .red .live i,.red .livechip i,.red .chip.live i{background:#000 !important}

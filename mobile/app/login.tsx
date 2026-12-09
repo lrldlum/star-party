@@ -35,8 +35,10 @@ export default function Login() {
       // The server said yes: storage trouble must never turn that into an error on screen.
       try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
       router.replace((safeNext(next) ?? (isDesktopHostShell() ? "/" : "/(tabs)/tonight")) as any);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in.");
+      return false;
     } finally {
       setBusy(false);
     }

@@ -5,6 +5,7 @@ import { api, ApiError } from "./api";
 import { listMyParties, listOpenParties } from "./parties";
 import type { PartySummary } from "./parties";
 import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
+import { webStorageKey } from "./storage/webProfile";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
@@ -35,7 +36,7 @@ function Brand() {
 export function StarboardNav() {
   const path = usePathname();
   const standalone = path === "/login" || path === "/signup";
-  const surface = path === "/" || path === "/login" || path === "/settings";
+  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields";
   const current = nav.find((item) => item.match.test(path))?.path;
   return (
     <>
@@ -70,7 +71,7 @@ function LoginMedia() {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
-    const media = matchMedia("(prefers-reduced-motion: reduce)");
+    const media = matchMedia("(prefers-reduced-motion: reduce), (max-width: 540px)");
     const update = () => {
       const player = video.current;
       if (!player) return;
@@ -90,13 +91,26 @@ function LoginMedia() {
 
 export function StarboardLogin({ email, password, setEmail, setPassword, busy, error, submit }: {
   email: string; password: string; setEmail(value: string): void; setPassword(value: string): void;
-  busy: boolean; error: string; submit(): Promise<void>;
+  busy: boolean; error: string; submit(): Promise<boolean>;
 }) {
   const [visible, setVisible] = useState(false);
   const canSignUp = !document.querySelector('meta[name="starparty-local-host"]');
-  function onSubmit(event: FormEvent) {
+  const [remember, setRemember] = useState(false);
+  const [recovery, setRecovery] = useState(false);
+  const rememberKey = webStorageKey("starboard-remembered-email");
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(rememberKey);
+      if (saved) { setEmail(saved); setRemember(true); }
+    } catch { /* preferences are optional */ }
+  }, [rememberKey, setEmail]);
+  async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!busy) void submit();
+    if (busy || !await submit()) return;
+    try {
+      if (remember) localStorage.setItem(rememberKey, email.trim());
+      else localStorage.removeItem(rememberKey);
+    } catch { /* preferences are optional */ }
   }
   return (
     <main className="sb-page sb-login" data-testid="login">
@@ -113,6 +127,12 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
             <input id="sb-password" data-testid="login-password" type={visible ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
             <button type="button" onClick={() => setVisible(!visible)} aria-controls="sb-password">{visible ? "Hide" : "Show"}</button>
           </div>
+          <div className="sb-login-options">
+            <label title="Remember your email on this device"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} aria-describedby="sb-remember-help" /> Remember me</label>
+            <span id="sb-remember-help" hidden>Remember your email on this device.</span>
+            <button className="sb-browse" type="button" aria-expanded={recovery} aria-controls="sb-recovery" onClick={() => setRecovery(!recovery)}>Forgot password?</button>
+          </div>
+          <p id="sb-recovery" hidden={!recovery}>Contact your Star Party administrator for account recovery.</p>
           {error && <p role="alert" data-testid="login-error">{error}</p>}
           <button className="sb-button sb-primary" data-testid="login-submit" disabled={busy}>{busy ? "Signing in…" : "Log In"}</button>
           {canSignUp && <Link href="/signup" asChild><a className="sb-button">Create an Account</a></Link>}
@@ -124,7 +144,7 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
   );
 }
 
-type HomeData = { name: string; parties: PartySummary[]; resume?: PartySummary };
+type HomeData = { name: string; parties: PartySummary[]; resume?: PartySummary; updatedAt: Date };
 
 export function StarboardHome() {
   const router = useRouter();
@@ -140,12 +160,12 @@ export function StarboardHome() {
         const [mine, open] = await Promise.all([listMyParties(), listOpenParties()]);
         if (cancelled) return;
         const live = new Map([...mine, ...open].filter((party) => party.status === "live" && party.state !== "ended").map((party) => [party.id, party]));
-        setData({ name: user.display_name, parties: [...live.values()].slice(0, 3), resume: mine.find((party) => live.has(party.id)) });
+        setData({ name: user.display_name, parties: [...live.values()].slice(0, 3), resume: mine.find((party) => live.has(party.id)), updatedAt: new Date() });
         setError("");
       } catch (failure) {
         if (cancelled) return;
-        setData(null);
         if (failure instanceof ApiError && failure.status === 401) {
+          setData(null);
           router.replace("/login");
           return;
         }
@@ -164,7 +184,7 @@ export function StarboardHome() {
           <h1>{data?.name ? `Welcome back, ${data.name}` : "Welcome to Star Party"}</h1>
           <p>Join astronomers around the world to image the universe together.</p>
         </div>
-        <Link href="/profile" asChild><a className="sb-button"><Symbol name="profile" /> Profile</a></Link>
+        <Link href="/profile" asChild><a className="sb-button sb-profile" aria-label="Profile"><Symbol name="profile" /> <span className="sb-profile-name">{data?.name || "Profile"}</span></a></Link>
       </header>
       <div className="sb-actions">
         <Link href={{ pathname: "/party", params: { create: "1" } }} asChild>
@@ -177,20 +197,24 @@ export function StarboardHome() {
       <section className="sb-live" aria-labelledby="sb-live-title">
         <div className="sb-section-header">
           <h2 id="sb-live-title">Live Star Parties</h2>
-          {data?.resume && <Link href={`/party/${data.resume.id}` as const} asChild><a className="sb-browse">Resume party →</a></Link>}
+          {!error && data?.resume && <Link href={`/party/${data.resume.id}` as const} asChild><a className="sb-browse">Resume: {data.resume.name || data.resume.target?.name || "Star Party"} →</a></Link>}
         </div>
-        {error ? <div role="status"><p>{error}</p><button className="sb-button" onClick={() => { setError(""); setRefresh(refresh + 1); }}>Retry</button></div>
+        <div className="sb-live-meta">
+          {data && <p>Last updated <time dateTime={data.updatedAt.toISOString()}>{data.updatedAt.toLocaleTimeString()}</time></p>}
+        </div>
+        {error ? <div role="status"><p>{data && "Live status is stale. "}{error}</p><button className="sb-button" onClick={() => setRefresh(refresh + 1)}>Retry</button></div>
           : !data ? <p role="status">Loading parties…</p>
           : !data.parties.length ? <p role="status">No live parties right now.</p>
           : <div className="sb-cards">{data.parties.map((party) => {
             const title = party.name || party.target?.name || "Star Party";
             const art = targetArtwork(party.target?.name || "");
+            const count = party.member_count;
             return <Link key={party.id} href={`/party/${party.id}` as const} asChild>
-              <a className="sb-card">
+              <a className="sb-card sb-live-card">
                 {art && <img src={assetRoot + (art.wide ?? art.thumbnail)} alt="" />}
                 <div><strong>{title}</strong><span className="sb-live-tag">Live</span></div>
-                <p>{party.member_count !== undefined ? `${party.member_count} participants` : party.target?.name}</p>
-                {art && <p>Target illustration</p>}
+                <p>{count === undefined ? party.target?.name : `${count} ${count === 1 ? "participant" : "participants"}`}</p>
+                {art && <p className="sb-art-caption">Target illustration</p>}
               </a>
             </Link>;
           })}</div>}
@@ -235,6 +259,6 @@ export function StarboardSettings() {
     <Link href="/tonight" asChild><a className="sb-button">Tonight</a></Link>
     <Link href="/sky" asChild><a className="sb-button">Sky</a></Link>
     <a className="sb-button" href={night ? "/static/host/bortle_red.html?embed=1" : "/static/host/bortle.html?embed=1"}>Bortle</a>
-    <a className="sb-button" href="/fields">Fields</a>
+    <Link href="/fields" asChild><a className="sb-button">Fields</a></Link>
   </main>;
 }

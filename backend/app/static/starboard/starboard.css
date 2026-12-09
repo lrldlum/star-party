@@ -9,6 +9,7 @@
   --sb-muted: #a8b7ca;
   --sb-success: #46e88c;
   --sb-danger: #ff9da7;
+  --sb-live-badge: #ff5a69;
   --sb-on-primary: #080f1c;
   --sb-space: 8px;
   --sb-radius: 12px;
@@ -18,21 +19,23 @@
 }
 
 html.night {
-  --sb-bg: #100303;
-  --sb-panel: #210808;
-  --sb-border: #782a2a;
-  --sb-field-border: #b65151;
-  --sb-primary: #ff7777;
-  --sb-secondary: #ff9595;
-  --sb-text: #ffaaaa;
-  --sb-muted: #ef9191;
-  --sb-success: #ff7777;
-  --sb-on-primary: #100303;
+  --sb-bg: #100000;
+  --sb-panel: #210000;
+  --sb-border: #780000;
+  --sb-field-border: #b60000;
+  --sb-primary: #ff0000;
+  --sb-secondary: #ff0000;
+  --sb-text: #ff0000;
+  --sb-muted: #ef0000;
+  --sb-danger: #ff0000;
+  --sb-live-badge: #ff0000;
+  --sb-success: #ff0000;
+  --sb-on-primary: #100000;
 }
 
 html, body { background: var(--sb-bg); }
 #root:has(.sb-nav) { box-sizing: border-box; padding-inline-start: var(--sb-sidebar); }
-html.night:has(.sb-active-surface)::after { display: none; }
+html.night body { filter: url("red-channel.svg#red-channel"); }
 @media (min-width: 701px) {
   html.native-caption:has(.sb-active-surface)::before {
     position: fixed;
@@ -140,7 +143,7 @@ html.night .sb-login-media video { display: none; }
 .sb-login h1::after { display: block; content: ""; width: 56px; height: 3px; margin: 16px 0 24px; background: var(--sb-primary); }
 .sb-login form { display: grid; gap: var(--sb-space); max-width: 344px; }
 .sb-login form label { color: var(--sb-text); font-size: 14px; font-weight: 600; }
-.sb-login input {
+.sb-login input:not([type="checkbox"]) {
   width: 100%;
   min-height: var(--sb-hit);
   border-radius: 8px;
@@ -150,7 +153,7 @@ html.night .sb-login-media video { display: none; }
   font: inherit;
   padding: 8px 12px;
 }
-.sb-password { position: relative; margin-bottom: 8px; }
+.sb-password { position: relative; }
 .sb-password input { padding-inline-end: 70px; }
 .sb-password button {
   position: absolute;
@@ -245,4 +248,24 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 @media (prefers-reduced-motion: reduce) {
   .sb-login-media video { display: none; }
   .sb-page *, .sb-nav * { animation: none !important; transition: none !important; }
+}
+
+.sb-login-options, .sb-live-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sb-login-options label { display: inline-flex; align-items: center; gap: 8px; min-height: var(--sb-hit); }
+.sb-login-options input { accent-color: var(--sb-primary); }
+.sb-login-options .sb-browse { padding-inline: 4px; border: 0; background: transparent; }
+.sb-home-header .sb-profile { border-color: transparent; background: transparent; padding-inline: 8px; }
+.sb-home-header .sb-profile svg { padding: 6px; box-sizing: content-box; border-radius: 50%; background: var(--sb-panel); }
+.sb-live-meta { font-size: 13px; }
+.sb-live-meta { min-height: 32px; }
+.sb-live .sb-live-card { position: relative; background: var(--sb-bg); }
+.sb-live-card img { aspect-ratio: 2.25; object-position: center top; }
+.sb-live-card .sb-live-tag { position: absolute; top: 8px; right: 8px; padding: 2px 8px; border-radius: 4px; background: var(--sb-live-badge); color: var(--sb-on-primary); font-weight: 700; }
+.sb-live-card:has(.sb-live-tag):not(:has(img)) > div { padding-inline-end: 54px; }
+.sb-live-card .sb-art-caption { font-size: 12px; }
+.sb-fields h1 + p { margin-top: 8px; }
+@media (max-width: 540px) {
+  .sb-login-media video { display: none; }
+  .sb-home-header { flex-direction: row; }
+  .sb-profile-name { display: none; }
 }
