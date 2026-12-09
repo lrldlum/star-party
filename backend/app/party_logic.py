@@ -504,7 +504,8 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         ))
         if join_row is not None:
             join_status = join_row.join_status
-    show_site = terms["visibility"] == "public" or member is not None
+    # Match the forecast endpoint: the observing site is available to active members.
+    show_site = member is not None
     ballots = sum(card["votes"] for card in cards)
     return {
         "id": party.id,

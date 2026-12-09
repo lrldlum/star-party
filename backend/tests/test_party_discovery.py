@@ -69,6 +69,14 @@ def test_region_uses_saved_sites_bounds_and_listing_policy(env):
 
     detail = client.get(f"/api/parties/{near}/join-info", headers=auth["Amy"]).json()["party"]
     assert not {"latitude", "longitude", "location", "site", "viewer_location"} & detail.keys()
+    # Discovery IDs must not give a nonmember the exact site through the older detail or list endpoints.
+    public_detail = client.get(f"/api/parties/{near}", headers=auth["Amy"]).json()["party"]
+    assert public_detail["site"] is None and public_detail["location"] is None
+    legacy_list = client.get("/api/parties?status=open", headers=auth["Amy"]).json()["parties"]
+    public_row = next(party for party in legacy_list if party["id"] == near)
+    assert public_row["site"] is None and public_row["location"] is None
+    host_detail = client.get(f"/api/parties/{near}", headers=auth["Justin"]).json()["party"]
+    assert host_detail["site"]["latitude"] == synthetic_latitude
 
 
 def test_matches_use_owned_reference_rig_and_viewer_active_rig(env):
