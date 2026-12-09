@@ -247,7 +247,7 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 
 @media (prefers-reduced-motion: reduce) {
   .sb-login-media video { display: none; }
-  .sb-page *, .sb-nav * { animation: none !important; transition: none !important; }
+  .sb-page *, .sb-nav *, [data-testid="starboard-rig-scroll"] *, [data-testid="starboard-upload-wizard"] * { animation: none !important; transition: none !important; }
 }
 
 .sb-login-options, .sb-live-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

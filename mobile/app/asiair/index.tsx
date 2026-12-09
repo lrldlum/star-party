@@ -3,7 +3,7 @@
 // opens the party's live view; the upload pill follows the user around the app.
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { presentDrives } from "../../src/asiair/sessionPick";
@@ -97,7 +97,7 @@ function UploadWizard() {
   }
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} testID="starboard-upload-wizard">
       <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 100, maxWidth: 760, width: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
         <Dots index={stepIndex} />
         <Text style={styles.kicker}>STEP {stepIndex + 1} OF {WIZARD_STEPS.length}</Text>
@@ -181,7 +181,7 @@ function UploadWizard() {
             <Text style={styles.mutedSmall}>{lightCount} picked light subs ({picked.map((g) => g.target).join(", ")}) {calCount ? `+ ${calCount} calibration frames` : ""}</Text>
             <Text style={styles.mutedSmall}>Joining adds you to the party and its chat, uploads these, then watches the ASIAIR and sends each new sub it saves. Keep the app open: iPhone pauses the watch in the background and catches up when you come back.</Text>
             <Pressable style={styles.button} onPress={joinAndUpload} disabled={busy || !partyInfo} testID="join-upload">
-              {busy ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Join party and upload</Text>}
+              <Text style={styles.buttonText}>{busy ? "Joining party…" : "Join party and upload"}</Text>
             </Pressable>
           </View>
         ) : null}
@@ -249,7 +249,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
       <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="Enter the device address" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
-        {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
+        <Text style={styles.buttonText}>{s.phase === "discovering" ? "Looking for ASIAIR…" : "Find my ASIAIR"}</Text>
       </Pressable>
       {presentDrives(s.shares).length ? (
         <View style={styles.card}>
