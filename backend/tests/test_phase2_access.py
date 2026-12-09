@@ -80,6 +80,10 @@ def test_invite_only_waits_for_approval_and_terms(env):
         voting_policy="One vote each.", acquisition_policy="Lights only.", export_policy="The host may share the stack.",
     )
     pid = made["id"]
+    site = client.patch(f"/api/parties/{pid}/site", json={"latitude": 12.25, "longitude": -42.5},
+                        headers=auth["Justin"])
+    assert site.status_code == 200
+    assert site.json()["site"]["latitude"] == 12.25
     refused = client.post(f"/api/parties/{pid}/join", json={"accept_terms": False}, headers=auth["Amy"])
     assert refused.status_code == 409
     assert "terms" in refused.json()["detail"].lower()
@@ -88,11 +92,16 @@ def test_invite_only_waits_for_approval_and_terms(env):
     assert pending.json()["status"] == "pending"
     room = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()
     assert room["party"]["is_member"] is False
+    assert room["party"]["my_join_status"] == "pending"
+    assert room["party"]["location"] is None
+    assert room["party"]["site"] is None
     assert [m["display_name"] for m in room["members"]] == ["Justin"]
     assert client.post(f"/api/parties/{pid}/messages", json={"body": "hi"}, headers=auth["Amy"]).status_code == 403
     promoted = client.post(f"/api/parties/{pid}/members/{room['party']['host']['id']}/role", json={"role": "co-host"}, headers=auth["Justin"])
     assert promoted.status_code == 403
     assert client.post(f"/api/parties/{pid}/members/{_user(env, 'Amy')}/review", json={"decision": "approve"}, headers=auth["Justin"]).status_code == 200
+    approved_room = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()["party"]
+    assert approved_room["my_join_status"] == "active"
     eve = client.post(f"/api/parties/{pid}/join", json={"accept_terms": True}, headers=auth["Eve"])
     assert eve.json()["status"] == "pending"
     assert client.post(f"/api/parties/{pid}/veto", json={"nomination_id": 1, "reason": "no"}, headers=auth["Amy"]).status_code == 403

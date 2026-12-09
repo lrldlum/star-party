@@ -20,7 +20,7 @@ export function partyTitle(p: Pick<PartySummary, "status" | "target" | "nominati
 }
 
 /** Open parties, the ones you are in first, then newest. */
-export function sortParties(list: PartySummary[]): PartySummary[] {
+export function sortParties<T extends PartySummary>(list: T[]): T[] {
   return [...list].sort((a, b) => Number(!!b.is_member) - Number(!!a.is_member) || b.id - a.id);
 }
 

@@ -475,6 +475,7 @@ def _party_site(db: Session, party: Party) -> dict | None:
 
 
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
+    from .models import PartyMember
     from .party_access import (
         access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
         needs_approval, rights_for, shared_sites, terms_payload, veto_payload, vetoed_ids,
@@ -491,6 +492,15 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     member = party_member(db, party, viewer) if viewer is not None else None
     role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
     terms = terms_payload(party)
+    join_status = "active" if member is not None else None
+    if viewer is not None and member is None:
+        join_row = db.scalar(select(PartyMember).where(
+            PartyMember.party_id == party.id, PartyMember.user_id == viewer.id,
+            PartyMember.join_status.in_(("pending", "denied")),
+        ))
+        if join_row is not None:
+            join_status = join_row.join_status
+    show_site = terms["visibility"] == "public" or member is not None
     ballots = sum(card["votes"] for card in cards)
     return {
         "id": party.id,
@@ -519,10 +529,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         ),
         "location": (
             {"latitude": party.latitude, "longitude": party.longitude}
-            if party.latitude is not None and party.longitude is not None
+            if show_site and party.latitude is not None and party.longitude is not None
             else None
         ),
-        "site": _party_site(db, party),
+        "site": _party_site(db, party) if show_site else None,
         "stack": party_stack_summary(target, party.id),
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
@@ -539,6 +549,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "remote_control": False,
         "asiair": "read-only",
         "my_role": role,
+        "my_join_status": join_status,
         "rights": rights_for(role) if role else None,
         "framing": framing_state(db, party.id),
         "vetoes": veto_payload(db, party.id),

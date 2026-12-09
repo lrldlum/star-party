@@ -53,6 +53,8 @@ export type PartySummary = {
   stack?: { accepted_count?: number; name?: string; total_exposure?: number; received_count?: number; status?: string } | null;
 };
 
+export type PartyVisibility = "public" | "unlisted" | "invite";
+
 export type TargetPick = { name?: string; ra?: number; dec?: number };
 
 /** The party list: my active parties (an older server returns every party: keep mine that are not over). */
@@ -105,9 +107,9 @@ export async function searchTargets(q: string, limit = 12): Promise<TargetCard[]
   return r.results || [];
 }
 
-export async function createParty(target: TargetPick | null, voting = false, name?: string): Promise<PartySummary> {
+export async function createParty(target: TargetPick | null, voting = false, name?: string, access?: { visibility: PartyVisibility; join_approval: boolean }): Promise<PartySummary> {
   assertPhoneMayHost(isDesktopHostShell());
-  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, tz_offset_min: new Date().getTimezoneOffset(), ...(name !== undefined ? { name } : {}) }) });
+  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, ...access, tz_offset_min: new Date().getTimezoneOffset(), ...(name !== undefined ? { name } : {}) }) });
 }
 
 export async function changePartyTarget(id: number | string, target: TargetPick): Promise<PartySummary & { change?: { message: string } }> {

@@ -9,10 +9,11 @@ import { webStorageKey } from "./storage/webProfile";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
-  { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|tonight|sky|sky-checker|fields|capture)(\/|$)/ },
+  { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|tonight|sky|sky-checker|capture)(\/|$)/ },
   { path: "/asiair", label: "My Equipment", icon: "scope", match: /^\/(asiair|profile\/rig)(\/|$)/ },
   { path: "/library", label: "Library", icon: "library", match: /^\/(library|master)(\/|$)/ },
   { path: "/profile", label: "Profile", icon: "profile", match: /^\/profile(\/|$)/ },
+  { path: "/fields", label: "Fields", icon: "fields", match: /^\/fields(\/|$)/ },
   { path: "/settings", label: "Settings", icon: "settings", match: /^\/settings(\/|$)/ },
 ] as const;
 
@@ -22,6 +23,7 @@ const icons = {
   scope: "m3 11 15-7 2 4-15 7zm9 2v3m0 0-4 5m4-5 4 5m2-18 2-1 3 6-2 1",
   library: "M4 4h5v16H4zm7 0h4v16h-4zm6 2 3-1 3 14-3 1z",
   profile: "M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2zM16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  fields: "M3 3h18v18H3zM3 12h18M12 3v18",
   settings: "M10 3h4l.7 2.5 2.4 1.4 2.6-.7 2 3.5-1.8 1.9v2.8l1.8 1.9-2 3.5-2.6-.7-2.4 1.4-.7 2.5h-4l-.7-2.5-2.4-1.4-2.6.7-2-3.5 1.8-1.9v-2.8L2.3 9.7l2-3.5 2.6.7 2.4-1.4zM15 13a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
 };
 
@@ -36,7 +38,7 @@ function Brand() {
 export function StarboardNav() {
   const path = usePathname();
   const standalone = path === "/login" || path === "/signup";
-  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields";
+  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
   return (
     <>
@@ -187,7 +189,7 @@ export function StarboardHome() {
         <Link href="/profile" asChild><a className="sb-button sb-profile" aria-label="Profile"><Symbol name="profile" /> <span className="sb-profile-name">{data?.name || "Profile"}</span></a></Link>
       </header>
       <div className="sb-actions">
-        <Link href={{ pathname: "/party", params: { create: "1" } }} asChild>
+        <Link href="/party/create" asChild>
           <a className="sb-action"><Symbol name="scope" /><strong>Create a Party</strong><span>Host a collaborative imaging session</span></a>
         </Link>
         <Link href="/party/join" asChild>

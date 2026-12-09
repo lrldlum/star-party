@@ -263,5 +263,125 @@
       174,
       92
     ]
+  },
+  "IC342": {
+    "thumbnail": "vol2/IC342.png"
+  },
+  "NGC2404": {
+    "thumbnail": "vol2/NGC2404.png"
+  },
+  "LEOTRIPLET": {
+    "thumbnail": "vol2/LeoTriplet.png"
+  },
+  "NGC891": {
+    "thumbnail": "vol2/NGC891.png"
+  },
+  "NGC7331": {
+    "thumbnail": "vol2/NGC7331.png"
+  },
+  "HICKSON92": {
+    "thumbnail": "vol2/Hickson92.png"
+  },
+  "M63": {
+    "thumbnail": "vol2/M63.png"
+  },
+  "M94": {
+    "thumbnail": "vol2/M94.png"
+  },
+  "NGC6946": {
+    "thumbnail": "vol2/NGC6946.png"
+  },
+  "NGC5907": {
+    "thumbnail": "vol2/NGC5907.png"
+  },
+  "NGC4631": {
+    "thumbnail": "vol2/NGC4631.png"
+  },
+  "NGC4656": {
+    "thumbnail": "vol2/NGC4656.png"
+  },
+  "M106": {
+    "thumbnail": "vol2/M106.png"
+  },
+  "M74": {
+    "thumbnail": "vol2/M74.png"
+  },
+  "NGC253": {
+    "thumbnail": "vol2/NGC253.png"
+  },
+  "NGC1300": {
+    "thumbnail": "vol2/NGC1300.png"
+  },
+  "NGC4038-4039": {
+    "thumbnail": "vol2/NGC4038-4039.png"
+  },
+  "NGC4725": {
+    "thumbnail": "vol2/NGC4725.png"
+  },
+  "NGC2841": {
+    "thumbnail": "vol2/NGC2841.png"
+  },
+  "NGC2683": {
+    "thumbnail": "vol2/NGC2683.png"
+  },
+  "NGC6888": {
+    "thumbnail": "vol2/NGC6888.png"
+  },
+  "NGC7635": {
+    "thumbnail": "vol2/NGC7635.png"
+  },
+  "NGC281": {
+    "thumbnail": "vol2/NGC281.png"
+  },
+  "IC1396": {
+    "thumbnail": "vol2/IC1396.png"
+  },
+  "IC405": {
+    "thumbnail": "vol2/IC405.png"
+  },
+  "IC410": {
+    "thumbnail": "vol2/IC410.png"
+  },
+  "NGC7380": {
+    "thumbnail": "vol2/NGC7380.png"
+  },
+  "NGC7008": {
+    "thumbnail": "vol2/NGC7008.png"
+  },
+  "NGC6543": {
+    "thumbnail": "vol2/NGC6543.png"
+  },
+  "NGC2392": {
+    "thumbnail": "vol2/NGC2392.png"
+  },
+  "NGC1491": {
+    "thumbnail": "vol2/NGC1491.png"
+  },
+  "SH2-155": {
+    "thumbnail": "vol2/Sh2-155.png"
+  },
+  "SH2-132": {
+    "thumbnail": "vol2/Sh2-132.png"
+  },
+  "SH2-240": {
+    "thumbnail": "vol2/Sh2-240.png"
+  },
+  "NGC2174": {
+    "thumbnail": "vol2/NGC2174.png"
+  },
+  "NGC2359": {
+    "thumbnail": "vol2/NGC2359.png"
+  },
+  "NGC2264": {
+    "thumbnail": "vol2/NGC2264.png"
+  },
+  "NGC869-884": {
+    "thumbnail": "vol2/NGC869-884.png"
+  },
+  "NGC457": {
+    "thumbnail": "vol2/NGC457.png"
+  },
+  "M92": {
+    "thumbnail": "vol2/M92.png"
   }
 }

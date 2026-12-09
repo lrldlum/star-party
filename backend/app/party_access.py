@@ -129,7 +129,7 @@ def rights_for(role: str) -> dict:
     bucket = RIGHTS.get(role, RIGHTS["contributor"])
     return {name: name in bucket for name in (
         "view", "chat", "upload", "download", "publish", "vote", "nominate",
-        "approve", "veto", "framing", "settings",
+        "approve", "veto", "framing", "settings", "close_vote",
     )}
 
 

@@ -70,6 +70,7 @@ export default function PartyList() {
 
   async function openCreate() {
     if (!signedIn) { router.push("/login"); return; }
+    if (isDesktopHostShell()) { router.push("/party/create"); return; }
     setCreating(true);
     setPicked(null);
     setName("");
