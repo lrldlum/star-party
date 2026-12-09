@@ -93,6 +93,7 @@ _SHARED = """
 .red .mbar i{background:#FF0000 !important}.red .hdot{background:#FF0000 !important;border-color:#000 !important}
 .red .hostt{color:#FF0000 !important;border-color:#FF0000 !important}
 html.red,body.red{background:#000 !important}
+body.red{filter:url("/static/starboard/red-channel.svg#red-channel")}
 .red .win,.red .stage{background:#000 !important}
 .red .live,.red .livechip,.red .chip.live{color:#000 !important;background:#FF0000 !important}
 .red .live i,.red .livechip i,.red .chip.live i{background:#000 !important}
@@ -674,13 +675,16 @@ def _windows(view: dict, red: bool, assets: str) -> str:
 .red .caption button{{color:#FF0000}}
 .red .caption button.close:hover{{background:#FF0000;color:#000}}
 html.native-caption .caption{{visibility:hidden}}
+.tbar .home-link{{display:none;color:inherit;text-decoration:none;padding:0 8px;margin-left:8px;-webkit-app-region:no-drag}}
+html.native-caption .home-link{{display:inline-flex;align-items:center;height:32px}}
+.tbar .home-link:focus-visible{{outline:2px solid currentColor;outline-offset:-2px}}
 .stage .ov{{position:absolute}}
 .gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#EEF3F8;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:13px;height:13px}}
 .ni.navbtn{{width:100%}}
 #invite-line{{font-size:12px;color:var(--ink2);padding:0 4px}}
 </style></head><body class="{cls}" data-testid="dashboard-root" data-layout="windows" data-role="{_e(view["role"])}" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
 <div class="win"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
-<div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<span class="sp"></span>{_caption()}</div>
+<div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<a class="home-link" href="/">Home</a><span class="sp"></span>{_caption()}</div>
 <div class="side"><div class="brand"><div class="bm">{_ic("star", 2)}</div><div><b>Star Party</b><span>Host app</span></div></div>
 <a class="pty" href="/host/party-settings" data-testid="party-switcher" style="text-decoration:none;color:inherit"><div class="th img" style="background-image:url({_e(thumb)});background-size:cover"></div><div><div class="a">{_e(view["name"])}</div><div class="b">{_e(view["target"] or "—")} · {view["online"]} online</div></div><span class="chev">{_ic("chevd")}</span></a>
 <div class="nav">{nav}</div>
