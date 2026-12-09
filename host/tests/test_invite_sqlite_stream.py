@@ -382,3 +382,32 @@ def test_a_guest_with_no_expiry_does_not_resolve(tmp_path, monkeypatch):
         assert expiry < datetime.now(timezone.utc) + timedelta(days=8)
     finally:
         row.close()
+
+
+def test_equipment_binds_a_unified_live_party_to_the_local_stack(tmp_path, monkeypatch):
+    from sqlalchemy import select
+
+    from app.db import session
+    from app.engine_routes import stacks_root
+    from app.models import User
+    from app.party_logic import create_party
+
+    client = _client(tmp_path, monkeypatch)
+    assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
+    with session() as db:
+        host = db.scalar(select(User).where(User.email == "host@localhost"))
+        if host is None:
+            host = User(email="host@localhost", password_hash="!", display_name="Host")
+            db.add(host)
+            db.flush()
+        party = create_party(db, host, target={"name": "M42", "ra": 83.82, "dec": -5.39})
+        party_id = party.id
+
+    for _ in range(2):
+        response = client.put("/host/api/asiair", json={"party_id": party_id, "drive": "onboard", "folder": "M42"})
+        assert response.status_code == 200
+    status = client.get("/host/api/asiair/equipment").json()
+    assert (status["party_id"], status["drive"], status["folder_override"]) == (party_id, "onboard", "M42")
+    manifests = list(stacks_root().glob("*/manifest.json"))
+    assert len(manifests) == 1
+    assert json.loads(manifests[0].read_text())["party_id"] == party_id

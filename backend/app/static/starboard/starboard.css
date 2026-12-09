@@ -375,3 +375,19 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-radius-ticks { display: flex; justify-content: space-between; color: var(--sb-muted); font-size: 12px; }
 .sb-location { margin-top: 8px; }
 .sb-party-panel select + .sb-button { margin-top: 12px; }
+
+.sb-equipment-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.sb-equipment-panel { display: grid; gap: 12px; padding: 20px; background: var(--sb-panel); border: 1px solid var(--sb-border); border-radius: var(--sb-radius); min-width: 0; }
+.sb-equipment-heading, .sb-equipment-rig-info, .sb-equipment-actions { display: flex; gap: 8px; align-items: center; }
+.sb-equipment-heading { justify-content: space-between; flex-wrap: wrap; }
+.sb-equipment-actions { flex-wrap: wrap; }
+.sb-equipment-actions select { flex: 1; min-width: 0; }
+.sb-equipment-rig, .sb-equipment-transfer { border-top: 1px solid var(--sb-border); padding-top: 12px; }
+.sb-equipment-rig-info { margin-bottom: 10px; gap: 12px; }
+.sb-equipment h3 { margin: 0; font-size: 16px; }
+.sb-equipment-active { font-size: 13px; color: var(--sb-success); }
+.sb-equipment-confirm { margin-top: 12px; }
+.sb-equipment select { margin-top: 0; }
+@media (max-width: 920px) {
+  .sb-equipment-grid { grid-template-columns: minmax(0, 1fr); }
+}

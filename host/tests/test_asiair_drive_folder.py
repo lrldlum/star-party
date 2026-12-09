@@ -141,6 +141,7 @@ def test_target_ic342_loads_the_folder_ic_342_and_leaves_other_targets(tmp_path:
         assert {frame.name for frame in sink.frames} == {"Light_match.fit"}
         assert source.import_view()["folder"] == "IC 342"
         assert source.import_view()["folders"] == []
+        assert set(source.import_view()["folder_listing"]) == {"IC 342", "M 31"}
     finally:
         source.stop()
 
@@ -235,7 +236,11 @@ def test_frames_before_party_start_are_skipped_despite_backfill_and_the_seen_lis
 
 def test_put_asiair_persists_the_drive_and_folder_on_the_party(tmp_path: Path):
     client = _client(tmp_path)
+    assert client.get("/host/api/asiair/equipment").status_code == 401
     _auth(client)
+    summary = client.get("/host/api/asiair/equipment")
+    assert summary.status_code == 200
+    assert not {"address", "steps", "last_error", "share"} & summary.json().keys()
     created = client.put("/host/api/party", json={"name": "Friday party", "target": "IC342"})
     assert created.status_code == 200
     started = created.json()["party"]["created_at"]

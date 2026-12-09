@@ -86,6 +86,7 @@ class AsiairBody(BaseModel):
 class AsiairImportBody(BaseModel):
     drive: Optional[str] = None
     folder: Optional[str] = None
+    party_id: Optional[int] = None
 
 
 _DRIVE_IDS = {"onboard", "usb", "sd"}
@@ -1120,20 +1121,58 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _require_admin(state, request)
         return _asiair_body(state)
 
+    @app.get("/host/api/asiair/equipment")
+    def asiair_equipment(request: Request):
+        _require_admin(state, request)
+        body = _asiair_body(state)
+        connected = body["state"] == "connected"
+        party = state.party or {}
+        sink = getattr(state, "frame_sink", None) or state.uploader
+        transfer = sink.status()
+        return {
+            "state": body["state"],
+            "enabled": (state.config.get("asiair") or {}).get("enabled") is not False,
+            "drives": [{"id": item["id"], "label": item["label"]} for item in body["drives"]] if connected else [],
+            "drive": body["drive"],
+            "folders": body.get("folder_listing") if connected else None,
+            "folder": body["folder"],
+            "folder_override": party.get("asiair_folder"),
+            "party_id": party.get("id") if party.get("status") == "open" and party.get("stack_id") else None,
+            "frames_pulled": body["frames_pulled"],
+            "frames_queued": transfer.queued,
+            "frames_uploaded": transfer.uploaded,
+            "paused": bool(body.get("paused_reason") or transfer.paused_reason),
+            "has_error": bool(body.get("last_error") or transfer.last_error),
+        }
+
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):
         _require_admin(state, request)
+        drive = body.drive.strip().lower() if body.drive is not None else None
+        folder = body.folder.strip() if body.folder is not None else None
+        if drive and drive not in _DRIVE_IDS:
+            raise HTTPException(status_code=422, detail="Choose onboard, USB, or SD.")
+        if folder and len(folder) > 160:
+            raise HTTPException(status_code=422, detail="That folder name is too long.")
+        if body.party_id is not None:
+            if state.party and state.party["id"] != body.party_id:
+                sink = getattr(state, "frame_sink", None) or state.uploader
+                if state.asiair.status().state != "idle" or sink.status().queued:
+                    raise HTTPException(status_code=409, detail="Disconnect the ASIAIR and finish queued frames before switching parties.")
+            store = state.invites.store
+            party = store.live_host_party(body.party_id) if store is not None else None
+            if party is None:
+                raise HTTPException(status_code=409, detail="Choose a live party hosted on this computer.")
+            if not state.party or state.party["id"] != party["id"]:
+                state.party = party
+                _hydrate_import(state)
+            else:
+                state.party.update({key: party[key] for key in ("name", "target", "stack_id", "created_at", "status")})
         if not state.party or state.party.get("status") == "closed":
             raise HTTPException(status_code=409, detail="Open a party before choosing a drive.")
-        if body.drive is not None:
-            drive = body.drive.strip().lower()
-            if drive and drive not in _DRIVE_IDS:
-                raise HTTPException(status_code=422, detail="Choose onboard, USB, or SD.")
+        if drive is not None:
             state.party["asiair_drive"] = drive or None
-        if body.folder is not None:
-            folder = body.folder.strip()
-            if len(folder) > 160:
-                raise HTTPException(status_code=422, detail="That folder name is too long.")
+        if folder is not None:
             state.party["asiair_folder"] = folder or None
         _save_party_config(state, str(state.party.get("name") or "Star Party"), state.party.get("target"))
         _push_import(state)
@@ -1548,6 +1587,8 @@ def _hydrate_import(state: HostState) -> None:
     saved = state.config.get("party") if isinstance(state.config.get("party"), dict) else {}
     party = state.party
     if party is not None:
+        if saved.get("id") not in (None, party["id"]):
+            saved = {}
         if not party.get("asiair_drive") and saved.get("asiair_drive"):
             party["asiair_drive"] = saved.get("asiair_drive")
         if not party.get("asiair_folder") and saved.get("asiair_folder"):
@@ -1599,6 +1640,8 @@ def _save_party_config(state: HostState, name: str, target: Optional[str]) -> No
     party["name"] = name
     party["target"] = target
     live = state.party or {}
+    if live.get("id") is not None:
+        party["id"] = live["id"]
     if live.get("created_at") is not None:
         party["created_at"] = live.get("created_at")
     if "asiair_drive" in live:

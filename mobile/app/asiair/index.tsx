@@ -8,12 +8,15 @@ import { api } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { presentDrives } from "../../src/asiair/sessionPick";
 import { isAsiairSsid } from "../../src/asiair/discovery";
-import { styles } from "../../src/asiair/rn/styles";
+import { colors, styles } from "../../src/asiair/rn/styles";
 import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, flatDarkLines, groupsInSources, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
 import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
-import { colors, font } from "../../src/theme";
+import { font } from "../../src/theme";
+import { Stack } from "expo-router";
+import { isDesktopHostShell } from "../../src/hosting";
+import { StarboardEquipment } from "../../src/StarboardEquipment";
 import { withV5 } from "../../src/v5/withV5";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
@@ -95,7 +98,7 @@ function UploadWizard() {
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 160 }} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 100, maxWidth: 760, width: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
         <Dots index={stepIndex} />
         <Text style={styles.kicker}>STEP {stepIndex + 1} OF {WIZARD_STEPS.length}</Text>
         <Text style={styles.title} testID="wizard-title">{STEP_TITLES[step]}</Text>
@@ -185,14 +188,14 @@ function UploadWizard() {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </ScrollView>
-      <View style={nav.bar}>
+      <View style={nav.bar}><View style={nav.actions}>
         <Pressable style={[styles.ghost, nav.btn]} onPress={back} testID="wizard-back"><Text style={styles.ghostText}>Back</Text></Pressable>
         {step !== "join" ? (
           <Pressable style={[styles.button, nav.btn, !ok && { opacity: 0.4 }]} disabled={!ok} onPress={next} testID="wizard-next">
             <Text style={styles.buttonText}>Next</Text>
           </Pressable>
         ) : null}
-      </View>
+      </View></View>
     </View>
   );
 }
@@ -213,7 +216,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       await asiair.refreshWifi();
       setNote("Joined. If the phone says “No internet”, stay connected.");
     } catch (e) {
-      setNote(`Could not join from the app (${(e as Error).message}). Use Wi-Fi settings instead.`);
+      setNote("Could not join from the app. Use Wi-Fi settings instead.");
     }
   }
   async function find() {
@@ -224,7 +227,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
   if (s.phase === "connected") {
     return (
       <View style={styles.card}>
-        <Text style={styles.okLine}>✓ Connected to {s.host} (found by {s.via})</Text>
+        <Text style={styles.okLine}>Connected to ASIAIR</Text>
         <Text style={styles.mutedSmall}>Storage: {s.shares.join(", ")}</Text>
         <Text style={styles.mutedSmall}>{s.listing ? "Looking for subs…" : `${s.groups.reduce((n, g) => n + g.count, 0)} light subs · ${s.calibration.flat.length} flats · ${s.calibration.darkflat?.length ?? 0} flat darks · ${s.calibration.dark.length} darks · ${s.calibration.bias.length} biases`}</Text>
         <Pressable style={styles.ghost} onPress={() => asiair.disconnect()}><Text style={styles.ghostText}>Choose another ASIAIR</Text></Pressable>
@@ -236,7 +239,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       <Text style={styles.muted}>Subs copy straight off the ASIAIR over its own Wi-Fi. Star Party only reads; it never changes or deletes anything on the ASIAIR.</Text>
       <Text style={styles.mutedSmall}>{s.wifi?.ssid ? `Now on: ${s.wifi.ssid}${onAsiairWifi ? " ✓" : ""}` : "Join the Wi-Fi that starts with “ASIAIR_”."}</Text>
       <Text style={styles.label}>Wi-Fi name (optional; blank = any ASIAIR_ network on iPhone)</Text>
-      <TextInput style={styles.input} autoCapitalize="none" placeholder="ASIAIR_7F2A" placeholderTextColor={colors.muted} value={ssid} onChangeText={setSsid} />
+      <TextInput style={styles.input} autoCapitalize="none" placeholder="Enter the Wi-Fi name" placeholderTextColor={colors.muted} value={ssid} onChangeText={setSsid} />
       <Text style={styles.label}>Wi-Fi password (blank if none)</Text>
       <TextInput style={styles.input} autoCapitalize="none" secureTextEntry value={password} onChangeText={setPassword} />
       <Pressable style={styles.ghost} onPress={join}><Text style={styles.ghostText}>Join ASIAIR Wi-Fi</Text></Pressable>
@@ -244,7 +247,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
         <Text style={styles.ghostText}>Open Wi-Fi settings</Text>
       </Pressable>
       <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
-      <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="10.0.0.1 or 192.168.1.40" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
+      <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="Enter the device address" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
         {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
       </Pressable>
@@ -274,7 +277,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
       {note ? <Text style={styles.note}>{note}</Text> : null}
       {s.steps.length ? (
         <View style={styles.card}>
-          {s.steps.map((st, i) => <Text key={i} style={st.ok ? styles.okLine : styles.mutedSmall}>{st.ok ? "✓" : "·"} {st.method} {st.host}: {st.detail}</Text>)}
+          {s.steps.map((st, i) => <Text key={i} style={st.ok ? styles.okLine : styles.mutedSmall}>{st.ok ? "✓" : "·"} {st.method} {st.ok ? "connected" : "unavailable"}</Text>)}
         </View>
       ) : null}
     </>
@@ -353,8 +356,16 @@ function Choice({ on, onPress, title, body }: { on: boolean; onPress: () => void
 }
 
 const nav = {
-  bar: { flexDirection: "row" as const, gap: 12, padding: 16, paddingBottom: 28, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.bg },
+  actions: { flexDirection: "row" as const, gap: 12, width: "100%" as const, maxWidth: 760, alignSelf: "center" as const },
+  bar: { padding: 16, paddingBottom: 28, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.bg },
   btn: { flex: 1, marginTop: 0 },
 };
 
-export default withV5(UploadWizard, { art: "app" });
+const Wizard = withV5(UploadWizard, { art: "app" });
+
+export default function AsiairScreen() {
+  const { party, setup } = useLocalSearchParams<{ party?: string; setup?: string }>();
+  return isDesktopHostShell() && !party && !setup
+    ? <><Stack.Screen options={{ headerShown: false }} /><StarboardEquipment /></>
+    : <Wizard />;
+}

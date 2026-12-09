@@ -1,0 +1,1 @@
+ALTER TABLE parties ADD COLUMN IF NOT EXISTS reference_fov_snapshotted BOOLEAN NOT NULL DEFAULT FALSE;

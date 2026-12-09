@@ -32,7 +32,7 @@ def drop_smb_cache(host: str | None, port: int, cache: dict | None = None) -> No
         try:
             delete(host, port=port, connection_cache=cache)
         except Exception as exc:
-            log.warning("SMB session drop failed: %s", exc)
+            log.warning("SMB session drop failed (%s)", type(exc).__name__)
     reset = getattr(smbclient, "reset_connection_cache", None)
     if reset is None:
         return
@@ -42,9 +42,9 @@ def drop_smb_cache(host: str | None, port: int, cache: dict | None = None) -> No
         try:
             reset()
         except Exception as exc:
-            log.warning("SMB cache reset failed: %s", exc)
+            log.warning("SMB cache reset failed (%s)", type(exc).__name__)
     except Exception as exc:
-        log.warning("SMB cache reset failed: %s", exc)
+        log.warning("SMB cache reset failed (%s)", type(exc).__name__)
 
 
 def guest_login_options(*, require_secure_negotiate: bool = False) -> dict:
@@ -165,7 +165,7 @@ class SmbSession:
             try:
                 conn.disconnect(close=True, timeout=0.5)
             except Exception as exc:
-                log.warning("SMB disconnect failed: %s", exc)
+                log.warning("SMB disconnect failed (%s)", type(exc).__name__)
 
     def matching_shares(self, names: list[str]) -> list[str]:
         self._login()

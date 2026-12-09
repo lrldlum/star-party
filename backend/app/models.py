@@ -215,6 +215,7 @@ class Party(Base):
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     discovery_radius_miles: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # A snapshot of the selected rig's optical field, so editing or deleting the rig doesn't change the match.
+    reference_fov_snapshotted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     reference_fov_width: Mapped[float | None] = mapped_column(Float, nullable=True)
     reference_fov_height: Mapped[float | None] = mapped_column(Float, nullable=True)
     site_name: Mapped[str | None] = mapped_column(String(80), nullable=True)

@@ -149,6 +149,7 @@ _SQLITE_COLUMNS = (
     ("parties", "latitude", "FLOAT"),
     ("parties", "longitude", "FLOAT"),
     ("parties", "discovery_radius_miles", "INTEGER"),
+    ("parties", "reference_fov_snapshotted", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("parties", "reference_fov_width", "FLOAT"),
     ("parties", "reference_fov_height", "FLOAT"),
     ("parties", "site_name", "VARCHAR(80)"),
@@ -215,6 +216,7 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS discovery_radius_miles INTEGER"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS reference_fov_snapshotted BOOLEAN NOT NULL DEFAULT FALSE"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS reference_fov_width DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS reference_fov_height DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS site_name VARCHAR(80)"))

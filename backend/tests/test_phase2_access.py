@@ -415,3 +415,56 @@ def test_veto_removes_only_votes_for_its_candidate_and_rejects_new_votes(env):
         assert list(db.scalars(select(Vote.nomination_id).where(Vote.party_id == pid))) == [second]
     assert client.post(f"/api/parties/{pid}/votes", headers=auth["Amy"],
                        json={"nomination_id": second}).json()["tally"]["ballots"] == 2
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_discovery_keeps_the_creation_time_framing(env, explicit):
+    import json
+
+    from sqlalchemy import select
+
+    from app.models import Rig, User
+    from app.rigs import validate
+
+    client, _, auth, Session, _ = env
+    spec = validate({
+        "name": "Imaging rig",
+        "camera": {"model": "Camera", "color": "osc", "width_px": 6000, "height_px": 4000, "pixel_um": 4},
+        "telescope": {"model": "Scope", "aperture_mm": 100, "focal_mm": 400},
+        "reducer": {"model": "None", "factor": 1}, "binning": 1,
+    })
+    with Session() as db:
+        amy = db.scalar(select(User).where(User.display_name == "Amy"))
+        justin = db.scalar(select(User).where(User.display_name == "Justin"))
+        host_rig = Rig(user_id=justin.id, name="Host scope", spec=json.dumps(spec), is_default=True)
+        db.add_all([host_rig, Rig(user_id=amy.id, name="Viewer scope", spec=json.dumps(spec), is_default=True)])
+        db.commit()
+        rig_id = host_rig.id
+    made = _voting(client, auth, **({"reference_rig_id": rig_id} if explicit else {}))
+
+    def matching_ids():
+        response = client.get("/api/parties/discover?view=matches", headers=auth["Amy"])
+        assert response.status_code == 200
+        return {p["id"] for p in response.json()["parties"]}
+
+    assert made["id"] in matching_ids()
+    with Session() as db:
+        spec["telescope"]["focal_mm"] = 2400
+        db.get(Rig, rig_id).spec = json.dumps(spec)
+        db.commit()
+    assert made["id"] in matching_ids()
+    newer = _voting(client, auth, name="Narrow field")
+    assert newer["id"] not in matching_ids()
+
+
+def test_distance_bands_use_half_degree_cells():
+    from types import SimpleNamespace
+
+    from app.party_discovery import distance_band
+
+    viewer = SimpleNamespace(latitude=0.74, longitude=0)
+    # Both sites quantize to zero. Quarter-degree cells would put the
+    # second site 17 miles closer, into a different distance band.
+    for site in (0.01, 0.24):
+        party = SimpleNamespace(latitude=site, longitude=0, visibility="public")
+        assert distance_band(viewer, party) == 50

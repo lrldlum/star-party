@@ -38,7 +38,7 @@ function Brand() {
 export function StarboardNav() {
   const path = usePathname();
   const standalone = path === "/login" || path === "/signup";
-  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
+  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || path === "/asiair" || path === "/profile/rig" || /^\/party\/(create|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
   return (
     <>

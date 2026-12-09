@@ -38,7 +38,7 @@ def distance_band(viewer, party: Party) -> int | None:
         return None
     # Fixed cells keep repeated distance queries from exposing the precise site.
     def cell(value: float) -> float:
-        return round(value * 4) / 4
+        return round(value * 2) / 2
 
     start, end = map(math.radians, (cell(viewer.latitude), cell(party.latitude)))
     lon_delta = math.radians(cell(viewer.longitude) - cell(party.longitude))
@@ -88,7 +88,11 @@ def discover_parties(db, viewer, view: str, within: int | None, visibility: str 
         )
         if listed(party, viewer, active) and (visibility is None or (party.visibility or "public") == visibility)
     ]
-    user_ids = [party.host_user_id for party in parties if party.reference_fov_width is None]
+    user_ids = [
+        party.host_user_id for party in parties
+        if not party.reference_fov_snapshotted
+        and (party.reference_fov_width is None or party.reference_fov_height is None)
+    ]
     if viewer is not None:
         user_ids.append(viewer.id)
     fovs = {uid: rig_fov(rig) for uid, rig in active_rigs(db, user_ids).items()}
@@ -105,11 +109,11 @@ def discover_parties(db, viewer, view: str, within: int | None, visibility: str 
             member_or_host = viewer is not None and (party.id in active or party.host_user_id == viewer.id)
             if not member_or_host and (band is None or band > radius):
                 continue
-        reference = (
-            (party.reference_fov_width, party.reference_fov_height)
-            if party.reference_fov_width is not None and party.reference_fov_height is not None
-            else fovs.get(party.host_user_id)
-        )
+        reference = None
+        if party.reference_fov_width is not None and party.reference_fov_height is not None:
+            reference = (party.reference_fov_width, party.reference_fov_height)
+        elif not party.reference_fov_snapshotted:
+            reference = fovs.get(party.host_user_id)
         compatible = None
         if viewer_fov and reference:
             compatible = fov_overlap([viewer_fov, reference])["overlap"] >= MIN_FRAMING_OVERLAP

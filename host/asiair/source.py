@@ -123,6 +123,7 @@ class AsiairSourceImpl:
         self._present_drives: list[dict] = []
         self._active_folder: str | None = None
         self._folder_choices: list[str] = []
+        self._folder_listing: tuple[str | None, list[str]] = (None, [])
         self.status_history: list[AsiairStatus] = []
         _LIVE.add(self)
 
@@ -204,10 +205,13 @@ class AsiairSourceImpl:
             drive = self._drive if any(item["id"] == self._drive for item in drives) else None
             if drive is None and len(drives) == 1 and not self._drive:
                 drive = drives[0]["id"]
+            listed_share, folders = self._folder_listing
+            expected_share = next((item["share"] for item in drives if item["id"] == drive), self._share_name)
             return {
                 "drives": drives,
                 "drive": drive,
                 "folders": list(self._folder_choices),
+                "folder_listing": list(folders) if listed_share == expected_share else None,
                 "folder": self._active_folder or self._folder,
                 "target": self._target,
                 "party_start": self._party_start,
@@ -234,7 +238,7 @@ class AsiairSourceImpl:
                 return
             except Exception as exc:
                 # A dead session must not end the night. Show the error and reconnect.
-                log.exception("asiair loop error")
+                log.warning("ASIAIR loop error (%s)", type(exc).__name__)
                 self._note_link(exc)
                 try:
                     self._on_link(_public_link_detail(exc))
@@ -438,11 +442,12 @@ class AsiairSourceImpl:
         """Use Autorun/Light/<target>, or the folder the host picked. No match: offer the folders."""
         target = self._target
         chosen = self._folder
+        folders = light_folder_names(self._share)
+        self._folder_listing = (self._share_name, folders)
         if not target and not chosen:
             self._folder_choices = []
             self._active_folder = None
             return files
-        folders = light_folder_names(self._share)
         match = chosen if chosen and chosen in folders else None
         if match is None and target:
             match = match_target_folder(folders, target)
@@ -754,6 +759,7 @@ class AsiairSourceImpl:
         conn = self._conn
         self._conn = None
         self._share = None
+        self._folder_listing = (None, [])
         if not self._folder_mode:
             drop_smb_cache(self._address, self._port)
         if conn is not None and not self._folder_mode:
@@ -762,7 +768,7 @@ class AsiairSourceImpl:
                 try:
                     closer()
                 except Exception as exc:
-                    log.warning("closing the ASIAIR session failed: %s", exc)
+                    log.warning("Closing the ASIAIR session failed (%s)", type(exc).__name__)
 
     def _paused(self) -> bool:
         with self._lock:
