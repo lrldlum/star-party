@@ -9,22 +9,31 @@ import type { CropState } from "../../src/rigPhoto";
 import { Icon } from "../../src/v5/ui";
 import { api } from "../../src/api";
 import { blankRig, fovText, rigErrors, rigOptics, type RigSpec, withCamera, withTelescope } from "../../src/rigs";
-import { colors, font } from "../../src/theme";
+import { colors as theme, font } from "../../src/theme";
+import { isDesktopHostShell } from "../../src/hosting";
 import { withV5 } from "../../src/v5/withV5";
 import { initialRigSave, saveRigFlow, type RigSaveState } from "../../src/rigSave";
 import { useBottomPad } from "../../src/v5/ui";
 
+const colors = {
+  ...theme, bg: "#080f1c", sheet: "#111d2b", glass: "#111d2b", glass2: "#111d2b",
+  field: "#080f1c", fieldLine: "#687f98", line: "#304257", line2: "#687f98",
+  ink: "#f2f6fc", muted: "#a8b7ca", acc: "#21dce8", amber: "#21dce8", amberInk: "#080f1c",
+};
+
 type Kind = "camera" | "telescope" | "mount" | "reducer";
 
 function RigEditor() {
-  const { id, photo: photoParam } = useLocalSearchParams<{ id?: string; photo?: string }>();
+  const { id, photo: photoParam, from } = useLocalSearchParams<{ id?: string; photo?: string; from?: string }>();
+  const desktop = isDesktopHostShell();
+  const title = id ? "Edit rig" : "New rig";
   const [spec, setSpec] = useState<RigSpec>(blankRig());
   const [saved, setSaved] = useState<{ photo?: any; blurhash?: string | null; is_default?: boolean } | null>(null);
   const [picked, setPicked] = useState<PickedPhoto | null>(null);
   const [crop, setCrop] = useState<CropState>({ scale: 1, tx: 0, ty: 0 });
   const [avatar, setAvatar] = useState(true);
   const win = useWindowDimensions();
-  const cropSize = Math.min(240, win.width - 120);
+  const cropSize = Math.max(100, Math.min(240, win.width - 120));
   const [search, setSearch] = useState<{ kind: Kind; q: string } | null>(null);
   const [hits, setHits] = useState<any[]>([]);
   const [error, setError] = useState("");
@@ -80,7 +89,7 @@ function RigEditor() {
         makeDefault: (rid) => api(`/api/me/rigs/${rid}/default`, { method: "POST" }),
       });
       setSaveState(r.state);
-      if (r.ok) router.back();
+      if (r.ok) leave();
       else setError(r.error ?? "Could not save the rig.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the rig.");
@@ -89,17 +98,7 @@ function RigEditor() {
     }
   }
 
-  function Field({ label, value, onChange, err, unit, keyboard = "decimal-pad" }: { label: string; value: string; onChange: (v: string) => void; err?: string; unit?: string; keyboard?: any }) {
-    return (
-      <View style={{ flex: 1 }}>
-        <Text style={s.label}>{label}{unit ? ` (${unit})` : ""}</Text>
-        <TextInput style={[s.input, err && s.inputErr]} value={value} onChangeText={onChange} keyboardType={keyboard} placeholderTextColor={colors.muted} accessibilityLabel={label} />
-        {err ? <Text style={s.err}>{err}</Text> : null}
-      </View>
-    );
-  }
-
-  function Picker({ kind, title, value }: { kind: Kind; title: string; value: string }) {
+  function renderPicker({ kind, title, value }: { kind: Kind; title: string; value: string }) {
     const open = search?.kind === kind;
     return (
       <>
@@ -125,14 +124,24 @@ function RigEditor() {
     );
   }
 
+  function leave() {
+    if (router.canGoBack()) router.back();
+    else router.replace(from === "equipment" || desktop ? "/asiair" : "/profile");
+  }
+
   return (
-    <View style={{ flex: 1 }}>
-    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled" scrollEnabled={!picked}>
-      <Stack.Screen options={{ title: id ? "Edit rig" : "New rig", headerRight: () => (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <ScrollView style={s.screen} testID="starboard-rig-scroll" contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled" scrollEnabled={!picked}>
+      <Stack.Screen options={{ title, headerShown: !desktop, headerRight: () => (
         <Pressable onPress={save} disabled={Object.keys(errs).length > 0 || saving} hitSlop={10} accessibilityRole="button" testID="rig-save-header" style={{ height: 44, justifyContent: "center", flexShrink: 0 }}>
           <Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 17, opacity: Object.keys(errs).length > 0 || saving ? 0.4 : 1 }}>Save</Text>
         </Pressable>
       ) }} />
+      <View style={s.content}>
+      {desktop && <View style={s.heading}>
+        <Pressable onPress={leave} accessibilityRole="button" style={s.back}><Text style={s.retakeText}>‹ Back</Text></Pressable>
+        <Text accessibilityRole="header" style={s.title}>{title}</Text>
+      </View>}
       <View style={s.photoBox} testID="rig-photo">
         {picked ? (
           <>
@@ -162,7 +171,7 @@ function RigEditor() {
       </View>
       <Field label="Rig name" keyboard="default" value={spec.name} onChange={(v) => setSpec({ ...spec, name: v })} err={spec.name ? errs.name : undefined} />
       <Text style={s.section}>Camera</Text>
-      <Picker kind="camera" title="Camera" value={spec.camera.model} />
+      {renderPicker({ kind: "camera", title: "Camera", value: spec.camera.model })}
       <View style={s.seg}>
         {(["osc", "mono"] as const).map((c) => (
           <Pressable key={c} style={[s.segBtn, spec.camera.color === c && s.segOn]} onPress={() => setSpec({ ...spec, camera: { ...spec.camera, color: c } })} accessibilityRole="radio" accessibilityState={{ checked: spec.camera.color === c }}>
@@ -176,16 +185,16 @@ function RigEditor() {
         <Field label="Height" unit="px" value={spec.camera.height_px ? String(spec.camera.height_px) : ""} onChange={(v) => setSpec({ ...spec, camera: { ...spec.camera, height_px: num(v), sensor_h_mm: undefined } })} />
       </View>
       <Text style={s.section}>Telescope</Text>
-      <Picker kind="telescope" title="Telescope" value={spec.telescope.model} />
+      {renderPicker({ kind: "telescope", title: "Telescope", value: spec.telescope.model })}
       <View style={s.row}>
         <Field label="Aperture" unit="mm" value={spec.telescope.aperture_mm ? String(spec.telescope.aperture_mm) : ""} onChange={(v) => setSpec({ ...spec, telescope: { ...spec.telescope, aperture_mm: num(v) } })} err={spec.telescope.aperture_mm ? errs.aperture : undefined} />
         <Field label="Focal length" unit="mm" value={spec.telescope.focal_mm ? String(spec.telescope.focal_mm) : ""} onChange={(v) => setSpec({ ...spec, telescope: { ...spec.telescope, focal_mm: num(v) } })} err={spec.telescope.focal_mm ? errs.focal : undefined} />
       </View>
-      <Picker kind="mount" title="Mount" value={spec.mount.model} />
+      {renderPicker({ kind: "mount", title: "Mount", value: spec.mount.model })}
       <Text style={s.label}>Filter</Text>
       <TextInput style={s.input} value={spec.filter?.model ?? ""} placeholder="Add filter (optional)" placeholderTextColor={colors.muted}
         onChangeText={(v) => setSpec({ ...spec, filter: v.trim() ? { model: v } : null })} accessibilityLabel="Filter" testID="rig-filter" />
-      <Picker kind="reducer" title="Reducer / flattener" value={`${spec.reducer.model || "None"}${spec.reducer.factor !== 1 ? ` · ${spec.reducer.factor}×` : ""}`} />
+      {renderPicker({ kind: "reducer", title: "Reducer / flattener", value: `${spec.reducer.model || "None"}${spec.reducer.factor !== 1 ? ` · ${spec.reducer.factor}×` : ""}` })}
       <Text style={s.label}>Binning</Text>
       <View style={s.seg}>
         {[1, 2, 3, 4].map((b) => (
@@ -215,6 +224,7 @@ function RigEditor() {
       <Pressable style={[s.primary, (Object.keys(errs).length > 0 || saving) && { opacity: 0.5 }]} disabled={Object.keys(errs).length > 0 || saving} onPress={save} accessibilityRole="button">
         <Text style={s.primaryText}>{saving ? "Saving…" : id ? "Save rig" : "Add rig"}</Text>
       </Pressable>
+      </View>
     </ScrollView>
     {/* QA 9b3ee71 B2: the save error is a toast pinned above the bottom edge, visible on an 844 pt screen. */}
     {error ? (
@@ -224,6 +234,24 @@ function RigEditor() {
         <Pressable onPress={() => setError("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Dismiss"><Icon name="x" size={14} color={colors.ink3} /></Pressable>
       </View>
     ) : null}
+    </View>
+  );
+}
+
+function Field({ label, value, onChange, err, unit, keyboard = "decimal-pad" }: {
+  label: string; value: string; onChange: (value: string) => void;
+  err?: string; unit?: string; keyboard?: "default" | "decimal-pad";
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={s.label}>{label}{unit ? ` (${unit})` : ""}</Text>
+      <TextInput
+        style={[s.input, err && s.inputErr]} value={draft ?? value} keyboardType={keyboard}
+        onChangeText={(text) => { setDraft(text); onChange(text); }}
+        onBlur={() => setDraft(null)} placeholderTextColor={colors.muted} accessibilityLabel={label}
+      />
+      {err ? <Text style={s.err}>{err}</Text> : null}
     </View>
   );
 }
@@ -241,7 +269,10 @@ const s = StyleSheet.create({
   toast: { position: "absolute", left: 16, right: 16, flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14,
     backgroundColor: colors.sheet, borderWidth: 1, borderColor: "rgba(246,203,98,0.6)" },
   toastText: { flex: 1, color: colors.ink, fontFamily: font.sb, fontSize: 13.5, lineHeight: 18 },
-  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
+  screen: { flex: 1, padding: 16 },
+  content: { width: "100%", maxWidth: 780, alignSelf: "center" },
+  heading: { gap: 8, marginBottom: 16 },
+  back: { alignSelf: "flex-start", justifyContent: "center", minHeight: 44, paddingHorizontal: 8 },
   title: { color: colors.ink, fontSize: 28, fontFamily: font.b, marginBottom: 8 },
   section: { color: colors.ink, fontSize: 18, fontFamily: font.b, marginTop: 18 },
   label: { color: colors.muted, fontFamily: font.sb, marginTop: 10, marginBottom: 4 },
@@ -260,19 +291,19 @@ const s = StyleSheet.create({
   segTextOn: { fontFamily: font.r, color: colors.amberInk },
   card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 14, marginTop: 18 },
   kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
-  stats: { flexDirection: "row", gap: 6, marginTop: 10 },
-  stat: { flex: 1, backgroundColor: colors.field, borderRadius: 14, padding: 8 , fontSize: 16},
+  stats: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 },
+  stat: { flex: 1, minWidth: 110, backgroundColor: colors.field, borderRadius: 14, padding: 8 , fontSize: 16},
   statV: { color: colors.ink, fontFamily: font.b, fontSize: 14 },
   statL: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 2 },
-  photoBox: { marginHorizontal: -16, marginTop: -16, paddingVertical: 18, backgroundColor: "rgba(4,8,14,0.4)", marginBottom: 6 },
+  photoBox: { paddingVertical: 18, backgroundColor: colors.sheet, borderWidth: 1, borderColor: colors.line, borderRadius: 12, marginBottom: 6 },
   photoBar: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, marginTop: 10 },
   retake: { flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingHorizontal: 12, borderRadius: 17, borderWidth: 1, borderColor: colors.hair, backgroundColor: colors.glass },
   retakeText: { color: colors.acc, fontFamily: font.sb, fontSize: 14 },
-  photoBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: 16, borderRadius: 22, borderWidth: 1, borderColor: colors.line2, backgroundColor: colors.glass },
+  photoBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: colors.line2, backgroundColor: colors.glass },
   photoBtnText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
   avatarRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 18, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2 },
   avatarTitle: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
-  primary: { minHeight: 56, borderRadius: 28, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", marginTop: 18 },
+  primary: { minHeight: 56, borderRadius: 8, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", marginTop: 18 },
   primaryText: { color: colors.amberInk, fontFamily: font.b, fontSize: 16 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 4, fontSize: 12 },
 });

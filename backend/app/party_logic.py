@@ -63,11 +63,19 @@ def current_party_for(db: Session, viewer: User | None) -> Party | None:
     return open_party(db)
 
 
+def _default_reference_fov(db: Session, host: User) -> tuple[float, float] | None:
+    from .party_discovery import rig_fov
+    from .rigs_routes import active_rigs
+
+    return rig_fov(active_rigs(db, [host.id]).get(host.id))
+
+
 def ensure_party(db: Session, host: User) -> Party:
     current = open_party(db)
     if current:
         maybe_close_voting(db, current)
         return current
+    field = _default_reference_fov(db, host)
     party = Party(
         host_user_id=host.id,
         status="voting",
@@ -75,6 +83,9 @@ def ensure_party(db: Session, host: User) -> Party:
         vote_closes_at=utcnow() + timedelta(hours=3),
         latitude=host.latitude,
         longitude=host.longitude,
+        reference_fov_snapshotted=True,
+        reference_fov_width=field[0] if field else None,
+        reference_fov_height=field[1] if field else None,
     )
     db.add(party)
     db.flush()
@@ -129,12 +140,14 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
 
+    field = reference_fov or _default_reference_fov(db, host)
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
                   vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
                   latitude=host.latitude, longitude=host.longitude,
                   discovery_radius_miles=discovery_radius_miles,
-                  reference_fov_width=reference_fov[0] if reference_fov else None,
-                  reference_fov_height=reference_fov[1] if reference_fov else None)
+                  reference_fov_snapshotted=True,
+                  reference_fov_width=field[0] if field else None,
+                  reference_fov_height=field[1] if field else None)
     db.add(party)
     db.flush()
     db.add(PartyMember(party_id=party.id, user_id=host.id, role="host", join_status="active"))

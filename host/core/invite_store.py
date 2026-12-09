@@ -8,6 +8,7 @@ same token after a restart, must see the rows written here.
 from __future__ import annotations
 
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -21,6 +22,8 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
 
 
 class SqliteInviteStore:
+    _stack_bind_lock = threading.Lock()
+
     def migrate_null_guest_expiry(self, session_days: int = 7) -> int:
         """Guest rows with no expiry are not forever. Give them a finite session."""
         from sqlalchemy import select
@@ -239,6 +242,9 @@ class SqliteInviteStore:
                 host = User(email="host@localhost", password_hash="!", display_name="Host", share_consent=True)
                 db.add(host)
                 db.flush()
+            from app.party_logic import _default_reference_fov
+
+            field = _default_reference_fov(db, host)
             now = datetime.now(timezone.utc)
             party = Party(
                 host_user_id=host.id,
@@ -247,6 +253,9 @@ class SqliteInviteStore:
                 vote_closes_at=now + timedelta(hours=12),
                 name=(name or "Star Party")[:80],
                 target_label=(target or None),
+                reference_fov_snapshotted=True,
+                reference_fov_width=field[0] if field else None,
+                reference_fov_height=field[1] if field else None,
             )
             db.add(party)
             db.flush()
@@ -308,6 +317,34 @@ class SqliteInviteStore:
             return len(rows)
         finally:
             db.close()
+
+    def live_host_party(self, party_id: int) -> Optional[dict]:
+        """Bind the Windows puller to a live party owned by the local host."""
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.engine.session import StackSession
+        from app.engine_routes import stacks_root
+        from app.models import Party, User
+        from app.party_logic import party_target_label
+
+        with session() as db:
+            row = db.execute(select(Party, User.display_name).join(User, User.id == Party.host_user_id).where(
+                Party.id == party_id, Party.status == "live", User.email == "host@localhost",
+            )).one_or_none()
+            if row is None:
+                return None
+            party, host_name = row
+            name = party.name or party.night_label
+            with self._stack_bind_lock:
+                stack_id = _stack_for_party(party.id)
+                if stack_id is None:
+                    stack_id = secrets.token_hex(6)
+                    stack = StackSession.create(stacks_root() / stack_id, name=name, session_id=stack_id, party_id=party.id)
+                    stack.join(str(party.host_user_id), host_name, host=True)
+            return {"id": party.id, "name": name, "target": party_target_label(db, party),
+                    "stack_id": stack_id, "status": "open", "members": 1, "subs": 0,
+                    "created_at": _epoch(party.created_at)}
 
     def latest_open_party(self) -> Optional[dict]:
         from sqlalchemy import select
