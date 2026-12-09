@@ -6,3 +6,9 @@ records thumbnail provenance and wide/detail mappings. Runtime files live under
 `backend/app/static/starboard`. The catalog concept is a design reference.
 The earlier M51 login video is a simulated animation with an illustrated still.
 Verified user captures continue to come from the existing party and library APIs.
+
+Volume 2 thumbnails originate from `design/starboard/visual_assets_vol2` on
+`design/starboard-kit` at `f94251f`. They are crops from a generated concept
+sheet and are credited to the supplied Starboard design kit. Both volumes are
+catalog illustrations and are labeled in party discovery, target selection,
+and voting.

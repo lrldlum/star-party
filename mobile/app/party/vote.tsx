@@ -1,3 +1,4 @@
+import { StarboardVote } from "../../src/StarboardVote";
 // The ballot for one voting party (/party/vote?id=N). Voting is optional: most parties start live on a picked target.
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
@@ -174,4 +175,8 @@ const styles = StyleSheet.create({
   link: { fontFamily: font.r, color: colors.teal, marginTop: 12 },
 });
 
-export default withV5(PartyVote, { art: "app" });
+const LegacyScreen = withV5(PartyVote, { art: "app" });
+
+export default function PartyScreen() {
+  return isDesktopHostShell() ? <StarboardVote /> : <LegacyScreen />;
+}

@@ -18,7 +18,11 @@ Baseline: `main` at `3bc056c7265c743844d61df724b28ac240bee9b8`. Design kit: `des
 
 ## 3. Create, join and voting
 
-Use `POST /api/parties`, access/policy PATCH, join and member review, target search/guess, nominations, votes, close-voting and veto. Keep all three visibility values (public, unlisted, invite), approval and role permissions. The backend already has a spectator role and capacity checks, while a first-class browse/watch experience and compatibility matching are absent. Radius and map-based discovery lack a matching list/filter contract. Validate the existing site/location privacy rules before adding discovery UI.
+Use `POST /api/parties`, access/policy PATCH, join and member review, target search/guess, nominations, votes, close-voting and veto. Keep all three visibility values (public, unlisted, invite), approval and role permissions. The backend has a spectator role and capacity checks. A standalone public watch view is outside this step.
+
+Starboard discovery uses `GET /api/parties/discover` with Discover, My Region, and My Matches views. Regional filtering uses a viewer's saved location and public party sites. The server groups both locations into quarter-degree cells and returns approximate distance bands. Invite-only and unlisted sites are excluded from distance calculations. Join details use `GET /api/parties/{id}/join-info`, which also omits site and rig data. Exact party sites in the room and forecast require active membership.
+
+The create wizard saves an optional public discovery radius. Smaller radii limit where a party is discoverable. Hosts and active members retain access, and direct invites follow the party's existing access policy. A host may select a saved imaging rig, which stores its optical field of view as the reference for that party. Matching compares the viewer's active rig with that reference, or with the host's active rig when no reference was selected. Concentric frames are compatible when their common area is at least half of their encompassing rectangle. A missing usable rig leaves compatibility unknown.
 
 ## 4. Equipment and folder picker
 
