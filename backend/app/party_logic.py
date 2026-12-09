@@ -123,14 +123,18 @@ def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -
 
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
                  vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None,
-                 access: dict | None = None) -> Party:
+                 access: dict | None = None, discovery_radius_miles: int | None = None,
+                 reference_fov: tuple[float, float] | None = None) -> Party:
     """A new party, alongside any others. With a target and no vote it goes live on that field at once;
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
 
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
                   vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
-                  latitude=host.latitude, longitude=host.longitude)
+                  latitude=host.latitude, longitude=host.longitude,
+                  discovery_radius_miles=discovery_radius_miles,
+                  reference_fov_width=reference_fov[0] if reference_fov else None,
+                  reference_fov_height=reference_fov[1] if reference_fov else None)
     db.add(party)
     db.flush()
     db.add(PartyMember(party_id=party.id, user_id=host.id, role="host", join_status="active"))
@@ -427,7 +431,7 @@ def note_master_updated(db: Session, target: Target) -> None:
 
 def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer: User | None,
                        array: dict | None = None, vetoed: bool = False) -> dict:
-    votes = db.scalar(select(func.count()).select_from(Vote).where(Vote.nomination_id == nomination.id)) or 0
+    votes = 0 if vetoed else db.scalar(select(func.count()).select_from(Vote).where(Vote.nomination_id == nomination.id)) or 0
     mine = None
     if viewer:
         mine = db.scalar(select(Vote.nomination_id).where(Vote.party_id == party.id, Vote.user_id == viewer.id))
@@ -445,7 +449,7 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
         "ra": nomination.ra,
         "dec": nomination.dec,
         "votes": int(votes),
-        "mine": mine == nomination.id,
+        "mine": not vetoed and mine == nomination.id,
         "suggested": nomination.user_id is None,
         "visibility": sky,
         "score": score,
@@ -542,6 +546,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "max_rigs": capacity_of(party),
         "imaging_rigs": imaging_count(db, party),
         "join_approval": needs_approval(party),
+        "discovery_radius_miles": party.discovery_radius_miles,
         "tie_break": terms["tie_break"],
         "session": terms["session"],
         "terms": terms,

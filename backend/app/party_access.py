@@ -12,10 +12,10 @@ import json
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
-from .models import FramingLock, Nomination, Party, PartyMember, PartyMessage, User, VoteVeto, utcnow
+from .models import FramingLock, Nomination, Party, PartyMember, PartyMessage, User, Vote, VoteVeto, utcnow
 
 VISIBILITIES = ("public", "invite", "unlisted")
 # Voters decide. Most votes win. A tie uses the scorer's guide (the /100), then the host's pick.
@@ -433,6 +433,9 @@ def record_veto(db: Session, party: Party, host: User, nomination: Nomination, r
     if nomination.party_id != party.id:
         raise ValueError("That target is not on this ballot.")
     row = VoteVeto(party_id=party.id, user_id=host.id, nomination_id=nomination.id, reason=text)
+    if nomination.id in vetoed_ids(db, party.id):
+        raise ValueError("This target has already been vetoed.")
+    db.execute(delete(Vote).where(Vote.party_id == party.id, Vote.nomination_id == nomination.id))
     db.add(row)
     db.add(PartyMessage(
         party_id=party.id, user_id=None, kind="system",

@@ -387,3 +387,31 @@ def _user(env, name: str) -> int:
     with Session() as db:
         from app.models import User
         return db.query(User).filter(User.display_name == name).one().id
+
+
+def test_veto_removes_only_votes_for_its_candidate_and_rejects_new_votes(env):
+    from sqlalchemy import select
+
+    from app.models import Vote
+
+    client, _old, auth, Session, _ = env
+    made = _voting(client, auth)
+    pid = made["id"]
+    first, second = [candidate["id"] for candidate in made["nominations"][:2]]
+    for name, nomination in (("Justin", first), ("Amy", first), ("Eve", second)):
+        assert client.post(f"/api/parties/{pid}/join", headers=auth[name]).status_code == 200
+        assert client.post(f"/api/parties/{pid}/votes", headers=auth[name],
+                           json={"nomination_id": nomination}).status_code == 200
+
+    veto = client.post(f"/api/parties/{pid}/veto", headers=auth["Justin"],
+                       json={"nomination_id": first, "reason": "Framing blocked tonight."})
+    assert veto.status_code == 200
+    assert veto.json()["tally"]["ballots"] == 1
+    assert next(row for row in veto.json()["nominations"] if row["id"] == first)["votes"] == 0
+    for name in ("Amy", "Eve"):
+        rejected = client.post(f"/api/parties/{pid}/votes", headers=auth[name], json={"nomination_id": first})
+        assert rejected.status_code == 409
+    with Session() as db:
+        assert list(db.scalars(select(Vote.nomination_id).where(Vote.party_id == pid))) == [second]
+    assert client.post(f"/api/parties/{pid}/votes", headers=auth["Amy"],
+                       json={"nomination_id": second}).json()["tally"]["ballots"] == 2

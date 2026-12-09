@@ -14,11 +14,19 @@ in the [asset attribution](../visual-assets.md).
 The approved collage covers creation and discovery. The kit's `05_vote.png`
 provides the separate ballot reference.
 
-Browser verification covered sign-in, catalog search and creation, invite
-approval, public listing, unlisted exclusion, private site redaction before
-approval, vote changes, host veto and closing voting. It also covered empty,
-loading, failed refresh, offline and stale states, one active sidebar item
-including Fields, keyboard focus, and horizontal fit at both widths. The
-text, muted and primary-button token pairs met 4.5:1 in both themes. The
-red captures used reduced-motion emulation and every captured pixel had
+Additional QA captures show the saved-rig [Equipment step](equipment-1440.png),
+approximate distance results in [My Region](join-region-1440.png), and active-rig
+framing matches in [My Matches](join-matches-1440.png).
+
+Browser verification covered the five-step wizard, saved discovery radius,
+reference-rig selection, invite approval, visibility filters, private site
+redaction, vote changes, clearing votes on veto, and rejecting votes on a
+vetoed candidate. The same-origin host remained reachable when Chromium
+reported `navigator.onLine` as false. A failed fetch displayed the offline
+state, and recovery refreshed the data.
+
+The checks also covered loading, empty and stale states, one active sidebar
+item including Fields, keyboard focus, and horizontal fit at both widths.
+The text, muted and primary-button token pairs met 4.5:1 in both themes.
+The red captures used reduced-motion emulation and every captured pixel had
 zero green and blue channel values.

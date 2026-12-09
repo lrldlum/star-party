@@ -275,7 +275,7 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-party-page > header { margin-bottom: 24px; }
 .sb-party-page > header p { margin-top: 8px; }
 .sb-party-page [role="alert"] { color: var(--sb-danger); }
-.sb-party-page input:not([type="radio"], [type="checkbox"]), .sb-party-page select {
+.sb-party-page input:not([type="radio"], [type="checkbox"], [type="range"]), .sb-party-page select {
   display: block;
   width: 100%;
   min-height: var(--sb-hit);
@@ -306,7 +306,7 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-party-panel .sb-button + .sb-button { margin-inline-start: 8px; }
 .sb-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   padding: 0;
   margin-block: 0 16px;
@@ -367,3 +367,11 @@ a.sb-card:hover { border-color: var(--sb-primary); }
   .sb-steps li { flex-direction: column; text-align: center; font-size: 12px; }
   .sb-target-art { width: 104px; }
 }
+
+
+.sb-party-page .sb-radius-label { display: flex; justify-content: space-between; gap: 8px; }
+.sb-radius-label output { color: var(--sb-primary); }
+.sb-party-page input[type="range"] { width: 100%; min-height: var(--sb-hit); margin: 0; accent-color: var(--sb-primary); }
+.sb-radius-ticks { display: flex; justify-content: space-between; color: var(--sb-muted); font-size: 12px; }
+.sb-location { margin-top: 8px; }
+.sb-party-panel select + .sb-button { margin-top: 12px; }

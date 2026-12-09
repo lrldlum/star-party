@@ -30,11 +30,11 @@ function Ballot({ id }: { id: string }) {
   const deadline = closes ? new Date(/(?:Z|[+-]\d\d:\d\d)$/i.test(closes) ? closes : closes + "Z") : null;
   const voting = party?.status === "voting";
   const expired = !!deadline && deadline.getTime() <= Date.now();
-  const canAct = voting && !expired && !data.error && !busy;
+  const canAct = voting && !expired && !busy;
   const hasVoted = party?.nominations.some((candidate) => candidate.mine);
 
   async function submit(endpoint: string, body: object | undefined, feedback: string, reset?: () => void) {
-    if (!canAct || !navigator.onLine) return;
+    if (!canAct) return;
     setBusy(true);
     setError("");
     setResult("");
