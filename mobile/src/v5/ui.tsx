@@ -131,7 +131,7 @@ export function ErrorRow({ text, testID }: { text: string; testID?: string }) {
 }
 
 export function Banner({ tone = "err", title, body, children, testID }: { tone?: "err" | "warn" | "acc"; title?: string; body?: string; children?: ReactNode; testID?: string }) {
-  const map = { err: [colors.errBg, colors.errLine, colors.err], warn: [colors.warnBg, "rgba(246,203,98,0.5)", colors.warn], acc: [colors.accBg, "rgba(98,214,190,0.45)", colors.acc] } as const;
+  const map = { err: [colors.errBg, colors.errLine, colors.err], warn: [colors.warnBg, "rgba(246,203,98,0.5)", colors.warn], acc: [colors.accBg, "rgba(61,130,115,0.45)", colors.acc] } as const;
   const [bgc, line, ink] = map[tone];
   return (
     <View style={[s.banner, { backgroundColor: bgc, borderColor: line }]} testID={testID}>

@@ -52,8 +52,7 @@ export default function RootLayout() {
         const applyNight = () => {
           let saved: string | null = null;
           try { saved = doc.defaultView.localStorage.getItem("sp-night"); } catch { /* private */ }
-          const hour = new Date().getHours();
-          doc.documentElement.classList.toggle("night", saved === "1" || (saved !== "0" && (hour >= 18 || hour < 6)));
+          doc.documentElement.classList.toggle("night", saved === "1");
         };
         applyNight();
         doc.addEventListener("keydown", (ev: KeyboardEvent) => {

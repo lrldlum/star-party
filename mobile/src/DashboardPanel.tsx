@@ -5,7 +5,7 @@ import { dashboardState, type DashboardRole, type DashboardView, type TelemetryP
 import { colors, font } from "./theme";
 
 const FILTER_COLOR: Record<string, string> = {
-  L: "#DCE6F0", R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#E0566A", OIII: "#62D6BE", OSC: "#F2A65E",
+  L: "#DCE6F0", R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#E0566A", OIII: "#62D6BE", OSC: "#644DC4",
   SII: "#C9B6FF", "UV/IR-cut": "#9DB8FF", "L-eXtreme": "#F7A8C8", Other: "#7F93A7",
 };
 
@@ -87,7 +87,7 @@ function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
 const styles = StyleSheet.create({
   tabs: { flexDirection: "row", gap: 4, padding: 4, borderRadius: 16, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair },
   tab: { flex: 1, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  tabOn: { backgroundColor: "rgba(242,166,94,0.16)", borderWidth: 1, borderColor: "rgba(242,166,94,0.35)" },
+  tabOn: { backgroundColor: "rgba(100,77,196,0.16)", borderWidth: 1, borderColor: "rgba(100,77,196,0.35)" },
   tabText: { color: colors.ink2, fontFamily: font.sb, fontSize: 14 },
   tabTextOn: { color: colors.pri },
   kpis: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

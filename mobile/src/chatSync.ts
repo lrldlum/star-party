@@ -77,7 +77,7 @@ export const lastId = (list: ChatMessage[]) => (list.length ? list[list.length -
 
 // ---- livestream look
 export const NAME_COLORS = ["#62D6BE", "#9DB8FF", "#F7A8C8", "#C9E36B", "#FFD57A", "#B79CFF", "#8FD3FF"];
-export const HOST_COLOR = "#F2A65E";
+export const HOST_COLOR = "#644DC4";
 
 /** Deterministic guest name colour (the host is always pri). */
 export function nameColor(userId: number | null | undefined, isHost: boolean): string {

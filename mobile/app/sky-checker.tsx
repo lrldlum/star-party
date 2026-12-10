@@ -60,7 +60,7 @@ function SkyChecker() {
             const v = n.hours.length ? nightVerdict(n.hours) : null;
             const on = i === day;
             return (
-              <Pressable key={n.date} onPress={() => setDay(i)} testID={`sky-day-${i}`} style={{ flex: 1, alignItems: "center", paddingVertical: 6, borderRadius: 13, backgroundColor: on ? (red ? "#1F0000" : "rgba(242,166,94,0.16)") : "transparent", borderWidth: on ? 1 : 0, borderColor: red ? "#FF0000" : "rgba(242,166,94,0.35)" }}>
+              <Pressable key={n.date} onPress={() => setDay(i)} testID={`sky-day-${i}`} style={{ flex: 1, alignItems: "center", paddingVertical: 6, borderRadius: 13, backgroundColor: on ? (red ? "#1F0000" : "rgba(100,77,196,0.16)") : "transparent", borderWidth: on ? 1 : 0, borderColor: red ? "#FF0000" : "rgba(100,77,196,0.35)" }}>
                 <Text style={{ color: on ? ink : muted, fontFamily: font.b, fontSize: 13 }}>{n.label}</Text>
                 <Text style={{ color: muted, fontFamily: font.b, fontSize: 10 }}>{v ? v.label : ""}</Text>
               </Pressable>

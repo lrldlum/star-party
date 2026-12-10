@@ -34,7 +34,7 @@ export function UploadStrip({ partyId, padLeft = 14, padRight = 12, onChevron, o
       <View style={[st.row, { paddingLeft: padLeft, paddingRight: padRight }]}>
       <Pressable style={st.body} onPress={() => (onTitle ? onTitle() : router.push("/asiair/transfer"))} testID="upload-strip-body">
         {m.height === 50 ? (
-          <View style={[st.lead, { backgroundColor: m.tone === "pri" ? "rgba(242,166,94,0.14)" : "rgba(255,255,255,0.06)" }]}>
+          <View style={[st.lead, { backgroundColor: m.tone === "pri" ? "rgba(100,77,196,0.14)" : "rgba(255,255,255,0.06)" }]}>
             <Icon name={m.state === "failed" ? "alertc" : m.state === "paused" ? "pause" : "upload"} size={16} color={tone} />
           </View>
         ) : null}

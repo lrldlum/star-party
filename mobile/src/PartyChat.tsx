@@ -446,7 +446,7 @@ const s = StyleSheet.create({
   msgRow: { flexDirection: "row", alignItems: "flex-start" },
   line: { flex: 1, fontSize: 15, lineHeight: 20, fontFamily: font.r, color: colors.ink },
   name: { fontFamily: font.b },
-  hostBadge: { borderWidth: 1, borderColor: "rgba(242,166,94,0.5)", borderRadius: 4, paddingHorizontal: 4, height: 15, justifyContent: "center", marginRight: 5, marginTop: 2.5 },
+  hostBadge: { borderWidth: 1, borderColor: "rgba(100,77,196,0.5)", borderRadius: 4, paddingHorizontal: 4, height: 15, justifyContent: "center", marginRight: 5, marginTop: 2.5 },
   hostBadgeText: { color: colors.pri, fontSize: 9.5, lineHeight: 12, fontFamily: font.xb, letterSpacing: 0.4 },
   deleted: { fontStyle: "italic", color: colors.ink3 },
   sysRow: { flexDirection: "row", gap: 6, alignItems: "flex-start" },

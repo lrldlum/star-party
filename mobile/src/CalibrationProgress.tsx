@@ -53,7 +53,7 @@ export function CalibrationProgress({ kind, uploaded, total, mb, filter, events,
 const st = StyleSheet.create({
   card: { backgroundColor: colors.surf, borderBottomWidth: 1, borderBottomColor: colors.line, paddingBottom: 10 },
   top: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 8 },
-  ico: { width: 30, height: 30, borderRadius: 9, backgroundColor: "rgba(242,166,94,0.14)", alignItems: "center", justifyContent: "center" },
+  ico: { width: 30, height: 30, borderRadius: 9, backgroundColor: "rgba(100,77,196,0.14)", alignItems: "center", justifyContent: "center" },
   title: { color: colors.ink, fontFamily: font.b, fontSize: 14.5 },
   sub: { color: colors.ink3, fontFamily: font.r, fontSize: 12 },
   chev: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: colors.line2, alignItems: "center", justifyContent: "center" },

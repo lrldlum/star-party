@@ -27,7 +27,7 @@ function AsiairTransfer() {
         <View style={styles.card} testID="job-card">
           <Text style={styles.stepTitle}>{p.done ? "Upload finished" : s.job.phase === "paused" ? "Upload paused" : "Uploading to the party"} · {p.percent}%</Text>
           <Text style={styles.mutedSmall}>{p.label} · {p.copied} of {p.total} copied off the ASIAIR</Text>
-          <View style={{ height: 8, backgroundColor: "#16283a", borderRadius: 4, marginTop: 8, overflow: "hidden" }}>
+          <View style={{ height: 8, backgroundColor: "#1E2A3D", borderRadius: 4, marginTop: 8, overflow: "hidden" }}>
             <View style={{ width: `${p.percent}%`, height: 8, backgroundColor: p.failed ? colors.rose : colors.teal }} />
           </View>
           {s.job.pausedReason ? <Text style={styles.error}>{s.job.pausedReason}</Text> : null}
@@ -44,7 +44,7 @@ function AsiairTransfer() {
       <View style={styles.card}>
         <Text style={styles.stepTitle}>{t.active ? `Copying ${t.fileIndex + 1} of ${t.fileCount}` : "Copy from ASIAIR"}</Text>
         <Text style={styles.mutedSmall}>{t.current ?? "Idle"}</Text>
-        <View style={{ height: 8, backgroundColor: "#16283a", borderRadius: 4, marginTop: 8, overflow: "hidden" }}>
+        <View style={{ height: 8, backgroundColor: "#1E2A3D", borderRadius: 4, marginTop: 8, overflow: "hidden" }}>
           <View style={{ width: `${t.active ? pct : 0}%`, height: 8, backgroundColor: colors.teal }} />
         </View>
         <Text style={styles.mutedSmall}>{t.active ? `${(t.bytes / 1048576).toFixed(1)} of ${(t.total / 1048576).toFixed(1)} MB` : ""}</Text>

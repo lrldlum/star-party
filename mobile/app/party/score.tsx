@@ -107,7 +107,7 @@ const st = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   card: { borderRadius: 18, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, padding: 14, overflow: "hidden" },
   name: { color: colors.ink, fontFamily: font.b, fontSize: 19 },
-  host: { color: colors.pri, fontFamily: font.b, fontSize: 10.5, borderWidth: 1, borderColor: "rgba(242,166,94,0.6)", borderRadius: 5, paddingHorizontal: 5, overflow: "hidden" },
+  host: { color: colors.pri, fontFamily: font.b, fontSize: 10.5, borderWidth: 1, borderColor: "rgba(100,77,196,0.6)", borderRadius: 5, paddingHorizontal: 5, overflow: "hidden" },
   rankChip: { color: colors.acc, fontFamily: font.b, fontSize: 11, backgroundColor: colors.accBg, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2, overflow: "hidden", marginLeft: "auto" },
   rig: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, marginTop: 2 },
   pts: { color: colors.pri, fontFamily: font.xb, fontSize: 34, marginTop: 10 },

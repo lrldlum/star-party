@@ -19,7 +19,7 @@ export function CompareSlider({ left, right, leftLabel, rightLabel, width, heigh
   const xRef = useRef(x);
   const img: StyleProp<ImageStyle> = { position: "absolute", left: 0, top: 0, width, height };
   return (
-    <View style={{ width, height, overflow: "hidden", backgroundColor: "#03080d" }} testID={testID} {...pan.panHandlers}>
+    <View style={{ width, height, overflow: "hidden", backgroundColor: "#080C16" }} testID={testID} {...pan.panHandlers}>
       {right ? <Image source={{ uri: right, headers }} style={img} resizeMode="cover" /> : null}
       <View style={{ position: "absolute", left: 0, top: 0, width: x, height, overflow: "hidden" }}>
         {left ? <Image source={{ uri: left, headers }} style={img} resizeMode="cover" /> : null}
