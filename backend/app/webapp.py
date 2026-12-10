@@ -46,6 +46,8 @@ DESKTOP_STYLE = (
     NIGHT_IMAGE_FILTER +
     '<link id="starparty-desktop" rel="stylesheet" href="/static/starboard/starboard.css">'
     '<meta name="starparty-desktop" content="desktop">'
+    # The local host relays SMB for the ASIAIR connect/browse screens (host/core/smb_bridge.py).
+    '<meta name="starparty-smb-bridge" content="same-origin">'
     '<script>window.__STARPARTY_DESKTOP__=true</script>'
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
     'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'

@@ -146,3 +146,8 @@ def test_unknown_browser_paths_get_the_app_but_api_keeps_json_404(tmp_path, monk
     assert c.get("/_expo/static/js/web/missing.js").status_code == 404
     assert c.get("/robots.txt").status_code == 404
     assert c.post("/no-such-page").status_code in (404, 405)
+
+
+def test_desktop_page_enables_the_local_smb_bridge_marker():
+    from app.webapp import DESKTOP_STYLE
+    assert '<meta name="starparty-smb-bridge" content="same-origin">' in DESKTOP_STYLE
