@@ -113,7 +113,7 @@ def _background_ratios(frame: np.ndarray, y: int, x: int, half: int = 6) -> tupl
 
 def test_a_chromatic_gradient_stays_neutral_after_the_chain():
     """Fail-before: a 5% colour gradient becomes corner blotches and a clipped channel.
-    Pass-after: background R/G and B/G stay within 3% at the centre and the corners.
+    Pass-after: background R/G and B/G stay within 0.5% at the centre and the corners.
     """
     h, w = 160, 200
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)

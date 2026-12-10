@@ -20,6 +20,12 @@ export function bindLiveView() {
   byId("pp-deconv").addEventListener("change", () => saveSteps());
   byId("pp-deconv-strength").addEventListener("input", () => { byId("pp-deconv-strength").dataset.dirty = "1"; });
   byId("pp-deconv-strength").addEventListener("change", () => saveSteps());
+  byId("pp-stars").addEventListener("change", () => saveSteps());
+  byId("pp-stars-strength").addEventListener("input", () => { byId("pp-stars-strength").dataset.dirty = "1"; });
+  byId("pp-stars-strength").addEventListener("change", () => saveSteps());
+  byId("pp-noise").addEventListener("change", () => saveSteps());
+  byId("pp-noise-strength").addEventListener("input", () => { byId("pp-noise-strength").dataset.dirty = "1"; });
+  byId("pp-noise-strength").addEventListener("change", () => saveSteps());
   byId("pp-gradient").addEventListener("change", () => saveSteps());
   byId("pp-gradient-strength").addEventListener("input", () => { byId("pp-gradient-strength").dataset.dirty = "1"; });
   byId("pp-gradient-strength").addEventListener("change", () => saveSteps());
@@ -39,6 +45,14 @@ export function paintLiveView(settings) {
   if (!settings) return;
   applyView(settings);
   if (settings.steps) fillPostprocess(settings);
+  const note = byId("postprocess-skip");
+  if (!note) return;
+  const skipped = Array.isArray(settings.skipped) ? settings.skipped : [];
+  const parts = [];
+  if (skipped.length) parts.push("Skipped " + skipped.join(", "));
+  if (settings.low_samples) parts.push("Background fit used few sky samples");
+  note.textContent = parts.join(". ");
+  note.hidden = parts.length === 0;
 }
 
 async function loadPostprocess() {
@@ -56,6 +70,8 @@ function fillPostprocess(settings) {
   const gradient = steps.gradient || {};
   const colorcal = steps.colorcal || {};
   const deconv = steps.deconv || {};
+  const stars = steps.star_reduction || {};
+  const noise = steps.noise || {};
   applyView(settings);
   setCheck("pp-stretch", !!stretch.enabled);
   setCheck("pp-arcsinh", !!stretch.arcsinh);
@@ -64,6 +80,10 @@ function fillPostprocess(settings) {
   setNumber("pp-colorcal-strength", colorcal.strength, "1");
   setCheck("pp-deconv", !!deconv.enabled);
   setNumber("pp-deconv-strength", deconv.strength, "0.6");
+  setCheck("pp-stars", !!stars.enabled);
+  setNumber("pp-stars-strength", stars.strength, "0.5");
+  setCheck("pp-noise", !!noise.enabled);
+  setNumber("pp-noise-strength", noise.strength, "0.3");
   setCheck("pp-gradient", !!gradient.enabled);
   setNumber("pp-gradient-strength", gradient.strength, "1");
 }
@@ -85,6 +105,8 @@ function saveSteps() {
   byId("pp-saturation").dataset.dirty = "0";
   byId("pp-colorcal-strength").dataset.dirty = "0";
   byId("pp-deconv-strength").dataset.dirty = "0";
+  byId("pp-stars-strength").dataset.dirty = "0";
+  byId("pp-noise-strength").dataset.dirty = "0";
   byId("pp-gradient-strength").dataset.dirty = "0";
   savePostprocess({
     steps: {
@@ -100,6 +122,14 @@ function saveSteps() {
       deconv: {
         enabled: byId("pp-deconv").checked,
         strength: Number(byId("pp-deconv-strength").value),
+      },
+      star_reduction: {
+        enabled: byId("pp-stars").checked,
+        strength: Number(byId("pp-stars-strength").value),
+      },
+      noise: {
+        enabled: byId("pp-noise").checked,
+        strength: Number(byId("pp-noise-strength").value),
       },
       gradient: {
         enabled: byId("pp-gradient").checked,

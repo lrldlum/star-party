@@ -391,6 +391,14 @@ def test_unfittable_background_is_skipped_with_a_reason():
     assert "too few sky samples" in str(chain.get("reason"))
 
 
+def test_uint8_preview_turns_nan_into_black():
+    from app.engine.outputs import to_uint8
+    raw = np.array([0.0, 0.5, np.nan, 2.0], np.float32)
+    out = to_uint8(raw)
+    assert out.dtype == np.uint8
+    assert out.tolist() == [0, 128, 0, 255]
+
+
 def test_linear_copy_is_float32_and_keeps_nodata(tmp_path):
     image = np.full((80, 90, 3), 12.0, np.float32)
     path = _write_running(tmp_path, image)

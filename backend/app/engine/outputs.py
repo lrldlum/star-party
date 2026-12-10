@@ -73,7 +73,8 @@ def to_uint16(display: np.ndarray) -> np.ndarray:
 
 
 def to_uint8(display: np.ndarray) -> np.ndarray:
-    return np.round(np.clip(display, 0, 1) * 255.0).astype(np.uint8)
+    shown = np.nan_to_num(np.asarray(display), nan=0.0, posinf=1.0, neginf=0.0)
+    return np.round(np.clip(shown, 0, 1) * 255.0).astype(np.uint8)
 
 
 def write_png16(path, display: np.ndarray) -> Path:

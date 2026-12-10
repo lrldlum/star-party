@@ -73,6 +73,7 @@
           <p id="stack-empty">Waiting for the first frames.</p>
           <h3 id="postprocess-heading">Live view</h3>
           <p id="postprocess-note">Raw is the stack itself. Processed is a separate picture, so the stack is left as it is.</p>
+          <p id="postprocess-skip" class="warn" hidden></p>
           <div class="choices" id="live-view-choices">
             <button type="button" id="live-view-raw" class="on">Raw</button>
             <button type="button" id="live-view-processed">Processed</button>
@@ -99,6 +100,18 @@
           </div>
           <label for="pp-deconv-strength">Deconvolution strength</label>
           <input id="pp-deconv-strength" type="number" min="0" max="1" step="0.05" value="0.6">
+          <div class="toggle-row">
+            <input id="pp-stars" type="checkbox">
+            <label for="pp-stars">Star reduction</label>
+          </div>
+          <label for="pp-stars-strength">Star reduction strength</label>
+          <input id="pp-stars-strength" type="number" min="0" max="1" step="0.05" value="0.5">
+          <div class="toggle-row">
+            <input id="pp-noise" type="checkbox">
+            <label for="pp-noise">Background noise reduction</label>
+          </div>
+          <label for="pp-noise-strength">Noise reduction strength</label>
+          <input id="pp-noise-strength" type="number" min="0" max="1" step="0.05" value="0.3">
           <div class="toggle-row">
             <input id="pp-gradient" type="checkbox">
             <label for="pp-gradient">Background extraction</label>

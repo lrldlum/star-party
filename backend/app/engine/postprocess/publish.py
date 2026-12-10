@@ -141,6 +141,9 @@ def publish_processed(root: Path, *, settings: dict | None = None, force: bool =
         "error": None,
         "steps": [row.get("name") for row in report.get("steps") or []],
         "skipped": [row.get("name") for row in report.get("steps") or [] if row.get("skipped")],
+        "low_samples": bool(report.get("low_samples")) or any(
+            (row.get("detail") or {}).get("low_samples") for row in report.get("steps") or []
+        ),
     }
     _write_state(root, fresh)
     return {"ran": True, "version": version, "seconds": report.get("seconds"), "kept": False}
