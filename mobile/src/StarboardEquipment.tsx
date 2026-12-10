@@ -63,6 +63,8 @@ export function StarboardEquipment() {
           </div>
           <div className="sb-equipment-actions">
             <Link className="sb-button" aria-label={`Edit ${rig.name}`} href={{ pathname: "/profile/rig", params: { id: rig.id, from: "equipment" } }}>Edit</Link>
+            <Link className="sb-button" aria-label={`Set calibration for ${rig.name}`}
+              href={{ pathname: "/profile/rig", params: { id: rig.id, from: "equipment", calibration: "1" } }}>Calibration</Link>
             {!rig.is_default && <button className="sb-button" disabled={pending} onClick={() => change(rig.id, "default")}>Set default</button>}
             <button className="sb-button" disabled={pending} onClick={() => change(rig.id, "duplicate")}>Duplicate</button>
             {rig.photo && <button className="sb-button" disabled={pending} onClick={() => change(rig.id, "photo")}>Remove photo</button>}
@@ -77,7 +79,7 @@ export function StarboardEquipment() {
           </div>}
         </article>)}
       </section>
-      {localHost ? <HostFolderPicker /> : <section className="sb-equipment-panel" aria-labelledby="equipment-asiair">
+      {localHost ? <HostFolderPicker rigId={rigs?.find((rig) => rig.is_default)?.id} /> : <section className="sb-equipment-panel" aria-labelledby="equipment-asiair">
         <h2 id="equipment-asiair">ASIAIR</h2>
         <p>Star Party reads frames from your ASIAIR during the upload setup.</p>
         <Link className="sb-button" href={{ pathname: "/asiair", params: { setup: "1" } }}>Upload setup</Link>
@@ -106,7 +108,7 @@ const statusText = {
   reconnecting: "Reconnecting…", error: "Connection unavailable",
 };
 
-function HostFolderPicker() {
+function HostFolderPicker({ rigId }: { rigId?: number }) {
   const [status, setStatus] = useState<HostStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [parties, setParties] = useState<PartySummary[]>([]);
@@ -198,6 +200,11 @@ function HostFolderPicker() {
       {status.folders === null && <p role="status">Reading folders…</p>}
       {status.folders?.length === 0 && <p>No light folders found on this drive.</p>}
     </>}
+    {activeParty && rigId && <div className="sb-equipment-actions">
+      <Link className="sb-button" href={{ pathname: "/profile/rig", params: { id: rigId, from: "equipment", calibration: "1" } }}>
+        Calibration for this session
+      </Link>
+    </div>}
     {status && <div className="sb-equipment-transfer">
       <h3>Transfers</h3>
       <p>{status.frames_pulled} copied · {status.frames_queued} queued · {status.frames_uploaded} sent</p>

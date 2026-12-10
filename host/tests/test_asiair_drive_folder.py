@@ -291,3 +291,41 @@ def test_no_asiair_thread_is_left_after_the_previous_test():
 
     alive = [thread for thread in threading.enumerate() if thread.name == "asiair" and thread.is_alive()]
     assert alive == []
+
+
+def test_calibration_browse_and_read_stays_in_the_chosen_folder(tmp_path):
+    import numpy as np
+    from astropy.io import fits
+    import pytest
+
+    from host.asiair.manual_calibration import frame_reader, list_frames
+
+    root = "Autorun/Flat"
+    selected = tmp_path / root / "Ha"
+    selected.mkdir(parents=True)
+    frame = selected / "flat.fit"
+    fits.writeto(frame, np.ones((8, 8), dtype=np.uint16),
+                 fits.Header({"FILTER": "Ha", "DATE-OBS": "2026-12-08T20:00:00", "EXPTIME": 1.2}))
+    before = frame.read_bytes()
+    excluded = tmp_path / root / "Windows"
+    excluded.mkdir()
+    (excluded / "private.fit").write_bytes(before)
+    link = selected / "link.fit"
+    try:
+        link.symlink_to(excluded / "private.fit")
+    except OSError:
+        pass  # Windows accounts without symlink permission still exercise the directory allow-list.
+
+    share = DirShare(tmp_path)
+    assert list_frames(share, "flat") == [{
+        "root": root, "path": root + "/Ha/flat.fit", "name": "flat.fit", "size": len(before),
+        "filter": "Ha", "date": "2026-12-08T20:00:00", "exposure": 1.2,
+    }]
+    opened, size = frame_reader(share, "flat", root, root + "/Ha/flat.fit")
+    with opened:
+        assert opened.read() == before
+    assert size == len(before) and frame.read_bytes() == before
+    with pytest.raises(ValueError):
+        frame_reader(share, "flat", root, root + "/Windows/private.fit")
+    with pytest.raises(FileNotFoundError):
+        frame_reader(share, "flat", root, root + "/Ha/link.fit")

@@ -9,6 +9,7 @@ export type UploadJob = {
   id: string;
   partyId: string;
   stackId: string;
+  rigId?: number;
   stackName: string | null;
   files: JobFile[];
   copied: string[]; // sync keys copied to the phone

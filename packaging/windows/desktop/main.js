@@ -326,6 +326,7 @@ async function boot() {
     const token = await signIn(origin);
     await injectSession(origin, token);
     createTray();
+    require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, origin);
     await win.loadURL(origin + "/dashboard");
     win.setTitle("Star Party");
   } catch {

@@ -17,7 +17,7 @@ import { reducedFits, retryingReader } from "../quickPreview";
 import { newSubs, startWatch, WatchState } from "../watch";
 import { LiveWatcher } from "../live";
 import { AsiairSync, Outcome, subKey, verifyLocalCopy } from "../sync";
-import { frameTypeOfPath, tagFlatDarks } from "../names";
+import { frameTypeOfPath, tagFlatDarks, type CalibrationKind } from "../names";
 import { applySession, frameKey, framesAfterStart, probeShareNames, whenCaptured } from "../sessionPick";
 
 /** Paths of Bias_/Dark_ frames on this ASIAIR that are flat darks (tagFlatDarks at the last listing). */
@@ -63,7 +63,7 @@ export type AsiairState = {
   progress: JobProgress | null;
   appState: AppStateStatus;
   /** Live folder watch started by Join party: new light subs after go-live are copied and uploaded. */
-  watch: (WatchState & { partyId: string; stackId: string }) | null;
+  watch: (WatchState & { partyId: string; stackId: string; rigId?: number }) | null;
   /** The file being sent to the server right now: bytes up so far and MB/s. */
   upload: { name: string; frameType: string; sent: number; total: number; mbps: number | null; startedAt: number } | null;
 };
@@ -120,6 +120,13 @@ async function remember(frames: { name: string; size: number; mtime?: number; ca
   const seen = await seenKeys();
   for (const frame of frames) seen.add(frameKey(frame));
   await setAsiairSeen([...seen]).catch(() => {});
+}
+
+function safeCalibrationPath(sub: RemoteSub) {
+  return sub.path.startsWith(sub.root + "/") &&
+    sub.path.split("/").every((part) => part && part.trim() === part && !part.startsWith(".") &&
+      !part.endsWith(".") && !/[\\:%\x00-\x1f]/.test(part) &&
+      !/^(windows|system32|syswow64|program files( \(x86\))?|programdata|appdata|system volume information|\$recycle\.bin)$/i.test(part));
 }
 
 let conn: AsiairConnection | null = null;
@@ -352,7 +359,7 @@ async function readHeaderText(sub: RemoteSub): Promise<string | null> {
 }
 
 /** Ask the server to calibrate with this member's matching saved masters (QA 263bb4b P2-2a). Returns the kinds it took. */
-async function reuseSavedMasters(stackId: string, light: RemoteSub, o: { flats: boolean; darks: boolean }): Promise<string[]> {
+async function reuseSavedMasters(stackId: string, light: RemoteSub, o: { flats: boolean; darks: boolean; rigId?: number | null }): Promise<string[]> {
   const t0 = Date.now();
   const header = await readHeaderText(light);
   if (!header) return [];
@@ -361,7 +368,7 @@ async function reuseSavedMasters(stackId: string, light: RemoteSub, o: { flats: 
   // the flats on the server, not to this light.
   const kinds = [...new Set([...(o.darks ? ["dark", "bias"] : []), ...(o.flats ? ["flat", "bias"] : [])])];
   try {
-    const r = await streamHttp("POST", `/api/stacks/${stackId}/calibration/reuse`, { json: { rig: "asiair", header, kinds }, timeoutMs: 20000 });
+    const r = await streamHttp("POST", `/api/stacks/${stackId}/calibration/reuse`, { json: { rig: "asiair", rig_id: o.rigId, header, kinds }, timeoutMs: 20000 });
     const reused: string[] = r.status === 200 && Array.isArray(r.body?.reused) ? r.body.reused.filter((k: string) => kinds.includes(k)) : [];
     diag("calibration_reused", { stackId, file: light.name, reused, from: r.body?.from ?? null, status: r.status, ms: Date.now() - t0 });
     return reused;
@@ -421,7 +428,7 @@ function getSync(): AsiairSync {
         if (live && (from === 0 || live.stream.broken || live.stream.bytesRead !== from)) { live.stream.abort("read restarted"); streams.delete(key); }
         if (!streams.has(key) && from === 0 && (sub.frameType ?? "light") === "light" && stackId && activeStreams() < MAX_STREAMS) {
           streams.set(key, { jobId: state.job?.id, at: Date.now(), stream: new LightStream(streamHttp, stackId,
-            { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair", jobId: state.job?.id },
+            { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair", rigId: state.job?.rigId ?? state.watch?.rigId, jobId: state.job?.id },
             { onSent: (sent, total) => set({ upload: { name: sub.name, frameType: "light", sent, total, mbps: null, startedAt: readStart?.at ?? Date.now() } }) }) });
           diag("stream_start", { jobId: state.job?.id, file: sub.name, total: sub.size });
           const stopped = interleaving ? 0 : queue?.preemptCalibration() ?? 0; // interleaved: calibration shares the uplink
@@ -450,7 +457,7 @@ function getSync(): AsiairSync {
         const st = streams.get(entry.key);
         const untrack = () => { if (st && streams.get(entry.key) === st) streams.delete(entry.key); };
         const x = { sourceKey: entry.key, localPath: entry.localPath!, filename: sub.name, stackId, rig: "asiair",
-          frameType: sub.frameType ?? "light", jobId: job?.id, bytes: entry.size ?? sub.size } as const;
+          frameType: sub.frameType ?? "light", rigId: job?.rigId ?? state.watch?.rigId, jobId: job?.id, bytes: entry.size ?? sub.size } as const;
         if (st && !st.stream.broken) {
           const local = entry.localPath!;
           if (expoSink.readRange) st.stream.setLocal((o, n) => expoSink.readRange!(local, o, n)); // a spilled stream sends the rest from here
@@ -698,7 +705,7 @@ export const asiair = {
       const frameType = frameTypeOfPath(e.path, flatDarkPaths);
       if (!frameType) continue;
       await q.enqueue({ sourceKey: e.key, localPath: e.localPath, filename: e.path.split("/").pop()!, stackId: stack.id, rig: "asiair",
-        frameType, jobId: state.job && state.job.stackId === stack.id && state.job.files.some((f) => f.key === e.key) ? state.job.id : undefined,
+        frameType, rigId: rigId ?? undefined, jobId: state.job && state.job.stackId === stack.id && state.job.files.some((f) => f.key === e.key) ? state.job.id : undefined,
         bytes: e.size });
     }
     q.pump();
@@ -744,27 +751,59 @@ export const asiair = {
     }
   },
 
+  async calibrationFrames(kind: CalibrationKind, share: string): Promise<RemoteSub[]> {
+    const frames = state.calibration[kind].filter((sub) => sub.share === share && safeCalibrationPath(sub));
+    if (conn) await readHeaders(conn, frames.filter((sub) => !sub.headerRead)).catch(() => {});
+    return frames;
+  },
+
+  async readCalibration(kind: CalibrationKind, sub: RemoteSub): Promise<Blob> {
+    const connection = conn;
+    if (!connection || !state.calibration[kind].includes(sub) || !safeCalibrationPath(sub)) {
+      throw new Error("Choose a frame inside a listed ASIAIR folder.");
+    }
+    if (sub.size <= 0 || sub.size > 128 * 1024 * 1024) throw new Error("Choose files of up to 128 MiB.");
+    return connection.withTree(sub.share, async (tree) => {
+      const handle = await tree.openRead(sub.path);
+      try {
+        const parts: ArrayBuffer[] = [];
+        let offset = 0;
+        while (offset < sub.size) {
+          const bytes = await handle.read(offset, Math.min(1024 * 1024, sub.size - offset));
+          if (bytes.length === 0) throw new Error("The ASIAIR file changed. Refresh the listing and select it again.");
+          parts.push(new Uint8Array(bytes).buffer);
+          offset += bytes.length;
+        }
+        return new Blob(parts);
+      } finally {
+        await handle.close();
+      }
+    });
+  },
+
   /**
    * Wizard's last step: join the party and its stack, then copy + upload in the background.
    * Returns once the job is set up; screens can go back, close or open live view while it runs.
    */
-  async startUploadJob(o: { partyId: string; partyName?: string; rigId?: number | null; sourceKeys: string[]; lights: RemoteSub[]; flats: boolean; darks: boolean; watch?: boolean }) {
+  async startUploadJob(o: { partyId: string; partyName?: string; rigId?: number | null; sourceKeys: string[]; lights: RemoteSub[]; flats: boolean; darks: boolean; watch?: boolean; manualKinds?: CalibrationKind[] }) {
     if (!conn) throw new Error("Connect to the ASIAIR first");
     await api(`/api/parties/${encodeURIComponent(o.partyId)}/join`, { method: "POST" });
     const stack = await this.usePartyStack(o.partyId, o.partyName, o.rigId ?? null);
     // Exactly the subs ticked in the picker, plus a capped, matching set of the chosen calibration.
     let cal = calibrationPlan(state.calibration, o.lights, { flats: o.flats, darks: o.darks }).files;
+    cal = cal.filter((frame) => !frame.frameType || frame.frameType === "light" || !o.manualKinds?.includes(frame.frameType));
     // A Dark_ frame the plan gave back to the darks (it matches these lights) uploads as a dark (QA P3-D).
     for (const f of cal) if (f.frameType === "dark") flatDarkPaths.delete(f.path);
     // QA 263bb4b P2-2a: masters this member already has from an earlier party that match these lights (camera, gain,
     // binning, dark exposure, sensor temperature within 2 C; flats: same night and filter) calibrate from the first
     // light, and those frames are not copied again (0 s of ASIAIR reading).
-    const reusedCalibration = (o.flats || o.darks) && o.lights.length ? await reuseSavedMasters(stack.id, o.lights[0], { flats: o.flats, darks: o.darks }) : [];
+    const reusedCalibration = (o.flats || o.darks) && o.lights.length ? await reuseSavedMasters(stack.id, o.lights[0], { flats: o.flats, darks: o.darks, rigId: o.rigId }) : [];
     if (reusedCalibration.length) cal = cal.filter((f) => !reusedCalibration.includes(f.frameType ?? ""));
     const subs = uploadOrder([...cal, ...o.lights]);
     const job: UploadJob = {
       id: `job-${Date.now().toString(36)}`, partyId: o.partyId, stackId: stack.id, stackName: stack.name ?? null,
       files: subs.map((s) => ({ key: subKey(s), name: s.name, frameType: s.frameType ?? "light" })),
+      rigId: o.rigId ?? undefined,
       copied: [], copyFailed: [], phase: "copying", startedAt: Date.now(), pausedReason: null,
       ...(reusedCalibration.length ? { reusedCalibration } : {}),
     };
@@ -787,7 +826,7 @@ export const asiair = {
       const start = state.partyStartMs;
       const baseline = start ? present.filter((s) => whenCaptured(s) <= start) : present;
       const sources = o.sourceKeys.length ? o.sourceKeys : state.sources.map((x) => x.key);
-      set({ watch: { ...startWatch(baseline, sources), partyId: o.partyId, stackId: stack.id } });
+      set({ watch: { ...startWatch(baseline, sources), partyId: o.partyId, stackId: stack.id, rigId: o.rigId ?? undefined } });
       scheduleWatch(1000);
     }
     void runJob();
@@ -929,7 +968,7 @@ async function tickWatchOnce() {
         if (r.entry?.state !== "done" || !r.entry.localPath) continue; // still being written: next pass
         added.push(r.sub);
         await q.enqueue({ sourceKey: subKey(r.sub), localPath: r.entry.localPath, filename: r.sub.name, stackId: w.stackId, rig: "asiair",
-          frameType: "light", jobId: state.job?.id });
+          frameType: "light", rigId: w.rigId, jobId: state.job?.id });
       }
       if (added.length && state.job && state.job.stackId === w.stackId) {
         const have = new Set(state.job.files.map((f) => f.key));
@@ -1039,7 +1078,7 @@ async function runJobOnce() {
             if (!copied.has(key)) {
               // "already on the phone" never fires onFileDone: queue it here.
               await q.enqueue({ sourceKey: key, localPath: r.entry.localPath, filename: r.sub.name, stackId: job.stackId, rig: "asiair",
-                frameType: r.sub.frameType ?? "light", jobId: job.id, bytes: r.entry.size ?? r.sub.size });
+                frameType: r.sub.frameType ?? "light", rigId: job.rigId, jobId: job.id, bytes: r.entry.size ?? r.sub.size });
             }
             copied.add(key);
           } else {

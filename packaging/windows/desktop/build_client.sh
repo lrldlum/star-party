@@ -16,8 +16,9 @@ fi
 STAGE="$HERE/client-stage"
 rm -rf "$STAGE" client-unpacked
 mkdir -p "$STAGE"
-cp client.js client-main.js client-preload.js shell.js runtime.js overlay.js starparty.ico starparty.png "$STAGE/"
+cp client.js client-main.js client-preload.js preload.js calibration-picker.js shell.js runtime.js overlay.js starparty.ico starparty.png "$STAGE/"
 node overlay.js "$ROOT" "$STAGE/overlay"
+bash stage_calibration_deps.sh "$STAGE/overlay"
 mkdir -p "$STAGE/webapp"
 cp -a "$ROOT/backend/app/static/webapp/." "$STAGE/webapp/"
 cat > "$STAGE/package.json" << 'EOF'
