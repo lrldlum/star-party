@@ -25,12 +25,7 @@ function boot() {
     const next = takeFragmentKey();
     if (next) unlock(next);
   });
-  window.addEventListener("keydown", (event) => {
-    if (event.key === "n" || event.key === "N") {
-      if (event.target && /input|textarea|select/i.test(event.target.tagName)) return;
-      toggleNight();
-    }
-  });
+  // No global keyboard shortcuts: typing only ever types. Night mode is the dimmer/Profile control.
   bindInvites();
   document.querySelectorAll("#checklist a").forEach((link) => {
     link.addEventListener("click", () => {

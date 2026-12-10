@@ -1115,6 +1115,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         state.asiair.stop()
         return _asiair_body(state)
 
+    from host.core.smb_bridge import register as _register_smb_bridge
+    _register_smb_bridge(app)
+
     @app.get("/host/api/asiair")
     def asiair_status(request: Request):
         _require_admin(state, request)
