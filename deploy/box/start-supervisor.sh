@@ -6,6 +6,9 @@ ASTRO=${ASTRO:-/workspace/astro}
 export TZ=UTC
 OPS="$(cd "$(dirname "$0")" && pwd)"
 "$OPS/ensure-packages.sh" || echo "ensure-packages failed; supervisor will retry"
+# Load persisted images if a box replace wiped /var/lib/docker. Safe when the supervisor is already running
+# (the 10-minute watch calls this script). Does nothing if the tags are already present.
+"$OPS/ensure-images.sh" || echo "ensure-images failed; supervisor will retry"
 if [ -f "$ASTRO/supervisor.pid" ] && kill -0 "$(cat "$ASTRO/supervisor.pid")" 2>/dev/null; then
   echo "supervisor already running (pid $(cat "$ASTRO/supervisor.pid"))"; exit 0
 fi

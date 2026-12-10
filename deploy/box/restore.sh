@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command recovery for the Star Party backend on this box (e.g. after a box move wiped /var/lib, /usr/local, /tmp).
 # Idempotent: safe to run on a healthy box; it only installs/starts what is missing and only restores the DB if it is EMPTY.
-#   1. installs docker (engine + compose plugin) and cloudflared if missing (ensure-packages.sh; persisted debs in $ASTRO/deploy/packages)
+#   1. installs docker (engine + compose plugin) and cloudflared if missing (ensure-packages.sh; persisted debs in $ASTRO/deploy/packages), and loads images from $ASTRO/deploy/packages/stack-images.tar.gz (ensure-images.sh; never rebuilds from main)
 #   2. starts dockerd (no systemd here) and brings the compose stack up from the bind mounts in $ASTRO/data/{pg,minio,spool}
 #   3. restores the newest dump (backups/auto/*.sql.gz, backups/*.sql.gz, backups/*.dump) if the DB has no tables
 #   4. installs + starts the edge forwarder, the quick tunnel and the supervisor (which does hourly dumps)
@@ -29,7 +29,9 @@ fi
 sudo -n docker info >/dev/null 2>&1 || { say "dockerd failed to start; see $ASTRO/dockerd.log"; exit 1; }
 mkdir -p "$DATA/pg" "$DATA/minio" "$DATA/spool"
 [ -n "$(ls -A "$DATA/pg" 2>/dev/null)" ] || { sudo -n chown 70:70 "$DATA/pg"; sudo -n chmod 700 "$DATA/pg"; }   # postgres:16-alpine uid
-sudo -n chown 65532:65532 "$DATA/minio"                                                                      # chainguard minio nonroot
+# Recursive: a box copy leaves objects owned by the copying uid (e.g. box/1000); chainguard minio is 65532.
+# Only the top-level chown left MinIO crash-looping ("Unable to write to the backend") after the 2026-11-29 replace.
+sudo -n chown -R 65532:65532 "$DATA/minio"
 # If a persisted PG data dir lost its empty runtime folders (common after a box copy) or a stale
 # postmaster.pid (PID 1 from the previous container), fix those only. Never drop or restore data here.
 if [ -f "$DATA/pg/PG_VERSION" ]; then
@@ -48,10 +50,10 @@ if [ -f "$DATA/pg/PG_VERSION" ]; then
   done
 fi
 say "compose up (bind mounts in $DATA)"
-# Never --build from $REPO (main may be ahead of the live engine). Images must already exist
-# (build them from the commit in $ASTRO/live_commit.txt if a box wipe dropped /var/lib/docker).
-if ! sudo -n docker image inspect repo-api repo-worker >/dev/null 2>&1; then
-  say "repo-api/repo-worker images missing; build them from $(cat "$ASTRO/live_commit.txt" 2>/dev/null || echo 'the live commit'), not from a newer main, then re-run"
+# Never --build from $REPO (main may be ahead of the live engine). Load repo-api, repo-worker,
+# repo-asiair, postgres and minio from $ASTRO/deploy/packages/stack-images.tar.gz if they are missing.
+if ! "$OPS/ensure-images.sh"; then
+  say "images missing; will not rebuild from main; load stack-images.tar.gz or build from deploy-src-<live sha>"
   exit 1
 fi
 dc up -d --no-build >> "$ASTRO/restore-compose.log" 2>&1 || { say "compose up failed; see $ASTRO/restore-compose.log"; exit 1; }
