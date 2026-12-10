@@ -298,6 +298,8 @@ def _party_end(party_id) -> tuple[bool, datetime | None]:
 @router.get("/{stack_id}")
 def get_stack(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
+    if s.m.get("mosaic"):
+        _require_active_party(s.m.get("party_id"), who.get("id"))
     out = s.status()
     ended, closed_at = _party_end(s.m.get("party_id"))
     if ended:
@@ -381,6 +383,11 @@ async def quick_preview(stack_id: str, request: Request, late: bool = False, fil
         body += chunk
         if len(body) > QUICK_PREVIEW_MAX:
             raise HTTPException(413, "a quick preview is a reduced frame (at most 8 MiB)")
+    from .mosaic_routes import mosaic_enabled
+
+    s = _open(stack_id)
+    if s.m.get("mosaic") or await run_in_threadpool(mosaic_enabled, s.m.get("party_id")):
+        return {"used": False}
     if late:
         return await run_in_threadpool(_late_quick_look, stack_id, body, who, (filename or "")[:200] or None)
     return await run_in_threadpool(_quick_preview, stack_id, body, who)
@@ -584,6 +591,24 @@ def _ingest_sync(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, 
         _clear_pending(stack_id, pending_key)
 
 
+@contextmanager
+def _light_stack(stack_id: str):
+    from .mosaic_routes import ingest_grid
+
+    stack = _open(stack_id)
+    grid = stack.m.get("mosaic") or ingest_grid(stack.m.get("party_id"))
+    lock = _lock(stack_id)
+    # Separate panel references are initialized under the exclusive stack lock.
+    with (lock if grid else lock.shared()):
+        stack = _open(stack_id)
+        if grid and not stack.m.get("mosaic"):
+            if stack.accepted_ids(include_excluded=True):
+                raise SessionError("This stack already contains single-field lights.", 409)
+            with stack._locked():
+                stack.m["mosaic"] = grid
+        yield stack
+
+
 def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | None, who: dict,
                       upload_id: str | None, pending_key: str, content_sha: str | None = None,
                       frame_type: str | None = None) -> dict:
@@ -603,17 +628,15 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
             _host_guards(file.filename, path.stat().st_size, str(who["id"]), fh.read(80), count_rate=False)
         _reject_truncated(path, file.filename)
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
-        # Shared, like the async ingest path, so two host lights can register at once.
-        with _lock(stack_id).shared():
-            s = _open(stack_id)  # inside the lock: a retry's sha256 duplicate check sees the first copy
-            try:
+        try:
+            with _light_stack(stack_id) as s:
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
                 rec = s.add_sub(who["id"], path, rig=s.rig_key(who["id"], rig, (profile or {}).get("rig_id")),
                                 filename=file.filename or "sub.fits", rig_profile=profile,
                                 integrate_now=None if not background else False, upload_id=upload_id,
                                 content_sha=content_sha, frame_type=frame_type)
-            except SessionError as exc:
-                raise HTTPException(exc.code, str(exc))
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
     if background and rec.get("status") == "accepted" and not rec.get("duplicate"):
         try:
             _schedule_live(stack_id, rec["id"], pending_key)
@@ -946,7 +969,8 @@ def _stack_has_reference(stack_id: str) -> bool:
     if stack_id in _has_reference:
         return True
     try:
-        if _open(stack_id).m.get("reference") is not None:
+        stack = _open(stack_id)
+        if stack.m.get("reference") is not None or stack.m.get("panel_refs"):
             _has_reference.add(stack_id)
             return True
     except Exception:
@@ -968,8 +992,7 @@ def _ingest_one(stack_id: str, digest: str) -> dict | None:
     # Lights first: a light never waits for a pending master rebuild. It is calibrated with the masters that exist
     # now; the rebuild runs when no light is waiting and recalibrate() redoes it. Background work holding the stack
     # lock gives it back within one chunk (preempt.check), since this light is in _inflight until its Live view.
-    with _lock(stack_id).shared():
-        s = _open(stack_id)
+    with _light_stack(stack_id) as s:
         background = BACKGROUND_INTEGRATE and s.m["live"].get("write_outputs", True)
         try:
             profile = rig_snapshot_for(who, rig_id) if rig_id else None
@@ -2117,6 +2140,8 @@ def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if kind not in OUTPUT_FILES:
         raise HTTPException(404, "unknown output")
     s = _open(stack_id)
+    if s.m.get("mosaic"):
+        _can_download(s, who)
     name, media = OUTPUT_FILES[kind]
     path = s.root / "outputs" / name
     if not path.exists():
@@ -2216,6 +2241,8 @@ class CombineBody(BaseModel):
 @router.get("/{stack_id}/masters")
 def list_masters(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
+    if s.m.get("mosaic"):
+        _require_active_party(s.m.get("party_id"), who.get("id"))
     return {"primary": s.primary_channel(), "masters": s.masters(), "blend_modes": BLEND_MODES,
             "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine")}
 
@@ -2225,6 +2252,8 @@ def get_channel_output(stack_id: str, channel: str, kind: str, who: dict = Depen
     if channel not in CHANNELS + (OTHER,) or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown master")
     s = _open(stack_id)
+    if s.m.get("mosaic"):
+        _can_download(s, who)
     name, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "channels" / channel / name
     if not path.exists():

@@ -191,6 +191,12 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
     """
     if party.status == "closed":
         raise ValueError("This party is over; start a new one instead.")
+    from .mosaic_routes import _lock_party
+    from .models import PartyMosaic
+
+    _lock_party(db, party.id)
+    if db.get(PartyMosaic, party.id):
+        raise ValueError("Turn off Mosaic before changing the target, or start a new party for the new target.")
     old_label = party_target_label(db, party)
     record = target_for_field(db, target["name"], target["ra"], target["dec"])
     same_field = False
@@ -492,7 +498,7 @@ def _party_site(db: Session, party: Party) -> dict | None:
 
 
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
-    from .models import PartyMember
+    from .models import PartyMember, PartyMosaic
     from .party_access import (
         access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
         needs_approval, rights_for, shared_sites, terms_payload, veto_payload, vetoed_ids,
@@ -520,6 +526,8 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     # Match the forecast endpoint: the observing site is available to active members.
     show_site = member is not None
     ballots = sum(card["votes"] for card in cards)
+    mosaic = db.get(PartyMosaic, party.id) is not None
+    stack = (_engine_stack_payload(party.id) if member else None) if mosaic else party_stack_summary(target, party.id)
     return {
         "id": party.id,
         "name": party_name(db, party),
@@ -551,7 +559,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             else None
         ),
         "site": _party_site(db, party) if show_site else None,
-        "stack": party_stack_summary(target, party.id),
+        "stack": stack,
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
         "member_count": member_count(db, party),

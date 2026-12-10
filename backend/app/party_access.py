@@ -36,16 +36,17 @@ JOIN_ROLES = frozenset({"contributor", "spectator"})
 RIGHTS = {
     "host": frozenset({
         "view", "chat", "upload", "download", "publish", "vote", "nominate",
-        "approve", "veto", "framing", "settings", "end", "close_vote",
+        "approve", "veto", "framing", "settings", "mosaic", "end", "close_vote",
     }),
     "co-host": frozenset({
-        "view", "chat", "upload", "download", "publish", "vote", "nominate", "approve",
+        "view", "chat", "upload", "download", "publish", "vote", "nominate", "approve", "mosaic",
     }),
     "contributor": frozenset({"view", "chat", "upload", "download", "vote", "nominate"}),
     "spectator": frozenset({"view", "chat"}),
 }
 
 _RIGHT_DENIED = {
+    "mosaic": "Only the host or a co-host can edit the mosaic plan.",
     "upload": "Spectators can view and chat. They can't upload.",
     "download": "Your role can't download this party's data.",
     "publish": "Your role can't publish this party's data.",

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -128,6 +128,15 @@ _GUIDE_MEDIA = Path(__file__).resolve().parents[2] / "docs" / "images"
 _GUIDE_MEDIA.mkdir(parents=True, exist_ok=True)
 app.mount("/guide-media", StaticFiles(directory=str(_GUIDE_MEDIA)), name="guide-media")
 app.include_router(party_router)
+from .mosaic_routes import router as mosaic_router
+
+app.include_router(mosaic_router)
+
+
+@app.get("/mosaic-planner", include_in_schema=False)
+def mosaic_planner():
+    return FileResponse(ROOT / "templates" / "mosaic.html", media_type="text/html")
+
 from .engine_routes import party_router as engine_party_router  # noqa: E402
 from .engine_routes import router as engine_router  # noqa: E402
 from .rigs_routes import router as rigs_router  # noqa: E402
