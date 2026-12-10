@@ -124,6 +124,14 @@ app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 from .webapp import register_spa  # noqa: E402
 
 SPA_SERVED = register_spa(app)
+
+
+@app.get("/party/{party_id}/look", include_in_schema=False)
+def stack_look_page(party_id: str):
+    """Host display sliders for the live stack. The page is the v5 Live screen."""
+    page = ROOT / "static" / "host" / "stack_look.html"
+    html = page.read_text(encoding="utf-8").replace("__PARTY_ID__", party_id)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 _GUIDE_MEDIA = Path(__file__).resolve().parents[2] / "docs" / "images"
 _GUIDE_MEDIA.mkdir(parents=True, exist_ok=True)
 app.mount("/guide-media", StaticFiles(directory=str(_GUIDE_MEDIA)), name="guide-media")
