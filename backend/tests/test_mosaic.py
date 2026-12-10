@@ -76,7 +76,7 @@ def test_stitch_2x2_matches_background_preserves_signal_and_inputs():
 def test_migration_is_repeatable_and_preserves_framing_tile(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'before.db'}")
     with engine.begin() as db:
-        for table in ("parties", "targets", "users"):
+        for table in ("parties", "targets", "users", "rigs"):
             db.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
         db.execute(text("CREATE TABLE framing_locks (party_id INTEGER, mosaic_tile TEXT)"))
         db.execute(text("INSERT INTO framing_locks VALUES (1, 'existing free text')"))
@@ -128,6 +128,7 @@ def test_permissions_assignment_matching_and_coverage(mosaic_env):
     result = client.put(base, headers=host, json={})
     assert result.status_code == 200, result.text
     assert result.json()["overlap_pct"] == 15
+    assert result.json()["rig_name"] == "Test optical rig"
     assert len(result.json()["panels"]) == 4
     assert client.get(base + "/coverage.png", headers=amy).headers["content-type"] == "image/png"
     claim = base + "/panels/A1/assignment"

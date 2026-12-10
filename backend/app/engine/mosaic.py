@@ -127,14 +127,14 @@ def _offsets(projected):
 
 def stitch_panels(panels, grid, shape, *, scratch_dir=None):
     """Blend (image, coverage mask, WCS) tuples without changing panel pixels."""
-    with TemporaryDirectory(prefix="mosaic-", dir=scratch_dir) as directory:
+    with TemporaryDirectory(prefix="mosaic-", dir=scratch_dir, ignore_cleanup_errors=True) as directory:
         root = Path(directory)
         projected = []
-        for index, (image, valid, wcs) in enumerate(panels):
-            preempt_check()
-            projected.append(_project_panel(image, valid, wcs, grid, shape, root / "input",
-                                            root / f"projected-{index}"))
         try:
+            for index, (image, valid, wcs) in enumerate(panels):
+                preempt_check()
+                projected.append(_project_panel(image, valid, wcs, grid, shape, root / "input",
+                                                root / f"projected-{index}"))
             return _blend(projected, shape, panels[0][0].ndim == 2)
         finally:
             projected.clear()

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, ForeignKeyConstraint, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, false
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, ForeignKeyConstraint, Integer, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -403,6 +403,8 @@ class PartyMosaic(Base):
     rotation: Mapped[float]
     width: Mapped[float]
     height: Mapped[float]
+    rig_id: Mapped[int | None] = mapped_column(ForeignKey("rigs.id", ondelete="SET NULL"))
+    rig_name: Mapped[str] = mapped_column(String(80))
     frozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 

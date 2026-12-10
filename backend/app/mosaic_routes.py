@@ -104,7 +104,8 @@ def _state(db, party, viewer):
             stats["subs"] += 1
             stats["seconds"] += header.get("exptime") or 0
     return dict(result, rows=grid.rows, columns=grid.columns, overlap_pct=grid.overlap_pct,
-                rotation=grid.rotation, width=grid.width, height=grid.height, frozen=grid.frozen, panels=list(panels.values()))
+                rotation=grid.rotation, width=grid.width, height=grid.height, rig_id=grid.rig_id,
+                rig_name=grid.rig_name, frozen=grid.frozen, panels=list(panels.values()))
 
 
 @router.get("")
@@ -145,10 +146,13 @@ def save_grid(party_id: int, body: GridBody, request: Request):
             if fov is None:
                 raise HTTPException(422, "Save a camera and telescope rig with a field of view first.")
             width, height = fov
-            if width * body.columns > 60 or height * body.rows > 60:
+            step = 1 - body.overlap_pct / 100
+            if max(width * (1 + (body.columns - 1) * step),
+                   height * (1 + (body.rows - 1) * step)) > 60:
                 raise HTTPException(422, "Use a grid smaller than 60 degrees on each side.")
             db.add(PartyMosaic(party_id=party_id, target_id=target.id, rows=body.rows, columns=body.columns,
-                               overlap_pct=body.overlap_pct, rotation=body.rotation, width=width, height=height))
+                               overlap_pct=body.overlap_pct, rotation=body.rotation, width=width, height=height,
+                               rig_id=rig.id, rig_name=rig.name))
             db.flush()
             for panel in panel_grid(target.center_ra, target.center_dec, body.rows, body.columns,
                                     width, height, body.overlap_pct, body.rotation):

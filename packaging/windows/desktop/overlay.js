@@ -28,6 +28,7 @@ function allowedFile(rel) {
   const norm = String(rel || "").replace(/\\/g, "/");
   if (norm.split("/").includes("bin")) return false;
   if (norm.includes(".dist-info/")) return true;
+  if (/^backend\/migrations\/\d+_[a-z0-9_]+\.sql$/.test(norm)) return true;
   return ALLOWED_EXT.has(path.extname(norm).toLowerCase());
 }
 

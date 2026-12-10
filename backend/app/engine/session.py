@@ -1283,15 +1283,13 @@ class StackSession:
                        normalization=norm.to_dict(), weight=float(weight),
                        star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,  # NaN = unknown; keep JSON valid
                        noise_ref_units=float(sigma_eq))
-            if first:
-                with self._locked():
-                    if panel_id:
-                        self.m.setdefault("panel_refs", {})[panel_id] = ref
-                    else:
+            if not panel_id:
+                if first:
+                    with self._locked():
                         self.m["reference"] = ref
-            if new_channel_ref is not None:
-                with self._locked():  # lights are ingested in parallel: the first one stored wins
-                    self._channel_references(panel_id, create=True).setdefault(channel, new_channel_ref)
+                if new_channel_ref is not None:
+                    with self._locked():  # parallel lights use the first normalization reference
+                        self._channel_references(create=True).setdefault(channel, new_channel_ref)
         except CalibrationError as exc:
             rec["status"], rec["reason"] = "failed", f"calibration: {exc}"
             return self._store_sub(rec)
@@ -1307,7 +1305,10 @@ class StackSession:
             from .raw_retention import disk_state
             guard = disk_state(self.root)
             rec["raw"] = "skipped_disk_low" if guard["low"] else "kept"
-        stored = self._store_sub(rec)
+        if panel_id:
+            stored = self._store_sub(rec, panel_reference=ref if first else None, channel_reference=new_channel_ref)
+        else:
+            stored = self._store_sub(rec)
         if stored.get("duplicate"):
             for extra in (
                 self.root / "cache" / f"{sid}.npy",
@@ -1790,7 +1791,7 @@ class StackSession:
         ratios = st.flux[ok] / np.maximum(ref_arr[j[ok], 2], 1e-9)
         return float(np.median(ratios))
 
-    def _store_sub(self, rec: dict) -> dict:
+    def _store_sub(self, rec: dict, *, panel_reference=None, channel_reference=None) -> dict:
         with self._locked():
             digest = rec.get("sha256")
             if digest:
@@ -1811,6 +1812,10 @@ class StackSession:
                     rate_sub(rec, self.m["subs"])
                 except Exception:
                     log.exception("rating sub %s failed", rec.get("id"))
+            if panel_reference is not None:
+                self.m.setdefault("panel_refs", {})[rec["panel_id"]] = panel_reference
+            if channel_reference is not None:
+                self._channel_references(rec["panel_id"], create=True).setdefault(rec["channel"], channel_reference)
             self.m["subs"][rec["id"]] = rec
             self._event("sub", member=rec["member"], sub=rec["id"], status=rec["status"], reason=rec["reason"])
         return rec

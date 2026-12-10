@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS party_mosaics (
     rotation FLOAT NOT NULL,
     width FLOAT NOT NULL,
     height FLOAT NOT NULL,
+    rig_id INTEGER REFERENCES rigs(id) ON DELETE SET NULL,
+    rig_name VARCHAR(80) NOT NULL,
     frozen BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE TABLE IF NOT EXISTS mosaic_panels (

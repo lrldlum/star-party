@@ -151,6 +151,11 @@ function render() {
   const rig = form.elements.rig_id;
   rig.replaceChildren(new Option("Host’s active rig", ""),
     ...state.rigs.map(({id, name}) => new Option(name, id)));
+  if (state.rig_id && state.rigs.some(({id}) => id === state.rig_id)) {
+    rig.value = String(state.rig_id);
+  } else if (state.frozen && state.rig_name) {
+    rig.replaceChildren(new Option(state.rig_name, ""));
+  }
   for (const control of form.elements) control.disabled = !!state.frozen;
   byId("grid-note").textContent = state.frozen ? "The grid is locked while imaging." :
     "Changing the grid clears panel assignments.";

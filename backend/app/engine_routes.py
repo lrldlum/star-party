@@ -387,6 +387,7 @@ async def quick_preview(stack_id: str, request: Request, late: bool = False, fil
 
     s = _open(stack_id)
     if s.m.get("mosaic") or await run_in_threadpool(mosaic_enabled, s.m.get("party_id")):
+        _member_of(s, who)
         return {"used": False}
     if late:
         return await run_in_threadpool(_late_quick_look, stack_id, body, who, (filename or "")[:200] or None)

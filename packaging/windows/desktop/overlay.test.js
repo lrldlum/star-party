@@ -27,6 +27,7 @@ test("staged overlay bytes match the current tree", () => {
   assert.ok(sources.includes("backend/app/static/starboard/starboard.css"));
   assert.ok(sources.includes("backend/app/static/starboard/login.mp4"));
   assert.ok(sources.includes("backend/app/party_logic.py"));
+  assert.ok(sources.includes("backend/migrations/003_mosaic.sql"));
   assert.ok(sources.includes("host/asiair/smb_io.py"));
   for (const [srcRel, destRel] of OVERLAY_MAP) {
     const src = fs.readFileSync(path.join(REPO, ...srcRel.split("/")));
