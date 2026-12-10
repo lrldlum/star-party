@@ -50,7 +50,7 @@ DESKTOP_STYLE = (
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
     'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'
     # Full colour is the desktop default, day or night. Red is only the Profile switch.
-    # The shared web boot script still follows the clock; this runs after it and wins.
+    # The web boot script no longer follows the clock either: red is only the Profile switch.
     '<script id="starparty-desktop-night">(function(){'
     'var KEY="sp-night";'
     'function on(){try{return localStorage.getItem(KEY)==="1";}catch(e){return false;}}'
@@ -59,7 +59,7 @@ DESKTOP_STYLE = (
     'apply(on());'
     'var busy=false;'
     'function paint(el){busy=true;var next=on();el.setAttribute("aria-pressed",next?"true":"false");'
-    'el.innerHTML="<span>Red night mode</span><span style=\\"width:44px;height:26px;border-radius:13px;background:"+(next?"#F2A65E":"#1A2C40")+'
+    'el.innerHTML="<span>Red night mode</span><span style=\\"width:44px;height:26px;border-radius:13px;background:"+(next?"#644DC4":"#1E2A3D")+'
     '";position:relative;flex:none;display:inline-block\\"><span style=\\"position:absolute;top:3px;width:20px;height:20px;border-radius:10px;background:#fff;left:"+(next?"21px":"3px")+"\\"></span></span>";'
     'busy=false;}'
     'function row(){if(busy)return;var here=/\\/profile\\/?$/.test(location.pathname);'
@@ -70,7 +70,7 @@ DESKTOP_STYLE = (
     'if(!card||!card.parentElement)return;'
     'el=document.createElement("button");el.id="sp-night-row";el.type="button";'
     'el.setAttribute("data-testid","night-mode-toggle");'
-    'el.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:12px;padding:14px 16px;border-radius:16px;border:1px solid #1E3043;background:rgba(13,24,35,.92);color:#EEF3F8;font:600 15px Inter,system-ui,sans-serif;text-align:left;";'
+    'el.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:12px;padding:14px 16px;border-radius:16px;border:1px solid #1E2A3D;background:rgba(16,24,39,.92);color:#EEF3F8;font:600 15px Inter,system-ui,sans-serif;text-align:left;";'
     'el.onclick=function(){apply(!on());paint(el);};'
     'card.parentElement.insertBefore(el,card.nextSibling);paint(el);}'
     'new MutationObserver(row).observe(document.documentElement,{childList:true,subtree:true});row();'
