@@ -58,11 +58,9 @@ def test_desktop_window_gets_the_phone_ui_not_the_host_page(tmp_path, monkeypatc
     assert "st_boot" in phone.text
     assert 'id="root"' in phone.text
     assert "__STARPARTY_SAME_ORIGIN__" in phone.text
-    assert 'data-testid="desktop-sidebar"' in phone.text
+    assert '/static/starboard/starboard.css' in phone.text
     assert 'content="desktop"' in phone.text
     assert "max-width:390px" not in phone.text
-    assert "bg_app_starfield_dim" in phone.text
-    assert 'role="tablist"' in phone.text or "[role=\"tablist\"]" in phone.text
     assert "Host key" not in phone.text
     assert client.host_key not in phone.text
     assert phone.headers.get("location") in {None, ""}

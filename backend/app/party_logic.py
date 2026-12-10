@@ -123,14 +123,18 @@ def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -
 
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
                  vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None,
-                 access: dict | None = None) -> Party:
+                 access: dict | None = None, discovery_radius_miles: int | None = None,
+                 reference_fov: tuple[float, float] | None = None) -> Party:
     """A new party, alongside any others. With a target and no vote it goes live on that field at once;
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
 
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
                   vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
-                  latitude=host.latitude, longitude=host.longitude)
+                  latitude=host.latitude, longitude=host.longitude,
+                  discovery_radius_miles=discovery_radius_miles,
+                  reference_fov_width=reference_fov[0] if reference_fov else None,
+                  reference_fov_height=reference_fov[1] if reference_fov else None)
     db.add(party)
     db.flush()
     db.add(PartyMember(party_id=party.id, user_id=host.id, role="host", join_status="active"))
@@ -427,7 +431,7 @@ def note_master_updated(db: Session, target: Target) -> None:
 
 def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer: User | None,
                        array: dict | None = None, vetoed: bool = False) -> dict:
-    votes = db.scalar(select(func.count()).select_from(Vote).where(Vote.nomination_id == nomination.id)) or 0
+    votes = 0 if vetoed else db.scalar(select(func.count()).select_from(Vote).where(Vote.nomination_id == nomination.id)) or 0
     mine = None
     if viewer:
         mine = db.scalar(select(Vote.nomination_id).where(Vote.party_id == party.id, Vote.user_id == viewer.id))
@@ -445,7 +449,7 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
         "ra": nomination.ra,
         "dec": nomination.dec,
         "votes": int(votes),
-        "mine": mine == nomination.id,
+        "mine": not vetoed and mine == nomination.id,
         "suggested": nomination.user_id is None,
         "visibility": sky,
         "score": score,
@@ -475,6 +479,7 @@ def _party_site(db: Session, party: Party) -> dict | None:
 
 
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
+    from .models import PartyMember
     from .party_access import (
         access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
         needs_approval, rights_for, shared_sites, terms_payload, veto_payload, vetoed_ids,
@@ -491,6 +496,16 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     member = party_member(db, party, viewer) if viewer is not None else None
     role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
     terms = terms_payload(party)
+    join_status = "active" if member is not None else None
+    if viewer is not None and member is None:
+        join_row = db.scalar(select(PartyMember).where(
+            PartyMember.party_id == party.id, PartyMember.user_id == viewer.id,
+            PartyMember.join_status.in_(("pending", "denied")),
+        ))
+        if join_row is not None:
+            join_status = join_row.join_status
+    # Match the forecast endpoint: the observing site is available to active members.
+    show_site = member is not None
     ballots = sum(card["votes"] for card in cards)
     return {
         "id": party.id,
@@ -519,10 +534,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         ),
         "location": (
             {"latitude": party.latitude, "longitude": party.longitude}
-            if party.latitude is not None and party.longitude is not None
+            if show_site and party.latitude is not None and party.longitude is not None
             else None
         ),
-        "site": _party_site(db, party),
+        "site": _party_site(db, party) if show_site else None,
         "stack": party_stack_summary(target, party.id),
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
@@ -532,6 +547,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "max_rigs": capacity_of(party),
         "imaging_rigs": imaging_count(db, party),
         "join_approval": needs_approval(party),
+        "discovery_radius_miles": party.discovery_radius_miles,
         "tie_break": terms["tie_break"],
         "session": terms["session"],
         "terms": terms,
@@ -539,6 +555,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "remote_control": False,
         "asiair": "read-only",
         "my_role": role,
+        "my_join_status": join_status,
         "rights": rights_for(role) if role else None,
         "framing": framing_state(db, party.id),
         "vetoes": veto_payload(db, party.id),

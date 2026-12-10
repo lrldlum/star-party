@@ -13,6 +13,8 @@ import { BackButton, ROOT_ROUTES, backFallback } from "../src/BackButton";
 import { diag } from "../src/diag";
 import { ReconnectChip } from "../src/ReconnectBanner";
 import { launchServerCheck } from "../src/serverConfig";
+import { isDesktopHostShell } from "../src/hosting";
+import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
 import { HEADER_RIGHT_INSET } from "../src/safeArea";
@@ -68,6 +70,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
+      {isDesktopHostShell() && <StarboardNav />}
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
@@ -91,9 +94,12 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight" }} />
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
           <Stack.Screen name="signup" options={{ title: "Create account" }} />
-          <Stack.Screen name="login" options={{ title: "Sign in" }} />
+          <Stack.Screen name="login" options={{ title: "Sign in", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="settings" options={{ headerShown: false }} />
+          <Stack.Screen name="fields" options={{ headerShown: false }} />
           <Stack.Screen name="party/index" options={{ title: "Star Parties" }} />
-          <Stack.Screen name="party/vote" options={{ title: "Vote" }} />
+          <Stack.Screen name="party/create" options={{ title: "Create a party", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="party/vote" options={{ title: "Vote", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/settings" options={{ title: "Party settings" }} />
           <Stack.Screen name="party/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="profile/index" options={{ title: "Profile" }} />
@@ -104,7 +110,7 @@ export default function RootLayout() {
           <Stack.Screen name="sky" options={{ title: "Sky view" }} />
           <Stack.Screen name="sky-checker" options={{ title: "Sky Checker" }} />
           <Stack.Screen name="library" options={{ title: "Library" }} />
-          <Stack.Screen name="party/join" options={{ title: "Join a party" }} />
+          <Stack.Screen name="party/join" options={{ title: "Join a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/masters" options={{ title: "Masters" }} />
           <Stack.Screen name="party/compare" options={{ title: "Compare masters" }} />
           <Stack.Screen name="party/leaderboard" options={{ title: "Leaderboard" }} />

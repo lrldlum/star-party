@@ -80,6 +80,10 @@ def require_s3_credentials(settings: "Settings") -> None:
         raise ConfigError("S3_SECRET_KEY is a published default and is refused. " + _HOW)
 
 
+def party_accumulator_enabled() -> bool:
+    return os.environ.get("PARTY_ACCUMULATOR_ENABLED", "false").strip().lower() in {"1", "true"}
+
+
 @lru_cache
 def get_settings() -> Settings:
     data = Path(os.environ.get("DATA_DIR", "/tmp/stacktogether"))

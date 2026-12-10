@@ -1,3 +1,5 @@
+import { isDesktopHostShell } from "../../src/hosting";
+import { StarboardJoin } from "../../src/StarboardJoin";
 // Join: open parties you're not in yet (by name), or type a party number from an invite. Opening one shows
 // the party with its Join button.
 import { useRouter } from "expo-router";
@@ -93,4 +95,8 @@ const st = StyleSheet.create({
   err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
 });
 
-export default withV5(JoinParty, { art: "app" });
+const LegacyScreen = withV5(JoinParty, { art: "app" });
+
+export default function PartyScreen() {
+  return isDesktopHostShell() ? <StarboardJoin /> : <LegacyScreen />;
+}

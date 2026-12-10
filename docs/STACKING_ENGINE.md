@@ -115,3 +115,34 @@ when the files are missing. Sample outputs: `PYTHONPATH=backend python scripts/e
 - Full-resolution 2600MC frames (26 MP) are cached as float32 RGB, about 313 MB per sub on disk. Use `bin_factor=2` for live previews, or prune the cache.
 - Mixed mono + OSC parties stack mono as luminance in all three channels. Per-filter masters are not implemented.
 - `ROWORDER` is read but not used to flip the Bayer pattern. ASIAIR files do not set it.
+
+## Final reprocess from retained raws
+
+Run from the repository root with the backend dependencies installed:
+
+```bash
+PYTHONPATH=.:backend python -m app.engine.final_reprocess /path/to/stack
+```
+
+Use the stack directory that contains `manifest.json` and `raw/`. Run after
+uploads and calibration changes have finished, while the accepted raw lights
+are still retained. The command respects host exclusions and fails if an
+included accepted light is missing. It runs on the CPU without a database or
+credentials. Each light needs celestial WCS in its FITS image header or a local
+astrometry.net `solve-field` solution. Pass `--solve-config` to use a specific
+local astrometry.net configuration.
+
+The command prints the completed directory under `<stack>/final_reprocess/`.
+Its `party/` directory holds the per-filter masters and `master.fits`, the
+party accumulator master for the primary channel. When the largest native pixel
+scale is at least 1.5 times the smallest, `wide/` covers the full footprint at
+the coarsest native scale and `detail/` uses the more finely sampled lights on
+their own footprint. Both include the filters available on their grid. Named
+mono masters use their filter names. OSC and unrecognized mono filters use
+separate files with the filter in the FITS `FILTER` card.
+
+An interrupted run can resume with the same command. Prepared lights and
+completed layers are kept until the full set publishes. Repeating a completed
+run with the same inputs returns the existing set. A change to the inputs
+creates a new set. The command preserves the raw lights and live-stack
+products.
