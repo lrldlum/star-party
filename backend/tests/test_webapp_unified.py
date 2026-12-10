@@ -63,6 +63,10 @@ def test_real_app_serves_the_export_when_present():
     r = c.get("/party/45")
     assert r.status_code == 200 and "starparty-api" in r.text and "/_expo/static/js/web/" in r.text
     assert c.get("/static/app.css").status_code in (200, 404)  # /static stays a plain mount
+    desktop_fields = c.get("/fields", headers={"X-StarParty-Desktop": "1"})
+    assert desktop_fields.status_code == 200
+    assert 'content="desktop"' in desktop_fields.text
+    assert desktop_fields.headers["cache-control"] == "no-cache"
     from starlette.routing import Match
 
     def owner(kind: str, path: str):
@@ -79,6 +83,7 @@ def test_real_app_serves_the_export_when_present():
         assert r is not None, path
         assert getattr(r, "endpoint", None) is None or getattr(r.endpoint, "__name__", "") != "spa", path
     assert getattr(owner("http", "/party/45").endpoint, "__name__", "") == "spa"
+    assert owner("http", "/fields").endpoint.__name__ == "fields_page"
 
 
 def test_sweep_stale_tmp_previews(tmp_path):

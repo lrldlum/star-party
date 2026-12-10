@@ -213,6 +213,10 @@ class Party(Base):
     # Observing site for the sky forecast. Copied from the host at creation; the host can rename it.
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    discovery_radius_miles: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # A snapshot of the selected rig's optical field, so editing or deleting the rig doesn't change the match.
+    reference_fov_width: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reference_fov_height: Mapped[float | None] = mapped_column(Float, nullable=True)
     site_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Phase 2 access. visibility: public | invite | unlisted. Unlisted never appears in search or listing.

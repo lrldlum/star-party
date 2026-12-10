@@ -24,6 +24,8 @@ test("staged overlay bytes match the current tree", () => {
   const sources = OVERLAY_MAP.map((row) => row[0]);
   assert.ok(sources.includes("host/core/app.py"));
   assert.ok(sources.includes("backend/app/webapp.py"));
+  assert.ok(sources.includes("backend/app/static/starboard/starboard.css"));
+  assert.ok(sources.includes("backend/app/static/starboard/login.mp4"));
   assert.ok(sources.includes("backend/app/party_logic.py"));
   assert.ok(sources.includes("host/asiair/smb_io.py"));
   for (const [srcRel, destRel] of OVERLAY_MAP) {

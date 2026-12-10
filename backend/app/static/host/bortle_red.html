@@ -24,6 +24,8 @@
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{background:var(--bg);overflow:hidden}
+html:has(body.red){background:#000}
+body.red{filter:url("/static/starboard/red-channel.svg#red-channel")}
 body{font-family:Inter,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1,"cv11" 1}
 svg{display:block;flex:none}
 .img{background-size:cover;background-position:center;filter:var(--imgf)}

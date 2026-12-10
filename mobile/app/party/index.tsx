@@ -4,8 +4,8 @@
 // Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec; optional name;
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Image as ExpoImage } from "expo-image";
-import { Stack, useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, getToken } from "../../src/api";
@@ -25,6 +25,7 @@ import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, us
 
 export default function PartyList() {
   const router = useRouter();
+  const { create: createRequested } = useLocalSearchParams<{ create?: string }>();
   const s = useAsiair();
   const ins = useSafeAreaInsets();
   const bpad = useBottomPad();
@@ -69,6 +70,7 @@ export default function PartyList() {
 
   async function openCreate() {
     if (!signedIn) { router.push("/login"); return; }
+    if (isDesktopHostShell()) { router.push("/party/create"); return; }
     setCreating(true);
     setPicked(null);
     setName("");
@@ -96,6 +98,12 @@ export default function PartyList() {
 
   const desktopHost = isDesktopHostShell();
   const actions = partyActions(desktopHost);
+  useEffect(() => {
+    if (desktopHost && createRequested === "1") {
+      router.setParams({ create: "" });
+      void openCreate();
+    }
+  }, [createRequested, desktopHost]);
   const empty = parties !== null && !parties.length && !openParties.length;
   return (
     <View style={styles.screen} testID="parties">

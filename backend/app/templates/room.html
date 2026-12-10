@@ -6,11 +6,18 @@
   <h1 id="title" style="font-size:46px">The room</h1>
   <div class="grid2">
     <div>
+      <div class="actions party-view-controls" id="party-views" role="group" aria-label="Party view" hidden>
+        <button class="btn" type="button" data-view="global" aria-pressed="true">Global</button>
+        <button class="btn ghost" type="button" data-view="personal" aria-pressed="false">Personal</button>
+        <button class="btn ghost" type="button" data-view="coverage" aria-pressed="false">Coverage</button>
+        <select id="personal-master" aria-label="Personal master by rig and filter" hidden></select>
+      </div>
       <div class="compare" id="compare">
         <img id="after" alt="Current master">
         <div class="before-clip" id="before-clip"><img id="before" alt="Previous master"></div>
         <input id="slider" type="range" min="0" max="100" value="50" aria-label="Before and after">
       </div>
+      <p class="muted" id="view-status" role="status" hidden></p>
       <p class="muted" id="stack-line">Waiting for the master.</p>
       <p class="actions" id="actions"></p>
       <h2>Chat</h2>
@@ -38,13 +45,15 @@
     </aside>
   </div>
 </section>
-<script>
+<script type="module">
+import { mountPartyViews } from "/static/party-views.mjs";
+
 const partyId = {{ party_id|tojson }};
 const error = document.getElementById("error");
 const seen = new Set();
 let party = null;
 let socket = null;
-let lastPreviewSrc = "";
+const partyViews = mountPartyViews(document);
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -52,17 +61,8 @@ function esc(value) {
   }[ch]));
 }
 
-function previewUrlFor(stack) {
-  // preview_url already carries its rendered version (?v= or ?version=) and auth token (&t=...).
-  // Never append &t= here — that would overwrite the preview capability token and 404 the image.
-  const raw = stack.preview_url;
-  if (!raw) return "";
-  if (/[?&](v|version)=/.test(raw)) return raw;
-  const sep = raw.includes("?") ? "&" : "?";
-  return `${raw}${sep}sv=${encodeURIComponent(stack.stack_version ?? 0)}`;
-}
-
 function paintStack(stack) {
+  partyViews.update(stack, Boolean(party?.is_member));
   const line = document.getElementById("stack-line");
   if (!stack || !stack.preview_url) {
     line.textContent = "No master yet. The first matching subs will open it.";
@@ -71,14 +71,6 @@ function paintStack(stack) {
   }
   const hours = ((stack.total_exposure || 0) / 3600).toFixed(2);
   line.textContent = `${stack.name} · ${hours} h · ${stack.accepted_count} subs · v${stack.stack_version}`;
-  const nextSrc = previewUrlFor(stack);
-  if (nextSrc && nextSrc !== lastPreviewSrc) {
-    document.getElementById("after").src = nextSrc;
-    lastPreviewSrc = nextSrc;
-  }
-  const before = document.getElementById("before");
-  if (stack.before_url) before.src = stack.before_url;
-  else before.removeAttribute("src");
   document.getElementById("title").textContent = (party && party.name) || stack.name;
 }
 

@@ -58,6 +58,10 @@ img { max-width: 100%; }
 .bubble { background: #0c1622; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
 .bubble.system { border-style: dashed; color: var(--teal); }
 .bubble .who { color: var(--muted); font-size: 12px; }
+.party-view-controls { margin-bottom: 10px; }
+.party-view-controls[hidden] { display: none; }
+.party-view-controls select { background: var(--card); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px; font: inherit; max-width: 100%; }
 .compare { position: relative; height: 360px; background: #05080d; border-radius: 12px; overflow: hidden; }
 .compare img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .compare .before-clip { position: absolute; inset: 0; overflow: hidden; }

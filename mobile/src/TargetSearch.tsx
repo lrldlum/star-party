@@ -1,8 +1,10 @@
 // Pick any target: type a name (M45, NGC 7000, IC 434, Pleiades...) and tap a result, take the suggestion
 // read from the ASIAIR, or enter RA / Dec by hand.
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { searchTargets, type TargetCard, type TargetPick } from "./parties";
+import { isDesktopHostShell } from "./hosting";
+import { assetRoot, targetArtwork } from "./starboardCatalog";
 import { colors, font } from "./theme";
 import { parseRaDec } from "./coords";
 
@@ -59,13 +61,20 @@ export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target"
       <TextInput style={s.input} value={q} onChangeText={setQ} autoCorrect={false} autoCapitalize="characters"
         placeholder="Search: M45, NGC 7000, Horsehead…" placeholderTextColor={colors.muted} testID="target-search" />
       {loading ? <ActivityIndicator color={colors.amber} /> : null}
-      {results.map((r) => (
-        <Pressable key={`${r.name}${r.ra}`} style={s.card} disabled={busy} accessibilityRole="button" testID="target-result"
-          onPress={() => onPick({ name: r.name, ra: r.ra, dec: r.dec }, r.name)}>
-          <Text style={s.title}>{r.name}</Text>
-          <Text style={s.muted}>{[r.type, r.aliases?.length ? r.aliases.join(", ") : "", `RA ${r.ra.toFixed(2)}° Dec ${r.dec.toFixed(2)}°`].filter(Boolean).join(" · ")}</Text>
-        </Pressable>
-      ))}
+      {results.map((r) => {
+        const art = isDesktopHostShell() ? targetArtwork(r.name) : undefined;
+        return (
+          <Pressable key={`${r.name}${r.ra}`} style={s.card} disabled={busy} accessibilityRole="button" testID="target-result"
+            onPress={() => onPick({ name: r.name, ra: r.ra, dec: r.dec }, r.name)}>
+            {art && <View>
+              <Image source={{ uri: assetRoot + art.thumbnail }} style={s.art} />
+              <Text style={s.muted}>Target illustration</Text>
+            </View>}
+            <Text style={s.title}>{r.name}</Text>
+            <Text style={s.muted}>{[r.type, r.aliases?.length ? r.aliases.join(", ") : "", `RA ${r.ra.toFixed(2)}° Dec ${r.dec.toFixed(2)}°`].filter(Boolean).join(" · ")}</Text>
+          </Pressable>
+        );
+      })}
       {/* RA / Dec right under the object name: sexagesimal (05h35m17s, -05°23'28") or decimal degrees */}
       <Text style={s.muted}>or RA / Dec</Text>
       <View style={s.row}>
@@ -86,6 +95,7 @@ export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target"
 }
 
 const s = StyleSheet.create({
+  art: { width: 144, height: 72, borderRadius: 8 },
   input: { fontFamily: font.r, backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 8 , fontSize: 16},
   card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
   suggest: { borderColor: colors.amber },

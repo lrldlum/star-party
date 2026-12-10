@@ -12,7 +12,7 @@ export function partyPhase(p: { status?: string; state?: string } | null | undef
 }
 
 /** What a party is about, for list rows and headers. */
-export function partyTitle(p: Pick<PartySummary, "status" | "target" | "nominations" | "id"> & { name?: string }): string {
+export function partyTitle(p: Pick<PartySummary, "status" | "id" | "name"> & { target?: (Partial<NonNullable<PartySummary["target"]>> & { name: string }) | null }): string {
   if (p.name?.trim()) return p.name.trim();
   if (p.target?.name) return p.target.name;
   if (p.status === "voting") return "Voting on a target";
@@ -20,7 +20,7 @@ export function partyTitle(p: Pick<PartySummary, "status" | "target" | "nominati
 }
 
 /** Open parties, the ones you are in first, then newest. */
-export function sortParties(list: PartySummary[]): PartySummary[] {
+export function sortParties<T extends Pick<PartySummary, "id" | "is_member">>(list: T[]): T[] {
   return [...list].sort((a, b) => Number(!!b.is_member) - Number(!!a.is_member) || b.id - a.id);
 }
 

@@ -1,0 +1,210 @@
+import { Link, useRouter } from "expo-router";
+import { useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { Text } from "react-native";
+import { api } from "../../src/api";
+import { parseRaDec } from "../../src/coords";
+import { isDesktopHostShell } from "../../src/hosting";
+import { cleanName, NAME_MAX } from "../../src/partyName";
+import { createParty, searchTargets } from "../../src/parties";
+import type { PartyVisibility, TargetCard, TargetPick } from "../../src/parties";
+import { distanceBands, message, SaveObservingLocation, TargetIllustration, usePartyResource } from "../../src/starboardParties";
+
+const visibilityOptions = [
+  { value: "public", title: "Public", detail: "Discoverable by any user" },
+  { value: "unlisted", title: "Unlisted", detail: "Open by party number or invite" },
+  { value: "invite", title: "Private", detail: "Open by party number or invite. Host approval required." },
+] as const;
+
+const steps = ["Party details", "Target", "Voting", "Equipment", "Review"];
+const radiusChoices = [0, ...distanceBands];
+
+type SavedRig = { id: number; name: string; is_default: boolean; computed: { label: string } };
+const loadSetup = async () => {
+  const [{ user }, { rigs }] = await Promise.all([api("/api/me"), api("/api/me/rigs")]);
+  return { hasLocation: user.latitude != null && user.longitude != null, rigs: rigs as SavedRig[] };
+};
+
+function CreateParty() {
+  const router = useRouter();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState("");
+  const setup = usePartyResource(loadSetup);
+  const [radius, setRadius] = useState(0);
+  const [rigId, setRigId] = useState("");
+  const [visibility, setVisibility] = useState<PartyVisibility>("public");
+  const [approval, setApproval] = useState(false);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<TargetCard[] | null>(null);
+  const [picked, setPicked] = useState<TargetCard | null>(null);
+  const [manual, setManual] = useState("");
+  const [ra, setRa] = useState("");
+  const [dec, setDec] = useState("");
+  const [target, setTarget] = useState<TargetPick>({});
+  const [voting, setVoting] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const host = !!document.querySelector('meta[name="starparty-local-host"]');
+
+  const canSetRadius = visibility === "public" && setup.data?.hasLocation;
+  const selectedRadius = canSetRadius ? radiusChoices[radius] : 0;
+  const rigName = setup.data?.rigs.find((rig) => String(rig.id) === rigId)?.name;
+  const radiusLabel = selectedRadius ? `${selectedRadius} mi` : "Any distance";
+
+  function go(next: number) {
+    setError("");
+    setStep(next);
+    requestAnimationFrame(() => heading.current?.focus());
+  }
+
+  async function search(event: FormEvent) {
+    event.preventDefault();
+    setResults(null);
+    setError("");
+    setSearching(true);
+    try { setResults(await searchTargets(query)); }
+    catch (err) { setError(message(err, "Could not search the catalog.")); }
+    finally { setSearching(false); }
+  }
+
+  function useTarget() {
+    if (picked) {
+      setTarget({ name: picked.name, ra: picked.ra, dec: picked.dec });
+    } else if (ra.trim() || dec.trim()) {
+      const parsed = parseRaDec(ra, dec);
+      if ("error" in parsed) { setError(parsed.error); return; }
+      setTarget({ name: manual.trim() || undefined, ...parsed });
+    } else {
+      setTarget({ name: manual.trim() || undefined });
+      if (!manual.trim()) setVoting(true);
+    }
+    go(2);
+  }
+
+  async function launch() {
+    setBusy(true);
+    setError("");
+    try {
+      const party = await createParty(target.name || target.ra !== undefined ? target : null, voting, cleanName(name), {
+        visibility,
+        join_approval: approval || visibility === "invite",
+        discovery_radius_miles: selectedRadius || undefined,
+        reference_rig_id: rigId ? Number(rigId) : undefined,
+      });
+      router.replace(party.status === "voting"
+        ? { pathname: "/party/vote", params: { id: String(party.id) } }
+        : { pathname: "/party/[id]", params: { id: String(party.id) } });
+    } catch (err) {
+      setError(message(err, "Could not create the party."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <main className="sb-page sb-party-page" data-testid="starboard-create">
+    <header><h1>Create a Star Party</h1><p>Set up a collaborative imaging session.</p></header>
+    <ol className="sb-steps" aria-label="Setup progress">{steps.map((label, index) =>
+      <li key={label} aria-current={step === index ? "step" : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
+    <div className="sb-create-grid">
+      <section className="sb-party-panel">
+        <h2 ref={heading} tabIndex={-1}>{steps[step]}</h2>
+        {step === 0 && <>
+          <p>Define your party and who can join.</p>
+          <label>Party name<input maxLength={NAME_MAX} value={name} onChange={(event) => setName(event.target.value)} placeholder="Name your imaging session" /></label>
+          <fieldset><legend>Visibility</legend>
+            {visibilityOptions.map(({ value, title, detail }) => <label className="sb-radio-card" key={value}>
+              <input type="radio" name="visibility" value={value} checked={visibility === value} onChange={() => setVisibility(value)} />
+              <span><strong>{title}</strong><small>{detail}</small></span>
+            </label>)}
+          </fieldset>
+          <label className="sb-check"><input type="checkbox" disabled={visibility === "invite"} checked={visibility === "invite" || approval} onChange={(event) => setApproval(event.target.checked)} /> Require host approval</label>
+        </>}
+        {step === 1 && <>
+          {host ? <p>Local hosting accepts exact catalog names or manual sky coordinates. Search is unavailable in this mode.</p> :
+            <form onSubmit={search} className="sb-inline-form">
+              <label>Search the target catalog<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="M42 or Orion Nebula" /></label>
+              <button className="sb-button" disabled={searching || !query.trim()}>Search</button>
+            </form>}
+          {searching && <p role="status">Searching targets…</p>}
+          {results?.length === 0 && <p role="status">No catalog targets matched your search.</p>}
+          {results && results.length > 0 && <fieldset><legend>Catalog results</legend>
+            {results.map((item) => <label className="sb-radio-card sb-catalog-result" key={item.designation ?? item.name}>
+              <input type="radio" name="target" checked={picked === item} onChange={() => setPicked(item)} />
+              <TargetIllustration name={item.designation || item.name} />
+              <span><strong>{item.name}</strong><small>RA {item.ra.toFixed(2)}° · Dec {item.dec.toFixed(2)}°</small></span>
+            </label>)}
+          </fieldset>}
+          <label>Exact catalog name or custom target name<input value={manual} maxLength={120} onChange={(event) => { setPicked(null); setManual(event.target.value); }} /></label>
+          <div className="sb-coordinate-row">
+            <label>Right ascension<input value={ra} onChange={(event) => { setPicked(null); setRa(event.target.value); }} placeholder="83.82 or 05h35m17s" /></label>
+            <label>Declination<input value={dec} onChange={(event) => { setPicked(null); setDec(event.target.value); }} placeholder="−5.39" /></label>
+          </div>
+          <p>Leave the target blank to start with an open ballot.</p>
+        </>}
+        {step === 2 && <>
+          <p>Start imaging the selected target or let participants vote.</p>
+          <label className="sb-check"><input type="checkbox" checked={voting} disabled={!target.name && target.ra === undefined} onChange={(event) => setVoting(event.target.checked)} /> Open voting before imaging</label>
+        </>}
+        {step === 3 && <>
+          <p>Choose a saved rig to set the reference field of view for equipment matching.</p>
+          {setup.error ? <><p role="alert">{setup.error}</p><button className="sb-button" onClick={setup.refresh}>Retry loading rigs</button></> :
+            !setup.data ? <p role="status">Loading imaging rigs…</p> : <>
+              <label htmlFor="sb-reference-rig">Reference imaging rig</label>
+              <select id="sb-reference-rig" value={rigId} onChange={(event) => setRigId(event.target.value)}>
+                <option value="">Use my active rig when available</option>
+                {setup.data.rigs.map((rig) => <option key={rig.id} value={rig.id}>{rig.name}{rig.is_default ? " (active)" : ""} · {rig.computed.label}</option>)}
+              </select>
+              {!setup.data.rigs.length && <p>No saved rigs. You can continue and add one from My Equipment.</p>}
+              <Link className="sb-button" href="/profile">Manage saved rigs</Link>
+            </>}
+        </>}
+        {step === 4 && <dl className="sb-summary">
+          <dt>Party name</dt><dd>{cleanName(name) || "Generated by Star Party"}</dd>
+          <dt>Visibility</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
+          <dt>Join approval</dt><dd>{approval || visibility === "invite" ? "Required" : "Open joining"}</dd>
+          <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? `RA ${target.ra}° · Dec ${target.dec}°` : "To be decided")}</dd>
+          <dt>Voting</dt><dd>{voting ? "Open a ballot" : "Start imaging"}</dd>
+          <dt>Discovery radius</dt><dd>{visibility === "public" ? radiusLabel : "Invite access"}</dd>
+          <dt>Reference rig</dt><dd>{rigName || "Active rig when available"}</dd>
+        </dl>}
+        {error && <p role="alert">{error}</p>}
+      </section>
+      <aside className="sb-party-aside">
+        <section className="sb-party-panel">
+          <h2>Geographic radius</h2>
+          <p>Set the maximum distance for public discovery. Invite access follows party visibility.</p>
+          <label className="sb-radius-label" htmlFor="sb-radius">Discovery radius <output htmlFor="sb-radius">{radiusLabel}</output></label>
+          <input id="sb-radius" type="range" min={0} max={radiusChoices.length - 1} step={1}
+            value={canSetRadius ? radius : 0} disabled={!canSetRadius} aria-valuetext={radiusLabel}
+            onChange={(event) => setRadius(Number(event.target.value))} />
+          <div className="sb-radius-ticks" aria-hidden="true">{radiusChoices.map((miles) => <span key={miles}>{miles || "Any"}</span>)}</div>
+          {visibility === "public" && (setup.error ? <><p role="alert">{setup.error}</p><button className="sb-button" onClick={setup.refresh}>Retry</button></> :
+            !setup.data ? <p role="status">Checking saved observing location…</p> :
+              !setup.data.hasLocation && <SaveObservingLocation onSaved={setup.refresh} />)}
+        </section>
+        <section className="sb-party-panel">
+          <h2>Setup summary</h2>
+          <dl className="sb-summary">
+            <dt>Participants</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
+            <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? "Manual coordinates" : "To be selected")}</dd>
+            <dt>Equipment</dt><dd>{rigName || "Active rig when available"}</dd>
+          </dl>
+        </section>
+      </aside>
+    </div>
+    <footer className="sb-party-actions">
+      {step === 0 ? <Link className="sb-button" href="/party">Cancel</Link> : <button className="sb-button" disabled={busy} onClick={() => go(step - 1)}>Back</button>}
+      <button className="sb-button sb-primary" disabled={busy} onClick={() => {
+        if (step === 1) useTarget();
+        else if (step === 4) void launch();
+        else go(step + 1);
+      }}>{step === 4 ? (busy ? "Creating…" : "Create Party") : `Next: ${step === 0 ? "Select Target" : steps[step + 1]} →`}</button>
+    </footer>
+  </main>;
+}
+
+export default function CreatePartyScreen() {
+  return isDesktopHostShell() ? <CreateParty /> : <Text>Start a party on the computer running Star Party.</Text>;
+}

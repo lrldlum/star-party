@@ -43,8 +43,12 @@ from datetime import datetime, timezone
 
 import numpy as np
 
+from app.config import party_accumulator_enabled
+
 from . import heavy
 from .preempt import check as preempt_check
+from .party_stack import PartyStack
+from .quality_weights import FrameMetrics, quality_weight
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
@@ -628,7 +632,7 @@ class StackSession:
             needs_restack = bool(removed)
         result = {"member": dict(self.m["members"][member_id]), "withdrawn_subs": removed}
         if needs_restack:
-            if self.accepted_ids():
+            if self.accepted_ids() or party_accumulator_enabled():
                 result["integration"] = self.integrate()
             else:
                 self._clear_outputs()
@@ -1073,6 +1077,8 @@ class StackSession:
 
     def primary_channel(self) -> str | None:
         """Channel shown as 'the master': color if any OSC subs, else the first mono channel with data."""
+        if party_accumulator_enabled():
+            return next((ch for ch in CHANNELS + (OTHER,) if self.accepted_ids(ch)), None)
         chans = self.channels_with_data()
         return chans[0] if chans else None
 
@@ -1586,6 +1592,8 @@ class StackSession:
         except Exception:
             log.exception("synthetic calibration skipped for %s/%s", sub.get("member"), sub.get("rig"))
         channel = self._channel(sub)
+        if party_accumulator_enabled():
+            return self.integrate(channel=channel)
         n = len(self.accepted_ids(channel))
         live = LiveParams.from_dict(self.m["live"])
         if n <= live.full_restack_limit or n % max(1, live.full_restack_every) == 0:
@@ -1775,40 +1783,152 @@ class StackSession:
     def _channel_dir(self, channel: str) -> Path:
         return self.root / "outputs" / "channels" / channel
 
+    @staticmethod
+    def _party_metrics(sub: dict, *, reference: bool = False) -> FrameMetrics:
+        quality = sub.get("quality") or {}
+        has_stars = bool(quality.get("star_count"))
+        return FrameMetrics(
+            sub.get("noise_ref_units", quality.get("noise", float("nan"))),
+            quality.get("fwhm_px") if has_stars else None,
+            quality.get("eccentricity") if has_stars else None,
+            (1.0 if reference else sub.get("star_ratio")) if has_stars else None,
+        )
+
+    def _party_weights(self, channel: str, ids: list[str]) -> dict[str, float]:
+        subs = self.m["subs"]
+        if (self.m.get("integration") or {}).get("weighting", "noise") != "noise":
+            return {sid: subs[sid]["weight"] for sid in ids}
+        ref = self.m.get("reference") or {}
+        if channel != (ref.get("channel") or COLOR):
+            ref = (self.m.get("channel_refs") or {}).get(channel) or {}
+        ref_sub = subs.get(ref.get("sub"))
+        if not ref_sub:
+            return {sid: subs[sid]["weight"] for sid in ids}
+        # Keep using the normalization reference when its owner leaves. The
+        # reference metadata remains available independently of its pixels.
+        reference = self._party_metrics(ref_sub, reference=True)
+        return {
+            sid: quality_weight(self._party_metrics(subs[sid]), reference, coverage=subs[sid].get("overlap", 1.0))
+            for sid in ids
+        }
+
+    def _party_channel(self, channel: str, ids: list[str], *, preview: bool = False,
+                       render: bool = True) -> tuple[np.ndarray, int] | None:
+        """Refresh member contributions from registered, normalized frames."""
+        party, members, load, rig_for = self._party_inputs(channel, ids, preview)
+        return party.update(members, load, rig_for, render=render)
+
+    def _party_inputs(self, channel: str, ids: list[str], preview: bool, *, group: str = ""):
+        subs = self.m["subs"]
+        members: dict[str, list[tuple[str, int, float]]] = {}
+        cache = self.root / "cache"
+        for sid, weight in self._party_weights(channel, ids).items():
+            mtime = (cache / f"{sid}.npy").stat().st_mtime_ns
+            members.setdefault(subs[sid]["member"], []).append((sid, mtime, weight))
+
+        def load(sid: str) -> np.ndarray:
+            frame = self._small_cache(sid) if preview else np.load(cache / f"{sid}.npy", mmap_mode="r")
+            if channel not in (COLOR, OTHER) and frame.ndim == 3:
+                return frame[..., 0]
+            return frame
+
+        resolution = f"preview{LIVE_PREVIEW_EDGE}" if preview else "full"
+        party = PartyStack(cache, channel, resolution + group)
+        return party, members, load, lambda sid: subs[sid].get("rig") or "default"
+
+    def personal_view_groups(self, member: str) -> dict[tuple[str, str, str], list[str]]:
+        """The caller's accepted lights, grouped by rig, optical filter and channel."""
+        groups: dict[tuple[str, str, str], list[str]] = {}
+        for sid in self.accepted_ids(include_excluded=True):
+            sub = self.m["subs"][sid]
+            if sub["member"] != member:
+                continue
+            channel = self._channel(sub)
+            filter_name = str((sub.get("header") or {}).get("filter_name") or "").strip()
+            optical_filter = filter_name.casefold() or channel
+            key = (sub.get("rig") or "default", optical_filter, channel)
+            groups.setdefault(key, []).append(sid)
+        return groups
+
+    def party_view_image(self, view: str, *, preview: bool,
+                         personal: tuple[str, tuple[str, str, str]] | None = None,
+                         channel: str | None = None) -> np.ndarray:
+        group = ""
+        if personal is not None:
+            member, key = personal
+            ids = self.personal_view_groups(member).get(key, [])
+            channel = key[2]
+            # Separate cache namespace so personal groups never replace the global contribution.
+            group = "-personal-" + hashlib.sha256(json.dumps(key).encode()).hexdigest()
+        else:
+            channel = channel or self.primary_channel()
+            ids = self.accepted_ids(channel) if channel else []
+        if not ids or self.frames_cleared():
+            raise SessionError("no master yet for this view", 404)
+        party, members, load, rig_for = self._party_inputs(channel, ids, preview, group=group)
+        accumulator = party.accumulate(members, load, rig_for)
+        if view == "coverage":
+            return accumulator.coverage(channel, per_pixel=True)
+        return accumulator.master(channel)
+
     def _integrate_channel(self, channel: str, params: IntegrationParams) -> np.ndarray | None:
         """Integrate one filter's subs into its own master. Returns the linear image (None if empty)."""
         folder = self._channel_dir(channel)
         ids = self.accepted_ids(channel)
+        party_enabled = party_accumulator_enabled()
+        if party_enabled:
+            cache = self.root / "cache"
+            PartyStack(cache, channel, f"preview{LIVE_PREVIEW_EDGE}").prune(
+                {self.m["subs"][sid]["member"] for sid in ids})
         if not ids:
+            if party_enabled:
+                PartyStack(self.root / "cache", channel, "full").prune(set())
             shutil.rmtree(folder, ignore_errors=True)
             return None
-        weights = [self.m["subs"][sid]["weight"] for sid in ids]
-        res = integrate(self._frames(ids), weights, params)
-        image = res.image
+        if party_enabled:
+            linear, coverage_max = self._party_channel(channel, ids)
+            rejected = [0.0] * len(ids)
+        else:
+            weights = [self.m["subs"][sid]["weight"] for sid in ids]
+            res = integrate(self._frames(ids), weights, params)
+            linear, coverage_max, rejected = res.image, int(res.coverage.max()), res.rejected_fraction
+        image = linear
         if channel != COLOR and channel != OTHER and image.ndim == 3:
             image = np.ascontiguousarray(image[..., 0])  # mono planes are identical copies
         folder.mkdir(parents=True, exist_ok=True)
         write_npy_atomic(folder / "master_linear.npy", image)
         with self._locked():
-            for sid, frac in zip(ids, res.rejected_fraction):
+            for sid, frac in zip(ids, rejected):
                 self.m["subs"][sid]["rejected_pixel_fraction"] = round(float(frac), 5)
                 self.m["subs"][sid]["integrated"] = True
             info = {"at": _now(), "subs": len(ids),
                     "exposure_s": float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)),
-                    "coverage_max": int(res.coverage.max())}
+                    "coverage_max": coverage_max}
             self.m.setdefault("channel_masters", {})[channel] = info
         if self.m["live"].get("write_outputs", True):
             write_master_fits(folder / "master.fits", image, meta=self._meta(channel))
             # Preview from a block-averaged copy: a full 26 MP stretch took ~17 s and only fed a 1600 px JPEG.
             display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
             write_jpeg(folder / "preview.jpg", display, max_edge=1600)
-        return res.image
+        return linear
 
     def integrate(self, channel: str | None = None) -> dict:
-        """Full rejection integration. ``channel=None`` restacks every filter's master."""
+        """Refresh the requested filter's master, or all masters with channel=None."""
         self._refuse_if_cleared()
+        party_enabled = party_accumulator_enabled()
         ids = self.accepted_ids()
         if not ids:
+            if party_enabled:
+                for ch in CHANNELS + (OTHER,):
+                    for resolution in ("full", f"preview{LIVE_PREVIEW_EDGE}"):
+                        PartyStack(self.root / "cache", ch, resolution).prune(set())
+                self._clear_outputs(keep_thumbnails=True)
+                with self._locked():
+                    self.m["channel_masters"] = {}
+                    self.m["last_integration"] = None
+                    self.m.pop("live_preview", None)
+                    self.m["version"] += 1
+                return {"mode": "party-accumulator", "subs": 0, "version": self.m["version"], "outputs": {}}
             raise SessionError("no accepted subs to integrate", 409)
         params = IntegrationParams.from_dict(self.m["integration"])
         primary = self.primary_channel()
@@ -1816,24 +1936,29 @@ class StackSession:
             todo = list(CHANNELS) + [OTHER]
         else:
             todo = [channel]
-            if primary != channel and not ensure_master_npy(self.root / "outputs" / "master_linear.npy"):
+            primary_changed = party_enabled and (self.m.get("last_integration") or {}).get("channel") != primary
+            if primary != channel and (primary_changed or not ensure_master_npy(self.root / "outputs" / "master_linear.npy")):
                 todo.append(primary)
         t0 = time.time()
         images = {}
         for ch in todo:
             img = self._integrate_channel(ch, params)
             if img is not None:
-                images[ch] = img
+                images[ch] = img if ch == primary else None
         with self._locked():
             # channels that lost all their subs (e.g. a member pulled them out)
             for ch in list((self.m.get("channel_masters") or {}).keys()):
-                if not any(self._channel(s) == ch and s["status"] == "accepted" for s in self.m["subs"].values()):
+                if party_enabled:
+                    empty = not self.accepted_ids(ch)
+                else:
+                    empty = not any(self._channel(s) == ch and s["status"] == "accepted" for s in self.m["subs"].values())
+                if empty:
                     self.m["channel_masters"].pop(ch, None)
                     shutil.rmtree(self._channel_dir(ch), ignore_errors=True)
             self.m["version"] += 1
             primary_ids = self.accepted_ids(primary)
             self.m["last_integration"] = {
-                "at": _now(), "subs": len(primary_ids), "seconds": round(time.time() - t0, 3), "mode": "full",
+                "at": _now(), "subs": len(primary_ids), "seconds": round(time.time() - t0, 3), "mode": "party-accumulator" if party_enabled else "full",
                 "params": params.to_dict(), "version": self.m["version"], "channel": primary,
                 "channels": {ch: info["subs"] for ch, info in (self.m.get("channel_masters") or {}).items()},
                 "coverage_max": int(self.m["channel_masters"][primary]["coverage_max"]),
@@ -1936,15 +2061,22 @@ class StackSession:
             if paused:
                 publish = False
         t0 = time.time()
-        st, _have, mode = self._live_running(primary, ids)
-        if not publish:
-            return {"subs": len(ids), "published": False, "mode": mode, "paused": paused}
-        if len(ids) <= LIVE_EXACT_MAX:
-            params = IntegrationParams.from_dict(self.m["integration"])
-            image = integrate([self._small_cache(i) for i in ids], [self.m["subs"][i]["weight"] for i in ids], params).image
-            how = "exact"
+        if party_accumulator_enabled():
+            how = "party-accumulator"
+            party = self._party_channel(primary, ids, preview=True, render=publish)
+            if not publish:
+                return {"subs": len(ids), "published": False, "mode": how, "paused": paused}
+            image, _ = party
         else:
-            image, how = st.mean(), f"running-{mode}"
+            st, _have, mode = self._live_running(primary, ids)
+            if not publish:
+                return {"subs": len(ids), "published": False, "mode": mode, "paused": paused}
+            if len(ids) <= LIVE_EXACT_MAX:
+                params = IntegrationParams.from_dict(self.m["integration"])
+                image = integrate([self._small_cache(i) for i in ids], [self.m["subs"][i]["weight"] for i in ids], params).image
+                how = "exact"
+            else:
+                image, how = st.mean(), f"running-{mode}"
         with self._locked():
             self.m["version"] += 1
             self.m["live_preview"] = {"at": _now(), "subs": len(ids), "version": self.m["version"], "channel": primary,
@@ -2033,6 +2165,8 @@ class StackSession:
     def live_update(self, sid: str) -> dict:
         """Cheap incremental update: add one frame to a running clipped mean (primary channel only)."""
         channel = self._channel(self.m["subs"][sid])
+        if party_accumulator_enabled():
+            return self.integrate(channel=channel)
         primary = self.primary_channel()
         if channel != primary:
             return self.integrate(channel=channel)
@@ -2270,22 +2404,34 @@ class StackSession:
         return {**info, "outputs": paths}
 
     # ------------------------------------------------------------ outputs
-    def _clear_outputs(self) -> None:
+    def _clear_outputs(self, *, keep_thumbnails: bool = False) -> None:
         out = self.root / "outputs"
-        shutil.rmtree(out, ignore_errors=True)
+        if keep_thumbnails and out.exists():
+            for path in out.iterdir():
+                if path.name == "thumbs":
+                    continue
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True, exist_ok=True)
 
     def _meta(self, channel: str | None = None) -> dict:
         channel = channel or self.primary_channel()
         ids = self.accepted_ids(channel)
         contrib = []
+        party_enabled = party_accumulator_enabled()
+        weights = (self._party_weights(channel, ids) if party_enabled
+                   else {sid: self.m["subs"][sid]["weight"] for sid in ids})
+        total_weight = sum(weights.values()) or 1.0
         for c in self.contributions():
             mine = [i for i in ids if self.m["subs"][i]["member"] == c["member"]]
             if mine:
-                tot = sum(self.m["subs"][i]["weight"] for i in ids) or 1.0
                 contrib.append({"name": c["name"], "subs": len(mine),
                                 "exposure_s": float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in mine)),
-                                "weight_pct": round(100.0 * sum(self.m["subs"][i]["weight"] for i in mine) / tot, 2)})
+                                "weight_pct": round(100.0 * sum(weights[i] for i in mine) / total_weight, 2)})
         exposure = sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)
         params = self.m["integration"]
         hist = [
@@ -2294,6 +2440,9 @@ class StackSession:
             f"Rejection {params['rejection']} kl={params['kappa_low']} kh={params['kappa_high']}; weights {params['weighting']}.",
             "Linear data. No stretch applied.",
         ]
+        if party_enabled:
+            weighting = "reference-relative quality" if params["weighting"] == "noise" else params["weighting"]
+            hist[2] = f"Spatial background flattened; weighted mean without rejection; weights {weighting}."
         rigs = sorted({(self.m["subs"][i].get("rig_profile") or {}).get("name") or "" for i in ids} - {""})
         if rigs:
             hist.append("Rigs: " + "; ".join(rigs))

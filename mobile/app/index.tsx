@@ -4,6 +4,8 @@ import { Link, Redirect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { isDesktopHostShell } from "../src/hosting";
+import { StarboardHome } from "../src/Starboard";
 import { getToken } from "../src/api";
 import { ReconnectBanner } from "../src/ReconnectBanner";
 import { colors, font, type } from "../src/theme";
@@ -11,6 +13,10 @@ import { bg } from "../src/v5/art";
 import { GhostButton, GlassCard, PrimaryButton, useScreenPadding } from "../src/v5/ui";
 
 export default function Welcome() {
+  return isDesktopHostShell() ? <StarboardHome /> : <OriginalWelcome />;
+}
+
+function OriginalWelcome() {
   const [ready, setReady] = useState(false);
   const [authed, setAuthed] = useState(false);
   const pad = useScreenPadding({ top: true });

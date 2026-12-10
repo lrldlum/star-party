@@ -5,16 +5,18 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .db import session
 
 _log = logging.getLogger("starparty.host")
-from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, User, Vote
+from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, PartyMember, Rig, User, Vote
+from .party_discovery import DISTANCE_BANDS, DistanceMiles, discover_parties, join_summary, rig_fov
 from .party_hub import hub
 from .party_logic import (
     CHAT_MAX_LEN,
@@ -61,6 +63,8 @@ class CreatePartyBody(BaseModel):
     tz_offset_min: int | None = None  # the device's Date.getTimezoneOffset(): the default name uses its local date
     voting: bool = False  # True: open a vote (the host's pick, if any, is on the ballot with suggestions)
     vote_hours: float = 3.0
+    discovery_radius_miles: DistanceMiles | None = None
+    reference_rig_id: int | None = Field(default=None, gt=0)
     visibility: str | None = None  # public | invite | unlisted
     max_rigs: int | None = Field(default=None, ge=1, le=500)
     join_approval: bool | None = None
@@ -190,6 +194,12 @@ def _party_or_404(db, party_id: int) -> Party:
     return maybe_close_voting(db, party)
 
 
+def _ballot_for_write(db, party_id: int) -> Party:
+    # A no-op write serializes ballot mutations on both SQLite and PostgreSQL.
+    db.execute(update(Party).where(Party.id == party_id).values(status=Party.status))
+    return _party_or_404(db, party_id)
+
+
 def _members_event(db, party: Party) -> dict:
     """Authoritative membership snapshot pushed to the room: clients replace their member list atomically."""
     from .party_logic import party_members
@@ -267,9 +277,18 @@ def create_new_party(body: CreatePartyBody, request: Request):
         spec = _target_spec(body.target)
         if spec is None and not body.voting:
             raise HTTPException(status_code=400, detail="Pick a target, or start a vote.")
+        field = None
+        if body.reference_rig_id is not None:
+            rig = db.scalar(select(Rig).where(Rig.id == body.reference_rig_id, Rig.user_id == viewer.id))
+            field = rig_fov(rig)
+            if field is None:
+                raise HTTPException(status_code=400, detail="Select one of your saved imaging rigs.")
+        if body.discovery_radius_miles is not None and (viewer.latitude is None or viewer.longitude is None):
+            raise HTTPException(status_code=400, detail="Save an observing location before setting a discovery radius.")
         try:
             party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name,
-                                 tz_offset_min=body.tz_offset_min, access=_access_fields(body) or None)
+                                 tz_offset_min=body.tz_offset_min, access=_access_fields(body) or None,
+                                 discovery_radius_miles=body.discovery_radius_miles, reference_fov=field)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {**party_payload(db, party, viewer), "is_member": True}
@@ -403,6 +422,29 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
         db.close()
 
 
+@router.get("/api/parties/discover")
+def discover(request: Request, response: Response, view: Literal["discover", "region", "matches"] = "discover",
+             within: int | None = Query(default=None), visibility: Literal["public", "unlisted", "invite"] | None = None,
+             matching: bool = False):
+    if within is not None and within not in DISTANCE_BANDS:
+        raise HTTPException(status_code=422, detail="Select a supported distance band.")
+    response.headers["Cache-Control"] = "private, no-store"
+    with session() as db:
+        return discover_parties(db, _viewer(db, request), view, within, visibility, matching)
+
+
+@router.get("/api/parties/{party_id}/join-info")
+def get_join_info(party_id: int, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    with session() as db:
+        viewer = _viewer(db, request)
+        party = _party_or_404(db, party_id)
+        member = db.scalar(select(PartyMember).where(
+            PartyMember.party_id == party.id, PartyMember.user_id == viewer.id,
+        )) if viewer is not None else None
+        return {"party": join_summary(db, party, viewer, member)}
+
+
 @router.get("/api/parties/{party_id}")
 def get_party(party_id: int, request: Request):
     from .party_logic import party_members
@@ -458,7 +500,7 @@ def nominate(party_id: int, body: NominateBody, request: Request):
     db = session()
     try:
         viewer = _viewer(db, request, required=True)
-        party = _party_or_404(db, party_id)
+        party = _ballot_for_write(db, party_id)
         if party.status != "voting":
             raise HTTPException(status_code=400, detail="Voting is closed.")
         _require_right(db, party, viewer, "nominate")
@@ -479,13 +521,17 @@ def cast_vote(party_id: int, body: VoteBody, request: Request):
     db = session()
     try:
         viewer = _viewer(db, request, required=True)
-        party = _party_or_404(db, party_id)
+        party = _ballot_for_write(db, party_id)
         if party.status != "voting":
             raise HTTPException(status_code=400, detail="Voting is closed.")
         _require_right(db, party, viewer, "vote")
         nomination = db.get(Nomination, body.nomination_id)
         if nomination is None or nomination.party_id != party.id:
             raise HTTPException(status_code=404, detail="That target is not on tonight's list.")
+        from .party_access import vetoed_ids
+
+        if nomination.id in vetoed_ids(db, party.id):
+            raise HTTPException(status_code=409, detail="That target has been vetoed.")
         existing = db.scalar(select(Vote).where(Vote.party_id == party.id, Vote.user_id == viewer.id))
         if existing:
             existing.nomination_id = nomination.id
@@ -502,7 +548,7 @@ def close_now(party_id: int, request: Request):
     db = session()
     try:
         viewer = _viewer(db, request, required=True)
-        party = _party_or_404(db, party_id)
+        party = _ballot_for_write(db, party_id)
         if viewer.id != party.host_user_id:
             raise HTTPException(status_code=403, detail="Only the host can close voting.")
         try:
@@ -693,7 +739,7 @@ def veto_nomination(party_id: int, body: VetoBody, request: Request):
     db = session()
     try:
         viewer = _viewer(db, request, required=True)
-        party = _party_or_404(db, party_id)
+        party = _ballot_for_write(db, party_id)
         if viewer.id != party.host_user_id:
             raise HTTPException(status_code=403, detail="Only the host can veto, and only with a reason.")
         nomination = db.get(Nomination, body.nomination_id)

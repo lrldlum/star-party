@@ -1,0 +1,266 @@
+import { Link, useFocusEffect, usePathname, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { api, ApiError } from "./api";
+import { listMyParties, listOpenParties } from "./parties";
+import type { PartySummary } from "./parties";
+import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
+import { webStorageKey } from "./storage/webProfile";
+
+const nav = [
+  { path: "/", label: "Home", icon: "home", match: /^\/$/ },
+  { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|tonight|sky|sky-checker|capture)(\/|$)/ },
+  { path: "/asiair", label: "My Equipment", icon: "scope", match: /^\/(asiair|profile\/rig)(\/|$)/ },
+  { path: "/library", label: "Library", icon: "library", match: /^\/(library|master)(\/|$)/ },
+  { path: "/profile", label: "Profile", icon: "profile", match: /^\/profile(\/|$)/ },
+  { path: "/fields", label: "Fields", icon: "fields", match: /^\/fields(\/|$)/ },
+  { path: "/settings", label: "Settings", icon: "settings", match: /^\/settings(\/|$)/ },
+] as const;
+
+const icons = {
+  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
+  users: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4m-2-12a4 4 0 0 1 0 8M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  scope: "m3 11 15-7 2 4-15 7zm9 2v3m0 0-4 5m4-5 4 5m2-18 2-1 3 6-2 1",
+  library: "M4 4h5v16H4zm7 0h4v16h-4zm6 2 3-1 3 14-3 1z",
+  profile: "M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2zM16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  fields: "M3 3h18v18H3zM3 12h18M12 3v18",
+  settings: "M10 3h4l.7 2.5 2.4 1.4 2.6-.7 2 3.5-1.8 1.9v2.8l1.8 1.9-2 3.5-2.6-.7-2.4 1.4-.7 2.5h-4l-.7-2.5-2.4-1.4-2.6.7-2-3.5 1.8-1.9v-2.8L2.3 9.7l2-3.5 2.6.7 2.4-1.4zM15 13a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
+};
+
+function Symbol({ name }: { name: keyof typeof icons }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]} /></svg>;
+}
+
+function Brand() {
+  return <div className="sb-brand"><img src={assetRoot + "M51_thumb.png"} alt="" /><strong>Star Party</strong></div>;
+}
+
+export function StarboardNav() {
+  const path = usePathname();
+  const standalone = path === "/login" || path === "/signup";
+  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
+  const current = nav.find((item) => item.match.test(path))?.path;
+  return (
+    <>
+      {surface && <span className="sb-active-surface" hidden />}
+      {!standalone && (
+        <nav className="sb-nav" data-testid="desktop-sidebar" aria-label="Star Party">
+          <Brand />
+          {nav.map((item) => (
+            <Link key={item.path} href={item.path} asChild>
+              <a aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
+            </Link>
+          ))}
+        </nav>
+      )}
+    </>
+  );
+}
+
+function useNightMode() {
+  const [night, setNight] = useState(() => document.documentElement.classList.contains("night"));
+  useEffect(() => {
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => setNight(root.classList.contains("night")));
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+  return night;
+}
+
+function LoginMedia() {
+  const night = useNightMode();
+  const video = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    const media = matchMedia("(prefers-reduced-motion: reduce), (max-width: 540px)");
+    const update = () => {
+      const player = video.current;
+      if (!player) return;
+      if (night || media.matches) player.pause();
+      else void player.play().catch(() => {});
+    };
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [night]);
+  return <div className="sb-login-media" aria-hidden="true">
+    <img src={assetRoot + "M51_wide.jpg"} alt="" />
+    <video ref={video} src={assetRoot + "login.mp4"} muted loop playsInline preload="none"
+      className={playing ? "sb-playing" : undefined} onPlaying={() => setPlaying(true)} onError={() => setPlaying(false)} />
+  </div>;
+}
+
+export function StarboardLogin({ email, password, setEmail, setPassword, busy, error, submit }: {
+  email: string; password: string; setEmail(value: string): void; setPassword(value: string): void;
+  busy: boolean; error: string; submit(): Promise<boolean>;
+}) {
+  const [visible, setVisible] = useState(false);
+  const canSignUp = !document.querySelector('meta[name="starparty-local-host"]');
+  const [remember, setRemember] = useState(false);
+  const [recovery, setRecovery] = useState(false);
+  const rememberKey = webStorageKey("starboard-remembered-email");
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(rememberKey);
+      if (saved) { setEmail(saved); setRemember(true); }
+    } catch { /* preferences are optional */ }
+  }, [rememberKey, setEmail]);
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !await submit()) return;
+    try {
+      if (remember) localStorage.setItem(rememberKey, email.trim());
+      else localStorage.removeItem(rememberKey);
+    } catch { /* preferences are optional */ }
+  }
+  return (
+    <main className="sb-page sb-login" data-testid="login">
+      <LoginMedia />
+      <div className="sb-login-copy">
+        <Brand />
+        <p>Collaborative astrophotography</p>
+        <h1>One sky. Many telescopes.</h1>
+        <form onSubmit={onSubmit}>
+          <label htmlFor="sb-email">Email</label>
+          <input id="sb-email" data-testid="login-email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <label htmlFor="sb-password">Password</label>
+          <div className="sb-password">
+            <input id="sb-password" data-testid="login-password" type={visible ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <button type="button" onClick={() => setVisible(!visible)} aria-controls="sb-password">{visible ? "Hide" : "Show"}</button>
+          </div>
+          <div className="sb-login-options">
+            <label title="Remember your email on this device"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} aria-describedby="sb-remember-help" /> Remember me</label>
+            <span id="sb-remember-help" hidden>Remember your email on this device.</span>
+            <button className="sb-browse" type="button" aria-expanded={recovery} aria-controls="sb-recovery" onClick={() => setRecovery(!recovery)}>Forgot password?</button>
+          </div>
+          <p id="sb-recovery" hidden={!recovery}>Contact your Star Party administrator for account recovery.</p>
+          {error && <p role="alert" data-testid="login-error">{error}</p>}
+          <button className="sb-button sb-primary" data-testid="login-submit" disabled={busy}>{busy ? "Signing in…" : "Log In"}</button>
+          {canSignUp && <Link href="/signup" asChild><a className="sb-button">Create an Account</a></Link>}
+          <Link href="/party" asChild><a className="sb-browse">Browse Star Parties</a></Link>
+        </form>
+      </div>
+      <p className="sb-media-label">M51 · Simulated stacking illustration</p>
+    </main>
+  );
+}
+
+type HomeData = { name: string; parties: PartySummary[]; resume?: PartySummary; updatedAt: Date };
+
+export function StarboardHome() {
+  const router = useRouter();
+  const [data, setData] = useState<HomeData | null>(null);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useFocusEffect(useCallback(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const { user } = await api("/api/me");
+        const [mine, open] = await Promise.all([listMyParties(), listOpenParties()]);
+        if (cancelled) return;
+        const live = new Map([...mine, ...open].filter((party) => party.status === "live" && party.state !== "ended").map((party) => [party.id, party]));
+        setData({ name: user.display_name, parties: [...live.values()].slice(0, 3), resume: mine.find((party) => live.has(party.id)), updatedAt: new Date() });
+        setError("");
+      } catch (failure) {
+        if (cancelled) return;
+        if (failure instanceof ApiError && failure.status === 401) {
+          setData(null);
+          router.replace("/login");
+          return;
+        }
+        setError("Could not load live parties. Check your connection.");
+      }
+      if (!cancelled) timer = setTimeout(load, 10000);
+    }
+    void load();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [router, refresh]));
+
+  return (
+    <main className="sb-page sb-home" data-testid="starboard-home">
+      <header className="sb-home-header">
+        <div>
+          <h1>{data?.name ? `Welcome back, ${data.name}` : "Welcome to Star Party"}</h1>
+          <p>Join astronomers around the world to image the universe together.</p>
+        </div>
+        <Link href="/profile" asChild><a className="sb-button sb-profile" aria-label="Profile"><Symbol name="profile" /> <span className="sb-profile-name">{data?.name || "Profile"}</span></a></Link>
+      </header>
+      <div className="sb-actions">
+        <Link href="/party/create" asChild>
+          <a className="sb-action"><Symbol name="scope" /><strong>Create a Party</strong><span>Host a collaborative imaging session</span></a>
+        </Link>
+        <Link href="/party/join" asChild>
+          <a className="sb-action sb-secondary"><Symbol name="users" /><strong>Join a Party</strong><span>Find and contribute to a session</span></a>
+        </Link>
+      </div>
+      <section className="sb-live" aria-labelledby="sb-live-title">
+        <div className="sb-section-header">
+          <h2 id="sb-live-title">Live Star Parties</h2>
+          {!error && data?.resume && <Link href={`/party/${data.resume.id}` as const} asChild><a className="sb-browse">Resume: {data.resume.name || data.resume.target?.name || "Star Party"} →</a></Link>}
+        </div>
+        <div className="sb-live-meta">
+          {data && <p>Last updated <time dateTime={data.updatedAt.toISOString()}>{data.updatedAt.toLocaleTimeString()}</time></p>}
+        </div>
+        {error ? <div role="status"><p>{data && "Live status is stale. "}{error}</p><button className="sb-button" onClick={() => setRefresh(refresh + 1)}>Retry</button></div>
+          : !data ? <p role="status">Loading parties…</p>
+          : !data.parties.length ? <p role="status">No live parties right now.</p>
+          : <div className="sb-cards">{data.parties.map((party) => {
+            const title = party.name || party.target?.name || "Star Party";
+            const art = targetArtwork(party.target?.name || "");
+            const count = party.member_count;
+            return <Link key={party.id} href={`/party/${party.id}` as const} asChild>
+              <a className="sb-card sb-live-card">
+                {art && <img src={assetRoot + (art.wide ?? art.thumbnail)} alt="" />}
+                <div><strong>{title}</strong><span className="sb-live-tag">Live</span></div>
+                <p>{count === undefined ? party.target?.name : `${count} ${count === 1 ? "participant" : "participants"}`}</p>
+                {art && <p className="sb-art-caption">Target illustration</p>}
+              </a>
+            </Link>;
+          })}</div>}
+      </section>
+      <section aria-labelledby="sb-catalog-title">
+        <h2 id="sb-catalog-title">Explore the target catalog</h2>
+        <p>AI-generated illustrations from the Starboard design kit</p>
+        {!data?.parties.length && <div className="sb-cards">{[["M31", "Andromeda Galaxy"], ["M33", "Triangulum Galaxy"], ["M51", "Whirlpool Galaxy"]].map(([id, name]) => (
+          <figure key={id} className="sb-card">
+            <picture>
+              <source media="(max-width: 600px)" srcSet={assetRoot + targetArtwork(id)?.detail} />
+              <img src={assetRoot + targetArtwork(id)?.wide} alt="" />
+            </picture>
+            <figcaption><strong>{id} · {name}</strong></figcaption>
+          </figure>
+        ))}</div>}
+        <details className="sb-catalog">
+          <summary>See all target illustrations</summary>
+          <div className="sb-cards">{Object.entries(catalogArt).map(([id, art]) => (
+            <figure key={id} className="sb-card">
+              <img src={assetRoot + art.thumbnail} alt="" loading="lazy" />
+              <figcaption><strong>{id === "M81-M82" ? "M81 / M82" : id}</strong></figcaption>
+            </figure>
+          ))}</div>
+        </details>
+      </section>
+    </main>
+  );
+}
+
+export function StarboardSettings() {
+  const night = useNightMode();
+  function toggle() {
+    const next = !night;
+    try { localStorage.setItem("sp-night", next ? "1" : "0"); } catch { /* keep the view usable */ }
+    document.documentElement.classList.toggle("night", next);
+  }
+  return <main className="sb-page sb-home sb-settings">
+    <h1>Settings</h1>
+    <button className="sb-button" type="button" aria-pressed={night} onClick={toggle}>Red night mode</button>
+    <a className="sb-button" href={night ? "/host/dashboard?night=1" : "/host/dashboard"}>Host dashboard</a>
+    <Link href="/tonight" asChild><a className="sb-button">Tonight</a></Link>
+    <Link href="/sky" asChild><a className="sb-button">Sky</a></Link>
+    <a className="sb-button" href={night ? "/static/host/bortle_red.html?embed=1" : "/static/host/bortle.html?embed=1"}>Bortle</a>
+    <Link href="/fields" asChild><a className="sb-button">Fields</a></Link>
+  </main>;
+}
