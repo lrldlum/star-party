@@ -4,6 +4,100 @@ import { cacheBust, formatAgo } from "./format.js";
 
 const REFRESH_MS = 5000;
 
+export function bindLiveView() {
+  const raw = byId("live-view-raw");
+  const processed = byId("live-view-processed");
+  if (!raw || !processed) return;
+  raw.addEventListener("click", () => savePostprocess({ view: "raw" }));
+  processed.addEventListener("click", () => savePostprocess({ view: "processed" }));
+  byId("pp-stretch").addEventListener("change", () => saveSteps());
+  byId("pp-arcsinh").addEventListener("change", () => saveSteps());
+  byId("pp-saturation").addEventListener("input", () => { byId("pp-saturation").dataset.dirty = "1"; });
+  byId("pp-saturation").addEventListener("change", () => saveSteps());
+  byId("pp-gradient").addEventListener("change", () => saveSteps());
+  byId("pp-gradient-strength").addEventListener("input", () => { byId("pp-gradient-strength").dataset.dirty = "1"; });
+  byId("pp-gradient-strength").addEventListener("change", () => saveSteps());
+  loadPostprocess();
+}
+
+function applyView(settings) {
+  const raw = byId("live-view-raw");
+  const processed = byId("live-view-processed");
+  if (!raw || !processed || !settings) return;
+  const view = settings.view === "processed" ? "processed" : "raw";
+  raw.classList.toggle("on", view === "raw");
+  processed.classList.toggle("on", view === "processed");
+}
+
+export function paintLiveView(settings) {
+  if (!settings) return;
+  applyView(settings);
+  if (settings.steps) fillPostprocess(settings);
+}
+
+async function loadPostprocess() {
+  try {
+    const body = await getJson("/host/api/party/postprocess");
+    fillPostprocess(body.postprocess || {});
+  } catch {
+    /* The page stays on the defaults until a party is open. */
+  }
+}
+
+function fillPostprocess(settings) {
+  const steps = settings.steps || {};
+  const stretch = steps.stretch || {};
+  const gradient = steps.gradient || {};
+  applyView(settings);
+  setCheck("pp-stretch", !!stretch.enabled);
+  setCheck("pp-arcsinh", !!stretch.arcsinh);
+  setNumber("pp-saturation", stretch.saturation, "1");
+  setCheck("pp-gradient", !!gradient.enabled);
+  setNumber("pp-gradient-strength", gradient.strength, "1");
+}
+
+function setCheck(id, on) {
+  const el = byId(id);
+  if (!el || document.activeElement === el) return;
+  el.checked = on;
+}
+
+function setNumber(id, value, fallback) {
+  const el = byId(id);
+  if (!el || document.activeElement === el || el.dataset.dirty === "1") return;
+  const number = Number(value);
+  el.value = Number.isFinite(number) ? String(number) : fallback;
+}
+
+function saveSteps() {
+  byId("pp-saturation").dataset.dirty = "0";
+  byId("pp-gradient-strength").dataset.dirty = "0";
+  savePostprocess({
+    steps: {
+      stretch: {
+        enabled: byId("pp-stretch").checked,
+        arcsinh: byId("pp-arcsinh").checked,
+        saturation: Number(byId("pp-saturation").value),
+      },
+      gradient: {
+        enabled: byId("pp-gradient").checked,
+        strength: Number(byId("pp-gradient-strength").value),
+      },
+    },
+  });
+}
+
+async function savePostprocess(patch) {
+  const err = byId("postprocess-error");
+  err.textContent = "";
+  try {
+    const body = await putJson("/host/api/party/postprocess", patch);
+    fillPostprocess(body.postprocess || {});
+  } catch (error) {
+    err.textContent = error.message;
+  }
+}
+
 export function bindParty(onSaved) {
   byId("party-name").addEventListener("input", () => {
     byId("party-name").dataset.dirty = "1";

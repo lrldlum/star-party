@@ -1170,6 +1170,11 @@ def _live_worker(stack_id: str) -> None:
                 _open(stack_id).live_preview(publish=publish)
             if publish:
                 _last_preview_at[stack_id] = now
+                try:
+                    from .engine.postprocess.publish import schedule_publish
+                    schedule_publish(stacks_root() / stack_id)
+                except Exception:
+                    log.warning("processed preview was not scheduled for %s", stack_id, exc_info=True)
         except Exception as exc:
             log.warning("live preview failed for %s: %s", stack_id, exc)
         finally:
@@ -1933,6 +1938,10 @@ def live_preview_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
 
 
+def live_processed_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/processed.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
 _FULL_LOCK = threading.Lock()
 
 
@@ -2066,6 +2075,27 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
             tmp.unlink(missing_ok=True)
             raise
     return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@router.get("/{stack_id}/live/processed.jpg")
+def live_processed(stack_id: str, t: str = "", v: int = 0):
+    """The processed Live View JPEG. Same token and versioned cache as preview.jpg.
+
+    The raw preview is a different file. A missing or half-written processed frame
+    keeps the last good JPEG, and answers 404 until the first one exists.
+    """
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    del v
+    root = stacks_root() / stack_id
+    src = root / "outputs" / "processed_preview.png"
+    jpg = root / "outputs" / "processed_preview.jpg"
+    if jpg.is_file():
+        return _snapshot_file_response(jpg, "image/jpeg", {"Cache-Control": "public, max-age=31536000, immutable"})
+    if not src.is_file():
+        raise HTTPException(404, "no processed preview yet")
+    return _snapshot_file_response(src, "image/png", {"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @router.get("/{stack_id}/live/before.jpg")
