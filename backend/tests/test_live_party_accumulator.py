@@ -41,7 +41,7 @@ def test_disabled_preserves_legacy_live_and_full_stack(tmp_path, monkeypatch, fl
 
     expected = integrate(frames, weights, IntegrationParams()).image
     previews = []
-    monkeypatch.setattr(StackSession, "write_preview", lambda self, image: previews.append(image))
+    monkeypatch.setattr(StackSession, "write_preview", lambda self, image, **kwargs: previews.append(image))
 
     assert stack.integrate()["mode"] == "full"
     np.testing.assert_array_equal(stack.linear_master(), expected)
@@ -80,7 +80,7 @@ def test_enabled_reuses_contributions_across_live_updates_and_withdrawal(tmp_pat
         return subtract_spatial_background(frame)
 
     monkeypatch.setattr("app.engine.party_stack.subtract_spatial_background", fit)
-    monkeypatch.setattr(StackSession, "write_preview", lambda self, image: previews.append(image))
+    monkeypatch.setattr(StackSession, "write_preview", lambda self, image, **kwargs: previews.append(image))
 
     def add(i, member):
         record_sub(stack, str(i), member, frames[i], 1.0, noise=noises[i], overlap=overlaps[i])

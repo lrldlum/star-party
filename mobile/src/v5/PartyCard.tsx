@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { usePartyThumbnail } from "../partyThumbnail";
 // v5 party art card (03a): 176 pt, radius 22, baked-scrim catalogue art, glass chips top-left, name + target · host
 // bottom-left, avatar stack bottom-right. `compact` = the 120 pt version used on Join / Vote.
 import { Image as ExpoImage } from "expo-image";
@@ -16,6 +18,8 @@ function hours(sec?: number) {
 
 export function PartyCard({ p, onPress, compact, cta, onMember, testID }: { p: PartySummary; onPress: () => void; compact?: boolean; cta?: string; onMember?: (m: PartyMemberInfo) => void; testID?: string }) {
   const art = cardArt[cardArtKey(p.target?.name, p.name, (p as any).nominations?.[0]?.name)];
+  const photo = usePartyThumbnail(p.thumbnail_url);
+  const [failed, setFailed] = useState<string>();
   const subs = p.stack?.accepted_count ?? 0;
   const h = hours(p.stack?.total_exposure);
   const members = p.members ?? [];
@@ -26,6 +30,10 @@ export function PartyCard({ p, onPress, compact, cta, onMember, testID }: { p: P
     <Pressable onPress={onPress} style={({ pressed }) => [s.card, { height }, pressed && { transform: [{ scale: 0.985 }] }]} testID={testID} accessibilityRole="button"
       accessibilityLabel={`${partyTitle(p)}, ${partyPhase(p) === "live" ? "live" : partyPhase(p)}, host ${p.host?.display_name ?? "unknown"}`}>
       <ExpoImage source={art} contentFit="cover" style={StyleSheet.absoluteFill} />
+      {photo && photo.uri !== failed ? (
+        <ExpoImage source={photo} contentFit="cover" style={StyleSheet.absoluteFill}
+          cachePolicy="none" onError={() => setFailed(photo.uri)} testID="live-stack-thumbnail" />
+      ) : null}
       <View style={s.chips}>
         <View style={s.chip}>
           {partyPhase(p) === "live" ? <View style={s.liveDot} /> : null}

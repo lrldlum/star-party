@@ -415,8 +415,9 @@ def live_party_target(db: Session, ra: float, dec: float) -> Target | None:
     return None
 
 
-def note_master_updated(db: Session, target: Target) -> None:
+def note_master_updated(db: Session, target: Target) -> list[int]:
     parties = db.scalars(select(Party).where(Party.target_id == target.id, Party.status == "live")).all()
+    party_ids = [party.id for party in parties]
     minutes = target.total_exposure / 60.0
     for party in parties:
         db.add(
@@ -427,6 +428,8 @@ def note_master_updated(db: Session, target: Target) -> None:
                 body=f"Master updated · {target.accepted_count} subs · {minutes:.0f} min integration",
             )
         )
+
+    return party_ids
 
 
 def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer: User | None,

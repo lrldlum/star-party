@@ -2084,7 +2084,7 @@ class StackSession:
             for i in ids:
                 if i in self.m["subs"]:
                     self.m["subs"][i]["integrated"] = True
-        self.write_preview(image)
+        self.write_preview(image, stacked=True)
         with self._locked():
             if self.m.get("live_preview"):
                 self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
@@ -2460,7 +2460,7 @@ class StackSession:
         out.mkdir(exist_ok=True)
         # Live view first: the small preview lands within a second or two of the integration, before the
         # full-resolution FITS/TIFF/PNG downloads (which take tens of seconds on a 26 MP master).
-        paths = {"preview": self.write_preview(image)}
+        paths = {"preview": self.write_preview(image, stacked=True)}
         preempt_check()  # background: the full-resolution files wait for a light that is waiting
         paths["fits"] = str(write_master_fits(out / "master.fits", image, meta=self._meta()))
         preempt_check()
@@ -2519,7 +2519,7 @@ class StackSession:
         except OSError:
             pass
 
-    def write_preview(self, image: np.ndarray) -> str:
+    def write_preview(self, image: np.ndarray, *, stacked: bool = False) -> str:
         """The live preview (preview.png, max 1600 px), stretched from a block-averaged copy of the master."""
         # The Live view is ALWAYS auto-stretched (live_autostretch: joint-masked flatten + gentle STF, sky at 0.14), with or
         # without darks/flats/bias, on every refresh. The user's stretch settings apply to the master downloads.
@@ -2534,6 +2534,10 @@ class StackSession:
         with self._locked():
             self.m["last_render"] = {"at": _now(), "version": self.m["version"], "report": report,
                                      "balance": channel_balance(display), "preview_only": True}
+        if stacked and self.m.get("party_id") is not None:
+            from ..party_thumbnails import schedule_display
+
+            schedule_display(self.m["party_id"], self.m["id"], self.m["version"], display)
         if self.on_preview:
             try:
                 self.on_preview(self)

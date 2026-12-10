@@ -1,3 +1,4 @@
+import { PARTY_CARD_POLL_MS } from "./partyThumbnail";
 import { Link } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -31,7 +32,7 @@ export function StarboardJoin() {
     if (matching) params.set("matching", "true");
     return api(`/api/parties/discover?${params}`);
   }, [tab, distance, visibility, matching]);
-  const data = usePartyResource(load);
+  const data = usePartyResource(load, PARTY_CARD_POLL_MS);
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [invite, setInvite] = useState(false);
@@ -173,7 +174,7 @@ export function StarboardJoin() {
         {!data.error && shown?.length === 0 && <p role="status">{tab !== "discover" || distance || visibility || matching || query || status
           ? "No parties match these filters." : "No open parties to discover."}</p>}
         {shown?.map((party) => <article className="sb-discovery-row" key={party.id}>
-          <TargetIllustration name={party.target?.name || ""} />
+          <TargetIllustration name={party.target?.name || ""} thumbnailUrl={party.thumbnail_url} />
           <div><h2>{partyTitle(party)}</h2>
             <p className="sb-meta">{party.target?.name && <>{party.target.name} · </>}
               {data.error ? "Status unavailable" : party.status === "live" ? <span className="sb-good">● Live</span> : "Voting"}

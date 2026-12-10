@@ -1,3 +1,4 @@
+import { PARTY_CARD_POLL_MS, usePartyThumbnail } from "./partyThumbnail";
 import { Link, useFocusEffect, usePathname, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -148,6 +149,22 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
 
 type HomeData = { name: string; parties: PartySummary[]; resume?: PartySummary; updatedAt: Date };
 
+function HomePartyCard({ party }: { party: PartySummary }) {
+  const photo = usePartyThumbnail(party.thumbnail_url);
+  const art = targetArtwork(party.target?.name || "");
+  const title = party.name || party.target?.name || "Star Party";
+  const count = party.member_count;
+  return <Link href={`/party/${party.id}` as const} asChild>
+    <a className="sb-card sb-live-card">
+      {photo ? <img src={photo.uri} alt="" data-testid="live-stack-thumbnail" />
+        : art && <img src={assetRoot + (art.wide ?? art.thumbnail)} alt="" />}
+      <div><strong>{title}</strong><span className="sb-live-tag">Live</span></div>
+      <p>{count === undefined ? party.target?.name : `${count} ${count === 1 ? "participant" : "participants"}`}</p>
+      {!photo && art && <p className="sb-art-caption">Target illustration</p>}
+    </a>
+  </Link>;
+}
+
 export function StarboardHome() {
   const router = useRouter();
   const [data, setData] = useState<HomeData | null>(null);
@@ -173,7 +190,7 @@ export function StarboardHome() {
         }
         setError("Could not load live parties. Check your connection.");
       }
-      if (!cancelled) timer = setTimeout(load, 10000);
+      if (!cancelled) timer = setTimeout(load, PARTY_CARD_POLL_MS);
     }
     void load();
     return () => { cancelled = true; clearTimeout(timer); };
@@ -207,19 +224,7 @@ export function StarboardHome() {
         {error ? <div role="status"><p>{data && "Live status is stale. "}{error}</p><button className="sb-button" onClick={() => setRefresh(refresh + 1)}>Retry</button></div>
           : !data ? <p role="status">Loading parties…</p>
           : !data.parties.length ? <p role="status">No live parties right now.</p>
-          : <div className="sb-cards">{data.parties.map((party) => {
-            const title = party.name || party.target?.name || "Star Party";
-            const art = targetArtwork(party.target?.name || "");
-            const count = party.member_count;
-            return <Link key={party.id} href={`/party/${party.id}` as const} asChild>
-              <a className="sb-card sb-live-card">
-                {art && <img src={assetRoot + (art.wide ?? art.thumbnail)} alt="" />}
-                <div><strong>{title}</strong><span className="sb-live-tag">Live</span></div>
-                <p>{count === undefined ? party.target?.name : `${count} ${count === 1 ? "participant" : "participants"}`}</p>
-                {art && <p className="sb-art-caption">Target illustration</p>}
-              </a>
-            </Link>;
-          })}</div>}
+          : <div className="sb-cards">{data.parties.map((party) => <HomePartyCard key={party.id} party={party} />)}</div>}
       </section>
       <section aria-labelledby="sb-catalog-title">
         <h2 id="sb-catalog-title">Explore the target catalog</h2>

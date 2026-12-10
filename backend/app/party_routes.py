@@ -18,6 +18,7 @@ _log = logging.getLogger("starparty.host")
 from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, PartyMember, Rig, User, Vote
 from .party_discovery import DISTANCE_BANDS, DistanceMiles, discover_parties, join_summary, rig_fov
 from .party_hub import hub
+from .party_thumbnails import cache_path, cached, card_url, stack_source
 from .party_logic import (
     CHAT_MAX_LEN,
     allow_chat,
@@ -386,7 +387,9 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
                 if auto_end_if_idle(db, row, activity):
                     continue
                 members = party_members(db, row)
-                out.append({**party_payload(db, row, viewer), "is_member": True, "members": members, "member_count": len(members),
+                payload = party_payload(db, row, viewer)
+                payload["thumbnail_url"] = card_url(db, row, payload["stack"])
+                out.append({**payload, "is_member": True, "members": members, "member_count": len(members),
                             "rigs_shooting": sum(1 for m in members if m.get("shooting"))})
             return {"parties": out}
         query = select(Party).order_by(Party.id.desc())
@@ -411,6 +414,7 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
                 if needle not in blob.lower():
                     continue
             payload = party_payload(db, row, viewer)
+            payload["thumbnail_url"] = card_url(db, row, payload["stack"])
             members = party_members(db, row)
             payload["is_member"] = bool(viewer and (row.id in mine or row.host_user_id == viewer.id))
             payload["members"] = members
@@ -477,6 +481,40 @@ def get_party(party_id: int, request: Request):
         }
     finally:
         db.close()
+
+
+@router.get("/api/parties/{party_id}/thumbnail.webp")
+def party_thumbnail(party_id: int, request: Request):
+    from .models import Target
+    from .party_access import is_active_member
+    from .party_logic import party_stack_summary
+
+    unavailable = HTTPException(404, "Thumbnail unavailable", headers={"Cache-Control": "private, no-store"})
+    with session() as db:
+        party = db.get(Party, party_id)
+        if party is None or party.status not in {"live", "open"}:
+            raise unavailable
+        if (party.visibility or "public") != "public":
+            viewer = _viewer(db, request)
+            if viewer is None:
+                raise unavailable
+            if viewer.id != party.host_user_id:
+                member = db.scalar(select(PartyMember).where(
+                    PartyMember.party_id == party.id, PartyMember.user_id == viewer.id))
+                if not is_active_member(member):
+                    raise unavailable
+        target = db.get(Target, party.target_id) if party.target_id else None
+        source = stack_source(party_stack_summary(target, party.id))
+        header, data = cached(cache_path(party.id), pixels=True)
+        if not source or not data or source != header.get("source"):
+            raise unavailable
+
+    etag = '"' + header["etag"] + '"'
+    headers = {"Cache-Control": "private, no-cache", "ETag": etag, "Vary": "Authorization, Cookie"}
+    validators = request.headers.get("if-none-match", "").split(",")
+    if any(value.strip().removeprefix("W/") in {etag, "*"} for value in validators):
+        return Response(status_code=304, headers=headers)
+    return Response(data, media_type="image/webp", headers=headers)
 
 
 @router.get("/api/parties/{party_id}/telemetry")

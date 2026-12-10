@@ -354,11 +354,16 @@ def stack_target(db: Session, target_id: int) -> None:
     _refresh_target_counts(db, target)
     from .party_logic import note_master_updated
 
-    note_master_updated(db, target)
+    from .party_thumbnails import schedule_target
+
+    party_ids = note_master_updated(db, target)
+    target_id = target.id
     _notify(db, target)
     again = target.restack_needed
     target.restack_needed = False
     db.commit()
+    for party_id in party_ids:
+        schedule_target(party_id, target_id, version, preview_key)
     if again:
         enqueue(db, "stack", target_id=target.id, delay=settings.stack_debounce_sec)
         db.commit()

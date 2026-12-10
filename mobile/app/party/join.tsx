@@ -2,15 +2,24 @@ import { isDesktopHostShell } from "../../src/hosting";
 import { StarboardJoin } from "../../src/StarboardJoin";
 // Join: open parties you're not in yet (by name), or type a party number from an invite. Opening one shows
 // the party with its Join button.
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { Image as ExpoImage } from "expo-image";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { listJoinable, partyTitle, type PartySummary } from "../../src/parties";
 import { api } from "../../src/api";
 import { TermsCard } from "../../src/phase2/cards";
 import { colors, font } from "../../src/theme";
+import { PARTY_CARD_POLL_MS, usePartyThumbnail } from "../../src/partyThumbnail";
 import { partyNumber } from "../../src/partyName";
 import { withV5 } from "../../src/v5/withV5";
+
+function JoinThumbnail({ path }: { path?: string | null }) {
+  const photo = usePartyThumbnail(path);
+  const [failed, setFailed] = useState<string>();
+  return photo && photo.uri !== failed ? <ExpoImage source={photo} contentFit="cover" cachePolicy="none"
+    style={st.thumbnail} testID="live-stack-thumbnail" onError={() => setFailed(photo.uri)} /> : null;
+}
 
 function JoinParty() {
   const router = useRouter();
@@ -20,7 +29,24 @@ function JoinParty() {
   const [chosen, setChosen] = useState<any>(null);
   const [accepted, setAccepted] = useState(false);
   const [role, setRole] = useState<"contributor" | "spectator">("contributor");
-  useEffect(() => { listJoinable().then(setList).catch((e) => { setList([]); setError(e instanceof Error ? e.message : "Could not load parties."); }); }, []);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const parties = await listJoinable();
+        if (active) setList(parties);
+      } catch (e) {
+        if (active) {
+          setList([]);
+          setError(e instanceof Error ? e.message : "Could not load parties.");
+        }
+      }
+      if (active) timer = setTimeout(load, PARTY_CARD_POLL_MS);
+    }
+    void load();
+    return () => { active = false; clearTimeout(timer); };
+  }, []));
   async function open(id: number | string) {
     setError("");
     try {
@@ -72,6 +98,7 @@ function JoinParty() {
       {list && !list.length ? <Text style={st.muted}>No other party is open right now.</Text> : null}
       {(list || []).map((p) => (
         <Pressable key={p.id} style={st.card} onPress={() => open(p.id)} testID={`joinable-${p.id}`} accessibilityRole="button">
+          <JoinThumbnail path={p.thumbnail_url} />
           <Text style={st.cardTitle}>{partyTitle(p)}</Text>
           <Text style={st.muted}>{p.target?.name ? `${p.target.name} · ` : ""}Host {p.host?.display_name ?? "?"} · {p.member_count ?? 1} in{p.members?.length ? ` (${p.members.slice(0, 4).map((m) => m.display_name).join(", ")}${p.members.length > 4 ? "…" : ""})` : ""} · party {p.id}</Text>
         </Pressable>
@@ -90,6 +117,7 @@ const st = StyleSheet.create({
   go: { minWidth: 80, borderRadius: 14, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center" },
   goText: { color: colors.amberInk, fontFamily: font.xb },
   card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 14, marginTop: 10, borderWidth: 1, borderColor: colors.line },
+  thumbnail: { height: 110, borderRadius: 10, marginBottom: 10 },
   cardTitle: { color: colors.ink, fontFamily: font.b, fontSize: 17 },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 2 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },

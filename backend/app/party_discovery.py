@@ -6,10 +6,11 @@ from typing import Literal, get_args
 
 from sqlalchemy import select
 
-from .models import Party, PartyMember, Rig
+from .models import Party, PartyMember, Rig, Target
 from .party_access import is_active_member, listed, terms_payload
-from .party_logic import member_count, party_name, party_target_label
+from .party_logic import member_count, party_name, party_target_label, party_stack_summary
 from .party_score import fov_overlap
+from .party_thumbnails import card_url
 from .rigs import computed
 from .rigs_routes import active_rigs
 
@@ -115,8 +116,11 @@ def discover_parties(db, viewer, view: str, within: int | None, visibility: str 
             compatible = fov_overlap([viewer_fov, reference])["overlap"] >= MIN_FRAMING_OVERLAP
         if (matching or view == "matches") and compatible is not True:
             continue
+        target = db.get(Target, party.target_id) if party.target_id else None
+        stack = party_stack_summary(target, party.id) if party.status != "voting" else None
         result.append({
             **join_summary(db, party, viewer, memberships.get(party.id)),
+            "thumbnail_url": card_url(db, party, stack),
             "distance_band_miles": band,
             "compatible": compatible,
         })

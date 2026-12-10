@@ -260,6 +260,7 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-live-meta { min-height: 32px; }
 .sb-live .sb-live-card { position: relative; background: var(--sb-bg); }
 .sb-live-card img { aspect-ratio: 2.25; object-position: center top; }
+.sb-live-card img[data-testid="live-stack-thumbnail"] { object-position: center; }
 .sb-live-card .sb-live-tag { position: absolute; top: 8px; right: 8px; padding: 2px 8px; border-radius: 4px; background: var(--sb-live-badge); color: var(--sb-on-primary); font-weight: 700; }
 .sb-live-card:has(.sb-live-tag):not(:has(img)) > div { padding-inline-end: 54px; }
 .sb-live-card .sb-art-caption { font-size: 12px; }

@@ -20,6 +20,7 @@ import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { colors, font, type } from "../../src/theme";
 import { bg } from "../../src/v5/art";
+import { PARTY_CARD_POLL_MS } from "../../src/partyThumbnail";
 import { PartyCard } from "../../src/v5/PartyCard";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useBottomPad, useScreenPadding } from "../../src/v5/ui";
 
@@ -66,7 +67,7 @@ export default function PartyList() {
       setError(err instanceof Error ? err.message : "Could not load parties.");
     }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]));
+  useFocusEffect(useCallback(() => { void load(); const t = setInterval(load, PARTY_CARD_POLL_MS); return () => clearInterval(t); }, [load]));
 
   async function openCreate() {
     if (!signedIn) { router.push("/login"); return; }

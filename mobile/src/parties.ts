@@ -47,6 +47,7 @@ export type PartySummary = {
   is_member?: boolean;
   viewer_signed_in?: boolean;
   member_count?: number;
+  thumbnail_url?: string | null;
   members?: PartyMemberInfo[];
   target: { name: string; ra: number; dec: number; visibility?: { altitude: number; hours_above_30: number; up: boolean } | null } | null;
   nominations?: { id: number; name: string; votes: number }[];

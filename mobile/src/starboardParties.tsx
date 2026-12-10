@@ -1,3 +1,4 @@
+import { usePartyThumbnail } from "./partyThumbnail";
 import { Link } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
@@ -18,7 +19,7 @@ export type Candidate = {
   score?: { total?: number } | null;
   visibility?: { hours_above_30: number } | null;
 };
-type PartyIdentity = Pick<PartySummary, "id" | "status" | "name" | "night_label" | "is_host" | "is_member" | "member_count" | "viewer_signed_in">;
+type PartyIdentity = Pick<PartySummary, "id" | "status" | "name" | "night_label" | "is_host" | "is_member" | "member_count" | "viewer_signed_in" | "thumbnail_url">;
 
 export type JoinPartySummary = PartyIdentity & {
   target: { name: string } | null;
@@ -60,7 +61,11 @@ export function PartyLink({ party, children }: { party: PartyIdentity; children:
     : { pathname: "/party/[id]", params: { id: String(party.id) } }}>{children}</Link>;
 }
 
-export function TargetIllustration({ name }: { name: string }) {
+export function TargetIllustration({ name, thumbnailUrl }: { name: string; thumbnailUrl?: string | null }) {
+  const photo = usePartyThumbnail(thumbnailUrl);
+  if (photo) return <figure className="sb-target-art">
+    <img src={photo.uri} alt="" data-testid="live-stack-thumbnail" />
+  </figure>;
   const art = targetArtwork(name);
   return art ? <figure className="sb-target-art">
     <img src={assetRoot + art.thumbnail} alt="" />
