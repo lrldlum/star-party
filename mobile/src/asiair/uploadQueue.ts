@@ -16,6 +16,7 @@ export type UploadItem = {
   filename: string;
   stackId: string;
   rig: string;
+  rigId?: number;
   /** light (default) or a calibration type; sent as frame_type so the server files it correctly. */
   frameType?: "light" | "flat" | "dark" | "bias" | "darkflat";
   /** The wizard upload this item belongs to (for the progress banner). */
@@ -169,7 +170,7 @@ export class UploadQueue {
     this.o.onChange?.(this.items.map((i) => ({ ...i })));
   }
 
-  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number; resumeUploadId?: string }) {
+  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; rigId?: number; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number; resumeUploadId?: string }) {
     const dup = this.items.find((i) => i.sourceKey === x.sourceKey && i.stackId === x.stackId && i.state !== "failed");
     if (dup) return dup;
     const item: UploadItem = {
@@ -179,6 +180,7 @@ export class UploadQueue {
       filename: x.filename,
       stackId: x.stackId,
       rig: x.rig ?? "asiair",
+      ...(x.rigId ? { rigId: x.rigId } : {}),
       ...(x.frameType && x.frameType !== "light" ? { frameType: x.frameType } : {}),
       ...(x.jobId ? { jobId: x.jobId } : {}),
       ...(x.bytes ? { bytes: x.bytes } : {}),
@@ -546,6 +548,7 @@ export function httpSender(opts: {
     const native = isUriPart(part);
     const url0 = `${base}/api/stacks/${item.stackId}/subs`;
     const fields: Record<string, string> = { rig: item.rig, upload_id: item.id };
+    if (item.rigId) fields.rig_id = String(item.rigId);
     if (item.jobId) fields.job_id = item.jobId; // the server refuses (409) files of a job cancelled/replaced on the phone
     if (item.frameType && item.frameType !== "light") fields.frame_type = item.frameType;
     // A {uri} file part is React Native's FormData extension. Expo replaces the global fetch with expo/fetch, which

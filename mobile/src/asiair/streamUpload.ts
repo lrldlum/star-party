@@ -7,7 +7,7 @@
 export type StreamHttp = (method: "POST" | "PUT", path: string,
   init: { json?: unknown; body?: Uint8Array; headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal }) => Promise<{ status: number; body: any; retryAfterMs?: number }>;
 
-export type StreamInfo = { uploadId: string; filename: string; size: number; rig: string; frameType?: string; jobId?: string };
+export type StreamInfo = { uploadId: string; filename: string; size: number; rig: string; rigId?: number; frameType?: string; jobId?: string };
 export type StreamResult = { status: number; body: any; retryAfterMs?: number };
 
 const MAX_PUT = 4 * 1024 * 1024;
@@ -96,7 +96,7 @@ export class LightStream {
   private start(): Promise<void> {
     this.started ??= (async () => {
       const r = await this.http("POST", this.base, { json: { upload_id: this.info.uploadId, filename: this.info.filename,
-        size: this.info.size, rig: this.info.rig, frame_type: this.info.frameType ?? "light", restart: true, job_id: this.info.jobId }, timeoutMs: 30000,
+        size: this.info.size, rig: this.info.rig, ...(this.info.rigId ? { rig_id: this.info.rigId } : {}), frame_type: this.info.frameType ?? "light", restart: true, job_id: this.info.jobId }, timeoutMs: 30000,
         signal: this.ctrl?.signal });
       if (r.status !== 200 || !r.body?.token) throw new Error(`stream start: HTTP ${r.status} ${r.body?.detail ?? ""}`);
       this.token = r.body.token;
@@ -182,7 +182,7 @@ export class LightStream {
         await new Promise((ok) => setTimeout(ok, wait));
         if (this.broken) throw new Error(this.broken);
         const r = await this.http("POST", this.base, { json: { upload_id: this.info.uploadId, filename: this.info.filename,
-          size: this.info.size, rig: this.info.rig, frame_type: this.info.frameType ?? "light", restart: false, job_id: this.info.jobId },
+          size: this.info.size, rig: this.info.rig, ...(this.info.rigId ? { rig_id: this.info.rigId } : {}), frame_type: this.info.frameType ?? "light", restart: false, job_id: this.info.jobId },
           timeoutMs: 30000, signal: this.ctrl?.signal }).catch((e) => ({ status: 0, body: { detail: (e as Error).message }, retryAfterMs: undefined }));
         if (r.status === 200 && typeof r.body?.offset === "number") {
           const have = r.body.offset;
@@ -270,13 +270,13 @@ export class StreamRegistry<E extends { stream: LightStream; jobId?: string }> e
  * the live watch can pre-empt it (abort) and it continues later from the server's offset instead of starting over.
  * Used for calibration frames (52 MB each, they used to block a new light for a whole upload). */
 export function resumableSend(http: StreamHttp, readRange: (path: string, offset: number, n: number) => Promise<Uint8Array>,
-  item: { id: string; uploadId?: string; localPath: string; filename: string; bytes?: number; rig: string; frameType?: string; jobId?: string; stackId: string },
+  item: { id: string; uploadId?: string; localPath: string; filename: string; bytes?: number; rig: string; rigId?: number; frameType?: string; jobId?: string; stackId: string },
   signal?: AbortSignal, onProgress?: (sent: number, total: number) => void): Promise<StreamResult & { resumedAt?: number }> {
   return (async () => {
     const size = item.bytes ?? 0;
     const base = `/api/stacks/${item.stackId}/subs/stream`;
     const start = await http("POST", base, { json: { upload_id: item.uploadId ?? item.id, filename: item.filename, size, rig: item.rig,
-      frame_type: item.frameType ?? "light", restart: false, job_id: item.jobId }, timeoutMs: 30000, signal });
+      ...(item.rigId ? { rig_id: item.rigId } : {}), frame_type: item.frameType ?? "light", restart: false, job_id: item.jobId }, timeoutMs: 30000, signal });
     if (start.status !== 200 || !start.body?.token) return start;
     const token = start.body.token as string;
     let off = Number(start.body.offset) || 0;
@@ -304,7 +304,7 @@ export function resumableSend(http: StreamHttp, readRange: (path: string, offset
  * Only when the server says that upload is gone (404/410) does it fall back to `plain` (whole file). A server that has
  * no bytes under that id simply answers offset 0 and the file goes whole over the stream protocol. */
 export function withStreamResume<I extends { id: string; resumeUploadId?: string; localPath: string; filename: string; bytes?: number;
-                                             rig: string; frameType?: string; jobId?: string; stackId: string }>(
+                                             rig: string; rigId?: number; frameType?: string; jobId?: string; stackId: string }>(
   plain: (item: I, signal?: AbortSignal) => Promise<StreamResult>, http: StreamHttp,
   readRange: ((path: string, offset: number, n: number) => Promise<Uint8Array>) | undefined,
   hooks: { onProgress?: (item: I, sent: number, total: number) => void; onResumed?: (item: I, at: number) => void; onGone?: (item: I, status: number) => void } = {},

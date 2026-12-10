@@ -217,6 +217,19 @@ class AsiairSourceImpl:
                 "party_start": self._party_start,
             }
 
+    def calibration_share(self, drive: str):
+        """Only the connected ASIAIR's discovered drive IDs may be browsed."""
+        with self._lock:
+            if self._status.state != "connected" or self._share is None:
+                raise RuntimeError("Connect to the ASIAIR first.")
+            if not drive and (self._folder_mode or not self._present_drives):
+                return self._share
+            conn = self._conn
+            name = next((d["share"] for d in self._present_drives if d["id"] == drive), None)
+        if not conn or not name:
+            raise ValueError("Choose a listed ASIAIR drive.")
+        return conn.open_share(name)
+
     def pause(self, reason: str = "user") -> None:
         with self._lock:
             self._status.paused_reason = reason if reason in _PAUSE_OK else "user"

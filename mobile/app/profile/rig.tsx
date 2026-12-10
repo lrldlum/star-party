@@ -2,7 +2,7 @@
 // searchable presets for camera and telescope, or type your own; filter; live optics; "Use as my avatar".
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { CropHint, CropPreviews, PhotoCropper, pickRigPhoto, renderCrop, uploadRigPhoto, type PickedPhoto } from "../../src/PhotoCropper";
 import { RigAvatar } from "../../src/RigAvatar";
 import type { CropState } from "../../src/rigPhoto";
@@ -13,6 +13,7 @@ import { colors as theme, font } from "../../src/theme";
 import { isDesktopHostShell } from "../../src/hosting";
 import { withV5 } from "../../src/v5/withV5";
 import { initialRigSave, saveRigFlow, type RigSaveState } from "../../src/rigSave";
+import { CalibrationPicker } from "../../src/CalibrationPicker";
 import { useBottomPad } from "../../src/v5/ui";
 
 const colors = {
@@ -24,7 +25,7 @@ const colors = {
 type Kind = "camera" | "telescope" | "mount" | "reducer";
 
 function RigEditor() {
-  const { id, photo: photoParam, from } = useLocalSearchParams<{ id?: string; photo?: string; from?: string }>();
+  const { id, photo: photoParam, from, calibration } = useLocalSearchParams<{ id?: string; photo?: string; from?: string; calibration?: string }>();
   const desktop = isDesktopHostShell();
   const title = id ? "Edit rig" : "New rig";
   const [spec, setSpec] = useState<RigSpec>(blankRig());
@@ -77,7 +78,7 @@ function RigEditor() {
     setSearch(null);
   }
 
-  async function save() {
+  async function save(openCalibration = false) {
     setSaving(true);
     setError("");
     try {
@@ -89,7 +90,9 @@ function RigEditor() {
         makeDefault: (rid) => api(`/api/me/rigs/${rid}/default`, { method: "POST" }),
       });
       setSaveState(r.state);
-      if (r.ok) leave();
+      if (r.ok && openCalibration) router.replace({ pathname: "/profile/rig",
+        params: { id: String(r.state.rigId), from: from ?? "equipment", calibration: "1" } });
+      else if (r.ok) leave();
       else setError(r.error ?? "Could not save the rig.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the rig.");
@@ -129,11 +132,28 @@ function RigEditor() {
     else router.replace(from === "equipment" || desktop ? "/asiair" : "/profile");
   }
 
+  if (Platform.OS === "web" && id && calibration) return (
+    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 60 }}>
+      <Stack.Screen options={{ title: "Calibration", headerShown: !desktop }} />
+      <View style={s.content}>
+        <View style={s.heading}>
+          <Pressable onPress={leave} accessibilityRole="button" style={s.back}><Text style={s.retakeText}>‹ Back</Text></Pressable>
+          <Text style={s.title} accessibilityRole="header">Rig calibration</Text>
+        </View>
+        {saved && <>
+          <Text style={s.avatarTitle}>{spec.name}</Text>
+          <CalibrationPicker key={id} rigId={Number(id)} initialFilter={spec.filter?.model ?? ""} />
+        </>}
+        {!!error && <Text style={s.toastText} accessibilityRole="alert">{error}</Text>}
+      </View>
+    </ScrollView>
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
     <ScrollView style={s.screen} testID="starboard-rig-scroll" contentContainerStyle={{ paddingBottom: 60 }} keyboardShouldPersistTaps="handled" scrollEnabled={!picked}>
       <Stack.Screen options={{ title, headerShown: !desktop, headerRight: () => (
-        <Pressable onPress={save} disabled={Object.keys(errs).length > 0 || saving} hitSlop={10} accessibilityRole="button" testID="rig-save-header" style={{ height: 44, justifyContent: "center", flexShrink: 0 }}>
+        <Pressable onPress={() => void save()} disabled={Object.keys(errs).length > 0 || saving} hitSlop={10} accessibilityRole="button" testID="rig-save-header" style={{ height: 44, justifyContent: "center", flexShrink: 0 }}>
           <Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 17, opacity: Object.keys(errs).length > 0 || saving ? 0.4 : 1 }}>Save</Text>
         </Pressable>
       ) }} />
@@ -221,9 +241,13 @@ function RigEditor() {
         </View>
         <Switch value={avatar} onValueChange={setAvatar} trackColor={{ true: colors.acc, false: colors.surf3 }} accessibilityLabel="Use as my avatar" />
       </View>
-      <Pressable style={[s.primary, (Object.keys(errs).length > 0 || saving) && { opacity: 0.5 }]} disabled={Object.keys(errs).length > 0 || saving} onPress={save} accessibilityRole="button">
+      <Pressable style={[s.primary, (Object.keys(errs).length > 0 || saving) && { opacity: 0.5 }]} disabled={Object.keys(errs).length > 0 || saving} onPress={() => void save()} accessibilityRole="button">
         <Text style={s.primaryText}>{saving ? "Saving…" : id ? "Save rig" : "Add rig"}</Text>
       </Pressable>
+      {Platform.OS === "web" && <Pressable style={s.retake}
+        disabled={Object.keys(errs).length > 0 || saving} onPress={() => void save(true)} accessibilityRole="button">
+        <Text style={s.retakeText}>Save and set calibration</Text>
+      </Pressable>}
       </View>
     </ScrollView>
     {/* QA 9b3ee71 B2: the save error is a toast pinned above the bottom edge, visible on an 844 pt screen. */}

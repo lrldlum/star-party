@@ -260,6 +260,7 @@ def _dirent(entry) -> DirEnt:
         return DirEnt(
             name=entry.name,
             is_dir=bool(entry.is_dir()),
+            is_link=bool(getattr(entry, "is_symlink", lambda: False)()),
             size=int(st.st_size),
             mtime_ns=int(getattr(st, "st_mtime_ns", 0) or 0),
         )
@@ -272,6 +273,7 @@ def _dirent(entry) -> DirEnt:
     return DirEnt(
         name=entry.name,
         is_dir=bool(attrs & 0x10),
+        is_link=bool(attrs & 0x400),
         size=int(getattr(info, "end_of_file", 0) or 0),
         mtime_ns=mtime_ns,
     )

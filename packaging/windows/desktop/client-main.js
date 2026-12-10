@@ -243,6 +243,7 @@ async function signInAndConnect(port, desktopPort) {
     await postJson(spec.url, spec.headers, spec.body);
   }
   if (win && !quitting) {
+    require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, desktopOrigin);
     await win.loadURL(desktopOrigin + "/");
     win.setTitle("Star Party");
   }

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from host import __version__
@@ -1144,6 +1144,49 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             "paused": bool(body.get("paused_reason") or transfer.paused_reason),
             "has_error": bool(body.get("last_error") or transfer.last_error),
         }
+
+    @app.get("/host/api/asiair/calibration")
+    def asiair_calibration(request: Request, kind: str, drive: str = ""):
+        _require_admin(state, request)
+        from host.asiair.manual_calibration import list_frames
+        try:
+            return {"frames": list_frames(state.asiair.calibration_share(drive), kind)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (OSError, RuntimeError, AttributeError) as exc:
+            raise HTTPException(409, "Connect to the ASIAIR to read its calibration folders.") from exc
+
+    @app.get("/host/api/asiair/calibration/frame")
+    def asiair_calibration_frame(request: Request, kind: str, root: str, folder: str, path: str, drive: str = ""):
+        _require_admin(state, request)
+        from host.asiair.manual_calibration import frame_reader, roots_for
+        from app.manual_calibration import require_under
+        try:
+            if root not in roots_for(kind):
+                raise ValueError("Choose a listed ASIAIR calibration folder.")
+            if folder != root:
+                require_under(folder, root)
+            require_under(path, folder)
+            if path.rpartition("/")[0] != folder:
+                raise ValueError("Choose a file directly inside the selected folder.")
+            stream, size = frame_reader(state.asiair.calibration_share(drive), kind, root, path)
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(422, "Choose a listed frame inside the selected calibration folder.") from exc
+        except (OSError, RuntimeError, AttributeError) as exc:
+            raise HTTPException(409, "Reconnect to the ASIAIR and try again.") from exc
+
+        def chunks():
+            with stream:
+                remaining = size
+                while remaining:
+                    data = stream.read(min(remaining, 1024 * 1024))
+                    if not data:
+                        break
+                    remaining -= len(data)
+                    yield data
+
+        return StreamingResponse(chunks(), media_type="application/octet-stream",
+                                 headers={"Content-Length": str(size), "Cache-Control": "no-store"})
 
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):
