@@ -6,7 +6,8 @@ from typing import Literal, get_args
 
 from sqlalchemy import select
 
-from .models import Party, PartyMember, Rig
+from .models import MosaicAssignment, Party, PartyMember, PartyMosaic, Rig
+from .engine.mosaic import panel_overlap
 from .party_access import is_active_member, listed, terms_payload
 from .party_logic import member_count, party_name, party_target_label
 from .party_score import fov_overlap
@@ -99,6 +100,12 @@ def discover_parties(db, viewer, view: str, within: int | None, visibility: str 
     viewer_fov = fovs.get(viewer.id) if viewer is not None else None
     has_location = viewer is not None and viewer.latitude is not None and viewer.longitude is not None
     limit = within or (250 if view == "region" else None)
+    ids = [party.id for party in parties]
+    mosaic_fovs = {grid.party_id: (grid.width, grid.height) for grid in db.scalars(
+        select(PartyMosaic).where(PartyMosaic.party_id.in_(ids)))}
+    assigned = set(db.scalars(select(MosaicAssignment.party_id).where(
+        MosaicAssignment.user_id == viewer.id, MosaicAssignment.party_id.in_(mosaic_fovs)
+    ))) if viewer is not None and mosaic_fovs else set()
     result = []
     for party in parties:
         band = distance_band(viewer, party)
@@ -115,7 +122,10 @@ def discover_parties(db, viewer, view: str, within: int | None, visibility: str 
         elif not party.reference_fov_snapshotted:
             reference = fovs.get(party.host_user_id)
         compatible = None
-        if viewer_fov and reference:
+        if party.id in mosaic_fovs:
+            if viewer_fov and party.id in assigned and (party.id in active or party.host_user_id == viewer.id):
+                compatible = panel_overlap(viewer_fov, mosaic_fovs[party.id]) >= MIN_FRAMING_OVERLAP
+        elif viewer_fov and reference:
             compatible = fov_overlap([viewer_fov, reference])["overlap"] >= MIN_FRAMING_OVERLAP
         if (matching or view == "matches") and compatible is not True:
             continue

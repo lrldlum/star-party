@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mosaic planner · Starboard</title>
+  <link rel="stylesheet" href="/static/starboard/mosaic.css">
+  <script type="module" src="/static/starboard/mosaic.js"></script>
+</head>
+<body>
+  <header class="top"><a id="back" href="/party">← Star Parties</a>
+    <span>STARBOARD</span><button id="night" type="button" aria-pressed="false">Red night mode</button>
+  </header>
+  <main>
+    <div class="intro"><h1>Mosaic planner</h1><p id="target"></p></div>
+    <p id="status" role="status">Loading the mosaic plan…</p>
+    <div id="planner" hidden>
+      <div class="layout">
+        <section class="card" aria-labelledby="field-title">
+          <header class="card-head"><h2 id="field-title">Target field</h2><span id="field-size"></span></header>
+          <div id="sky"><div class="cross" aria-hidden="true"></div><div id="footprints"></div></div>
+          <div class="legend"><span><i></i> Has data</span><span><i></i> Waiting for data</span>
+            <span>North up · East left</span></div>
+        </section>
+        <div class="tools">
+          <section class="card controls" id="grid-settings" hidden>
+            <h2>Grid settings</h2>
+            <form id="grid-form">
+              <label class="toggle"><input type="checkbox" name="enabled"> Mosaic</label>
+              <div class="form-grid">
+                <label>Rows<input name="rows" type="number" min="1" max="8" value="2" required></label>
+                <label>Columns<input name="columns" type="number" min="1" max="8" value="2" required></label>
+                <label>Overlap (%)<input name="overlap_pct" type="number" min="0" max="80" step="any" value="15" required></label>
+                <label>Rotation (°)<input name="rotation" type="number" min="-360" max="360" step="any" value="0" required></label>
+              </div>
+              <label>Field of view<select name="rig_id"><option value="">Host’s active rig</option></select></label>
+              <p id="grid-note"></p>
+              <button class="primary" type="submit">Save grid</button>
+            </form>
+          </section>
+          <section class="card controls" id="panel-details" hidden aria-labelledby="panel-title">
+            <h2 id="panel-title" tabindex="-1"></h2>
+            <div id="panel-info"></div>
+          </section>
+        </div>
+      </div>
+      <section class="card coverage" id="coverage" hidden>
+        <header class="card-head"><h2>Panel coverage</h2><button id="refresh" type="button">Refresh</button></header>
+        <div class="table-wrap"><table><thead><tr><th>Panel</th><th>Center (RA, Dec)</th><th>Assigned to</th><th>Subs and integration by filter</th></tr></thead>
+          <tbody id="panel-rows"></tbody></table></div>
+        <div class="downloads">
+          <button type="button" data-file="coverage.png">Download coverage map</button>
+          <button type="button" data-file="download/fits" data-master>Download FITS</button>
+          <button type="button" data-file="download/jpg" data-master>Download preview JPG</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -44,6 +44,7 @@ NIGHT_IMAGE_FILTER = (
 
 DESKTOP_STYLE = (
     NIGHT_IMAGE_FILTER +
+    '<script defer src="/static/starboard/mosaic-link.js"></script>'
     '<link id="starparty-desktop" rel="stylesheet" href="/static/starboard/starboard.css">'
     '<meta name="starparty-desktop" content="desktop">'
     '<script>window.__STARPARTY_DESKTOP__=true</script>'

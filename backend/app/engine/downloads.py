@@ -217,7 +217,7 @@ def render(s, item: str, fmt: str = "fits", party: str | None = None) -> tuple[b
             payload = np.moveaxis(p.data, -1, 0) if p.data.ndim == 3 else p.data
         else:
             tmp = io.BytesIO()
-            write_master_fits(tmp, p.data, meta=p.meta)
+            write_master_fits(tmp, p.data, meta=p.meta, wcs_header=s._mosaic_header())
             tmp.seek(0)
             with fits.open(tmp) as hdul:
                 hdr, payload = hdul[0].header.copy(), np.asarray(hdul[0].data, np.float32)

@@ -202,6 +202,7 @@ def _apply_sql_file(conn, name: str) -> None:
 def _patch_schema(conn, database_url: str) -> None:
     if str(database_url).startswith("sqlite"):
         _sqlite_patch(conn)
+        _apply_sql_file(conn, "003_mosaic.sql")
         return
     conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
@@ -242,6 +243,7 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
     # Phase 2 lives in one file. Postgres runs it. SQLite uses the matching column list above.
     _apply_sql_file(conn, "002_phase2_party_access.sql")
+    _apply_sql_file(conn, "003_mosaic.sql")
 
 
 def _sqlite_patch(conn) -> None:

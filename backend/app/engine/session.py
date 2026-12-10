@@ -632,7 +632,7 @@ class StackSession:
             needs_restack = bool(removed)
         result = {"member": dict(self.m["members"][member_id]), "withdrawn_subs": removed}
         if needs_restack:
-            if self.accepted_ids() or party_accumulator_enabled():
+            if self.accepted_ids() or self.m.get("mosaic") or party_accumulator_enabled():
                 result["integration"] = self.integrate()
             else:
                 self._clear_outputs()
@@ -1082,6 +1082,18 @@ class StackSession:
         chans = self.channels_with_data()
         return chans[0] if chans else None
 
+    def _reference(self, panel_id=None):
+        if panel_id:
+            return (self.m.get("panel_refs") or {}).get(panel_id)
+        return self.m.get("reference")
+
+    def _channel_references(self, panel_id=None, *, create=False):
+        if panel_id:
+            if create:
+                return self.m.setdefault("panel_channel_refs", {}).setdefault(panel_id, {})
+            return (self.m.get("panel_channel_refs") or {}).get(panel_id) or {}
+        return self.m.setdefault("channel_refs", {}) if create else (self.m.get("channel_refs") or {})
+
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
                 integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None,
                 content_sha: str | None = None, frame_type: str | None = None) -> dict:
@@ -1120,6 +1132,28 @@ class StackSession:
             if info.imagetyp != "light":
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
                 return self._store_sub(rec)
+            panel_id = None
+            mosaic = self.m.get("mosaic")
+            if mosaic:
+                from .mosaic import nearest_panel
+                from .party_wcs import _celestial_wcs, solve_field
+
+                wcs = _celestial_wcs(header)
+                if wcs is None:
+                    wcs = solve_field(path)
+                if wcs is None:
+                    rec.update(status="rejected", reason="This mosaic light needs a plate solve to find its panel.")
+                    return self._store_sub(rec)
+                center = wcs.pixel_to_world((info.width - 1) / 2, (info.height - 1) / 2)
+                panel_id = nearest_panel(center, mosaic["panels"], mosaic["width"], mosaic["height"])
+                if panel_id is None:
+                    rec.update(status="rejected", reason="The solved center is outside every mosaic panel.")
+                    return self._store_sub(rec)
+                rec["panel_id"] = panel_id
+                factor = max(1, int(self.m["live"].get("bin_factor", 1)))
+                if factor > 1:
+                    wcs = wcs[::factor, ::factor]
+            reference_name = f"reference_{panel_id}_lum.npy" if panel_id else "reference_lum.npy"
             cal = self._load_calibration(member_id, rig, _light_meta(path))
             is_cfa = data.ndim == 2 and bool(info.bayerpat)
             channel = classify_sub(info.filter_name, is_cfa=is_cfa, is_rgb=data.ndim == 3)
@@ -1163,8 +1197,9 @@ class StackSession:
                 return self._store_sub(rec)
             if few_stars:
                 rec["flags"] = ["low_stars"]
-            ref = self.m["reference"]
-            if ref is None:
+            ref = self._reference(panel_id)
+            first = ref is None
+            if first:
                 transform = Transform.identity()
                 transform.inliers = len(stars)
                 aligned = rgb
@@ -1175,8 +1210,10 @@ class StackSession:
                     "loc": loc.tolist(), "scale": scale.tolist(), "noise": float(stars.noise),
                     "fwhm": q.fwhm, "set_at": _now(), "channel": channel,
                 }
+                if panel_id:
+                    ref["wcs"] = wcs.to_header(relax=True).tostring()
                 star_ratio = 1.0
-                write_npy_atomic(self.root / "reference_lum.npy", lum)
+                write_npy_atomic(self.root / reference_name, lum)
             else:
                 ref_xy = np.asarray(ref["stars"]).reshape(-1, 3)[:, :2]
                 transform = None
@@ -1193,7 +1230,7 @@ class StackSession:
                 # plenty of stars that does not pattern-match is a different field.
                 if transform is None and sparse and live.phase_fallback and list(lum.shape) == list(ref["shape"]):
                     try:
-                        transform = phase_correlate(lum, np.load(self.root / "reference_lum.npy"))
+                        transform = phase_correlate(lum, np.load(self.root / reference_name))
                         rec.setdefault("flags", []).append("phase_aligned")
                     except (AlignmentError, OSError) as exc:
                         why = f"{why}; phase correlation: {exc}"
@@ -1210,10 +1247,10 @@ class StackSession:
             # (an Ha sub scaled to an OSC sky would be meaningless).
             norm_ref = ref
             new_channel_ref = None
-            if self.m["reference"] is not None:
+            if not first:
                 ref_channel = ref.get("channel") or self._channel(self.m["subs"].get(ref["sub"], {}))
                 if channel != ref_channel:
-                    norm_ref = (self.m.get("channel_refs") or {}).get(channel)
+                    norm_ref = self._channel_references(panel_id).get(channel)
                     if norm_ref is None:
                         loc, scale = robust_stats(aligned)
                         try:
@@ -1246,13 +1283,13 @@ class StackSession:
                        normalization=norm.to_dict(), weight=float(weight),
                        star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,  # NaN = unknown; keep JSON valid
                        noise_ref_units=float(sigma_eq))
-            if self.m["reference"] is None:
-                with self._locked():
-                    self.m["reference"] = ref
-                self.m["reference"] = ref
-            if new_channel_ref is not None:
-                with self._locked():  # lights are ingested in parallel: the first one stored wins
-                    self.m.setdefault("channel_refs", {}).setdefault(channel, new_channel_ref)
+            if not panel_id:
+                if first:
+                    with self._locked():
+                        self.m["reference"] = ref
+                if new_channel_ref is not None:
+                    with self._locked():  # parallel lights use the first normalization reference
+                        self._channel_references(create=True).setdefault(channel, new_channel_ref)
         except CalibrationError as exc:
             rec["status"], rec["reason"] = "failed", f"calibration: {exc}"
             return self._store_sub(rec)
@@ -1268,7 +1305,10 @@ class StackSession:
             from .raw_retention import disk_state
             guard = disk_state(self.root)
             rec["raw"] = "skipped_disk_low" if guard["low"] else "kept"
-        stored = self._store_sub(rec)
+        if panel_id:
+            stored = self._store_sub(rec, panel_reference=ref if first else None, channel_reference=new_channel_ref)
+        else:
+            stored = self._store_sub(rec)
         if stored.get("duplicate"):
             for extra in (
                 self.root / "cache" / f"{sid}.npy",
@@ -1381,7 +1421,6 @@ class StackSession:
         if not have and not synth_kinds:
             return out
         masters_at = (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation")
-        ref = self.m.get("reference")
 
         def _needs_recal(r) -> bool:
             if r.get("member") != member_id or r.get("rig") != rig or r.get("status") != "accepted":
@@ -1408,8 +1447,7 @@ class StackSession:
         done_before = [sid for sid, r in self.m["subs"].items()
                        if r["member"] == member_id and r.get("rig") == rig and r["status"] == "accepted"
                        and r.get("recal_gen") == masters_at and r.get("masters_at") != masters_at]
-        if ref:
-            todo.sort(key=lambda sid: sid != ref.get("sub"))
+        todo.sort(key=lambda sid: sid != (self._reference(self.m["subs"][sid].get("panel_id")) or {}).get("sub"))
         live = LiveParams.from_dict(self.m["live"])
         params = IntegrationParams.from_dict(self.m["integration"])
         channels = set()
@@ -1419,6 +1457,8 @@ class StackSession:
             preempt_check()  # background: a waiting light goes first; finished lights keep recal_gen
             heavy.wait_memory("recalibrate a light")  # ~0.5 GB per 26 MP light: wait while memory is short
             rec = dict(self.m["subs"][sid])
+            panel_id = rec.get("panel_id")
+            ref = self._reference(panel_id)
             tmp_files: list[Path] = []
             try:
                 data, _, info = load_fits(self._raw_path(sid))
@@ -1474,11 +1514,11 @@ class StackSession:
                 norm_ref = ref
                 ref_channel = (ref or {}).get("channel") or COLOR
                 if ref and channel != ref_channel:
-                    norm_ref = (self.m.get("channel_refs") or {}).get(channel) or ref
+                    norm_ref = self._channel_references(panel_id).get(channel) or ref
                 stats = robust_stats_banded(aligned)
                 if is_ref:
-                    self._rebase_reference_loc(aligned, skip=set(todo), channels=channels, stats=stats)
-                    norm_ref = ref = self.m["reference"]
+                    self._rebase_reference_loc(aligned, skip=set(todo), channels=channels, stats=stats, panel_id=panel_id)
+                    norm_ref = ref = self._reference(panel_id)
                 if is_ref or (norm_ref is not ref and norm_ref.get("sub") == sid):
                     star_ratio = 1.0
                 else:
@@ -1550,16 +1590,16 @@ class StackSession:
         out["channels"] = sorted(channels)
         return out
 
-    def _rebase_reference_loc(self, calibrated_ref: np.ndarray, skip: set, channels: set, stats=None) -> None:
+    def _rebase_reference_loc(self, calibrated_ref: np.ndarray, skip: set, channels: set, stats=None, panel_id=None) -> None:
         """The reference sub was stacked uncalibrated, so the shared background level (reference loc) still holds its
         bias/dark pedestal. Move it to the calibrated level and shift every other sub normalized against it by the
         same per-channel offset (frame' = (frame - loc) * k + ref_loc is affine in ref_loc), so all stay consistent."""
         new_loc, _ = stats if stats is not None else robust_stats_banded(calibrated_ref)
-        ref = self.m["reference"]
+        ref = self._reference(panel_id)
         delta = np.asarray(new_loc, np.float32) - np.asarray(ref["loc"], np.float32)
         ref_channel = ref.get("channel") or COLOR
         for sid, r in self.m["subs"].items():
-            if sid in skip or r["status"] != "accepted" or self._channel(r) != ref_channel:
+            if r.get("panel_id") != panel_id or sid in skip or r["status"] != "accepted" or self._channel(r) != ref_channel:
                 continue
             cache = self.root / "cache" / f"{sid}.npy"
             if cache.exists():  # row bands through memory maps, not 2 x 313 MB in memory per sub
@@ -1576,8 +1616,8 @@ class StackSession:
                     self.m["subs"][sid]["normalization"]["ref_loc"] = list(map(float, new_loc))
             channels.add(ref_channel)
         with self._locked():
-            self.m["reference"]["loc"] = list(map(float, new_loc))
-            self.m["reference"]["recalibrated_at"] = _now()
+            self._reference(panel_id)["loc"] = list(map(float, new_loc))
+            self._reference(panel_id)["recalibrated_at"] = _now()
 
     def integrate_after(self, sid: str) -> dict | None:
         """Fold an accepted sub into the live stack (full restack while small, else the running mean)."""
@@ -1592,7 +1632,7 @@ class StackSession:
         except Exception:
             log.exception("synthetic calibration skipped for %s/%s", sub.get("member"), sub.get("rig"))
         channel = self._channel(sub)
-        if party_accumulator_enabled():
+        if self.m.get("mosaic") or party_accumulator_enabled():
             return self.integrate(channel=channel)
         n = len(self.accepted_ids(channel))
         live = LiveParams.from_dict(self.m["live"])
@@ -1636,7 +1676,7 @@ class StackSession:
                 # rotation relative to the reference sub, from star registration; the reference itself is PA 0
                 # unless it was solved
                 ref_pa = 0.0
-                ref_sub = (self.m.get("reference") or {}).get("sub")
+                ref_sub = (self._reference(rec.get("panel_id")) or {}).get("sub")
                 for s2 in (self.m.get("solves") or {}).values():
                     if s2.get("sub") == ref_sub and s2.get("source") == "solved":
                         ref_pa = s2["pa_deg"]
@@ -1751,7 +1791,7 @@ class StackSession:
         ratios = st.flux[ok] / np.maximum(ref_arr[j[ok], 2], 1e-9)
         return float(np.median(ratios))
 
-    def _store_sub(self, rec: dict) -> dict:
+    def _store_sub(self, rec: dict, *, panel_reference=None, channel_reference=None) -> dict:
         with self._locked():
             digest = rec.get("sha256")
             if digest:
@@ -1772,6 +1812,10 @@ class StackSession:
                     rate_sub(rec, self.m["subs"])
                 except Exception:
                     log.exception("rating sub %s failed", rec.get("id"))
+            if panel_reference is not None:
+                self.m.setdefault("panel_refs", {})[rec["panel_id"]] = panel_reference
+            if channel_reference is not None:
+                self._channel_references(rec["panel_id"], create=True).setdefault(rec["channel"], channel_reference)
             self.m["subs"][rec["id"]] = rec
             self._event("sub", member=rec["member"], sub=rec["id"], status=rec["status"], reason=rec["reason"])
         return rec
@@ -1798,9 +1842,16 @@ class StackSession:
         subs = self.m["subs"]
         if (self.m.get("integration") or {}).get("weighting", "noise") != "noise":
             return {sid: subs[sid]["weight"] for sid in ids}
-        ref = self.m.get("reference") or {}
+        panels = {subs[sid].get("panel_id") for sid in ids}
+        if len(panels) > 1:
+            weights = {}
+            for panel in panels:
+                weights.update(self._party_weights(channel, [sid for sid in ids if subs[sid].get("panel_id") == panel]))
+            return weights
+        panel = next(iter(panels), None)
+        ref = self._reference(panel) or {}
         if channel != (ref.get("channel") or COLOR):
-            ref = (self.m.get("channel_refs") or {}).get(channel) or {}
+            ref = self._channel_references(panel).get(channel) or {}
         ref_sub = subs.get(ref.get("sub"))
         if not ref_sub:
             return {sid: subs[sid]["weight"] for sid in ids}
@@ -1850,6 +1901,64 @@ class StackSession:
             groups.setdefault(key, []).append(sid)
         return groups
 
+    def _mosaic_channel(self, channel, ids, *, preview=False, group="", save=False):
+        from astropy.io import fits
+        from astropy.wcs import WCS
+
+        from .mosaic import stitch_panels, union_grid
+
+        refs = self.m["panel_refs"]
+        fields = {}
+        for panel, ref in refs.items():
+            wcs = WCS(fits.Header.fromstring(ref["wcs"]))
+            height, width = ref["shape"]
+            factor = max(1, max(height, width) // LIVE_PREVIEW_EDGE) if preview else 1
+            fields[panel] = (wcs[::factor, ::factor] if factor > 1 else wcs, (height // factor, width // factor))
+        grid, shape = union_grid(fields.values(), max_pixels=4_000_000 if preview else 48_000_000)
+        selected = {}
+        for sid in ids:
+            selected.setdefault(self.m["subs"][sid]["panel_id"], []).append(sid)
+        panels = []
+        coverage_max = 0
+        rejected = {}
+        for panel, panel_ids in sorted(selected.items()):
+            preempt_check()
+            wcs, _ = fields[panel]
+            if party_accumulator_enabled():
+                stack, members, load, rig_for = self._party_inputs(
+                    channel, panel_ids, preview, group=f"-panel-{panel}{group}")
+                acc = stack.accumulate(members, load, rig_for)
+                master = acc.master(channel)
+                counts = acc.coverage(channel, per_pixel=True)
+                counts = counts.max(axis=-1) if counts.ndim == 3 else counts
+                fractions = [0.0] * len(panel_ids)
+            else:
+                frames = [self._small_cache(sid) for sid in panel_ids] if preview else self._frames(panel_ids)
+                weights = [self.m["subs"][sid]["weight"] for sid in panel_ids]
+                params = IntegrationParams.from_dict(self.m["integration"])
+                result = integrate(frames, weights, params)
+                master, counts, fractions = result.image, result.coverage, result.rejected_fraction
+                if counts.ndim == 3:
+                    counts = counts.max(axis=-1)
+            if channel not in (COLOR, OTHER) and master.ndim == 3:
+                master = master[..., 0]
+            if save:
+                path = self.root / "outputs" / "panels" / panel / channel
+                path.mkdir(parents=True, exist_ok=True)
+                write_npy_atomic(path / "master_linear.npy", master)
+                master = np.load(path / "master_linear.npy", mmap_mode="r")
+            panels.append((master, counts > 0, wcs))
+            coverage_max = max(coverage_max, int(counts.max()))
+            rejected.update(zip(panel_ids, fractions))
+        image, coverage = stitch_panels(panels, grid, shape, scratch_dir=self._tmp_dir())
+        return image, coverage, coverage_max, [rejected[sid] for sid in ids], grid.to_header()
+
+    def _mosaic_header(self):
+        from astropy.io import fits
+
+        raw = self.m.get("mosaic_wcs")
+        return fits.Header.fromstring(raw) if raw else None
+
     def party_view_image(self, view: str, *, preview: bool,
                          personal: tuple[str, tuple[str, str, str]] | None = None,
                          channel: str | None = None) -> np.ndarray:
@@ -1865,6 +1974,9 @@ class StackSession:
             ids = self.accepted_ids(channel) if channel else []
         if not ids or self.frames_cleared():
             raise SessionError("no master yet for this view", 404)
+        if self.m.get("mosaic"):
+            image, coverage, *_ = self._mosaic_channel(channel, ids, preview=preview, group=group)
+            return coverage.astype(np.uint8) if view == "coverage" else image
         party, members, load, rig_for = self._party_inputs(channel, ids, preview, group=group)
         accumulator = party.accumulate(members, load, rig_for)
         if view == "coverage":
@@ -1880,12 +1992,22 @@ class StackSession:
             cache = self.root / "cache"
             PartyStack(cache, channel, f"preview{LIVE_PREVIEW_EDGE}").prune(
                 {self.m["subs"][sid]["member"] for sid in ids})
+        if self.m.get("mosaic"):
+            active_panels = {self.m["subs"][sid]["panel_id"] for sid in ids}
+            for panel in self.m.get("panel_refs", {}):
+                if panel not in active_panels:
+                    shutil.rmtree(self.root / "outputs" / "panels" / panel / channel, ignore_errors=True)
+                    for resolution in ("full", f"preview{LIVE_PREVIEW_EDGE}"):
+                        PartyStack(self.root / "cache", channel, f"{resolution}-panel-{panel}").prune(set())
         if not ids:
             if party_enabled:
                 PartyStack(self.root / "cache", channel, "full").prune(set())
             shutil.rmtree(folder, ignore_errors=True)
             return None
-        if party_enabled:
+        wcs_header = None
+        if self.m.get("mosaic"):
+            linear, _, coverage_max, rejected, wcs_header = self._mosaic_channel(channel, ids, save=True)
+        elif party_enabled:
             linear, coverage_max = self._party_channel(channel, ids)
             rejected = [0.0] * len(ids)
         else:
@@ -1905,8 +2027,10 @@ class StackSession:
                     "exposure_s": float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)),
                     "coverage_max": coverage_max}
             self.m.setdefault("channel_masters", {})[channel] = info
+            if wcs_header is not None:
+                self.m["mosaic_wcs"] = wcs_header.tostring()
         if self.m["live"].get("write_outputs", True):
-            write_master_fits(folder / "master.fits", image, meta=self._meta(channel))
+            write_master_fits(folder / "master.fits", image, meta=self._meta(channel), wcs_header=wcs_header)
             # Preview from a block-averaged copy: a full 26 MP stretch took ~17 s and only fed a 1600 px JPEG.
             display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
             write_jpeg(folder / "preview.jpg", display, max_edge=1600)
@@ -1918,7 +2042,7 @@ class StackSession:
         party_enabled = party_accumulator_enabled()
         ids = self.accepted_ids()
         if not ids:
-            if party_enabled:
+            if party_enabled or self.m.get("mosaic"):
                 for ch in CHANNELS + (OTHER,):
                     for resolution in ("full", f"preview{LIVE_PREVIEW_EDGE}"):
                         PartyStack(self.root / "cache", ch, resolution).prune(set())
@@ -1932,11 +2056,14 @@ class StackSession:
             raise SessionError("no accepted subs to integrate", 409)
         params = IntegrationParams.from_dict(self.m["integration"])
         primary = self.primary_channel()
-        if channel is None:
+        # All filters share the union WCS as new panel references become available.
+        mosaic = self.m.get("mosaic")
+        reference_ids = sorted(ref["sub"] for ref in self.m.get("panel_refs", {}).values())
+        if channel is None or (mosaic and reference_ids != self.m.get("mosaic_integrated_refs")):
             todo = list(CHANNELS) + [OTHER]
         else:
             todo = [channel]
-            primary_changed = party_enabled and (self.m.get("last_integration") or {}).get("channel") != primary
+            primary_changed = (party_enabled or mosaic) and (self.m.get("last_integration") or {}).get("channel") != primary
             if primary != channel and (primary_changed or not ensure_master_npy(self.root / "outputs" / "master_linear.npy")):
                 todo.append(primary)
         t0 = time.time()
@@ -1948,7 +2075,7 @@ class StackSession:
         with self._locked():
             # channels that lost all their subs (e.g. a member pulled them out)
             for ch in list((self.m.get("channel_masters") or {}).keys()):
-                if party_enabled:
+                if party_enabled or mosaic:
                     empty = not self.accepted_ids(ch)
                 else:
                     empty = not any(self._channel(s) == ch and s["status"] == "accepted" for s in self.m["subs"].values())
@@ -1957,8 +2084,10 @@ class StackSession:
                     shutil.rmtree(self._channel_dir(ch), ignore_errors=True)
             self.m["version"] += 1
             primary_ids = self.accepted_ids(primary)
+            if mosaic:
+                self.m["mosaic_integrated_refs"] = reference_ids
             self.m["last_integration"] = {
-                "at": _now(), "subs": len(primary_ids), "seconds": round(time.time() - t0, 3), "mode": "party-accumulator" if party_enabled else "full",
+                "at": _now(), "subs": len(primary_ids), "seconds": round(time.time() - t0, 3), "mode": "mosaic" if mosaic else ("party-accumulator" if party_enabled else "full"),
                 "params": params.to_dict(), "version": self.m["version"], "channel": primary,
                 "channels": {ch: info["subs"] for ch, info in (self.m.get("channel_masters") or {}).items()},
                 "coverage_max": int(self.m["channel_masters"][primary]["coverage_max"]),
@@ -2061,7 +2190,12 @@ class StackSession:
             if paused:
                 publish = False
         t0 = time.time()
-        if party_accumulator_enabled():
+        if self.m.get("mosaic"):
+            how = "mosaic"
+            if not publish:
+                return {"subs": len(ids), "published": False, "mode": how, "paused": paused}
+            image, *_ = self._mosaic_channel(primary, ids, preview=True)
+        elif party_accumulator_enabled():
             how = "party-accumulator"
             party = self._party_channel(primary, ids, preview=True, render=publish)
             if not publish:
@@ -2165,7 +2299,7 @@ class StackSession:
     def live_update(self, sid: str) -> dict:
         """Cheap incremental update: add one frame to a running clipped mean (primary channel only)."""
         channel = self._channel(self.m["subs"][sid])
-        if party_accumulator_enabled():
+        if self.m.get("mosaic") or party_accumulator_enabled():
             return self.integrate(channel=channel)
         primary = self.primary_channel()
         if channel != primary:
@@ -2231,7 +2365,7 @@ class StackSession:
 
     def _save_product(self, folder: Path, image: np.ndarray, meta: dict) -> dict:
         folder.mkdir(parents=True, exist_ok=True)
-        paths = {"fits": str(write_master_fits(folder / "master.fits", image, meta=meta))}
+        paths = {"fits": str(write_master_fits(folder / "master.fits", image, meta=meta, wcs_header=self._mosaic_header()))}
         display, _ = apply_stretch(image, StretchParams.from_dict(self.m["stretch"]))
         paths["preview"] = str(write_jpeg(folder / "preview.jpg", display, max_edge=1600))
         return paths
@@ -2364,7 +2498,7 @@ class StackSession:
         folder = self.root / "outputs" / "auto"
         folder.mkdir(parents=True, exist_ok=True)
         img = image.astype(np.float32)
-        paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta)),
+        paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta, wcs_header=self._mosaic_header())),
                  "preview": str(write_jpeg(folder / "preview.jpg", img, max_edge=1600))}
         before = auto.auto_before(have, res.recipe)
         (folder / "before.jpg").unlink(missing_ok=True)
@@ -2395,7 +2529,7 @@ class StackSession:
         meta["history"] = meta["history"] + [f"Palette {name} (Ha in green {ha_in_green:.2f}). Display-stretched (0..1), not linear."]
         folder = self.root / "outputs" / "palette" / name
         folder.mkdir(parents=True, exist_ok=True)
-        paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta)),
+        paths = {"fits": str(write_master_fits(folder / "master.fits", img, meta=meta, wcs_header=self._mosaic_header())),
                  "preview": str(write_jpeg(folder / "preview.jpg", img, max_edge=1600))}
         info = {"name": name, "ha_in_green": float(ha_in_green), "at": _now(), "version": self.m["version"]}
         with self._locked():
@@ -2440,6 +2574,9 @@ class StackSession:
             f"Rejection {params['rejection']} kl={params['kappa_low']} kh={params['kappa_high']}; weights {params['weighting']}.",
             "Linear data. No stretch applied.",
         ]
+        if self.m.get("mosaic"):
+            hist.append("Mosaic panels reprojected to a common celestial grid; backgrounds matched in overlaps.")
+
         if party_enabled:
             weighting = "reference-relative quality" if params["weighting"] == "noise" else params["weighting"]
             hist[2] = f"Spatial background flattened; weighted mean without rejection; weights {weighting}."
@@ -2462,9 +2599,13 @@ class StackSession:
         # full-resolution FITS/TIFF/PNG downloads (which take tens of seconds on a 26 MP master).
         paths = {"preview": self.write_preview(image)}
         preempt_check()  # background: the full-resolution files wait for a light that is waiting
-        paths["fits"] = str(write_master_fits(out / "master.fits", image, meta=self._meta()))
+        paths["fits"] = str(write_master_fits(out / "master.fits", image, meta=self._meta(), wcs_header=self._mosaic_header()))
         preempt_check()
-        paths.update(self.render(image, preview=False))
+        if self.m.get("mosaic"):
+            display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+            paths["jpeg"] = str(write_jpeg(out / "master_share.jpg", display, max_edge=1600))
+        else:
+            paths.update(self.render(image, preview=False))
         return paths
 
     def _save_stf(self, live: dict, models) -> None:
@@ -2741,13 +2882,15 @@ class StackSession:
             if info.get("sig") == sig and ensure_master_npy(folder / "master_linear.npy"):
                 continue
             try:
-                res = integrate(self._frames(cids), [self.m["subs"][i]["weight"] for i in cids], params)
+                if self.m.get("mosaic"):
+                    image, *_ = self._mosaic_channel(ch, cids, group=f"-member-{mid}")
+                else:
+                    image = integrate(self._frames(cids), [self.m["subs"][i]["weight"] for i in cids], params).image
             except (OSError, ValueError) as exc:
                 # QA 42aad06 B1: do not swallow — the worker persists state=error and will not tight-loop the slot.
                 log.warning("member master %s/%s failed: %s", mid, ch, exc)
                 failed = exc
                 continue
-            image = res.image
             if ch != COLOR and ch != OTHER and image.ndim == 3:
                 image = np.ascontiguousarray(image[..., 0])
             folder.mkdir(parents=True, exist_ok=True)

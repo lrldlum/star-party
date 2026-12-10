@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, false
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, ForeignKeyConstraint, Integer, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -391,3 +391,37 @@ class Invite(Base):
     max_uses: Mapped[int] = mapped_column(Integer, default=10)
     uses: Mapped[int] = mapped_column(Integer, default=0)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PartyMosaic(Base):
+    __tablename__ = "party_mosaics"
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    target_id: Mapped[int] = mapped_column(ForeignKey("targets.id"))
+    rows: Mapped[int]
+    columns: Mapped[int]
+    overlap_pct: Mapped[float]
+    rotation: Mapped[float]
+    width: Mapped[float]
+    height: Mapped[float]
+    rig_id: Mapped[int | None] = mapped_column(ForeignKey("rigs.id", ondelete="SET NULL"))
+    rig_name: Mapped[str] = mapped_column(String(80))
+    frozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class MosaicPanel(Base):
+    __tablename__ = "mosaic_panels"
+    party_id: Mapped[int] = mapped_column(ForeignKey("party_mosaics.party_id", ondelete="CASCADE"), primary_key=True)
+    panel_id: Mapped[str] = mapped_column(String(8), primary_key=True)
+    ra: Mapped[float]
+    dec: Mapped[float]
+    rotation: Mapped[float]
+
+
+class MosaicAssignment(Base):
+    __tablename__ = "mosaic_assignments"
+    __table_args__ = (ForeignKeyConstraint(
+        ["party_id", "panel_id"], ["mosaic_panels.party_id", "mosaic_panels.panel_id"], ondelete="CASCADE"
+    ),)
+    party_id: Mapped[int] = mapped_column(primary_key=True)
+    panel_id: Mapped[str] = mapped_column(String(8), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
