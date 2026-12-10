@@ -61,3 +61,9 @@ def test_bad_target_reports_error_and_relay_works(monkeypatch):
         ws.send_bytes(b"abc")
         assert ws.receive_bytes() == b"cba"
     srv.close()
+
+
+def test_party_epoch_reads_naive_database_time_as_utc():
+    from datetime import datetime
+    from host.core.invite_store import _epoch
+    assert _epoch(datetime(2026, 12, 10, 2, 23, 38)) == 1796869418.0
