@@ -231,7 +231,7 @@ def background_and_deconvolution(stack, output, *, box=None, coverage=None,
                         ("BL", 0, h-size), ("BR", w-size, h-size)]:
         for stage, image in [("pre", fixed), ("post", sharp)]:
             panels.append((f"{label} {stage}", image[y:y+size, x:x+size]))
-    comparison(output/"deconvolution.png", panels, limits=limits)
+    comparison(output/"deconvolution.png", panels, limits=limits, zoom=2)
     output_metrics["deconvolution"] = deconvolution_report(fixed, sharp, tile=96)
     return output_metrics
 

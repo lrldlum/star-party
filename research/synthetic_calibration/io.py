@@ -69,12 +69,15 @@ def display(image, limits):
     return Image.fromarray(data).convert("RGB")
 
 
-def comparison(path, panels, *, limits=None):
+def comparison(path, panels, *, limits=None, zoom=1):
     if limits is None:
         anchor = panels[0][1]
         pixels = anchor[np.isfinite(anchor)]
         limits = np.percentile(pixels, [1, 99.8]) if pixels.size else (0, 1)
     images = [display(image, limits) for _, image in panels]
+    if zoom != 1:
+        images = [im.resize((im.width*zoom, im.height*zoom), Image.Resampling.NEAREST)
+                  for im in images]
     result = Image.new("RGB", (sum(im.width for im in images),
                               max(im.height for im in images)+22))
     draw = ImageDraw.Draw(result)
