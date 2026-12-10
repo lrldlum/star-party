@@ -24,9 +24,13 @@ def picked():
     return equipment.select_adapters(adapter_rows(), None)[0]
 
 
-def test_physical_route_and_hotspot_precedence():
+def test_physical_route_and_hotspot_precedence(monkeypatch):
     assert [str(a.ip.ip) for a in equipment.select_adapters(adapter_rows(), None)] == ["192.0.2.4", "192.0.2.5"]
     assert equipment.select_adapters(adapter_rows(), "ASIAIR_fixture")[0].wifi
+    rows = adapter_rows()
+    rows[1]["gateway"] = "192.0.2.1"
+    monkeypatch.setattr(equipment, "ASIAIR_GATEWAY", "192.0.2.1")
+    assert equipment.select_adapters(rows, None)[0].wifi
 
 
 @pytest.mark.parametrize(("raw", "expected"), [

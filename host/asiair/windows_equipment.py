@@ -60,7 +60,11 @@ def select_adapters(rows: list[dict], ssid: str | None) -> list[Adapter]:
             adapters.append(Adapter(ip, int(row["index"]), gateway, int(row["metric"]), bool(row["wifi"])))
         except (KeyError, TypeError, ValueError):
             continue
-    return sorted(adapters, key=lambda a: (not (is_asiair_ssid(ssid) and a.wifi), not a.gateway, a.metric, a.index))
+    def priority(adapter: Adapter) -> tuple[bool, bool, int, int]:
+        known_hotspot = is_asiair_ssid(ssid) or (not ssid and adapter.gateway == ASIAIR_GATEWAY)
+        return not (known_hotspot and adapter.wifi), not adapter.gateway, adapter.metric, adapter.index
+
+    return sorted(adapters, key=priority)
 
 
 def _run(args: list[str], timeout: float, **kwargs) -> subprocess.CompletedProcess:

@@ -49,6 +49,7 @@
     const find = section.querySelector("[data-find]");
     const form = section.querySelector("form");
     const address = form.querySelector("input");
+    address.value = new URLSearchParams(location.search).get("host") || "";
     const devices = section.querySelector("[data-devices]");
     const pill = section.querySelector("[data-status]");
     const message = section.querySelector("[data-message]");
