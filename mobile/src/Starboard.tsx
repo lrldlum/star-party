@@ -32,7 +32,7 @@ function Symbol({ name }: { name: keyof typeof icons }) {
 }
 
 function Brand() {
-  return <div className="sb-brand"><img src={assetRoot + "M51_thumb.png"} alt="" /><strong>Star Party</strong></div>;
+  return <div className="sb-brand"><img src={assetRoot + "app-icon.png"} alt="" /><strong>Star Party</strong></div>;
 }
 
 export function StarboardNav() {
