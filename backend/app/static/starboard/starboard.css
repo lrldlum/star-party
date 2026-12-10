@@ -391,3 +391,17 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 @media (max-width: 920px) {
   .sb-equipment-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Keep calibration selections legible through the desktop's red-channel filter. */
+html.night [data-testid="calibration-selected-choice"] {
+  border-color: var(--sb-primary) !important;
+}
+html.night [data-testid="calibration-selected-choice"] > *,
+html.night [data-testid="rig-calibration-back"] > * {
+  color: var(--sb-primary) !important;
+}
+html.night [data-testid="calibration-save"] {
+  background-color: var(--sb-primary) !important;
+  border-color: var(--sb-primary) !important;
+}
+html.night [data-testid="calibration-save"] > * { color: var(--sb-on-primary) !important; }

@@ -44,13 +44,16 @@ def test_manual_flats_compare_light_metadata(key, value, message):
     assert not errors and missing == ["gain unavailable"]
 
 
-@pytest.mark.parametrize("extension", ["xisf", "tiff"])
-def test_local_image_formats(tmp_path, extension):
+@pytest.mark.parametrize(("extension", "lzw"), [("xisf", False), ("tiff", False), ("tiff", True)])
+def test_local_image_formats(tmp_path, extension, lzw):
     image = np.arange(120, dtype=np.uint16).reshape(10, 12) + 300
     path = tmp_path / ("master." + extension)
     if extension == "xisf":
         from xisf import XISF
         XISF.write(str(path), image[..., None])
+    elif lzw:
+        from PIL import Image
+        Image.fromarray(image).save(path, compression="tiff_lzw")
     else:
         import tifffile
         tifffile.imwrite(path, image)

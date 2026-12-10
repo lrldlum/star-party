@@ -310,7 +310,11 @@ def test_calibration_browse_and_read_stays_in_the_chosen_folder(tmp_path):
     excluded = tmp_path / root / "Windows"
     excluded.mkdir()
     (excluded / "private.fit").write_bytes(before)
-    (selected / "link.fit").symlink_to(excluded / "private.fit")
+    link = selected / "link.fit"
+    try:
+        link.symlink_to(excluded / "private.fit")
+    except OSError:
+        pass  # Windows accounts without symlink permission still exercise the directory allow-list.
 
     share = DirShare(tmp_path)
     assert list_frames(share, "flat") == [{

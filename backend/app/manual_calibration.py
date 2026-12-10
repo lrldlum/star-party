@@ -7,6 +7,7 @@ import math
 import os
 import shutil
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
@@ -49,6 +50,13 @@ def rig_root(member_id: int | str, rig_id: int, created_at: str) -> Path:
     # SQLite can reuse a deleted rig's numeric ID.
     key = hashlib.sha256(created_at.encode()).hexdigest()
     return get_settings().data_dir / "rig-calibration" / str(int(member_id)) / str(int(rig_id)) / key
+
+
+def root_for_profile(member_id: str, profile: dict | None) -> Path | None:
+    profile = profile or {}
+    if str(member_id).isdigit() and profile.get("rig_id") and profile.get("rig_created_at"):
+        return rig_root(member_id, profile["rig_id"], profile["rig_created_at"])
+    return None
 
 
 def selection_path(root: Path, kind: str, filter_name: str) -> Path:
@@ -126,7 +134,15 @@ def _read_frame(file, name: str):
             page = tif.pages[0]
             if len(tif.pages) != 1 or len(page.shape) != 2 or np.prod(page.shape) > MAX_PIXELS:
                 raise ValueError("Expected a single-channel TIFF sensor image of up to 64 million pixels.")
-            data = page.asarray()
+            try:
+                data = page.asarray()
+            except (ValueError, NotImplementedError) as exc:
+                if "imagecodecs" not in str(exc).lower():
+                    raise
+                from PIL import Image
+                file.seek(0)
+                with Image.open(file) as image:
+                    data = np.array(image)
             header = fits.Header({"NAXIS1": data.shape[1], "NAXIS2": data.shape[0]})
             if page.description and page.description.startswith("{"):
                 values = json.loads(page.description)
@@ -158,8 +174,9 @@ def save_selection(root: Path, kind: str, filter_name: str, source: str, master:
         raise ValueError("Choose no more than 512 MiB of calibration files at a time.")
     names, meta, warnings = [], [], []
     root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root) as tmp:
+    with tempfile.TemporaryDirectory(dir=root) as tmp, ExitStack() as cleanup:
         frames = []
+        cleanup.callback(frames.clear)  # release memory-mapped scratch files before Windows deletes them
         for file in files:
             name = file.filename or ""
             if len(relative_parts(name)) != 1:
@@ -203,7 +220,6 @@ def save_selection(root: Path, kind: str, filter_name: str, source: str, master:
                   "files": names, "metadata": meta, "warnings": warnings}
         staged = Path(tmp) / "selection.fits"
         fits.writeto(staged, combined, fits.Header({"SPSELECT": json.dumps(record, ensure_ascii=True)}))
-        frames.clear()
         from .engine.session import _replace
         _replace(staged, target)
     return record

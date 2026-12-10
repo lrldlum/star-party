@@ -1025,21 +1025,18 @@ class StackSession:
             self._choose_offset(cal, member_id, folder, light_meta)
         return cal
 
-    def _calibration_for_light(self, member, rig, path, profile):
-        from ..manual_calibration import apply_selections, metadata, rig_root
+    def _calibration_for_light(self, member, rig, path, profile, header=None):
+        from ..manual_calibration import apply_selections, metadata, root_for_profile
+        from .master_library import frame_meta
 
-        light = _light_meta(path)
+        light = frame_meta(header) if header is not None else _light_meta(path)
         cal = self._load_calibration(member, rig, light)
         real, synthetic, generation = self._split_cal_kinds(member, rig, cal)
-        rig_id = (profile or {}).get("rig_id")
+        root = root_for_profile(member, profile)
         warnings = []
-        created = (profile or {}).get("rig_created_at")
-        if light and rig_id and created and str(member).isdigit():
-            root = rig_root(member, rig_id, created)
-            if not root.is_dir():
-                return cal, real, synthetic, generation, warnings
+        if light and root is not None and root.is_dir():
             selected, applied, warnings = apply_selections(
-                cal, root, metadata(fits.getheader(path)), self._calib_dir(member, rig))
+                cal, root, metadata(header if header is not None else fits.getheader(path)), self._calib_dir(member, rig))
             real = (real - selected) | applied
             synthetic -= selected
             if "dark" in selected or "bias" in selected:
@@ -1142,7 +1139,7 @@ class StackSession:
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
                 return self._store_sub(rec)
             cal, real_kinds, synth_kinds, autocal_gen, warnings = self._calibration_for_light(
-                member_id, rig, path, rec["rig_profile"])
+                member_id, rig, path, rec["rig_profile"], header=header)
             if warnings:
                 rec["calibration_warnings"] = warnings
             is_cfa = data.ndim == 2 and bool(info.bayerpat)
@@ -1443,7 +1440,7 @@ class StackSession:
             rec = dict(self.m["subs"][sid])
             tmp_files: list[Path] = []
             try:
-                data, _, info = load_fits(self._raw_path(sid))
+                data, header, info = load_fits(self._raw_path(sid))
                 _drop_file_cache(self._raw_path(sid))  # read once per pass: do not keep it in the page cache
                 if data.ndim != 2:
                     out["skipped"].append(sid)
@@ -1457,7 +1454,7 @@ class StackSession:
                 preempt_check()
                 is_cfa = bool(info.bayerpat)
                 use, light_have, light_synth, light_autocal, warnings = self._calibration_for_light(
-                    member_id, rig, self._raw_path(sid), rec.get("rig_profile"))
+                    member_id, rig, self._raw_path(sid), rec.get("rig_profile"), header=header)
                 data = use.apply(data, info.exptime, bayer=is_cfa, inplace=True)
                 rec["offset"] = use.last_offset
                 preempt_check()

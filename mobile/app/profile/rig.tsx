@@ -137,7 +137,7 @@ function RigEditor() {
       <Stack.Screen options={{ title: "Calibration", headerShown: !desktop }} />
       <View style={s.content}>
         <View style={s.heading}>
-          <Pressable onPress={leave} accessibilityRole="button" style={s.back}><Text style={s.retakeText}>‹ Back</Text></Pressable>
+          <Pressable testID="rig-calibration-back" onPress={leave} accessibilityRole="button" style={s.back}><Text style={s.retakeText}>‹ Back</Text></Pressable>
           <Text style={s.title} accessibilityRole="header">Rig calibration</Text>
         </View>
         {saved && <>

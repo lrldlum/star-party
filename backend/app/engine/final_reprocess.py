@@ -16,12 +16,12 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
 
+from ..manual_calibration import root_for_profile
 from .background import subtract_spatial_background
 from .calibration import CalibrationError, cosmetic_correct
 from .channels import CHANNELS, COLOR, OTHER, PLANE, classify_sub
 from .debayer import BAND_ROWS, debayer
 from .fitsio import load_fits
-from .master_library import frame_meta
 from .outputs import fsync_dir, publish_tmp, write_master_fits
 from .party_accumulator import PartyAccumulator
 from .party_wcs import _celestial_wcs, build_party_wcs, solve_field
@@ -57,16 +57,26 @@ def _snapshot(session: StackSession, ids: list[str], solve_config: Path | None) 
     files = []
     missing = []
     members = set()
+    manual_inputs = set()
     for sid in ids:
         rec = manifest["subs"][sid]
         members.add(session._path_id(rec["member"], "member"))
         path = session._raw_path(session._path_id(sid, "sub"))
+        library = root_for_profile(rec["member"], rec.get("rig_profile"))
+        if library is not None:
+            manual = set(library.glob("*.fits"))
+            manual_inputs.update(manual)
+            if any(p.name.startswith("darkflat-") for p in manual):
+                folder = session._calib_dir(rec["member"], rec.get("rig") or "default")
+                manual_inputs.update((folder / "raw" / "flat").glob("*.fits"))
         try:
             files.append(_fingerprint(path))
         except FileNotFoundError:
             missing.append(sid)
     if missing:
         raise ValueError(f"Missing retained raw FITS for {len(missing)} accepted sub(s): {', '.join(missing[:10])}")
+
+    files.extend(_fingerprint(p) for p in sorted(manual_inputs))
 
     # Include library candidates because calibration can select another stack's offset frame.
     for member in sorted(members):
@@ -100,7 +110,7 @@ def _prepare(session: StackSession, sid: str, cache: Path, solve_config: Path | 
         if image.ndim != 2 and (image.ndim != 3 or image.shape[-1] != 3):
             raise ValueError(f"Sub {sid} must be mono, Bayer, or RGB")
         if image.ndim == 2:
-            cal = session._load_calibration(member, rig, frame_meta(header))
+            cal, *_ = session._calibration_for_light(member, rig, path, rec.get("rig_profile"), header=header)
             image = cal.apply(image, info.exptime, bayer=bool(info.bayerpat), inplace=True)
             if LiveParams.from_dict(session.m.get("live")).cosmetic:
                 image, _ = cosmetic_correct(image, cfa=bool(info.bayerpat), inplace=True)

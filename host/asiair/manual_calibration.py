@@ -29,7 +29,7 @@ def listed_entry(share, path):
 
 
 def walk_calibration(share, root):
-    from app.manual_calibration import require_under
+    from app.manual_calibration import relative_parts, require_under
 
     pending = [(root, 0)]
     while pending:
@@ -41,6 +41,8 @@ def walk_calibration(share, root):
         for entry in entries:
             path = f"{folder}/{entry.name}"
             try:
+                if len(relative_parts(entry.name)) != 1:
+                    continue
                 require_under(path, root)
             except ValueError:
                 continue

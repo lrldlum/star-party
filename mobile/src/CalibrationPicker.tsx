@@ -5,6 +5,7 @@ import { asiair, useAsiair } from "./asiair/rn/controller";
 import { colors, styles } from "./asiair/rn/styles";
 import type { RemoteSub } from "./asiair/listing";
 import type { CalibrationKind } from "./asiair/names";
+import { multipartFields } from "./asiair/uploadQueue";
 
 export const CALIBRATION_KINDS = ["flat", "dark", "bias", "darkflat"] as const;
 const labels = { flat: "Flats", dark: "Darks", bias: "Bias", darkflat: "Dark flats" };
@@ -39,7 +40,8 @@ export function allLightsUseManual(rows: Selection[], kind: CalibrationKind, lig
 function Choice({ title, active, onPress, disabled = false, checkbox = false, primary = false }: {
   title: string; active?: boolean; onPress: () => void; disabled?: boolean; checkbox?: boolean; primary?: boolean;
 }) {
-  return <Pressable accessibilityRole={checkbox ? "checkbox" : "button"}
+  return <Pressable testID={primary ? "calibration-save" : active ? "calibration-selected-choice" : undefined}
+    accessibilityRole={checkbox ? "checkbox" : "button"} aria-checked={checkbox ? !!active : undefined}
     accessibilityState={checkbox ? { checked: active, disabled } : { selected: active, disabled }}
     disabled={disabled} onPress={onPress} style={[styles.ghost, { marginTop: 0, alignItems: "flex-start" },
       active && { borderColor: colors.teal }, primary && { backgroundColor: colors.teal }, disabled && { opacity: 0.5 }]}>
@@ -191,10 +193,7 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
       if (source === "auto") {
         await api(`${path}/${kind}?filter_name=${encodeURIComponent(key(filter))}`, { method: "DELETE" });
       } else {
-        const form = new FormData();
-        form.append("source", source);
-        form.append("filter_name", key(filter));
-        form.append("master", String(source === "local" && master));
+        const form = multipartFields({ source, filter_name: key(filter), master: String(source === "local" && master) });
         if (source === "local" && picker) {
           for (const file of local) {
             const parts: Uint8Array<ArrayBuffer>[] = [];

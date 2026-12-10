@@ -531,6 +531,12 @@ export function isUriPart(part: unknown): part is { uri: string; name?: string; 
   return !!part && typeof part === "object" && typeof (part as any).uri === "string" && !(typeof Blob !== "undefined" && part instanceof Blob);
 }
 
+export function multipartFields(fields: Record<string, string>): FormData {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  return form;
+}
+
 export function httpSender(opts: {
   baseUrl: () => Promise<string> | string;
   headers?: () => Promise<Record<string, string>> | Record<string, string>;
@@ -563,12 +569,10 @@ export function httpSender(opts: {
       try { body = r.body ? JSON.parse(r.body) : {}; } catch { body = { detail: String(r.body).slice(0, 200) }; }
       return { status: r.status, body };
     }
-    const form = new FormData();
+    const form = multipartFields(fields);
     // RN wants {uri,name,type}; Node/web want a Blob plus a filename.
     if (typeof Blob !== "undefined" && part instanceof Blob) form.append("file", part, item.filename);
     else form.append("file", part as any);
-    // upload_id is idempotency: the server folds a retry of the same file into one sub
-    for (const [k, v] of Object.entries(fields)) form.append(k, v);
     const url = url0;
     const headers = { ...(await opts.headers?.()) };
     const parse = (status: number, text: string): SendResult => {
