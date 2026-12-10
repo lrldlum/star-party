@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from pathlib import Path
 
@@ -68,6 +69,16 @@ def _client(tmp_path, monkeypatch):
     return client
 
 
+def _stamp_after_party(path: Path, party: dict) -> None:
+    """The puller skips a light that is not after the party start.
+
+    A file written in the same second as ``created_at`` has an mtime that is not
+    after the party, so the scan ignores it and an event wait never wakes.
+    """
+    stamp = float(party["created_at"]) + 2
+    os.utime(path, (stamp, stamp))
+
+
 def _open(client):
     assert client.post("/host/api/session", json={"key": client.host_key}).status_code == 200
     opened = client.put("/host/api/party", json={"name": "Cherry Springs", "target": "M42"})
@@ -104,7 +115,9 @@ def test_connect_wires_pulled_frames_into_the_stack(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     party = _open(client)
     folder = tmp_path / "usb" / "Autorun" / "Light" / "M42"
-    write_fits(folder / "Light_M42_60.0s_Bin1_gain100_0001.fit", naxis1=16, naxis2=16, pattern=4)
+    light = folder / "Light_M42_60.0s_Bin1_gain100_0001.fit"
+    write_fits(light, naxis1=16, naxis2=16, pattern=4)
+    _stamp_after_party(light, party)
     data = tmp_path / "home" / "data"
     client.host_state.asiair = create_source(
         {**FAST, "folder_fallback": str(tmp_path / "usb"), "manual_only": True},
@@ -605,9 +618,11 @@ def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):
     from host.asiair.tests.support import FAST, write_fits
 
     client = _client(tmp_path, monkeypatch)
-    _open(client)
+    party = _open(client)
     folder = tmp_path / "usb" / "Autorun" / "Light" / "M42"
-    write_fits(folder / "Light_M42_60.0s_Bin1_gain100_0001.fit", naxis1=16, naxis2=16, pattern=4)
+    first = folder / "Light_M42_60.0s_Bin1_gain100_0001.fit"
+    write_fits(first, naxis1=16, naxis2=16, pattern=4)
+    _stamp_after_party(first, party)
     data = tmp_path / "home" / "data"
     client.host_state.asiair = create_source(
         {**FAST, "folder_fallback": str(tmp_path / "usb"), "manual_only": True},
@@ -625,7 +640,9 @@ def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):
     quiet = client.get("/host/api/status").json()
     assert quiet["asiair"]["state"] == "idle"
     assert quiet["ingest"]["frames_pulled"] == pulled
-    write_fits(folder / "Light_M42_60.0s_Bin1_gain100_0002.fit", naxis1=16, naxis2=16, pattern=5)
+    second = folder / "Light_M42_60.0s_Bin1_gain100_0002.fit"
+    write_fits(second, naxis1=16, naxis2=16, pattern=5)
+    _stamp_after_party(second, party)
     assert client.post("/host/api/asiair/connect", json={}).status_code == 202
     assert source.wait_until(lambda snap: snap.frames_pulled >= pulled + 1), "the second connect did not pull"
     source.stop()
