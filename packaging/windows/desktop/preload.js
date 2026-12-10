@@ -19,6 +19,11 @@ if (process.platform === "win32") {
       const syncNight = () => ipcRenderer.send("starparty-night", root.classList.contains("night"));
       new MutationObserver(syncNight).observe(root, { attributes: true, attributeFilter: ["class"] });
       syncNight();
+      if (location.protocol === "http:" && location.hostname === "127.0.0.1") {
+        const script = document.createElement("script");
+        script.src = "/host/js/windows-equipment.js";
+        document.head.append(script);
+      }
     }
   });
 }

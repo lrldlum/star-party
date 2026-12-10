@@ -83,6 +83,10 @@ class AsiairBody(BaseModel):
     manual_host: Optional[str] = None
 
 
+class EquipmentAddress(BaseModel):
+    address: str = Field(default="", max_length=260)
+
+
 class AsiairImportBody(BaseModel):
     drive: Optional[str] = None
     folder: Optional[str] = None
@@ -1119,6 +1123,59 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def asiair_status(request: Request):
         _require_admin(state, request)
         return _asiair_body(state)
+
+    # Only the installed Windows window can run LAN probes or request UAC.
+    def require_windows_equipment(request: Request) -> None:
+        if (state.platform.name != "windows" or not _loopback_install_secret(state, request)
+                or request.headers.get("sec-fetch-site") not in {None, "same-origin"}):
+            raise HTTPException(status_code=404, detail="Not found")
+        _require_same_origin_json(state, request)
+
+    @app.get("/host/api/windows-equipment")
+    def windows_equipment_preferences(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import last_device
+
+        return {"device": last_device(state.root)}
+
+    @app.post("/host/api/windows-equipment/discover")
+    def windows_equipment_discover(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import request as probe
+
+        return probe("discover")
+
+    @app.post("/host/api/windows-equipment/connect")
+    def windows_equipment_connect(body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import remember_device, request as probe
+
+        result = probe("connect", body.address)
+        if "host" in result:
+            remember_device(state.root, result)
+        return result
+
+    @app.get("/host/api/windows-equipment/status")
+    def windows_equipment_status(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import last_device, request as probe
+
+        device = last_device(state.root)
+        return probe("connect", device["host"]) if device else {"error": "not_found"}
+
+    @app.get("/host/api/windows-equipment/firewall")
+    def windows_equipment_firewall(request: Request):
+        require_windows_equipment(request)
+        from host.platform.windows_firewall import status
+
+        return {"error": status()}
+
+    @app.post("/host/api/windows-equipment/firewall")
+    def windows_equipment_repair(_body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.platform.windows_firewall import repair
+
+        return {"ok": repair()}
 
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):
