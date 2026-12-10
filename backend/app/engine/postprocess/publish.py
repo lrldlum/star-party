@@ -100,6 +100,7 @@ def publish_processed(root: Path, *, settings: dict | None = None, force: bool =
         display, report = run_chain(before, cfg, context={
             "root": str(root),
             "cache_dir": str(root / "cache" / "gaia"),
+            "solve": True,
             "network": bool(cfg.get("network", False)),
         })
         if report.get("ok") is False:
