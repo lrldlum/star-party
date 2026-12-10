@@ -17,17 +17,26 @@ def read(path):
     data, header = fits.getdata(path, header=True)
     if data.ndim == 3:
         data = np.moveaxis(data, 0, -1)
+        if data.shape[-1] == 1:
+            data = data[..., 0]
     return data.astype(float), header
 
 
 def write(path, image):
     path = Path(path)
     if path.suffix.lower() == ".npy":
-        with path.open("wb") as output:
+        with path.open("xb") as output:
             np.save(output, image, allow_pickle=False)
         return
     data = np.moveaxis(image, -1, 0) if image.ndim == 3 else image
     fits.PrimaryHDU(np.asarray(data, dtype=np.float32)).writeto(path)
+
+
+def report_directory(path):
+    path.mkdir(parents=True, exist_ok=True)
+    if any(path.iterdir()):
+        raise ValueError("Use a fresh, empty output directory")
+    return path
 
 
 def frames(folder):

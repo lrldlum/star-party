@@ -75,7 +75,10 @@ def synth_flat(lights=None, *, shape=None, dark=0, mask=None, combine="median",
                sky_models=None, **optics):
     if lights is None:
         return optical_flat(shape, **optics)
-    data = np.asarray(lights, dtype=float) - dark
+    data = np.asarray(lights, dtype=float)
+    if data.ndim not in (3, 4) or not len(data):
+        raise ValueError("Provide a nonempty stack of same-shape detector lights")
+    data = data - dark
     if sky_models is not None:
         sky_models = np.asarray(sky_models)
         data = np.divide(data, sky_models, out=np.full_like(data, np.nan),
@@ -157,5 +160,10 @@ def synth_dark_flat(bias, exposure, *, matched_dark=None, dark_exposure=None,
 
 
 def calibrate(light, dark, flat, dark_flat):
-    flat = np.asarray(flat, dtype=float)-dark_flat
-    return (np.asarray(light, dtype=float)-dark)/normalize(flat)
+    light = np.asarray(light, dtype=float)
+    flat = np.asarray(flat, dtype=float)
+    if light.ndim not in (2, 3) or flat.shape != light.shape:
+        raise ValueError("Light and flat must share image and channel geometry")
+    if any(np.ndim(item) and np.shape(item) != light.shape for item in (dark, dark_flat)):
+        raise ValueError("Dark and dark flat must be scalars or match the light geometry")
+    return (light-dark)/normalize(flat-dark_flat)

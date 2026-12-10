@@ -11,7 +11,7 @@ from scipy.ndimage import median_filter
 
 from research.background_extraction.model import auto_crop, crop, extract
 from research.deconvolution.model import deconvolve, stars
-from .io import comparison, display, frames, luminance, read, star_mask, write
+from .io import comparison, display, frames, luminance, read, report_directory, star_mask, write
 from .models import (calibrate, dust_residual, fit_optical, hot_pixel_rate, radius,
                      synth_bias, synth_dark, synth_dark_flat, synth_flat)
 
@@ -237,7 +237,7 @@ def background_and_deconvolution(stack, output, *, box=None, coverage=None,
 
 
 def run(folder, output, **options):
-    output.mkdir(parents=True, exist_ok=True)
+    report_directory(output)
     light, cases, dust, sources = calibration_cases(
         folder, **{key: options.pop(key) for key in ("dark_rate", "adu_per_offset", "bias_adu", "combine")
                    if key in options})

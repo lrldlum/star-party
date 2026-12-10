@@ -130,3 +130,8 @@ def test_fits_privacy_and_auto_post_snapshot(tmp_path):
                                                 "NAXIS2", "EXTEND"}
     np.testing.assert_array_equal(image, original)
     np.testing.assert_array_equal(fits.getdata(source), original)
+    npy = tmp_path/"source.npy"
+    write(npy, original)
+    with pytest.raises(FileExistsError):
+        write(npy, linear)
+    np.testing.assert_array_equal(read(npy)[0], original)

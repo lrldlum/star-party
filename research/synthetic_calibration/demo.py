@@ -1,11 +1,12 @@
 """Deterministic generated detector frames and a separate stacking-edge example."""
 import numpy as np
 
-from .io import write
+from .io import report_directory, write
 from .models import optical_flat
 
 
 def generate(folder):
+    report_directory(folder)
     rng = np.random.default_rng(91)
     shape = (256, 320)
     y, x = np.ogrid[:shape[0], :shape[1]]

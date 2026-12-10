@@ -4,13 +4,13 @@ from pathlib import Path
 from time import perf_counter
 
 import numpy as np
+from PIL import Image
 
 from app.engine.stretch import StretchParams, apply_stretch
 from research.background_extraction.model import auto_crop, extract
 from research.deconvolution.model import deconvolve, stars
 from research.synthetic_calibration.harness import write_report
-from research.synthetic_calibration.io import comparison, luminance, read, write
-from PIL import Image
+from research.synthetic_calibration.io import comparison, luminance, read, report_directory, write
 from research.synthetic_calibration.models import calibrate, synth_flat
 
 
@@ -92,7 +92,7 @@ def main():
     devices = ["cpu", "cuda"] if args.device == "both" and cuda_available() else [
         "cpu" if args.device == "both" else args.device]
     report = {"runs": {}, "cuda_available": cuda_available()}
-    args.output.mkdir(parents=True, exist_ok=True)
+    report_directory(args.output)
     for device in devices:
         processed, preview, result = process(image, raw=args.raw, device=device, **options)
         output = args.output/device
