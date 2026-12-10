@@ -1,0 +1,12 @@
+# Installed by deploy.sh as /workspace/astro/repo/docker-compose.override.yml
+# so a plain `docker compose up` (supervisor.sh, restore.sh) keeps these values.
+# Literal environment only: no env_file and no interpolation.
+services:
+  api:
+    environment:
+      RAW_KEEP_PARTIES: "50"
+      RAW_KEEP_STACKS: ""
+  worker:
+    environment:
+      RAW_KEEP_PARTIES: "50"
+      RAW_KEEP_STACKS: ""
