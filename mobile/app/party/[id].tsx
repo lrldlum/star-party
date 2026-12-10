@@ -752,7 +752,7 @@ const styles = StyleSheet.create({
   calBarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.acc },
   calBarText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
   calBarSub: { color: colors.ink3, fontFamily: font.r, fontSize: 11.5, marginTop: 1 },
-  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, height: 30, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(98,214,190,0.5)", backgroundColor: colors.accBg },
+  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, height: 30, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(61,130,115,0.5)", backgroundColor: colors.accBg },
   calBtnText: { color: colors.acc, fontFamily: font.b, fontSize: 13 },
   calIco: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" },
   calBadge: { fontFamily: font.b, fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },

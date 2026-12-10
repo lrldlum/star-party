@@ -48,5 +48,5 @@ export function RigAvatar({ name, photo, blurhash, size, ring, ringGap = 0, host
 
 const st = StyleSheet.create({
   badge: { alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)" },
-  hostDot: { position: "absolute", width: 12, height: 12, borderRadius: 6, backgroundColor: colors.pri, borderWidth: 2, borderColor: "#0E1724" },
+  hostDot: { position: "absolute", width: 12, height: 12, borderRadius: 6, backgroundColor: colors.pri, borderWidth: 2, borderColor: "#101827" },
 });

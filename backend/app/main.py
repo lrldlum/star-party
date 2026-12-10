@@ -150,6 +150,9 @@ from .profile_routes import router as profile_router  # noqa: E402
 
 app.include_router(sky_router)
 app.include_router(profile_router)
+from .version_routes import router as version_router  # noqa: E402
+
+app.include_router(version_router)
 
 
 @app.on_event("startup")

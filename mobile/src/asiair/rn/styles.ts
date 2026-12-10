@@ -16,7 +16,7 @@ export const styles = StyleSheet.create({
   card: { backgroundColor: colors.card, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.line, marginTop: 8 },
   step: { flexDirection: "row", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line, alignItems: "center" },
   stepTitle: { color: colors.ink, fontSize: 16 },
-  dot: { width: 28, height: 28, borderRadius: 14, backgroundColor: "#16283a", alignItems: "center", justifyContent: "center" },
+  dot: { width: 28, height: 28, borderRadius: 14, backgroundColor: "#1E2A3D", alignItems: "center", justifyContent: "center" },
   dotDone: { backgroundColor: colors.teal },
   dotText: { color: colors.teal, fontWeight: "700" },
   dotDoneText: { color: colors.bg, fontWeight: "800" },

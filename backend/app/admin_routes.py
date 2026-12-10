@@ -173,7 +173,7 @@ def delete_party(party_id: int, request: Request, confirm_host_email: str = ""):
     actor = require_admin(request)
     from .engine_routes import stacks_root
     from .engine.session import StackSession
-    from .models import Nomination, Party, PartyMember, PartyMessage, PartyMute, PartyReport, User, Vote
+    from .models import FramingLock, Nomination, Party, PartyMember, PartyMessage, PartyMute, PartyReport, User, Vote, VoteVeto
 
     if party_id in PROTECTED_PARTIES:
         raise HTTPException(409, f"party {party_id} is protected; refusing")
@@ -193,6 +193,9 @@ def delete_party(party_id: int, request: Request, confirm_host_email: str = ""):
         if real or not host_email.endswith("@example.com"):
             raise HTTPException(409, "party has a non-test (non-@example.com) host or member; refusing")
         counts = {}
+        # Phase 2 tables reference parties/nominations: clear them first or the party delete fails on the foreign key.
+        for model in (VoteVeto, FramingLock):
+            counts[model.__tablename__] = db.execute(delete(model).where(model.party_id == party_id)).rowcount
         for model in (PartyReport, PartyMute, Vote, PartyMessage, Nomination, PartyMember):
             counts[model.__tablename__] = db.execute(delete(model).where(model.party_id == party_id)).rowcount
         db.delete(party)

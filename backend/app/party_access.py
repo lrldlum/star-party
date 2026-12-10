@@ -12,7 +12,7 @@ import json
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from .models import FramingLock, Nomination, Party, PartyMember, PartyMessage, User, Vote, VoteVeto, utcnow
@@ -363,26 +363,40 @@ def pick_winner(rows: list[dict], tie_break: str, host_id: int | None) -> dict:
     return max(live, key=key)
 
 
-def access_summary(db: Session, party: Party) -> dict:
+def access_summary(db: Session, party: Party, with_profiles: bool = False) -> dict:
     """Settings fields for the party switcher. No coordinates."""
-    from .bortle import bortle_card
-
-    requests = []
-    rows = db.execute(
-        select(PartyMember, User)
-        .join(User, User.id == PartyMember.user_id)
-        .where(PartyMember.party_id == party.id, PartyMember.join_status == "pending", PartyMember.left_at.is_(None))
-        .order_by(PartyMember.id)
-    ).all()
-    for member, user in rows:
-        card = bortle_card(user, public=True, session_bortle=member.session_bortle)
-        requests.append({
-            "user_id": user.id,
-            "display_name": user.display_name,
-            "role": member.role or "contributor",
-            "bortle": card.get("bortle"),
-            "created_at": member.joined_at.isoformat() if member.joined_at else None,
-        })
+    requests: list = []
+    pending_count = 0
+    # Requester details (name, Bortle, rating, calibration, rig fit) are only for the people who can approve
+    # (host, co-host). Everyone else (members, spectators, outsiders, anonymous) gets a count and nothing else.
+    if with_profiles:
+        from .join_profile import join_request_extras, requester_stats
+        rows = db.execute(
+            select(PartyMember, User)
+            .join(User, User.id == PartyMember.user_id)
+            .where(PartyMember.party_id == party.id, PartyMember.join_status == "pending", PartyMember.left_at.is_(None))
+            .order_by(PartyMember.id)
+        ).all()
+        pending_count = len(rows)
+        stats = requester_stats([user.id for _m, user in rows])
+        fits: dict = {}
+        if rows:
+            from .join_profile import rig_compare
+            fits = {user.id: rig_compare(db, party, user.id) for _m, user in rows}
+        for member, user in rows:
+            requests.append({
+                "user_id": user.id,
+                "display_name": user.display_name,
+                "role": member.role or "contributor",
+                **join_request_extras(user, member, stats.get(user.id, {}),
+                                      {**fits[user.id], "has_rig": fits[user.id]["theirs"] is not None}),
+                "created_at": member.joined_at.isoformat() if member.joined_at else None,
+            })
+    else:
+        pending_count = int(db.scalar(
+            select(func.count()).select_from(PartyMember)
+            .where(PartyMember.party_id == party.id, PartyMember.join_status == "pending", PartyMember.left_at.is_(None))
+        ) or 0)
     return {
         "code": f"P{party.id}",
         "capacity": {
@@ -395,6 +409,7 @@ def access_summary(db: Session, party: Party) -> dict:
         "cohost_can_approve": getattr(party, "cohost_can_approve", True) is not False,
         "approval_mode": "host" if needs_approval(party) else "auto",
         "join_requests": requests,
+        "pending_count": pending_count,
         "win_order": list(VOTE_WIN_ORDER),
         "on_target_arcmin": ON_TARGET_ARCMIN,
     }

@@ -5,7 +5,7 @@ import { avatarStack, memberRowText, type AvatarMember } from "./avatar";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 
-const RING = "#0E1724";
+const RING = "#101827";
 
 export function AvatarStack<M extends AvatarMember>({ members, size = 32, overlap = 10, max = 4, onMember, testID = "member-row" }: {
   members: M[]; size?: number; overlap?: number; max?: number; onMember?: (m: M) => void; testID?: string;

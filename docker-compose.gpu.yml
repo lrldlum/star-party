@@ -1,0 +1,12 @@
+# WSL2 GPU for stacking (RTX 2060 on the TUF): no NVIDIA container toolkit needed, WSL exposes /dev/dxg + /usr/lib/wsl.
+# Use as an extra -f file, or merge into the host's compose override.
+services:
+  api: &gpu
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+    environment:
+      STACK_BACKEND: cuda
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+  worker: *gpu

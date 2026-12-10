@@ -181,7 +181,7 @@ export function byFilter(items: DlItem[]) {
 // ------------------------------------------------------------------ 22-25: leaderboard
 export type BoardRow = { member: string; name: string; points: number; minutes: number; avg_stars: number | null; tiers: Record<string, number>; subs: number; rank: number;
   is_you?: boolean; is_host?: boolean; rig?: { camera?: string | null; telescope?: string | null; image_scale?: number | null } | null; hours?: number; parties?: number; avatar?: any };
-export const TIER_COLORS: Record<string, string> = { "5": "#FFC184", "4": "#F2A65E", "3": "#D88A4A", "2": "#B07048", "1": "#7F6A5A" };
+export const TIER_COLORS: Record<string, string> = { "5": "#A997FF", "4": "#644DC4", "3": "#D88A4A", "2": "#B07048", "1": "#7F6A5A" };
 
 /** Podium order on screen: 2nd, 1st, 3rd. */
 export function podium(rows: BoardRow[]) {

@@ -126,7 +126,7 @@ const st = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
   box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: colors.line2, alignItems: "center", justifyContent: "center" },
   boxOn: { backgroundColor: colors.acc, borderColor: colors.acc },
-  groupIco: { width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(242,166,94,0.14)", alignItems: "center", justifyContent: "center" },
+  groupIco: { width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(100,77,196,0.14)", alignItems: "center", justifyContent: "center" },
   rowTitle: { color: colors.ink, fontFamily: font.b, fontSize: 14.5 },
   rowSub: { color: colors.ink3, fontFamily: font.r, fontSize: 12 },
   badge: { fontFamily: font.b, fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },

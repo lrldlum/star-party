@@ -157,7 +157,7 @@ const st = StyleSheet.create({
   rank: { position: "absolute", bottom: -8, alignSelf: "center", left: "50%", marginLeft: -11, width: 22, height: 22, borderRadius: 11, backgroundColor: colors.surf3, borderWidth: 2, borderColor: colors.bg, alignItems: "center", justifyContent: "center" },
   rankText: { color: colors.ink, fontFamily: font.xb, fontSize: 11.5 },
   podName: { color: colors.ink, fontFamily: font.b, fontSize: 15, flexShrink: 1 },
-  you: { color: colors.acc, fontFamily: font.b, fontSize: 10, borderWidth: 1, borderColor: "rgba(98,214,190,0.6)", borderRadius: 5, paddingHorizontal: 4, overflow: "hidden" },
+  you: { color: colors.acc, fontFamily: font.b, fontSize: 10, borderWidth: 1, borderColor: "rgba(61,130,115,0.6)", borderRadius: 5, paddingHorizontal: 4, overflow: "hidden" },
   podPts: { color: colors.ink, fontFamily: font.xb, fontSize: 21, marginTop: 1 },
   ptsUnit: { color: colors.ink3, fontFamily: font.sb, fontSize: 12 },
   podMeta: { color: colors.ink3, fontFamily: font.r, fontSize: 11.5, marginBottom: 6 },

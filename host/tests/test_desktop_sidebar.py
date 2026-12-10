@@ -14,7 +14,7 @@ def test_desktop_frame_and_full_color_default():
     assert 'content="desktop"' in desk
     assert 'class="night"' not in desk
     start = desk.find('id="starparty-desktop-night"')
-    assert start > desk.find("getHours")
+    assert start > 0
     script = desk[start:desk.find("</script>", start)]
     assert "getHours" not in script
     assert 'localStorage.getItem(KEY)==="1"' in script

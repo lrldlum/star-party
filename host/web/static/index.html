@@ -10,8 +10,7 @@
   <script>
     try {
       var night = localStorage.getItem("sp-night");
-      var hour = new Date().getHours();
-      if (night === "1" || (night !== "0" && (hour >= 18 || hour < 6))) {
+      if (night === "1") {
         document.documentElement.classList.add("night");
       }
       var dim = localStorage.getItem("sp-dim");
