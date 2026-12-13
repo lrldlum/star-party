@@ -93,3 +93,11 @@ def test_personal_masters_and_preview_lifetime(studio, env):
     assert c.post(f"{url}/studio/{second}/feature", headers=host).status_code == 403
     assert c.post(f"{url}/studio/{second}/save", headers=host).is_success
     assert c.get(url + "/studio", headers=host).json()["latest"]["personal"] == second
+
+
+def test_studio_validates_both_steps(studio):
+    c, url, auth, _, _ = studio
+    for setting in ({"source": "L"}, {"second": {"source": "R"}}, {"second": {"target": "Ha"}}):
+        result = c.post(url + "/blend", headers=auth["Justin"], json={"scope": "group", **setting})
+        assert result.status_code == 400
+        assert "Choose" in result.json()["detail"]

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from .engine import auto
-from .engine.channels import CHANNELS, blend_narrowband, combine_rgb
+from .engine.channels import BLEND_MODES, CHANNELS, NARROWBAND, blend_narrowband, combine_rgb
 from .engine.outputs import write_jpeg, write_master_fits
 from .engine.session import StackSession
 from .engine.stretch import StretchParams, apply_stretch
@@ -35,6 +35,14 @@ class Studio(StackSession):
         have = {c for c in CHANNELS if self._has_master(c)}
         if not have:
             raise ValueError("No masters are ready yet.")
+        if action == "blend":
+            for step in (b, b.second):
+                if step is None:
+                    continue
+                if step.source not in NARROWBAND or step.target not in BLEND_MODES:
+                    raise ValueError("Choose Ha, OIII or SII and a target of R, G, B or L.")
+                if step.source not in have:
+                    raise ValueError(f"Add {step.source} subs and integrate them before blending.")
         base = next(c for c in CHANNELS if c in have)
         if action == "auto":
             result = self.auto_blend(b.target, pick=b.pick)
