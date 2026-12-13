@@ -1,0 +1,404 @@
+"""Read-only Windows equipment discovery, isolated from the ASIAIR puller."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from host.asiair.discovery import ASIAIR_GATEWAY, netbios_names
+from host.asiair.names import ASIAIR_SHARES, is_asiair_ssid, subnet_hosts
+from host.platform.windows import parse_wifi_ssid
+from host.platform.windows_firewall import probe_executable
+
+SMB = 445
+DISCOVERY = 4720
+API = (4400, 4700)
+VIRTUAL = re.compile(
+    r"virtual|vpn|hyper-v|vethernet|wsl|vast|docker|wintun|wireguard|tap-|tailscale|loopback|vmware|virtualbox",
+    re.I,
+)
+LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+
+
+@dataclass(frozen=True)
+class Adapter:
+    ip: ipaddress.IPv4Interface
+    index: int
+    gateway: str
+    metric: int
+    wifi: bool
+
+    def contains(self, host: str) -> bool:
+        try:
+            addr = ipaddress.IPv4Address(host)
+        except ValueError:
+            return False
+        lan = self.ip.network
+        return addr in lan and addr not in {self.ip.ip, lan.broadcast_address, lan.network_address}
+
+
+def select_adapters(rows: list[dict], ssid: str | None) -> list[Adapter]:
+    adapters = []
+    for row in rows:
+        if VIRTUAL.search(f"{row.get('name', '')} {row.get('description', '')}"):
+            continue
+        try:
+            ip = ipaddress.IPv4Interface(f"{row['ip']}/{row['prefix']}")
+            if ip.ip.is_loopback or ip.ip.is_link_local or ip.ip.is_unspecified or ip.ip.is_multicast:
+                continue
+            gateway = str(ipaddress.IPv4Address(row["gateway"])) if row.get("gateway") else ""
+            adapters.append(Adapter(ip, int(row["index"]), gateway, int(row["metric"]), bool(row["wifi"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    def priority(adapter: Adapter) -> tuple[bool, bool, int, int]:
+        known_hotspot = is_asiair_ssid(ssid) or (not ssid and adapter.gateway == ASIAIR_GATEWAY)
+        return not (known_hotspot and adapter.wifi), not adapter.gateway, adapter.metric, adapter.index
+
+    return sorted(adapters, key=priority)
+
+
+def _run(args: list[str], timeout: float, **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **kwargs)
+
+
+def powershell_command(script: str) -> list[str]:
+    from base64 import b64encode
+    script = "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script
+    payload = b64encode(script.encode("utf-16-le")).decode("ascii")
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    exe = system / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return [str(exe), "-NoProfile", "-NonInteractive", "-EncodedCommand", payload]
+
+
+def powershell(script: str, timeout: float) -> str:
+    result = _run(powershell_command(script), timeout)
+    if result.returncode:
+        raise OSError("Windows could not complete the network check.")
+    return result.stdout.strip()
+
+
+def network() -> tuple[list[Adapter], str | None]:
+    script = """
+    $rows = foreach ($a in Get-NetAdapter -Physical | Where-Object Status -eq Up) {
+      $interface = Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+      if (!$interface) { continue }
+      $route = Get-NetRoute -InterfaceIndex $a.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+               Sort-Object RouteMetric | Select-Object -First 1
+      foreach ($ip in Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                         Where-Object { $_.AddressState -eq 'Preferred' -and -not $_.SkipAsSource }) {
+        @{ ip=$ip.IPAddress; prefix=$ip.PrefixLength; index=$a.ifIndex; name=$a.Name;
+           description=$a.InterfaceDescription; gateway=$route.NextHop;
+           metric=([int]$interface.InterfaceMetric + [int]$route.RouteMetric);
+           wifi=([int]$a.NdisPhysicalMedium -in 1,9) }
+      }
+    }
+    ConvertTo-Json -InputObject @($rows) -Compress
+    """
+    def wifi():
+        try:
+            return parse_wifi_ssid(_run(["netsh.exe", "wlan", "show", "interfaces"], 1.2).stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ssid = pool.submit(wifi)
+        rows = json.loads(powershell(script, 2.5))
+        name = ssid.result()
+    return select_adapters(rows or [], name), name
+
+
+def manual_address(raw: str) -> str:
+    value = raw.strip().lower()
+    host, sep, port = value.partition(":")
+    if sep and port != str(SMB):
+        raise ValueError("invalid")
+    host = host.removesuffix(".")
+    try:
+        ip = ipaddress.IPv4Address(host)
+    except ValueError:
+        if (not host or len(host) > 253 or host.replace(".", "").isdigit()
+                or not all(LABEL.fullmatch(label) for label in host.split("."))):
+            raise ValueError("invalid") from None
+        return host
+    if ip.is_unspecified or ip.is_multicast or ip.is_loopback or int(ip) == 0xffffffff:
+        raise ValueError("invalid")
+    return str(ip)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    host: str
+    name: str = "ASIAIR"
+    named: bool = False
+    api: bool = False
+
+
+def broadcast(adapter: Adapter, timeout: float = 0.85) -> list[Candidate]:
+    request_id = secrets.randbelow(2**30)
+    query = json.dumps({"id": request_id, "method": "scan_air", "name": "iphone"}).encode()
+    deadline = time.monotonic() + timeout
+    found = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.bind((str(adapter.ip.ip), 0))
+        sock.sendto(query, (str(adapter.ip.network.broadcast_address), DISCOVERY))
+        while (remaining := deadline - time.monotonic()) > 0:
+            sock.settimeout(remaining)
+            try:
+                packet, (host, port) = sock.recvfrom(4096)
+            except TimeoutError:
+                break
+            except ConnectionResetError:
+                # Windows can surface an ICMP unreachable from a peer on UDP.
+                continue
+            try:
+                response = json.loads(packet)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(response, dict) or port != DISCOVERY or not adapter.contains(host):
+                continue
+            result = response.get("result")
+            if (response.get("id") == request_id and response.get("method") == "scan_air"
+                    and response.get("code") == 0 and isinstance(result, dict)
+                    and result.get("ip") == host and isinstance(result.get("model"), str)):
+                found.append(Candidate(host, str(result.get("name") or "ASIAIR")[:100], named=True))
+    return found
+
+
+def mdns(adapter: Adapter, hostname: str = "asiair.local", *, browse_services: bool = True) -> list[Candidate]:
+    import asyncio
+
+    from zeroconf import DNSOutgoing, DNSQuestion, ServiceStateChange, const
+    from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+
+    async def browse() -> list[Candidate]:
+        service = "_smb._tcp.local."
+        found: set[str] = set()
+
+        def advertised(zeroconf, service_type, name, state_change):
+            if state_change in {ServiceStateChange.Added, ServiceStateChange.Updated} and len(found) < 64:
+                found.add(name)
+
+        async def resolve(zc, name):
+            info = AsyncServiceInfo(service, name)
+            await info.async_request(zc, 350)
+            if info.port == SMB:
+                for address in info.parsed_addresses():
+                    if adapter.contains(address):
+                        return Candidate(address, name.split("._smb.", 1)[0], "asiair" in name.lower())
+            return None
+
+        async with AsyncZeroconf(interfaces=[str(adapter.ip.ip)]) as azc:
+            zc = azc.zeroconf
+            browser = AsyncServiceBrowser(zc, service, handlers=[advertised]) if browse_services else None
+            try:
+                question = DNSQuestion(hostname + ".", const._TYPE_A, const._CLASS_IN)
+                packet = DNSOutgoing(const._FLAGS_QR_QUERY)
+                packet.add_question(question)
+                zc.async_send(packet)
+                await asyncio.sleep(0.7)
+                record = zc.cache.get_by_details(question.name, question.type, question.class_)
+                results = [hit for hit in await asyncio.gather(*(resolve(zc, name) for name in found)) if hit]
+                if record and adapter.contains(address := socket.inet_ntoa(record.address)):
+                    results.append(Candidate(address, hostname, named=True))
+                return results
+            finally:
+                if browser:
+                    await browser.async_cancel()
+
+    return asyncio.run(browse())
+
+
+def tcp_open(adapter: Adapter, host: str, port: int, timeout: float = 0.2) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout, source_address=(str(adapter.ip.ip), 0)):
+            return True
+    except OSError:
+        return False
+
+
+def sweep(adapter: Adapter) -> list[Candidate]:
+    def candidate(host: str) -> Candidate | None:
+        storage = tcp_open(adapter, host, SMB)
+        api_ports = [tcp_open(adapter, host, port, timeout=0.12) for port in API]
+        if not storage:
+            return None
+        names = netbios_names(host, timeout_s=0.15)
+        name = next((name for name in names if "asiair" in name.lower()), "")
+        return Candidate(host, name or "ASIAIR", bool(name), all(api_ports))
+
+    hosts = [host for host in subnet_hosts(str(adapter.ip.ip)) if adapter.contains(host)]
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        return [hit for hit in pool.map(candidate, hosts) if hit]
+
+
+def locally_resolved(host: str, adapters: list[Adapter]) -> str | None:
+    for row in socket.getaddrinfo(host, SMB, socket.AF_INET, socket.SOCK_STREAM):
+        address = row[4][0]
+        if any(a.contains(address) for a in adapters):
+            return address
+    return None
+
+
+def _attempt(action, *args) -> list[Candidate]:
+    try:
+        return action(*args)
+    except (OSError, RuntimeError, ImportError):
+        return []
+
+
+def candidates(adapter: Adapter, ssid: str | None) -> list[Candidate]:
+    def gateways() -> list[Candidate]:
+        hits = []
+        if adapter.contains(ASIAIR_GATEWAY) and tcp_open(adapter, ASIAIR_GATEWAY, SMB):
+            hits.append(Candidate(ASIAIR_GATEWAY, "ASIAIR hotspot", is_asiair_ssid(ssid)))
+        if adapter.gateway and adapter.contains(adapter.gateway) and tcp_open(adapter, adapter.gateway, SMB):
+            hits.append(Candidate(adapter.gateway))
+        return hits
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        probes = [pool.submit(_attempt, action, *args) for action, args in (
+            (broadcast, (adapter,)), (mdns, (adapter,)), (gateways, ()), (sweep, (adapter,)),
+        )]
+        hits = [hit for probe in probes for hit in probe.result()]
+    by_host = {}
+    for hit in sorted(hits, key=lambda hit: (not hit.named, not hit.api)):
+        by_host.setdefault(hit.host, hit)
+    return list(by_host.values())
+
+
+def verify(hit: Candidate, *, manual: bool = False) -> dict | None:
+    """Verify guest storage before offering or connecting to a device."""
+    from host.asiair.discovery import share_has_asiair_layout
+    from host.asiair.smb_io import SmbSession
+
+    conn = SmbSession(hit.host, SMB)
+    try:
+        shares = conn.matching_shares(ASIAIR_SHARES)
+        if shares and (manual or hit.named or any(
+            name in ASIAIR_SHARES[:2] or share_has_asiair_layout(conn.open_share(name)) for name in shares
+        )):
+            return {"host": hit.host, "name": hit.name}
+    except Exception:
+        return None
+    finally:
+        conn.close()
+    return None
+
+
+def worker(action: str, raw: str, adapters: list[Adapter], ssid: str | None) -> None:
+    if action == "discover":
+        adapter = adapters[0]
+        for hit in candidates(adapter, ssid):
+            if tcp_open(adapter, hit.host, SMB) and (device := verify(hit)):
+                print(json.dumps(device), flush=True)
+        return
+
+    address = None
+    if raw.endswith(".local"):
+        for adapter in adapters[:2]:
+            try:
+                hits = mdns(adapter, raw, browse_services=False)
+            except (OSError, RuntimeError, ImportError):
+                continue
+            if hits:
+                address = hits[0].host
+                break
+    if not address:
+        try:
+            address = locally_resolved(raw, adapters)
+        except OSError:
+            pass
+    if not address:
+        print(json.dumps({"error": "wrong_network"}), flush=True)
+        return
+    adapter = next(a for a in adapters if a.contains(address))
+    if not tcp_open(adapter, address, SMB, timeout=0.65):
+        print(json.dumps({"error": "not_found"}), flush=True)
+        return
+    device = verify(Candidate(address), manual=True)
+    print(json.dumps(device or {"error": "shares"}), flush=True)
+
+
+def request(action: str, raw: str = "") -> dict:
+    if action != "discover":
+        try:
+            raw = manual_address(raw)
+        except ValueError:
+            return {"error": "invalid"}
+    try:
+        adapters, ssid = network()
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {"error": "no_network"}
+    if not adapters:
+        return {"error": "no_network"}
+
+    # smbclient has process-wide guest settings and its RPC can outlive a TCP
+    # timeout. A dedicated, killable process keeps both away from the puller.
+    executable = probe_executable()
+    root = Path(__file__).resolve().parents[2]
+    boot = "import sys; sys.path.insert(0, sys.argv.pop(1)); from host.asiair.windows_equipment import main; main()"
+    payload = json.dumps([action, raw, [{"ip": str(a.ip.ip), "prefix": a.ip.network.prefixlen,
+                                        "index": a.index, "gateway": a.gateway, "metric": a.metric,
+                                        "wifi": a.wifi} for a in adapters], ssid])
+    try:
+        output = _run([str(executable), "-c", boot, str(root)], 6.2, input=payload).stdout
+    except subprocess.TimeoutExpired as exc:
+        # Complete JSON lines written before the deadline are valid discoveries.
+        output = (exc.stdout or b"").decode("utf-8", "replace")
+    except OSError:
+        output = ""
+    results = []
+    for line in output.splitlines():
+        try:
+            results.append(json.loads(line))
+        except ValueError:
+            continue
+    if action == "discover":
+        return {"devices": results} if results else {"error": "not_found"}
+    return results[0] if results else {"error": "not_found"}
+
+
+def main() -> None:
+    action, raw, rows, ssid = json.load(sys.stdin)
+    worker(action, raw, select_adapters(rows, ssid), ssid)
+
+
+def last_device(root: Path) -> dict | None:
+    try:
+        device = json.loads((root / "equipment-asiair.json").read_text(encoding="utf-8"))
+        host = str(ipaddress.IPv4Address(device["host"]))
+        return {"host": host}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def remember_device(root: Path, device: dict) -> None:
+    import tempfile
+
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as output:
+            pending = Path(output.name)
+            json.dump({"host": device["host"]}, output)
+        os.replace(pending, root / "equipment-asiair.json")
+    except OSError:
+        # A read-only settings folder does not make a successful connection fail.
+        pass
+    finally:
+        if pending:
+            try:
+                pending.unlink(missing_ok=True)
+            except OSError:
+                pass

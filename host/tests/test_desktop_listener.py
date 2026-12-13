@@ -42,7 +42,7 @@ PROBES = [
 ]
 
 
-def _app(tmp_path, monkeypatch):
+def _app(tmp_path, monkeypatch, platform=None):
     root = tmp_path / "home"
     data = root / "data"
     root.mkdir(parents=True, exist_ok=True)
@@ -62,7 +62,7 @@ def _app(tmp_path, monkeypatch):
     save_config(root / "config.json", cfg)
     secrets = load_or_create_secrets(root / "secrets.json")
     state = build_state(
-        root=root, config=cfg, secrets_data=secrets, port=PORT, platform=FakePlatform(), stubs=True,
+        root=root, config=cfg, secrets_data=secrets, port=PORT, platform=platform or FakePlatform(), stubs=True,
         data_dir=data,
     )
     state.desktop_port = DESKTOP
@@ -152,3 +152,38 @@ def test_host_key_still_signs_in_on_the_main_port(tmp_path, monkeypatch):
     assert signed.status_code == 200, signed.text
     assert signed.json()["token"]
     assert app.host_key not in signed.text
+
+
+def test_windows_equipment_connect_is_desktop_only_and_keeps_ingest_separate(tmp_path, monkeypatch):
+    from host.asiair import windows_equipment
+
+    platform = FakePlatform()
+    platform.name = "windows"
+    app = _app(tmp_path, monkeypatch, platform)
+    path = "/host/api/windows-equipment"
+    sent = {"X-StarParty-Desktop-Secret": SECRET}
+
+    def probe(action, address):
+        assert action == "connect"
+        if address == "192.0.2.10":
+            return {"host": address}
+        return {"error": "wrong_network"}
+
+    monkeypatch.setattr(windows_equipment, "request", probe)
+    with (
+        TestClient(app, base_url=f"http://127.0.0.1:{PORT}", client=("127.0.0.1", 44000)) as main,
+        TestClient(app, base_url=f"http://127.0.0.1:{DESKTOP}", client=("127.0.0.1", 44000)) as desktop,
+    ):
+        body = {"address": "192.0.2.10"}
+        assert main.post(path + "/connect", headers=sent, json=body).status_code in {403, 404}
+        assert desktop.post(path + "/connect", json=body).status_code == 404
+        cross_site = {**sent, "Sec-Fetch-Site": "cross-site"}
+        assert desktop.post(path + "/connect", headers=cross_site, json=body).status_code in {403, 404}
+        before = desktop.get("/host/api/asiair", headers=sent).json()
+        assert desktop.get(path, headers=sent).json() == {"device": None}
+        assert desktop.post(path + "/connect", headers=sent, json=body).json() == {"host": body["address"]}
+        assert desktop.post(path + "/connect", headers=sent, json={"address": "198.51.100.10"}).json() == {
+            "error": "wrong_network",
+        }
+        assert desktop.get(path, headers=sent).json() == {"device": {"host": "192.0.2.10"}}
+        assert desktop.get("/host/api/asiair", headers=sent).json() == before
