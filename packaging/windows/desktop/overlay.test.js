@@ -14,9 +14,10 @@ const test = require("node:test");
 const HERE = __dirname;
 const REPO = path.resolve(HERE, "../../..");
 
-test("staged overlay bytes match the current tree", () => {
+test("staged overlay bytes match the current tree", (t) => {
   const { stageOverlay, OVERLAY_MAP } = require("./overlay");
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "sp-overlay-"));
+  t.after(() => fs.rmSync(dest, { recursive: true, force: true }));
   const staged = stageOverlay(REPO, dest);
   const { assertChunksPresent } = require("./overlay");
   assertChunksPresent(REPO, dest);
@@ -25,6 +26,9 @@ test("staged overlay bytes match the current tree", () => {
   assert.ok(sources.includes("host/core/app.py"));
   assert.ok(sources.includes("backend/app/webapp.py"));
   assert.ok(sources.includes("backend/app/static/starboard/starboard.css"));
+  assert.ok(sources.includes("backend/app/static/starboard/blend.js"));
+  assert.ok(sources.includes("backend/app/static/starboard/presets.js"));
+  assert.ok(sources.includes("backend/app/blend_studio.py"));
   assert.ok(sources.includes("backend/app/static/starboard/login.mp4"));
   assert.ok(sources.includes("backend/app/party_logic.py"));
   assert.ok(sources.includes("host/asiair/smb_io.py"));

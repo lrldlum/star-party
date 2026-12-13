@@ -45,6 +45,7 @@ NIGHT_IMAGE_FILTER = (
 DESKTOP_STYLE = (
     NIGHT_IMAGE_FILTER +
     '<link id="starparty-desktop" rel="stylesheet" href="/static/starboard/starboard.css">'
+    '<script type="module" src="/static/starboard/blend.js"></script>'
     '<meta name="starparty-desktop" content="desktop">'
     '<script>window.__STARPARTY_DESKTOP__=true</script>'
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
