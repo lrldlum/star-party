@@ -58,7 +58,7 @@ def write_master_fits(path, image: np.ndarray, *, meta: dict, wcs_header: fits.H
     tmp = Path(tmp_name)
     try:
         fits.writeto(tmp, payload, hdr, overwrite=True)
-        with open(tmp, "rb") as handle:
+        with open(tmp, "r+b") as handle:
             os.fsync(handle.fileno())
         os.replace(tmp, path)
         tmp = None
@@ -158,7 +158,7 @@ def fsync_dir(folder: Path) -> None:
 
 
 def fsync_file(path: Path) -> None:
-    with open(path, "rb") as fh:
+    with open(path, "r+b") as fh:
         os.fsync(fh.fileno())
 
 

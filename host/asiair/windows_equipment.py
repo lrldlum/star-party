@@ -88,7 +88,72 @@ def powershell(script: str, timeout: float) -> str:
     return result.stdout.strip()
 
 
+WIFI_NAME = re.compile(r"wi-?fi|wireless|wlan|802\.11", re.I)
+ROUTE_LINE = re.compile(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)\s*$")
+
+
+def parse_default_routes(text: str) -> dict[str, tuple[str, int]]:
+    """'route print -4 0.0.0.0' rows -> {interface IPv4: (gateway, metric)}. Numeric columns, so no locale issue."""
+    routes: dict[str, tuple[str, int]] = {}
+    for line in text.splitlines():
+        match = ROUTE_LINE.match(line)
+        if match:
+            gateway, interface, metric = match.group(1), match.group(2), int(match.group(3))
+            if interface not in routes or metric < routes[interface][1]:
+                routes[interface] = (gateway, metric)
+    return routes
+
+
+def fast_rows(adapters=None, route_text: str | None = None) -> list[dict]:
+    """Adapter rows without the NetAdapter/NetTCPIP cmdlets, which take 10-25 s on some PCs (seen on the TUF, Dec 13).
+
+    ifaddr (a zeroconf dependency) lists the IPv4 interfaces; route print gives the default gateway and metric.
+    """
+    if adapters is None:
+        import ifaddr
+
+        adapters = ifaddr.get_adapters()
+    if route_text is None:
+        try:
+            route_text = _run(["route.exe", "print", "-4", "0.0.0.0"], 2.0).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            route_text = ""
+    routes = parse_default_routes(route_text)
+    rows = []
+    for adapter in adapters:
+        name = str(getattr(adapter, "nice_name", "") or getattr(adapter, "name", ""))
+        for ip in getattr(adapter, "ips", []):
+            if not isinstance(ip.ip, str):
+                continue
+            gateway, metric = routes.get(ip.ip, ("", 9999))
+            rows.append({"ip": ip.ip, "prefix": int(ip.network_prefix), "index": int(getattr(adapter, "index", 0) or 0),
+                         "name": name, "description": name, "gateway": gateway, "metric": metric,
+                         "wifi": bool(WIFI_NAME.search(name))})
+    return rows
+
+
 def network() -> tuple[list[Adapter], str | None]:
+    """Fast path first (ifaddr + route print, well under a second); the PowerShell cmdlets only as a fallback."""
+    def wifi():
+        try:
+            return parse_wifi_ssid(_run(["netsh.exe", "wlan", "show", "interfaces"], 3.0).stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ssid = pool.submit(wifi)
+        try:
+            rows = fast_rows()
+        except Exception:
+            rows = []
+        name = ssid.result()
+    adapters = select_adapters(rows, name)
+    if adapters:
+        return adapters, name
+    return network_powershell()
+
+
+def network_powershell() -> tuple[list[Adapter], str | None]:
     script = """
     $rows = foreach ($a in Get-NetAdapter -Physical | Where-Object Status -eq Up) {
       $interface = Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
@@ -107,13 +172,13 @@ def network() -> tuple[list[Adapter], str | None]:
     """
     def wifi():
         try:
-            return parse_wifi_ssid(_run(["netsh.exe", "wlan", "show", "interfaces"], 1.2).stdout)
+            return parse_wifi_ssid(_run(["netsh.exe", "wlan", "show", "interfaces"], 3.0).stdout)
         except (OSError, subprocess.TimeoutExpired):
             return None
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         ssid = pool.submit(wifi)
-        rows = json.loads(powershell(script, 2.5))
+        rows = json.loads(powershell(script, 25))
         name = ssid.result()
     return select_adapters(rows or [], name), name
 
@@ -207,7 +272,7 @@ def mdns(adapter: Adapter, hostname: str = "asiair.local", *, browse_services: b
                 packet = DNSOutgoing(const._FLAGS_QR_QUERY)
                 packet.add_question(question)
                 zc.async_send(packet)
-                await asyncio.sleep(0.7)
+                await asyncio.sleep(1.5)
                 record = zc.cache.get_by_details(question.name, question.type, question.class_)
                 results = [hit for hit in await asyncio.gather(*(resolve(zc, name) for name in found)) if hit]
                 if record and adapter.contains(address := socket.inet_ntoa(record.address)):
@@ -220,6 +285,9 @@ def mdns(adapter: Adapter, hostname: str = "asiair.local", *, browse_services: b
     return asyncio.run(browse())
 
 
+RESOLVE_NAMES = ("asiair.local", "asiair.lan", "asiair")
+
+
 def tcp_open(adapter: Adapter, host: str, port: int, timeout: float = 0.2) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout, source_address=(str(adapter.ip.ip), 0)):
@@ -230,7 +298,7 @@ def tcp_open(adapter: Adapter, host: str, port: int, timeout: float = 0.2) -> bo
 
 def sweep(adapter: Adapter) -> list[Candidate]:
     def candidate(host: str) -> Candidate | None:
-        storage = tcp_open(adapter, host, SMB)
+        storage = tcp_open(adapter, host, SMB, timeout=0.6)
         api_ports = [tcp_open(adapter, host, port, timeout=0.12) for port in API]
         if not storage:
             return None
@@ -267,9 +335,22 @@ def candidates(adapter: Adapter, ssid: str | None) -> list[Candidate]:
             hits.append(Candidate(adapter.gateway))
         return hits
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    def by_name() -> list[Candidate]:
+        # Windows' own resolver (it answers asiair.local over mDNS with its own retries). On the TUF this found
+        # the ASIAIR every time while the 0.7 s zeroconf query and the 0.2 s sweep missed it on some runs.
+        hits = []
+        for name in RESOLVE_NAMES:
+            try:
+                address = locally_resolved(name, [adapter])
+            except OSError:
+                address = None
+            if address and all(hit.host != address for hit in hits):
+                hits.append(Candidate(address, "ASIAIR", named=True))
+        return hits
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
         probes = [pool.submit(_attempt, action, *args) for action, args in (
-            (broadcast, (adapter,)), (mdns, (adapter,)), (gateways, ()), (sweep, (adapter,)),
+            (by_name, ()), (broadcast, (adapter,)), (mdns, (adapter,)), (gateways, ()), (sweep, (adapter,)),
         )]
         hits = [hit for probe in probes for hit in probe.result()]
     by_host = {}
@@ -301,7 +382,7 @@ def worker(action: str, raw: str, adapters: list[Adapter], ssid: str | None) -> 
     if action == "discover":
         adapter = adapters[0]
         for hit in candidates(adapter, ssid):
-            if tcp_open(adapter, hit.host, SMB) and (device := verify(hit)):
+            if tcp_open(adapter, hit.host, SMB, timeout=1.5) and (device := verify(hit)):
                 print(json.dumps(device), flush=True)
         return
 
@@ -331,6 +412,19 @@ def worker(action: str, raw: str, adapters: list[Adapter], ssid: str | None) -> 
     print(json.dumps(device or {"error": "shares"}), flush=True)
 
 
+def worker_budget(action: str) -> float:
+    """Seconds the probe worker may run. A real ASIAIR takes 5-11 s to finish an SMB login and share
+    listing over Wi-Fi (TUF, Dec 13), so the old 6.2 s budget turned every real device into not_found.
+    STARPARTY_EQUIPMENT_BUDGET_S overrides it (3-60)."""
+    try:
+        value = float(os.environ.get("STARPARTY_EQUIPMENT_BUDGET_S", ""))
+        if 3 <= value <= 60:
+            return value
+    except ValueError:
+        pass
+    return 30.0 if action == "discover" else 20.0
+
+
 def request(action: str, raw: str = "") -> dict:
     if action != "discover":
         try:
@@ -353,7 +447,7 @@ def request(action: str, raw: str = "") -> dict:
                                         "index": a.index, "gateway": a.gateway, "metric": a.metric,
                                         "wifi": a.wifi} for a in adapters], ssid])
     try:
-        output = _run([str(executable), "-c", boot, str(root)], 6.2, input=payload).stdout
+        output = _run([str(executable), "-c", boot, str(root)], worker_budget(action), input=payload).stdout
     except subprocess.TimeoutExpired as exc:
         # Complete JSON lines written before the deadline are valid discoveries.
         output = (exc.stdout or b"").decode("utf-8", "replace")

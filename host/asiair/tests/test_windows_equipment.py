@@ -78,7 +78,7 @@ def test_sweep_bounds_hosts_and_checks_api_with_smb(monkeypatch):
 
     def dial(target, *, timeout, source_address):
         calls.append(target)
-        assert timeout <= 0.2 and source_address == ("192.0.2.4", 0)
+        assert timeout <= 0.6 and source_address == ("192.0.2.4", 0)  # Dec 13: Wi-Fi ASIAIR needs > 0.2 s
         if target[0] != "192.0.2.10":
             raise TimeoutError
         return connect
@@ -95,7 +95,7 @@ def test_timed_out_worker_keeps_verified_results(monkeypatch):
     monkeypatch.setattr(equipment, "network", lambda: ([picked()], None))
 
     def run(args, timeout, **kwargs):
-        assert timeout + 2.5 < 10
+        assert timeout <= 30  # Dec 13: a real ASIAIR login takes 5-11 s
         raise subprocess.TimeoutExpired(args, timeout, output=b'{"host":"192.0.2.10","name":"ASIAIR"}\n{')
 
     monkeypatch.setattr(equipment, "_run", run)
