@@ -20,7 +20,34 @@ _PATTERN_NAMES = {
     "GBRG": {(0, 0): "G1", (0, 1): "B", (1, 0): "R", (1, 1): "G2"},
 }
 
-__all__ = ["FlatComparison", "compare_flats"]
+# Dust on a normalized master is a few tenths of a percent. The gate is the
+# larger of a robust noise multiple and this absolute floor (throughput).
+DONUT_SIGMA = 3.0
+DONUT_ABS_FLOOR = 0.001
+DONUT_MIN_PIXELS = 12
+DONUT_LOWPASS_PX = 40
+
+# Previous gate: 4 sigma and a 2% floor. A 0.3% donut never clears it.
+# compare_flats(..., donut_sigma=LEGACY_DONUT_SIGMA, donut_floor=LEGACY_DONUT_ABS_FLOOR)
+LEGACY_DONUT_SIGMA = 4.0
+LEGACY_DONUT_ABS_FLOOR = 0.02
+LEGACY_DONUT_MIN_PIXELS = 12
+
+# Local annulus used only for the depth number. Gap skips the dark shoulder.
+_DONUT_RING_GAP = 2
+_DONUT_RING_WIDTH = 3
+
+__all__ = [
+    "DONUT_ABS_FLOOR",
+    "DONUT_LOWPASS_PX",
+    "DONUT_MIN_PIXELS",
+    "DONUT_SIGMA",
+    "LEGACY_DONUT_ABS_FLOOR",
+    "LEGACY_DONUT_MIN_PIXELS",
+    "LEGACY_DONUT_SIGMA",
+    "FlatComparison",
+    "compare_flats",
+]
 
 
 @dataclass(frozen=True)
@@ -56,20 +83,27 @@ class FlatComparison:
 
 
 def compare_flats(synthetic, reference, *, bayer: bool = True, pattern: str | None = None,
-                  star_mask: np.ndarray | None = None) -> FlatComparison:
+                  star_mask: np.ndarray | None = None,
+                  donut_sigma: float = DONUT_SIGMA, donut_floor: float = DONUT_ABS_FLOOR,
+                  donut_min_pixels: int = DONUT_MIN_PIXELS,
+                  donut_lowpass_px: int = DONUT_LOWPASS_PX) -> FlatComparison:
     """Measure ``synthetic`` against a real dark-flat-calibrated ``reference``.
 
     Both must already be normalized. Metrics:
 
     * ``donut_residual`` — median |synthetic / reference - 1| on the reference dust mask
-    * ``donut_depth_*`` — how far those pixels sit below a radial median model
+    * ``donut_depth_*`` — median(local ring) - median(dark patch), in throughput
     * ``vignetting_rms`` — RMS of the difference of radial median profiles
     * ``color_channel_ratios`` — per-CFA median(synthetic) / median(reference)
     * ``star_leakage`` — median(synthetic on ``star_mask``) / median(sky) - 1
 
-    ``reproduces_donuts`` is true only when the reference has a dust residual and
-    the synthetic dip on that mask is at least half as deep. A smooth vignetting
-    model fails this. The function does not build either flat.
+    Dust is a high-pass residual on the superpixel (or the single plane). A patch
+    is kept when it is darker than about ``donut_sigma`` times the residual MAD
+    and darker than ``donut_floor``, and it covers at least ``donut_min_pixels``
+    plane pixels. ``reproduces_donuts`` is true only when that reference depth is
+    at least ``donut_floor`` and the synthetic dip on the same pixels is at least
+    half as deep. When no patch is kept, the note gives the measured noise and
+    the deepest residual. The function does not build either flat.
     """
     synth = np.asarray(_master_image(synthetic) if isinstance(synthetic, MasterFlat) else synthetic, np.float32)
     ref = np.asarray(_master_image(reference) if isinstance(reference, MasterFlat) else reference, np.float32)
@@ -88,21 +122,26 @@ def compare_flats(synthetic, reference, *, bayer: bool = True, pattern: str | No
     ref_profile = _radial_profile(ref)
     synth_profile = _radial_profile(synth)
     vignetting_rms = float(np.sqrt(np.mean((synth_profile - ref_profile) ** 2)))
-    ref_model = _radial_model(ref)
-    synth_model = _radial_model(synth)
-    ref_residual = ref / np.maximum(ref_model, 1e-3) - 1
-    mask = _donut_mask(ref_residual)
-    if mask is None:
-        notes.append("reference flat has no dust-donut residual")
+    ref_grid = _detection_grid(ref, bayer)
+    synth_grid = _detection_grid(synth, bayer)
+    found = _find_donuts(
+        ref_grid, sigma_k=donut_sigma, abs_floor=donut_floor,
+        min_pixels=donut_min_pixels, lowpass_px=donut_lowpass_px,
+    )
+    if found.mask is None:
+        notes.append(_no_donut_note(found))
         ref_depth = synth_depth = residual = depth_error = None
         reproduces = False
     else:
-        ref_depth = float(-np.nanmedian(ref_residual[mask]))
-        synth_residual = synth / np.maximum(synth_model, 1e-3) - 1
-        synth_depth = float(-np.nanmedian(synth_residual[mask]))
-        residual = float(np.nanmedian(np.abs(synth / np.maximum(ref, 1e-3) - 1)[mask]))
+        ref_depth = _donut_depth(ref_grid, found.mask)
+        synth_depth = _donut_depth(synth_grid, found.mask)
+        full_mask = _upsample_mask(found.mask, ref.shape)
+        residual = float(np.nanmedian(np.abs(synth / np.maximum(ref, 1e-3) - 1)[full_mask]))
         depth_error = abs(synth_depth - ref_depth)
-        reproduces = ref_depth >= 0.02 and synth_depth >= 0.5 * ref_depth
+        reproduces = (
+            np.isfinite(ref_depth) and np.isfinite(synth_depth)
+            and ref_depth >= donut_floor and synth_depth >= 0.5 * ref_depth
+        )
         if not reproduces:
             notes.append("synthetic flat does not reproduce the reference dust donut")
     return FlatComparison(
@@ -130,18 +169,6 @@ def _radial_profile(image: np.ndarray, bins: int = 16) -> np.ndarray:
     return profile
 
 
-def _radial_model(image: np.ndarray, bins: int = 16) -> np.ndarray:
-    radius = _radius(image.shape)
-    edges = np.linspace(0, 1, bins + 1)
-    model = np.empty(image.shape, np.float32)
-    for i, (lo, hi) in enumerate(zip(edges[:-1], edges[1:])):
-        mask = (radius >= lo) & (radius <= hi if i == bins - 1 else radius < hi)
-        if not mask.any():
-            continue
-        model[mask] = np.float32(np.nanmedian(image[mask]))
-    return model
-
-
 def _radius(shape) -> np.ndarray:
     h, w = shape
     yy, xx = np.ogrid[:h, :w]
@@ -151,32 +178,138 @@ def _radius(shape) -> np.ndarray:
     return radius / peak
 
 
-def _donut_mask(residual: np.ndarray) -> np.ndarray | None:
-    """Negative residual pixels that form a connected patch, not isolated specks.
+@dataclass(frozen=True)
+class _DonutFind:
+    mask: np.ndarray | None
+    sigma: float
+    deepest: float
+    threshold: float
+    min_pixels: int
+    largest_patch: int
+    reached_threshold: bool
 
-    The minimum patch is a fixed pixel count. A fraction of the frame would hide
-    a dust ring on a 26 MP sensor, where the ring is a few hundred pixels.
+
+def _detection_grid(image: np.ndarray, bayer: bool) -> np.ndarray:
+    """Superpixel mean for a Bayer flat, otherwise the plane itself.
+
+    Each superpixel is one sample of every CFA cell, so a count on this grid
+    is a count in plane pixels. The mean (not the star-detection sum) keeps
+    the grid in throughput, near 1.
     """
-    from scipy.ndimage import label
+    if not (bayer and image.shape[0] >= 2 and image.shape[1] >= 2):
+        return np.asarray(image, np.float64)
+    height, width = (image.shape[0] // 2) * 2, (image.shape[1] // 2) * 2
+    view = np.asarray(image[:height, :width], np.float64)
+    return (
+        view[0::2, 0::2] + view[0::2, 1::2] + view[1::2, 0::2] + view[1::2, 1::2]
+    ) * 0.25
 
-    finite = np.isfinite(residual)
+
+def _upsample_mask(mask: np.ndarray, shape) -> np.ndarray:
+    if mask.shape == shape:
+        return mask
+    full = np.zeros(shape, dtype=bool)
+    up = np.repeat(np.repeat(mask, 2, axis=0), 2, axis=1)
+    full[:up.shape[0], :up.shape[1]] = up
+    return full
+
+
+def _find_donuts(image: np.ndarray, *, sigma_k: float, abs_floor: float,
+                 min_pixels: int, lowpass_px: int) -> _DonutFind:
+    """Dark connected patches on a high-pass residual.
+
+    The low-pass is a box of ``lowpass_px`` (40 on a superpixel flat). Vignetting
+    varies more slowly than that, so the box follows it and the residual does
+    not. A dust ring is narrower than the box, so it stays in the residual.
+    A margin of half the box is ignored: at the border the box no longer tracks
+    the vignette, and that bowl is deeper than a 0.3% donut. On a frame too
+    small for the margin, the whole frame is used and the sigma gate has to
+    separate a deep ring from the leftover vignette.
+    """
+    from scipy.ndimage import label, uniform_filter
+
+    empty = _DonutFind(None, float("nan"), float("nan"), float("nan"), int(min_pixels), 0, False)
+    finite = np.isfinite(image)
     if int(finite.sum()) < 16:
-        return None
-    center = float(np.nanmedian(residual))
-    sigma = 1.4826 * float(np.nanmedian(np.abs(residual - center)))
-    candidates = finite & (residual < center - max(4 * sigma, 0.02))
-    if int(candidates.sum()) < 12:
-        return None
+        return empty
+    filled = np.where(finite, image, float(np.median(image[finite])))
+    size = max(1, int(lowpass_px))
+    low = uniform_filter(filled, size=size, mode="nearest")
+    residual = np.where(finite, filled / np.maximum(low, 1e-3) - 1.0, np.nan)
+    height, width = residual.shape
+    margin = size // 2
+    interior = finite.copy()
+    if margin > 0 and min(height, width) > 4 * margin:
+        interior[:margin, :] = False
+        interior[-margin:, :] = False
+        interior[:, :margin] = False
+        interior[:, -margin:] = False
+    if int(interior.sum()) < 16:
+        interior = finite
+    sample = residual[interior]
+    center = float(np.median(sample))
+    sigma = 1.4826 * float(np.median(np.abs(sample - center)))
+    if not np.isfinite(sigma):
+        sigma = 0.0
+    gate = max(float(sigma_k) * sigma, float(abs_floor))
+    threshold = center - gate
+    deepest = float(np.min(sample))
+    candidates = interior & np.isfinite(residual) & (residual < threshold)
     structure = np.ones((3, 3), dtype=int)
     labeled, count = label(candidates, structure=structure)
     keep = np.zeros(candidates.shape, dtype=bool)
+    largest = 0
+    need = max(1, int(min_pixels))
     for index in range(1, int(count) + 1):
         component = labeled == index
-        if int(component.sum()) >= 12:
+        pixels = int(component.sum())
+        largest = max(largest, pixels)
+        if pixels >= need:
             keep |= component
-    if int(keep.sum()) < 12:
-        return None
-    return keep
+    if int(keep.sum()) < need:
+        return _DonutFind(
+            None, sigma, deepest, threshold, need, largest, bool(candidates.any()),
+        )
+    return _DonutFind(keep, sigma, deepest, threshold, need, largest, True)
+
+
+def _donut_depth(image: np.ndarray, mask: np.ndarray, *,
+                 gap: int = _DONUT_RING_GAP, width: int = _DONUT_RING_WIDTH) -> float:
+    """median(ring) - median(inside), on throughput.
+
+    ``inside`` is the dark patch. ``ring`` is the annulus just outside it, so
+    the same dust reads the same depth on flats whose vignetting differs.
+    """
+    from scipy.ndimage import binary_dilation
+
+    inside = mask & np.isfinite(image)
+    if int(inside.sum()) < 1:
+        return float("nan")
+    outer = binary_dilation(mask, iterations=gap + width)
+    cleared = binary_dilation(mask, iterations=gap)
+    ring = outer & ~cleared & np.isfinite(image)
+    if int(ring.sum()) < 1:
+        return float("nan")
+    return float(np.median(image[ring]) - np.median(image[inside]))
+
+
+def _no_donut_note(found: _DonutFind) -> str:
+    if not np.isfinite(found.sigma) or not np.isfinite(found.deepest):
+        return "reference flat has no dust-donut residual (not enough finite pixels to estimate noise)"
+    measured = (
+        f"noise={found.sigma:.6g}, deepest residual={found.deepest:.6g}, "
+        f"threshold={found.threshold:.6g}"
+    )
+    if found.reached_threshold:
+        return (
+            "reference flat has no dust-donut residual: deepest residual is below "
+            f"the threshold but the largest connected patch is {found.largest_patch} "
+            f"plane pixels, under the minimum of {found.min_pixels} ({measured})"
+        )
+    return (
+        "reference flat has no dust-donut residual: deepest residual stays above "
+        f"the threshold ({measured})"
+    )
 
 
 def _corner_center(image: np.ndarray) -> float:

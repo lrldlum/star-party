@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +19,9 @@ import pytest
 from astropy.io import fits
 
 from research.flats import (
+    DONUT_ABS_FLOOR,
+    LEGACY_DONUT_ABS_FLOOR,
+    LEGACY_DONUT_SIGMA,
     NO_MATCHING_DARK_FLAT,
     CalibrationError,
     UnitMismatch,
@@ -289,6 +293,142 @@ def test_compare_scores_donut_vignetting_color_and_star_leakage():
         "reference_corner_to_center": matched.corner_to_center_reference,
     }))
     assert response.shape == reference.image.shape
+
+
+# Six rings on an 800x1100 RGGB flat. Corner darkening is about 27%, the same
+# scale as an ASI2600MC master. Real November frames are not in the repo.
+_RING_FRACS = (
+    (0.35, 0.30), (0.55, 0.68), (0.72, 0.42),
+    (0.40, 0.58), (0.28, 0.62), (0.62, 0.32),
+)
+
+
+def _dust_rings(depth, *, h=800, w=1100, n=6, radius=16.0, width=2.0, vig=0.27,
+                noise=0.0, seed=0):
+    yy, xx = np.mgrid[:h, :w].astype(np.float64)
+    cy, cx = (h - 1) / 2.0, (w - 1) / 2.0
+    r2 = ((yy - cy) ** 2 + (xx - cx) ** 2) / (cy ** 2 + cx ** 2)
+    image = 1.0 - vig * r2
+    for index in range(n):
+        fy, fx = _RING_FRACS[index]
+        dist = np.hypot(xx - w * fx, yy - h * fy)
+        image *= 1.0 - depth * np.exp(-0.5 * ((dist - radius) / width) ** 2)
+    if noise:
+        image = image + np.random.default_rng(seed).normal(0.0, noise, image.shape)
+    color = np.array([[0.80, 1.00], [1.00, 0.70]])
+    image *= color[(np.arange(h) % 2)[:, None], (np.arange(w) % 2)[None, :]]
+    for row in range(2):
+        for col in range(2):
+            plane = image[row::2, col::2]
+            med = float(np.median(plane))
+            if med > 0:
+                image[row::2, col::2] = plane / med
+    return image.astype(np.float32)
+
+
+def _note_numbers(notes):
+    text = " ".join(notes)
+    found = {}
+    for name in ("noise", "deepest residual", "threshold"):
+        match = re.search(rf"{name}=([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)", text)
+        assert match, text
+        found[name] = float(match.group(1))
+    return text, found
+
+
+def test_point_three_percent_rings_are_detected():
+    shallow = _dust_rings(0.003)
+    matched = compare_flats(shallow, shallow, bayer=True, pattern="RGGB")
+    assert matched.reproduces_donuts
+    assert matched.donut_depth_reference == pytest.approx(0.0020, abs=0.0008)
+    assert matched.donut_depth_reference > DONUT_ABS_FLOOR
+    assert matched.donut_depth_error < 1e-6
+    assert matched.donut_residual < 1e-6
+
+    blank = _dust_rings(0.0, n=0)
+    missed = compare_flats(blank, shallow, bayer=True, pattern="RGGB")
+    assert not missed.reproduces_donuts
+    assert missed.donut_depth_synthetic < 0.5 * missed.donut_depth_reference
+    assert "does not reproduce" in " ".join(missed.notes)
+    assert missed.donut_residual > matched.donut_residual
+
+    # The old 2% floor still misses these rings, and the note says how far short they were.
+    legacy = compare_flats(
+        shallow, shallow, bayer=True, pattern="RGGB",
+        donut_sigma=LEGACY_DONUT_SIGMA, donut_floor=LEGACY_DONUT_ABS_FLOOR,
+    )
+    assert legacy.donut_depth_reference is None and not legacy.reproduces_donuts
+    legacy_text, legacy_numbers = _note_numbers(legacy.notes)
+    assert "stays above the threshold" in legacy_text
+    assert legacy_numbers["deepest residual"] > legacy_numbers["threshold"]
+    assert legacy_numbers["deepest residual"] < -0.001
+
+    # Pixels that clear the gate but do not form a large enough patch are not "no signal".
+    fragmented = compare_flats(shallow, shallow, bayer=True, pattern="RGGB", donut_min_pixels=100_000)
+    assert fragmented.donut_depth_reference is None and not fragmented.reproduces_donuts
+    frag_text, frag_numbers = _note_numbers(fragmented.notes)
+    assert "below the threshold" in frag_text and "plane pixels" in frag_text
+    assert frag_numbers["deepest residual"] < frag_numbers["threshold"]
+    print("METRICS shallow_donut " + json.dumps({
+        "depth_reference": matched.donut_depth_reference,
+        "depth_error": matched.donut_depth_error,
+        "reproduces_donuts": matched.reproduces_donuts,
+        "blank_synthetic_depth": missed.donut_depth_synthetic,
+        "blank_reproduces_donuts": missed.reproduces_donuts,
+        "legacy_noise": legacy_numbers["noise"],
+        "legacy_deepest": legacy_numbers["deepest residual"],
+        "legacy_threshold": legacy_numbers["threshold"],
+        "fragment_largest_note": frag_text,
+    }))
+
+
+def test_pure_noise_flat_reports_no_donut():
+    rng = np.random.default_rng(0)
+    image = 1.0 + rng.normal(0.0, 1e-4, (800, 1100))
+    for row in range(2):
+        for col in range(2):
+            plane = image[row::2, col::2]
+            image[row::2, col::2] = plane / np.median(plane)
+    report = compare_flats(image.astype(np.float32), image.astype(np.float32), bayer=True, pattern="RGGB")
+    assert report.donut_depth_reference is None
+    assert report.donut_depth_synthetic is None
+    assert report.donut_depth_error is None
+    assert not report.reproduces_donuts
+    text, numbers = _note_numbers(report.notes)
+    assert "stays above the threshold" in text
+    assert numbers["deepest residual"] > numbers["threshold"]
+    assert numbers["noise"] > 0
+    assert numbers["deepest residual"] > -DONUT_ABS_FLOOR
+    print("METRICS noise_donut " + json.dumps({
+        "noise": numbers["noise"],
+        "deepest_residual": numbers["deepest residual"],
+        "threshold": numbers["threshold"],
+        "reproduces_donuts": report.reproduces_donuts,
+    }))
+
+
+def test_four_percent_donut_still_reproduces():
+    deep = _dust_rings(0.04, n=2)
+    report = compare_flats(deep, deep, bayer=True, pattern="RGGB")
+    assert report.reproduces_donuts
+    assert report.donut_depth_reference > 0.015
+    assert report.donut_depth_error < 1e-6
+    shallow = _dust_rings(0.003)
+    shallow_report = compare_flats(shallow, shallow, bayer=True, pattern="RGGB")
+    assert report.donut_depth_reference > shallow_report.donut_depth_reference * 5
+
+    legacy = compare_flats(
+        deep, deep, bayer=True, pattern="RGGB",
+        donut_sigma=LEGACY_DONUT_SIGMA, donut_floor=LEGACY_DONUT_ABS_FLOOR,
+    )
+    assert legacy.reproduces_donuts
+    assert legacy.donut_depth_reference >= LEGACY_DONUT_ABS_FLOOR
+    print("METRICS four_percent_donut " + json.dumps({
+        "depth_reference": report.donut_depth_reference,
+        "reproduces_donuts": report.reproduces_donuts,
+        "legacy_depth_reference": legacy.donut_depth_reference,
+        "legacy_reproduces_donuts": legacy.reproduces_donuts,
+    }))
 
 
 def test_mixed_flat_settings_are_refused():

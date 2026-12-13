@@ -15,7 +15,17 @@ call these functions and should not reimplement the dark-flat subtraction:
 with an ADU dark flat.
 """
 
-from .compare import FlatComparison, compare_flats
+from .compare import (
+    DONUT_ABS_FLOOR,
+    DONUT_LOWPASS_PX,
+    DONUT_MIN_PIXELS,
+    DONUT_SIGMA,
+    LEGACY_DONUT_ABS_FLOOR,
+    LEGACY_DONUT_MIN_PIXELS,
+    LEGACY_DONUT_SIGMA,
+    FlatComparison,
+    compare_flats,
+)
 from .masters import (
     NO_MATCHING_DARK_FLAT,
     CalibrationError,
@@ -33,6 +43,13 @@ from .masters import (
 )
 
 __all__ = [
+    "DONUT_ABS_FLOOR",
+    "DONUT_LOWPASS_PX",
+    "DONUT_MIN_PIXELS",
+    "DONUT_SIGMA",
+    "LEGACY_DONUT_ABS_FLOOR",
+    "LEGACY_DONUT_MIN_PIXELS",
+    "LEGACY_DONUT_SIGMA",
     "NO_MATCHING_DARK_FLAT",
     "CalibrationError",
     "FlatComparison",
