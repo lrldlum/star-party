@@ -5,9 +5,10 @@ This is the iPhone app in its own window. It is not the host admin page and it
 is not a browser tab. The window title is Star Party. There is no address bar.
 
 The installer does not replace the CUDA runtime already on this laptop. It
-updates the host program inside:
-
-  C:\StarParty\StarPartyHost-60bb9dd3cb5b
+updates the host program inside the Star Party host package folder. It finds that folder
+from runtime.path next to StarParty.exe, from the STARPARTY_RUNTIME variable, or in the
+default location. The package on this laptop is C:\StarParty\StarPartyHost-60bb9dd3cb5b;
+a newer package folder works the same way when runtime.path names it.
 
 That folder must already contain python\pythonw.exe and launch_host.py. The
 first launch copies every host file that changed since that package, including

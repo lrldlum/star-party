@@ -83,6 +83,10 @@ class AsiairBody(BaseModel):
     manual_host: Optional[str] = None
 
 
+class EquipmentAddress(BaseModel):
+    address: str = Field(default="", max_length=260)
+
+
 class AsiairImportBody(BaseModel):
     drive: Optional[str] = None
     folder: Optional[str] = None
@@ -1115,10 +1119,86 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         state.asiair.stop()
         return _asiair_body(state)
 
+    from host.core.smb_bridge import desktop_host_ok, register as _register_smb_bridge
+
+    def smb_bridge_gate(ws) -> bool:
+        # Only the installed Windows window: desktop listener, its own Host, the per-install secret,
+        # and no proxy headers (Caddy and cloudflared also arrive from loopback). Off with asiair.smb_bridge=false.
+        if (state.config.get("asiair") or {}).get("smb_bridge") is False:
+            return False
+        if not desktop_host_ok(ws.headers.get("host"), getattr(state, "desktop_port", None)):
+            return False
+        return _loopback_install_secret(state, ws)
+
+    _register_smb_bridge(app, smb_bridge_gate)
+
     @app.get("/host/api/asiair")
     def asiair_status(request: Request):
         _require_admin(state, request)
         return _asiair_body(state)
+
+    # Only the installed Windows window can run LAN probes or request UAC.
+    def require_windows_equipment(request: Request) -> None:
+        if (state.platform.name != "windows" or not _loopback_install_secret(state, request)
+                or request.headers.get("sec-fetch-site") not in {None, "same-origin"}):
+            raise HTTPException(status_code=404, detail="Not found")
+        _require_same_origin_json(state, request)
+
+    @app.get("/host/api/windows-equipment")
+    def windows_equipment_preferences(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import last_device
+
+        return {"device": last_device(state.root)}
+
+    @app.post("/host/api/windows-equipment/discover")
+    def windows_equipment_discover(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import request as probe
+
+        return probe("discover")
+
+    @app.post("/host/api/windows-equipment/connect")
+    def windows_equipment_connect(body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import remember_device, request as probe
+
+        result = probe("connect", body.address)
+        if "host" in result:
+            remember_device(state.root, result)
+            from host.core.factories import point_puller_at
+
+            try:
+                result = {**result, "puller": point_puller_at(state, result["host"])}
+            except Exception:
+                state.log.exception("could not point the ASIAIR puller at the verified device")
+        return result
+
+    @app.get("/host/api/windows-equipment/status")
+    def windows_equipment_status(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import last_device, request as probe
+
+        device = last_device(state.root)
+        puller = state.asiair.status()
+        if puller.state == "connected" and (not device or puller.address == device["host"]):
+            # The frame puller already holds a session; a second probe session only adds load on the ASIAIR.
+            return {"host": puller.address, "name": "ASIAIR", "puller": "connected"}
+        return probe("connect", device["host"]) if device else {"error": "not_found"}
+
+    @app.get("/host/api/windows-equipment/firewall")
+    def windows_equipment_firewall(request: Request):
+        require_windows_equipment(request)
+        from host.platform.windows_firewall import status
+
+        return {"error": status()}
+
+    @app.post("/host/api/windows-equipment/firewall")
+    def windows_equipment_repair(_body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.platform.windows_firewall import repair
+
+        return {"ok": repair()}
 
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):

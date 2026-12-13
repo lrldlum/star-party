@@ -87,7 +87,7 @@ function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
 const styles = StyleSheet.create({
   tabs: { flexDirection: "row", gap: 4, padding: 4, borderRadius: 16, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair },
   tab: { flex: 1, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  tabOn: { backgroundColor: "rgba(100,77,196,0.16)", borderWidth: 1, borderColor: "rgba(100,77,196,0.35)" },
+  tabOn: { backgroundColor: colors.pri + "29", borderWidth: 1, borderColor: colors.pri + "59" }, // 16% / 35% of the primary (cyan on the desktop shell, violet on iPhone)
   tabText: { color: colors.ink2, fontFamily: font.sb, fontSize: 14 },
   tabTextOn: { color: colors.pri },
   kpis: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

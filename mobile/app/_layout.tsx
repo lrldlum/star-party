@@ -55,14 +55,7 @@ export default function RootLayout() {
           doc.documentElement.classList.toggle("night", saved === "1");
         };
         applyNight();
-        doc.addEventListener("keydown", (ev: KeyboardEvent) => {
-          const tag = (ev.target as HTMLElement | null)?.tagName || "";
-          if (ev.key !== "n" && ev.key !== "N") return;
-          if (/input|textarea/i.test(tag)) return;
-          const on = !doc.documentElement.classList.contains("night");
-          try { doc.defaultView.localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private */ }
-          applyNight();
-        });
+        // No global keyboard shortcuts: typing only ever types. Night mode is the Profile switch.
       } catch { /* no DOM */ }
     }
   }, []);

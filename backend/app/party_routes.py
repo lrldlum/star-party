@@ -686,6 +686,27 @@ def set_member_role(party_id: int, user_id: int, body: RoleBody, request: Reques
         db.close()
 
 
+@router.get("/api/parties/{party_id}/join-requests/{user_id}/rig")
+def join_request_rig(party_id: int, user_id: int, request: Request):
+    """Host / co-host: the waiting person's active rig next to the host's, with the scale / field disparity.
+    Mixing wide and narrow rigs is always allowed; this only shows the gap."""
+    from .join_profile import rig_compare
+    from .models import PartyMember
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_right(db, party, viewer, "approve")
+        member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user_id))
+        if member is None or (member.join_status or "") != "pending":
+            raise HTTPException(status_code=404, detail="No one is waiting with that id.")
+        user = db.get(User, user_id)
+        return {**rig_compare(db, party, user_id), "display_name": user.display_name if user else None}
+    finally:
+        db.close()
+
+
 @router.post("/api/parties/{party_id}/members/{user_id}/review")
 def review_join(party_id: int, user_id: int, body: ReviewBody, request: Request):
     from .models import PartyMember, utcnow

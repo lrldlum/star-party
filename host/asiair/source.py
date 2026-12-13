@@ -95,6 +95,9 @@ class AsiairSourceImpl:
         self._lock = threading.Lock()
         self._progress = threading.Condition(self._lock)
         self._stop = threading.Event()
+        # Set by stop() and by retarget(): wakes the idle waits without ending the worker.
+        self._wake = threading.Event()
+        self._retarget_to: str | None = None
         self._thread: threading.Thread | None = None
         self._sink = None
         self._manual_host: str | None = self._cfg["manual_host"]
@@ -132,16 +135,68 @@ class AsiairSourceImpl:
         if not self._cfg["enabled"]:
             return
         if self._thread is not None and self._thread.is_alive():
-            return
+            if not self._stop.is_set():
+                return
+            # A stop() is still winding down (the worker is inside a slow probe). Wait for it
+            # rather than returning with no worker, then start the new one.
+            self._thread.join(timeout=25.0)
+            if self._thread.is_alive():
+                return
         self._sink = sink
         if manual_host is not None:
             self._manual_host = manual_host or None
+        self._retarget_to = None
         self._stop.clear()
+        self._wake.clear()
         self._thread = threading.Thread(target=self._run, name="asiair", daemon=False)
         self._thread.start()
 
+    def is_running(self) -> bool:
+        thread = self._thread
+        return bool(thread is not None and thread.is_alive() and not self._stop.is_set())
+
+    def retarget(self, host: str) -> str:
+        """Point a running puller at another ASIAIR without stopping its worker.
+
+        Returns "stopped" (no live worker: call start), "kept" (already connected to that address) or
+        "retargeted" / "switching" (the worker adopts it at its next idle point; a pull in progress
+        finishes first).
+        """
+        host = (host or "").strip()
+        with self._lock:
+            if not host or not self.is_running():
+                return "stopped"
+            if self._conn is not None and self._address == host and self._retarget_to is None:
+                return "kept"
+            switching = self._conn is not None
+            self._retarget_to = host
+        self._wake.set()
+        return "switching" if switching else "retargeted"
+
+    def _apply_retarget(self) -> None:
+        with self._lock:
+            host, self._retarget_to = self._retarget_to, None
+        if not host:
+            return
+        self._manual_host = host
+        if self._conn is not None and self._address != host:
+            self._drop()
+            self._host_verified = False
+        self._update(state="searching", last_error=None)
+
+    def _nap(self, seconds: float) -> bool:
+        """Idle wait that a retarget can cut short. True only when stop() was requested."""
+        if self._retarget_to is not None:
+            return self._stop.is_set()
+        woke = self._clock.sleep(seconds, self._wake)
+        if woke and not self._stop.is_set():
+            self._wake.clear()
+            return False
+        return bool(woke and self._stop.is_set())
+
     def stop(self, timeout: float = 2.0) -> None:
         self._stop.set()
+        self._wake.set()
         thread = self._thread
         if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(timeout=max(0.0, float(timeout)))
@@ -243,6 +298,7 @@ class AsiairSourceImpl:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            self._apply_retarget()
             if self._paused():
                 # Wall-clock wait so a test clock cannot run away while paused, and stop() still wakes us.
                 if self._stop.wait(0.05):
@@ -256,7 +312,7 @@ class AsiairSourceImpl:
                 self._attempt = 0
                 with self._lock:
                     self._status.reconnect_attempt = 0
-                if self._clock.sleep(float(self._cfg["scan_interval_s"]), self._stop):
+                if self._nap(float(self._cfg["scan_interval_s"])):
                     return
             except Stopped:
                 return
@@ -290,7 +346,7 @@ class AsiairSourceImpl:
         if result.found is None:
             possible = any(step.get("detail") == POSSIBLE_ASIAIR for step in result.steps)
             self._update(state="error", last_error=POSSIBLE_ASIAIR if possible else CANNOT_SEE, steps=self._status.steps)
-            if self._clock.sleep(float(self._cfg["scan_interval_s"]), self._stop):
+            if self._nap(float(self._cfg["scan_interval_s"])):
                 raise Stopped()
             return False
         found = result.found
@@ -358,9 +414,11 @@ class AsiairSourceImpl:
                 next_retry_in_s=delay,
                 last_error=message,
             )
-            if self._clock.sleep(delay, self._stop):
+            if self._nap(delay):
                 raise Stopped()
             self._update(next_retry_in_s=None)
+            if self._retarget_to is not None:
+                return  # the loop applies it and rediscovers with the new address
             if self._folder_mode:
                 return
             if self._attempt >= 3:

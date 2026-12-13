@@ -346,7 +346,12 @@ def _epoch(value) -> float | None:
     if not callable(stamp):
         return None
     try:
-        return float(stamp())
+        # The database stores naive UTC. A naive .timestamp() would read it as local time (5 h off in New York), which put a
+        # restored party's start in the future so the ASIAIR puller ignored every frame newer than the restart.
+        if getattr(value, "tzinfo", None) is None and hasattr(value, "replace"):
+            from datetime import timezone
+            value = value.replace(tzinfo=timezone.utc)
+        return float(value.timestamp())
     except (TypeError, ValueError, OSError):
         return None
 

@@ -4,7 +4,7 @@
   --sb-border: #304257;
   --sb-field-border: #687f98;
   --sb-primary: #21dce8;
-  --sb-secondary: #8b79f6;
+  --sb-secondary: #21dce8; /* QA D1: the desktop Starboard shell has one accent (cyan), not the STARLINKED violet */
   --sb-text: #f2f6fc;
   --sb-muted: #a8b7ca;
   --sb-success: #46e88c;
