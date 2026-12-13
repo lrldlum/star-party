@@ -246,7 +246,7 @@ def create_stack(body: CreateBody, who: dict = Depends(current_member)):
 
 
 @router.get("")
-def list_stacks(party_id: int | None = None, who: dict = Depends(current_member)):
+def list_stacks(party_id: int | None = None, who: dict = Depends(current_member), studio: bool = False):
     """Stacks for one party (or all), so a phone can find where its ASIAIR subs go."""
     root = stacks_root()
     out = []
@@ -255,7 +255,15 @@ def list_stacks(party_id: int | None = None, who: dict = Depends(current_member)
             if not d.is_dir() or not _ID.match(d.name):
                 continue
             try:
-                st = StackSession(d).status()
+                stack = StackSession(d)
+                if studio:
+                    try:
+                        _studio_access(stack, who)
+                    except HTTPException as exc:
+                        if exc.status_code != 403:
+                            raise
+                        continue
+                st = stack.status()
             except SessionError:
                 continue
             if party_id is not None and st.get("party_id") != party_id:
@@ -297,7 +305,7 @@ def _party_end(party_id) -> tuple[bool, datetime | None]:
 
 @router.get("/{stack_id}")
 def get_stack(stack_id: str, who: dict = Depends(current_member)):
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     out = s.status()
     ended, closed_at = _party_end(s.m.get("party_id"))
     if ended:
@@ -2116,7 +2124,7 @@ def live_autocal_before_url(stack_id: str, version: int) -> str:
 def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if kind not in OUTPUT_FILES:
         raise HTTPException(404, "unknown output")
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     name, media = OUTPUT_FILES[kind]
     path = s.root / "outputs" / name
     if not path.exists():
@@ -2200,14 +2208,149 @@ def party_view(
 CHANNEL_FILES = {"fits": ("master.fits", "application/fits"), "preview": ("preview.jpg", "image/jpeg")}
 
 
-class BlendBody(BaseModel):
+def _master_stack(stack_id, who):
+    s = _open(stack_id)
+    _require_active_party(s.m.get("party_id") or s.m.get("retired_party_id"), who["id"])
+    return s
+
+
+def _studio_access(s, who):
+    pid = s.m.get("party_id")
+    if _require_active_party(pid or s.m.get("retired_party_id"), who["id"]):
+        return pid is not None
+    if _member_of(s, who).get("status") != ACTIVE:
+        raise HTTPException(403, "Join this stack to view its masters.")
+    return False
+
+
+def _studio_home(s, who):
+    return s.root / "studio" / hashlib.sha256(who["id"].encode()).hexdigest()
+
+
+@router.get("/{stack_id}/studio")
+def studio_status(stack_id: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    party = _studio_access(s, who)
+    officer = False
+    if party:
+        try:
+            _enforce_party_right(s.m["party_id"], who["id"], "publish")
+            officer = True
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+    personal = s.member_masters().get(who["id"], {}) if party else {}
+    if personal and who["id"] in s.stale_member_masters():
+        _schedule_member_masters(stack_id, [who["id"]])
+    home = _studio_home(s, who)
+    saved = [d for d in home.glob("*") if re.fullmatch("[a-f0-9]{32}", d.name) and d.is_dir()]
+    latest = {}
+    for folder in sorted(saved, key=lambda d: d.stat().st_mtime):
+        latest["group" if (folder / "group").exists() else "personal"] = folder.name
+    return {"group": s.masters(), "personal": personal, "party": party, "officer": officer,
+            "latest": latest,
+            "featured": party and (s.root / "studio" / "featured.jpg").is_file()}
+
+
+def _studio_preview(stack_id, who, action, body):
+    from .blend_studio import Studio
+
+    with _lock(stack_id):
+        s = _open(stack_id)
+        party = _studio_access(s, who)
+        personal = party and body.scope == "personal"
+        home = _studio_home(s, who)
+        home.mkdir(parents=True, exist_ok=True)
+        key = uuid.uuid4().hex
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            folder = Path(tmp)
+            try:
+                studio = Studio(s, who["id"] if personal else None, folder)
+                result = studio.render(action, body)
+            except SessionError as exc:
+                raise HTTPException(exc.code, str(exc))
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+            if party and not personal:
+                (folder / "group").touch()
+            # Keep only one scratch result per account. A stale tab cannot save a newer render.
+            for old in home.glob("preview-*"):
+                shutil.rmtree(old, ignore_errors=True)
+            dest = folder / "product"
+            dest.mkdir()
+            for name in ("master.fits", "preview.jpg", "before.jpg", "group"):
+                if (folder / name).exists():
+                    (folder / name).replace(dest / name)
+            dest.rename(home / f"preview-{key}")
+        return {"key": key, **result}
+
+
+def _studio_product(s, who, key):
+    if not re.fullmatch("[a-f0-9]{32}", key):
+        raise HTTPException(404, "Unknown result.")
+    home = _studio_home(s, who)
+    for folder in (home / key, home / f"preview-{key}"):
+        if folder.is_dir():
+            return folder
+    raise HTTPException(409, "Preview expired. Adjust the blend and try again.")
+
+
+@router.post("/{stack_id}/studio/{key}/{action}")
+def studio_save(stack_id: str, key: str, action: Literal["save", "feature"], who: dict = Depends(current_member)):
+    with _lock(stack_id):
+        s = _open(stack_id)
+        party = _studio_access(s, who)
+        if action == "feature":
+            if not party:
+                raise HTTPException(403, "Select a party stack.")
+            _enforce_party_right(s.m["party_id"], who["id"], "publish")
+        folder = _studio_product(s, who, key)
+        if action == "feature" and not (folder / "group").exists():
+            raise HTTPException(403, "Only group blends can be featured.")
+        saved = folder.parent / key
+        if folder != saved:
+            folder.rename(saved)
+        if action == "feature":
+            preview = s.root / "studio" / "featured.jpg"
+            temp = preview.with_suffix(".tmp")
+            shutil.copyfile(saved / "preview.jpg", temp)
+            temp.replace(preview)
+        return {"key": key}
+
+
+@router.get("/{stack_id}/studio/{key}/{kind}")
+def studio_file(stack_id: str, key: str, kind: Literal["preview", "before", "fits"], who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    party = _studio_access(s, who)
+    if key == "featured" and kind == "preview" and party:
+        path = s.root / "studio" / "featured.jpg"
+    else:
+        folder = _studio_product(s, who, key)
+        if kind == "fits" and (folder / "group").exists():
+            _enforce_party_right(s.m["party_id"], who["id"], "download")
+        path = folder / AUTO_FILES[kind][0]
+    if not path.is_file():
+        raise HTTPException(404, "Image unavailable.")
+    return _snapshot_file_response(path, AUTO_FILES[kind][1], {"Cache-Control": "private, no-store"})
+
+
+class StudioBody(BaseModel):
+    scope: Literal["personal", "group"] | None = None
+
+
+class BlendStep(StudioBody):
     source: str = "Ha"  # Ha | OIII | SII
     target: str = "R"  # R | G | B | L
     strength: float = 0.5  # 0..1
     mode: str | None = None  # R/G/B: screen | max | add ; L: lighten | add | screen
 
 
-class CombineBody(BaseModel):
+class BlendBody(BlendStep):
+    second: BlendStep | None = None
+
+
+class CombineBody(StudioBody):
+    luminance: bool = False
     weights: list[float] = [1.0, 1.0, 1.0]  # R, G, B
     strength: float = 0.5  # 0..1, how much of the composite goes into the color master
     mode: str | None = None  # average | lighten
@@ -2215,7 +2358,7 @@ class CombineBody(BaseModel):
 
 @router.get("/{stack_id}/masters")
 def list_masters(stack_id: str, who: dict = Depends(current_member)):
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     return {"primary": s.primary_channel(), "masters": s.masters(), "blend_modes": BLEND_MODES,
             "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine")}
 
@@ -2224,7 +2367,7 @@ def list_masters(stack_id: str, who: dict = Depends(current_member)):
 def get_channel_output(stack_id: str, channel: str, kind: str, who: dict = Depends(current_member)):
     if channel not in CHANNELS + (OTHER,) or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown master")
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     name, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "channels" / channel / name
     if not path.exists():
@@ -2234,7 +2377,9 @@ def get_channel_output(stack_id: str, channel: str, kind: str, who: dict = Depen
 
 @router.post("/{stack_id}/blend")
 def blend_narrowband(stack_id: str, body: BlendBody, who: dict = Depends(current_member)):
-    s = _open(stack_id)
+    if body and body.scope:
+        return _studio_preview(stack_id, who, "blend", body)
+    s = _master_stack(stack_id, who)
     _member_of(s, who)
     with _lock(stack_id):
         try:
@@ -2252,7 +2397,7 @@ def get_blend_output(stack_id: str, key: str, kind: str, who: dict = Depends(cur
         key = f"Ha_{key}"
     if not _BLEND_KEY.match(key) or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown blend")
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     name, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "blend" / key / name
     if not path.exists():
@@ -2263,7 +2408,9 @@ def get_blend_output(stack_id: str, key: str, kind: str, who: dict = Depends(cur
 
 @router.post("/{stack_id}/combine")
 def combine_rgb(stack_id: str, body: CombineBody, who: dict = Depends(current_member)):
-    s = _open(stack_id)
+    if body and body.scope:
+        return _studio_preview(stack_id, who, "combine", body)
+    s = _master_stack(stack_id, who)
     _member_of(s, who)
     with _lock(stack_id):
         try:
@@ -2277,7 +2424,7 @@ def get_combine_output(stack_id: str, which: str, kind: str, who: dict = Depends
     """which = rgb (the mono RGB composite) or color (color master + composite)."""
     if which not in ("rgb", "color") or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown output")
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     name, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "combine" / which / name
     if not path.exists():
@@ -2286,7 +2433,7 @@ def get_combine_output(stack_id: str, which: str, kind: str, who: dict = Depends
     return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{label}_{name}")
 
 
-class AutoBody(BaseModel):
+class AutoBody(StudioBody):
     target: str | None = None  # e.g. "M42"; default: plate solve / OBJECT header / stack name
     pick: int | None = None  # save this variant (index into candidates) instead of the best
 
@@ -2297,7 +2444,9 @@ def auto_blend(stack_id: str, body: AutoBody | None = None, who: dict = Depends(
 
     References come from the AstroBin API when ASTROBIN_API_KEY and ASTROBIN_API_SECRET are set
     (statistics only; images are never stored or shown), else from a labelled mock fixture."""
-    s = _open(stack_id)
+    if body and body.scope:
+        return _studio_preview(stack_id, who, "auto", body)
+    s = _master_stack(stack_id, who)
     _member_of(s, who)
     with _lock(stack_id):
         try:
@@ -2314,7 +2463,7 @@ AUTO_FILES = {**CHANNEL_FILES, "before": ("before.jpg", "image/jpeg")}  # before
 def get_auto_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if kind not in AUTO_FILES:
         raise HTTPException(404, "unknown output")
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     name, media = AUTO_FILES[kind]
     path = s.root / "outputs" / "auto" / name
     if not path.exists():
@@ -2323,14 +2472,17 @@ def get_auto_output(stack_id: str, kind: str, who: dict = Depends(current_member
     return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_{label}_{name}")
 
 
-class PaletteBody(BaseModel):
+class PaletteBody(StudioBody):
+    weights: tuple[float, float, float] = (1, 1, 1)
     name: str = "HOO"  # HOO | Foraxx | SHO
     ha_in_green: float = 0.0  # HOO only, 0..0.6
 
 
 @router.post("/{stack_id}/palette")
 def make_palette(stack_id: str, body: PaletteBody, who: dict = Depends(current_member)):
-    s = _open(stack_id)
+    if body and body.scope:
+        return _studio_preview(stack_id, who, "palette", body)
+    s = _master_stack(stack_id, who)
     _member_of(s, who)
     with _lock(stack_id):
         try:
@@ -2343,7 +2495,7 @@ def make_palette(stack_id: str, body: PaletteBody, who: dict = Depends(current_m
 def get_palette_output(stack_id: str, name: str, kind: str, who: dict = Depends(current_member)):
     if name not in ("HOO", "Foraxx", "SHO") or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown palette")
-    s = _open(stack_id)
+    s = _master_stack(stack_id, who)
     fname, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "palette" / name / fname
     if not path.exists():
