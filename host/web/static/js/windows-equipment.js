@@ -30,21 +30,33 @@
     const section = document.createElement("section");
     section.className = "sp-equipment";
     section.setAttribute("aria-labelledby", "sp-equipment-title");
-    section.innerHTML = `
-      <header><h1 id="sp-equipment-title">ASIAIR</h1><span data-status role="status">Disconnected</span></header>
-      <div class="sp-equipment-card">
-        <button type="button" data-find>Find my ASIAIR</button>
-        <ul data-devices aria-label="Found ASIAIR devices"></ul>
-        <form>
-          <label for="sp-equipment-address">ASIAIR address</label>
-          <div class="sp-equipment-row">
-            <input id="sp-equipment-address" autocomplete="off" spellcheck="false" maxlength="260" placeholder="asiair.local" required>
-            <button type="submit">Connect</button>
-          </div>
-        </form>
-        <p data-message role="status"></p>
-        <button type="button" data-fix hidden>Allow through Windows Firewall</button>
-      </div>`;
+    // Built with DOM calls: host static files must not parse HTML strings.
+    const el = (tag, attrs = {}, kids = []) => {
+      const node = document.createElement(tag);
+      for (const [key, value] of Object.entries(attrs)) {
+        if (key === "text") node.textContent = value;
+        else if (value === true) node.setAttribute(key, "");
+        else node.setAttribute(key, value);
+      }
+      for (const kid of kids) node.append(kid);
+      return node;
+    };
+    section.append(
+      el("header", {}, [el("h1", { id: "sp-equipment-title", text: "ASIAIR" }), el("span", { "data-status": true, role: "status", text: "Disconnected" })]),
+      el("div", { class: "sp-equipment-card" }, [
+        el("button", { type: "button", "data-find": true, text: "Find my ASIAIR" }),
+        el("ul", { "data-devices": true, "aria-label": "Found ASIAIR devices" }),
+        el("form", {}, [
+          el("label", { for: "sp-equipment-address", text: "ASIAIR address" }),
+          el("div", { class: "sp-equipment-row" }, [
+            el("input", { id: "sp-equipment-address", autocomplete: "off", spellcheck: "false", maxlength: "260", placeholder: "asiair.local", required: true }),
+            el("button", { type: "submit", text: "Connect" }),
+          ]),
+        ]),
+        el("p", { "data-message": true, role: "status" }),
+        el("button", { type: "button", "data-fix": true, hidden: true, text: "Allow through Windows Firewall" }),
+      ]),
+    );
 
     const find = section.querySelector("[data-find]");
     const form = section.querySelector("form");
@@ -60,9 +72,9 @@
     let checking = false;
     let connected = false;
 
-    function status(label, online = false) {
+    function status(label, isOnline = false) {
       pill.textContent = label;
-      pill.dataset.online = String(online);
+      pill.dataset["online"] = String(isOnline);
     }
 
     function notify(text, canFix = false) {
