@@ -56,18 +56,18 @@ def test_desktop_window_starts_the_puller_without_the_admin_page():
     source = _Source()
     sink = _Sink()
     state = type("S", (), {})()
-    state.config = {"asiair": {"manual_host": "192.168.40.200"}}
+    state.config = {"asiair": {"manual_host": "192.168.77.200"}}
     state.asiair = source
     state.frame_sink = sink
     assert autostart_desktop_asiair(state) is True
     assert sink.started is True
-    assert source.started == (sink, "192.168.40.200")
+    assert source.started == (sink, "192.168.77.200")
 
 
 def test_turned_off_asiair_is_not_autostarted():
     source = _Source()
     state = type("S", (), {})()
-    state.config = {"asiair": {"enabled": False, "manual_host": "192.168.40.200"}}
+    state.config = {"asiair": {"enabled": False, "manual_host": "192.168.77.200"}}
     state.asiair = source
     state.frame_sink = _Sink()
     assert autostart_desktop_asiair(state) is False

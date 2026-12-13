@@ -14,40 +14,40 @@ const HERE = __dirname;
 
 test("station mode: manual IP, then asiair.local, asiair.lan, then a /24 on port 445", async () => {
   const calls = [];
-  const open = new Set(["192.168.40.200:445", "192.168.40.50:445"]);
+  const open = new Set(["192.168.77.200:445", "192.168.77.50:445"]);
   let bonjour = false;
   const { hosts, steps } = await client.discoverCandidates({
-    manualHost: "192.168.40.200",
-    localIps: ["192.168.40.10"],
+    manualHost: "192.168.77.200",
+    localIps: ["192.168.77.10"],
     probe: async (host, port) => {
       calls.push(`${host}:${port}`);
       return open.has(`${host}:${port}`);
     },
-    resolve: async (name) => (name === "asiair.lan" ? "192.168.40.200" : null),
+    resolve: async (name) => (name === "asiair.lan" ? "192.168.77.200" : null),
     bonjour: async () => { bonjour = true; return [{ host: "10.1.1.1", port: 445 }]; },
     sweepWorkers: 8,
     sweepTimeoutMs: 1,
     probeTimeoutMs: 1,
   });
   assert.equal(bonjour, false);
-  assert.equal(hosts[0].host, "192.168.40.200");
+  assert.equal(hosts[0].host, "192.168.77.200");
   assert.equal(hosts[0].via, "manual");
   assert.equal(hosts[0].port, 445);
   assert.ok(hosts.some((h) => h.via === "mdns" && h.name === "asiair.lan"));
-  assert.ok(hosts.some((h) => h.host === "192.168.40.50" && h.via === "subnet"));
+  assert.ok(hosts.some((h) => h.host === "192.168.77.50" && h.via === "subnet"));
   assert.ok(steps.some((s) => s.host === "asiair.local" && s.ok === false));
   assert.equal(calls.some((c) => c.startsWith("10.1.1.1")), false);
 });
 
 test("SMB target must be a private LAN address on port 445", async () => {
   assert.deepEqual(
-    await client.vetSmbTarget("192.168.40.200", 445),
-    { ok: true, address: "192.168.40.200", port: 445 },
+    await client.vetSmbTarget("192.168.77.200", 445),
+    { ok: true, address: "192.168.77.200", port: 445 },
   );
   assert.equal((await client.vetSmbTarget("8.8.8.8", 445)).ok, false);
-  assert.equal((await client.vetSmbTarget("192.168.40.200", 139)).ok, false);
-  const named = await client.vetSmbTarget("asiair.local", 445, async () => [{ address: "192.168.40.200", family: 4 }]);
-  assert.deepEqual(named, { ok: true, address: "192.168.40.200", port: 445 });
+  assert.equal((await client.vetSmbTarget("192.168.77.200", 139)).ok, false);
+  const named = await client.vetSmbTarget("asiair.local", 445, async () => [{ address: "192.168.77.200", family: 4 }]);
+  assert.deepEqual(named, { ok: true, address: "192.168.77.200", port: 445 });
   const pub = await client.vetSmbTarget("asiair.local", 445, async () => [{ address: "1.2.3.4", family: 4 }]);
   assert.equal(pub.ok, false);
 });
