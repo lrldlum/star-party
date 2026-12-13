@@ -162,7 +162,9 @@ function attachDesktopHeader(mainPort, desktopPort, installSecret) {
     delete headers["x-starparty-desktop-secret"];
     callback({ requestHeaders: headers });
   });
-  const deskFilter = { urls: ["http://127.0.0.1:" + desktopPort + "/*", "http://localhost:" + desktopPort + "/*"] };
+  // ws:// too: the ASIAIR SMB bridge (/smb-bridge) is a WebSocket on the desktop listener and needs the secret.
+  const deskFilter = { urls: ["http://127.0.0.1:" + desktopPort + "/*", "http://localhost:" + desktopPort + "/*",
+    "ws://127.0.0.1:" + desktopPort + "/*", "ws://localhost:" + desktopPort + "/*"] };
   session.defaultSession.webRequest.onBeforeSendHeaders(deskFilter, (details, callback) => {
     const headers = details.requestHeaders;
     headers["X-StarParty-Desktop"] = "1";
@@ -411,6 +413,10 @@ function openTray(runtimeDir) {
     },
   ]));
 }
+
+// Side-by-side test copies (QA) set STARPARTY_USER_DATA to their own folder, so they get their own
+// sign-in secret, port files and single-instance lock and never attach to the installed app's window.
+if (process.env.STARPARTY_USER_DATA) app.setPath("userData", process.env.STARPARTY_USER_DATA);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

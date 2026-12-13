@@ -181,9 +181,11 @@ def test_windows_equipment_connect_is_desktop_only_and_keeps_ingest_separate(tmp
         assert desktop.post(path + "/connect", headers=cross_site, json=body).status_code in {403, 404}
         before = desktop.get("/host/api/asiair", headers=sent).json()
         assert desktop.get(path, headers=sent).json() == {"device": None}
-        assert desktop.post(path + "/connect", headers=sent, json=body).json() == {"host": body["address"]}
+        # Dec 13: a verified device now also points the frame puller at it (it was idle, so it starts).
+        assert desktop.post(path + "/connect", headers=sent, json=body).json() == {"host": body["address"], "puller": "started"}
         assert desktop.post(path + "/connect", headers=sent, json={"address": "198.51.100.10"}).json() == {
             "error": "wrong_network",
         }
         assert desktop.get(path, headers=sent).json() == {"device": {"host": "192.0.2.10"}}
-        assert desktop.get("/host/api/asiair", headers=sent).json() == before
+        after = desktop.get("/host/api/asiair", headers=sent).json()
+        assert set(after) == set(before)  # same status shape; the stub puller is now running on the device

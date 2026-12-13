@@ -14,6 +14,8 @@ import ipaddress
 import re
 from urllib.parse import urlsplit
 
+from typing import Callable
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 _CANON = re.compile(r"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$")
@@ -49,6 +51,26 @@ def local_origin_ok(origin: str | None, host_header: str | None) -> bool:
     return bool(o.netloc) and o.netloc.lower() == (host_header or "").lower()
 
 
+_PROXY_PREFIXES = ("cf-", "x-forwarded-")
+_PROXY_NAMES = {"forwarded", "x-real-ip", "true-client-ip", "x-client-ip", "via"}
+
+
+def proxied(headers) -> bool:
+    """Any sign the request came through Caddy, cloudflared or another proxy. Those arrive as loopback too."""
+    for name in headers.keys():
+        low = name.lower()
+        if low in _PROXY_NAMES or low.startswith(_PROXY_PREFIXES):
+            return True
+    return False
+
+
+def desktop_host_ok(host_header: str | None, desktop_port: int | None) -> bool:
+    """Host must be the native window's own desktop listener on loopback."""
+    if not isinstance(desktop_port, int) or desktop_port <= 0:
+        return False
+    return (host_header or "").lower() in {f"127.0.0.1:{desktop_port}", f"localhost:{desktop_port}"}
+
+
 def _is_loopback(client: str) -> bool:
     try:
         return ipaddress.ip_address(client).is_loopback
@@ -56,9 +78,23 @@ def _is_loopback(client: str) -> bool:
         return False
 
 
-def register(app: FastAPI) -> None:
+def register(app: FastAPI, gate: Callable[[WebSocket], bool] | None = None) -> None:
+    """gate(ws) must return True (desktop listener + per-install secret). No gate: the bridge refuses everyone."""
+
+    def allowed(ws: WebSocket) -> bool:
+        if gate is None or proxied(ws.headers):
+            return False
+        if not _is_loopback(ws.client.host if ws.client else ""):
+            return False
+        if not local_origin_ok(ws.headers.get("origin"), ws.headers.get("host")):
+            return False
+        try:
+            return bool(gate(ws))
+        except Exception:  # noqa: BLE001
+            return False
+
     async def bridge(ws: WebSocket) -> None:
-        if not _is_loopback(ws.client.host if ws.client else "") or not local_origin_ok(ws.headers.get("origin"), ws.headers.get("host")):
+        if not allowed(ws):
             await ws.close(code=1008)
             return
         await ws.accept()

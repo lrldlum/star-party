@@ -28,10 +28,32 @@ def test_origin_must_match_host():
     assert not smb_bridge.local_origin_ok("https://evil.example", "127.0.0.1:8741")
 
 
-def _app():
+def _app(gate=lambda ws: True):
     app = FastAPI()
-    smb_bridge.register(app)
+    smb_bridge.register(app, gate)
     return TestClient(app)
+
+
+def test_no_gate_refuses_everyone(monkeypatch):
+    monkeypatch.setattr(smb_bridge, "_is_loopback", lambda c: True)
+    with pytest.raises(WebSocketDisconnect):
+        with _app(None).websocket_connect("/smb-bridge/?host=192.168.1.20&port=445") as ws:
+            ws.receive_text()
+
+
+@pytest.mark.parametrize("header", ["CF-Connecting-IP", "Cf-Ray", "X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-IP"])
+def test_proxy_headers_are_refused_even_from_loopback(monkeypatch, header):
+    monkeypatch.setattr(smb_bridge, "_is_loopback", lambda c: True)
+    with pytest.raises(WebSocketDisconnect):
+        with _app().websocket_connect("/smb-bridge/?host=192.168.1.20&port=445", headers={header: "203.0.113.9"}) as ws:
+            ws.receive_text()
+
+
+def test_desktop_host_check():
+    assert smb_bridge.desktop_host_ok("127.0.0.1:5001", 5001)
+    assert not smb_bridge.desktop_host_ok("127.0.0.1:5000", 5001)
+    assert not smb_bridge.desktop_host_ok("app.example.com", 5001)
+    assert not smb_bridge.desktop_host_ok("127.0.0.1:5001", None)
 
 
 def test_non_loopback_client_is_refused():

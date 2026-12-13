@@ -61,7 +61,7 @@ DESKTOP_STYLE = (
     'apply(on());'
     'var busy=false;'
     'function paint(el){busy=true;var next=on();el.setAttribute("aria-pressed",next?"true":"false");'
-    'el.innerHTML="<span>Red night mode</span><span style=\\"width:44px;height:26px;border-radius:13px;background:"+(next?"#644DC4":"#1E2A3D")+'
+    'el.innerHTML="<span>Red night mode</span><span style=\\"width:44px;height:26px;border-radius:13px;background:"+(next?"#21DCE8":"#1E2A3D")+'
     '";position:relative;flex:none;display:inline-block\\"><span style=\\"position:absolute;top:3px;width:20px;height:20px;border-radius:10px;background:#fff;left:"+(next?"21px":"3px")+"\\"></span></span>";'
     'busy=false;}'
     'function row(){if(busy)return;var here=/\\/profile\\/?$/.test(location.pathname);'

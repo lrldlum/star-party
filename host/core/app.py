@@ -1119,8 +1119,18 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         state.asiair.stop()
         return _asiair_body(state)
 
-    from host.core.smb_bridge import register as _register_smb_bridge
-    _register_smb_bridge(app)
+    from host.core.smb_bridge import desktop_host_ok, register as _register_smb_bridge
+
+    def smb_bridge_gate(ws) -> bool:
+        # Only the installed Windows window: desktop listener, its own Host, the per-install secret,
+        # and no proxy headers (Caddy and cloudflared also arrive from loopback). Off with asiair.smb_bridge=false.
+        if (state.config.get("asiair") or {}).get("smb_bridge") is False:
+            return False
+        if not desktop_host_ok(ws.headers.get("host"), getattr(state, "desktop_port", None)):
+            return False
+        return _loopback_install_secret(state, ws)
+
+    _register_smb_bridge(app, smb_bridge_gate)
 
     @app.get("/host/api/asiair")
     def asiair_status(request: Request):
@@ -1156,6 +1166,12 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         result = probe("connect", body.address)
         if "host" in result:
             remember_device(state.root, result)
+            from host.core.factories import point_puller_at
+
+            try:
+                result = {**result, "puller": point_puller_at(state, result["host"])}
+            except Exception:
+                state.log.exception("could not point the ASIAIR puller at the verified device")
         return result
 
     @app.get("/host/api/windows-equipment/status")
@@ -1164,6 +1180,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         from host.asiair.windows_equipment import last_device, request as probe
 
         device = last_device(state.root)
+        puller = state.asiair.status()
+        if puller.state == "connected" and (not device or puller.address == device["host"]):
+            # The frame puller already holds a session; a second probe session only adds load on the ASIAIR.
+            return {"host": puller.address, "name": "ASIAIR", "puller": "connected"}
         return probe("connect", device["host"]) if device else {"error": "not_found"}
 
     @app.get("/host/api/windows-equipment/firewall")

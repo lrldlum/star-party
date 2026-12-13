@@ -49,8 +49,51 @@ def autostart_desktop_asiair(state) -> bool:
     start = getattr(sink, "start", None)
     if callable(start):
         start()
-    state.asiair.start(sink, manual_host=block.get("manual_host"))
+    state.asiair.start(sink, manual_host=block.get("manual_host") or remembered_asiair_host(state))
     return True
+
+
+def remembered_asiair_host(state) -> str | None:
+    """The address My Equipment last verified, so the puller tries it before a full search."""
+    root = getattr(state, "root", None)
+    if root is None:
+        return None
+    try:
+        from host.asiair.windows_equipment import last_device
+
+        device = last_device(root)
+    except Exception:
+        return None
+    return device["host"] if device else None
+
+
+def point_puller_at(state, host: str) -> str:
+    """After My Equipment verifies an ASIAIR, make the frame puller use it.
+
+    Returns "started", "retargeted", "kept" (already connected) or "off".
+    Never interrupts a connected puller: a pull in progress keeps going.
+    """
+    block = (getattr(state, "config", None) or {}).get("asiair") or {}
+    if block.get("enabled") is False:
+        return "off"
+    source = state.asiair
+    status = source.status()
+    if status.state == "connected":
+        return "kept"
+    sink = getattr(state, "frame_sink", None)
+    start = getattr(sink, "start", None)
+    if callable(start):
+        start()
+    running = status.state in {"searching", "reconnecting", "error"}
+    if running:
+        stop = getattr(source, "stop", None)
+        if callable(stop):
+            stop(timeout=3.0)
+    source.start(sink, manual_host=host)
+    # A worker still inside a slow probe keeps its thread; give it the new address anyway.
+    if hasattr(source, "_manual_host"):
+        source._manual_host = host
+    return "retargeted" if running else "started"
 
 
 def load_network(config: dict, platform, port: int, *, stubs: bool = False):
