@@ -43,6 +43,7 @@ import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel"
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
+import { PartyCalibrationCard } from "../../src/PartyCalibration";
 import { calibrationBadges, recalibrationOffer, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
@@ -535,6 +536,7 @@ export default function PartyRoom() {
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
           <Text style={styles.dashTitle}>{party.target?.name ? `${party.target.name}` : shortName}</Text>
           <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : dashView.countsLabel}</Text>
+          <PartyCalibrationCard calibration={party.party_calibration} />
           <View style={{ marginTop: 12, marginBottom: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
@@ -656,6 +658,8 @@ export default function PartyRoom() {
                   ) : null}
 
                   {isMember && party.my_role !== "spectator" && !closed ? <PrimaryButton title="Upload from ASIAIR" height={50} onPress={openWizard} testID="sheet-upload" /> : null}
+
+                  <PartyCalibrationCard calibration={party.party_calibration} />
 
                   {isMember && engineId ? (
                     <View testID="sheet-calibration">
