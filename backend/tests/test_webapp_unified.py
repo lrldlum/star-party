@@ -162,3 +162,13 @@ def test_starboard_brand_uses_app_icon():
     source = (repo / "mobile/src/Starboard.tsx").read_text()
     brand = source.split("function Brand()", 1)[1].split("\n}", 1)[0]
     assert 'src={assetRoot + "app-icon.png"}' in brand
+
+
+def test_desktop_starboard_has_no_violet_secondary_accent():
+    """QA D1: the Join a Party card and icons use the Starboard cyan, not the STARLINKED violet."""
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parents[1] / "app/static/starboard/starboard.css").read_text()
+    day = css.split("--sb-secondary:", 1)[1].split(";", 1)[0].strip()
+    assert day.lower().startswith("#21dce8")
+    assert "8b79f6" not in css.lower()

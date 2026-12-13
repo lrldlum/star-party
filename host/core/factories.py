@@ -70,30 +70,28 @@ def remembered_asiair_host(state) -> str | None:
 def point_puller_at(state, host: str) -> str:
     """After My Equipment verifies an ASIAIR, make the frame puller use it.
 
-    Returns "started", "retargeted", "kept" (already connected) or "off".
-    Never interrupts a connected puller: a pull in progress keeps going.
+    Returns "started", "retargeted", "switching" (connected to a different ASIAIR; it moves at the next
+    idle point, never mid-frame), "kept" (already on this device), "busy" (no worker could be started)
+    or "off". Success is only reported while a worker is alive.
     """
     block = (getattr(state, "config", None) or {}).get("asiair") or {}
     if block.get("enabled") is False:
         return "off"
     source = state.asiair
-    status = source.status()
-    if status.state == "connected":
-        return "kept"
     sink = getattr(state, "frame_sink", None)
     start = getattr(sink, "start", None)
     if callable(start):
         start()
-    running = status.state in {"searching", "reconnecting", "error"}
-    if running:
-        stop = getattr(source, "stop", None)
-        if callable(stop):
-            stop(timeout=3.0)
+    retarget = getattr(source, "retarget", None)
+    if callable(retarget):
+        result = retarget(host)
+        if result != "stopped":
+            return result
     source.start(sink, manual_host=host)
-    # A worker still inside a slow probe keeps its thread; give it the new address anyway.
-    if hasattr(source, "_manual_host"):
-        source._manual_host = host
-    return "retargeted" if running else "started"
+    running = getattr(source, "is_running", None)
+    if callable(running) and not running():
+        return "busy"
+    return "started"
 
 
 def load_network(config: dict, platform, port: int, *, stubs: bool = False):
