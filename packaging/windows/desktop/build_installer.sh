@@ -14,6 +14,7 @@ fi
 OVERLAY="$HERE/overlay"
 rm -rf "$OVERLAY"
 node overlay.js "$ROOT" "$OVERLAY"
+bash stage_calibration_deps.sh "$OVERLAY"
 git -C "$ROOT" rev-parse HEAD > "$OVERLAY/VERSION.txt"
 # sspilib only. smbprotocol, cryptography and pyspnego stay at the versions
 # already in the TUF package. --no-deps keeps this from upgrading them.

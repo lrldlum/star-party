@@ -303,6 +303,11 @@ def get_stack(stack_id: str, who: dict = Depends(current_member)):
     if ended:
         out["raw"] = s.raw_summary(closed_at, True)
     out["me"] = str(who["id"])  # the caller's member id: the phone shows only their own calibration notes
+    latest_light = next((sub for sub in reversed(s.m["subs"].values())
+                         if sub["member"] == out["me"] and sub["status"] == "accepted"), None)
+    latest_warning = (latest_light or {}).get("calibration_warnings")
+    if latest_warning:
+        out["calibration_warnings"] = latest_warning
     return _public(out)
 
 
@@ -609,7 +614,7 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
             try:
                 profile = rig_snapshot_for(who, rig_id) if rig_id else None
                 rec = s.add_sub(who["id"], path, rig=s.rig_key(who["id"], rig, (profile or {}).get("rig_id")),
-                                filename=file.filename or "sub.fits", rig_profile=profile,
+                                filename=file.filename or "sub.fits", rig_profile=profile or who.get("rig_profile"),
                                 integrate_now=None if not background else False, upload_id=upload_id,
                                 content_sha=content_sha, frame_type=frame_type)
             except SessionError as exc:

@@ -1,3 +1,4 @@
+import { CalibrationPicker, manualKindsForRig, calibrationEndpoint, type Selection } from "../../src/CalibrationPicker";
 // Upload from ASIAIR: a guided wizard. Connect → Location → Area → Pick subs → Flats? → Darks/biases? → Confirm → Join.
 // The last step joins the party and starts the upload in the background (src/asiair/rn/controller), then
 // opens the party's live view; the upload pill follows the user around the app.
@@ -22,6 +23,14 @@ function UploadWizard() {
   const router = useRouter();
   const { party, name, host, rig } = useLocalSearchParams<{ party?: string; name?: string; host?: string; rig?: string }>();
   const s = useAsiair();
+  const [rigId, setRigId] = useState<number | undefined>(rig ? Number(rig) : undefined);
+  const [manual, setManual] = useState<Selection[]>([]);
+  useEffect(() => {
+    if (!rig) api("/api/me/rigs").then(({ rigs }) => setRigId(rigs.find((item: { is_default: boolean }) => item.is_default)?.id)).catch(() => {});
+  }, [rig]);
+  useEffect(() => {
+    if (rigId) api(calibrationEndpoint(rigId)).then((data) => setManual(data.selections)).catch(() => {});
+  }, [rigId]);
   const [stepIndex, setStepIndex] = useState(0);
   const [c, setC] = useState<WizardChoices>(emptyChoices);
   const [partyInfo, setPartyInfo] = useState<PartyChoice | null>(party ? { id: String(party), label: name ? String(name) : `Party ${party}` } : null);
@@ -47,7 +56,13 @@ function UploadWizard() {
   const chosen = useMemo(() => pickedSubs(s.groups, c), [s.groups, c]);
   // Same function and same lights as startUploadJob, so these counts are exactly what gets uploaded.
   const plan = useMemo(() => calibrationPlan(s.calibration, chosen, { flats: true, darks: true }), [s.calibration, chosen]);
-  const counts = plan.counts;
+  const manualKinds = manualKindsForRig(manual);
+  const counts = { ...plan.counts,
+    flatCount: manualKinds.includes("flat") ? 0 : plan.counts.flatCount,
+    darkFlatCount: manualKinds.includes("darkflat") ? 0 : plan.counts.darkFlatCount,
+    darkCount: manualKinds.includes("dark") ? 0 : plan.counts.darkCount,
+    biasCount: manualKinds.includes("bias") ? 0 : plan.counts.biasCount,
+  };
   const found = { flat: s.calibration.flat.length, dark: s.calibration.dark.length, bias: s.calibration.bias.length, darkflat: s.calibration.darkflat?.length ?? 0 };
   const ok = canAdvance(step, c, { connected: s.phase === "connected" && !s.listing, sources: s.sources });
   const lightCount = chosen.length;
@@ -82,7 +97,7 @@ function UploadWizard() {
     setBusy(true);
     setError("");
     try {
-      await asiair.startUploadJob({ partyId: partyInfo.id, partyName: partyInfo.name ?? (name ? String(name) : undefined), rigId: rig ? Number(rig) : null,
+      await asiair.startUploadJob({ partyId: partyInfo.id, partyName: partyInfo.name ?? (name ? String(name) : undefined), rigId, manualKinds,
         sourceKeys: c.sourceKeys, lights: chosen, flats: !!c.flats, darks: !!c.darks });
       // The upload runs on its own; go watch the party. Back from there returns here.
       router.push({ pathname: "/party/[id]", params: { id: partyInfo.id } });
@@ -127,7 +142,9 @@ function UploadWizard() {
 
         {step === "flats" ? (
           <>
-            <Text style={styles.muted}>{found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
+            {Platform.OS === "web" && <CalibrationPicker rigId={rigId} kinds={["flat", "darkflat"]} lights={chosen}
+              initialFilter={chosen[0]?.meta.filter} onChange={setManual} />}
+            <Text style={styles.muted}>{manualKinds.includes("flat") ? "Only saved frames matching each filter apply. Missing types are skipped." : found.flat ? `${found.flat} flat frames in the Flat folder; the newest ${counts.flatCount}${counts.flatCount < found.flat ? ` (of ${found.flat})` : ""} matching your subs' filter go up after your lights.` : "No flat frames found on this ASIAIR."} Flats even out vignetting and dust in the shared master.</Text>
             {flatDarkLines(counts.darkFlatCount) ? (
               <View style={styles.fdBlock} testID="wizard-flat-darks">
                 <Text style={styles.fdMain} numberOfLines={1}>{flatDarkLines(counts.darkFlatCount)!.main}</Text>
@@ -140,7 +157,9 @@ function UploadWizard() {
 
         {step === "darks" ? (
           <>
-            <Text style={styles.muted}>{found.dark} darks and {found.bias} biases in the Dark and Bias folders. {counts.darkCount} darks{counts.darkCount < found.dark ? ` (of ${found.dark})` : ""} and {counts.biasCount} biases{counts.biasCount < found.bias ? ` (of ${found.bias})` : ""} go up (at most {CALIBRATION_PER_KIND} of each, darks matching your subs' exposure, newest first), after your lights, in the background, so Live view starts right away. They remove hot pixels and sensor glow.</Text>
+            {Platform.OS === "web" && <CalibrationPicker rigId={rigId} kinds={["dark", "bias"]} lights={chosen}
+              initialFilter={chosen[0]?.meta.filter} onChange={setManual} />}
+            {manual.length ? <Text style={styles.muted}>Only saved frames matching each filter apply. Missing types are skipped.</Text> : <Text style={styles.muted}>{found.dark} darks and {found.bias} biases in the Dark and Bias folders. {counts.darkCount} darks{counts.darkCount < found.dark ? ` (of ${found.dark})` : ""} and {counts.biasCount} biases{counts.biasCount < found.bias ? ` (of ${found.bias})` : ""} go up (at most {CALIBRATION_PER_KIND} of each, darks matching your subs' exposure, newest first), after your lights, in the background, so Live view starts right away. They remove hot pixels and sensor glow.</Text>}
             <YesNo value={c.darks} onChange={(v) => setC({ ...c, darks: v })} />
           </>
         ) : null}
@@ -148,7 +167,8 @@ function UploadWizard() {
         {step === "confirm" ? (
           <View style={styles.card} testID="wizard-summary">
             {summaryLines(c, { sources: s.sources, ...counts, pickedCount: chosen.length, offeredCount: offered.length }).map((l) => <Text key={l} style={styles.stepTitle}>{l}</Text>)}
-            <Text style={styles.mutedSmall}>Nothing is uploaded until you join the party.</Text>
+            {!!manual.length && <Text style={styles.mutedSmall}>Saved manual selections are applied for their matching rig and filters.</Text>}
+            <Text style={styles.mutedSmall}>Light transfers begin when you join the party.</Text>
           </View>
         ) : null}
 

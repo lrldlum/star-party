@@ -375,3 +375,17 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-radius-ticks { display: flex; justify-content: space-between; color: var(--sb-muted); font-size: 12px; }
 .sb-location { margin-top: 8px; }
 .sb-party-panel select + .sb-button { margin-top: 12px; }
+
+/* Keep calibration selections legible through the desktop's red-channel filter. */
+html.night [data-testid="calibration-selected-choice"] {
+  border-color: var(--sb-primary) !important;
+}
+html.night [data-testid="calibration-selected-choice"] > *,
+html.night [data-testid="rig-calibration-back"] > * {
+  color: var(--sb-primary) !important;
+}
+html.night [data-testid="calibration-save"] {
+  background-color: var(--sb-primary) !important;
+  border-color: var(--sb-primary) !important;
+}
+html.night [data-testid="calibration-save"] > * { color: var(--sb-on-primary) !important; }
