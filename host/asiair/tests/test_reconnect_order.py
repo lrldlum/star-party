@@ -89,6 +89,49 @@ def test_drop_retries_the_last_ip_then_the_next_resolved_ip(tmp_path):
     assert transport.connects.index(current) < transport.connects.index(moved)
 
 
+def test_progress_after_a_drop_restarts_the_next_delay_at_the_base(tmp_path):
+    source = create_source(
+        dict(FAST, manual_host="192.0.2.10", manual_only=True, backoff_s=[8, 16, 30]),
+        FakePlatform(),
+        tmp_path / "data",
+        tmp_path,
+    )
+    source._share_name = "EMMC Images"
+    source._nap = lambda _seconds: False
+    planned = []
+    update = source._update
+
+    def watch(**fields):
+        if fields.get("state") == "reconnecting":
+            planned.append(fields.get("next_retry_in_s"))
+        update(**fields)
+
+    source._update = watch
+
+    class Link:
+        def _login(self):
+            return None
+
+        def open_share(self, _name):
+            return object()
+
+    class Transport:
+        def connect(self, _host, _port):
+            return Link()
+
+    source._transport = Transport()
+    source._on_link(resume=True)
+    source._on_link(resume=True)
+    assert planned[:2] == [8, 16]
+    source._note_read_progress("light.fit", 4096, 8192)
+    assert source._attempt == 0
+    assert source.status().reconnect_attempt == 0
+    assert source.status().next_retry_in_s is None
+    source._on_link(resume=True)
+    assert planned[2] == 8
+    assert source._backoff_delay() == 8
+
+
 def test_reconnect_sentence_uses_the_countdown():
     snap = AsiairStatus(state="reconnecting", next_retry_in_s=9, reconnect_attempt=1)
     assert snap.state == "reconnecting"

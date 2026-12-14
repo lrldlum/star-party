@@ -767,7 +767,7 @@ class AsiairSourceImpl:
             return current.open_rb(item.path)
 
         def on_progress(got: int, total: int) -> None:
-            self._update(current_file=item.name, current_bytes=got, current_total=total)
+            self._note_read_progress(item.name, got, total)
 
         def retry(seconds: float) -> bool:
             if self._folder_mode:
@@ -873,6 +873,13 @@ class AsiairSourceImpl:
         self._seen.remember(share_name, item.path, stable.size, stable.mtime_ns, copied.sha256)
         self._discard(spool, meta)
         self._update(last_error=None, current_file=None, current_bytes=0, current_total=0, state="connected")
+
+    def _note_read_progress(self, name: str, got: int, total: int) -> None:
+        """Bytes arrived. A resumed read that moves starts the next drop at the base delay."""
+        self._update(current_file=name, current_bytes=got, current_total=total)
+        if got > 0 and self._attempt:
+            self._attempt = 0
+            self._update(reconnect_attempt=0, next_retry_in_s=None)
 
     def _reopen(self) -> None:
         """Reconnect and keep the spool. The next read continues from the last byte."""

@@ -44,14 +44,46 @@ function missingRuntime(candidates) {
     "This installer does not include the Python runtime or CUDA. Unzip the host package there, then open Star Party again.";
 }
 
-function lookupRuntime(env, runtimeFile, exists) {
+function hostPath(file) {
+  return String(file || "").replace(/[\\/]+/g, nodePath.sep);
+}
+
+function copyRuntimeTree(from, to) {
+  const srcRoot = hostPath(from);
+  const destRoot = hostPath(to);
+  fs.mkdirSync(destRoot, { recursive: true });
+  for (const name of fs.readdirSync(srcRoot)) {
+    if (PRESERVE_DIRS.has(name.toLowerCase())) continue;
+    const abs = nodePath.join(srcRoot, name);
+    const dest = nodePath.join(destRoot, name);
+    if (fs.statSync(abs).isDirectory()) copyRuntimeTree(abs, dest);
+    else fs.copyFileSync(abs, dest);
+  }
+}
+
+function seedRuntime(destination, donors, exists, copy) {
+  if (findRuntime([destination], exists)) return String(destination).replace(/[\\/]+$/, "").replace(/\//g, "\\");
+  const donor = findRuntime(donors || [], exists);
+  if (!donor || donor.replace(/\//g, "\\").toLowerCase() === String(destination).replace(/\//g, "\\").toLowerCase()) return null;
+  (copy || copyRuntimeTree)(donor, destination);
+  return findRuntime([destination], exists);
+}
+
+function lookupRuntime(env, runtimeFile, exists, options) {
   const plan = isolationPlan(env);
   const folders = runtimeCandidates({
     envRuntime: plan.env.STARPARTY_RUNTIME,
     runtimeFile,
     isolated: plan.isolated,
   });
-  const dir = findRuntime(folders, exists);
+  let dir = findRuntime(folders, exists);
+  const copy = options && options.copy;
+  if (!dir && copy && folders[0]) {
+    const donors = [];
+    if (options.bundled) donors.push(options.bundled);
+    if (plan.isolated) donors.push(...runtimeCandidates({ runtimeFile, isolated: false }));
+    dir = seedRuntime(folders[0], donors, exists, copy);
+  }
   return { dir, message: dir ? "" : missingRuntime(folders) };
 }
 
@@ -415,6 +447,8 @@ module.exports = {
   OVERLAY_FILES,
   MISSING_RUNTIME,
   lookupRuntime,
+  seedRuntime,
+  copyRuntimeTree,
   OLD_HOST,
   joinWin,
   installation,

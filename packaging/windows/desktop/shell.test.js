@@ -227,8 +227,10 @@ test("Test setup and removal require the exact directory suffix and clean only T
   assert.ok(guard.includes('StrCpy $1 $0 "" -' + suffix.length));
   assert.ok(guard.includes('StrCmp $1 "' + suffix + '" +2\n    Abort'));
   const removal = nsi.split('Section "Uninstall"')[1];
-  assert.match(removal, /!if \$\{STARPARTY_TEST\} == 1\s+RMDir \/r "\$LOCALAPPDATA\\StarPartyTestData"\s+!endif/);
-  assert.deepEqual(removal.match(/RMDir \/r .*/g), [
-    'RMDir /r "$LOCALAPPDATA\\StarPartyTestData"', 'RMDir /r "$INSTDIR"',
-  ]);
+  assert.match(nsi, /WriteRegStr HKCU "\$\{UNKEY\}" "DisplayVersion" "\$\{APPVERSION\}"/);
+  assert.match(removal, /MessageBox MB_YESNO\|MB_DEFBUTTON2/);
+  assert.match(removal, /IfSilent test_data_keep/);
+  assert.match(removal, /StrCmp \$2 "\/DELETEDATA" test_data_delete/);
+  assert.match(removal, /RMDir \/r "\$LOCALAPPDATA\\StarPartyTestData"/);
+  assert.match(removal, /RMDir \/r "\$INSTDIR"/);
 });

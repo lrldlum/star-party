@@ -110,7 +110,10 @@ function lookupRuntime() {
   try {
     fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
   } catch { /* the default folder is enough */ }
-  return runtime.lookupRuntime(process.env, fromFile, fs.existsSync);
+  return runtime.lookupRuntime(process.env, fromFile, fs.existsSync, {
+    copy: runtime.copyRuntimeTree,
+    bundled: path.join(path.dirname(process.execPath), "runtime"),
+  });
 }
 
 function listOverlay(dir, prefix, out) {

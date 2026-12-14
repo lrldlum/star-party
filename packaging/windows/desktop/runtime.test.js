@@ -241,6 +241,47 @@ test("test shortcut isolates host and Electron before acquiring the instance loc
   assert.match(installer, /STARPARTY_TEST\} == 1\s+FileOpen .*starparty\.test/);
 });
 
+test("first launch copies a donor runtime into an empty folder and leaves the donor unchanged", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-seed-"));
+  const donor = path.join(root, "real");
+  const dest = path.join(root, "StarPartyTestData", "runtime");
+  fs.mkdirSync(path.join(donor, "python"), { recursive: true });
+  fs.mkdirSync(path.join(donor, "data", "stacks"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "launch_host.py"), "print(1)\n");
+  fs.writeFileSync(path.join(donor, "python", "python.exe"), "py");
+  fs.writeFileSync(path.join(donor, "data", "stacks", "keep.txt"), "frames\n");
+  const exists = (file) => fs.existsSync(String(file).replace(/\\/g, path.sep));
+  const found = runtime.seedRuntime(dest, [donor], exists, runtime.copyRuntimeTree);
+  assert.equal(fs.readFileSync(path.join(dest, "launch_host.py"), "utf8"), "print(1)\n");
+  assert.equal(fs.readFileSync(path.join(dest, "python", "python.exe"), "utf8"), "py");
+  assert.equal(fs.existsSync(path.join(dest, "data")), false);
+  assert.equal(fs.readFileSync(path.join(donor, "data", "stacks", "keep.txt"), "utf8"), "frames\n");
+  assert.ok(found);
+  assert.equal(exists(path.join(found.replace(/\\/g, path.sep), "launch_host.py")), true);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("an empty test runtime is seeded from the real host and the real host is not the launch path", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-seed-lookup-"));
+  const donor = path.join(root, "host");
+  const data = path.join(root, "StarPartyTestData");
+  fs.mkdirSync(path.join(donor, "python"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "launch_host.py"), "ok\n");
+  fs.writeFileSync(path.join(donor, "python", "python.exe"), "py");
+  const exists = (file) => fs.existsSync(String(file).replace(/\\/g, path.sep));
+  const { dir } = runtime.lookupRuntime(
+    { STARPARTY_USER_DATA: data },
+    donor,
+    exists,
+    { copy: runtime.copyRuntimeTree },
+  );
+  const expected = path.win32.join(data, "runtime");
+  assert.equal(dir.replace(/\//g, "\\").toLowerCase(), expected.toLowerCase());
+  assert.equal(fs.readFileSync(path.join(donor, "launch_host.py"), "utf8"), "ok\n");
+  assert.equal(fs.readFileSync(path.join(data, "runtime", "launch_host.py"), "utf8"), "ok\n");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test("missing test runtime names only the folders actually probed", () => {
   const checked = [];
   const { dir, message } = runtime.lookupRuntime(

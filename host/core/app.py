@@ -1088,6 +1088,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _stamp_party_start(state)
         _save_party_config(state, body.name, body.target)
         _push_import(state)
+        sink = getattr(state, "frame_sink", None)
+        drain = getattr(sink, "_drain", None)
+        if callable(drain):
+            drain()
         return {"party": _party_view(state)}
 
     @app.post("/host/api/party/end")

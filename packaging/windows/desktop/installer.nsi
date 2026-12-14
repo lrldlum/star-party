@@ -27,6 +27,7 @@ ManifestDPIAware true
   !define INSTALLROOT "$LOCALAPPDATA\StarParty"
   !define OUTNAME "StarPartySetup.exe"
 !endif
+!define APPVERSION "1.0.1.1"
 
 Name "${APPNAME}"
 OutFile "${OUTNAME}"
@@ -73,13 +74,13 @@ UninstallIcon "starparty.ico"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "1.0.1.1"
-VIFileVersion "1.0.1.1"
+VIProductVersion "${APPVERSION}"
+VIFileVersion "${APPVERSION}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME}"
 VIAddVersionKey "CompanyName" "Star Party"
 VIAddVersionKey "LegalCopyright" "Star Party"
-VIAddVersionKey "FileVersion" "1.0.1.1"
+VIAddVersionKey "FileVersion" "${APPVERSION}"
 
 Section "Install"
   ; Upgrade in place for this user. Frames stay under %LOCALAPPDATA%\StarPartyHost.
@@ -108,6 +109,7 @@ Section "Install"
   WriteRegStr HKCU "${REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${REGKEY}" "AppUserModelID" "${APPID}"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APPNAME}"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${APPVERSION}"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\starparty.ico"
   WriteRegStr HKCU "${UNKEY}" "Publisher" "Star Party"
@@ -129,7 +131,21 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNKEY}"
   DeleteRegKey HKCU "${REGKEY}"
   !if ${STARPARTY_TEST} == 1
-    RMDir /r "$LOCALAPPDATA\StarPartyTestData"
+    ; /S keeps StarPartyTestData. /DELETEDATA removes it. A prompt defaults to keep.
+    StrCpy $0 $CMDLINE
+    StrCpy $1 0
+    test_data_scan:
+      StrCmp $0 "" test_data_prompt
+      StrCpy $2 $0 11
+      StrCmp $2 "/DELETEDATA" test_data_delete
+      StrCpy $0 $0 "" 1
+      Goto test_data_scan
+    test_data_prompt:
+      IfSilent test_data_keep
+      MessageBox MB_YESNO|MB_DEFBUTTON2 "Delete Star Party Test data (about 3 GB) in $LOCALAPPDATA\StarPartyTestData?$\n$\nNo keeps it." IDYES test_data_delete IDNO test_data_keep
+    test_data_delete:
+      RMDir /r "$LOCALAPPDATA\StarPartyTestData"
+    test_data_keep:
   !endif
   RMDir /r "$INSTDIR"
 SectionEnd
