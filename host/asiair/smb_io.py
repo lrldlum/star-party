@@ -7,6 +7,7 @@ directory listing already carries size and mtime.
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 import logging
 import socket
 import threading
@@ -24,6 +25,33 @@ log = logging.getLogger("host.asiair")
 # On the TUF a 52 MB sub stopped at exactly 6 MiB (six 1 MiB reads) and a direct
 # read was still waiting after 15 minutes, while a directory listing took 1.3 s.
 READ_STALL_S = 12.0
+CLOSE_S = 0.5
+SESSION_S = 12.0
+
+
+def bounded(call, seconds, operation):
+    """Never wait for an SMB worker after its deadline, including at shutdown."""
+    result = Future()
+
+    def run():
+        try:
+            result.set_result(call())
+        except BaseException as exc:
+            result.set_exception(exc)
+
+    worker = threading.Thread(target=run, name="asiair-" + operation, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if not result.done():
+        raise SmbTimeoutError(f"ASIAIR {operation} timed out")
+    return result.result()
+
+
+def close_bounded(close):
+    try:
+        bounded(close, CLOSE_S, "close")
+    except Exception as exc:
+        log.warning("ASIAIR close failed (%s)", type(exc).__name__)
 
 
 def _unc(host: str, share: str, path: str) -> str:
@@ -37,7 +65,7 @@ def drop_smb_cache(host: str | None, port: int, cache: dict | None = None) -> No
     delete = getattr(smbclient, "delete_session", None)
     if delete is not None and host:
         try:
-            delete(host, port=port, connection_cache=cache)
+            delete(host, port=port, connection_cache=cache, timeout=CLOSE_S)
         except Exception as exc:
             log.warning("SMB session drop failed: %s", exc)
     reset = getattr(smbclient, "reset_connection_cache", None)
@@ -123,6 +151,7 @@ class SmbSession:
             "require_signing": options["require_signing"],
             "auth_protocol": options["auth_protocol"],
             "connection_cache": self._cache,
+            "connection_timeout": 8,
         }
         try:
             register(self.host, require_secure_negotiate=options["require_secure_negotiate"], **base)
@@ -142,7 +171,7 @@ class SmbSession:
                 self._ready = True
                 return
             try:
-                self._call_register(register, options)
+                bounded(lambda: self._call_register(register, options), SESSION_S, "login")
             except SMBAuthenticationError as exc:
                 raise SmbLoginError("SMB login failed") from exc
             except Exception as exc:
@@ -162,17 +191,17 @@ class SmbSession:
             restore_guest_negotiate(previous)
 
     def close(self) -> None:
-        key = f"{self.host.lower()}:{self.port}"
-        conn = self._cache.pop(key, None)
         cache = self._cache
         self._cache = {}
         self._ready = False
-        drop_smb_cache(self.host, self.port, cache)
-        if conn is not None:
-            try:
-                conn.disconnect(close=True, timeout=0.5)
-            except Exception as exc:
-                log.warning("SMB disconnect failed: %s", exc)
+
+        def disconnect():
+            # Do not send SMB LOGOFF or wait for a reply from a dead device.
+            for conn in list(cache.values()):
+                conn.disconnect(close=False, timeout=CLOSE_S)
+
+        if cache:
+            close_bounded(disconnect)
 
     def matching_shares(self, names: list[str]) -> list[str]:
         self._login()
@@ -220,6 +249,12 @@ class SmbShare:
         self._session._login()
         previous = apply_guest_negotiate(False)
         try:
+            return bounded(lambda: self._list(path), SESSION_S, "listing")
+        finally:
+            restore_guest_negotiate(previous)
+
+    def _list(self, path):
+        try:
             handle = smbclient.scandir(self._path(path), **self._session.kwargs())
             out: list[DirEnt] = []
             try:
@@ -235,20 +270,18 @@ class SmbShare:
         except Exception as exc:
             raise_translated(exc)
             raise
-        finally:
-            restore_guest_negotiate(previous)
 
     def open_rb(self, path: str):
         self._session._login()
         previous = apply_guest_negotiate(False)
         try:
-            raw = smbclient.open_file(
+            raw = bounded(lambda: smbclient.open_file(
                 self._path(path),
                 mode="rb",
                 share_access="rwd",
                 buffering=0,
                 **self._session.kwargs(),
-            )
+            ), SESSION_S, "open")
         except Exception as exc:
             raise_translated(exc)
             raise
@@ -312,10 +345,7 @@ class DeadlineReader:
     def close(self) -> None:
         closer = getattr(self.raw, "close", None)
         if closer is not None:
-            try:
-                closer()
-            except Exception:
-                pass
+            close_bounded(closer)
 
     def __enter__(self):
         return self

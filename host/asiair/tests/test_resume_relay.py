@@ -5,12 +5,13 @@ import random
 import socket
 import socketserver
 import threading
+import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 
-from host.asiair import create_source
+from host.asiair import create_source, smb_io
 from host.asiair.settle import StableFile
 from host.asiair.share import DirShare
 from host.asiair.smb_io import DeadlineReader
@@ -19,7 +20,7 @@ from host.asiair.tests.support import FAST, FakeClock, FakePlatform, FakeTranspo
 
 @contextmanager
 def serve(handler):
-    with socketserver.TCPServer(("localhost", 0), handler) as server:
+    with socketserver.ThreadingTCPServer(("localhost", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever, args=(0.05,))
         thread.start()
         try:
@@ -30,7 +31,8 @@ def serve(handler):
 
 
 @pytest.mark.parametrize("stall", [False, True], ids=["disconnect", "silent-stall"])
-def test_relay_drops_at_six_mib_and_resumes_once(tmp_path, stall):
+@pytest.mark.parametrize("outage", [None, "blackhole", "hard-down"])
+def test_relay_drops_at_six_mib_and_resumes_once(tmp_path, stall, outage, monkeypatch, caplog):
     path = tmp_path / "Light_test.fit"
     size = write_fits(path, naxis1=6248, naxis2=4176)
     # Vary the payload so a shifted or repeated chunk changes the digest.
@@ -108,7 +110,35 @@ def test_relay_drops_at_six_mib_and_resumes_once(tmp_path, stall):
     restored = threading.Event()
     share = Share(tmp_path)
     host = "192.0.2.11"
-    transport = FakeTransport({host: HostBox({"EMMC Images": share})})
+    moved = "198.51.100.24"
+    attempts = []
+    accepted = []
+    release = threading.Event()
+
+    class Blackhole(socketserver.BaseRequestHandler):
+        def handle(self):
+            accepted.append(True)
+            release.wait(5)
+
+    connect = socket.create_connection
+
+    def route_smb(address, *args, **kwargs):
+        # Exercise real SMB negotiation without sending packets off this machine.
+        if address == (host, 445):
+            return connect(dead, *args, **kwargs)
+        return connect(address, *args, **kwargs)
+
+    class Transport(FakeTransport):
+        def connect(self, target, port):
+            attempts.append(target)
+            if outage and len(attempts) <= 2:
+                if outage == "blackhole":
+                    return smb_io.SmbSession(target)
+                raise OSError("host unreachable")
+            restored.set()
+            return super().connect(target, port)
+
+    transport = Transport({host: HostBox({"EMMC Images": share}), moved: HostBox({"EMMC Images": share})})
     source = create_source(dict(FAST, backoff_s=[0]), FakePlatform(), tmp_path / "data",
                            tmp_path / "root", transport=transport, clock=FakeClock())
     source._share = share
@@ -116,19 +146,41 @@ def test_relay_drops_at_six_mib_and_resumes_once(tmp_path, stall):
     source._sink = SimpleNamespace(accept=accept)
 
     source._address = host
+    if outage:
+        caplog.set_level("INFO", logger="host.asiair")
+        monkeypatch.setattr(smb_io, "SESSION_S", 0.25)
+        monkeypatch.setattr(smb_io, "CLOSE_S", 0.1)
+        monkeypatch.setattr(socket, "create_connection", route_smb)
+        source._cfg["backoff_s"] = [1, 2, 4]
+        source._conn = SimpleNamespace(close=lambda: release.wait(5))
+        source._locate = lambda: iter([host, moved] if attempts else [host])
+
     reopen = source._reopen
 
     def reconnect():
         assert not deliveries
         assert source._spool_paths("frame")[0].stat().st_size == cut
-        restored.set()
         reopen()
 
     source._reopen = reconnect
     item = SimpleNamespace(name=path.name, path=path.name)
     stable = StableFile(size, path.stat().st_mtime_ns)
-    with serve(Origin) as origin, serve(Relay) as relay:
-        source._pull(item, stable, "frame")
+    with serve(Origin) as origin, serve(Relay) as relay, serve(Blackhole) as dead:
+        started = time.monotonic()
+        try:
+            source._pull(item, stable, "frame")
+        finally:
+            release.set()
+        if outage:
+            assert time.monotonic() - started < 5
+            assert attempts == [host, host, moved]
+            assert len(accepted) == (2 if outage == "blackhole" else 0)
+            history = [s for s in source.status_history if s.state == "reconnecting"]
+            assert [s.next_retry_in_s for s in history if s.next_retry_in_s] == [1, 2, 1, 4, 3, 2, 1]
+            for n in (1, 2, 3):
+                assert f"ASIAIR reconnect attempt {n}" in caplog.messages
+            assert source.status().address == moved
+            assert source.status().next_retry_in_s is None
         assert offsets == [0, cut]
         source._pull(item, stable, "frame")
     assert deliveries == [(size, expected, expected)]
