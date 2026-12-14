@@ -83,14 +83,14 @@ function joinData(dir, name) {
 
 function installation(testBuild, env, local, appId) {
   if (!testBuild) return { name: "Star Party", id: appId, env };
-  // Preserve explicitly configured QA copies. A shortcut launch must never
-  // inherit a production runtime, home or fixed host port.
-  const settings = String(env.STARPARTY_USER_DATA || "").trim() ? env : {
+  // Only the QA data root may redirect the Test build's writable paths.
+  const root = String(env.STARPARTY_USER_DATA || "").trim();
+  const settings = {
     ...env,
-    STARPARTY_USER_DATA: nodePath.win32.join(local, "StarPartyTestData"),
+    STARPARTY_USER_DATA: root || nodePath.win32.join(local, "StarPartyTestData"),
     STARPARTY_HOME: "",
     STARPARTY_RUNTIME: "",
-    STARPARTY_PORT: "0",
+    STARPARTY_PORT: root ? env.STARPARTY_PORT : "0",
   };
   return { name: "Star Party Test", id: appId + ".test", env: isolationPlan(settings).env };
 }

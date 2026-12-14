@@ -35,12 +35,24 @@ InstallDirRegKey HKCU "${REGKEY}" "InstallDir"
 
 SetCompressor /SOLID lzma
 
+!macro GuardTestDirectory
+  !if ${STARPARTY_TEST} == 1
+    GetFullPathName $0 "$INSTDIR"
+    StrCpy $1 $0 "" -14
+    StrCmp $1 "\StarPartyTest" +2
+    Abort "Test installation directory must end in \StarPartyTest"
+    StrCpy $INSTDIR $0
+  !endif
+!macroend
+
 Function .onInit
   SetShellVarContext current
+  !insertmacro GuardTestDirectory
 FunctionEnd
 
 Function un.onInit
   SetShellVarContext current
+  !insertmacro GuardTestDirectory
 FunctionEnd
 BrandingText "Star Party"
 Icon "starparty.ico"
@@ -106,5 +118,8 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\${LINKNAME}"
   DeleteRegKey HKCU "${UNKEY}"
   DeleteRegKey HKCU "${REGKEY}"
+  !if ${STARPARTY_TEST} == 1
+    RMDir /r "$LOCALAPPDATA\StarPartyTestData"
+  !endif
   RMDir /r "$INSTDIR"
 SectionEnd

@@ -252,3 +252,18 @@ test("missing test runtime names only the folders actually probed", () => {
   assert.ok(message.includes("C:\\QA Copy\\runtime"));
   assert.ok(!message.includes(runtime.DEFAULT_RUNTIME));
 });
+
+test("Test build ignores inherited writable paths with an explicit QA root", () => {
+  const root = "D:\\QA";
+  for (const inherited of [
+    { STARPARTY_HOME: ROOT },
+    { STARPARTY_RUNTIME: ROOT },
+    { STARPARTY_HOME: ROOT, STARPARTY_RUNTIME: ROOT },
+  ]) {
+    const env = { STARPARTY_USER_DATA: root, ...inherited };
+    const copy = runtime.installation(true, env, "local", "app");
+    assert.equal(copy.env.STARPARTY_HOME, path.win32.join(root, "home"));
+    assert.equal(copy.env.STARPARTY_RUNTIME, path.win32.join(root, "runtime"));
+    assert.equal(runtime.installation(false, env, "local", "app").env, env);
+  }
+});

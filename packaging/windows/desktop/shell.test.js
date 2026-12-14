@@ -214,3 +214,21 @@ test("a test install cannot re-point or delete the real shortcuts", () => {
   assert.equal(/Delete "\$DESKTOP\\Star Party\.lnk"/.test(nsi), false);
   assert.equal(/DeleteRegKey HKCU "Software\\Star Party"/.test(nsi), false);
 });
+
+test("Test setup and removal require the exact directory suffix and clean only Test data", () => {
+  const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
+  for (const name of [".onInit", "un.onInit"]) {
+    const init = nsi.split("Function " + name)[1].split("FunctionEnd")[0];
+    assert.match(init, /!insertmacro GuardTestDirectory/);
+  }
+  const guard = nsi.split("!macro GuardTestDirectory")[1].split("!macroend")[0];
+  const suffix = "\\StarPartyTest";
+  assert.ok(guard.includes('!if ${STARPARTY_TEST} == 1'));
+  assert.ok(guard.includes('StrCpy $1 $0 "" -' + suffix.length));
+  assert.ok(guard.includes('StrCmp $1 "' + suffix + '" +2\n    Abort'));
+  const removal = nsi.split('Section "Uninstall"')[1];
+  assert.match(removal, /!if \$\{STARPARTY_TEST\} == 1\s+RMDir \/r "\$LOCALAPPDATA\\StarPartyTestData"\s+!endif/);
+  assert.deepEqual(removal.match(/RMDir \/r .*/g), [
+    'RMDir /r "$LOCALAPPDATA\\StarPartyTestData"', 'RMDir /r "$INSTDIR"',
+  ]);
+});
