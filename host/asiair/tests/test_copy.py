@@ -146,3 +146,13 @@ class _Marked:
 
     def __exit__(self, *args):
         return None
+
+
+@pytest.mark.parametrize("position", [0, None])
+def test_resume_never_appends_from_an_unusable_cursor(tmp_path, position):
+    partial = tmp_path / "frame.part"
+    partial.write_bytes(b"first")
+    remote = object() if position is None else type("WrongOffset", (), {"seek": lambda self, n: position})()
+    with pytest.raises(SmbLinkError, match="resume"):
+        pull_resumable(lambda: remote, partial, size=10, link_retries=0)
+    assert partial.read_bytes() == b"first"

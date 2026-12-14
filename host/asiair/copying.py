@@ -133,8 +133,16 @@ def _copy_once(open_remote, spool: Path, size: int, tuner: ReadTuner, on_progres
     if have > size:
         spool.unlink()
         have = 0
+    if have and have == size:
+        return
+    try:
+        remote = open_remote()
+    except OSError as exc:
+        link = as_link(exc)
+        if link is None or link is exc:
+            raise
+        raise link from exc
     mode = "ab" if have else "wb"
-    remote = open_remote()
     try:
         local = spool.open(mode)
     except Exception:
@@ -146,8 +154,15 @@ def _copy_once(open_remote, spool: Path, size: int, tuner: ReadTuner, on_progres
                 pass
         raise
     try:
-        if have and hasattr(remote, "seek"):
-            remote.seek(have)
+        if have:
+            try:
+                position = remote.seek(have)
+                if hasattr(remote, "tell"):
+                    position = remote.tell()
+            except (AttributeError, OSError) as exc:
+                raise SmbLinkError("Could not resume the remote read") from exc
+            if position is not None and position != have:
+                raise SmbLinkError("Remote read resumed at the wrong offset")
         got = have
         while got < size:
             if stop and stop():
@@ -168,6 +183,8 @@ def _copy_once(open_remote, spool: Path, size: int, tuner: ReadTuner, on_progres
                 raise SmbLinkError("empty read")
             if not chunk:
                 break
+            if len(chunk) > chunk_n:
+                raise SmbLinkError("Remote read exceeded the requested chunk")
             local.write(chunk)
             got += len(chunk)
             tuner.on_success(len(chunk))
