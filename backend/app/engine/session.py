@@ -826,7 +826,10 @@ class StackSession:
         return self.autocal_rig(member_id, rig)
 
     def autocal_rig(self, member_id: str, rig: str) -> dict:
-        return rig_report(self.m, str(member_id), rig, self.root)
+        report = rig_report(self.m, str(member_id), rig, self.root)
+        if self._has_picks(str(member_id), rig):
+            report["active"] = False
+        return report
 
     def _split_cal_kinds(self, member_id: str, rig: str, cal: CalibrationSet) -> tuple[set, set, int | None]:
         """Real master kinds versus synthetic kinds loaded into ``cal``. Synthetic never counts as real."""
@@ -1025,6 +1028,28 @@ class StackSession:
             self._choose_offset(cal, member_id, folder, light_meta)
         return cal
 
+    def _calibration_for_light(self, member, rig, path, profile, header=None):
+        from ..manual_calibration import apply_selections, metadata, root_for_profile
+        from .master_library import frame_meta
+
+        root = root_for_profile(member, profile)
+        if root and any(root.glob("*.fits")):
+            cal = CalibrationSet(manual=True)
+            _, applied, warnings = apply_selections(
+                cal, root, metadata(header if header is not None else fits.getheader(path)))
+            return cal, applied, set(), None, warnings
+        light = frame_meta(header) if header is not None else _light_meta(path)
+        cal = self._load_calibration(member, rig, light)
+        return cal, *self._split_cal_kinds(member, rig, cal), []
+
+    def _has_picks(self, member, rig):
+        from ..manual_calibration import root_for_profile
+        profile = next((r.get("rig_profile") for r in reversed(self.m["subs"].values())
+                        if r.get("member") == member and r.get("rig") == rig),
+                       (self.m["members"].get(member) or {}).get("rig"))
+        root = root_for_profile(member, profile)
+        return bool(root and any(root.glob("*.fits")))
+
     def _choose_offset(self, cal: CalibrationSet, member_id: str, folder: Path, light_meta: dict | None) -> None:
         from .master_library import match, provenance
         shape = tuple(cal.flat.shape)
@@ -1120,11 +1145,13 @@ class StackSession:
             if info.imagetyp != "light":
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
                 return self._store_sub(rec)
-            cal = self._load_calibration(member_id, rig, _light_meta(path))
+            cal, real_kinds, synth_kinds, autocal_gen, warnings = self._calibration_for_light(
+                member_id, rig, path, rec["rig_profile"], header=header)
+            if warnings:
+                rec["calibration_warnings"] = warnings
             is_cfa = data.ndim == 2 and bool(info.bayerpat)
             channel = classify_sub(info.filter_name, is_cfa=is_cfa, is_rgb=data.ndim == 3)
             rec["channel"] = channel
-            real_kinds, synth_kinds, autocal_gen = self._split_cal_kinds(member_id, rig, cal)
             hot = cal.hot_pixels is not None and bool(np.any(cal.hot_pixels))
             if data.ndim == 2 and (not cal.empty or hot):
                 data = cal.apply(data, info.exptime, bayer=is_cfa, inplace=True)
@@ -1140,7 +1167,7 @@ class StackSession:
                         rec["full_on_arrival"] = True  # had no kept raw before step 12: never redone on a later rebuild
                 if cal.last_offset:
                     rec["offset"] = cal.last_offset
-            if data.ndim == 2 and LiveParams.from_dict(self.m["live"]).cosmetic:
+            if data.ndim == 2 and not cal.manual and LiveParams.from_dict(self.m["live"]).cosmetic:
                 data, fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
                 rec["cosmetic_pixels"] = fixed
             rec["psf"] = _measure_psf(data, is_cfa, info)  # leaderboard stars (plan F5 / step 8); None if it fails
@@ -1372,13 +1399,16 @@ class StackSession:
         member_id = str(member_id)
         if self.frames_cleared():  # raw lights and caches are gone: nothing can be redone (masters are kept)
             return {"recalibrated": [], "skipped": [], "calibrated_with": [], "frames_cleared": True}
-        cal = self._load_calibration(member_id, rig)
-        real_have, synth_kinds, autocal_gen = self._split_cal_kinds(member_id, rig, cal)
+        manual = self._has_picks(member_id, rig)
+        if manual:
+            real_have, synth_kinds, autocal_gen = set(), set(), None
+        else:
+            cal = self._load_calibration(member_id, rig)
+            real_have, synth_kinds, autocal_gen = self._split_cal_kinds(member_id, rig, cal)
         have = real_have  # recorded on the sub as real masters only; synthetic kinds are separate
-        offset_cals: dict = {}  # light setup -> CalibrationSet with the offset chosen for it
         out = {"recalibrated": [], "skipped": [], "calibrated_with": sorted(have),
                "synthetic_with": sorted(synth_kinds)}
-        if not have and not synth_kinds:
+        if not manual and not have and not synth_kinds:
             return out
         masters_at = (self.m["calibration"].get(member_id, {}).get(rig) or {}).get("generation")
         ref = self.m.get("reference")
@@ -1388,6 +1418,8 @@ class StackSession:
                 return False
             if not self._raw_path(r["id"]).exists():
                 return False
+            if manual:
+                return True
             synth_stale = bool(synth_kinds) and (
                 set(r.get("synthetic_cal") or []) != synth_kinds or r.get("autocal_at") != autocal_gen)
             if synth_stale:
@@ -1421,7 +1453,7 @@ class StackSession:
             rec = dict(self.m["subs"][sid])
             tmp_files: list[Path] = []
             try:
-                data, _, info = load_fits(self._raw_path(sid))
+                data, header, info = load_fits(self._raw_path(sid))
                 _drop_file_cache(self._raw_path(sid))  # read once per pass: do not keep it in the page cache
                 if data.ndim != 2:
                     out["skipped"].append(sid)
@@ -1434,17 +1466,12 @@ class StackSession:
                 # written back), and the cache file replaces the old one only when the light is finished.
                 preempt_check()
                 is_cfa = bool(info.bayerpat)
-                use = cal
-                if cal.needs_offset:
-                    lm = _light_meta(self._raw_path(sid)) or {}
-                    k = (lm.get("camera"), lm.get("gain"), lm.get("offset"), lm.get("xbin"), lm.get("temp"))
-                    if k not in offset_cals:
-                        offset_cals[k] = self._load_calibration(member_id, rig, lm or None)
-                    use = offset_cals[k]
+                use, light_have, light_synth, light_autocal, warnings = self._calibration_for_light(
+                    member_id, rig, self._raw_path(sid), rec.get("rig_profile"), header=header)
                 data = use.apply(data, info.exptime, bayer=is_cfa, inplace=True)
                 rec["offset"] = use.last_offset
                 preempt_check()
-                if live.cosmetic:
+                if not use.manual and live.cosmetic:
                     data, _fixed = cosmetic_correct(data, cfa=is_cfa, inplace=True)
                     preempt_check()
                 bin_factor = int(self.m["live"].get("bin_factor", 1))
@@ -1506,13 +1533,17 @@ class StackSession:
                     f.unlink(missing_ok=True)
             with self._locked():
                 r = self.m["subs"][sid]
-                r.update(calibrated=sorted(have), normalization=norm.to_dict(), weight=float(weight),
+                r.update(calibrated=sorted(light_have), normalization=norm.to_dict(), weight=float(weight),
                          star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,
                          noise_ref_units=float(sigma_eq), recalibrated_at=_now(),
                          recal_gen=masters_at if have else autocal_gen)
-                if synth_kinds:
-                    r["synthetic_cal"] = sorted(synth_kinds)
-                    r["autocal_at"] = autocal_gen
+                if warnings:
+                    r["calibration_warnings"] = warnings
+                else:
+                    r.pop("calibration_warnings", None)
+                if light_synth:
+                    r["synthetic_cal"] = sorted(light_synth)
+                    r["autocal_at"] = light_autocal
                 else:
                     r.pop("synthetic_cal", None)
                     r.pop("autocal_at", None)
@@ -1521,7 +1552,9 @@ class StackSession:
                 else:
                     r.pop("offset", None)
                 r.pop("recalibrate_error", None)
-                self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(have))
+                if manual:
+                    out["calibrated_with"] = sorted(set(out["calibrated_with"]) | light_have)
+                self._event("recalibrate", member=member_id, sub=sid, calibrated=sorted(light_have))
                 self._event("calib_progress", member=member_id, rig=rig, phase="recalibrate",
                             done=len(out["recalibrated"]) + 1, total=len(todo))
             channels.add(channel)
@@ -2796,8 +2829,9 @@ class StackSession:
             fracs = [s["rejected_pixel_fraction"] for s in acc if s.get("rejected_pixel_fraction") is not None]
             rows.append({
                 "excluded": mid in (self.m.get("exclude_members") or []),
-                "calibration": {k: bool(v.get(k)) for v in (self.m["calibration"].get(mid) or {}).values()
-                                for k in ("flat", "dark", "bias", "darkflat") if v.get(k)},
+                "calibration": {**{k: True for s in acc for k in s.get("calibrated", [])},
+                                **{k: True for v in (self.m["calibration"].get(mid) or {}).values()
+                                   for k in ("flat", "dark", "bias", "darkflat") if v.get(k)}},
                 "member": mid, "name": mem["name"], "status": mem["status"], "subs_on_leave": mem["subs_on_leave"],
                 "submitted": len(mine), "subs_in_stack": len(acc), "rejected": len(rej), "withdrawn": len(wd),
                 "exposure_s": float(exp), "minutes": round(exp / 60.0, 2),

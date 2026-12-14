@@ -28,3 +28,5 @@ zeroconf==0.154.0
 # CuPy for CUDA 12.x. [ctk] pulls NVIDIA's CUDA runtime wheels, so no CUDA Toolkit install.
 cupy-cuda12x[ctk]==14.2.0
 cuda-toolkit==12.9.2
+
+xisf==0.9.7

@@ -16,6 +16,7 @@ export type UploadItem = {
   filename: string;
   stackId: string;
   rig: string;
+  rigId?: number;
   /** light (default) or a calibration type; sent as frame_type so the server files it correctly. */
   frameType?: "light" | "flat" | "dark" | "bias" | "darkflat";
   /** The wizard upload this item belongs to (for the progress banner). */
@@ -169,7 +170,7 @@ export class UploadQueue {
     this.o.onChange?.(this.items.map((i) => ({ ...i })));
   }
 
-  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number; resumeUploadId?: string }) {
+  async enqueue(x: { sourceKey: string; localPath: string; filename: string; stackId: string; rig?: string; rigId?: number; frameType?: UploadItem["frameType"]; jobId?: string; bytes?: number; resumeUploadId?: string }) {
     const dup = this.items.find((i) => i.sourceKey === x.sourceKey && i.stackId === x.stackId && i.state !== "failed");
     if (dup) return dup;
     const item: UploadItem = {
@@ -179,6 +180,7 @@ export class UploadQueue {
       filename: x.filename,
       stackId: x.stackId,
       rig: x.rig ?? "asiair",
+      ...(x.rigId ? { rigId: x.rigId } : {}),
       ...(x.frameType && x.frameType !== "light" ? { frameType: x.frameType } : {}),
       ...(x.jobId ? { jobId: x.jobId } : {}),
       ...(x.bytes ? { bytes: x.bytes } : {}),
@@ -529,6 +531,12 @@ export function isUriPart(part: unknown): part is { uri: string; name?: string; 
   return !!part && typeof part === "object" && typeof (part as any).uri === "string" && !(typeof Blob !== "undefined" && part instanceof Blob);
 }
 
+export function multipartFields(fields: Record<string, string>): FormData {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  return form;
+}
+
 export function httpSender(opts: {
   baseUrl: () => Promise<string> | string;
   headers?: () => Promise<Record<string, string>> | Record<string, string>;
@@ -546,6 +554,7 @@ export function httpSender(opts: {
     const native = isUriPart(part);
     const url0 = `${base}/api/stacks/${item.stackId}/subs`;
     const fields: Record<string, string> = { rig: item.rig, upload_id: item.id };
+    if (item.rigId) fields.rig_id = String(item.rigId);
     if (item.jobId) fields.job_id = item.jobId; // the server refuses (409) files of a job cancelled/replaced on the phone
     if (item.frameType && item.frameType !== "light") fields.frame_type = item.frameType;
     // A {uri} file part is React Native's FormData extension. Expo replaces the global fetch with expo/fetch, which
@@ -560,12 +569,10 @@ export function httpSender(opts: {
       try { body = r.body ? JSON.parse(r.body) : {}; } catch { body = { detail: String(r.body).slice(0, 200) }; }
       return { status: r.status, body };
     }
-    const form = new FormData();
+    const form = multipartFields(fields);
     // RN wants {uri,name,type}; Node/web want a Blob plus a filename.
     if (typeof Blob !== "undefined" && part instanceof Blob) form.append("file", part, item.filename);
     else form.append("file", part as any);
-    // upload_id is idempotency: the server folds a retry of the same file into one sub
-    for (const [k, v] of Object.entries(fields)) form.append(k, v);
     const url = url0;
     const headers = { ...(await opts.headers?.()) };
     const parse = (status: number, text: string): SendResult => {

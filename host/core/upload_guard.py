@@ -79,6 +79,11 @@ def _kind(method: str, path: str) -> str | None:
         return "stream"
     if method == "POST" and "/subs" in path:
         return "subs"
+    if method == "PUT":
+        parts = path.strip("/").split("/")
+        if (len(parts) == 6 and parts[:3] == ["api", "me", "rigs"] and parts[3].isdigit()
+                and parts[4] == "calibration" and parts[5] in {"flat", "dark", "bias", "darkflat"}):
+            return "calibration"
     if method == "POST" and path.endswith("/calibration"):
         return "calibration"
     if method == "POST" and path.endswith("/quick_preview"):

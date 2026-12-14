@@ -341,7 +341,8 @@ export default function PartyRoom() {
   if (calEvents.length && progressEv?.phase === "restack") calEvents.unshift({ kind: "calib_progress", phase: "recalibrate", done: progressEv.total, total: progressEv.total });
   const calDone = !!stack?.before_url && (!calRun || progressEv?.phase === "done");
   const calUploaded = calRun ? Math.min(calRun.frames, job && progress ? progress.uploaded : (stack?.calibration_frames?.[calRun.kind] ?? calRun.frames)) : 0;
-  const skippedLines = skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null);
+  const skippedLines = [...skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null),
+    ...new Set<string>(myStack?.calibration_warnings ?? [])];
   // CDS 75b2656 must-fix 7: badges from the frames actually applied (+ kinds the server skipped).
   const myBadges = calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
   // CDS must-fix 6 (design 11): two lines, t1 the rig name (15/600 ink), t2 the badges (11.5 ink3).

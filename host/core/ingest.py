@@ -752,6 +752,10 @@ def _engine_upload(stack_id: str, member: dict, frame: PulledFrame) -> None:
 
     import app.engine_routes as routes
 
+    # Bind host-pulled lights to the active profile rig while preserving the
+    # ASIAIR's existing stack-local rig key and calibration directory.
+    profile = routes.rig_snapshot_for(member, None)
+    who = {**member, "rig_profile": profile} if profile else member
     with open(frame.local_path, "rb") as handle:
         head = handle.read(80)
         handle.seek(0)
@@ -761,7 +765,7 @@ def _engine_upload(stack_id: str, member: dict, frame: PulledFrame) -> None:
             file=UploadFile(file=handle, filename=frame.name),
             rig=frame.rig or "default",
             rig_id=None,
-            who=member,
+            who=who,
             upload_id=frame.sha256,
             content_sha=frame.sha256,
             frame_type=frame.frame_type,
