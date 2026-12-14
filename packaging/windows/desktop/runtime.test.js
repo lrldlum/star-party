@@ -220,3 +220,23 @@ test("tray text says Quit stops a host this app started", () => {
   assert.match(runtime.trayTooltip(false), /already running/);
   assert.match(runtime.OLD_HOST, /Close that host window/);
 });
+
+test("test shortcut isolates host and Electron before acquiring the instance lock", () => {
+  const id = require("./client").APP_ID;
+  const env = { STARPARTY_RUNTIME: "production", STARPARTY_HOME: "production", STARPARTY_PORT: "8741" };
+  const real = runtime.installation(false, env, "local", id);
+  assert.deepEqual(real, { name: "Star Party", id, env });
+  const copy = runtime.installation(true, env, "local", id);
+  assert.equal(copy.name, "Star Party Test");
+  assert.equal(copy.id, "com.polaroytech.starparty.test");
+  const root = path.win32.join("local", "StarPartyTestData");
+  assert.equal(copy.env.STARPARTY_USER_DATA, root);
+  assert.equal(copy.env.STARPARTY_HOME, path.win32.join(root, "home"));
+  assert.equal(copy.env.STARPARTY_RUNTIME, path.win32.join(root, "runtime"));
+  assert.equal(copy.env.STARPARTY_PORT, "0");
+  assert.deepEqual(runtime.runtimeCandidates({
+    envRuntime: copy.env.STARPARTY_RUNTIME, runtimeFile: env.STARPARTY_RUNTIME, isolated: true,
+  }), [copy.env.STARPARTY_RUNTIME]);
+  const installer = fs.readFileSync(path.join(__dirname, "installer.nsi"), "utf8");
+  assert.match(installer, /STARPARTY_TEST\} == 1\s+FileOpen .*starparty\.test/);
+});

@@ -53,8 +53,8 @@ UninstallIcon "starparty.ico"
 
 VIProductVersion "1.0.1.1"
 VIFileVersion "1.0.1.1"
-VIAddVersionKey "ProductName" "Star Party"
-VIAddVersionKey "FileDescription" "Star Party"
+VIAddVersionKey "ProductName" "${APPNAME}"
+VIAddVersionKey "FileDescription" "${APPNAME}"
 VIAddVersionKey "CompanyName" "Star Party"
 VIAddVersionKey "LegalCopyright" "Star Party"
 VIAddVersionKey "FileVersion" "1.0.1.1"
@@ -64,6 +64,14 @@ Section "Install"
   SetOverwrite on
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
+  !if ${STARPARTY_TEST} == 1
+    FileOpen $0 "$INSTDIR\starparty.test" w
+    IfErrors 0 +2
+    Abort "Cannot mark the test installation"
+    FileClose $0
+  !else
+    Delete "$INSTDIR\starparty.test"
+  !endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   !if ${STARPARTY_TEST} != 1
   Delete "$DESKTOP\Host (GPU).lnk"

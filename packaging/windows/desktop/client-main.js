@@ -14,7 +14,13 @@ const runtime = require("./runtime");
 const shell = require("./shell");
 
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
-app.setAppUserModelId(client.APP_ID);
+const install = runtime.installation(
+  fs.existsSync(path.join(path.dirname(process.execPath), "starparty.test")),
+  process.env, process.env.LOCALAPPDATA || app.getPath("appData"), client.APP_ID,
+);
+app.setName(install.name);
+app.setAppUserModelId(install.id);
+if (install.env !== process.env) Object.assign(process.env, install.env);
 
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
@@ -257,7 +263,7 @@ async function signInAndConnect(port, desktopPort) {
   }
   if (win && !quitting) {
     await win.loadURL(desktopOrigin + "/");
-    win.setTitle("Star Party");
+    win.setTitle(install.name);
   }
 }
 
@@ -265,7 +271,7 @@ function fail(message) {
   if (quitting) return;
   quitting = true;
   if (startedByUs && supervisor) supervisor.stop();
-  dialog.showErrorBox("Star Party", message);
+  dialog.showErrorBox(install.name, message);
   app.quit();
 }
 
@@ -292,7 +298,7 @@ function createWindow() {
     height: 800,
     minWidth: 960,
     minHeight: 640,
-    title: "Star Party",
+    title: install.name,
     icon: ICON,
     backgroundColor: "#04080E",
     ...shell.windowChrome(process.platform),
@@ -304,12 +310,20 @@ function createWindow() {
       devTools: false,
     },
   });
+  if (process.platform === "win32") {
+    win.setAppDetails({
+      appId: install.id,
+      relaunchCommand: `"${process.execPath}"`,
+      relaunchDisplayName: install.name,
+      appIconPath: ICON,
+    });
+  }
   bindWindowChrome(win);
   win.setMenuBarVisibility(false);
   win.removeMenu();
   win.on("page-title-updated", (event) => {
     event.preventDefault();
-    if (win) win.setTitle("Star Party");
+    if (win) win.setTitle(install.name);
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event, url) => {

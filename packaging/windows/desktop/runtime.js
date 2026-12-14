@@ -57,7 +57,7 @@ function joinWin(dir, ...parts) {
 function runtimeCandidates({ envRuntime, runtimeFile, isolated } = {}) {
   const list = [];
   if (envRuntime && String(envRuntime).trim()) list.push(String(envRuntime).trim());
-  if (runtimeFile && String(runtimeFile).trim()) list.push(String(runtimeFile).trim());
+  if (!isolated && runtimeFile && String(runtimeFile).trim()) list.push(String(runtimeFile).trim());
   // A test copy must not fall through to the installed package and copy files over it.
   if (!isolated) list.push(DEFAULT_RUNTIME);
   return list;
@@ -66,6 +66,20 @@ function runtimeCandidates({ envRuntime, runtimeFile, isolated } = {}) {
 function joinData(dir, name) {
   const root = String(dir || "").replace(/[\\/]+$/, "");
   return root + "\\" + name;
+}
+
+function installation(testBuild, env, local, appId) {
+  if (!testBuild) return { name: "Star Party", id: appId, env };
+  // Preserve explicitly configured QA copies. A shortcut launch must never
+  // inherit a production runtime, home or fixed host port.
+  const settings = String(env.STARPARTY_USER_DATA || "").trim() ? env : {
+    ...env,
+    STARPARTY_USER_DATA: nodePath.win32.join(local, "StarPartyTestData"),
+    STARPARTY_HOME: "",
+    STARPARTY_RUNTIME: "",
+    STARPARTY_PORT: "0",
+  };
+  return { name: "Star Party Test", id: appId + ".test", env: isolationPlan(settings).env };
 }
 
 function isolationPlan(env) {
@@ -389,6 +403,7 @@ module.exports = {
   MISSING_RUNTIME,
   OLD_HOST,
   joinWin,
+  installation,
   isolationPlan,
   runtimeCandidates,
   findRuntime,
