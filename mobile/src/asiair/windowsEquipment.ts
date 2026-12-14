@@ -12,7 +12,7 @@ export const EQUIPMENT_MESSAGES: Record<string, string> = {
   invalid: "Enter an IPv4 address or a device name such as asiair.local. The supported port is 445.",
   no_network: "Windows could not find an active Wi-Fi or Ethernet connection. " + MODES,
   wrong_network: "That address is outside the local network or could not be resolved. Check the address in the ASIAIR phone app. " + MODES,
-  not_found: "No ASIAIR answered. Check that it is powered on, or enter the address shown in the ASIAIR phone app. " + MODES,
+  not_found: "No ASIAIR answered. Check that it is powered on and on the same network as this PC, or enter the address shown in the ASIAIR phone app. " + MODES,
   shares: "The device answered, but its ASIAIR storage could not be opened. Check the storage shown in the ASIAIR app.",
   firewall: "Windows Firewall is blocking some ASIAIR traffic. Allow Star Party on your local network and try again.",
   managed: "An administrator or an app-wide Windows Firewall rule is blocking ASIAIR traffic. Ask your Windows administrator to review the rule.",
@@ -58,7 +58,7 @@ export function pullerLabel(body: EquipmentResult | null | undefined): { label: 
   if (state === "searching") return { label: "Searching for ASIAIR…", online: false };
   if (state === "reconnecting") {
     const n = Math.max(0, Math.ceil(Number(body?.next_retry_in_s ?? 0)));
-    return { label: `Reconnecting in ${n} s`, online: false };
+    return { label: n > 0 ? `Reconnecting in ${n} s` : "Reconnecting…", online: false };
   }
   if (state === "busy") return { label: "Busy", online: false };
   return { label: "Disconnected", online: false };

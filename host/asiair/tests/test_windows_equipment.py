@@ -166,3 +166,9 @@ def test_firewall_distinguishes_explicit_repair_from_managed_policy(monkeypatch)
     assert windows.call_count == 1
     assert firewall.repair() is True
     assert "-Verb RunAs" in windows.call_args_list[2].args[0]
+
+
+def test_default_inbound_policy_is_not_evidence_of_a_block():
+    assert "DefaultInboundAction" not in firewall.CHECK
+    assert firewall.CHECK.count("$needsAllow = $true") == 1
+    assert firewall.CHECK.index("$rule.Action -eq 'Block'") < firewall.CHECK.index("$needsAllow = $true")

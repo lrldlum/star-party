@@ -19,6 +19,8 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 test("reconnecting status names the countdown, the file and the bytes", () => {
   const label = pullerLabel({ state: "reconnecting", next_retry_in_s: 12.2, puller: "reconnecting" });
   assert.equal(label.label, "Reconnecting in 13 s");
+  assert.equal(pullerLabel({ state: "reconnecting", next_retry_in_s: null }).label, "Reconnecting…");
+  assert.match(equipmentMessage("not_found"), /same network/);
   assert.equal(label.online, false);
   assert.equal(pullerLabel({ state: "connected" }).label, "Connected");
   assert.equal(pullerLabel({ state: "searching" }).label, "Searching for ASIAIR…");

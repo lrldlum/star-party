@@ -61,7 +61,6 @@ function Matches-Port($ports, $port) {
 $needsAllow = $false
 foreach ($profile in $profiles) {
   foreach ($check in $checks) {
-    $allows = $false
     foreach ($entry in $rules) {
       $rule = $entry.Rule
       $ports = $entry.Ports
@@ -69,20 +68,13 @@ foreach ($profile in $profiles) {
           ([string]$rule.Profile -ne 'Any' -and $profile.Name -notin ([string]$rule.Profile -split ', *')) -or
           [string]$ports.Protocol -notin @('Any', $check.Protocol) -or
           !(Matches-Port $ports.RemotePort $check.Port)) { continue }
-      if ($rule.Action -eq 'Block') {
+      if ($rule.Action -eq 'Block' -and
+          ($entry.Addresses.RemoteAddress -contains 'Any' -or $entry.Addresses.RemoteAddress -contains 'LocalSubnet')) {
         if ($rule.PolicyStoreSourceType -ne 'Local' -or !(Is-DiscoveryBlock $ports $entry.Addresses)) { 'managed'; return }
         $needsAllow = $true
-      } elseif ($entry.Addresses.RemoteAddress -contains 'Any' -or $entry.Addresses.RemoteAddress -contains 'LocalSubnet') {
-        $allows = $true
       }
     }
-    $defaultBlock = ($check.Direction -eq 'Inbound' -and $profile.DefaultInboundAction -ne 'Allow') -or
-                    ($check.Direction -eq 'Outbound' -and $profile.DefaultOutboundAction -eq 'Block')
-    if ($check.Direction -eq 'Inbound' -and $profile.AllowInboundRules -eq 'False') { 'managed'; return }
-    if ($defaultBlock -and !$allows) {
-      if ($profile.AllowLocalFirewallRules -eq 'False') { 'managed'; return }
-      $needsAllow = $true
-    }
+    # A missing allow rule is normal on Windows. Only report an explicit block.
   }
 }
 if ($needsAllow) { 'firewall' }
