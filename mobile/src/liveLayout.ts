@@ -11,6 +11,9 @@ export const NO_INSETS: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
 /** The desktop window keeps Live View on the phone column. 390 matches the 390×844 portrait spec. */
 export const DESKTOP_PHONE_WIDTH = 390;
 
+/** Present in the shipped web bundle. The desktop Frames tab must not stay a 390 px column. */
+export const FRAMES_FILL_LAYOUT = "live-layout-frames-fill-window";
+
 /** Frames tab uses the whole desktop window so a 1024 px window does not leave an empty half. */
 export function framesWindowSize(windowW: number, windowH: number): { width: number; height: number } {
   return { width: Math.max(1, Math.round(windowW)), height: Math.max(1, Math.round(windowH)) };

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, desktopPhoneSize, formatLiveMeta, framesWindowSize, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
+import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, desktopPhoneSize, formatLiveMeta, FRAMES_FILL_LAYOUT, framesWindowSize, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -52,6 +52,7 @@ test("desktop Live View uses the phone column, so a 1280x800 window stays portra
 });
 
 test("frames tab at 1024 px fills the window and reflows image and chat", () => {
+  assert.equal(FRAMES_FILL_LAYOUT, "live-layout-frames-fill-window");
   const size = framesWindowSize(1024, 640);
   assert.deepEqual(size, { width: 1024, height: 640 });
   const lay = computeLiveStageLayout(size.width, size.height);

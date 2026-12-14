@@ -48,15 +48,29 @@ function hostPath(file) {
   return String(file || "").replace(/[\\/]+/g, nodePath.sep);
 }
 
-function copyRuntimeTree(from, to) {
+function skipRuntimeDir(relParts) {
+  const name = String(relParts[relParts.length - 1] || "").toLowerCase();
+  if (!PRESERVE_DIRS.has(name)) return false;
+  const lower = relParts.map((part) => String(part).toLowerCase());
+  // Package data under python\\Lib\\site-packages must be copied. The skip list is only the
+  // runtime's own frame folders, at the top and under app/ or home/.
+  if (lower.includes("python") || lower.includes("site-packages")) return false;
+  if (relParts.length === 1) return true;
+  const head = lower[0];
+  return head === "app" || head === "home";
+}
+
+function copyRuntimeTree(from, to, relParts) {
   const srcRoot = hostPath(from);
   const destRoot = hostPath(to);
   fs.mkdirSync(destRoot, { recursive: true });
+  const prefix = relParts || [];
   for (const name of fs.readdirSync(srcRoot)) {
-    if (PRESERVE_DIRS.has(name.toLowerCase())) continue;
+    const rel = prefix.concat(name);
+    if (skipRuntimeDir(rel)) continue;
     const abs = nodePath.join(srcRoot, name);
     const dest = nodePath.join(destRoot, name);
-    if (fs.statSync(abs).isDirectory()) copyRuntimeTree(abs, dest);
+    if (fs.statSync(abs).isDirectory()) copyRuntimeTree(abs, dest, rel);
     else fs.copyFileSync(abs, dest);
   }
 }

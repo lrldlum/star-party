@@ -241,6 +241,35 @@ test("test shortcut isolates host and Electron before acquiring the instance loc
   assert.match(installer, /STARPARTY_TEST\} == 1\s+FileOpen .*starparty\.test/);
 });
 
+test("site-packages data is copied and only top-level frame folders are skipped", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-pkg-data-"));
+  const donor = path.join(root, "donor");
+  const dest = path.join(root, "runtime");
+  const nested = path.join(donor, "python", "Lib", "site-packages", "pkg", "data");
+  fs.mkdirSync(nested, { recursive: true });
+  fs.writeFileSync(path.join(nested, "resource.txt"), "needed\n");
+  fs.writeFileSync(path.join(donor, "launch_host.py"), "ok\n");
+  fs.writeFileSync(path.join(donor, "python", "python.exe"), "py");
+  for (const name of ["data", "spool", "logs", "stacks"]) {
+    fs.mkdirSync(path.join(donor, name), { recursive: true });
+    fs.writeFileSync(path.join(donor, name, "keep.txt"), "frames\n");
+  }
+  fs.mkdirSync(path.join(donor, "home", "data"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "home", "data", "keep.txt"), "home\n");
+  fs.mkdirSync(path.join(donor, "app", "stacks"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "app", "stacks", "keep.txt"), "app\n");
+  runtime.copyRuntimeTree(donor, dest);
+  assert.equal(fs.readFileSync(path.join(dest, "python", "Lib", "site-packages", "pkg", "data", "resource.txt"), "utf8"), "needed\n");
+  assert.equal(fs.readFileSync(path.join(dest, "launch_host.py"), "utf8"), "ok\n");
+  for (const name of ["data", "spool", "logs", "stacks"]) {
+    assert.equal(fs.existsSync(path.join(dest, name)), false);
+  }
+  assert.equal(fs.existsSync(path.join(dest, "home", "data")), false);
+  assert.equal(fs.existsSync(path.join(dest, "app", "stacks")), false);
+  assert.equal(fs.readFileSync(path.join(donor, "data", "keep.txt"), "utf8"), "frames\n");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test("first launch copies a donor runtime into an empty folder and leaves the donor unchanged", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-seed-"));
   const donor = path.join(root, "real");
