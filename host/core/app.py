@@ -1155,9 +1155,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.post("/host/api/windows-equipment/discover")
     def windows_equipment_discover(request: Request):
         require_windows_equipment(request)
-        from host.asiair.windows_equipment import request as probe
+        from host.asiair.windows_equipment import last_device, request as probe
 
-        return probe("discover")
+        return probe("discover", saved=last_device(state.root))
 
     @app.post("/host/api/windows-equipment/connect")
     def windows_equipment_connect(body: EquipmentAddress, request: Request):

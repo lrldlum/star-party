@@ -6,11 +6,12 @@ own command and probe so this module never reads a real LAN.
 
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 
 from host.asiair.discovery import ASIAIR_GATEWAY
-from host.asiair.locate import confirmed_scan, live_plan, parse_neighbors
+from host.asiair.locate import confirmed_scan, live_plan, normalize_mac, parse_neighbors
 from host.asiair.names import subnet_hosts
 
 SMB = 445
@@ -82,6 +83,35 @@ def scan_local(local_ips: list[str]) -> list[str]:
     return confirmed_scan(hosts, _tcp_open, _is_asiair, workers=32, budget_s=5.0)
 
 
+def _neighbors(mac, run_arp):
+    table = parse_neighbors(arp_text(run_arp))
+    if normalize_mac(mac) not in table and run_arp is None and os.name == "nt":
+        table.update(parse_neighbors(arp_text(_net_neighbors)))
+    return table
+
+
+def _net_neighbors():
+    from host.asiair.windows_equipment import powershell
+
+    return powershell(
+        "Get-NetNeighbor -AddressFamily IPv4 | Select-Object IPAddress,LinkLayerAddress "
+        "| Format-Table -HideTableHeaders | Out-String", timeout=3,
+    )
+
+
+def discovery_plan(device, ssid, gateway, local_ips, *, run_arp=None, resolve=None, scan=None):
+    on_hotspot = "asiair" in str(ssid or "").lower() or gateway == ASIAIR_GATEWAY
+    return live_plan(
+        saved_ip=device.get("host"),
+        saved_mac=device.get("mac"),
+        resolve_name=resolve or resolved_names,
+        read_neighbors=lambda: _neighbors(device.get("mac"), run_arp),
+        scan=scan or (lambda: scan_local(local_ips())),
+        on_hotspot=on_hotspot,
+        gateway=ASIAIR_GATEWAY if on_hotspot else gateway,
+    )
+
+
 def attach_locator(source, *, run_arp=None, resolve=None, scan=None) -> None:
     """Remember how to find the ASIAIR again. The first yield is the last IP that worked."""
 
@@ -91,16 +121,9 @@ def attach_locator(source, *, run_arp=None, resolve=None, scan=None) -> None:
         device = last_device(source._root) or {}
         ssid = source._call(source._platform, "wifi_ssid")
         gateway = source._call(source._platform, "default_gateway")
-        on_hotspot = "asiair" in str(ssid or "").lower() or gateway == ASIAIR_GATEWAY
-        return live_plan(
-            saved_ip=device.get("host") or getattr(source, "_address", None),
-            saved_mac=device.get("mac"),
-            resolve_name=resolve or resolved_names,
-            read_neighbors=lambda: parse_neighbors(arp_text(run_arp)),
-            scan=scan or (lambda: scan_local(source._lan_ips())),
-            on_hotspot=on_hotspot,
-            gateway=ASIAIR_GATEWAY if on_hotspot else gateway,
-        )
+        device.setdefault("host", getattr(source, "_address", None))
+        return discovery_plan(device, ssid, gateway, source._lan_ips,
+                              run_arp=run_arp, resolve=resolve, scan=scan)
 
     source._locate = plan
     source._neighbor_text = lambda: arp_text(run_arp)

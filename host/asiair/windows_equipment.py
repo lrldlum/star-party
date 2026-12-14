@@ -286,7 +286,6 @@ def mdns(adapter: Adapter, hostname: str = "asiair.local", *, browse_services: b
     return asyncio.run(browse())
 
 
-RESOLVE_NAMES = ("asiair.local", "asiair.lan", "asiair")
 
 
 def tcp_open(adapter: Adapter, host: str, port: int, timeout: float = 0.2) -> bool:
@@ -335,46 +334,6 @@ def locally_resolved(host: str, adapters: list[Adapter]) -> str | None:
     return None
 
 
-def _attempt(action, *args) -> list[Candidate]:
-    try:
-        return action(*args)
-    except (OSError, RuntimeError, ImportError):
-        return []
-
-
-def candidates(adapter: Adapter, ssid: str | None) -> list[Candidate]:
-    def gateways() -> list[Candidate]:
-        hits = []
-        if adapter.contains(ASIAIR_GATEWAY) and tcp_open(adapter, ASIAIR_GATEWAY, SMB):
-            hits.append(Candidate(ASIAIR_GATEWAY, "ASIAIR hotspot", is_asiair_ssid(ssid)))
-        if adapter.gateway and adapter.contains(adapter.gateway) and tcp_open(adapter, adapter.gateway, SMB):
-            hits.append(Candidate(adapter.gateway))
-        return hits
-
-    def by_name() -> list[Candidate]:
-        # Windows' own resolver (it answers asiair.local over mDNS with its own retries). On the TUF this found
-        # the ASIAIR every time while the 0.7 s zeroconf query and the 0.2 s sweep missed it on some runs.
-        hits = []
-        for name in RESOLVE_NAMES:
-            try:
-                address = locally_resolved(name, [adapter])
-            except OSError:
-                address = None
-            if address and all(hit.host != address for hit in hits):
-                hits.append(Candidate(address, "ASIAIR", named=True))
-        return hits
-
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        probes = [pool.submit(_attempt, action, *args) for action, args in (
-            (by_name, ()), (broadcast, (adapter,)), (mdns, (adapter,)), (gateways, ()), (sweep, (adapter,)),
-        )]
-        hits = [hit for probe in probes for hit in probe.result()]
-    by_host = {}
-    for hit in sorted(hits, key=lambda hit: (not hit.named, not hit.api)):
-        by_host.setdefault(hit.host, hit)
-    return list(by_host.values())
-
-
 def verify(hit: Candidate, *, manual: bool = False) -> dict | None:
     """Verify guest storage before offering or connecting to a device."""
     from host.asiair.discovery import share_has_asiair_layout
@@ -394,12 +353,24 @@ def verify(hit: Candidate, *, manual: bool = False) -> dict | None:
     return None
 
 
-def worker(action: str, raw: str, adapters: list[Adapter], ssid: str | None) -> None:
+def worker(action: str, raw: str, adapters: list[Adapter], ssid: str | None, saved=None) -> None:
     if action == "discover":
+        from host.asiair.locate_live import discovery_plan, resolved_names
+
         adapter = adapters[0]
-        for hit in candidates(adapter, ssid):
-            if tcp_open(adapter, hit.host, SMB, timeout=1.5) and (device := verify(hit)):
+        named = set()
+
+        def resolve():
+            hits = [ip for ip in resolved_names() if adapter.contains(ip)]
+            named.update(hits)
+            return hits
+
+        plan = discovery_plan(saved or {}, ssid, adapter.gateway, lambda: [str(adapter.ip.ip)], resolve=resolve)
+        for host in plan:
+            hit = Candidate(host, named=host in named)
+            if tcp_open(adapter, host, SMB, timeout=1.5) and (device := verify(hit)):
                 print(json.dumps(device), flush=True)
+                break
         return
 
     address = None
@@ -526,7 +497,7 @@ def status_report(puller, device: dict | None, gate: ProbeGate, now: float, star
     return extra
 
 
-def request(action: str, raw: str = "") -> dict:
+def request(action: str, raw: str = "", *, saved=None) -> dict:
     global _probe_proc
     if action != "discover":
         try:
@@ -547,7 +518,7 @@ def request(action: str, raw: str = "") -> dict:
     boot = "import sys; sys.path.insert(0, sys.argv.pop(1)); from host.asiair.windows_equipment import main; main()"
     payload = json.dumps([action, raw, [{"ip": str(a.ip.ip), "prefix": a.ip.network.prefixlen,
                                         "index": a.index, "gateway": a.gateway, "metric": a.metric,
-                                        "wifi": a.wifi} for a in adapters], ssid])
+                                        "wifi": a.wifi} for a in adapters], ssid, saved])
     proc = None
     output = ""
     try:
@@ -585,8 +556,8 @@ def request(action: str, raw: str = "") -> dict:
 
 
 def main() -> None:
-    action, raw, rows, ssid = json.load(sys.stdin)
-    worker(action, raw, select_adapters(rows, ssid), ssid)
+    action, raw, rows, ssid, saved = json.load(sys.stdin)
+    worker(action, raw, select_adapters(rows, ssid), ssid, saved)
 
 
 def last_device(root: Path) -> dict | None:

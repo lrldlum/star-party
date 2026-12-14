@@ -253,3 +253,29 @@ def test_a_stalled_6_mib_read_resumes_and_is_checked_before_use(tmp_path):
             sleep=lambda _seconds: False,
             link_retries=0,
         )
+
+
+def test_find_worker_uses_puller_order_with_neighbor_fallback(monkeypatch, capsys):
+    import ipaddress
+    from types import SimpleNamespace
+    from host.asiair import locate_live as live, windows_equipment as we
+
+    adapter = we.Adapter(ipaddress.IPv4Interface("192.0.2.50/24"), 1, GATEWAY, 1, True)
+    events = []
+
+    def lookup(name, *args):
+        events.append(name)
+        return [(None, None, None, None, (NAMED if name.endswith("local") else OTHER, 445))]
+
+    monkeypatch.setattr(live, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(live, "ASIAIR_GATEWAY", GATEWAY)
+    monkeypatch.setattr(live.socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(live, "_arp_command", lambda: events.append("arp") or "")
+    monkeypatch.setattr(we, "powershell", lambda cmd, timeout: events.append(cmd.split()[0]) or f"{MOVED} {MAC}")
+    monkeypatch.setattr(live, "scan_local", lambda ips: events.append("scan") or [SCANNED])
+    monkeypatch.setattr(we, "tcp_open", lambda adapter, host, *a, **kw: events.append(host) or True)
+    monkeypatch.setattr(we, "verify", lambda hit: {"host": hit.host} if hit.host == GATEWAY else None)
+    we.worker("discover", "", [adapter], "ASIAIR", {"host": SAVED, "mac": MAC})
+    assert events == [SAVED, "asiair.local", "asiair.lan", NAMED, OTHER, "arp",
+                      "Get-NetNeighbor", MOVED, "scan", SCANNED, GATEWAY]
+    assert json.loads(capsys.readouterr().out) == {"host": GATEWAY}
