@@ -70,6 +70,45 @@ def test_member_picks_and_skips(tmp_path, monkeypatch):
     verify("2", 80)
 
 
+def test_header_rounding_keeps_a_dark_flat_and_a_different_exposure_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.manual_calibration.get_settings", lambda: type("Settings", (), {"data_dir": tmp_path})())
+    session = StackSession.create(tmp_path / "party")
+    profile = {"rig_id": 1, "rig_created_at": "test"}
+    light = tmp_path / "light.fits"
+    fits.writeto(light, constant(100), fits.Header({"EXPTIME": 300}))
+    flat = np.array([[10, 20, 30]] * 2, dtype=np.float32)
+    rounded = np.array([[np.float32(100) / np.float32(0.375), 100, np.float32(100) / np.float32(1.625)]] * 2, dtype=np.float32)
+    flat_only = np.array([[200, 100, np.float32(100) / np.float32(1.5)]] * 2, dtype=np.float32)
+
+    def pick(kind, frame, exposure):
+        path = tmp_path / f"{kind}.fits"
+        header = fits.Header({"EXPTIME": exposure})
+        if kind == "flat":
+            header["IMAGETYP"] = "Flat Field"
+        fits.writeto(path, frame, header, overwrite=True)
+        with path.open("rb") as stream:
+            save_selection(rig_root(1, 1, "test"), kind, "", "local", True, [UploadFile(stream, filename=path.name)])
+
+    def loaded():
+        cal, applied, synthetic, _, warnings = session._calibration_for_light("1", "default", light, profile)
+        assert cal.manual and not synthetic and not cal.fit_pedestal and cal.hot_pixels is None
+        return cal, applied, warnings
+
+    pick("flat", flat, 0.191666)
+    pick("darkflat", constant(4), 0.1917)
+    cal, applied, warnings = loaded()
+    assert applied == {"flat", "darkflat"}
+    assert not any("exposure differs" in warning for warning in warnings)
+    np.testing.assert_array_equal(cal.apply(constant(100)), rounded)
+
+    pick("flat", flat, 0.19)
+    pick("darkflat", constant(4), 0.5)
+    cal, applied, warnings = loaded()
+    assert applied == {"flat"}
+    assert any("exposure differs" in warning for warning in warnings)
+    np.testing.assert_array_equal(cal.apply(constant(100)), flat_only)
+
+
 def test_calibrate_one(tmp_path):
     cmd = [sys.executable, str(Path(__file__).parents[1] / "tools/calibrate_one.py"), "--out-dir", str(tmp_path)]
     for name, frame in dict(light=constant(100), **FRAMES).items():

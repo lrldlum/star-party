@@ -17,6 +17,11 @@ from .config import get_settings
 from .engine.calibration import CalibrationError, CalibrationSet, combine
 from .engine.master_library import KINDS, TEMP_TOL_C, frame_meta
 
+# ASIAIR stores one exposure at two precisions (a dark flat at 0.1917 s and its flat at
+# 0.191666 s). A dark or dark flat matches when the difference is within 1 ms or 1% of the
+# longer exposure, whichever is larger. A clearly different exposure is skipped, not scaled.
+EXPOSURE_ABS_TOL_S = 0.001
+EXPOSURE_REL_TOL = 0.01
 EXTENSIONS = {".fit", ".fits", ".fts", ".xisf", ".tif", ".tiff"}
 MAX_FILE = 128 * 1024 * 1024
 MAX_FILES = 32
@@ -76,6 +81,12 @@ def metadata(header) -> dict:
     return {key: None if isinstance(value, float) and not math.isfinite(value) else value for key, value in meta.items()}
 
 
+def exposures_match(a: float, b: float) -> bool:
+    """True when two header exposures are the same shot within rounding."""
+    scale = max(abs(float(a)), abs(float(b)))
+    return abs(float(a) - float(b)) <= max(EXPOSURE_ABS_TOL_S, EXPOSURE_REL_TOL * scale)
+
+
 def differences(kind: str, frame: dict, light: dict, *, compare_filter: bool = True) -> tuple[list[str], list[str]]:
     errors, unknown = [], []
     for key, label in (("shape", "dimensions"), ("xbin", "horizontal binning"), ("ybin", "vertical binning"),
@@ -93,7 +104,7 @@ def differences(kind: str, frame: dict, light: dict, *, compare_filter: bool = T
         a, b = frame.get("exptime"), light.get("exptime")
         if not a or not b:
             unknown.append("exposure unavailable")
-        elif not math.isclose(a, b, abs_tol=1e-6):
+        elif not exposures_match(a, b):
             errors.append(f"exposure differs ({a:g}s vs {b:g}s)")
     return errors, unknown
 

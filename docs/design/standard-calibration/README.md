@@ -2,7 +2,7 @@
 
 Edit a saved rig in the web or Windows app. Under **Calibration sources**, choose a filter and save files from the desktop or a connected ASIAIR. A rig with any saved selection uses only its owner’s picks for that filter. Clear all picks to return to Auto.
 
-The engine subtracts a matching dark from the light, falling back to bias. It subtracts a dark flat from the flat, falling back to bias, then divides the corrected flat by its median. The light is divided by this normalized flat. Missing inputs leave the corresponding operation out. Incompatible frames produce warnings. Nonpositive flat pixels use a divisor of one.
+The engine subtracts a matching dark from the light, falling back to bias. It subtracts a dark flat from the flat, falling back to bias, then divides the corrected flat by its median. The light is divided by this normalized flat. Missing inputs leave the corresponding operation out. A dark or dark flat is the same exposure when the headers differ by at most 1 ms or 1% of the longer value, whichever is larger, so 0.1917 s and 0.191666 s still subtract. A clearly different exposure is warned, skipped, and not scaled. Other incompatible frames produce warnings. Nonpositive flat pixels use a divisor of one.
 
 ## Check one FITS light
 
