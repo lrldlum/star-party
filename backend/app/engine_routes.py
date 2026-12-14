@@ -242,6 +242,16 @@ def create_stack(body: CreateBody, who: dict = Depends(current_member)):
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     s.join(who["id"], who["name"], host=True)
+    if body.party_id is not None:
+        try:
+            from .party_logic import target_guard_for
+
+            guard = target_guard_for(body.party_id)
+            if guard:
+                with s._locked():
+                    s.m["target_guard"] = guard
+        except Exception:
+            pass
     return s.status()
 
 

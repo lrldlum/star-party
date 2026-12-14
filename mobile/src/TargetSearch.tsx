@@ -66,9 +66,11 @@ export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target"
         return (
           <Pressable key={`${r.name}${r.ra}`} style={s.card} disabled={busy} accessibilityRole="button" testID="target-result"
             onPress={() => onPick({ name: r.name, ra: r.ra, dec: r.dec }, r.name)}>
-            {art && <View>
+            {art ? <View>
               <Image source={{ uri: assetRoot + art.thumbnail }} style={s.art} />
               <Text style={s.muted}>Target illustration</Text>
+            </View> : <View style={s.placeholder} testID="target-placeholder">
+              <Text style={s.placeholderText}>No preview photo</Text>
             </View>}
             <Text style={s.title}>{r.name}</Text>
             <Text style={s.muted}>{[r.type, r.aliases?.length ? r.aliases.join(", ") : "", `RA ${r.ra.toFixed(2)}° Dec ${r.dec.toFixed(2)}°`].filter(Boolean).join(" · ")}</Text>
@@ -96,6 +98,8 @@ export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target"
 
 const s = StyleSheet.create({
   art: { width: 144, height: 72, borderRadius: 8 },
+  placeholder: { width: 144, height: 72, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.field },
+  placeholderText: { fontFamily: font.r, color: colors.muted, fontSize: 12 },
   input: { fontFamily: font.r, backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 8 , fontSize: 16},
   card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
   suggest: { borderColor: colors.amber },

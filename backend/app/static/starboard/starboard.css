@@ -357,6 +357,28 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-target-art { position: relative; flex: none; width: 120px; margin: 0; }
 .sb-target-art img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; border-radius: 6px 6px 0 0; }
 .sb-target-art figcaption { padding: 2px 4px; border-radius: 0 0 6px 6px; background: var(--sb-bg); color: var(--sb-muted); font-size: 11px; text-align: center; }
+.sb-target-placeholder {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 72px;
+  border: 1px dashed var(--sb-border);
+  border-radius: 6px;
+  background: var(--sb-panel);
+  color: var(--sb-muted);
+}
+.sb-target-placeholder span {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+}
+.sb-frame-notices { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sb-frame-notices li { padding: 8px 12px; border: 1px solid var(--sb-border); border-radius: 8px; color: var(--sb-text); background: var(--sb-panel); }
 .sb-meta { font-size: 14px; }
 .sb-good { color: var(--sb-success); }
 .sb-ballot-summary { margin-top: 8px; }

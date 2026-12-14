@@ -46,7 +46,6 @@ function CreateParty() {
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const host = !!document.querySelector('meta[name="starparty-local-host"]');
 
   const canSetRadius = visibility === "public" && setup.data?.hasLocation;
   const selectedRadius = canSetRadius ? radiusChoices[radius] : 0;
@@ -57,6 +56,30 @@ function CreateParty() {
     setError("");
     setStep(next);
     requestAnimationFrame(() => heading.current?.focus());
+  }
+
+  async function useSolvedFile(file: File) {
+    setSearching(true);
+    setError("");
+    setResults(null);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const found = await api("/api/targets/from-header", { method: "POST", body });
+      const card: TargetCard = found.catalog ?? {
+        name: found.name, designation: null, aliases: [], common_name: null, ra: found.ra, dec: found.dec,
+        type: null, size_arcmin: null, source: "coordinates",
+      };
+      setPicked(card);
+      setManual(card.name);
+      setRa(String(found.ra));
+      setDec(String(found.dec));
+      setResults([card]);
+    } catch (err) {
+      setError(message(err, "Could not read coordinates from that sub."));
+    } finally {
+      setSearching(false);
+    }
   }
 
   async function search(event: FormEvent) {
@@ -122,21 +145,23 @@ function CreateParty() {
           <label className="sb-check"><input type="checkbox" disabled={visibility === "invite"} checked={visibility === "invite" || approval} onChange={(event) => setApproval(event.target.checked)} /> Require host approval</label>
         </>}
         {step === 1 && <>
-          {host ? <p>Local hosting accepts exact catalog names or manual sky coordinates. Search is unavailable in this mode.</p> :
-            <form onSubmit={search} className="sb-inline-form">
-              <label>Search the target catalog<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="M42 or Orion Nebula" /></label>
-              <button className="sb-button" disabled={searching || !query.trim()}>Search</button>
-            </form>}
+          <form onSubmit={search} className="sb-inline-form">
+            <label>Search the target catalog<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="IC 1396, Elephant's Trunk, Sh2-131" /></label>
+            <button className="sb-button" disabled={searching || !query.trim()}>Search</button>
+          </form>
           {searching && <p role="status">Searching targets…</p>}
-          {results?.length === 0 && <p role="status">No catalog targets matched your search.</p>}
+          {results?.length === 0 && <p role="status">Nothing in the catalog under that name. Enter a name with RA and Dec below, or use a plate-solved sub.</p>}
           {results && results.length > 0 && <fieldset><legend>Catalog results</legend>
-            {results.map((item) => <label className="sb-radio-card sb-catalog-result" key={item.designation ?? item.name}>
+            {results.map((item) => <label className="sb-radio-card sb-catalog-result" key={`${item.designation ?? item.name}-${item.ra}`}>
               <input type="radio" name="target" checked={picked === item} onChange={() => setPicked(item)} />
               <TargetIllustration name={item.designation || item.name} />
-              <span><strong>{item.name}</strong><small>RA {item.ra.toFixed(2)}° · Dec {item.dec.toFixed(2)}°</small></span>
+              <span><strong>{item.name}</strong><small>{[item.type, item.constellation, `RA ${item.ra.toFixed(2)}°`, `Dec ${item.dec.toFixed(2)}°`].filter(Boolean).join(" · ")}</small></span>
             </label>)}
           </fieldset>}
-          <label>Exact catalog name or custom target name<input value={manual} maxLength={120} onChange={(event) => { setPicked(null); setManual(event.target.value); }} /></label>
+          <label>Plate-solved sub<input type="file" accept=".fits,.fit,.fts,application/octet-stream" data-testid="target-from-sub"
+            onChange={(event) => { const file = event.target.files?.[0]; if (file) void useSolvedFile(file); }} /></label>
+          <p>If the catalog does not have it, type a name plus RA and Dec. A plate-solved sub fills those from its header. No preview photo means the catalog has no illustration for that object.</p>
+          <label>Catalog name or custom target name<input value={manual} maxLength={120} onChange={(event) => { setPicked(null); setManual(event.target.value); }} /></label>
           <div className="sb-coordinate-row">
             <label>Right ascension<input value={ra} onChange={(event) => { setPicked(null); setRa(event.target.value); }} placeholder="83.82 or 05h35m17s" /></label>
             <label>Declination<input value={dec} onChange={(event) => { setPicked(null); setDec(event.target.value); }} placeholder="−5.39" /></label>
@@ -165,6 +190,7 @@ function CreateParty() {
           <dt>Visibility</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
           <dt>Join approval</dt><dd>{approval || visibility === "invite" ? "Required" : "Open joining"}</dd>
           <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? `RA ${target.ra}° · Dec ${target.dec}°` : "To be decided")}</dd>
+          <dt>Wrong-target check</dt><dd>Lights must be centered within about half the reference rig’s field of view, plus a small margin. A frame of a different object is rejected and not stacked. A mosaic panel or a frame with no coordinates is flagged instead.</dd>
           <dt>Voting</dt><dd>{voting ? "Open a ballot" : "Start imaging"}</dd>
           <dt>Discovery radius</dt><dd>{visibility === "public" ? radiusLabel : "Invite access"}</dd>
           <dt>Reference rig</dt><dd>{rigName || "Active rig when available"}</dd>
