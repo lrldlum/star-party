@@ -156,3 +156,31 @@ def test_resume_never_appends_from_an_unusable_cursor(tmp_path, position):
     with pytest.raises(SmbLinkError, match="resume"):
         pull_resumable(lambda: remote, partial, size=10, link_retries=0)
     assert partial.read_bytes() == b"first"
+
+
+def test_failed_local_sync_retries_without_another_remote_open(tmp_path, monkeypatch):
+    import errno
+    import io
+    import os
+
+    path = tmp_path / "Light.fit"
+    write_fits(path, naxis1=16, naxis2=16)
+    data = path.read_bytes()
+    spool = tmp_path / "frame.part"
+    sync = os.fsync
+    attempts = []
+
+    def sync_once(fd):
+        attempts.append(fd)
+        if len(attempts) == 1:
+            raise OSError(errno.ENOSPC, "disk full")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", sync_once)
+    with pytest.raises(OSError) as error:
+        pull_resumable(lambda: io.BytesIO(data), spool, size=len(data))
+    assert error.value.errno == errno.ENOSPC
+    assert not isinstance(error.value, SmbLinkError)
+    result = pull_resumable(lambda: pytest.fail("downloaded twice"), spool, size=len(data))
+    assert result.resumed and len(attempts) == 2
+    assert spool.read_bytes() == data

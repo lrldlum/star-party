@@ -455,11 +455,13 @@ def puller_view(status) -> dict:
             return status.get(name, default)
         return getattr(status, name, default)
 
+    error = value("last_error") or ""
     retry = value("next_retry_in_s")
     state = value("state") or "idle"
     return {
         "state": state,
         "puller": state,
+        "local_error": error if error.startswith("Local file error") else None,
         "address": value("address"),
         "reconnect_attempt": int(value("reconnect_attempt") or 0),
         "next_retry_in_s": None if retry is None else float(retry),

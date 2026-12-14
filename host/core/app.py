@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from host import __version__
 from host.contracts import API_VERSION
 from host.core.disk import DiskMonitor, install_monitor
+from host.core.local_paths import local_path
 from host.core.limits import GuestBuckets
 from host.core.ports import resolve_metrics_port
 from host.core.factories import load_asiair, load_network, load_uploader
@@ -274,7 +275,7 @@ def build_state(
     data_dir: Optional[Path] = None,
 ) -> HostState:
     root = Path(root)
-    data = Path(data_dir or config.get("data_dir") or (root / "data"))
+    data = local_path(data_dir or config.get("data_dir") or (root / "data"))
     for sub in ("db", "objects", "stacks", "spool/asiair", "cache"):
         (data / sub).mkdir(parents=True, exist_ok=True)
     (root / "uploader").mkdir(parents=True, exist_ok=True)

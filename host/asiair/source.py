@@ -13,6 +13,7 @@ from host.contracts.asiair import AsiairStatus
 from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable
 from host.asiair.clock import Clock, RealClock
 from host.asiair.config import load_config
+from host.core.local_paths import local_error, local_path
 from host.asiair.copying import pull_resumable
 from host.asiair.discovery import (
     CANNOT_SEE,
@@ -67,6 +68,12 @@ def _public_link_detail(exc: BaseException | str) -> str:
         return "It is unreachable."
     return text or "It is unreachable."
 
+
+def _link_message(detail: str) -> str:
+    prefix = "Lost the connection to the ASIAIR"
+    return f"{prefix}. {detail.removeprefix(prefix).lstrip('. ')}".rstrip()
+
+
 _PAUSE_OK = {"disk_full", "user"}
 
 
@@ -86,8 +93,8 @@ class AsiairSourceImpl:
     def __init__(self, config: dict, platform, data_dir: Path, root: Path, transport=None, clock: Clock | None = None) -> None:
         self._cfg = load_config(config)
         self._platform = platform
-        self._data_dir = Path(data_dir)
-        self._root = Path(root)
+        self._data_dir = local_path(data_dir)
+        self._root = local_path(root)
         self._transport = transport if transport is not None else RealTransport()
         self._clock = clock if clock is not None else RealClock()
         self._seen = SeenStore(self._root / "asiair-seen.json", self._replace)
@@ -327,6 +334,17 @@ class AsiairSourceImpl:
             except SmbLinkError as exc:
                 self._note_link(exc)
                 self._on_link(_public_link_detail(exc))
+            except OSError as exc:
+                link = as_link(exc)
+                if link is not None:
+                    self._on_link(_public_link_detail(link))
+                else:
+                    self._local_failure(exc, self._status.current_file or self._data_dir)
+
+    def _local_failure(self, exc: OSError, fallback: str | Path) -> None:
+        self._update(last_error=local_error(exc, fallback), next_retry_in_s=None, reconnect_attempt=0)
+        if self._nap(max(1.0, float(self._cfg["scan_interval_s"]))):
+            raise Stopped()
 
     def _ensure_connected(self) -> bool:
         folder = self._cfg["folder_fallback"]
@@ -403,7 +421,7 @@ class AsiairSourceImpl:
 
     def _note_link(self, exc: BaseException) -> None:
         detail = _public_link_detail(exc)
-        self._update(state="reconnecting", last_error=f"Lost the connection to the ASIAIR. {detail}")
+        self._update(state="reconnecting", last_error=_link_message(detail))
 
     def _party_open(self) -> bool:
         return self._party_start is not None
@@ -531,9 +549,7 @@ class AsiairSourceImpl:
         while not self._stop.is_set():
             self._attempt += 1
             delay = self._backoff_delay()
-            message = "Lost the connection to the ASIAIR."
-            if detail:
-                message += " " + _public_link_detail(detail)
+            message = _link_message(_public_link_detail(detail) if detail else "")
             self._update(
                 state="reconnecting",
                 reconnect_attempt=self._attempt,
@@ -807,7 +823,20 @@ class AsiairSourceImpl:
         # with frames_pulled still 0, and the status history already contains it.
         self._update(frames_pulled=previous_pulled + 1, last_frame_at=self._clock.now())
         try:
-            self._sink.accept(frame)
+            while True:
+                try:
+                    self._sink.accept(frame)
+                    break
+                except (SmbLinkError, SmbLoginError):
+                    raise
+                except OSError as exc:
+                    if as_link(exc) is not None:
+                        raise
+                    self._update(frames_pulled=previous_pulled, last_frame_at=previous_at)
+                    self._local_failure(exc, frame.name)
+                    if self._retarget_to is not None or self._paused():
+                        return
+                    self._update(frames_pulled=previous_pulled + 1, last_frame_at=self._clock.now())
         except SinkRetryable as exc:
             wait = exc.retry_after_s if exc.retry_after_s is not None else float(self._cfg["backoff_s"][0])
             self._retry_at[remote_key] = self._clock.now() + wait
@@ -906,7 +935,7 @@ class AsiairSourceImpl:
             return False
         try:
             raw = json.loads(meta.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (FileNotFoundError, json.JSONDecodeError):
             return False
         return (
             raw.get("remote_key") == remote_key

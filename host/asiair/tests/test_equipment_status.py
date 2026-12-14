@@ -64,3 +64,23 @@ def test_cancel_kills_the_probe_process():
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_windows_extended_paths_cover_drives_unc_and_already_prefixed_paths():
+    from host.core.local_paths import extended_path
+
+    suffix = "\\".join(["target" * 20] * 3)
+    for root, expected in [(r"C:\host", r"\\?\C:\host"), (r"\\server\share", r"\\?\UNC\server\share")]:
+        long = root + "\\" + suffix
+        result = extended_path(long)
+        assert len(long) > 260
+        assert result == expected + "\\" + suffix
+        assert extended_path(result) == result
+
+
+def test_reconnect_prefix_occurs_once():
+    from host.asiair.source import _link_message
+
+    prefix = "Lost the connection to the ASIAIR"
+    assert _link_message(prefix) == prefix + "."
+    assert _link_message(prefix + ". Share unavailable.") == prefix + ". Share unavailable."

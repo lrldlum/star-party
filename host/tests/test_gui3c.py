@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import threading
 import time
@@ -1523,3 +1524,74 @@ def test_shutdown_returns_quickly_and_the_next_start_stacks_every_light(tmp_path
             break
         time.sleep(0.05)
     assert all(_same_sha_count(party, digest) == 1 for digest in digests)
+
+
+@pytest.mark.parametrize("failure", [errno.EACCES, errno.ENOSPC, errno.ENAMETOOLONG])
+def test_long_pull_retries_only_local_handoff_then_stacks(tmp_path, monkeypatch, failure):
+    import host.asiair.source as source_module
+    from app import engine_routes as routes
+    from host.asiair import create_source
+    from host.asiair.tests.support import FAST, wait_until, write_fits
+    from host.asiair.windows_equipment import puller_view
+    from host.core.local_paths import local_path
+    from host.platform.fake import FakePlatform
+
+    client = _client(tmp_path, monkeypatch)
+    data = local_path(tmp_path) / ("deep" * 30) / ("path" * 30)
+    client.host_state.data_dir = data
+    monkeypatch.setenv("STACKS_DIR", str(data / "stacks"))
+    party = _open(client)
+    usb = tmp_path / "usb"
+    name = "Light_M42_60.0s_Bin1_gain100_0001.fit"
+    original = usb / "Autorun" / "Light" / "M42" / name
+    write_fits(original, naxis1=16, naxis2=16, pattern=4)
+    source = create_source(dict(FAST, folder_fallback=str(usb)), FakePlatform(), data, data)
+    sink = HostIngest(client.host_state)
+    downloads = []
+    attempts = []
+    copy = source_module.pull_resumable
+    write = sink._write_sidecar
+    accept = sink._own
+    landed = []
+
+    def counted(open_remote, spool, **kwargs):
+        downloads.append(spool)
+        return copy(open_remote, spool, **kwargs)
+
+    def fail_once(dest, frame):
+        attempts.append(dest)
+        if len(attempts) == 1:
+            raise OSError(failure, "local failure", str(dest) + ".json.partial")
+        write(dest, frame)
+
+    def inspect(frame):
+        owned = accept(frame)
+        path = owned.local_path
+        landed.append((path.read_bytes(), json.loads(Path(str(path) + ".json").read_text())))
+        return owned
+
+    monkeypatch.setattr(source_module, "pull_resumable", counted)
+    monkeypatch.setattr(sink, "_write_sidecar", fail_once)
+    monkeypatch.setattr(sink, "_own", inspect)
+    source.start(sink)
+    try:
+        wait_until(lambda: puller_view(source.status())["local_error"])
+        status = source.status()
+        assert ".json.partial" in status.last_error
+        assert status.frames_pulled == 0 and status.next_retry_in_s is None
+        assert downloads[0].read_bytes() == original.read_bytes()
+        assert sink.wait_until_uploaded(1, timeout=15)
+        assert source.status().frames_pulled == 1
+        assert not any(s.state == "reconnecting" for s in source.status_history)
+        assert len(downloads) == 1 and len(attempts) == 2
+        assert all(len(str(p)) > 260 for p in (downloads[0], attempts[0], routes.stacks_root()))
+        assert landed[0][0] == original.read_bytes()
+        assert landed[0][1]["name"] == name
+        stack_id = party["stack_id"]
+        wait_until(lambda: stack_id not in routes._live_running, timeout=10)
+        assert (routes.stacks_root() / stack_id / "outputs" / "preview.png").stat().st_size > 0
+        assert client.get("/host/api/status").json()["stacks"][0]["subs"] == 1
+    finally:
+        source.stop()
+        sink.shutdown()
+        routes.wait_integrations(timeout=10)

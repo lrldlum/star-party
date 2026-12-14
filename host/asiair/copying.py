@@ -60,6 +60,8 @@ def verify_local_copy(path: Path, source_size: int | None) -> str | None:
         with path.open("rb") as handle:
             head = handle.read(HEADER_PEEK)
         promised = expected_fits_size(parse_fits_header(head))
+    except OSError:
+        raise
     except Exception:
         promised = None
     if promised is not None and promised != have:
@@ -134,6 +136,9 @@ def _copy_once(open_remote, spool: Path, size: int, tuner: ReadTuner, on_progres
         spool.unlink()
         have = 0
     if have and have == size:
+        # A previous flush may have failed after all bytes reached the OS.
+        with spool.open("r+b") as complete:
+            os.fsync(complete.fileno())
         return
     try:
         remote = open_remote()
@@ -191,23 +196,19 @@ def _copy_once(open_remote, spool: Path, size: int, tuner: ReadTuner, on_progres
             if on_progress is not None:
                 on_progress(got, size)
         local.flush()
-        try:
-            os.fsync(local.fileno())
-        except OSError:
-            pass
+        os.fsync(local.fileno())
     finally:
         # A dead socket's close() must not replace the link error that tells the
         # puller to resume the bytes already in the spool.
         try:
             local.close()
-        except OSError:
-            pass
-        closer = getattr(remote, "close", None)
-        if closer is not None:
-            try:
-                closer()
-            except Exception:
-                pass
+        finally:
+            closer = getattr(remote, "close", None)
+            if closer is not None:
+                try:
+                    closer()
+                except Exception:
+                    pass
     if not spool.exists() or spool.stat().st_size != size:
         got = spool.stat().st_size if spool.exists() else 0
         raise SmbLinkError(f"copied {got} of {size} bytes; will resume")

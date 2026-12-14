@@ -154,11 +154,15 @@ CAL_KINDS = {"bias", "dark", "flat", "darkflat"}
 
 def stacks_root() -> Path:
     root = os.environ.get("STACKS_DIR")
-    if root:
-        return Path(root)
-    from .config import get_settings
+    if not root:
+        from .config import get_settings
 
-    return get_settings().data_dir / "stacks"
+        root = get_settings().data_dir / "stacks"
+    if os.name == "nt" and os.environ.get("HOST_MODE") == "1":
+        from host.core.local_paths import local_path
+
+        return local_path(Path(root))
+    return Path(root)
 
 
 def current_member(request: Request) -> dict:
@@ -595,7 +599,8 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
         s = _open(stack_id)  # re-read the manifest the rebuild just updated
-    with tempfile.TemporaryDirectory() as tmp:
+    staging = s.root if os.name == "nt" and os.environ.get("HOST_MODE") == "1" else None
+    with tempfile.TemporaryDirectory(dir=staging) as tmp:
         path = Path(tmp) / "sub.fits"
         budget = _host_budget()
         if budget is None:
