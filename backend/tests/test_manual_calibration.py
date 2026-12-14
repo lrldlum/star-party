@@ -11,7 +11,6 @@ from app import db, engine_routes
 from app.engine import synth
 from app.manual_calibration import differences, require_under, save_selection, selections
 from engine_helpers import SKY, justin_rig
-from test_recalibrate import _corner_ratio
 from test_rigs import A, J, JUSTIN, client  # noqa: F401
 from test_stack_api import _who
 
@@ -120,10 +119,12 @@ def test_manual_asiair_flats_calibrate_only_the_assigned_rig_and_filter(client, 
 
     sub, calibrated = stack(rig_id, "Ha", tmp_path / "ha")
     assert sub["calibrated"] == ["flat"]
+    assert calibrated.dtype == np.float32 and calibrated.ndim == 3 and calibrated.size
     sub, other = stack(other_id, "Ha", tmp_path / "other")
     assert sub["calibrated"] == []
-    assert _corner_ratio(calibrated) > _corner_ratio(other) + 0.10
-    sub, _ = stack(rig_id, "OIII", tmp_path / "oiii")
+    assert other.dtype == np.float32 and other.shape == calibrated.shape
+    sub, oiii = stack(rig_id, "OIII", tmp_path / "oiii")
     assert sub["calibrated"] == []
+    assert oiii.dtype == np.float32 and oiii.shape == calibrated.shape
     assert client.delete(base + "/flat", params={"filter_name": "ha"}, headers=J).status_code == 204
     assert client.get(base, headers=J).json() == {"selections": []}

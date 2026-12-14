@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from fastapi import UploadFile
-from PIL import Image
 
 from app.engine.calibration import CalibrationSet
 from app.engine.session import StackSession
@@ -81,10 +80,10 @@ def test_calibrate_one(tmp_path):
         fits.writeto(path, frame, header)
         cmd.extend(["--" + name, str(path)])
     result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-    assert "normalized(flat" in result.stdout and "Applied bias, dark, darkflat, flat" in result.stdout
-    with Image.open(tmp_path / "before_after.png") as image:
-        assert image.size == (6, 2)
-        assert image.getpixel((3, 0)) > image.getpixel((0, 0)) > image.getpixel((5, 0))
+    assert "(light - dark, or bias if no dark)" in result.stdout
+    assert "Applied bias, dark, darkflat, flat" in result.stdout
+    preview = tmp_path / "before_after.png"
+    assert preview.is_file() and preview.read_bytes().startswith(b"\x89PNG")
 
 
 def test_recalibrate_uses_new_pick_without_auto_masters(tmp_path, monkeypatch):

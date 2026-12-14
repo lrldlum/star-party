@@ -15,7 +15,7 @@ if __name__ == "__main__":
 from app.engine.calibration import CalibrationSet
 from app.manual_calibration import apply_selections, metadata, save_selection
 
-FORMULA = "(light - (dark or bias or 0)) / normalized(flat - (darkflat or bias or 0))"
+FORMULA = "(light - dark, or bias if no dark) / normalized(flat - dark flat, or bias if no dark flat)"
 
 
 def main(argv=None):

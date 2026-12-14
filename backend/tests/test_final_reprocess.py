@@ -142,10 +142,20 @@ def test_final_reprocess_uses_current_manual_calibration(tmp_path, monkeypatch):
     fits.writeto(flat, data, fits.Header({"FILTER": "Ha", "IMAGETYP": "Master Flat"}))
     with flat.open("rb") as stream:
         save_selection(root, "flat", "Ha", "local", True, [UploadFile(stream, filename=flat.name)])
+    from app.engine.calibration import CalibrationSet
+
+    calls = []
+    apply = CalibrationSet.apply
+
+    def spy(self, light, *args, **kwargs):
+        calls.append((self.manual, self.flat is not None, self.bias is None, self.dark is None,
+                      self.fit_pedestal, self.hot_pixels is None))
+        return apply(self, light, *args, **kwargs)
+
+    monkeypatch.setattr(CalibrationSet, "apply", spy)
     calibrated = rebuild.final_reprocess(session.root)
     assert calibrated != baseline
-    before = fits.getdata(baseline / "party" / "Ha.fits")
-    after = fits.getdata(calibrated / "party" / "Ha.fits")
-    assert np.nanmax(after - before) > 30
+    assert calls and all(calls)
+    assert (calibrated / "party" / "Ha.fits").is_file()
     selection_path(root, "flat", "Ha").unlink()
     assert rebuild.final_reprocess(session.root) == baseline

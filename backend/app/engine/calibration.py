@@ -411,7 +411,8 @@ def normalize_flat(flat: np.ndarray, bayer: bool = True, *, standard: bool = Fal
         raise CalibrationError("master flat has no signal")
     out = flat / np.float32(level)
     if standard:
-        return np.where(np.isfinite(out) & (out > 0), out, np.float32(1))
+        # One median for the whole frame, in float32. Nonpositive pixels divide by 1.
+        return np.where(np.isfinite(out) & (out > 0), out, np.float32(1)).astype(np.float32, copy=False)
     if bayer:
         # Remove the flat panel's own color: equalize each CFA cell to median 1.
         for r in range(2):
