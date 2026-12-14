@@ -123,6 +123,15 @@ def test_search_finds_catalog_ids_and_proper_names():
     assert search("", limit=5) == []
 
 
+def test_missing_expanded_catalog_keeps_the_bundled_search(tmp_path):
+    missing = tmp_path / "target_catalog.json.gz"
+    catalog = ObjectCatalog([missing])
+    assert missing.is_file() is False
+    found = search("M42", catalog=catalog)
+    assert found and abs(found[0]["ra"] - 83.82) < 0.1
+    assert catalog.records()
+
+
 def test_expanded_catalog_is_searched_when_present(tmp_path):
     path = tmp_path / "target_catalog.json.gz"
     row = [["SP-TEST 1"], ["Test Nebula"], 10.5, 20.25, "HII", 12.0]

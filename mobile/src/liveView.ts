@@ -121,6 +121,61 @@ export function mosaicPanels(spec: string | null | undefined, widthDeg: number, 
   return panels;
 }
 
+/** Marker the shipped web bundle must contain. The desktop Frames tab fills the window. */
+export const FRAMES_FILL_LAYOUT = "live-layout-frames-fill-window";
+
+/** Starboard sidebar. The Frames picture is laid out in the space beside it. */
+export const FRAMES_SIDEBAR_PX = 208;
+
+export type FramesFill = {
+  marker: typeof FRAMES_FILL_LAYOUT;
+  mode: "image" | "side" | "bottom";
+  imageWidth: number;
+  imageHeight: number;
+  panelWidth: number;
+  panelHeight: number;
+  chromeBottom: number;
+  chatTop: number;
+  tabsOverlapChat: false;
+};
+
+/**
+ * Frames tab geometry. The picture is the large region. Chat is a side panel on a
+ * wide window and a bottom dock at 1024 px so the composer cannot run off the right.
+ * Tabs stay in the chrome band above the chat, so they cannot cover the chat header.
+ */
+export function framesFillLayout(
+  windowW: number,
+  windowH: number,
+  opts: { chat?: boolean; list?: boolean; sidebar?: number } = {},
+): FramesFill {
+  const width = Math.max(1, Math.round(windowW));
+  const height = Math.max(1, Math.round(windowH));
+  const sidebar = Math.max(0, opts.sidebar ?? FRAMES_SIDEBAR_PX);
+  const contentW = Math.max(1, width - sidebar);
+  const chromeBottom = height <= 800 ? 132 : 112;
+  const listH = opts.list ? 64 : 0;
+  const wide = contentW >= 860 && width > 1024;
+  const chat = !!opts.chat;
+  const side = chat && wide;
+  const bottom = chat && !wide;
+  const panelWidth = side ? Math.min(280, Math.floor(contentW * 0.26)) : 0;
+  const panelHeight = bottom ? Math.min(200, Math.floor(height * 0.26)) : 0;
+  const imageWidth = Math.max(1, contentW - panelWidth);
+  const imageHeight = Math.max(160, height - chromeBottom - panelHeight - listH);
+  return {
+    marker: FRAMES_FILL_LAYOUT,
+    mode: side ? "side" : bottom ? "bottom" : "image",
+    imageWidth,
+    imageHeight,
+    panelWidth,
+    panelHeight,
+    chromeBottom,
+    chatTop: bottom ? height - panelHeight : chromeBottom,
+    tabsOverlapChat: false,
+  };
+}
+
 export function insidePolygon(pt: [number, number], poly: [number, number][]): boolean {
   let ok = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {

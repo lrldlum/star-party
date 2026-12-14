@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { altaz, altazFromHa, corners, gmstDeg, julianDay, lstDeg, offsetSphere, radecFromAltaz, riseTransitSet, screenPoint, twilight } from "../src/astronomy";
-import { assignColors, calibrationMarks, centeredFrame, framePixels, interpretView, keepRevision, mosaicPanels, telemetryStale, viewRequest } from "../src/liveView";
+import { assignColors, calibrationMarks, centeredFrame, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, mosaicPanels, telemetryStale, viewRequest } from "../src/liveView";
 
 const WHEN = new Date("2026-06-21T06:00:00Z");
 
@@ -79,6 +79,33 @@ test("a centered field fills the image and a mosaic tiles around it", () => {
   assert.equal(colors.amy, colors.amy);
   assert.notEqual(colors.amy, colors.bea);
   assert.equal(corners(83.82, -5.39, 0, 2, 1).length, 4);
+});
+
+test("frames tab fills 1024, 1280 and 1920 and the chat stays inside the window", () => {
+  assert.equal(FRAMES_FILL_LAYOUT, "live-layout-frames-fill-window");
+  const sizes = [[1024, 768], [1280, 800], [1920, 1080]] as const;
+  for (const [width, height] of sizes) {
+    const open = framesFillLayout(width, height, { chat: true, list: true });
+    const shut = framesFillLayout(width, height, { chat: false, list: false });
+    const contentW = width - 208;
+    assert.equal(open.tabsOverlapChat, false);
+    assert.ok(open.chatTop >= open.chromeBottom, `${width} chat starts below the tabs`);
+    assert.ok(open.imageWidth + open.panelWidth <= contentW, `${width} image and chat fit`);
+    assert.ok(open.imageWidth >= contentW * 0.7, `${width} picture keeps most of the content width`);
+    assert.ok(open.imageHeight >= 160);
+    assert.ok(shut.imageWidth === contentW && shut.panelWidth === 0 && shut.panelHeight === 0);
+    assert.ok(shut.imageWidth * shut.imageHeight > open.imageWidth * open.imageHeight);
+  }
+  const narrow = framesFillLayout(1024, 768, { chat: true });
+  assert.equal(narrow.mode, "bottom");
+  assert.equal(narrow.panelWidth, 0);
+  assert.ok(narrow.panelHeight > 0 && narrow.panelHeight <= 200);
+  const wide = framesFillLayout(1920, 1080, { chat: true });
+  assert.equal(wide.mode, "side");
+  assert.ok(wide.panelWidth >= 240 && wide.panelWidth <= 280);
+  const started = Date.now();
+  for (let i = 0; i < 10000; i += 1) framesFillLayout(1920, 1080, { chat: i % 2 === 0, list: i % 3 === 0 });
+  assert.ok(Date.now() - started < 50, "1080p layout stays cheap enough to recompute while resizing");
 });
 
 test("search text never needs an exact location to describe an object", () => {

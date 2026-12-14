@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
 import { dashboardState, type TelemetryPayload } from "./dashboardModel";
-import { assignColors, calibrationMarks, framePixels, interpretView, keepRevision, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
+import { assignColors, calibrationMarks, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
@@ -34,11 +34,20 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [box, setBox] = useState({ w: 1280, h: 800 });
   const [invite, setInvite] = useState("");
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
   const imageUrlRef = useRef<string | null>(null);
   const revisionRef = useRef<number | null>(null);
   const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
+  useEffect(() => {
+    const read = () => setBox({ w: window.innerWidth, h: window.innerHeight });
+    read();
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, []);
 
   const loadTelemetry = useCallback(async () => {
     try {
@@ -221,6 +230,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }
   }
 
+  const fill = framesFillLayout(box.w, box.h, { chat: chatOpen, list: tab === "frames" && listOpen });
   const view = dashboardState(telemetry, host ? "host" : "joiner");
   const stale = telemetryStale(telemetry?.preview);
   const frames = [...(sky?.frames || []), ...(sky?.pending || [])].filter((frame) => frame.corners);
@@ -233,7 +243,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const channelOptions = unique(masters.filter((row) => (!personal.rig || row.rig === personal.rig) && (!personal.filter || row.filter === personal.filter)).map((row) => row.channel));
 
   return (
-    <main className="sb-page sb-live" data-testid="starboard-live">
+    <main className={tab === "frames" ? "sb-page sb-live sb-frames-fill" : "sb-page sb-live"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
       <header className="sb-live-head">
         <div>
           <h1>{view.name} {view.live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>
@@ -244,6 +254,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           {host && <button type="button" className="sb-button" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
           {host && <button type="button" className="sb-button sb-primary" onClick={() => void sendInvite()}>Invite</button>}
           <Link className="sb-button" href="/asiair">Add subs</Link>
+          <button type="button" className="sb-button" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>
+          <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
           <button type="button" className="sb-button" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>Chat</button>
         </div>
       </header>
@@ -279,16 +291,16 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       </div>
       {banner && <p role="status">{banner}</p>}
       {error && <p role="alert">{error}</p>}
-      <div className="sb-live-layout">
-        <section>
-          <div className="sb-live-kpis">
+      <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
+        <section className="sb-frames-main">
+          {tab !== "frames" && <div className="sb-live-kpis">
             <article><h2>Array</h2><p>{view.onlineLabel}</p><span>{view.countsLabel}</span></article>
             <article><h2>Integration</h2><p>{view.integration}</p></article>
             <article><h2>Accept rate</h2><p>{view.accept}</p><span>{view.accepted} accepted · {view.rejected} rejected</span></article>
             <article><h2>Storage</h2><p>{view.storage.line || "—"}</p></article>
-          </div>
+          </div>}
           {(tab === "dashboard" || tab === "frames") && (
-            <div ref={stage} className="sb-live-stage" data-testid="live-stage" onPointerMove={onDrag}>
+            <div ref={stage} className={tab === "frames" ? "sb-live-stage sb-frames-picture" : "sb-live-stage"} data-testid="live-stage" onPointerMove={onDrag}>
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
                   <img src={imageUrl} alt="Live stack" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
@@ -309,7 +321,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               ) : <p>Waiting for the first preview.</p>}
             </div>
           )}
-          {showFrames && (
+          {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected</p>}
+          {showFrames && listOpen && (
             <ul className="sb-live-legend" aria-label="Member frames">
               {frames.map((frame) => {
                 const key = frameKey(frame);
@@ -320,6 +333,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           {selectedFrame && (
             <p data-testid="frame-detail">{selectedFrame.name || selectedFrame.member}: {selectedStats ? `${selectedStats.accepted} accepted · ${selectedStats.rejected} rejected · ${selectedStats.hoursAcc} h` : "No totals yet"}</p>
           )}
+          {fill.mode === "bottom" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} />}
           {tab !== "frames" && (
             <div className="sb-live-rows">
               {(tab === "timeline" ? [...view.rigs].sort((a, b) => a.age.localeCompare(b.age)) : view.rigs).map((rig) => {
@@ -338,19 +352,23 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             </div>
           )}
         </section>
-        {chatOpen && (
-          <aside className="sb-live-chat" data-testid="live-chat">
-            <h2>Chat</h2>
-            <ul>{chat.map((message) => <li key={message.id}><strong>{message.display_name || "Member"}</strong> {message.deleted ? "Removed" : message.body}</li>)}</ul>
-            <form onSubmit={sendChat}>
-              <label htmlFor="sb-chat">Message</label>
-              <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} />
-              <button className="sb-button sb-primary" type="submit">Send</button>
-            </form>
-          </aside>
-        )}
+        {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} />}
       </div>
     </main>
+  );
+}
+
+function ChatPanel({ messages, draft, setDraft, send }: { messages: ChatMessage[]; draft: string; setDraft(value: string): void; send(event: FormEvent): void }) {
+  return (
+    <aside className="sb-live-chat" data-testid="live-chat">
+      <h2>Chat</h2>
+      <ul>{messages.map((message) => <li key={message.id}><strong>{message.display_name || "Member"}</strong> {message.deleted ? "Removed" : message.body}</li>)}</ul>
+      <form onSubmit={send}>
+        <label htmlFor="sb-chat">Message</label>
+        <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} />
+        <button className="sb-button sb-primary" type="submit">Send</button>
+      </form>
+    </aside>
   );
 }
 
