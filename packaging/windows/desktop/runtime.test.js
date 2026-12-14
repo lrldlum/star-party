@@ -240,3 +240,15 @@ test("test shortcut isolates host and Electron before acquiring the instance loc
   const installer = fs.readFileSync(path.join(__dirname, "installer.nsi"), "utf8");
   assert.match(installer, /STARPARTY_TEST\} == 1\s+FileOpen .*starparty\.test/);
 });
+
+test("missing test runtime names only the folders actually probed", () => {
+  const checked = [];
+  const { dir, message } = runtime.lookupRuntime(
+    { STARPARTY_USER_DATA: "C:\\QA Copy" }, runtime.DEFAULT_RUNTIME,
+    file => { checked.push(file); return false; },
+  );
+  assert.equal(dir, null);
+  assert.deepEqual(checked, ["C:\\QA Copy\\runtime\\launch_host.py"]);
+  assert.ok(message.includes("C:\\QA Copy\\runtime"));
+  assert.ok(!message.includes(runtime.DEFAULT_RUNTIME));
+});

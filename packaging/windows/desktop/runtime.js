@@ -37,12 +37,25 @@ function winLongPath(filePath, platform) {
   return "\\\\?\\" + (full.startsWith("\\\\") ? "UNC\\" + full.slice(2) : full);
 }
 
-const MISSING_RUNTIME =
-  "Star Party could not find the host on this PC.\n\n" +
-  "It looks for:\n" +
-  DEFAULT_RUNTIME + "\n\n" +
-  "That folder needs python\\pythonw.exe and launch_host.py (the package already on this laptop). " +
-  "This installer does not include the Python runtime or CUDA. Unzip that package there, then open Star Party again.";
+function missingRuntime(candidates) {
+  return "Star Party could not find the host on this PC.\n\n" +
+    "Folders checked\n" + candidates.join("\n") + "\n\n" +
+    "The host folder needs launch_host.py and python\\pythonw.exe or python\\python.exe. " +
+    "This installer does not include the Python runtime or CUDA. Unzip the host package there, then open Star Party again.";
+}
+
+function lookupRuntime(env, runtimeFile, exists) {
+  const plan = isolationPlan(env);
+  const folders = runtimeCandidates({
+    envRuntime: plan.env.STARPARTY_RUNTIME,
+    runtimeFile,
+    isolated: plan.isolated,
+  });
+  const dir = findRuntime(folders, exists);
+  return { dir, message: dir ? "" : missingRuntime(folders) };
+}
+
+const MISSING_RUNTIME = missingRuntime([DEFAULT_RUNTIME]);
 
 const OLD_HOST =
   "Star Party Host is already running from the older launcher, so this window cannot show the iPhone app yet. " +
@@ -401,6 +414,7 @@ module.exports = {
   DEFAULT_RUNTIME,
   OVERLAY_FILES,
   MISSING_RUNTIME,
+  lookupRuntime,
   OLD_HOST,
   joinWin,
   installation,

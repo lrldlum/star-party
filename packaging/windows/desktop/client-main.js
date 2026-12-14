@@ -105,22 +105,12 @@ function killChild(child) {
   }
 }
 
-function findRuntimeDir() {
+function lookupRuntime() {
   let fromFile = "";
   try {
     fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
   } catch { /* the default folder is enough */ }
-  const plan = runtime.isolationPlan(process.env);
-  return runtime.findRuntime(
-    runtime.runtimeCandidates({
-      envRuntime: process.env.STARPARTY_RUNTIME || "",
-      runtimeFile: fromFile,
-      isolated: plan.isolated,
-    }),
-    (file) => {
-      try { return fs.existsSync(file); } catch { return false; }
-    },
-  );
+  return runtime.lookupRuntime(process.env, fromFile, fs.existsSync);
 }
 
 function listOverlay(dir, prefix, out) {
@@ -364,9 +354,9 @@ async function boot() {
       attached = true;
       return;
     }
-    const runtimeDir = findRuntimeDir();
+    const { dir: runtimeDir, message } = lookupRuntime();
     if (!runtimeDir) {
-      fail(runtime.MISSING_RUNTIME);
+      fail(message);
       return;
     }
     if (!applyOverlay(runtimeDir).ok) return;
@@ -455,8 +445,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
   app.whenReady().then(() => {
     if (process.argv.includes("--restore-host")) {
-      const dir = findRuntimeDir();
-      const result = dir ? runtime.restoreHost(dir) : { ok: false, message: runtime.MISSING_RUNTIME };
+      const { dir, message } = lookupRuntime();
+      const result = dir ? runtime.restoreHost(dir) : { ok: false, message };
       if (result.ok) clearSignIn();
       const extra = result.warnings && result.warnings.length ? "\n" + result.warnings[0] : "";
       dialog.showMessageBox({
@@ -465,7 +455,7 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     boot().then(() => {
-      try { openTray(findRuntimeDir()); } catch { /* the window still works without a tray */ }
+      try { openTray(lookupRuntime().dir); } catch { /* the window still works without a tray */ }
     });
   });
   app.on("before-quit", () => {

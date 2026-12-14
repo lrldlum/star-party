@@ -82,22 +82,12 @@ function stopHost() {
   try { fs.rmSync(pidFile, { force: true }); } catch { /* none */ }
 }
 
-function findRuntimeDir() {
+function lookupRuntime() {
   let fromFile = "";
   try {
     fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
   } catch { /* the default folder is enough */ }
-  const plan = runtime.isolationPlan(process.env);
-  return runtime.findRuntime(
-    runtime.runtimeCandidates({
-      envRuntime: process.env.STARPARTY_RUNTIME || "",
-      runtimeFile: fromFile,
-      isolated: plan.isolated,
-    }),
-    (file) => {
-      try { return fs.existsSync(file); } catch { return false; }
-    },
-  );
+  return runtime.lookupRuntime(process.env, fromFile, fs.existsSync);
 }
 
 function applyOverlay(runtimeDir) {
@@ -145,9 +135,9 @@ async function ensureHost() {
     dialog.showErrorBox("Star Party", runtime.OLD_HOST);
     throw new Error("old-host");
   }
-  const runtimeDir = findRuntimeDir();
+  const { dir: runtimeDir, message } = lookupRuntime();
   if (!runtimeDir) {
-    dialog.showErrorBox("Star Party", runtime.MISSING_RUNTIME);
+    dialog.showErrorBox("Star Party", message);
     throw new Error("runtime-missing");
   }
   applyOverlay(runtimeDir);
