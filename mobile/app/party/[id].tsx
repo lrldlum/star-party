@@ -392,6 +392,7 @@ export default function PartyRoom() {
       <View style={styles.metaRow}>
         {phase === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]}>{phase === "voting" ? "VOTING" : "ENDED"}</Text>}
         <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{liveMetaParts({ accepted: stack?.accepted_count ?? 0, totalExposureSec: stack?.total_exposure ?? 0 }).join("  ·  ")}</Text>
+        {stack?.frame_notices?.length ? <Text style={[styles.metaText, { color: colors.err }]} numberOfLines={2} testID="frame-notices">{stack.frame_notices[0].reason}{stack.frame_notices.length > 1 ? ` (+${stack.frame_notices.length - 1})` : ""}</Text> : null}
       </View>
     )
   );
@@ -622,6 +623,13 @@ export default function PartyRoom() {
                       </View>
                     </View>
                   ) : null}
+
+                  {stack?.frame_notices?.length ? <View testID="frame-notice-list" style={{ gap: 8 }}>
+                    <Text style={styles.label}>FRAMES NOT STACKED</Text>
+                    {stack.frame_notices.map((notice: { member?: string; file?: string; reason: string }, index: number) => (
+                      <Text key={`${notice.file ?? ""}-${index}`} style={[styles.sub, { color: colors.err }]}>{notice.member ? `${notice.member}: ` : ""}{notice.reason}</Text>
+                    ))}
+                  </View> : null}
 
                   <WatchCard partyId={String(id)} />
 

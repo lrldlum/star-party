@@ -30,12 +30,20 @@ retires nothing.
 
 ## Catalog data and credit
 
-`backend/app/pipeline/deep_sky.json.gz` (180 KB) is a snapshot taken Nov 21 2026 of every SIMBAD object
-with a Messier, NGC or IC identifier: 11,863 objects with ICRS position, type, size and names.
-Source: CDS/SIMBAD, queried over TAP (simbad.harvard.edu mirror). SIMBAD data are under the Open Database
-Licence (ODbL 1.0). *This research has made use of the SIMBAD database, operated at CDS, Strasbourg,
-France* (Wenger et al. 2000, A&AS 143, 9). Common names from `catalog.BRIGHT_OBJECTS` are preferred where
-both exist.
+`backend/app/pipeline/deep_sky.json.gz` is the offline catalog: every NGC and IC object from
+OpenNGC (CC BY-SA 4.0), Messier 1–110, Caldwell 1–109, Sharpless, Barnard, LDN, LBN, vdB, Melotte,
+Collinder, Arp, Hickson, Abell planetaries and the nearby Abell clusters, plus the common names
+amateurs type (Elephant's Trunk, Heart, Soul, and the rest). SIMBAD records are ODbL 1.0.
+*This research has made use of the SIMBAD database, operated at CDS, Strasbourg, France*
+(Wenger et al. 2000, A&AS 143, 9). Attribution and the rebuild command are in
+`backend/app/pipeline/CATALOG.md`. Common names from `catalog.BRIGHT_OBJECTS` are preferred where
+both exist. Search ignores spaces, case, hyphens and apostrophes.
+
+A party stores the target RA/Dec and a match radius: half the host rig's field-of-view diagonal
+plus a margin (`TARGET_MATCH_SCALE`, `TARGET_MATCH_MARGIN_DEG`; 1.5° when the rig field is unknown).
+On ingest, a light whose plate-solve or FITS center (CRVAL or OBJCTRA/OBJCTDEC) is outside that
+radius is rejected with “this frame is of a different target” and is not stacked. A mosaic panel,
+or a frame with no coordinates, is flagged with its own reason and is not stacked either.
 
 ## Database
 
