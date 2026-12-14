@@ -25,6 +25,7 @@ import { computeLiveStageLayout, desktopPhoneSize, frameStageHeight, guestWatchL
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
+import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { partyPhase } from "../../src/partyUtils";
 import { createReload, shouldPoll } from "../../src/livePoll";
 import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
@@ -390,7 +391,7 @@ export default function PartyRoom() {
       <View style={styles.metaRow}><Text style={[styles.metaText, { color: colors.err }]} numberOfLines={1} testID="party-error">{error}</Text></View>
     ) : (
       <View style={styles.metaRow}>
-        {phase === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]}>{phase === "voting" ? "VOTING" : "ENDED"}</Text>}
+        {phase === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]} testID="party-phase">{phase === "voting" ? "VOTING" : "Closed"}</Text>}
         <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{liveMetaParts({ accepted: stack?.accepted_count ?? 0, totalExposureSec: stack?.total_exposure ?? 0 }).join("  ·  ")}</Text>
       </View>
     )
@@ -728,6 +729,8 @@ export default function PartyRoom() {
                       <RoomList members={members} partyId={String(id)} meId={meId} />
                     </View>
                   ) : null}
+
+                  <PartyLifecycle party={party} onChanged={() => { void load(); }} />
 
                   {isMember && !party.is_host && !closed ? (
                     <Pressable style={styles.leave} onPress={handleLeave} disabled={membershipBusy} testID="leave-party" accessibilityRole="button">

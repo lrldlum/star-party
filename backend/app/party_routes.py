@@ -307,9 +307,10 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
         if body.target is None and body.name is None:
             raise HTTPException(status_code=400, detail="Nothing to change.")
         if body.name is not None:
-            from .party_logic import clean_party_name, default_party_name
+            from .party_logic import clean_party_name, default_party_name, note_activity
 
             party.name = clean_party_name(body.name) or default_party_name(db, party)
+            note_activity(party)
             db.commit()
             db.refresh(party)
             try:
@@ -392,6 +393,18 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
         query = select(Party).order_by(Party.id.desc())
         if status == "open":
             query = query.where(Party.status.in_(("voting", "live")))
+        elif status == "history":
+            if viewer is None:
+                return {"parties": []}
+            rows = db.scalars(select(Party).where(
+                Party.host_user_id == viewer.id, Party.status == "closed").order_by(Party.id.desc())).all()
+            out = []
+            for row in rows:
+                payload = party_payload(db, row, viewer)
+                payload["is_member"] = True
+                payload["history_label"] = "Closed"
+                out.append(payload)
+            return {"parties": out}
         elif status == "closed":
             query = query.where(Party.status == "closed")
         from .party_access import listed
@@ -566,12 +579,63 @@ def end_now(party_id: int, request: Request):
     try:
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
-        if viewer.id != party.host_user_id:
-            raise HTTPException(status_code=403, detail="Only the host can end the party.")
+        if not _may_close(db, party, viewer):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can close the party.")
         was_closed = party.status == "closed"
         end_party(db, party)
         if not was_closed:
             _finalize_leaderboard(db, party)
+        return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+def _may_close(db, party: Party, viewer: User) -> bool:
+    """The host, including a host who is the only member, or an active co-host."""
+    from .party_access import allows, effective_role, is_active_member
+
+    if viewer.id == party.host_user_id:
+        return True
+    member = party_member(db, party, viewer)
+    if not is_active_member(member):
+        return False
+    return allows(effective_role(party, member, viewer.id), "end")
+
+
+@router.post("/api/parties/{party_id}/reopen")
+def reopen_now(party_id: int, request: Request):
+    from .party_logic import reopen_party
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if not _may_close(db, party, viewer):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can reopen the party.")
+        try:
+            reopen_party(db, party)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/ingest")
+def select_ingest(party_id: int, request: Request):
+    """The host picks which open party the ASIAIR feeds. Closing one does not switch to another."""
+    from .party_logic import set_ingest_party
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can choose which party the ASIAIR feeds.")
+        try:
+            set_ingest_party(db, party)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return party_payload(db, party, viewer)
     finally:
         db.close()
@@ -644,6 +708,8 @@ def patch_access(party_id: int, body: AccessBody, request: Request):
         except ValueError as exc:
             code = 409 if "before anyone joins" in str(exc) else 400
             raise HTTPException(status_code=code, detail=str(exc)) from exc
+        from .party_logic import note_activity
+        note_activity(party)
         db.commit()
         db.refresh(party)
         return {**party_payload(db, party, viewer), "is_member": True}

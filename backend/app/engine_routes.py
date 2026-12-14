@@ -274,6 +274,13 @@ PARTY_END_TTL_S = _pec.TTL_S
 _party_end_cache = _pec._cache  # same dict (tests clear it)
 
 
+def _reject_closed_party(party_id) -> None:
+    """A closed party keeps its stack and refuses new subs. Legacy stacks have no party id."""
+    ended, _closed_at = _party_end(party_id)
+    if ended:
+        raise HTTPException(status_code=409, detail="This party is closed. It no longer accepts subs.")
+
+
 def _party_end(party_id) -> tuple[bool, datetime | None]:
     """(ended, closed_at) of a stack's party; (False, None) without a party or a database. Phones poll GET
     /stacks/{id} every few seconds: the answer is cached per party (app/party_end_cache.py) instead of opening a
@@ -503,6 +510,7 @@ def upload_sub(stack_id: str, file: UploadFile = File(...), rig: str = Form("def
     ftype = (frame_type or "light").strip().lower()
     rig = _require_rig(rig)
     s = _open(stack_id)
+    _reject_closed_party(s.m.get("party_id"))
     if ftype in CAL_KINDS:
         # Calibration frames from the phone's ASIAIR pull: stored by type now (fast); the rig's masters are
         # rebuilt once, CAL_DEBOUNCE_S after the last frame (or right before the next light), not per file.
@@ -588,6 +596,7 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
                       upload_id: str | None, pending_key: str, content_sha: str | None = None,
                       frame_type: str | None = None) -> dict:
     s = _open(stack_id)
+    _reject_closed_party(s.m.get("party_id"))
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
         s = _open(stack_id)  # re-read the manifest the rebuild just updated

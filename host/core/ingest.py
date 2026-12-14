@@ -676,7 +676,34 @@ class HostIngest:
         if isinstance(party, dict) and party.get("stack_id"):
             party["subs"] = stack_accepted(str(party["stack_id"]))
 
+    def _refresh_feed(self) -> None:
+        """Re-read which party is open. A close or a new party applies on the next frame, no restart."""
+        store = getattr(getattr(self._state, "invites", None), "store", None)
+        resolve = getattr(store, "resolve_feed", None)
+        if not callable(resolve):
+            return
+        memory = self._state.party if isinstance(getattr(self._state, "party", None), dict) else None
+        try:
+            resolved = resolve(memory)
+        except Exception:
+            return
+        from host.core.invite_store import KEEP
+        if resolved is KEEP:
+            return
+        if isinstance(resolved, dict) and not resolved.get("stack_id") and isinstance(memory, dict):
+            if memory.get("id") == resolved.get("id") and memory.get("stack_id"):
+                resolved = {**resolved, "stack_id": memory.get("stack_id")}
+        if _same_party(memory, resolved if isinstance(resolved, dict) else None):
+            return
+        self._state.party = resolved if isinstance(resolved, dict) else None
+        try:
+            from host.core.app import _push_import
+            _push_import(self._state)
+        except Exception:
+            return
+
     def _bind(self) -> LocalIngest | None:
+        self._refresh_feed()
         party = getattr(self._state, "party", None)
         if not isinstance(party, dict) or party.get("status") == "closed":
             return None
@@ -688,6 +715,18 @@ class HostIngest:
         self._inner = LocalIngest(str(stack_id), _host_member())
         self._inner.start()
         return self._inner
+
+
+def _same_party(left, right) -> bool:
+    if left is None and right is None:
+        return True
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    return (
+        left.get("id") == right.get("id")
+        and left.get("status") == right.get("status")
+        and left.get("stack_id") == right.get("stack_id")
+    )
 
 
 _guest_frames = 0

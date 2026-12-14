@@ -309,7 +309,9 @@ def build_state(
     if isinstance(origin, int) and not isinstance(origin, bool):
         state.tunnel_origin_port = origin
     if store is not None:
-        state.party = store.latest_open_party()
+        from host.core.invite_store import KEEP
+        resolved = store.resolve_feed(None)
+        state.party = None if resolved is KEEP else resolved
     _hydrate_import(state)
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     monitor.before_recheck = lambda: _reload(state)
@@ -856,6 +858,11 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         from app.config import get_settings
         get_settings.cache_clear()
         app = _fresh_backend_app()
+        try:
+            from app.party_logic import start_idle_sweep
+            start_idle_sweep()
+        except Exception:
+            pass
     else:
         app = FastAPI(title="Star Party Host", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -1602,17 +1609,18 @@ def _redeem(state: HostState, token: str, device_name: str, *, presented: str | 
 
 
 def _party_epoch(value) -> float | None:
+    """Party start as a UTC epoch.
+
+    A naive datetime from SQLite is UTC. Reading it with ``timestamp()`` would treat it as local
+    time and, in America/New_York, move the start five hours forward so frames taken after the
+    real start were skipped.
+    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         return float(value)
-    stamp = getattr(value, "timestamp", None)
-    if not callable(stamp):
-        return None
-    try:
-        return float(stamp())
-    except (TypeError, ValueError, OSError):
-        return None
+    from host.core.invite_store import _epoch
+    return _epoch(value)
 
 
 def _stamp_party_start(state: HostState) -> None:

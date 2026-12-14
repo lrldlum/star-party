@@ -183,6 +183,9 @@ _SQLITE_COLUMNS = (
     ("party_members", "role", "VARCHAR(16) NOT NULL DEFAULT 'contributor'"),
     ("party_members", "terms_accepted_at", "DATETIME"),
     ("party_members", "join_status", "VARCHAR(16) NOT NULL DEFAULT 'active'"),
+    ("parties", "close_reason", "VARCHAR(16)"),
+    ("parties", "activity_at", "DATETIME"),
+    ("parties", "ingest_selected", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -238,6 +241,10 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS invite_id VARCHAR(32)"))
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
+    # Party close reason, host-action clock, and the ASIAIR feed choice (Dec 13 2026).
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS close_reason VARCHAR(16)"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS activity_at TIMESTAMP WITH TIME ZONE"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS ingest_selected BOOLEAN NOT NULL DEFAULT FALSE"))
     # Phase 2 lives in one file. Postgres runs it. SQLite uses the matching column list above.
     _apply_sql_file(conn, "002_phase2_party_access.sql")
 

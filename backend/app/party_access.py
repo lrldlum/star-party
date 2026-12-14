@@ -39,7 +39,7 @@ RIGHTS = {
         "approve", "veto", "framing", "settings", "end", "close_vote",
     }),
     "co-host": frozenset({
-        "view", "chat", "upload", "download", "publish", "vote", "nominate", "approve",
+        "view", "chat", "upload", "download", "publish", "vote", "nominate", "approve", "end",
     }),
     "contributor": frozenset({"view", "chat", "upload", "download", "vote", "nominate"}),
     "spectator": frozenset({"view", "chat"}),
@@ -55,7 +55,7 @@ _RIGHT_DENIED = {
     "veto": "Only the host can veto, and only with a reason.",
     "framing": "Only the host can change the framing lock.",
     "settings": "Only the host can change party access.",
-    "end": "Only the host can end the party.",
+    "end": "Only the host or a co-host can close the party.",
     "close_vote": "Only the host can close voting.",
 }
 
@@ -129,7 +129,7 @@ def rights_for(role: str) -> dict:
     bucket = RIGHTS.get(role, RIGHTS["contributor"])
     return {name: name in bucket for name in (
         "view", "chat", "upload", "download", "publish", "vote", "nominate",
-        "approve", "veto", "framing", "settings", "close_vote",
+        "approve", "veto", "framing", "settings", "close_vote", "end",
     )}
 
 

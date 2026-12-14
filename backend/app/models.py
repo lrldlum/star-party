@@ -234,6 +234,14 @@ class Party(Base):
     waitlist_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     cohost_can_approve: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     remote_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Why a party left the live list: "host" (host or co-host closed it) or "inactivity".
+    # Null on parties closed before this column existed. Data is kept either way.
+    close_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Last host action (rename, access, target, framing, approve). Joins and votes are read from their own rows.
+    activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The party this host's ASIAIR feeds. A closed row that stays selected is a tombstone:
+    # ingest stops instead of falling through to whichever party was created last.
+    ingest_selected: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class Nomination(Base):

@@ -327,18 +327,73 @@ class SqliteInviteStore:
             if stack_id:
                 from host.core.ingest import stack_accepted
                 subs = stack_accepted(stack_id)
-            return {
-                "id": party.id,
-                "name": party.name,
-                "target": party.target_label,
-                "stack_id": stack_id,
-                "status": "open" if party.status != "closed" else "closed",
-                "members": count or 1,
-                "subs": subs,
-                "created_at": _epoch(party.created_at),
-            }
+            return _feed_dict(db, party, count, stack_id, subs)
         finally:
             db.close()
+
+    def resolve_feed(self, memory: dict | None):
+        """The party the ASIAIR should feed right now, KEEP to leave memory alone, or None to stop.
+
+        Reads the database on every call so a party created or closed in another request is seen
+        without restarting the host. A closed selection does not fall through to a newer party.
+        """
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.models import Party
+        from app.party_logic import resolve_ingest_party
+
+        db = session()
+        try:
+            if isinstance(memory, dict) and memory.get("id") is not None:
+                try:
+                    row = db.get(Party, int(memory["id"]))
+                except (TypeError, ValueError):
+                    row = None
+                if row is None:
+                    return KEEP
+                host_id = row.host_user_id
+            else:
+                hosts = list(dict.fromkeys(db.scalars(
+                    select(Party.host_user_id).where(Party.status != "closed")).all()))
+                if len(hosts) != 1:
+                    return KEEP
+                host_id = hosts[0]
+            party = resolve_ingest_party(db, host_id)
+            if party is None:
+                return None
+            return _feed_dict(db, party)
+        finally:
+            db.close()
+
+
+KEEP = object()
+
+
+def _feed_dict(db, party, count: int | None = None, stack_id: str | None = None, subs: int | None = None) -> dict:
+    from sqlalchemy import select
+
+    from app.models import PartyMember
+
+    if count is None:
+        count = len(db.scalars(select(PartyMember).where(PartyMember.party_id == party.id)).all())
+    if stack_id is None:
+        stack_id = _stack_for_party(party.id)
+    if subs is None:
+        subs = 0
+        if stack_id:
+            from host.core.ingest import stack_accepted
+            subs = stack_accepted(stack_id)
+    return {
+        "id": party.id,
+        "name": party.name,
+        "target": party.target_label,
+        "stack_id": stack_id,
+        "status": "open" if party.status != "closed" else "closed",
+        "members": count or 1,
+        "subs": subs,
+        "created_at": _epoch(party.created_at),
+    }
 
 
 def _epoch(value) -> float | None:

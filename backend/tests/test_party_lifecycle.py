@@ -1,0 +1,187 @@
+"""Close a party, keep its data, stop ingest, and reopen an idle one within 7 days."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from fastapi import HTTPException
+
+from app.models import Nomination, Party, PartyMember, PartyMessage, Target, User, Vote, utcnow
+from app.party_logic import (
+    auto_end_if_idle,
+    resolve_ingest_party,
+    sweep_idle_parties,
+)
+from test_party_multi import env  # noqa: F401
+
+
+def _create(client, auth, who="Justin", **body):
+    response = client.post(
+        "/api/parties",
+        json={"target": {"name": "M42", "ra": 83.8, "dec": -5.4}, **body},
+        headers=auth[who],
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _ids(client, auth, who="Justin", status="active"):
+    response = client.get("/api/parties", params={"status": status}, headers=auth[who])
+    assert response.status_code == 200, response.text
+    return [row["id"] for row in response.json()["parties"]]
+
+
+def test_solo_host_can_close_and_the_archive_stays(env):
+    client, _old, auth, Session, _stacks = env
+    party = _create(client, auth)
+    assert party["member_count"] == 1
+    closed = client.post(f"/api/parties/{party['id']}/end", headers=auth["Justin"])
+    assert closed.status_code == 200, closed.text
+    body = closed.json()
+    assert body["status"] == "closed" and body["state"] == "ended"
+    assert body["close_reason"] == "host"
+    assert party["id"] not in _ids(client, auth)
+    assert party["id"] not in _ids(client, auth, status="open")
+    history = client.get("/api/parties", params={"status": "history"}, headers=auth["Justin"]).json()["parties"]
+    row = next(item for item in history if item["id"] == party["id"])
+    assert row["history_label"] == "Closed" and row["status"] == "closed"
+    assert client.post(f"/api/parties/{party['id']}/join", headers=auth["Amy"]).status_code == 409
+    with Session() as db:
+        saved = db.get(Party, party["id"])
+        assert saved.status == "closed" and saved.target_id is not None
+        assert db.get(Target, saved.target_id) is not None
+        members = db.query(PartyMember).filter(PartyMember.party_id == party["id"]).all()
+        assert len(members) == 1
+        notes = [msg.body for msg in db.query(PartyMessage).filter(PartyMessage.party_id == party["id"]).all()]
+        assert any("closed" in note.lower() for note in notes)
+        assert not any("deleted" in note.lower() for note in notes)
+
+
+def test_a_member_who_is_not_host_or_cohost_gets_403(env):
+    client, _old, auth, _Session, _stacks = env
+    party = _create(client, auth)
+    client.post(f"/api/parties/{party['id']}/join", headers=auth["Amy"])
+    denied = client.post(f"/api/parties/{party['id']}/end", headers=auth["Amy"])
+    assert denied.status_code == 403
+    assert "co-host" in denied.json()["detail"]
+
+
+def test_cohost_can_close(env):
+    client, _old, auth, Session, _stacks = env
+    party = _create(client, auth)
+    client.post(f"/api/parties/{party['id']}/join", headers=auth["Amy"])
+    with Session() as db:
+        amy = db.query(User).filter(User.display_name == "Amy").one()
+    role = client.post(
+        f"/api/parties/{party['id']}/members/{amy.id}/role",
+        json={"role": "co-host"},
+        headers=auth["Justin"],
+    )
+    assert role.status_code == 200, role.text
+    closed = client.post(f"/api/parties/{party['id']}/end", headers=auth["Amy"])
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["status"] == "closed"
+
+
+def test_closed_party_rejects_ingest(env, monkeypatch):
+    client, _old, auth, Session, _stacks = env
+    monkeypatch.setattr("app.db.session", Session)
+    from app import party_end_cache
+    from app.engine_routes import _reject_closed_party
+
+    party = _create(client, auth)
+    party_end_cache.forget(party["id"])
+    _reject_closed_party(party["id"])
+    assert client.post(f"/api/parties/{party['id']}/end", headers=auth["Justin"]).status_code == 200
+    party_end_cache.forget(party["id"])
+    with pytest.raises(HTTPException) as raised:
+        _reject_closed_party(party["id"])
+    assert raised.value.status_code == 409
+
+
+def test_idle_party_closes_after_24_hours_and_can_reopen_for_7_days(env):
+    client, _old, auth, Session, _stacks = env
+    from app.models import Notification
+
+    party = _create(client, auth)
+    now = utcnow()
+    with Session() as db:
+        row = db.get(Party, party["id"])
+        row.created_at = now - timedelta(hours=23)
+        assert auto_end_if_idle(db, row, {}, now) is False
+        assert row.status == "live"
+        row.created_at = now - timedelta(hours=25)
+        assert sweep_idle_parties(db, now) == [party["id"]]
+        saved = db.get(Party, party["id"])
+        assert saved.status == "closed" and saved.close_reason == "inactivity" and saved.target_id is not None
+        note = db.query(Notification).filter(Notification.user_id == saved.host_user_id).one()
+        assert note.title == "Party closed for inactivity"
+        assert "closed for inactivity" in note.body
+        bodies = [msg.body for msg in db.query(PartyMessage).filter(PartyMessage.party_id == party["id"]).all()]
+        assert any("closed for inactivity" in body for body in bodies)
+    reopened = client.post(f"/api/parties/{party['id']}/reopen", headers=auth["Justin"])
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["status"] == "live" and reopened.json()["target_id"]
+    with Session() as db:
+        row = db.get(Party, party["id"])
+        row.status = "closed"
+        row.close_reason = "inactivity"
+        row.closed_at = now - timedelta(days=8)
+        db.commit()
+    late = client.post(f"/api/parties/{party['id']}/reopen", headers=auth["Justin"])
+    assert late.status_code == 409
+    with Session() as db:
+        assert db.get(Party, party["id"]).target_id is not None
+
+
+def test_a_join_a_vote_or_a_host_action_keeps_the_party_open(env):
+    client, _old, auth, Session, _stacks = env
+    party = _create(client, auth)
+    now = utcnow()
+    client.post(f"/api/parties/{party['id']}/join", headers=auth["Amy"])
+    with Session() as db:
+        row = db.get(Party, party["id"])
+        row.created_at = now - timedelta(hours=30)
+        assert auto_end_if_idle(db, row, {}, now) is False
+    voted = _create(client, auth, voting=True)
+    with Session() as db:
+        row = db.get(Party, voted["id"])
+        nomination = db.query(Nomination).filter(Nomination.party_id == voted["id"]).first()
+        justin = db.get(User, row.host_user_id)
+        db.add(Vote(party_id=row.id, user_id=justin.id, nomination_id=nomination.id, created_at=now))
+        row.created_at = now - timedelta(hours=30)
+        db.commit()
+        assert auto_end_if_idle(db, db.get(Party, voted["id"]), {}, now) is False
+    renamed = _create(client, auth, name="Host is still here")
+    renamed_ok = client.patch(f"/api/parties/{renamed['id']}", json={"name": "Still hosting"}, headers=auth["Justin"])
+    assert renamed_ok.status_code == 200, renamed_ok.text
+    with Session() as db:
+        row = db.get(Party, renamed["id"])
+        row.created_at = now - timedelta(hours=30)
+        db.commit()
+        assert auto_end_if_idle(db, db.get(Party, renamed["id"]), {}, now) is False
+
+
+def test_the_host_chooses_the_party_the_asiair_feeds(env):
+    client, old_id, auth, Session, _stacks = env
+    with Session() as db:
+        db.get(Party, old_id).status = "closed"
+        db.commit()
+    first = _create(client, auth, name="First")
+    second = _create(client, auth, name="Second")
+    with Session() as db:
+        justin = db.query(User).filter(User.display_name == "Justin").one()
+        # The older party stays selected. The newer one does not take the feed.
+        assert resolve_ingest_party(db, justin.id).id == first["id"]
+        db.get(Party, first["id"]).status = "closed"
+        db.get(Party, first["id"]).close_reason = "host"
+        db.commit()
+        assert resolve_ingest_party(db, justin.id) is None
+    chosen = client.post(f"/api/parties/{second['id']}/ingest", headers=auth["Justin"])
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["ingest_selected"] is True
+    with Session() as db:
+        justin = db.query(User).filter(User.display_name == "Justin").one()
+        assert resolve_ingest_party(db, justin.id).id == second["id"]
+    denied = client.post(f"/api/parties/{second['id']}/ingest", headers=auth["Amy"])
+    assert denied.status_code == 403

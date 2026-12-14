@@ -375,3 +375,38 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-radius-ticks { display: flex; justify-content: space-between; color: var(--sb-muted); font-size: 12px; }
 .sb-location { margin-top: 8px; }
 .sb-party-panel select + .sb-button { margin-top: 12px; }
+
+.sb-lifecycle { display: grid; gap: 12px; max-width: 560px; }
+.sb-lifecycle h1 { font-size: 28px; }
+.sb-lifecycle .sb-panel {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+  background: var(--sb-panel);
+}
+.sb-lifecycle button, .sb-lifecycle [role="radio"] {
+  min-height: var(--sb-hit);
+  border-radius: 8px;
+  border: 1px solid var(--sb-border);
+  background: transparent;
+  color: var(--sb-text);
+  font: 650 14px/1.4 var(--sb-font);
+  padding: 8px 16px;
+  text-align: left;
+}
+.sb-lifecycle button.sb-primary { color: var(--sb-on-primary); background: var(--sb-primary); border-color: var(--sb-primary); text-align: center; }
+.sb-lifecycle [aria-checked="true"] { border-color: var(--sb-primary); }
+.sb-dialog {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+  padding: 16px;
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+  background: var(--sb-panel);
+}
+.sb-dialog .sb-row { display: flex; gap: 8px; }
+.sb-dialog .sb-row button { flex: 1; text-align: center; }
+.sb-closed { color: var(--sb-primary); font-weight: 700; letter-spacing: 0.04em; }

@@ -7,6 +7,7 @@ import { api } from "../../src/api";
 import { RigCompare } from "../../src/RigCompare";
 import { JoinRequestFacts } from "../../src/JoinRequestFacts";
 import { TermsCard } from "../../src/phase2/cards";
+import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 
@@ -63,7 +64,7 @@ function PartySettings() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} testID="party-settings">
       <Stack.Screen options={{ title: "Party settings" }} />
-      <Text style={styles.kicker}>HOST ONLY · FROM THE PARTY SWITCHER</Text>
+      <Text style={styles.kicker}>PARTY SETTINGS</Text>
       <Text style={styles.title}>{party.name || "Party settings"}</Text>
       <Text style={styles.muted}>Code {access.code || `P${party.id}`} · {cap.rigs_used ?? party.imaging_rigs ?? 1} of {cap.rigs ?? party.max_rigs ?? 12} rigs · ASIAIR read-only</Text>
       <Text style={styles.label}>Visibility</Text>
@@ -111,6 +112,7 @@ function PartySettings() {
           ) : null}
         </View>
       ))}
+      <PartyLifecycle party={party} onChanged={load} />
       {error ? <Text style={styles.err}>{error}</Text> : null}
       <Pressable onPress={() => router.back()} style={{ marginTop: 16 }}><Text style={styles.link}>Back</Text></Pressable>
     </ScrollView>

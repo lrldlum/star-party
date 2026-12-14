@@ -18,6 +18,7 @@ import pytest
 
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef0123456789abcdef")  # tests only; real deploys must set their own
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="sp-host-data-"))
+os.environ.setdefault("PARTY_IDLE_SWEEP", "0")
 
 from host._fcntl_shim import install_fcntl
 
