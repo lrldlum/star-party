@@ -34,6 +34,15 @@ function hostHome() {
   return path.join(local, "StarPartyHost");
 }
 
+function applyIsolation() {
+  const plan = runtime.isolationPlan(process.env);
+  if (!plan.ok) return plan;
+  if (plan.isolated) {
+    for (const [key, value] of Object.entries(plan.env)) process.env[key] = value;
+  }
+  return plan;
+}
+
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); }
   catch { return null; }
@@ -95,10 +104,12 @@ function findRuntimeDir() {
   try {
     fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
   } catch { /* the default folder is enough */ }
+  const plan = runtime.isolationPlan(process.env);
   return runtime.findRuntime(
     runtime.runtimeCandidates({
       envRuntime: process.env.STARPARTY_RUNTIME || "",
       runtimeFile: fromFile,
+      isolated: plan.isolated,
     }),
     (file) => {
       try { return fs.existsSync(file); } catch { return false; }
@@ -314,6 +325,11 @@ function createWindow() {
 }
 
 async function boot() {
+  const plan = applyIsolation();
+  if (!plan.ok) {
+    fail(plan.message);
+    return;
+  }
   createWindow();
   try {
     secret = shell.ensureInstallSecret(app.getPath("userData"), fs);
@@ -326,7 +342,8 @@ async function boot() {
   const readyFile = path.join(app.getPath("userData"), "ready-port.txt");
   const desktopPortFile = path.join(app.getPath("userData"), "desktop-port.txt");
   try {
-    if (await healthOk(portGuess)) {
+    // A test copy must not attach to the real host that is already on 8741.
+    if (!plan.isolated && await healthOk(portGuess)) {
       startedByUs = false;
       const desktopPort = await waitForPortFile(desktopPortFile, 3000);
       await signInAndConnect(portGuess, desktopPort);

@@ -10,6 +10,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -296,6 +297,21 @@ def tcp_open(adapter: Adapter, host: str, port: int, timeout: float = 0.2) -> bo
         return False
 
 
+# A single 0.65 s check missed a real ASIAIR about half the time: Windows had the name,
+# and the TCP handshake was just slower than the budget. Three tries of 1.5 s each.
+TCP_TRIES = 3
+TCP_TIMEOUT_S = 1.5
+
+
+def tcp_probe(adapter: Adapter, host: str, port: int, *, tries: int = TCP_TRIES,
+              timeout: float = TCP_TIMEOUT_S, open_fn=None) -> bool:
+    opener = tcp_open if open_fn is None else open_fn
+    for _ in range(max(1, tries)):
+        if opener(adapter, host, port, timeout=timeout):
+            return True
+    return False
+
+
 def sweep(adapter: Adapter) -> list[Candidate]:
     def candidate(host: str) -> Candidate | None:
         storage = tcp_open(adapter, host, SMB, timeout=0.6)
@@ -400,14 +416,25 @@ def worker(action: str, raw: str, adapters: list[Adapter], ssid: str | None) -> 
         try:
             address = locally_resolved(raw, adapters)
         except OSError:
-            pass
+            address = None
     if not address:
         print(json.dumps({"error": "wrong_network"}), flush=True)
         return
-    adapter = next(a for a in adapters if a.contains(address))
-    if not tcp_open(adapter, address, SMB, timeout=0.65):
-        print(json.dumps({"error": "not_found"}), flush=True)
+    adapter = next((item for item in adapters if item.contains(address)), None)
+    if adapter is None:
+        print(json.dumps({"error": "wrong_network"}), flush=True)
         return
+    if not tcp_probe(adapter, address, SMB):
+        # The first answer (often mDNS) can be a stale address. Ask the Windows resolver and try again.
+        try:
+            alt = locally_resolved(raw, adapters)
+        except OSError:
+            alt = None
+        alt_adapter = next((item for item in adapters if alt and item.contains(alt)), None)
+        if alt_adapter is None or not tcp_probe(alt_adapter, alt, SMB):
+            print(json.dumps({"error": "not_found"}), flush=True)
+            return
+        address, adapter = alt, alt_adapter
     device = verify(Candidate(address), manual=True)
     print(json.dumps(device or {"error": "shares"}), flush=True)
 
@@ -425,7 +452,82 @@ def worker_budget(action: str) -> float:
     return 30.0 if action == "discover" else 20.0
 
 
+_probe_lock = threading.Lock()
+_probe_proc: subprocess.Popen | None = None
+PROBE_INTERVAL_S = 30.0
+
+
+def cancel_probe() -> bool:
+    """Stop the Find or Connect worker. True when a worker was still running."""
+    with _probe_lock:
+        proc = _probe_proc
+    if proc is None or proc.poll() is not None:
+        return False
+    proc.kill()
+    return True
+
+
+class ProbeGate:
+    """Remembers the last SMB status probe so a poll cannot start another within 30 s."""
+
+    def __init__(self) -> None:
+        self.at = 0.0
+        self.body: dict | None = None
+        self.running = False
+
+
+def puller_view(status) -> dict:
+    """The fields the My Equipment screen shows. No share listing and no new SMB session."""
+
+    def value(name, default=None):
+        if isinstance(status, dict):
+            return status.get(name, default)
+        return getattr(status, name, default)
+
+    retry = value("next_retry_in_s")
+    state = value("state") or "idle"
+    return {
+        "state": state,
+        "puller": state,
+        "address": value("address"),
+        "reconnect_attempt": int(value("reconnect_attempt") or 0),
+        "next_retry_in_s": None if retry is None else float(retry),
+        "frames_pulled": int(value("frames_pulled") or 0),
+        "current_file": value("current_file"),
+        "current_bytes": int(value("current_bytes") or 0),
+        "current_total": int(value("current_total") or 0),
+    }
+
+
+def status_report(puller, device: dict | None, gate: ProbeGate, now: float, start_probe) -> dict:
+    """Puller state for the screen.
+
+    A connected puller never starts an SMB probe. Any other state starts one at most
+    every 30 seconds, and the call itself does not wait for that probe.
+    """
+    view = puller_view(puller)
+    if view["state"] == "connected":
+        host = view["address"] or (device or {}).get("host")
+        body = {**view, "name": "ASIAIR"}
+        if host:
+            body["host"] = host
+        return body
+    if not device:
+        return {**view, "error": "not_found"}
+    due = gate.body is None or (now - gate.at) >= PROBE_INTERVAL_S
+    if due and not gate.running:
+        gate.running = True
+        gate.at = now
+        start_probe(device["host"])
+    extra = dict(gate.body or {})
+    extra.update(view)
+    if "host" not in extra:
+        extra["host"] = device["host"]
+    return extra
+
+
 def request(action: str, raw: str = "") -> dict:
+    global _probe_proc
     if action != "discover":
         try:
             raw = manual_address(raw)
@@ -446,13 +548,31 @@ def request(action: str, raw: str = "") -> dict:
     payload = json.dumps([action, raw, [{"ip": str(a.ip.ip), "prefix": a.ip.network.prefixlen,
                                         "index": a.index, "gateway": a.gateway, "metric": a.metric,
                                         "wifi": a.wifi} for a in adapters], ssid])
+    proc = None
+    output = ""
     try:
-        output = _run([str(executable), "-c", boot, str(root)], worker_budget(action), input=payload).stdout
-    except subprocess.TimeoutExpired as exc:
-        # Complete JSON lines written before the deadline are valid discoveries.
-        output = (exc.stdout or b"").decode("utf-8", "replace")
+        proc = subprocess.Popen(
+            [str(executable), "-c", boot, str(root)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        with _probe_lock:
+            _probe_proc = proc
+        try:
+            output_bytes, _err = proc.communicate(input=payload.encode("utf-8"), timeout=worker_budget(action))
+            output = output_bytes.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            output_bytes, _err = proc.communicate()
+            output = (output_bytes or b"").decode("utf-8", "replace")
     except OSError:
         output = ""
+    finally:
+        with _probe_lock:
+            if _probe_proc is proc:
+                _probe_proc = None
     results = []
     for line in output.splitlines():
         try:
@@ -470,10 +590,18 @@ def main() -> None:
 
 
 def last_device(root: Path) -> dict | None:
+    from host.asiair.locate import ipv4, normalize_mac
+
     try:
         device = json.loads((root / "equipment-asiair.json").read_text(encoding="utf-8"))
-        host = str(ipaddress.IPv4Address(device["host"]))
-        return {"host": host}
+        host = ipv4(str(device["host"]))
+        if not host:
+            return None
+        saved = {"host": host}
+        mac = normalize_mac(device.get("mac"))
+        if mac:
+            saved["mac"] = mac
+        return saved
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -481,11 +609,20 @@ def last_device(root: Path) -> dict | None:
 def remember_device(root: Path, device: dict) -> None:
     import tempfile
 
+    from host.asiair.locate import ipv4, normalize_mac
+
+    host = ipv4(str(device.get("host") or ""))
+    if not host:
+        return
+    payload = {"host": host}
+    mac = normalize_mac(device.get("mac"))
+    if mac:
+        payload["mac"] = mac
     pending = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as output:
             pending = Path(output.name)
-            json.dump({"host": device["host"]}, output)
+            json.dump(payload, output)
         os.replace(pending, root / "equipment-asiair.json")
     except OSError:
         # A read-only settings folder does not make a successful connection fail.

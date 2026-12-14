@@ -54,12 +54,43 @@ function joinWin(dir, ...parts) {
   return [root, ...parts].join("\\");
 }
 
-function runtimeCandidates({ envRuntime, runtimeFile } = {}) {
+function runtimeCandidates({ envRuntime, runtimeFile, isolated } = {}) {
   const list = [];
   if (envRuntime && String(envRuntime).trim()) list.push(String(envRuntime).trim());
   if (runtimeFile && String(runtimeFile).trim()) list.push(String(runtimeFile).trim());
-  list.push(DEFAULT_RUNTIME);
+  // A test copy must not fall through to the installed package and copy files over it.
+  if (!isolated) list.push(DEFAULT_RUNTIME);
   return list;
+}
+
+function joinData(dir, name) {
+  const root = String(dir || "").replace(/[\\/]+$/, "");
+  return root + "\\" + name;
+}
+
+function isolationPlan(env) {
+  const source = env || {};
+  const userData = String(source.STARPARTY_USER_DATA || "").trim();
+  if (!userData) return { isolated: false, ok: true, env: { ...source } };
+  const home = String(source.STARPARTY_HOME || "").trim() || joinData(userData, "home");
+  const runtimeDir = String(source.STARPARTY_RUNTIME || "").trim() || joinData(userData, "runtime");
+  if (!home || !runtimeDir) {
+    return {
+      isolated: true,
+      ok: false,
+      message: "This test copy set STARPARTY_USER_DATA but has no home or runtime folder. "
+        + "Leave STARPARTY_HOME and STARPARTY_RUNTIME unset so they are created under that folder, or set both.",
+    };
+  }
+  const next = {
+    ...source,
+    STARPARTY_USER_DATA: userData,
+    STARPARTY_HOME: home,
+    STARPARTY_RUNTIME: runtimeDir,
+  };
+  // Port 0 is an ephemeral port. A test copy must not attach to the real host on 8741.
+  if (!String(source.STARPARTY_PORT || "").trim()) next.STARPARTY_PORT = "0";
+  return { isolated: true, ok: true, userData, home, runtime: runtimeDir, env: next };
 }
 
 function findRuntime(candidates, exists) {
@@ -358,6 +389,7 @@ module.exports = {
   MISSING_RUNTIME,
   OLD_HOST,
   joinWin,
+  isolationPlan,
   runtimeCandidates,
   findRuntime,
   hostLaunchSpec,

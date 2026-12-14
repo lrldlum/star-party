@@ -240,6 +240,11 @@ def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, mo
     monkeypatch.setattr(routes, "BACKGROUND_INTEGRATE", True)
     client = _client(tmp_path, monkeypatch)
     party = _open(client)
+    # A live party defers the full master. This test is the lock: when a restack does run, it gives
+    # the lock back so the next light is not stuck behind it.
+    live = StackSession(tmp_path / "home" / "data" / "stacks" / party["stack_id"])
+    with live._locked():
+        live.m.setdefault("live", {})["defer_full_outputs"] = False
     member = _host_member()
     entered = threading.Event()
     release = threading.Event()
@@ -337,7 +342,8 @@ def test_six_pulls_return_before_their_slow_ingests_finish(tmp_path, monkeypatch
 
 
 def test_the_full_restack_finishes_after_the_last_light_even_if_live_view_is_skipped(tmp_path, monkeypatch):
-    """GUI-3e: in-progress marks must clear, and a restack still runs, when the live view never starts."""
+    """A live party does not restack on every light. Ending the night still integrates every accepted light,
+    including when the live view never started."""
     import app.engine_routes as routes
     from app.engine.preempt import check as preempt_check
     from app.engine.session import StackSession
@@ -366,13 +372,11 @@ def test_the_full_restack_finishes_after_the_last_light_even_if_live_view_is_ski
         body[-1 - index] = 8 + index
         _engine_upload(party["stack_id"], member, _frame(tmp_path / f"n-{index}.fits", bytes(body), f"n-{index}.fits"))
     root = stacks_root() / party["stack_id"]
-    deadline = time.monotonic() + 5
-    subs = None
-    while time.monotonic() < deadline:
-        subs = (StackSession(root).m.get("last_integration") or {}).get("subs")
-        if subs == 4:
-            break
-        time.sleep(0.05)
+    assert (StackSession(root).m.get("last_integration") or {}).get("subs") != 4
+    from app.engine.live_accumulator import publish_deferred_masters
+
+    assert publish_deferred_masters(party["id"]) == 1
+    subs = (StackSession(root).m.get("last_integration") or {}).get("subs")
     assert subs == 4, subs
 
 

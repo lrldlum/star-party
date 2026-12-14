@@ -93,13 +93,26 @@ def test_sweep_bounds_hosts_and_checks_api_with_smb(monkeypatch):
 
 def test_timed_out_worker_keeps_verified_results(monkeypatch):
     monkeypatch.setattr(equipment, "network", lambda: ([picked()], None))
+    seen = {}
 
-    def run(args, timeout, **kwargs):
-        assert timeout <= 30  # Dec 13: a real ASIAIR login takes 5-11 s
-        raise subprocess.TimeoutExpired(args, timeout, output=b'{"host":"192.0.2.10","name":"ASIAIR"}\n{')
+    class Proc:
+        def communicate(self, input=None, timeout=None):
+            # Dec 13: a real ASIAIR login takes 5-11 s, so the budget is up to 30 s.
+            if timeout is not None:
+                seen["timeout"] = timeout
+                raise subprocess.TimeoutExpired("worker", timeout, output=b'{"host":"192.0.2.10","name":"ASIAIR"}\n{')
+            return b'{"host":"192.0.2.10","name":"ASIAIR"}\n{', b""
 
-    monkeypatch.setattr(equipment, "_run", run)
+        def kill(self):
+            seen["killed"] = True
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(equipment.subprocess, "Popen", lambda *args, **kwargs: Proc())
     assert equipment.request("discover") == {"devices": [{"host": "192.0.2.10", "name": "ASIAIR"}]}
+    assert seen["timeout"] <= 30
+    assert seen["killed"] is True
 
 
 def test_wrong_network_and_unavailable_storage_are_distinct(monkeypatch, capsys):
@@ -113,6 +126,30 @@ def test_wrong_network_and_unavailable_storage_are_distinct(monkeypatch, capsys)
     assert json.loads(capsys.readouterr().out) == {"error": "wrong_network"}
     equipment.worker("connect", "192.0.2.10", [picked()], None)
     assert json.loads(capsys.readouterr().out) == {"error": "shares"}
+
+
+def test_tcp_probe_tries_three_times_for_about_one_and_a_half_seconds():
+    seen = []
+
+    def open_fn(_adapter, host, _port, timeout=0):
+        seen.append((host, timeout))
+        return len(seen) == 3
+
+    assert equipment.tcp_probe(picked(), "192.0.2.10", 445, open_fn=open_fn) is True
+    assert seen == [("192.0.2.10", 1.5), ("192.0.2.10", 1.5), ("192.0.2.10", 1.5)]
+
+
+def test_a_name_falls_back_to_the_system_resolver_after_the_first_address_misses(capsys, monkeypatch):
+    monkeypatch.setattr(equipment, "mdns", lambda *_args, **_kwargs: [equipment.Candidate("192.0.2.14")])
+    monkeypatch.setattr(equipment, "locally_resolved", lambda *_args, **_kwargs: "192.0.2.20")
+
+    def probe(_adapter, host, _port):
+        return host == "192.0.2.20"
+
+    monkeypatch.setattr(equipment, "tcp_probe", probe)
+    monkeypatch.setattr(equipment, "verify", lambda hit, manual=False: {"host": hit.host, "name": "ASIAIR"})
+    equipment.worker("connect", "asiair.local", [picked()], None)
+    assert json.loads(capsys.readouterr().out) == {"host": "192.0.2.20", "name": "ASIAIR"}
 
 
 def test_remembers_only_the_verified_address(tmp_path):

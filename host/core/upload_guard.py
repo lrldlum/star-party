@@ -764,6 +764,7 @@ def _fd_or_sqlite(exc: BaseException) -> bool:
     text = str(exc).lower()
     return (
         "too many open files" in text
+        or "no usable temporary directory" in text
         or "unable to open database file" in text
         or "database is locked" in text
         or "database is busy" in text

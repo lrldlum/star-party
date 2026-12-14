@@ -33,6 +33,35 @@ test("finds the TUF package and prefers pythonw with no browser and no host key"
   assert.equal(packed.includes("--no-browser"), true);
 });
 
+test("a test copy derives its own home and runtime and never uses the installed package", () => {
+  const plan = runtime.isolationPlan({ STARPARTY_USER_DATA: "D:\\StarPartyTest" });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.isolated, true);
+  assert.equal(plan.home, "D:\\StarPartyTest\\home");
+  assert.equal(plan.runtime, "D:\\StarPartyTest\\runtime");
+  assert.equal(plan.env.STARPARTY_HOME, plan.home);
+  assert.equal(plan.env.STARPARTY_RUNTIME, plan.runtime);
+  assert.equal(plan.env.STARPARTY_PORT, "0");
+  const explicit = runtime.isolationPlan({
+    STARPARTY_USER_DATA: "D:\\StarPartyTest",
+    STARPARTY_HOME: "D:\\StarPartyTest\\mine",
+    STARPARTY_RUNTIME: "D:\\kits\\host",
+    STARPARTY_PORT: "19080",
+  });
+  assert.equal(explicit.home, "D:\\StarPartyTest\\mine");
+  assert.equal(explicit.runtime, "D:\\kits\\host");
+  assert.equal(explicit.env.STARPARTY_PORT, "19080");
+  const candidates = runtime.runtimeCandidates({
+    envRuntime: explicit.runtime,
+    isolated: true,
+  });
+  assert.deepEqual(candidates, ["D:\\kits\\host"]);
+  assert.equal(candidates.includes(runtime.DEFAULT_RUNTIME), false);
+  assert.equal(runtime.isolationPlan({}).isolated, false);
+  const refused = runtime.isolationPlan({ STARPARTY_USER_DATA: "D:\\StarPartyTest", STARPARTY_HOME: "", STARPARTY_RUNTIME: "" });
+  assert.equal(refused.ok, true);
+});
+
 test("a missing runtime names the folder and does not mention a browser", () => {
   assert.equal(runtime.findRuntime(runtime.runtimeCandidates({}), () => false), null);
   assert.match(runtime.MISSING_RUNTIME, /StarPartyHost-60bb9dd3cb5b/);

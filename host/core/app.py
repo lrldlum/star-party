@@ -9,6 +9,7 @@ import ipaddress
 import logging
 import os
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
@@ -1177,14 +1178,38 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.get("/host/api/windows-equipment/status")
     def windows_equipment_status(request: Request):
         require_windows_equipment(request)
-        from host.asiair.windows_equipment import last_device, request as probe
+        from host.asiair.windows_equipment import ProbeGate, last_device, status_report
 
         device = last_device(state.root)
         puller = state.asiair.status()
-        if puller.state == "connected" and (not device or puller.address == device["host"]):
-            # The frame puller already holds a session; a second probe session only adds load on the ASIAIR.
-            return {"host": puller.address, "name": "ASIAIR", "puller": "connected"}
-        return probe("connect", device["host"]) if device else {"error": "not_found"}
+        gate = getattr(state, "equipment_probe", None)
+        if not isinstance(gate, ProbeGate):
+            gate = ProbeGate()
+            state.equipment_probe = gate
+
+        def start_probe(host: str) -> None:
+            def run() -> None:
+                from host.asiair.windows_equipment import request as probe
+
+                try:
+                    gate.body = probe("connect", host)
+                except Exception:
+                    gate.body = {"error": "not_found"}
+                finally:
+                    gate.running = False
+
+            threading.Thread(target=run, name="equipment-status", daemon=True).start()
+
+        # Connected: never open a second SMB session. Otherwise at most one probe every 30 s,
+        # and this response does not wait for it.
+        return status_report(puller, device, gate, time.monotonic(), start_probe)
+
+    @app.post("/host/api/windows-equipment/cancel")
+    def windows_equipment_cancel(_body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import cancel_probe
+
+        return {"ok": cancel_probe()}
 
     @app.get("/host/api/windows-equipment/firewall")
     def windows_equipment_firewall(request: Request):

@@ -142,6 +142,13 @@ finally:
 """
 
 
+def test_a_missing_temp_dir_under_fd_pressure_is_a_retry():
+    from host.core.upload_guard import _fd_or_sqlite
+
+    exc = FileNotFoundError(2, "No usable temporary directory found in ['/tmp']")
+    assert _fd_or_sqlite(exc)
+
+
 def test_eviction_churn_at_256_never_answers_500():
     root = Path(__file__).resolve().parents[2]
     env = os.environ.copy()

@@ -14,6 +14,8 @@ import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
 import { colors, font } from "../../src/theme";
+import { isDesktopHostShell } from "../../src/hosting";
+import { WindowsEquipment } from "../../src/asiair/WindowsEquipment";
 import { withV5 } from "../../src/v5/withV5";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
@@ -357,4 +359,15 @@ const nav = {
   btn: { flex: 1, marginTop: 0 },
 };
 
-export default withV5(UploadWizard, { art: "app" });
+function AsiairIndex() {
+  const { party } = useLocalSearchParams<{ party?: string }>();
+  const navigation = useNavigation();
+  const equipment = isDesktopHostShell() && !party;
+  useLayoutEffect(() => {
+    navigation.setOptions({ title: equipment ? "My Equipment" : "Upload from ASIAIR" });
+  }, [navigation, equipment]);
+  // Party uploads keep the wizard. The desktop sidebar's My Equipment screen is native.
+  return equipment ? <WindowsEquipment /> : <UploadWizard />;
+}
+
+export default withV5(AsiairIndex, { art: "app" });

@@ -193,9 +193,24 @@ test("the installer is one Star Party shortcut and drops a Host (GPU) shortcut",
   const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
   assert.match(nsi, /RequestExecutionLevel user/);
   assert.match(nsi, /InstallDirRegKey HKCU/);
-  assert.match(nsi, /\$DESKTOP\\Star Party\.lnk/);
-  assert.match(nsi, /\$SMPROGRAMS\\Star Party\\Star Party\.lnk/);
+  assert.match(nsi, /\$DESKTOP\\\$\{LINKNAME\}\.lnk/);
+  assert.match(nsi, /!define LINKNAME "Star Party"/);
+  assert.match(nsi, /!define REGKEY "Software\\Star Party"/);
+  assert.match(nsi, /!define APPID "com\.polaroytech\.starparty"/);
   assert.equal(/CreateShortCut[^\n]*Host \(GPU\)/.test(nsi), false);
   assert.match(nsi, /Delete "\$DESKTOP\\Host \(GPU\)\.lnk"/);
   assert.match(nsi, /Delete "\$SMPROGRAMS\\Star Party\\Host \(GPU\)\.lnk"/);
+});
+
+test("a test install cannot re-point or delete the real shortcuts", () => {
+  const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
+  assert.match(nsi, /!define LINKNAME "Star Party Test"/);
+  assert.match(nsi, /!define REGKEY "Software\\Star Party Test"/);
+  assert.match(nsi, /!define UNKEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Star Party Test"/);
+  assert.match(nsi, /!define APPID "com\.polaroytech\.starparty\.test"/);
+  assert.match(nsi, /StarPartyTest/);
+  assert.match(nsi, /DeleteRegKey HKCU "\$\{UNKEY\}"/);
+  assert.match(nsi, /DeleteRegKey HKCU "\$\{REGKEY\}"/);
+  assert.equal(/Delete "\$DESKTOP\\Star Party\.lnk"/.test(nsi), false);
+  assert.equal(/DeleteRegKey HKCU "Software\\Star Party"/.test(nsi), false);
 });

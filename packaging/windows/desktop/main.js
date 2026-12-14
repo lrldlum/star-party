@@ -27,6 +27,15 @@ function hostHome() {
   return path.join(local, "StarPartyHost");
 }
 
+function applyIsolation() {
+  const plan = runtime.isolationPlan(process.env);
+  if (!plan.ok) return plan;
+  if (plan.isolated) {
+    for (const [key, value] of Object.entries(plan.env)) process.env[key] = value;
+  }
+  return plan;
+}
+
 function readJson(file) {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -78,10 +87,12 @@ function findRuntimeDir() {
   try {
     fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
   } catch { /* the default folder is enough */ }
+  const plan = runtime.isolationPlan(process.env);
   return runtime.findRuntime(
     runtime.runtimeCandidates({
       envRuntime: process.env.STARPARTY_RUNTIME || "",
       runtimeFile: fromFile,
+      isolated: plan.isolated,
     }),
     (file) => {
       try { return fs.existsSync(file); } catch { return false; }
@@ -119,9 +130,14 @@ async function phoneUiReady(port) {
 }
 
 async function ensureHost() {
+  const plan = applyIsolation();
+  if (!plan.ok) {
+    dialog.showErrorBox("Star Party", plan.message);
+    throw new Error("isolated-home");
+  }
   const home = hostHome();
   const portGuess = runtime.configuredPort(readJson(path.join(home, "config.json")));
-  if (await healthOk(portGuess)) {
+  if (!plan.isolated && await healthOk(portGuess)) {
     if (await phoneUiReady(portGuess)) {
       startedByUs = false;
       return portGuess;

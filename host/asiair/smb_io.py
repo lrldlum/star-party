@@ -8,15 +8,22 @@ directory listing already carries size and mtime.
 from __future__ import annotations
 
 import logging
+import socket
+import threading
 
 import smbclient
 from smbprotocol.exceptions import SMBAuthenticationError
 from smbprotocol.header import NtStatus
 
-from host.asiair.errors import SmbLinkError, SmbLoginError, is_missing, raise_translated
+from host.asiair.errors import SmbLinkError, SmbLoginError, SmbTimeoutError, is_missing, raise_translated
 from host.asiair.share import DirEnt, ShareStat, safe_relative
 
 log = logging.getLogger("host.asiair")
+
+# A 1 MiB read that never returns used to sit until smbprotocol's 10 minute echo.
+# On the TUF a 52 MB sub stopped at exactly 6 MiB (six 1 MiB reads) and a direct
+# read was still waiting after 15 minutes, while a directory listing took 1.3 s.
+READ_STALL_S = 12.0
 
 
 def _unc(host: str, share: str, path: str) -> str:
@@ -235,7 +242,7 @@ class SmbShare:
         self._session._login()
         previous = apply_guest_negotiate(False)
         try:
-            return smbclient.open_file(
+            raw = smbclient.open_file(
                 self._path(path),
                 mode="rb",
                 share_access="rwd",
@@ -247,6 +254,74 @@ class SmbShare:
             raise
         finally:
             restore_guest_negotiate(previous)
+        return DeadlineReader(raw, READ_STALL_S)
+
+
+def _abort_smb_socket(raw) -> None:
+    """Unblock a read that is waiting forever inside smbprotocol."""
+    fd = getattr(raw, "fd", None)
+    conn = getattr(fd, "connection", None)
+    transport = getattr(conn, "transport", None)
+    sock = getattr(transport, "_sock", None)
+    if sock is None:
+        return
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+class DeadlineReader:
+    """Read-only file whose read() fails if the ASIAIR sends nothing.
+
+    The underlying SMB2 READ has no timeout of its own. Closing the socket is
+    what makes that wait return, so the puller can resume the bytes it has.
+    """
+
+    def __init__(self, raw, timeout_s: float = READ_STALL_S):
+        self.raw = raw
+        self.timeout_s = float(timeout_s)
+
+    def seek(self, off, whence=0):
+        return self.raw.seek(off, whence)
+
+    def tell(self):
+        return self.raw.tell()
+
+    def read(self, n=-1):
+        box: dict = {}
+
+        def run() -> None:
+            try:
+                box["data"] = self.raw.read(n)
+            except BaseException as exc:  # noqa: BLE001
+                box["exc"] = exc
+
+        thread = threading.Thread(target=run, name="smb-read", daemon=True)
+        thread.start()
+        thread.join(self.timeout_s)
+        if thread.is_alive():
+            _abort_smb_socket(self.raw)
+            thread.join(2)
+            log.warning("SMB read stalled for %.0fs (asked for %s bytes)", self.timeout_s, n)
+            raise SmbTimeoutError("The ASIAIR stopped sending this frame. Star Party will resume it.")
+        if "exc" in box:
+            raise box["exc"]
+        return box.get("data", b"")
+
+    def close(self) -> None:
+        closer = getattr(self.raw, "close", None)
+        if closer is not None:
+            try:
+                closer()
+            except Exception:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
 
 
 def entry_to_stat(entry: DirEnt) -> ShareStat:

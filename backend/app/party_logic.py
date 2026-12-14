@@ -14,6 +14,17 @@ from .pipeline.grouping import angular_separation_deg
 from .pipeline.naming import resolve_name
 from .pipeline.visibility import visibility
 
+
+def _publish_deferred_masters(party_id: int) -> None:
+    """The full master, PNG and TIFF are written when the night ends, not after every sub."""
+    try:
+        from .engine.live_accumulator import publish_deferred_masters
+
+        publish_deferred_masters(party_id)
+    except Exception:
+        pass
+
+
 MATCH_RADIUS_DEG = 0.7
 SUGGESTED = ("M42", "M45", "M31", "M1")
 RATE_LIMIT = 5
@@ -370,6 +381,7 @@ def end_party(db: Session, party: Party) -> Party:
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    _publish_deferred_masters(party.id)
     return party
 
 
@@ -1234,6 +1246,7 @@ def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | 
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    _publish_deferred_masters(party.id)
     return True
 
 

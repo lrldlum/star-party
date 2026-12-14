@@ -3,13 +3,35 @@ Unicode True
 RequestExecutionLevel user
 ManifestDPIAware true
 
-!define APPNAME "Star Party"
+; A test install is compiled with /DSTARPARTY_TEST=1. It gets its own name, AppId,
+; shortcuts, HKCU software key and uninstall key, and it does not touch the real ones.
+!ifndef STARPARTY_TEST
+  !define STARPARTY_TEST 0
+!endif
+
 !define SRC "win-unpacked"
+!if ${STARPARTY_TEST} == 1
+  !define APPNAME "Star Party Test"
+  !define LINKNAME "Star Party Test"
+  !define REGKEY "Software\Star Party Test"
+  !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party Test"
+  !define APPID "com.polaroytech.starparty.test"
+  !define INSTALLROOT "$LOCALAPPDATA\StarPartyTest"
+  !define OUTNAME "StarPartySetup-Test.exe"
+!else
+  !define APPNAME "Star Party"
+  !define LINKNAME "Star Party"
+  !define REGKEY "Software\Star Party"
+  !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party"
+  !define APPID "com.polaroytech.starparty"
+  !define INSTALLROOT "$LOCALAPPDATA\StarParty"
+  !define OUTNAME "StarPartySetup.exe"
+!endif
 
 Name "${APPNAME}"
-OutFile "StarPartySetup.exe"
-InstallDir "$LOCALAPPDATA\StarParty"
-InstallDirRegKey HKCU "Software\Star Party" "InstallDir"
+OutFile "${OUTNAME}"
+InstallDir "${INSTALLROOT}"
+InstallDirRegKey HKCU "${REGKEY}" "InstallDir"
 
 SetCompressor /SOLID lzma
 
@@ -43,33 +65,38 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  !if ${STARPARTY_TEST} != 1
   Delete "$DESKTOP\Host (GPU).lnk"
   Delete "$SMPROGRAMS\Star Party\Host (GPU).lnk"
   Delete "$DESKTOP\Star Party Host (GPU).lnk"
   Delete "$SMPROGRAMS\Star Party\Star Party Host (GPU).lnk"
-  CreateDirectory "$SMPROGRAMS\Star Party"
-  CreateShortCut "$DESKTOP\Star Party.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
-  CreateShortCut "$SMPROGRAMS\Star Party\Star Party.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
-  CreateShortCut "$SMPROGRAMS\Star Party\Uninstall Star Party.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\starparty.ico" 0
-  WriteRegStr HKCU "Software\Star Party" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "DisplayName" "Star Party"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "DisplayIcon" "$INSTDIR\starparty.ico"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "Publisher" "Star Party"
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "NoModify" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "NoRepair" 1
+  !endif
+  CreateDirectory "$SMPROGRAMS\${LINKNAME}"
+  CreateShortCut "$DESKTOP\${LINKNAME}.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
+  CreateShortCut "$SMPROGRAMS\${LINKNAME}\${LINKNAME}.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
+  CreateShortCut "$SMPROGRAMS\${LINKNAME}\Uninstall ${LINKNAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\starparty.ico" 0
+  WriteRegStr HKCU "${REGKEY}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "${REGKEY}" "AppUserModelID" "${APPID}"
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APPNAME}"
+  WriteRegStr HKCU "${UNKEY}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\starparty.ico"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Star Party"
+  WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"
+  !if ${STARPARTY_TEST} != 1
   Delete "$DESKTOP\Host (GPU).lnk"
   Delete "$SMPROGRAMS\Star Party\Host (GPU).lnk"
   Delete "$DESKTOP\Star Party Host (GPU).lnk"
   Delete "$SMPROGRAMS\Star Party\Star Party Host (GPU).lnk"
-  Delete "$DESKTOP\Star Party.lnk"
-  Delete "$SMPROGRAMS\Star Party\Star Party.lnk"
-  Delete "$SMPROGRAMS\Star Party\Uninstall Star Party.lnk"
-  RMDir "$SMPROGRAMS\Star Party"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party"
-  DeleteRegKey HKCU "Software\Star Party"
+  !endif
+  Delete "$DESKTOP\${LINKNAME}.lnk"
+  Delete "$SMPROGRAMS\${LINKNAME}\${LINKNAME}.lnk"
+  Delete "$SMPROGRAMS\${LINKNAME}\Uninstall ${LINKNAME}.lnk"
+  RMDir "$SMPROGRAMS\${LINKNAME}"
+  DeleteRegKey HKCU "${UNKEY}"
+  DeleteRegKey HKCU "${REGKEY}"
   RMDir /r "$INSTDIR"
 SectionEnd
