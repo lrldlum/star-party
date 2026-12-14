@@ -1,7 +1,6 @@
 """Time a live party sub before and after the running accumulator.
 
-Four synthetic 26 MP colour frames (6248 x 4176 x 3 float32, the debayered size of
-a 6248 x 4176 RGGB uint16 sub). The before path is integrate_after with full
+Four synthetic 6248 x 4176 RGGB uint16 frames. Includes CPU debayer and cache writes. The before path is integrate_after with full
 master.fits / 16-bit PNG / TIFF after every sub. The after path folds a running
 accumulator and writes only the preview. CPU unless STACK_BACKEND says otherwise.
 
@@ -17,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from app.engine.debayer import debayer
 from app.engine.outputs import write_npy_atomic
 from app.engine.session import StackSession
 
@@ -36,8 +36,7 @@ def _record(stack, sid, frame):
 
 
 def _frame(index: int) -> np.ndarray:
-    # A flat field plus a few bright pixels. Not a photograph and not a FITS header.
-    frame = np.full((HEIGHT, WIDTH, 3), 40 + index, dtype=np.float32)
+    frame = np.full((HEIGHT, WIDTH), 40 + index, dtype=np.uint16)
     frame[100:110, 100:110] = 500
     return frame
 
@@ -49,10 +48,12 @@ def _run(defer: bool) -> list[float]:
         stack = StackSession.create(root, live={"defer_full_outputs": defer, "write_outputs": True})
         stack.join("a")
         for i in range(COUNT):
-            frame = _frame(i)
+            raw_frame = _frame(i)
+            started = time.perf_counter()
+            frame = debayer(raw_frame, "RGGB")
+            del raw_frame
             _record(stack, str(i), frame)
             del frame
-            started = time.perf_counter()
             stack.integrate_after(str(i))
             times.append(time.perf_counter() - started)
     return times

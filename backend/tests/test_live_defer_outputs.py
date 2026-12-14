@@ -69,3 +69,30 @@ def test_cuda_backend_folds_on_the_device(tmp_path, monkeypatch):
         monkeypatch.delenv("STACK_BACKEND", raising=False)
         gpu.reset()
         os.environ.pop("STACK_BACKEND", None)
+
+
+def test_end_of_night_matches_independent_restack(tmp_path, monkeypatch):
+    from astropy.io import fits
+    from app import engine_routes
+    from app.engine.live_accumulator import publish_deferred_masters
+
+    monkeypatch.setattr(engine_routes, "stacks_root", lambda: tmp_path)
+    live, full = [
+        StackSession.create(tmp_path / name, live={"defer_full_outputs": defer, "write_outputs": True})
+        for name, defer in [("abcdef", True), ("fedcba", False)]
+    ]
+    for stack in (live, full):
+        stack.join("a")
+        with stack._locked():
+            stack.m["party_id"] = 17
+    rng = np.random.default_rng(42)
+    for i in range(5):
+        frame = rng.normal(30, 2, (48, 64, 3)).astype(np.float32)
+        frame[i, i] += 500
+        for stack in (live, full):
+            _record(stack, str(i), frame, weight=i + 1)
+        live.integrate_after(str(i))
+    full.integrate()
+    assert publish_deferred_masters(17) == 1
+    actual, expected = [fits.getdata(s.root / "outputs/master.fits") for s in (live, full)]
+    np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-5)
