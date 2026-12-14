@@ -8,10 +8,18 @@
 export type Insets = { top: number; bottom: number; left: number; right: number };
 export const NO_INSETS: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
 
-/** The desktop window keeps Live View on the phone column. 390 matches the 390×844 portrait spec. */
+/** The desktop window keeps the dashboard on the phone column. 390 matches the 390×844 portrait spec. */
 export const DESKTOP_PHONE_WIDTH = 390;
 
-/** A wide monitor must not turn Live View into the landscape sidebar. The column is the phone. */
+/** Present in the shipped web bundle. The desktop Frames tab must not stay a 390 px column. */
+export const FRAMES_FILL_LAYOUT = "live-layout-frames-fill-window";
+
+/** Frames tab uses the whole desktop window so a 1024 px window does not leave an empty half. */
+export function framesWindowSize(windowW: number, windowH: number): { width: number; height: number } {
+  return { width: Math.max(1, Math.round(windowW)), height: Math.max(1, Math.round(windowH)) };
+}
+
+/** A wide monitor must not turn the dashboard into the landscape sidebar. The column is the phone. */
 export function desktopPhoneSize(windowW: number, windowH: number, desktop: boolean): { width: number; height: number } {
   const width = Math.max(1, Math.round(windowW));
   const height = Math.max(1, Math.round(windowH));

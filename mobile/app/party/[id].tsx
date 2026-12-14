@@ -21,7 +21,7 @@ import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, desktopPhoneSize, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, desktopPhoneSize, FRAMES_FILL_LAYOUT, framesWindowSize, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
@@ -282,7 +282,9 @@ export default function PartyRoom() {
   // sidebar and clip the chat, the menu, and the picture inside the phone column.
   const desktopShell = (globalThis as any).__STARPARTY_DESKTOP__ === true
     || (globalThis as any).window?.__STARPARTY_DESKTOP__ === true;
-  const frame = desktopPhoneSize(win.width, win.height, desktopShell);
+  const frame = liveTab === "frames" && desktopShell
+    ? framesWindowSize(win.width, win.height)
+    : desktopPhoneSize(win.width, win.height, desktopShell);
   const keyboardOpen = kbH > 0 || (Platform.OS === "web" && composerFocused);
   const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
   const isLandscape = resolveIsLandscape(frame.width, frame.height, keyboardOpen, orient.current);
@@ -538,7 +540,7 @@ export default function PartyRoom() {
   const dash = liveTab !== "frames";
   const dashView = dashboardState(telemetry, "joiner");
   return (
-    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait")}>
+    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
       {dash ? (
         <ScrollView contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 28 }} testID="live-dashboard-scroll">
