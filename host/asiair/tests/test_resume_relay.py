@@ -31,7 +31,7 @@ def serve(handler):
 
 
 @pytest.mark.parametrize("stall", [False, True], ids=["disconnect", "silent-stall"])
-@pytest.mark.parametrize("outage", [None, "blackhole", "hard-down"])
+@pytest.mark.parametrize("outage", [None, "blackhole", "hard-down", "manual-only", "manual-host"])
 def test_relay_drops_at_six_mib_and_resumes_once(tmp_path, stall, outage, monkeypatch, caplog):
     path = tmp_path / "Light_test.fit"
     size = write_fits(path, naxis1=6248, naxis2=4176)
@@ -145,6 +145,11 @@ def test_relay_drops_at_six_mib_and_resumes_once(tmp_path, stall, outage, monkey
     source._share_name = "EMMC Images"
     source._sink = SimpleNamespace(accept=accept)
 
+    pinned = outage in ("manual-only", "manual-host")
+    if pinned:
+        source._manual_host = host
+        source._cfg["manual_only"] = outage == "manual-only"
+        source._address_plan = iter([moved])
     source._address = host
     if outage:
         caplog.set_level("INFO", logger="host.asiair")
@@ -173,13 +178,14 @@ def test_relay_drops_at_six_mib_and_resumes_once(tmp_path, stall, outage, monkey
             release.set()
         if outage:
             assert time.monotonic() - started < 5
-            assert attempts == [host, host, moved]
+            expected_host = host if pinned else moved
+            assert attempts == [host, host, expected_host]
             assert len(accepted) == (2 if outage == "blackhole" else 0)
             history = [s for s in source.status_history if s.state == "reconnecting"]
             assert [s.next_retry_in_s for s in history if s.next_retry_in_s] == [1, 2, 1, 4, 3, 2, 1]
             for n in (1, 2, 3):
                 assert f"ASIAIR reconnect attempt {n}" in caplog.messages
-            assert source.status().address == moved
+            assert source.status().address == expected_host
             assert source.status().next_retry_in_s is None
         assert offsets == [0, cut]
         source._pull(item, stable, "frame")

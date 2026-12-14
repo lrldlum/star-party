@@ -22,6 +22,7 @@ from host.asiair.discovery import (
     RealTransport,
     discover,
     shares_that_count,
+    split_host,
 )
 from host.asiair.names import ASIAIR_SHARES
 from host.asiair.smb_io import bounded, close_bounded, drop_smb_cache
@@ -504,6 +505,13 @@ class AsiairSourceImpl:
 
     def _take_address(self) -> str | None:
         """Next IPv4 to try. A plan survives a failed session so the following step can run."""
+        # A pin supersedes even a partially consumed discovery plan.
+        if self._manual_host or self._cfg["manual_only"]:
+            self._address_plan = None
+            if self._manual_host:
+                host, self._port = split_host(self._manual_host, int(self._cfg["smb_port"]))
+                return host
+            return self._address
         # Resolve lazily. A slow name lookup must not hold up future attempts.
         # Keep a timed-out iterator private to its worker.
         plan, self._address_plan = self._address_plan, None

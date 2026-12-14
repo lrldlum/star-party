@@ -58,7 +58,7 @@ def test_drop_retries_the_last_ip_then_the_next_resolved_ip(tmp_path):
     })
     clock = FakeClock()
     source = create_source(
-        dict(FAST, manual_host=current, manual_only=False, backoff_s=[0, 0, 0, 0]),
+        dict(FAST, manual_host=None, manual_only=False, backoff_s=[0, 0, 0, 0]),
         FakePlatform(),
         tmp_path / "data",
         tmp_path,
