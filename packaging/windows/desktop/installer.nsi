@@ -37,7 +37,17 @@ SetCompressor /SOLID lzma
 
 !macro GuardTestDirectory
   !if ${STARPARTY_TEST} == 1
-    GetFullPathName $0 "$INSTDIR"
+    ; Fresh installs have no directory to resolve. Strip only trailing separators.
+    StrCpy $0 "$INSTDIR"
+  trim_separator:
+    StrCpy $1 $0 1 -1
+    StrCmp $1 "\" strip_separator
+    StrCmp $1 "/" strip_separator check_suffix
+  strip_separator:
+    StrCpy $0 $0 -1
+    Goto trim_separator
+  check_suffix:
+    ; StrCmp is case-insensitive. Include the separator to require a whole component.
     StrCpy $1 $0 "" -14
     StrCmp $1 "\StarPartyTest" +2
     Abort "Test installation directory must end in \StarPartyTest"
