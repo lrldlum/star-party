@@ -246,7 +246,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
         <Text style={styles.ghostText}>Open Wi-Fi settings</Text>
       </Pressable>
       <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
-      <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="10.0.0.1 or 192.168.1.40" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
+      <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="192.0.2.10 or 198.51.100.20" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
         {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
       </Pressable>

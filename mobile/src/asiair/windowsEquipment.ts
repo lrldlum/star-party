@@ -27,6 +27,7 @@ export type EquipmentResult = {
   error?: string;
   puller?: string;
   state?: string;
+  local_error?: string;
   frames_pulled?: number;
   current_file?: string | null;
   current_bytes?: number;
@@ -73,6 +74,7 @@ export function formatBytes(n: number | null | undefined): string {
 
 export function pullerDetail(body: EquipmentResult | null | undefined): string {
   if (!body) return "";
+  if (body.local_error) return body.local_error;
   const parts: string[] = [];
   const pulled = Number(body.frames_pulled) || 0;
   if (pulled > 0) parts.push(`${pulled} ${pulled === 1 ? "frame" : "frames"} pulled`);
@@ -82,6 +84,13 @@ export function pullerDetail(body: EquipmentResult | null | undefined): string {
     parts.push(`${body.current_file} · ${got}${total}`);
   }
   return parts.join(" · ");
+}
+
+/** Polls own the badge and transfer detail. Find and Connect own the message. */
+export function pullerUpdate(body: EquipmentResult) {
+  const { label, online } = pullerLabel(body);
+  const live = online || body.state === "searching" || body.state === "reconnecting";
+  return { pill: label, online, detail: live ? pullerDetail(body) : "" };
 }
 
 export function equipmentMessage(error: string | undefined): string {

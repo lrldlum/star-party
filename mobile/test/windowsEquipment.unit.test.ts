@@ -12,6 +12,7 @@ import {
   progressLabel,
   pullerDetail,
   pullerLabel,
+  pullerUpdate,
 } from "../src/asiair/windowsEquipment";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
@@ -149,4 +150,16 @@ test("the v5 screen is native and the injected panel is gone", () => {
   assert.match(route, /UploadWizard/);
   assert.match(route, /isDesktopHostShell\(\) && !party/);
   assert.equal(preload.includes("windows-equipment.js"), false);
+});
+
+test("polling shows local errors separately from the discovery result", () => {
+  const result = { message: equipmentMessage("not_found") };
+  const searching = { ...result, ...pullerUpdate({ state: "reconnecting", next_retry_in_s: 4 }) };
+  assert.equal(searching.pill, "Reconnecting in 4 s");
+  assert.match(searching.message, /^No ASIAIR answered/);
+  const error = "Local file error at Light.fit: disk full";
+  const next = { ...searching, ...pullerUpdate({ state: "connected", local_error: error }) };
+  assert.equal(next.detail, error);
+  assert.equal(next.message, result.message);
+  assert.equal(pullerUpdate({ state: "connected" }).detail, "");
 });

@@ -6,12 +6,11 @@ import {
   BUSY_PROMPT,
   EquipmentDevice,
   EquipmentResult,
-  badgeAfterFind,
   connectUntilReady,
   equipmentIo,
   equipmentMessage,
   progressLabel,
-  pullerDetail,
+  pullerUpdate,
   pullerLabel,
 } from "./windowsEquipment";
 
@@ -19,6 +18,7 @@ type ViewState = {
   pill: string;
   online: boolean;
   message: string;
+  detail: string;
   progress: string;
   canFix: boolean;
   devices: EquipmentDevice[];
@@ -30,6 +30,7 @@ const empty: ViewState = {
   pill: "Checking…",
   online: false,
   message: "",
+  detail: "",
   progress: "",
   canFix: false,
   devices: [],
@@ -70,16 +71,9 @@ export function WindowsEquipment() {
       try {
         const body = await io.get("/status");
         if (stop || viewRef.current.busy) return;
-        const label = pullerLabel(body);
-        connected.current = label.online;
-        const detail = pullerDetail(body);
-        const live = body.state === "reconnecting" || body.state === "searching" || body.state === "connected";
-        const line = [body.state === "connected" ? "" : label.label, detail].filter(Boolean).join(". ");
-        patch({
-          pill: label.label,
-          online: label.online,
-          message: live && line ? line : viewRef.current.message,
-        });
+        const update = pullerUpdate(body);
+        connected.current = update.online;
+        patch(update);
       } catch {
         if (!stop && !viewRef.current.busy) patch({ pill: "Disconnected", online: false });
       }
@@ -105,7 +99,7 @@ export function WindowsEquipment() {
     abortRef.current = controller;
     const started = Date.now();
     const hold = { current: false };
-    patch({ busy: true, progress: action, message: "", canFix: false });
+    patch({ busy: true, progress: action, message: "", detail: "", canFix: false });
     const id = setInterval(() => {
       if (!hold.current) patch({ progress: progressLabel(action, (Date.now() - started) / 1000) });
     }, 1000);
@@ -152,7 +146,7 @@ export function WindowsEquipment() {
       }
       remembered.current = result.host;
       connected.current = true;
-      patch({ address: result.host, pill: "Connected", online: true, message: `Connected to ${result.host}.`, devices: [] });
+      patch({ address: result.host, pill: "Connected", online: true, message: "", devices: [] });
     } catch {
       if (run.cancelled()) return;
       patch({
@@ -168,10 +162,9 @@ export function WindowsEquipment() {
   async function showPuller() {
     try {
       const body = await io.get("/status");
-      const label = badgeAfterFind(body);
-      connected.current = label.online;
-      const detail = pullerDetail(body);
-      patch({ pill: label.label, online: label.online, message: detail || viewRef.current.message });
+      const update = pullerUpdate(body);
+      connected.current = update.online;
+      patch(update);
     } catch { /* the last pill stays */ }
   }
 
@@ -254,6 +247,7 @@ export function WindowsEquipment() {
           </View>
         ) : null}
         {view.progress ? <Text style={styles.progress} testID="equipment-progress">{view.progress}</Text> : null}
+        {view.detail ? <Text style={styles.message} testID="equipment-detail">{view.detail}</Text> : null}
         {view.message ? <Text style={styles.message} testID="equipment-message">{view.message}</Text> : null}
         {view.busy ? (
           <Pressable style={styles.ghost} onPress={() => { void cancel(); }} testID="equipment-cancel">
