@@ -180,6 +180,38 @@ def test_waiting_frames_are_counted_once_and_stacked_survives(tmp_path, monkeypa
     assert restarted["stacks"][0]["subs"] >= 1
 
 
+def test_opening_a_party_drains_held_frames_once(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    from host.core.ingest import HostIngest
+    sink = HostIngest(client.host_state)
+    client.host_state.frame_sink = sink
+    body = _fits()
+    path = Path(tmp_path) / "waiting.fits"
+    path.write_bytes(body)
+    frame = PulledFrame(
+        local_path=path,
+        name="waiting.fits",
+        size=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+        frame_type="light",
+        remote_key="EMMC/waiting.fits",
+        mtime=0.0,
+    )
+    sink.accept(frame)
+    assert sink.status().queued == 1
+    party = _open(client)
+    deadline = time.monotonic() + 8
+    drained = sink.status()
+    while time.monotonic() < deadline and drained.uploaded < 1:
+        time.sleep(0.05)
+        drained = sink.status()
+    assert drained.uploaded == 1
+    again = client.put("/host/api/party", json={"name": "Cherry Springs", "target": party["target"]})
+    assert again.status_code == 200
+    time.sleep(0.3)
+    assert sink.status().uploaded == 1
+
+
 def test_preview_url_returns_a_jpeg(tmp_path, monkeypatch):
     from PIL import Image
 

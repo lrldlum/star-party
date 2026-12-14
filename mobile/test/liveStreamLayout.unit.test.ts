@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, desktopPhoneSize, formatLiveMeta, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
+import { CHAT_MIN_WITH_KEYBOARD, computeLiveStageLayout, desktopPhoneSize, formatLiveMeta, FRAMES_FILL_LAYOUT, framesWindowSize, frameStageHeight, guestWatchLine, liveMetaParts, membersLabel, NO_INSETS, pinchCenterInBox, resolveIsLandscape } from "../src/liveLayout";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -49,6 +49,17 @@ test("desktop Live View uses the phone column, so a 1280x800 window stays portra
   assert.equal(lay.chatWidth, 390);
   assert.equal(lay.imageHeight, 432, "54% of the column, the phone's fixed picture height");
   assert.ok(phone.height - lay.imageHeight >= 340, "chat, calibration row and composer stay on screen");
+});
+
+test("frames tab at 1024 px fills the window and reflows image and chat", () => {
+  assert.equal(FRAMES_FILL_LAYOUT, "live-layout-frames-fill-window");
+  const size = framesWindowSize(1024, 640);
+  assert.deepEqual(size, { width: 1024, height: 640 });
+  const lay = computeLiveStageLayout(size.width, size.height);
+  assert.equal(lay.isLandscape, true);
+  assert.equal(lay.imageWidth + lay.chatWidth, 1024);
+  assert.ok(lay.imageWidth > 390);
+  assert.ok(lay.chatWidth > 0);
 });
 
 test("P2-M1: orientation comes from the window, never the stage", () => {

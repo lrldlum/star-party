@@ -27,6 +27,15 @@ function hostHome() {
   return path.join(local, "StarPartyHost");
 }
 
+function applyIsolation() {
+  const plan = runtime.isolationPlan(process.env);
+  if (!plan.ok) return plan;
+  if (plan.isolated) {
+    for (const [key, value] of Object.entries(plan.env)) process.env[key] = value;
+  }
+  return plan;
+}
+
 function readJson(file) {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -73,20 +82,15 @@ function stopHost() {
   try { fs.rmSync(pidFile, { force: true }); } catch { /* none */ }
 }
 
-function findRuntimeDir() {
+function lookupRuntime() {
   let fromFile = "";
   try {
     fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
   } catch { /* the default folder is enough */ }
-  return runtime.findRuntime(
-    runtime.runtimeCandidates({
-      envRuntime: process.env.STARPARTY_RUNTIME || "",
-      runtimeFile: fromFile,
-    }),
-    (file) => {
-      try { return fs.existsSync(file); } catch { return false; }
-    },
-  );
+  return runtime.lookupRuntime(process.env, fromFile, fs.existsSync, {
+    copy: runtime.copyRuntimeTree,
+    bundled: path.join(path.dirname(process.execPath), "runtime"),
+  });
 }
 
 function applyOverlay(runtimeDir) {
@@ -119,9 +123,14 @@ async function phoneUiReady(port) {
 }
 
 async function ensureHost() {
+  const plan = applyIsolation();
+  if (!plan.ok) {
+    dialog.showErrorBox("Star Party", plan.message);
+    throw new Error("isolated-home");
+  }
   const home = hostHome();
   const portGuess = runtime.configuredPort(readJson(path.join(home, "config.json")));
-  if (await healthOk(portGuess)) {
+  if (!plan.isolated && await healthOk(portGuess)) {
     if (await phoneUiReady(portGuess)) {
       startedByUs = false;
       return portGuess;
@@ -129,9 +138,9 @@ async function ensureHost() {
     dialog.showErrorBox("Star Party", runtime.OLD_HOST);
     throw new Error("old-host");
   }
-  const runtimeDir = findRuntimeDir();
+  const { dir: runtimeDir, message } = lookupRuntime();
   if (!runtimeDir) {
-    dialog.showErrorBox("Star Party", runtime.MISSING_RUNTIME);
+    dialog.showErrorBox("Star Party", message);
     throw new Error("runtime-missing");
   }
   applyOverlay(runtimeDir);

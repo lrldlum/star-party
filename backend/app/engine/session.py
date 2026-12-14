@@ -278,6 +278,10 @@ class LiveParams:
     cosmetic: bool = True  # remove isolated hot/cold pixels before debayering
     phase_fallback: bool = True  # few-star subs from the reference's rig: align by phase correlation
     write_outputs: bool = True
+    # A live party folds each sub into the running accumulator and publishes only the
+    # preview. master.fits, the 16-bit PNG and the TIFF wait for the end of the night
+    # or an explicit integrate.
+    defer_full_outputs: bool = False
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "LiveParams":
@@ -1288,6 +1292,11 @@ class StackSession:
             self._first_frame(self.m["subs"][sid])  # Sky view: this member's first frame on the sky
         if integrate_now is None:
             integrate_now = self.m["live"].get("write_outputs", True)
+        if (self._defer_full_products() and not integrate_now
+                and self.m["subs"][sid]["status"] == "accepted"):
+            # The background live worker publishes the preview. Fold the full-resolution
+            # accumulator here so the later full master is not a from-scratch restack.
+            self._fold_accumulator(sid)
         if integrate_now:
             self.integrate_after(sid)
         return self.m["subs"][sid]
@@ -1592,6 +1601,9 @@ class StackSession:
         except Exception:
             log.exception("synthetic calibration skipped for %s/%s", sub.get("member"), sub.get("rig"))
         channel = self._channel(sub)
+        if self._defer_full_products():
+            self._fold_accumulator(sid)
+            return self.live_preview(publish=True)
         if party_accumulator_enabled():
             return self.integrate(channel=channel)
         n = len(self.accepted_ids(channel))
@@ -1779,6 +1791,27 @@ class StackSession:
     # ------------------------------------------------------------ integration
     def _frames(self, ids):
         return [np.load(self.root / "cache" / f"{sid}.npy", mmap_mode="r") for sid in ids]
+
+    def _defer_full_products(self) -> bool:
+        """Live party: preview per sub, full master files only on request or at the end."""
+        return bool((self.m.get("live") or {}).get("defer_full_outputs"))
+
+    def _fold_accumulator(self, sid: str) -> None:
+        sub = self.m["subs"].get(sid) or {}
+        if sub.get("status") != "accepted":
+            return
+        if sub.get("member") in (self.m.get("exclude_members") or []):
+            return
+        path = self.root / "cache" / f"{sid}.npy"
+        if not path.exists():
+            return
+        frame = np.load(path, mmap_mode="r")
+        try:
+            from .live_accumulator import fold_frame
+
+            fold_frame(self.root / "cache", self._channel(sub), sid, frame, float(sub.get("weight") or 0.0))
+        finally:
+            del frame
 
     def _channel_dir(self, channel: str) -> Path:
         return self.root / "outputs" / "channels" / channel

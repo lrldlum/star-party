@@ -39,6 +39,13 @@ def configure_host_log(logs_dir: Path, secrets: list[str]) -> logging.Logger:
         encoding="utf-8",
     )
     handler.addFilter(RedactFilter(secrets))
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     logger.addHandler(handler)
+    # The ASIAIR puller logs as host.asiair. One file handler on "host" is what
+    # actually shows up in host.log; the puller used to leave that file almost empty.
+    host_log = logging.getLogger("host")
+    host_log.setLevel(logging.INFO)
+    if handler not in host_log.handlers:
+        host_log.addHandler(handler)
+    host_log.propagate = False
     return logger

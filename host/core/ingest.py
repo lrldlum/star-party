@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -13,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
+from host.core.local_paths import local_error, local_path
 from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable, SinkStatus
 
 log = logging.getLogger("stacktogether.host")
@@ -61,8 +63,6 @@ def _origin_from_spool_name(filename: str) -> tuple[str | None, str]:
 
 def _temporary_capacity(exc: BaseException) -> bool:
     """A full file table or a full disk. The spool file stays until the frame stacks."""
-    import errno
-
     if isinstance(exc, OSError) and getattr(exc, "errno", None) in {errno.EMFILE, errno.ENFILE, errno.ENOSPC}:
         return True
     text = str(exc).lower()
@@ -116,12 +116,14 @@ class LocalIngest:
             self._upload(self.stack_id, self.member, frame)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
-            detail = str(getattr(exc, "detail", exc))
+            detail = local_error(exc, frame.local_path) if isinstance(exc, OSError) else str(getattr(exc, "detail", exc))
             self._status.uploading = 0
             self._status.failed += 1
             self._status.last_error = detail
             with self._gate:
                 self._busy.discard(frame.sha256)
+            if isinstance(exc, OSError):
+                raise SinkRetryable(detail, retry_after_s=2.0) from exc
             if _shutdown_error(exc) or status in _RETRY or status is None and _retryable_text(detail):
                 retry = 60.0 if status == 507 else None
                 header = getattr(exc, "headers", None) or {}
@@ -240,7 +242,7 @@ class HostIngest:
         if frame.sha256 in self._waiting:
             return
         party_root = getattr(self._state, "data_dir", None)
-        folder = (party_root or frame.local_path.parent) / "spool" / "held"
+        folder = local_path(party_root or frame.local_path.parent) / "spool" / "held"
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"{frame.sha256}.fits"
         if not dest.exists():
@@ -383,7 +385,7 @@ class HostIngest:
             elapsed = now - started
             disk_full = "disk is full" in str(exc).lower() or exc.retry_after_s == 60.0
             if not (disk_full and self._disk_full_paused()) and elapsed >= _INGEST_GIVE_UP_S:
-                if disk_full or _temporary_capacity(exc):
+                if disk_full or isinstance(exc.__cause__, OSError) or _temporary_capacity(exc):
                     # Still temporary. Leave the spool file and try again later.
                     delay = exc.retry_after_s if exc.retry_after_s is not None else 30.0
                     self._defer(frame, min(30.0, delay))
@@ -453,7 +455,7 @@ class HostIngest:
 
     def _spool_dir(self) -> Path:
         root = getattr(self._state, "data_dir", None) or Path(".")
-        return Path(root) / "spool" / "queued"
+        return local_path(root) / "spool" / "queued"
 
     def _write_sidecar(self, dest: Path, frame: PulledFrame) -> None:
         payload = {
@@ -633,21 +635,27 @@ class HostIngest:
     def _own(self, frame: PulledFrame) -> PulledFrame:
         """Take the file before the pull deletes its spool. A rename on the same disk is the fast path."""
         root = getattr(self._state, "data_dir", None) or frame.local_path.parent
-        folder = Path(root) / "spool" / "queued"
+        folder = local_path(root) / "spool" / "queued"
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / _spooled_name(frame.sha256, frame.remote_key, frame.name)
-        src = frame.local_path
+        src = local_path(frame.local_path)
+        owned = replace(frame, local_path=dest)
+        # Publish metadata first. A failed write or rename leaves the verified
+        # download at its resumable path, including across a process restart.
+        self._write_sidecar(dest, owned)
         if src.resolve() != dest.resolve():
             if not dest.exists():
                 try:
                     os.replace(src, dest)
-                except OSError:
-                    shutil.copyfile(src, dest)
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV and getattr(exc, "winerror", None) != 17:
+                        raise
+                    partial = dest.with_name(dest.name + ".partial")
+                    shutil.copyfile(src, partial)
+                    os.replace(partial, dest)
                     src.unlink(missing_ok=True)
             else:
                 src.unlink(missing_ok=True)
-        owned = replace(frame, local_path=dest)
-        self._write_sidecar(dest, owned)
         self._drop_legacy_sidecar(src, dest)
         return owned
 
