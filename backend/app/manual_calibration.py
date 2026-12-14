@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import shutil
@@ -16,6 +17,8 @@ from astropy.io import fits
 from .config import get_settings
 from .engine.calibration import CalibrationError, CalibrationSet, combine
 from .engine.master_library import KINDS, TEMP_TOL_C, frame_meta
+
+log = logging.getLogger(__name__)
 
 # ASIAIR stores one exposure at two precisions (a dark flat at 0.1917 s and its flat at
 # 0.191666 s). A dark or dark flat matches when the difference is within 1 ms or 1% of the
@@ -209,8 +212,7 @@ def save_selection(root: Path, kind: str, filter_name: str, source: str, master:
                     kind == "darkflat" and image_type.removesuffix("frame") in {"dark", "bias", "flatdark"}
                 ):
                     raise ValueError(f"Image type is {header.get('IMAGETYP')}, expected {kind}.")
-                if kind == "flat" and m["filter"] and filter_key(m["filter"]) != filter_key(filter_name):
-                    raise ValueError(f"Flat filter {m['filter']} differs from the selected filter.")
+                # The picker chooses the set. A FILTER card such as L does not block the save.
                 if meta:
                     bad, _ = differences(kind, m, meta[0], compare_filter=False)
                     if bad:
@@ -248,12 +250,35 @@ def selections(root: Path) -> list[dict]:
     return result
 
 
+def _set_label(name: str) -> str:
+    return name or "No filter"
+
+
+def choose_set(saved: set[str], light_filter: str) -> tuple[str | None, str]:
+    """The light's own filter when that set exists, otherwise the No filter set."""
+    if light_filter in saved:
+        return light_filter, f"Calibration set: {_set_label(light_filter)}."
+    if "" in saved:
+        if light_filter:
+            return "", f"Calibration set: No filter (no set saved for {light_filter})."
+        return "", "Calibration set: No filter."
+    names = ", ".join(_set_label(name) for name in sorted(saved)) or "none"
+    return None, f"No calibration set for {_set_label(light_filter)}. Saved sets: {names}."
+
+
 def apply_selections(cal, root: Path, light: dict) -> tuple[set, set, list[str]]:
     selected, warnings, images, metas = set(), [], {}, {}
-    if not root.is_dir() or len(filter_key(light.get("filter"))) > 100:
+    light_filter = filter_key(light.get("filter"))
+    if not root.is_dir() or len(light_filter) > 100:
+        return selected, set(), warnings
+    saved = {row["filter"] for row in selections(root)}
+    chosen, note = choose_set(saved, light_filter)
+    log.info("rig calibration %s", note)
+    warnings.append(note)
+    if chosen is None:
         return selected, set(), warnings
     for kind in KINDS:
-        path = selection_path(root, kind, filter_key(light.get("filter")))
+        path = selection_path(root, kind, chosen)
         try:
             with path.open("rb") as stream, fits.open(stream) as hdus:
                 record = json.loads(hdus[0].header["SPSELECT"])
@@ -263,7 +288,7 @@ def apply_selections(cal, root: Path, light: dict) -> tuple[set, set, list[str]]
                     ref = metas.get("flat")
                     if ref is None:
                         continue
-                checks = [differences(kind, m, ref) for m in record["metadata"]]
+                checks = [differences(kind, m, ref, compare_filter=False) for m in record["metadata"]]
                 for name, (errors, unknown) in zip(record["files"], checks):
                     warnings.extend(f"{name}: {message}" for message in errors + unknown)
                 if not any(errors for errors, _ in checks):
@@ -271,6 +296,8 @@ def apply_selections(cal, root: Path, light: dict) -> tuple[set, set, list[str]]
                     metas[kind] = record["metadata"][0]
         except FileNotFoundError:
             continue
+    if not images:
+        warnings.append(f"No saved frames in the {_set_label(chosen)} set could be applied.")
     try:
         built = CalibrationSet.build(picked=images)
     except CalibrationError:

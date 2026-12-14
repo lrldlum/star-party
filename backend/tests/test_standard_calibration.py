@@ -109,6 +109,51 @@ def test_header_rounding_keeps_a_dark_flat_and_a_different_exposure_is_skipped(t
     np.testing.assert_array_equal(cal.apply(constant(100)), flat_only)
 
 
+def test_no_filter_set_is_the_fallback_and_a_flat_tag_does_not_block_the_pick(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.manual_calibration.get_settings", lambda: type("Settings", (), {"data_dir": tmp_path})())
+    session = StackSession.create(tmp_path / "party")
+    profile = {"rig_id": 1, "rig_created_at": "test"}
+    root = rig_root(1, 1, "test")
+
+    def pick(kind, value, filt, header_filter=None):
+        path = tmp_path / f"{kind}-{filt or 'none'}-{value}.fits"
+        header = fits.Header()
+        if header_filter:
+            header["FILTER"] = header_filter
+        if kind == "flat":
+            header["IMAGETYP"] = "Flat Field"
+        frame = np.full((2, 3), value, dtype=np.float32) if kind != "flat" else np.array([[10, 20, 30]] * 2, dtype=np.float32)
+        fits.writeto(path, frame, header, overwrite=True)
+        with path.open("rb") as stream:
+            save_selection(root, kind, filt, "local", True, [UploadFile(stream, filename=path.name)])
+
+    def apply(filter_name):
+        path = tmp_path / f"light-{filter_name or 'none'}.fits"
+        fits.writeto(path, constant(100), fits.Header({"FILTER": filter_name, "EXPTIME": 30}), overwrite=True)
+        cal, applied, synthetic, _, warnings = session._calibration_for_light("1", "default", path, profile)
+        assert cal.manual and not synthetic
+        return applied, cal.apply(constant(100)), warnings
+
+    pick("flat", 0, "", "L")
+    applied, image, warnings = apply("L")
+    assert applied == {"flat"}
+    assert any("No filter" in warning and "no set saved for L" in warning for warning in warnings)
+    np.testing.assert_array_equal(image, np.array([[200, 100, np.float32(100) / np.float32(1.5)]] * 2, dtype=np.float32))
+
+    pick("bias", 20, "Ha")
+    applied, image, warnings = apply("Ha")
+    assert applied == {"bias"}
+    assert any(warning == "Calibration set: HA." for warning in warnings)
+    np.testing.assert_array_equal(image, constant(80))
+
+    from app.manual_calibration import selection_path
+    selection_path(root, "flat", "").unlink()
+    applied, image, warnings = apply("OIII")
+    assert applied == set()
+    assert any(warning.startswith("No calibration set for OIII") for warning in warnings)
+    np.testing.assert_array_equal(image, constant(100))
+
+
 def test_calibrate_one(tmp_path):
     cmd = [sys.executable, str(Path(__file__).parents[1] / "tools/calibrate_one.py"), "--out-dir", str(tmp_path)]
     for name, frame in dict(light=constant(100), **FRAMES).items():

@@ -76,6 +76,17 @@ export function skippedCalibrationLines(state: { masters?: Record<string, Record
  * built masters (a skipped flat dark leaves darkflat false); `skipped` names kinds the server left out (P2-B), so
  * "Flat darks ✓" can never sit next to "Flat darks not used: …". A skipped kind is informational (muted "—").
  */
+const SAVED_KIND_LABEL: Record<string, string> = {
+  flat: "Flats", darkflat: "Dark flats", dark: "Darks", bias: "Bias",
+};
+
+/** Frames-tab badge from the rig's saved picks. Any saved type counts as calibrated. */
+export function savedPickBadges(kinds: readonly string[]): { label: string; tone: "ok" | "warn" | "muted" }[] {
+  const present = (MASTER_KIND_ORDER as readonly string[]).filter((kind) => kinds.includes(kind));
+  if (!present.length) return [{ label: "Uncalibrated", tone: "warn" }];
+  return present.map((kind) => ({ label: SAVED_KIND_LABEL[kind] ?? kind, tone: "ok" }));
+}
+
 export function calibrationBadges(c: CalFlags, skipped: string[] = []): { label: string; tone: "ok" | "warn" | "muted" }[] {
   const f = c ?? {};
   const st = calibrationStatus(f);
