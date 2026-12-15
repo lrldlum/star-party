@@ -11,6 +11,18 @@ export function partyPhase(p: { status?: string; state?: string } | null | undef
   return "ended";
 }
 
+/** The Live pill follows party status. A live party with no frames yet is still live. */
+export function showLivePill(p: { status?: string; state?: string } | null | undefined): boolean {
+  return partyPhase(p) === "live";
+}
+
+/** Apply a close or reopen reply immediately, before the next party poll. */
+export function partyAfterLifecycle<T extends { status?: string }>(current: T | null | undefined, response: any): T | null | undefined {
+  const next = response?.party || response;
+  if (!next || typeof next !== "object" || !next.status) return current;
+  return { ...(current || {}), ...next };
+}
+
 /** What a party is about, for list rows and headers. */
 export function partyTitle(p: Pick<PartySummary, "status" | "id" | "name"> & { target?: (Partial<NonNullable<PartySummary["target"]>> & { name: string }) | null }): string {
   if (p.name?.trim()) return p.name.trim();

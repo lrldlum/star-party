@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { cleanName, defaultPartyName, displayName, inviteText, nameError, NAME_MAX, partyNumber } from "../src/partyName";
 import { dayLabel, duration, groupByDay } from "../src/libraryUtils";
 import { clampPan, clampScale, doubleTap, fitSize, fullIsCurrent, pinch, sensorRatio, shouldClose, wantsFullRes, zoomLabel } from "../src/zoom";
-import { partyTitle } from "../src/partyUtils";
+import { partyAfterLifecycle, partyTitle, showLivePill } from "../src/partyUtils";
 
 test("party name: prefilled target · date, trimmed, max 60, cleared -> asks for a name", () => {
   assert.equal(defaultPartyName("M45", new Date(2026, 10, 21)), "M45 · 21 Nov");
@@ -13,6 +13,16 @@ test("party name: prefilled target · date, trimmed, max 60, cleared -> asks for
   assert.equal(nameError("   "), "Give your party a name");
   assert.equal(nameError("Ha night"), null);
   assert.ok(defaultPartyName("A".repeat(80)).length <= NAME_MAX);
+});
+
+test("the Live pill follows party status after an idle reopen, even with no frames", () => {
+  const closed = { status: "closed", state: "ended", close_reason: "inactivity", stack: null };
+  assert.equal(showLivePill(closed), false);
+  const reopened = partyAfterLifecycle(closed, { status: "live", state: "active", close_reason: null, closed_at: null, stack: null });
+  assert.equal(reopened.status, "live");
+  assert.equal(showLivePill(reopened), true);
+  assert.equal(showLivePill({ status: "open", state: "active" }), true);
+  assert.equal(showLivePill({ status: "voting", state: "active" }), false);
 });
 
 test("party name shows everywhere, older servers fall back to the target", () => {

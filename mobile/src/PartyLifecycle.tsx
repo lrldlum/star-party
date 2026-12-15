@@ -48,7 +48,7 @@ function palette(night: boolean) {
   return { ink: colors.ink, muted: colors.ink3, bg: colors.bg, panel: colors.surf, line: colors.line, accent: colors.pri, on: colors.priInk };
 }
 
-export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChanged?: () => void }) {
+export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChanged?: (next?: any) => void }) {
   const night = usePureRedNight();
   const tone = palette(night);
   const [confirming, setConfirming] = useState(false);
@@ -63,9 +63,9 @@ export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChang
     setBusy(true);
     setError("");
     try {
-      await api(`/api/parties/${party.id}/end`, { method: "POST" });
+      const next = await api(`/api/parties/${party.id}/end`, { method: "POST" });
       setConfirming(false);
-      onChanged?.();
+      onChanged?.(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not close the party.");
     } finally {
@@ -77,8 +77,8 @@ export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChang
     setBusy(true);
     setError("");
     try {
-      await api(`/api/parties/${party.id}/reopen`, { method: "POST" });
-      onChanged?.();
+      const next = await api(`/api/parties/${party.id}/reopen`, { method: "POST" });
+      onChanged?.(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reopen the party.");
     } finally {

@@ -191,6 +191,83 @@ def test_the_host_chooses_the_party_the_asiair_feeds(env):
     assert denied.status_code == 403
 
 
+def _stack_api():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import engine_routes
+
+    app = FastAPI()
+    app.include_router(engine_routes.router)
+    return TestClient(app)
+
+
+def _stack_names(root):
+    if not root.exists():
+        return set()
+    return {path.name for path in root.iterdir()}
+
+
+def test_a_closed_party_refuses_a_new_stack_until_it_is_reopened(env, monkeypatch):
+    client, _old, auth, Session, stacks = env
+    monkeypatch.setattr("app.db.session", Session)
+    from app.engine.session import SessionError, StackSession
+
+    stacks_api = _stack_api()
+    host_closed = _create(client, auth, name="Host closed")
+    assert client.post(f"/api/parties/{host_closed['id']}/end", headers=auth["Justin"]).status_code == 200
+    before = _stack_names(stacks)
+    denied = stacks_api.post(
+        "/api/stacks",
+        json={"name": "After the host closed", "party_id": host_closed["id"]},
+        headers=auth["Justin"],
+    )
+    assert denied.status_code == 409
+    assert denied.json()["detail"] == "This party is over."
+    assert _stack_names(stacks) == before
+    missing = stacks / "host-closed-stack"
+    with pytest.raises(SessionError) as raised:
+        StackSession.create(missing, name="engine", party_id=host_closed["id"])
+    assert raised.value.code == 409
+    assert str(raised.value) == "This party is over."
+    assert not missing.exists()
+
+    idle = _create(client, auth, name="Idle closed")
+    now = utcnow()
+    with Session() as db:
+        row = db.get(Party, idle["id"])
+        row.created_at = now - timedelta(hours=25)
+        db.commit()
+        assert sweep_idle_parties(db, now) == [idle["id"]]
+    before = _stack_names(stacks)
+    denied = stacks_api.post(
+        "/api/stacks",
+        json={"name": "After inactivity", "party_id": idle["id"]},
+        headers=auth["Justin"],
+    )
+    assert denied.status_code == 409
+    assert denied.json()["detail"] == "This party is over."
+    assert _stack_names(stacks) == before
+    idle_root = stacks / "idle-closed-stack"
+    with pytest.raises(SessionError):
+        StackSession.create(idle_root, name="host engine", party_id=idle["id"])
+    assert not idle_root.exists()
+
+    opened = client.post(f"/api/parties/{idle['id']}/reopen", headers=auth["Justin"])
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["status"] == "live"
+    created = stacks_api.post(
+        "/api/stacks",
+        json={"name": "After reopen", "party_id": idle["id"]},
+        headers=auth["Justin"],
+    )
+    assert created.status_code == 200, created.text
+    sid = created.json()["id"]
+    manifest = stacks / sid / "manifest.json"
+    assert manifest.is_file()
+    assert __import__("json").loads(manifest.read_text(encoding="utf-8"))["party_id"] == idle["id"]
+
+
 def test_idle_close_and_reopen_stay_on_utc_in_new_york(env):
     """Naive database times are UTC. America/New_York must not shrink the idle gap or the reopen window."""
     client, _old, auth, Session, _stacks = env

@@ -33,6 +33,32 @@ SUGGESTED = ("M42", "M45", "M31", "M1")
 RATE_LIMIT = 5
 RATE_WINDOW_SEC = 20
 _recent: dict[int, list[float]] = {}
+CLOSED_PARTY = "This party is over."
+
+
+def party_blocks_new_stack(party_id) -> str | None:
+    """A closed party does not get a new stack. None means create is allowed.
+
+    A missing party (legacy stacks, and tests that never wrote a row) is allowed.
+    A database that cannot be read is left alone so stack create without a party
+    database keeps working.
+    """
+    if party_id is None:
+        return None
+    try:
+        pid = int(party_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        from .db import session
+
+        with session() as db:
+            party = db.get(Party, pid)
+            if party is not None and party.status == "closed":
+                return CLOSED_PARTY
+    except Exception:
+        return None
+    return None
 
 
 def allow_chat(user_id: int, now: float | None = None) -> bool:

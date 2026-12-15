@@ -238,6 +238,11 @@ def create_stack(body: CreateBody, who: dict = Depends(current_member)):
     import uuid
 
     _require_stack_officer(body.party_id, who.get("id"))
+    from .party_logic import party_blocks_new_stack
+
+    blocked = party_blocks_new_stack(body.party_id)
+    if blocked:
+        raise HTTPException(409, blocked)
     stack_id = uuid.uuid4().hex[:12]
     try:
         live = dict(body.live or {})
@@ -247,6 +252,8 @@ def create_stack(body: CreateBody, who: dict = Depends(current_member)):
         s = StackSession.create(stacks_root() / stack_id, name=body.name, session_id=stack_id,
                                 integration=body.integration, stretch=body.stretch, live=live,
                                 party_id=body.party_id)
+    except SessionError as exc:
+        raise HTTPException(exc.code, str(exc))
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     s.join(who["id"], who["name"], host=True)

@@ -8,6 +8,7 @@ import { RigCompare } from "../../src/RigCompare";
 import { JoinRequestFacts } from "../../src/JoinRequestFacts";
 import { TermsCard } from "../../src/phase2/cards";
 import { PartyLifecycle } from "../../src/PartyLifecycle";
+import { partyAfterLifecycle } from "../../src/partyUtils";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 
@@ -112,7 +113,10 @@ function PartySettings() {
           ) : null}
         </View>
       ))}
-      <PartyLifecycle party={party} onChanged={load} />
+      <PartyLifecycle party={party} onChanged={(next) => {
+        setParty((current: any) => partyAfterLifecycle(current, next) || current);
+        void load();
+      }} />
       {error ? <Text style={styles.err}>{error}</Text> : null}
       <Pressable onPress={() => router.back()} style={{ marginTop: 16 }}><Text style={styles.link}>Back</Text></Pressable>
     </ScrollView>

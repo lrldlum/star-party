@@ -7,6 +7,7 @@ import { savedPickBadges } from "./calibrationStatus";
 import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
+import { partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
@@ -44,6 +45,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [party, setParty] = useState<any>(null);
+  const partyTicket = useRef(0);
   const [confirmClose, setConfirmClose] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
@@ -74,25 +76,26 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     return () => clearInterval(timer);
   }, [loadTelemetry]);
 
-  useEffect(() => {
-    let stop = false;
-    async function loadParty() {
-      try {
-        const body = await api(`/api/parties/${encodeURIComponent(partyId)}`);
-        if (stop) return;
-        const party = body.party || body;
-        setParty(party);
-        setMembers(party.members || []);
-        const engine = party.stack?.engine_stack_id;
-        if (engine) setStackId(String(engine));
-        const codes = (party.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
-        setWarningCodes([...new Set(codes)]);
-      } catch { /* telemetry still paints the room */ }
-    }
-    void loadParty();
-    const timer = setInterval(loadParty, 10000);
-    return () => { stop = true; clearInterval(timer); };
+  const loadParty = useCallback(async () => {
+    const ticket = ++partyTicket.current;
+    try {
+      const body = await api(`/api/parties/${encodeURIComponent(partyId)}`);
+      if (ticket !== partyTicket.current) return;
+      const next = body.party || body;
+      setParty(next);
+      setMembers(next.members || []);
+      const engine = next.stack?.engine_stack_id;
+      if (engine) setStackId(String(engine));
+      const codes = (next.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
+      setWarningCodes([...new Set(codes)]);
+    } catch { /* telemetry still paints the room */ }
   }, [partyId]);
+
+  useEffect(() => {
+    void loadParty();
+    const timer = setInterval(() => void loadParty(), 10000);
+    return () => clearInterval(timer);
+  }, [loadParty]);
 
   useEffect(() => {
     let live = true;
@@ -250,8 +253,10 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     setError("");
     try {
       const body = await api(`/api/parties/${encodeURIComponent(partyId)}/end`, { method: "POST" });
-      setParty(body.party || body);
+      partyTicket.current += 1;
+      setParty((current) => partyAfterLifecycle(current, body));
       setConfirmClose(false);
+      void loadParty();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not close the party.");
     } finally {
@@ -264,7 +269,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     setError("");
     try {
       const body = await api(`/api/parties/${encodeURIComponent(partyId)}/reopen`, { method: "POST" });
-      setParty(body.party || body);
+      partyTicket.current += 1;
+      setParty((current) => partyAfterLifecycle(current, body));
+      void loadParty();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not reopen the party.");
     } finally {
@@ -283,6 +290,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   }
 
   const closed = party?.status === "closed" || party?.state === "ended";
+  const live = showLivePill(party);
   const canClose = !!party && !closed && (party.is_host || party.my_role === "co-host" || !!party.rights?.end);
   const fill = framesFillLayout(box.w, box.h, { chat: chatOpen, list: tab === "frames" && listOpen });
   const pickBadges = savedPickBadges(savedKinds);
@@ -302,7 +310,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     <main className={tab === "frames" ? "sb-page sb-live sb-frames-fill" : "sb-page sb-live"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
       <header className="sb-live-head">
         <div>
-          <h1>{view.name} {closed ? <span className="sb-closed" data-testid="party-closed-label">Closed</span> : view.live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>
+          <h1>{view.name} {closed ? <span className="sb-closed" data-testid="party-closed-label">Closed</span> : live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>
           {closed ? (
             <p data-testid="party-closed-state">
               {party?.close_reason === "inactivity" ? "Closed for inactivity. " : "Closed. "}

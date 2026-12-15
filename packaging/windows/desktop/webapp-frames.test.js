@@ -20,6 +20,8 @@ const MARKERS = [
   "party-closed-label",
   "reopen-party",
   "Close this party?",
+  "showLivePill",
+  "partyAfterLifecycle",
 ];
 
 function bundledJavaScript() {
