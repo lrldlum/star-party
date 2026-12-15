@@ -205,6 +205,43 @@ def _assert_badge_sits_above_the_picture(page, width: int, height: int) -> None:
     assert warn["y"] >= bar["y"]
 
 
+def _look_block(open_panel: bool, chip: str, sliders: str) -> str:
+    toggle = ""
+    body = ""
+    if open_panel:
+        toggle = '<button class="sb-button" type="button" data-testid="stack-look-toggle" aria-expanded="true">Hide look</button>'
+        body = f'<div data-testid="stack-look-sliders"><div class="sb-look-grid">{sliders}</div><div class="sb-look-actions"><button class="sb-button" type="button" data-testid="stack-look-reset">Reset</button><span>Preview only. Masters stay as they are.</span></div></div>'
+    state = "true" if open_panel else "false"
+    return (
+        f'<section class="sb-look" data-open="{state}" data-testid="stack-look">'
+        f'<div class="sb-look-head">{toggle}'
+        f'<span class="sb-chip sb-look-chip" data-testid="stack-look-chip">{chip}</span></div>{body}</section>'
+    )
+
+
+def _slider(label: str, value: str, current: str) -> str:
+    return (
+        f'<label><span>{label}</span><strong>{value}</strong>'
+        f'<input type="range" min="0" max="2" step="0.01" value="{current}" aria-label="{label}"></label>'
+    )
+
+
+def _sliders(saturation: str, sat_value: str) -> str:
+    rows = [
+        ("Stretch strength", "1.00", "1"),
+        ("Black point", "0.00 %", "0"),
+        ("Midtones · shadows", "0.50", "0.5"),
+        ("Saturation", saturation, sat_value),
+        ("Gradient", "1.00", "1"),
+        ("Colour calibration", "1.00", "1"),
+        ("Deconvolution", "0.60", "0.6"),
+        ("Deconv iterations", "6", "6"),
+        ("Star reduction", "0.45", "0.45"),
+        ("Noise reduction", "0.25", "0.25"),
+    ]
+    return "".join(_slider(label, shown, current) for label, shown, current in rows)
+
+
 @pytest.mark.parametrize(
     "width,height,mode",
     [
@@ -227,3 +264,61 @@ def test_live_image_stays_inside_the_stage_with_chat_open_or_collapsed(browser, 
             assert send["x"] >= 0 and send["x"] + send["width"] <= width
     finally:
         page.close()
+
+
+def _open_look(browser, tmp_path: Path, look: str):
+    path = tmp_path / "look.html"
+    html = _html("bottom").replace('<div class="sb-live-layout', look + '<div class="sb-live-layout', 1)
+    path.write_text(html, encoding="utf-8")
+    page = browser.new_page(viewport={"width": 1024, "height": 768})
+    page.goto(path.as_uri())
+    return page
+
+
+def test_sliders_fit_the_1024_live_view_and_the_picture_stays_whole(browser, tmp_path):
+    """Chat stays open. The look panel is open. The picture stays inside the stage, not cropped."""
+    shots = Path("/opt/cursor/artifacts")
+    shots.mkdir(parents=True, exist_ok=True)
+    host = _look_block(True, "Stretch set by host · sat 1.80×", _sliders("1.80×", "1.8"))
+    reset = _look_block(
+        True,
+        "Stretch set by host · sat 1.15× · black 0.00% · mid 0.50 · gradient 1.00 · colour 1.00 · deconv 0.60/6 · stars 0.45 · noise 0.25",
+        _sliders("1.15×", "1.15"),
+    )
+    guest = _look_block(
+        False,
+        "Stretch set by host · sat 1.15× · black 0.00% · mid 0.50 · gradient 1.00 · colour 1.00 · deconv 0.60/6 · stars 0.45 · noise 0.25",
+        "",
+    )
+    pages = (
+        ("live-host-1024x768-chat-sliders.png", host, True),
+        ("live-host-1024x768-after-reset.png", reset, True),
+        ("live-participant-1024x768-chip.png", guest, False),
+    )
+    for name, block, editable in pages:
+        page = _open_look(browser, tmp_path, block)
+        try:
+            _assert_image_inside(page, 1024, 768)
+            _assert_badge_sits_above_the_picture(page, 1024, 768)
+            send = _box(page, "#send")
+            assert send["y"] + send["height"] <= 768
+            assert send["x"] + send["width"] <= 1024
+            chip = _box(page, "[data-testid=stack-look-chip]")
+            assert chip["width"] > 40 and chip["height"] > 8
+            assert chip["y"] + chip["height"] <= 768
+            if editable:
+                sliders = _box(page, "[data-testid=stack-look-sliders]")
+                reset_btn = _box(page, "[data-testid=stack-look-reset]")
+                noise = _box(page, "[aria-label='Noise reduction']")
+                assert sliders["height"] > 40
+                assert reset_btn["y"] + reset_btn["height"] <= 768
+                assert noise["y"] + noise["height"] <= sliders["y"] + sliders["height"] + 1
+                assert page.locator("[data-testid=stack-look-sliders] input").count() == 10
+            else:
+                assert page.locator("[data-testid=stack-look-sliders]").count() == 0
+            image = page.locator("[data-testid=live-image]")
+            fit = image.evaluate("node => getComputedStyle(node).objectFit")
+            assert fit == "contain"
+            page.screenshot(path=str(shots / name))
+        finally:
+            page.close()

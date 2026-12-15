@@ -8,6 +8,7 @@ import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
 import { partyAfterLifecycle, showLivePill } from "./partyUtils";
+import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
@@ -46,6 +47,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [party, setParty] = useState<any>(null);
   const partyTicket = useRef(0);
+  const [lookPreview, setLookPreview] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
@@ -144,6 +146,28 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     let stop = false;
     const controller = new AbortController();
     async function loadView() {
+      const displayUrl = lookPreview || party?.stack?.display_preview_url || null;
+      if (!processed && stackView === "global" && displayUrl) {
+        try {
+          const server = await getServer();
+          const token = await getToken();
+          const headers = new Headers();
+          if (token) headers.set("Authorization", `Bearer ${token}`);
+          const target = displayUrl.startsWith("blob:") || displayUrl.startsWith("data:") ? displayUrl : server + displayUrl;
+          const response = await fetch(target, { ...fetchCredentials(), headers, signal: controller.signal });
+          if (stop || !response.ok) return;
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          if (imageUrlRef.current && imageUrlRef.current !== lookPreview) URL.revokeObjectURL(imageUrlRef.current);
+          imageUrlRef.current = url;
+          setImageUrl(url);
+          setBanner("");
+          setError("");
+        } catch (failure) {
+          if (!stop && (failure as Error).name !== "AbortError") setError("The view could not be loaded.");
+        }
+        return;
+      }
       let enhanceUrl: string | null = null;
       if (processed) {
         try {
@@ -203,7 +227,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     void loadView();
     const timer = setInterval(loadView, 5000);
     return () => { stop = true; controller.abort(); clearInterval(timer); };
-  }, [stackId, stackView, processed, personal.rig, personal.filter, personal.channel, telemetry?.preview?.version]);
+  }, [stackId, stackView, processed, personal.rig, personal.filter, personal.channel, telemetry?.preview?.version, lookPreview, party?.stack?.display_preview_url]);
 
   useEffect(() => () => { if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current); }, []);
 
@@ -381,6 +405,14 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           <span data-testid="saved-pick-badges">{pickBadges.map((badge) => badge.label).join(" · ")}</span>
           {coordinateWarning && <span className="sb-warn-chip" data-testid={COORDINATES_MISSING_WARNING}>{coordinateWarning}</span>}
         </div>
+      )}
+      {(tab === "dashboard" || tab === "frames") && (
+        <StarboardLook
+          stackId={stackId}
+          canEdit={!!party?.is_host}
+          initial={party?.stack?.display_look}
+          onPreview={setLookPreview}
+        />
       )}
       <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
         <section className="sb-frames-main">

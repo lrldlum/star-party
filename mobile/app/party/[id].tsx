@@ -26,6 +26,7 @@ import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMember
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { PartyLifecycle } from "../../src/PartyLifecycle";
+import { StackLookPanel } from "../../src/StackLookPanel";
 import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
 import { createReload, shouldPoll } from "../../src/livePoll";
 import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
@@ -770,6 +771,7 @@ function PhonePartyRoom() {
                     </View>
                   ) : null}
 
+                  <StackLookPanel stackId={engineId} canEdit={!!party.is_host} initial={party.stack?.display_look} />
                   <PartyLifecycle party={party} onChanged={(next) => {
                     const updated = partyAfterLifecycle(roomRef.current.data?.party, next);
                     if (updated && updated !== roomRef.current.data?.party && roomRef.current.data) {

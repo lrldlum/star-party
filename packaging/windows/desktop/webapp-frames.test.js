@@ -22,6 +22,9 @@ const MARKERS = [
   "Close this party?",
   "showLivePill",
   "partyAfterLifecycle",
+  "stack-look-sliders",
+  "stack-look-chip",
+  "stack-look-reset",
 ];
 
 function bundledJavaScript() {
