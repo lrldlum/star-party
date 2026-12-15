@@ -8,7 +8,7 @@
 export type Insets = { top: number; bottom: number; left: number; right: number };
 export const NO_INSETS: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
 
-/** The desktop window keeps Live View on the phone column. 390 matches the 390×844 portrait spec. */
+/** The desktop window keeps the dashboard on the phone column. 390 matches the 390×844 portrait spec. */
 export const DESKTOP_PHONE_WIDTH = 390;
 
 /** Present in the shipped web bundle. The desktop Frames tab must not stay a 390 px column. */

@@ -118,3 +118,44 @@ def test_final_reprocess_reports_missing_raw(tmp_path):
         rebuild.final_reprocess(session.root)
     assert not (session.root / "final_reprocess").exists()
     assert session._raw_path("color").exists()
+
+
+def test_final_reprocess_uses_current_manual_calibration(tmp_path, monkeypatch):
+    from fastapi import UploadFile
+
+    from app.manual_calibration import rig_root, save_selection, selection_path
+
+    monkeypatch.setattr("app.manual_calibration.get_settings", lambda: type("Settings", (), {"data_dir": tmp_path})())
+    session = StackSession.create(tmp_path / "stack", live={"cosmetic": False})
+    session.join("1")
+    (session.root / "raw").mkdir()
+    _light(session, "mono", "Ha", 1)
+    profile = {"rig_id": 3, "rig_created_at": "test-rig"}
+    session.m["subs"]["mono"].update(member="1", rig_profile=profile)
+    session._save()
+    baseline = rebuild.final_reprocess(session.root)
+
+    root = rig_root("1", 3, profile["rig_created_at"])
+    flat = tmp_path / "flat.fits"
+    data = np.ones((16, 16), dtype=np.float32)
+    data[5:11, 5:11] *= 0.6
+    fits.writeto(flat, data, fits.Header({"FILTER": "Ha", "IMAGETYP": "Master Flat"}))
+    with flat.open("rb") as stream:
+        save_selection(root, "flat", "Ha", "local", True, [UploadFile(stream, filename=flat.name)])
+    from app.engine.calibration import CalibrationSet
+
+    calls = []
+    apply = CalibrationSet.apply
+
+    def spy(self, light, *args, **kwargs):
+        calls.append((self.manual, self.flat is not None, self.bias is None, self.dark is None,
+                      self.fit_pedestal, self.hot_pixels is None))
+        return apply(self, light, *args, **kwargs)
+
+    monkeypatch.setattr(CalibrationSet, "apply", spy)
+    calibrated = rebuild.final_reprocess(session.root)
+    assert calibrated != baseline
+    assert calls and all(calls)
+    assert (calibrated / "party" / "Ha.fits").is_file()
+    selection_path(root, "flat", "Ha").unlink()
+    assert rebuild.final_reprocess(session.root) == baseline

@@ -43,7 +43,8 @@ import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel"
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
-import { calibrationBadges, recalibrationOffer, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
+import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
+import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
@@ -113,6 +114,7 @@ export default function PartyRoom() {
   const [myStack, setMyStack] = useState<any>(null);
   const [compareOn, setCompareOn] = useState(false);
   const [myBoard, setMyBoard] = useState<{ rank: number; points: number } | null>(null);
+  const [savedKinds, setSavedKinds] = useState<string[]>([]);
 
   const zoomScale = useSharedValue(1);
   const chromeSV = useSharedValue(1);
@@ -309,6 +311,17 @@ export default function PartyRoom() {
   const stageH = useSharedValue(stageHeight);
   useEffect(() => { stageH.value = withTiming(stageHeight, { duration: motion.medium }); }, [stageHeight]);
   const stageStyle = useAnimatedStyle(() => ({ height: stageH.value }));
+  const activeRig = joinRig(rigs, rigId);
+  useEffect(() => {
+    if (!activeRig) { setSavedKinds([]); return; }
+    let live = true;
+    api(calibrationEndpoint(activeRig)).then((body) => {
+      if (!live) return;
+      const kinds = [...new Set((body?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))];
+      setSavedKinds(kinds);
+    }).catch(() => { if (live) setSavedKinds([]); });
+    return () => { live = false; };
+  }, [activeRig]);
 
   if (!data) {
     return (
@@ -343,9 +356,12 @@ export default function PartyRoom() {
   if (calEvents.length && progressEv?.phase === "restack") calEvents.unshift({ kind: "calib_progress", phase: "recalibrate", done: progressEv.total, total: progressEv.total });
   const calDone = !!stack?.before_url && (!calRun || progressEv?.phase === "done");
   const calUploaded = calRun ? Math.min(calRun.frames, job && progress ? progress.uploaded : (stack?.calibration_frames?.[calRun.kind] ?? calRun.frames)) : 0;
-  const skippedLines = skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null);
-  // CDS 75b2656 must-fix 7: badges from the frames actually applied (+ kinds the server skipped).
-  const myBadges = calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
+  const skippedLines = [...skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null),
+    ...new Set<string>(myStack?.calibration_warnings ?? [])];
+  // Saved picks win over the stack's applied flags, so a rig with picks is not Uncalibrated before the first light.
+  const myBadges = savedKinds.length
+    ? savedPickBadges(savedKinds)
+    : calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
   // CDS must-fix 6 (design 11): two lines, t1 the rig name (15/600 ink), t2 the badges (11.5 ink3).
   const calBarT1 = job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : (myRig?.name ?? "Your rig");
   const calBarT2 = myBadges.map((b) => b.label).join(" · ");
