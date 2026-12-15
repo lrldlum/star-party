@@ -1164,14 +1164,19 @@ class StackSession:
             if info.imagetyp != "light":
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
                 return self._store_sub(rec)
-            # Wrong-target and mosaic frames are not calibrated or stacked.
+            # A different target or a mosaic panel is not calibrated or stacked.
+            # A light with no pointing is calibrated and stacked, and keeps a warning.
             decision = self._target_decision(info, header, filename or path.name)
+            coordinate_warning = None
             if decision is not None and decision["action"] != "accept":
                 rec["status"] = "rejected" if decision["action"] == "reject" else "flagged"
                 rec["reason"] = decision["reason"]
                 rec["flags"] = list(decision.get("flags") or [])
                 rec["target_check"] = {"action": decision["action"], "separation_deg": decision.get("separation_deg")}
                 return self._store_sub(rec)
+            if decision is not None and decision.get("warning"):
+                coordinate_warning = str(decision["warning"])
+                rec["target_check"] = {"action": "warn", "warning": coordinate_warning, "separation_deg": None}
             cal, real_kinds, synth_kinds, autocal_gen, warnings = self._calibration_for_light(
                 member_id, rig, path, rec["rig_profile"], header=header)
             if warnings:
@@ -1300,6 +1305,9 @@ class StackSession:
                        normalization=norm.to_dict(), weight=float(weight),
                        star_ratio=float(star_ratio) if np.isfinite(star_ratio) else None,  # NaN = unknown; keep JSON valid
                        noise_ref_units=float(sigma_eq))
+            if coordinate_warning:
+                rec["warnings"] = [coordinate_warning]
+                rec["reason"] = coordinate_warning
             if self.m["reference"] is None:
                 with self._locked():
                     self.m["reference"] = ref
@@ -2894,6 +2902,10 @@ class StackSession:
                 "weight_pct": round(100.0 * sum(s["weight"] for s in acc) / total_w, 2) if acc else 0.0,
                 "mean_pixel_rejection": round(float(np.mean(fracs)), 5) if fracs else None,
                 "rejections": [{"sub": s["id"], "file": s["filename"], "reason": s["reason"]} for s in rej],
+                "warnings": [
+                    {"sub": s["id"], "file": s["filename"], "code": code}
+                    for s in acc for code in (s.get("warnings") or [])
+                ],
             })
         rows.sort(key=lambda r: -r["exposure_s"])
         return rows

@@ -12,6 +12,9 @@ const MARKERS = [
   "Real calibration",
   "Search the target catalog",
   "Create party on this target",
+  "starboard-saved-picks",
+  "coordinates-missing-warning",
+  "No coordinates - not checked against the target",
 ];
 
 function bundledJavaScript() {

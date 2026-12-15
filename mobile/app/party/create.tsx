@@ -197,7 +197,7 @@ function CreateParty() {
           <dt>Visibility</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
           <dt>Join approval</dt><dd>{approval || visibility === "invite" ? "Required" : "Open joining"}</dd>
           <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? `RA ${target.ra}° · Dec ${target.dec}°` : "To be decided")}</dd>
-          <dt>Wrong-target check</dt><dd>Lights must be centered within about half the reference rig’s field of view, plus a small margin. A frame of a different object is rejected and not stacked. A mosaic panel or a frame with no coordinates is flagged instead.</dd>
+          <dt>Wrong-target check</dt><dd>Lights must be centered within about half the reference rig’s field of view, plus a small margin. A frame of a different object is rejected and not stacked. A mosaic panel is flagged. A light with no coordinates is stacked and marked with a warning.</dd>
           <dt>Voting</dt><dd>{voting ? "Open a ballot" : "Start imaging"}</dd>
           <dt>Discovery radius</dt><dd>{visibility === "public" ? radiusLabel : "Invite access"}</dd>
           <dt>Reference rig</dt><dd>{rigName || "Active rig when available"}</dd>

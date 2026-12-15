@@ -66,6 +66,7 @@ function useKeyboard() {
 
 export default function PartyRoom() {
   const params = useLocalSearchParams<{ id: string }>();
+  // The desktop shell never mounts the phone room, so its cal bar cannot appear here.
   if (isDesktopHostShell() && Platform.OS === "web") {
     return <><Stack.Screen options={{ headerShown: false }} /><StarboardLive partyId={String(params.id || "")} /></>;
   }
@@ -524,6 +525,9 @@ function PhonePartyRoom() {
             ) : (
               <>
                 {phoneGuest ? null : <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />}
+                {Array.isArray(stack?.frame_warnings) && stack.frame_warnings.some((item: { code?: string }) => item.code === "coordinates_missing") ? (
+                  <Text testID="coordinates-missing-warning" style={styles.calBarSub}>No coordinates - not checked against the target</Text>
+                ) : null}
                 {!phoneGuest && isMember && party.status === "live" && engineId ? (
                   <View style={styles.calBar} testID="live-cal-bar">
                     <View style={styles.calBarDot} />

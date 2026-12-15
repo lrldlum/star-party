@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
 import { dashboardState, type TelemetryPayload } from "./dashboardModel";
-import { assignColors, calibrationMarks, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
+import { savedPickBadges } from "./calibrationStatus";
+import { calibrationEndpoint } from "./calibrationSelection";
+import { assignColors, calibrationMarks, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
@@ -38,6 +40,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [statusOpen, setStatusOpen] = useState(false);
   const [box, setBox] = useState({ w: 1280, h: 800 });
   const [invite, setInvite] = useState("");
+  const [savedKinds, setSavedKinds] = useState<string[]>([]);
+  const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
   const imageUrlRef = useRef<string | null>(null);
   const revisionRef = useRef<number | null>(null);
@@ -76,11 +80,27 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         setMembers(party.members || []);
         const engine = party.stack?.engine_stack_id;
         if (engine) setStackId(String(engine));
+        const codes = (party.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
+        setWarningCodes([...new Set(codes)]);
       } catch { /* telemetry still paints the room */ }
     }
     void loadParty();
     const timer = setInterval(loadParty, 10000);
     return () => { stop = true; clearInterval(timer); };
+  }, [partyId]);
+
+  useEffect(() => {
+    let live = true;
+    api("/api/me/rigs").then(async (body) => {
+      const rigs = body?.rigs || [];
+      const rig = rigs.find((row: { is_default?: boolean; id?: number }) => row.is_default) || rigs[0];
+      if (!rig?.id) { if (live) setSavedKinds([]); return; }
+      const saved = await api(calibrationEndpoint(rig.id));
+      if (!live) return;
+      const kinds = [...new Set((saved?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))];
+      setSavedKinds(kinds);
+    }).catch(() => { if (live) setSavedKinds([]); });
+    return () => { live = false; };
   }, [partyId]);
 
   useEffect(() => {
@@ -231,6 +251,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   }
 
   const fill = framesFillLayout(box.w, box.h, { chat: chatOpen, list: tab === "frames" && listOpen });
+  const pickBadges = savedPickBadges(savedKinds);
+  const coordinateWarning = coordinateWarningLabel(warningCodes);
   const view = dashboardState(telemetry, host ? "host" : "joiner");
   const stale = telemetryStale(telemetry?.preview);
   const frames = [...(sky?.frames || []), ...(sky?.pending || [])].filter((frame) => frame.corners);
@@ -291,6 +313,13 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       </div>
       {banner && <p role="status">{banner}</p>}
       {error && <p role="alert">{error}</p>}
+      {tab === "frames" && (
+        <div className="sb-cal-bar" data-testid={STARBOARD_SAVED_PICKS}>
+          <strong data-testid="live-cal-t1">Your rig</strong>
+          <span data-testid="saved-pick-badges">{pickBadges.map((badge) => badge.label).join(" · ")}</span>
+          {coordinateWarning && <span className="sb-warn-chip" data-testid={COORDINATES_MISSING_WARNING}>{coordinateWarning}</span>}
+        </div>
+      )}
       <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
         <section className="sb-frames-main">
           {tab !== "frames" && <div className="sb-live-kpis">

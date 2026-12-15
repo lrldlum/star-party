@@ -124,6 +124,15 @@ export function mosaicPanels(spec: string | null | undefined, widthDeg: number, 
 /** Marker the shipped web bundle must contain. The desktop Frames tab fills the window. */
 export const FRAMES_FILL_LAYOUT = "live-layout-frames-fill-window";
 
+/** Desktop Frames cal bar. The phone room's bar is not mounted on the desktop shell. */
+export const STARBOARD_SAVED_PICKS = "starboard-saved-picks";
+
+export const COORDINATES_MISSING_WARNING = "coordinates-missing-warning";
+
+export function coordinateWarningLabel(codes: readonly string[]): string | null {
+  return codes.includes("coordinates_missing") ? "No coordinates - not checked against the target" : null;
+}
+
 /** Starboard sidebar. The Frames picture is laid out in the space beside it. */
 export const FRAMES_SIDEBAR_PX = 208;
 

@@ -17,8 +17,8 @@ from fastapi.testclient import TestClient
 from app.engine.session import StackSession
 from app.pipeline import targets
 from app.pipeline.target_match import (
+    COORDINATES_MISSING,
     DIFFERENT_TARGET,
-    MISSING_COORDINATES,
     MOSAIC_OUTSIDE,
     angular_separation_deg,
     classify_frame,
@@ -112,12 +112,15 @@ def test_angular_separation_and_match_radius():
     assert same["action"] == "accept"
     other = classify_frame(guard, m42["ra"], m42["dec"])
     assert other["action"] == "reject" and other["reason"].startswith(DIFFERENT_TARGET)
-    assert classify_frame(guard, None, None)["reason"] == MISSING_COORDINATES
+    missing_decision = classify_frame(guard, None, None)
+    assert missing_decision["action"] == "accept"
+    assert missing_decision["reason"] == COORDINATES_MISSING
+    assert missing_decision["flags"] == []
     mosaic = classify_frame(guard, m42["ra"], m42["dec"], object_name="IC 1396 mosaic panel 2")
     assert mosaic["action"] == "flag" and mosaic["reason"] == MOSAIC_OUTSIDE
 
 
-def test_ingest_rejects_a_wrong_target_and_flags_mosaic_and_missing_coordinates(tmp_path):
+def test_ingest_rejects_a_wrong_target_and_flags_a_mosaic(tmp_path):
     ic = targets.resolve("IC 1396")
     m42 = targets.resolve("M42")
     stack = StackSession.create(tmp_path / "stack", name="IC 1396")
@@ -137,17 +140,51 @@ def test_ingest_rejects_a_wrong_target_and_flags_mosaic_and_missing_coordinates(
     assert rejected["reason"].startswith(DIFFERENT_TARGET)
     assert "different target" in rejected["reason"]
     assert rejected["id"] not in stack.accepted_ids()
-    flagged = stack.add_sub("1", missing, filename="no_coords.fits")
-    assert flagged["status"] == "flagged"
-    assert flagged["reason"] == MISSING_COORDINATES
-    assert flagged["id"] not in stack.accepted_ids()
+    unpointed = stack.add_sub("1", missing, filename="no_coords.fits")
+    assert unpointed["status"] != "flagged"
+    assert "coordinates_missing" not in (unpointed.get("flags") or [])
     panel = stack.add_sub("1", mosaic, filename="panel.fits")
     assert panel["status"] == "flagged" and panel["reason"] == MOSAIC_OUTSIDE
     assert panel["id"] not in stack.accepted_ids()
     same = stack.add_sub("1", pointed, filename="ic1396.fits")
     assert not (same.get("reason") or "").startswith(DIFFERENT_TARGET)
-    assert same.get("reason") != MISSING_COORDINATES
-    assert same["id"] not in {rejected["id"], flagged["id"], panel["id"]}
+    assert same.get("reason") != COORDINATES_MISSING
+    assert same["id"] not in {rejected["id"], unpointed["id"], panel["id"]}
+
+
+def _asi_light_without_pointing(path, exptime: float = 240.0):
+    """Small synthetic frame with an ASI-style header and no pointing cards."""
+    from app.engine.synth import Rig, make_light, make_sky, write_asiair_fits
+
+    sky = make_sky(seed=5, n_stars=80, extent_arcsec=400)
+    rig = Rig(
+        name="asi-osc", width=200, height=160, scale=1.29, seed=5,
+        instrument="ZWO ASI2600MC Pro", telescope="Newtonian", focallen=600.0, xpixsz=3.76,
+    )
+    data = make_light(sky, rig, exptime, index=1)
+    write_asiair_fits(path, data, rig, imagetyp="Light", exptime=exptime, sky=None, index=1)
+
+
+def test_unpointed_ic342_light_is_accepted_and_stacked_with_a_warning(tmp_path):
+    ic = targets.resolve("IC 342")
+    stack = StackSession.create(tmp_path / "stack", name="IC 342")
+    stack.join("1", "Host", host=True)
+    with stack._locked():
+        stack.m["target_guard"] = {"name": "IC 342", "ra": ic["ra"], "dec": ic["dec"], "radius_deg": 1.5}
+    path = tmp_path / "ic342_nocoords.fits"
+    _asi_light_without_pointing(path, exptime=240.0)
+    header = fits.getheader(path)
+    for card in ("RA", "DEC", "OBJCTRA", "OBJCTDEC", "CRVAL1", "CRVAL2", "OBJECT", "SITELAT", "SITELONG"):
+        assert card not in header
+    assert float(header["EXPTIME"]) == pytest.approx(240.0)
+    assert header["NAXIS1"] <= 200 and header["NAXIS2"] <= 160
+    rec = stack.add_sub("1", path, filename="IC342_240s.fits")
+    assert rec["status"] == "accepted", rec.get("reason")
+    assert rec["id"] in stack.accepted_ids()
+    assert rec.get("warnings") == [COORDINATES_MISSING]
+    assert rec.get("reason") == COORDINATES_MISSING
+    assert COORDINATES_MISSING not in (rec.get("flags") or [])
+    assert any(item["code"] == COORDINATES_MISSING for item in stack.contributions()[0]["warnings"])
 
 
 def test_plate_solved_sub_names_the_field_and_is_not_stored(tmp_path):

@@ -40,6 +40,11 @@ PAGE = """<!doctype html>
     <select aria-label="Filter"><option>Filter</option></select>
     <select aria-label="Channel"><option>Channel</option></select>
   </div>
+  <div class="sb-cal-bar" data-testid="starboard-saved-picks">
+    <strong data-testid="live-cal-t1">Your rig</strong>
+    <span data-testid="saved-pick-badges">Darks · Bias</span>
+    <span class="sb-warn-chip" data-testid="coordinates-missing-warning">No coordinates - not checked against the target</span>
+  </div>
   <div class="sb-live-layout {layout}">
     <section class="sb-frames-main">
       <div class="sb-live-stage sb-frames-picture" data-testid="live-stage"><div class="sb-live-transform"><div class="stack-standin"></div></div></div>
@@ -103,6 +108,7 @@ def test_full_frames_page_keeps_send_inside_1024(browser, tmp_path, height):
         assert tab["y"] + tab["height"] <= _box(page, "[data-testid=live-chat] h2")["y"] + 1
         assert _box(page, "[data-testid=live-tools]")["height"] > 0
         assert page.locator("[aria-label=Filter]").count() == 1
+        _assert_badge_sits_above_the_picture(page, 1024, height)
     finally:
         page.close()
 
@@ -116,5 +122,20 @@ def test_frames_picture_dominates_at_1920(browser, tmp_path):
         assert stage["width"] * stage["height"] > 1920 * 1080 * 0.45
         assert send["x"] + send["width"] <= 1920
         assert stage["x"] + stage["width"] <= send["x"]
+        _assert_badge_sits_above_the_picture(page, 1920, 1080)
     finally:
         page.close()
+
+
+def _assert_badge_sits_above_the_picture(page, width: int, height: int) -> None:
+    """The saved-pick bar and the coordinates warning sit above the picture and inside the window."""
+    bar = _box(page, "[data-testid=starboard-saved-picks]")
+    warn = _box(page, "[data-testid=coordinates-missing-warning]")
+    stage = _box(page, "[data-testid=live-stage]")
+    assert bar["height"] > 0 and warn["height"] > 0
+    assert bar["y"] + bar["height"] <= stage["y"] + 1
+    assert warn["y"] + warn["height"] <= stage["y"] + 1
+    assert bar["x"] >= 0 and bar["x"] + bar["width"] <= width
+    assert warn["x"] >= 0 and warn["x"] + warn["width"] <= width
+    assert bar["y"] + bar["height"] <= height
+    assert warn["y"] >= bar["y"]

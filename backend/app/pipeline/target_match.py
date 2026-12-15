@@ -20,8 +20,10 @@ DEFAULT_MARGIN_DEG = 0.25
 DEFAULT_RADIUS_DEG = 1.5
 
 DIFFERENT_TARGET = "this frame is of a different target"
+# Stored on an accepted sub. It is a warning, not a flag, and the light is still stacked.
+COORDINATES_MISSING = "coordinates_missing"
 MISSING_COORDINATES = (
-    "no plate-solve or FITS coordinates — this frame was not checked against the party target and was not stacked"
+    "no plate-solve or FITS coordinates — this frame was not checked against the party target"
 )
 MOSAIC_OUTSIDE = "mosaic panel — this frame is outside the party field and was not stacked"
 
@@ -97,10 +99,13 @@ def classify_frame(guard: dict | None, ra: float | None, dec: float | None,
         return None
     label = str(guard.get("name") or "the party target")
     if ra is None or dec is None or not (math.isfinite(float(ra)) and math.isfinite(float(dec))):
+        # No RA/Dec, OBJCTRA/OBJCTDEC, CRVAL, or OBJECT. Stack it and say so.
         return {
-            "action": "flag",
-            "reason": MISSING_COORDINATES,
-            "flags": ["coordinates_missing"],
+            "action": "accept",
+            "reason": COORDINATES_MISSING,
+            "warning": COORDINATES_MISSING,
+            "message": MISSING_COORDINATES,
+            "flags": [],
             "separation_deg": None,
         }
     separation = angular_separation_deg(float(ra), float(dec), float(guard["ra"]), float(guard["dec"]))

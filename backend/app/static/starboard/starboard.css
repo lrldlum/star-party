@@ -481,3 +481,29 @@ html.night [data-testid="calibration-save"] > * { color: var(--sb-on-primary) !i
 @media (prefers-reduced-motion: reduce) {
   .sb-live-transform, .sb-sky-canvas { scroll-behavior: auto; }
 }
+.sb-cal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  max-height: 40px;
+  overflow: hidden;
+  padding: 2px 0;
+}
+.sb-cal-bar strong { font-size: 14px; }
+.sb-warn-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--sb-border);
+  border-radius: 999px;
+  color: var(--sb-text);
+  font-size: 12px;
+}
+@media (max-height: 820px) {
+  .sb-cal-bar { min-height: 22px; max-height: 28px; gap: 6px; }
+  .sb-cal-bar strong, .sb-warn-chip { font-size: 11px; }
+  .sb-warn-chip { min-height: 20px; }
+}

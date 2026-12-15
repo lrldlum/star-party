@@ -961,6 +961,12 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                         for item in (c.get("rejections") or [])
                         if item.get("reason")
                     ][:12],
+                    "frame_warnings": [
+                        {"member": c.get("name") or "A member", "file": item.get("file"), "code": item.get("code")}
+                        for c in (st.get("contributions") or [])
+                        for item in (c.get("warnings") or [])
+                        if item.get("code")
+                    ][:12],
                     "calibration_frames": calib,
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
                     "stack_version": version,
