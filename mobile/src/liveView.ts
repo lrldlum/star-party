@@ -53,9 +53,14 @@ export function telemetryStale(preview: { age_s?: number | null; updated_at?: st
   return (now.getTime() - updated) / 1000 > STALE_AFTER_S;
 }
 
-export function timelineBadges(calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string } | null): string[] {
-  const flags = calibration || {};
-  const kinds = (["flat", "darkflat", "dark", "bias"] as const).filter((kind) => !!flags[kind]);
+export function timelineBadges(
+  calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string } | readonly string[] | null,
+): string[] {
+  // Saved picks are kind names (the Frames badge). Member flags from the party payload stay false
+  // even after those picks are applied, so the Timeline must accept the same kind list.
+  const kinds = Array.isArray(calibration)
+    ? [...calibration]
+    : (["flat", "darkflat", "dark", "bias"] as const).filter((kind) => !!calibration?.[kind]);
   return savedPickBadges(kinds).map((badge) => badge.label);
 }
 
@@ -141,6 +146,12 @@ export function coordinateWarningLabel(codes: readonly string[]): string | null 
 /** Starboard sidebar. The Frames picture is laid out in the space beside it. */
 export const FRAMES_SIDEBAR_PX = 208;
 
+/** Live View at a laptop width uses an icon rail so the picture can be wide. */
+export const LIVE_RAIL_PX = 56;
+
+/** At this width and below, Live View uses the rail, one compact toolbar, and a side chat. */
+export const LIVE_COMPACT_MAX = 1100;
+
 export type FramesFill = {
   marker: typeof FRAMES_FILL_LAYOUT;
   mode: "image" | "side" | "bottom";
@@ -154,9 +165,9 @@ export type FramesFill = {
 };
 
 /**
- * Frames tab geometry. The picture is the large region. Chat is a side panel on a
- * wide window and a bottom dock at 1024 px so the composer cannot run off the right.
- * Tabs stay in the chrome band above the chat, so they cannot cover the chat header.
+ * Frames tab geometry. The picture is the large region. Up to a laptop width the
+ * nav is an icon rail and chat sits beside the stage. Wider windows keep the full
+ * sidebar and a side chat once there is room. Tabs stay above the chat.
  */
 export function framesFillLayout(
   windowW: number,
@@ -165,15 +176,16 @@ export function framesFillLayout(
 ): FramesFill {
   const width = Math.max(1, Math.round(windowW));
   const height = Math.max(1, Math.round(windowH));
-  const sidebar = Math.max(0, opts.sidebar ?? FRAMES_SIDEBAR_PX);
+  const compact = width <= LIVE_COMPACT_MAX;
+  const sidebar = Math.max(0, opts.sidebar ?? (compact ? LIVE_RAIL_PX : FRAMES_SIDEBAR_PX));
   const contentW = Math.max(1, width - sidebar);
-  const chromeBottom = height <= 800 ? 132 : 112;
+  const chromeBottom = compact ? 90 : (height <= 800 ? 132 : 112);
   const listH = opts.list ? 64 : 0;
-  const wide = contentW >= 860 && width > 1024;
+  const wide = !compact && contentW >= 860 && width > 1024;
   const chat = !!opts.chat;
-  const side = chat && wide;
-  const bottom = chat && !wide;
-  const panelWidth = side ? Math.min(280, Math.floor(contentW * 0.26)) : 0;
+  const side = chat && (compact || wide);
+  const bottom = chat && !side;
+  const panelWidth = side ? (compact ? 270 : Math.min(280, Math.floor(contentW * 0.26))) : 0;
   const panelHeight = bottom ? Math.min(200, Math.floor(height * 0.26)) : 0;
   const imageWidth = Math.max(1, contentW - panelWidth);
   const imageHeight = Math.max(160, height - chromeBottom - panelHeight - listH);

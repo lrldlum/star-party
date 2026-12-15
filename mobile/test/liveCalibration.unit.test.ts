@@ -15,6 +15,9 @@ test("the Timeline does not say Auto-calibrated when no picks are saved", () => 
   assert.deepEqual(timelineBadges({}), ["Uncalibrated"]);
   assert.equal(timelineBadges({ flat: false }).includes("Auto-calibrated"), false);
   assert.deepEqual(timelineBadges({ dark: true, bias: true }), ["Darks", "Bias"]);
+  assert.deepEqual(timelineBadges({ flat: false, dark: false, bias: false, darkflat: false }), ["Uncalibrated"]);
+  assert.deepEqual(timelineBadges(["dark", "bias"]), savedPickBadges(["dark", "bias"]).map((badge) => badge.label));
+  assert.deepEqual(timelineBadges([]), ["Uncalibrated"]);
 });
 
 test("a light with no coordinates is a warning chip, not a rejection", () => {

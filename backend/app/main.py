@@ -190,6 +190,12 @@ async def startup() -> None:
             start_live_look_refresh()
     except Exception:
         pass
+    try:
+        from .party_logic import start_idle_sweep
+
+        start_idle_sweep()
+    except Exception:
+        pass
 
 
 def db_session():

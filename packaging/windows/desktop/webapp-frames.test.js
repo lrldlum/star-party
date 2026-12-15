@@ -15,6 +15,16 @@ const MARKERS = [
   "starboard-saved-picks",
   "coordinates-missing-warning",
   "No coordinates - not checked against the target",
+  "close-party",
+  "close-confirm",
+  "party-closed-label",
+  "reopen-party",
+  "Close this party?",
+  "showLivePill",
+  "partyAfterLifecycle",
+  "stack-look-sliders",
+  "stack-look-chip",
+  "stack-look-reset",
 ];
 
 function bundledJavaScript() {

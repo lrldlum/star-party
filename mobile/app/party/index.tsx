@@ -16,6 +16,7 @@ import type { PartyMemberInfo } from "../../src/parties";
 import { useAsiair } from "../../src/asiair/rn/controller";
 import { isDesktopHostShell, partyActions } from "../../src/hosting";
 import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { formatPartyTime } from "../../src/partyTime";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { colors, font, type } from "../../src/theme";
@@ -31,6 +32,7 @@ export default function PartyList() {
   const bpad = useBottomPad();
   const pad = useScreenPadding({ bottom: false });
   const [parties, setParties] = useState<PartySummary[] | null>(null);
+  const [history, setHistory] = useState<PartySummary[]>([]);
   const [openParties, setOpenParties] = useState<PartySummary[]>([]);
   const [signedIn, setSignedIn] = useState(true);
   const [error, setError] = useState("");
@@ -55,11 +57,17 @@ export default function PartyList() {
     try {
       if (!token) {
         setParties([]);
+        setHistory([]);
         setOpenParties(await listOpenParties());
       } else {
-        const [mine, joinable] = await Promise.all([listMyParties(), listJoinable().catch(() => [] as PartySummary[])]);
+        const [mine, joinable, past] = await Promise.all([
+          listMyParties(),
+          listJoinable().catch(() => [] as PartySummary[]),
+          api("/api/parties?status=history").then((body) => (body.parties || []) as PartySummary[]).catch(() => [] as PartySummary[]),
+        ]);
         setParties(mine);
         setOpenParties(joinable);
+        setHistory(past);
       }
       setError("");
     } catch (err) {
@@ -104,7 +112,7 @@ export default function PartyList() {
       void openCreate();
     }
   }, [createRequested, desktopHost]);
-  const empty = parties !== null && !parties.length && !openParties.length;
+  const empty = parties !== null && !parties.length && !openParties.length && !history.length;
   return (
     <View style={styles.screen} testID="parties">
       {signedIn ? <Stack.Screen options={{ headerRight: () => (
@@ -148,7 +156,7 @@ export default function PartyList() {
         {(parties || []).map((p) => (
           <View key={p.id}>
             <PartyCard p={p} onPress={() => open(p)} onMember={(m) => openMember(p, m)} testID={`party-${p.id}`} />
-            {p.is_host ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", paddingVertical: 4 }}>
+            {p.is_host || p.my_role === "co-host" ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", paddingVertical: 4 }}>
               <Text style={styles.link}>Party settings</Text>
             </Pressable> : null}
           </View>
@@ -158,6 +166,19 @@ export default function PartyList() {
           <View testID="open-parties-section">
             <Label>{signedIn ? "OPEN LIVE PARTIES · JOIN ONE" : "LIVE NOW"}</Label>
             {openParties.map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} onMember={p.is_member ? (m) => openMember(p, m) : undefined} testID={`open-party-${p.id}`} />)}
+          </View>
+        ) : null}
+
+        {history.length ? (
+          <View testID="party-history">
+            <Label>HISTORY</Label>
+            {history.map((p) => (
+              <Pressable key={p.id} onPress={() => open(p)} testID={`history-${p.id}`} style={styles.history} accessibilityRole="button">
+                <Text style={styles.historyTitle} numberOfLines={1}>{p.name || p.target?.name || `Party ${p.id}`}</Text>
+                <Text style={styles.closedBadge}>Closed</Text>
+                <Text style={styles.sub}>{p.closed_at ? formatPartyTime(p.closed_at) : "Closed"}{p.close_reason === "inactivity" ? " · closed for inactivity" : ""}</Text>
+              </Pressable>
+            ))}
           </View>
         ) : null}
 
@@ -210,4 +231,7 @@ const styles = StyleSheet.create({
   dockRow: { flexDirection: "row", gap: 10 },
   libRow: { height: 48, borderRadius: 16, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, width: "100%", maxWidth: 720, alignSelf: "center" },
   libText: { color: colors.ink, fontSize: 15, fontFamily: font.sb, flex: 1 },
+  history: { borderWidth: 1, borderColor: colors.line, borderRadius: 16, padding: 12, marginBottom: 8, backgroundColor: colors.glass },
+  historyTitle: { color: colors.ink, fontFamily: font.sb, fontSize: 16 },
+  closedBadge: { color: colors.ink3, fontFamily: font.b, fontSize: 12, letterSpacing: 0.6, marginTop: 4 },
 });

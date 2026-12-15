@@ -25,7 +25,9 @@ import { computeLiveStageLayout, desktopPhoneSize, FRAMES_FILL_LAYOUT, framesWin
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
-import { partyPhase } from "../../src/partyUtils";
+import { PartyLifecycle } from "../../src/PartyLifecycle";
+import { StackLookPanel } from "../../src/StackLookPanel";
+import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
 import { createReload, shouldPoll } from "../../src/livePoll";
 import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
 import { isDesktopHostShell } from "../../src/hosting";
@@ -419,7 +421,7 @@ function PhonePartyRoom() {
       <View style={styles.metaRow}><Text style={[styles.metaText, { color: colors.err }]} numberOfLines={1} testID="party-error">{error}</Text></View>
     ) : (
       <View style={styles.metaRow}>
-        {phase === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]}>{phase === "voting" ? "VOTING" : "ENDED"}</Text>}
+        {showLivePill(party) ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]} testID="party-phase">{phase === "voting" ? "VOTING" : "Closed"}</Text>}
         <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{liveMetaParts({ accepted: stack?.accepted_count ?? 0, totalExposureSec: stack?.total_exposure ?? 0 }).join("  ·  ")}</Text>
         {stack?.frame_notices?.length ? <Text style={[styles.metaText, { color: colors.err }]} numberOfLines={2} testID="frame-notices">{stack.frame_notices[0].reason}{stack.frame_notices.length > 1 ? ` (+${stack.frame_notices.length - 1})` : ""}</Text> : null}
       </View>
@@ -598,7 +600,7 @@ function PhonePartyRoom() {
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.sheetTitle} numberOfLines={1}>{party.name || shortName}</Text>
                   <View style={[styles.metaRow, { marginTop: 4 }]}>
-                    {party.status === "live" ? <LiveBadge /> : null}
+                    {showLivePill(party) ? <LiveBadge /> : null}
                     <Text style={styles.sheetMeta} numberOfLines={1}>
                       {shortNightLabel(party.night_label)}{party.host?.display_name ? ` · Host ${party.host.display_name}` : ""} · {membersLabel(memberCount)}
                     </Text>
@@ -768,6 +770,21 @@ function PhonePartyRoom() {
                       <RoomList members={members} partyId={String(id)} meId={meId} />
                     </View>
                   ) : null}
+
+                  <StackLookPanel stackId={engineId} canEdit={!!party.is_host} initial={party.stack?.display_look} />
+                  <PartyLifecycle party={party} onChanged={(next) => {
+                    const updated = partyAfterLifecycle(roomRef.current.data?.party, next);
+                    if (updated && updated !== roomRef.current.data?.party && roomRef.current.data) {
+                      const tick = roomRef.current.clock + 1;
+                      roomRef.current = applyPartyResponse(
+                        { ...roomRef.current, clock: tick },
+                        tick,
+                        { ...roomRef.current.data, party: updated },
+                      );
+                      setRoom(roomRef.current);
+                    }
+                    void load();
+                  }} />
 
                   {isMember && !party.is_host && !closed ? (
                     <Pressable style={styles.leave} onPress={handleLeave} disabled={membershipBusy} testID="leave-party" accessibilityRole="button">

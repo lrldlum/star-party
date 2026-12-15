@@ -183,6 +183,19 @@ def has_real_calibration(folder: Path | None, info: dict | None) -> bool:
     return any((folder / name).is_file() for name in REAL_MASTER_FILES)
 
 
+def applied_picks(manifest: dict | None, member_id: str, rig: str) -> bool:
+    """True when this rig's accepted lights were calibrated with saved picks."""
+    for sub in ((manifest or {}).get("subs") or {}).values():
+        if str(sub.get("member")) != str(member_id) or sub.get("rig") != rig:
+            continue
+        if sub.get("status") not in (None, "accepted"):
+            continue
+        kinds = {str(kind) for kind in (sub.get("calibrated") or [])}
+        if kinds & {"bias", "dark", "flat", "darkflat"}:
+            return True
+    return False
+
+
 def resolve_toggle(enabled, has_real: bool) -> dict:
     """``enabled`` is True (on), False (off), or None (auto: on when there is no real calibration).
 
@@ -227,7 +240,7 @@ def rig_report(manifest: dict, member_id: str, rig: str, stack_root: Path | None
     stored = ((manifest.get("autocal") or {}).get(member_id) or {}).get(rig) or {}
     folder = None if stack_root is None else Path(stack_root) / "calib" / member_id / rig
     decision = resolve_toggle(stored.get("enabled", None) if "enabled" in stored else None,
-                              has_real_calibration(folder, info))
+                              has_real_calibration(folder, info) or applied_picks(manifest, member_id, rig))
     dither = detect_dither(offsets_from_subs(subs, member_id, rig))
     synth = stored.get("synthetic") or {}
     return {

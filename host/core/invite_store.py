@@ -135,12 +135,15 @@ class SqliteInviteStore:
             if already is None:
                 db.add(PartyMember(party_id=invite.party_id, user_id=user.id))
             db.commit()
-            user_id, uses = user.id, invite.uses
+            user_id, uses, party_id = user.id, invite.uses, invite.party_id
         finally:
             db.close()
-        stack = stacks_root() / stack_id
-        if (stack / "manifest.json").is_file():
-            StackSession(stack).join(str(user_id), (device_name or "Guest")[:80], host=False)
+        if not stack_id:
+            stack_id = _stack_for_party(party_id)
+        if stack_id:
+            stack = stacks_root() / str(stack_id)
+            if (stack / "manifest.json").is_file():
+                StackSession(stack).join(str(user_id), (device_name or "Guest")[:80], host=False)
         return user_id, uses
 
     def replace_device(self, old_hash: str, new_hash: str, device_name: str) -> None:
@@ -260,6 +263,7 @@ class SqliteInviteStore:
         StackSession.create(root, name=name or "Star Party", session_id=stack_id, party_id=party_id,
                             live={"defer_full_outputs": True})
         StackSession(root).join(str(host_id), host_name, host=True)
+        _claim_feed_for_new_party(party_id, host_id)
         return {
             "id": party_id,
             "name": (name or "Star Party")[:80],
@@ -286,7 +290,9 @@ class SqliteInviteStore:
                 device.token_hash = _dead_hash()
                 device.expires_at = when
             closing = [party.id for party in db.scalars(select(Party).where(Party.status != "closed")).all()]
+            from app.party_logic import remember_open_status
             for party in db.scalars(select(Party).where(Party.status != "closed")).all():
+                remember_open_status(party)
                 party.status = "closed"
                 party.closed_at = when
             db.commit()
@@ -336,18 +342,95 @@ class SqliteInviteStore:
             if stack_id:
                 from host.core.ingest import stack_accepted
                 subs = stack_accepted(stack_id)
-            return {
-                "id": party.id,
-                "name": party.name,
-                "target": party.target_label,
-                "stack_id": stack_id,
-                "status": "open" if party.status != "closed" else "closed",
-                "members": count or 1,
-                "subs": subs,
-                "created_at": _epoch(party.created_at),
-            }
+            return _feed_dict(db, party, count, stack_id, subs)
         finally:
             db.close()
+
+    def resolve_feed(self, memory: dict | None):
+        """The party the ASIAIR should feed right now, KEEP to leave memory alone, or None to stop.
+
+        Reads the database on every call so a party created or closed in another request is seen
+        without restarting the host. A closed selection does not fall through to a newer party.
+        """
+        from sqlalchemy import select
+
+        from app.db import session
+        from app.models import Party
+        from app.party_logic import resolve_ingest_party
+
+        db = session()
+        try:
+            if isinstance(memory, dict) and memory.get("id") is not None:
+                try:
+                    row = db.get(Party, int(memory["id"]))
+                except (TypeError, ValueError):
+                    row = None
+                if row is None:
+                    return KEEP
+                host_id = row.host_user_id
+            else:
+                hosts = list(dict.fromkeys(db.scalars(
+                    select(Party.host_user_id).where(Party.status != "closed")).all()))
+                if len(hosts) != 1:
+                    return KEEP
+                host_id = hosts[0]
+            party = resolve_ingest_party(db, host_id)
+            if party is None:
+                return None
+            return _feed_dict(db, party)
+        finally:
+            db.close()
+
+
+def _claim_feed_for_new_party(party_id: int, host_id: int) -> None:
+    """A party the host just started gets the feed when nothing else has it.
+
+    A closed party's selection stays a tombstone until this explicit start.
+    An open party that already has the feed is left alone.
+    """
+    from app.db import session
+    from app.models import Party
+    from app.party_logic import resolve_ingest_party, set_ingest_party
+
+    db = session()
+    try:
+        if resolve_ingest_party(db, host_id) is not None:
+            return
+        party = db.get(Party, party_id)
+        if party is None or party.status == "closed":
+            return
+        set_ingest_party(db, party)
+    finally:
+        db.close()
+
+
+KEEP = object()
+
+
+def _feed_dict(db, party, count: int | None = None, stack_id: str | None = None, subs: int | None = None) -> dict:
+    from sqlalchemy import select
+
+    from app.models import PartyMember
+
+    if count is None:
+        count = len(db.scalars(select(PartyMember).where(PartyMember.party_id == party.id)).all())
+    if stack_id is None:
+        stack_id = _stack_for_party(party.id)
+    if subs is None:
+        subs = 0
+        if stack_id:
+            from host.core.ingest import stack_accepted
+            subs = stack_accepted(stack_id)
+    return {
+        "id": party.id,
+        "name": party.name,
+        "target": party.target_label,
+        "stack_id": stack_id,
+        "status": "open" if party.status != "closed" else "closed",
+        "members": count or 1,
+        "subs": subs,
+        "created_at": _epoch(party.created_at),
+    }
 
 
 def _epoch(value) -> float | None:
@@ -378,7 +461,11 @@ def _stack_for_party(party_id: int) -> Optional[str]:
             data = json.loads(manifest.read_text(encoding="utf-8"))
         except ValueError:
             continue
-        if data.get("party_id") == party_id:
+        try:
+            same = int(data.get("party_id")) == int(party_id)
+        except (TypeError, ValueError):
+            same = False
+        if same:
             return str(data.get("id") or child.name)
     return None
 

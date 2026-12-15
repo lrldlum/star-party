@@ -58,10 +58,10 @@ def test_list_shows_only_my_active_parties_and_idle_ones_auto_end(env):
     ids = [p["id"] for p in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
     assert mine["id"] not in ids
     assert client.get(f"/api/parties/{mine['id']}", headers=auth["Justin"]).json()["party"]["state"] == "ended"
-    # 12 h with no uploads: auto-ends on the next list.
+    # 24 h with no subs, joins, votes, or host actions: auto-ends on the next list.
     with Session() as db:
         old = db.get(Party, old_id)
-        old.created_at = utcnow() - timedelta(hours=13)
+        old.created_at = utcnow() - timedelta(hours=25)
         db.commit()
     ids = [p["id"] for p in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
     assert old_id not in ids
@@ -78,7 +78,7 @@ def test_recent_stack_writes_keep_a_party_active(env, monkeypatch):
         old.created_at = utcnow() - timedelta(hours=30)
         db.commit()
         assert party_logic.auto_end_if_idle(db, old, {old_id: utcnow() - timedelta(hours=1)}) is False
-        assert party_logic.auto_end_if_idle(db, old, {old_id: utcnow() - timedelta(hours=13)}) is True
+        assert party_logic.auto_end_if_idle(db, old, {old_id: utcnow() - timedelta(hours=25)}) is True
 
 
 def test_admin_hide_is_reversible(env):

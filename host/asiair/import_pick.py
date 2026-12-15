@@ -94,9 +94,11 @@ def in_target_folder(path: str, folder: str) -> bool:
 
 
 def capture_epoch(name: str, mtime_ns: int) -> float:
-    """Capture time from the ASIAIR filename (local to the ASIAIR), else the file mtime.
+    """Capture time from the ASIAIR filename (the ASIAIR's clock), else the file mtime.
 
-    ``Light_IC 342_..._20261202-022320_....fit`` is 2026-12-02 02:23:20.
+    ``Light_IC 342_..._20261202-022320_....fit`` is 2026-12-02 02:23:20 on that clock.
+    The clock matches the computer's zone. Party start is a UTC epoch, so a frame taken
+    after the party began is not skipped when the zone is America/New_York (UTC−5).
     """
     captured = parse_asiair_name(name).captured_at
     if captured is not None:

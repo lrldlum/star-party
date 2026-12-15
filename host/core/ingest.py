@@ -146,6 +146,9 @@ class LocalIngest:
         return True
 
 
+# Shown on the Live page while pulled frames sit in the spool with no selected feed.
+FEED_HOLD_NOTICE = "Frames are waiting in the spool. No open party has the ASIAIR feed."
+
 # Two lights register at once, matching the async ingest workers. The pull thread only queues.
 _INGEST_WORKERS = 2
 # Keep retrying a 503/507 for at least half an hour. Five tries at Retry-After 60 s was only about 5 min.
@@ -230,7 +233,7 @@ class HostIngest:
             self._enqueue_waiting_locked()
             if self._bind() is None:
                 self._waiting[owned.sha256] = owned
-                self._status.last_error = "Open a party so frames can be stacked."
+                self._status.last_error = FEED_HOLD_NOTICE
                 self._status.queued = len(self._waiting) + len(self._queue) + len(self._deferred)
                 self._wake.notify_all()
                 return
@@ -368,7 +371,7 @@ class HostIngest:
         if inner is None:
             with self._wake:
                 self._waiting[frame.sha256] = frame
-                self._status.last_error = "Open a party so frames can be stacked."
+                self._status.last_error = FEED_HOLD_NOTICE
                 self._wake.notify_all()
             return
         try:
@@ -684,7 +687,38 @@ class HostIngest:
         if isinstance(party, dict) and party.get("stack_id"):
             party["subs"] = stack_accepted(str(party["stack_id"]))
 
+    def refresh_feed(self) -> None:
+        """Re-read the feed now. A party close does not wait for the next frame."""
+        self._refresh_feed()
+
+    def _refresh_feed(self) -> None:
+        """Re-read which party is open. A close or a new party applies on the next frame, no restart."""
+        store = getattr(getattr(self._state, "invites", None), "store", None)
+        resolve = getattr(store, "resolve_feed", None)
+        if not callable(resolve):
+            return
+        memory = self._state.party if isinstance(getattr(self._state, "party", None), dict) else None
+        try:
+            resolved = resolve(memory)
+        except Exception:
+            return
+        from host.core.invite_store import KEEP
+        if resolved is KEEP:
+            return
+        if isinstance(resolved, dict) and not resolved.get("stack_id") and isinstance(memory, dict):
+            if memory.get("id") == resolved.get("id") and memory.get("stack_id"):
+                resolved = {**resolved, "stack_id": memory.get("stack_id")}
+        if _same_party(memory, resolved if isinstance(resolved, dict) else None):
+            return
+        self._state.party = resolved if isinstance(resolved, dict) else None
+        try:
+            from host.core.app import _push_import
+            _push_import(self._state)
+        except Exception:
+            return
+
     def _bind(self) -> LocalIngest | None:
+        self._refresh_feed()
         party = getattr(self._state, "party", None)
         if not isinstance(party, dict) or party.get("status") == "closed":
             return None
@@ -696,6 +730,18 @@ class HostIngest:
         self._inner = LocalIngest(str(stack_id), _host_member())
         self._inner.start()
         return self._inner
+
+
+def _same_party(left, right) -> bool:
+    if left is None and right is None:
+        return True
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    return (
+        left.get("id") == right.get("id")
+        and left.get("status") == right.get("status")
+        and left.get("stack_id") == right.get("stack_id")
+    )
 
 
 _guest_frames = 0

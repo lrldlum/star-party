@@ -27,7 +27,7 @@ ManifestDPIAware true
   !define INSTALLROOT "$LOCALAPPDATA\StarParty"
   !define OUTNAME "StarPartySetup.exe"
 !endif
-!define APPVERSION "1.0.2.1"
+!define APPVERSION "1.0.2.9"
 
 Name "${APPNAME}"
 OutFile "${OUTNAME}"
@@ -149,4 +149,8 @@ Section "Uninstall"
     test_data_keep:
   !endif
   RMDir /r "$INSTDIR"
+  ; $EXEPATH is the temp copy %TEMP%\~nsu*.tmp\Un.exe. Delete /REBOOTOK only
+  ; removes it on the next boot. A detached cmd waits until this process exits,
+  ; then deletes the copy and its folder. /S /DELETEDATA already ran above.
+  Exec '"$SYSDIR\cmd.exe" /c ping -n 3 127.0.0.1 >nul & del /f /q "$EXEPATH" & rmdir "$EXEDIR"'
 SectionEnd

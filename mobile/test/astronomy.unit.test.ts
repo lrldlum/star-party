@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { altaz, altazFromHa, corners, gmstDeg, julianDay, lstDeg, offsetSphere, radecFromAltaz, riseTransitSet, screenPoint, twilight } from "../src/astronomy";
-import { assignColors, calibrationMarks, centeredFrame, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, mosaicPanels, telemetryStale, viewRequest } from "../src/liveView";
+import { assignColors, calibrationMarks, centeredFrame, FRAMES_FILL_LAYOUT, FRAMES_SIDEBAR_PX, framesFillLayout, framePixels, interpretView, keepRevision, LIVE_COMPACT_MAX, LIVE_RAIL_PX, mosaicPanels, telemetryStale, viewRequest } from "../src/liveView";
 
 const WHEN = new Date("2026-06-21T06:00:00Z");
 
@@ -88,7 +88,7 @@ test("frames tab fills 1024, 1280 and 1920 and the chat stays inside the window"
   for (const [width, height] of sizes) {
     const open = framesFillLayout(width, height, { chat: true, list: true });
     const shut = framesFillLayout(width, height, { chat: false, list: false });
-    const contentW = width - 208;
+    const contentW = width - (width <= LIVE_COMPACT_MAX ? LIVE_RAIL_PX : FRAMES_SIDEBAR_PX);
     assert.equal(open.tabsOverlapChat, false);
     assert.ok(open.chatTop >= open.chromeBottom, `${width} chat starts below the tabs`);
     assert.ok(open.imageWidth + open.panelWidth <= contentW, `${width} image and chat fit`);
@@ -98,9 +98,9 @@ test("frames tab fills 1024, 1280 and 1920 and the chat stays inside the window"
     assert.ok(shut.imageWidth * shut.imageHeight > open.imageWidth * open.imageHeight);
   }
   const narrow = framesFillLayout(1024, 768, { chat: true });
-  assert.equal(narrow.mode, "bottom");
-  assert.equal(narrow.panelWidth, 0);
-  assert.ok(narrow.panelHeight > 0 && narrow.panelHeight <= 200);
+  assert.equal(narrow.mode, "side");
+  assert.equal(narrow.panelWidth, 270);
+  assert.ok(narrow.imageWidth >= 1024 * 0.55);
   const wide = framesFillLayout(1920, 1080, { chat: true });
   assert.equal(wide.mode, "side");
   assert.ok(wide.panelWidth >= 240 && wide.panelWidth <= 280);

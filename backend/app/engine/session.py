@@ -464,6 +464,12 @@ class StackSession:
     def create(cls, root, name: str = "Star Party stack", session_id: str | None = None,
                integration: dict | None = None, stretch: dict | None = None, live: dict | None = None,
                party_id: int | None = None) -> "StackSession":
+        if party_id is not None:
+            from app.party_logic import party_blocks_new_stack
+
+            blocked = party_blocks_new_stack(party_id)
+            if blocked:
+                raise SessionError(blocked, 409)
         root = Path(root)
         if (root / "manifest.json").exists():
             raise SessionError("session already exists", 409)

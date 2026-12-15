@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Close party</title>
+  <link rel="stylesheet" href="starboard.css">
+  <script>
+    if (location.hash === "#night") document.documentElement.classList.add("night");
+  </script>
+</head>
+<body>
+  <main class="sb-page sb-lifecycle" data-testid="party-lifecycle-preview" style="padding:24px">
+    <h1>Friday dark site</h1>
+    <p>Started <time datetime="2026-12-13T03:00:00Z">Dec 12, 2026, 10:00 PM</time></p>
+    <section class="sb-panel" aria-labelledby="feed-title">
+      <h2 id="feed-title">ASIAIR feeds</h2>
+      <p>Subs from the ASIAIR go to the party you pick. A closed party is not replaced by a newer one.</p>
+      <div role="radio" aria-checked="true" data-testid="ingest-choice-1">Feeding · Friday dark site</div>
+      <div role="radio" aria-checked="false" data-testid="ingest-choice-2">M42 · Orion</div>
+    </section>
+    <section class="sb-panel" data-testid="party-history">
+      <h2>History</h2>
+      <p class="sb-closed" data-testid="party-closed-label">Closed</p>
+      <p>Ended <time datetime="2026-12-14T08:30:00Z">Dec 14, 2026, 3:30 AM</time> · closed for inactivity</p>
+      <p>Stacks, frames, and member data are kept.</p>
+    </section>
+    <section class="sb-dialog" data-testid="close-confirm">
+      <h2>Close this party?</h2>
+      <p>It leaves the live list and stops taking joins and subs. Stacks, frames, final images, and member data stay.</p>
+      <div class="sb-row">
+        <button type="button" data-testid="close-cancel">Keep it open</button>
+        <button type="button" class="sb-primary" data-testid="close-confirm-yes">Close party</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

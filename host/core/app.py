@@ -311,7 +311,9 @@ def build_state(
     if isinstance(origin, int) and not isinstance(origin, bool):
         state.tunnel_origin_port = origin
     if store is not None:
-        state.party = store.latest_open_party()
+        from host.core.invite_store import KEEP
+        resolved = store.resolve_feed(None)
+        state.party = None if resolved is KEEP else resolved
     _hydrate_import(state)
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     monitor.before_recheck = lambda: _reload(state)
@@ -853,11 +855,42 @@ def _fresh_backend_app() -> FastAPI:
     return fresh
 
 
+def _bind_party_hooks(state: HostState) -> None:
+    """A close updates the in-memory feed now. Held frames get a one-line notice."""
+    from app.party_logic import set_frames_held_reader, set_party_closed_hook
+    from host.core.ingest import FEED_HOLD_NOTICE
+
+    def closed(_party_id: int) -> None:
+        sink = getattr(state, "frame_sink", None)
+        refresh = getattr(sink, "refresh_feed", None)
+        if callable(refresh):
+            refresh()
+
+    def held() -> str | None:
+        sink = getattr(state, "frame_sink", None)
+        waiting = getattr(sink, "_waiting", None) if sink is not None else None
+        if not waiting:
+            return None
+        party = state.party if isinstance(getattr(state, "party", None), dict) else None
+        if party and party.get("status") not in (None, "closed") and party.get("stack_id"):
+            return None
+        return FEED_HOLD_NOTICE
+
+    set_party_closed_hook(closed)
+    set_frames_held_reader(held)
+
+
 def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
+    _bind_party_hooks(state)
     if mount_backend:
         from app.config import get_settings
         get_settings.cache_clear()
         app = _fresh_backend_app()
+        try:
+            from app.party_logic import start_idle_sweep
+            start_idle_sweep()
+        except Exception:
+            pass
     else:
         app = FastAPI(title="Star Party Host", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -1491,6 +1524,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             if exc.reason:
                 body_out["reason"] = exc.reason
             return JSONResponse(body_out, status_code=exc.status)
+        except Exception:
+            # pythonw has no console, and uvicorn's traceback does not go to host.log.
+            logging.getLogger("starparty.host").exception("guest redeem failed")
+            raise
 
     # FastAPI's HTTPException detail is a string. Attach reason via a handler below.
     @app.exception_handler(InviteError)
@@ -1660,13 +1697,38 @@ def _pace_redeem(pace: _Pace, state: HostState, request: Request, invite: str) -
     return None
 
 
+def _party_is_open(party) -> bool:
+    """Host memory says "open". The database says "live" for the same party."""
+    return isinstance(party, dict) and party.get("status") in {"open", "live"}
+
+
+def _reload_party(state: HostState) -> None:
+    """Read the feed now. A reopen or a new party must not wait for the next frame."""
+    store = getattr(getattr(state, "invites", None), "store", None)
+    resolve = getattr(store, "resolve_feed", None)
+    if not callable(resolve):
+        return
+    try:
+        memory = state.party if isinstance(state.party, dict) else None
+        resolved = resolve(memory)
+    except Exception:
+        logging.getLogger("starparty.host").exception("could not read the party feed")
+        return
+    from host.core.invite_store import KEEP
+    if resolved is KEEP:
+        return
+    state.party = resolved if isinstance(resolved, dict) else None
+
+
 def _redeem(state: HostState, token: str, device_name: str, *, presented: str | None = None, client_id: str | None = None) -> dict:
-    if not state.party or state.party.get("status") != "open":
+    if not _party_is_open(state.party):
+        _reload_party(state)
+    if not _party_is_open(state.party):
         if state.invites._row_for(token) is None:
             raise InviteError(404, "Unknown invite")
         raise InviteError(410, GENERIC, "party_ended")
     redeemed = state.invites.redeem(
-        token, device_name, state.party["id"], state.party["stack_id"],
+        token, device_name, state.party["id"], state.party.get("stack_id"),
         presented=presented, client_id=client_id,
     )
     live = sum(1 for device in state.invites.devices.values() if not device["revoked"])
@@ -1675,6 +1737,7 @@ def _redeem(state: HostState, token: str, device_name: str, *, presented: str | 
 
 
 def _party_epoch(value) -> float | None:
+    """Party start as a UTC epoch. Naive database values are UTC, not local time."""
     from app.utc_time import epoch
 
     return epoch(value)
