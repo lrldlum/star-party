@@ -478,12 +478,76 @@ def close_voting(db: Session, party: Party) -> Party:
     return party
 
 
+def remember_open_status(party: Party) -> None:
+    """Keep the status a reopen should restore. A second close does not overwrite it."""
+    if party.status in ("live", "voting", "open"):
+        party.status_before_close = party.status
+
+
+def restored_status(party: Party) -> str:
+    """The status an inactivity reopen uses.
+
+    The saved pre-close status wins. Older rows have none: a target, a target label,
+    or the ASIAIR feed means the party was live. Otherwise it was still voting.
+    """
+    saved = getattr(party, "status_before_close", None) or ""
+    if saved == "open" or saved == "live":
+        return "live"
+    if saved == "voting":
+        return "voting"
+    label = (getattr(party, "target_label", None) or "").strip()
+    if party.target_id or label or getattr(party, "ingest_selected", False):
+        return "live"
+    return "voting"
+
+
+_party_closed_hook = None
+_frames_held_reader = None
+
+
+def set_party_closed_hook(fn) -> None:
+    """The host process registers this so a close updates its feed before the next frame."""
+    global _party_closed_hook
+    _party_closed_hook = fn
+
+
+def set_frames_held_reader(fn) -> None:
+    """The host process registers this. It returns a short notice, or None."""
+    global _frames_held_reader
+    _frames_held_reader = fn
+
+
+def notify_party_closed(party_id: int) -> None:
+    hook = _party_closed_hook
+    if hook is None:
+        return
+    try:
+        hook(party_id)
+    except Exception:
+        return
+
+
+def frames_held_notice() -> str | None:
+    reader = _frames_held_reader
+    if reader is None:
+        return None
+    try:
+        text = reader()
+    except Exception:
+        return None
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    return text or None
+
+
 def end_party(db: Session, party: Party) -> Party:
     if party.status == "closed":
         return party
     if party.status == "voting":
         close_voting(db, party)
         db.refresh(party)
+    remember_open_status(party)
     party.status = "closed"
     party.closed_at = utcnow()
     party.close_reason = "host"
@@ -492,6 +556,7 @@ def end_party(db: Session, party: Party) -> Party:
     party_end_cache.forget(party.id)
     db.refresh(party)
     _publish_deferred_masters(party.id)
+    notify_party_closed(party.id)
     return party
 
 
@@ -653,6 +718,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "ingest_selected": bool(getattr(party, "ingest_selected", False)) and party.status in OPEN,
         "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else False,
         "ingest_choices": ingest_choices(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else [],
+        "frames_held_notice": frames_held_notice() if viewer and viewer.id == party.host_user_id else None,
         "host": {"id": host.id, "display_name": host.display_name} if host else None,
         "is_host": bool(viewer and viewer.id == party.host_user_id),
         "nominations": cards,
@@ -1432,6 +1498,7 @@ def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | 
     if party.status == "voting":
         close_voting(db, party)
         db.refresh(party)
+    remember_open_status(party)
     party.status = "closed"
     party.closed_at = now
     party.close_reason = "inactivity"
@@ -1446,6 +1513,7 @@ def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | 
     party_end_cache.forget(party.id)
     db.refresh(party)
     _publish_deferred_masters(party.id)
+    notify_party_closed(party.id)
     return True
 
 
@@ -1509,7 +1577,8 @@ def reopen_party(db: Session, party: Party, now: datetime | None = None) -> Part
         raise ValueError("Only a party closed for inactivity can be reopened.")
     if not can_reopen(party, now):
         raise ValueError("The reopen window has passed.")
-    party.status = "live" if party.target_id else "voting"
+    party.status = restored_status(party)
+    party.status_before_close = None
     party.closed_at = None
     party.close_reason = None
     party.ingest_selected = False

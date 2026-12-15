@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { cleanName, defaultPartyName, displayName, inviteText, nameError, NAME_MAX, partyNumber } from "../src/partyName";
 import { dayLabel, duration, groupByDay } from "../src/libraryUtils";
 import { clampPan, clampScale, doubleTap, fitSize, fullIsCurrent, pinch, sensorRatio, shouldClose, wantsFullRes, zoomLabel } from "../src/zoom";
-import { partyAfterLifecycle, partyTitle, showLivePill } from "../src/partyUtils";
+import { ingestPrompt, partyAfterLifecycle, partyTitle, showLivePill } from "../src/partyUtils";
 
 test("party name: prefilled target · date, trimmed, max 60, cleared -> asks for a name", () => {
   assert.equal(defaultPartyName("M45", new Date(2026, 10, 21)), "M45 · 21 Nov");
@@ -23,6 +23,23 @@ test("the Live pill follows party status after an idle reopen, even with no fram
   assert.equal(showLivePill(reopened), true);
   assert.equal(showLivePill({ status: "open", state: "active" }), true);
   assert.equal(showLivePill({ status: "voting", state: "active" }), false);
+  const hostWindow = partyAfterLifecycle(
+    { status: "closed", state: "ended", target_id: null },
+    { status: "live", state: "active", target_id: null, close_reason: null },
+  );
+  assert.equal(hostWindow.status, "live");
+  assert.equal(showLivePill(hostWindow), true);
+});
+
+test("the live page asks which open party receives subs", () => {
+  const prompt = "Choose which open party receives subs. Nothing is sent until you pick.";
+  assert.equal(ingestPrompt({ is_host: true, needs_ingest_choice: true, ingest_choices: [{ id: 2 }] }), prompt);
+  assert.equal(ingestPrompt({ is_host: false, needs_ingest_choice: true, ingest_choices: [{ id: 2 }] }), null);
+  assert.equal(ingestPrompt({ is_host: true, needs_ingest_choice: false, ingest_choices: [{ id: 1 }] }), null);
+  assert.equal(
+    ingestPrompt({ is_host: true, needs_ingest_choice: false, ingest_choices: [{ id: 1 }, { id: 2 }] }),
+    "Subs from the ASIAIR go to the party you pick.",
+  );
 });
 
 test("party name shows everywhere, older servers fall back to the target", () => {

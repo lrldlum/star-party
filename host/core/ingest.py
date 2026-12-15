@@ -146,6 +146,9 @@ class LocalIngest:
         return True
 
 
+# Shown on the Live page while pulled frames sit in the spool with no selected feed.
+FEED_HOLD_NOTICE = "Frames are waiting in the spool. No open party has the ASIAIR feed."
+
 # Two lights register at once, matching the async ingest workers. The pull thread only queues.
 _INGEST_WORKERS = 2
 # Keep retrying a 503/507 for at least half an hour. Five tries at Retry-After 60 s was only about 5 min.
@@ -230,7 +233,7 @@ class HostIngest:
             self._enqueue_waiting_locked()
             if self._bind() is None:
                 self._waiting[owned.sha256] = owned
-                self._status.last_error = "Open a party so frames can be stacked."
+                self._status.last_error = FEED_HOLD_NOTICE
                 self._status.queued = len(self._waiting) + len(self._queue) + len(self._deferred)
                 self._wake.notify_all()
                 return
@@ -368,7 +371,7 @@ class HostIngest:
         if inner is None:
             with self._wake:
                 self._waiting[frame.sha256] = frame
-                self._status.last_error = "Open a party so frames can be stacked."
+                self._status.last_error = FEED_HOLD_NOTICE
                 self._wake.notify_all()
             return
         try:
@@ -683,6 +686,10 @@ class HostIngest:
         party = getattr(self._state, "party", None)
         if isinstance(party, dict) and party.get("stack_id"):
             party["subs"] = stack_accepted(str(party["stack_id"]))
+
+    def refresh_feed(self) -> None:
+        """Re-read the feed now. A party close does not wait for the next frame."""
+        self._refresh_feed()
 
     def _refresh_feed(self) -> None:
         """Re-read which party is open. A close or a new party applies on the next frame, no restart."""

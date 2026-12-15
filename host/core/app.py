@@ -855,7 +855,33 @@ def _fresh_backend_app() -> FastAPI:
     return fresh
 
 
+def _bind_party_hooks(state: HostState) -> None:
+    """A close updates the in-memory feed now. Held frames get a one-line notice."""
+    from app.party_logic import set_frames_held_reader, set_party_closed_hook
+    from host.core.ingest import FEED_HOLD_NOTICE
+
+    def closed(_party_id: int) -> None:
+        sink = getattr(state, "frame_sink", None)
+        refresh = getattr(sink, "refresh_feed", None)
+        if callable(refresh):
+            refresh()
+
+    def held() -> str | None:
+        sink = getattr(state, "frame_sink", None)
+        waiting = getattr(sink, "_waiting", None) if sink is not None else None
+        if not waiting:
+            return None
+        party = state.party if isinstance(getattr(state, "party", None), dict) else None
+        if party and party.get("status") not in (None, "closed") and party.get("stack_id"):
+            return None
+        return FEED_HOLD_NOTICE
+
+    set_party_closed_hook(closed)
+    set_frames_held_reader(held)
+
+
 def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
+    _bind_party_hooks(state)
     if mount_backend:
         from app.config import get_settings
         get_settings.cache_clear()

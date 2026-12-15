@@ -368,6 +368,9 @@ def rig_snapshot_for(who: dict, rig_id: int | None) -> dict | None:
 @router.post("/{stack_id}/join")
 def join_stack(stack_id: str, body: JoinBody | None = None, who: dict = Depends(current_member)):
     s = _open(stack_id)
+    ended, _closed_at = _party_end(s.m.get("party_id"))
+    if ended:
+        raise HTTPException(status_code=409, detail="This party is over.")
     _require_active_party(s.m.get("party_id"), who.get("id"))
     try:
         return s.join(who["id"], who["name"], rig=rig_snapshot_for(who, (body or JoinBody()).rig_id))

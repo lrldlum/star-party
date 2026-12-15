@@ -7,7 +7,7 @@ import { savedPickBadges } from "./calibrationStatus";
 import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
-import { partyAfterLifecycle, showLivePill } from "./partyUtils";
+import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
@@ -273,6 +273,15 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }
   }
 
+  async function chooseFeed(id: number) {
+    try {
+      await api(`/api/parties/${id}/ingest`, { method: "POST" });
+      void loadParty();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not choose the party.");
+    }
+  }
+
   async function closeParty() {
     setLifecycleBusy(true);
     setError("");
@@ -282,6 +291,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       setParty((current) => partyAfterLifecycle(current, body));
       setConfirmClose(false);
       void loadParty();
+      void loadTelemetry();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not close the party.");
     } finally {
@@ -317,6 +327,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const closed = party?.status === "closed" || party?.state === "ended";
   const live = showLivePill(party);
   const canClose = !!party && !closed && (party.is_host || party.my_role === "co-host" || !!party.rights?.end);
+  const machineHost = host && !!party?.is_host;
+  const feedLine = ingestPrompt(party);
   const fill = framesFillLayout(box.w, box.h, { chat: chatOpen, list: tab === "frames" && listOpen });
   const pickBadges = savedPickBadges(savedKinds);
   const coordinateWarning = coordinateWarningLabel(warningCodes);
@@ -364,10 +376,10 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <div className="sb-live-more-panel">
               <span className="sb-chip">{view.onlineLabel} online</span>
               {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
-              {host && <button type="button" className="sb-button" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
-              {host && <button type="button" className="sb-button sb-primary" onClick={() => void sendInvite()}>Invite</button>}
+              {machineHost && <button type="button" className="sb-button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
+              {machineHost && <button type="button" className="sb-button sb-primary" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
               <Link className="sb-button" href="/asiair">Add subs</Link>
-              <button type="button" className="sb-button" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>
+              {machineHost && <button type="button" className="sb-button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
               <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
               <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
             </div>
@@ -375,6 +387,17 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </div>
       </header>
       {invite && <p role="status">{invite}</p>}
+      {feedLine && (
+        <div className="sb-feed-choice" data-testid="ingest-selector">
+          <p>{feedLine}</p>
+          {(party?.ingest_choices || []).map((choice: { id: number; name: string; selected?: boolean }) => (
+            <button key={choice.id} type="button" className="sb-button" data-testid={`ingest-choice-${choice.id}`} aria-pressed={!!choice.selected} onClick={() => void chooseFeed(choice.id)}>
+              {choice.selected ? "Feeding · " : ""}{choice.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {party?.frames_held_notice ? <p className="sb-held-notice" data-testid="frames-held-notice">{party.frames_held_notice}</p> : null}
       {confirmClose && (
         <div className="sb-close-layer" data-testid="close-confirm">
           <div className="sb-close-dialog" role="dialog" aria-labelledby="close-title">

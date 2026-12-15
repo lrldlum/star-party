@@ -241,4 +241,5 @@ test("Test setup and removal require the exact directory suffix and clean only T
   assert.equal(removal.split("test_data_keep:")[1].includes("Star Party Test"), false);
   assert.match(removal, /IfSilent test_data_keep/);
   assert.match(removal, /RMDir \/r "\$INSTDIR"/);
+  assert.match(removal, /Delete \/REBOOTOK "\$EXEPATH"/);
 });

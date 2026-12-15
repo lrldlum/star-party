@@ -436,6 +436,15 @@ def test_the_real_live_room_keeps_the_picture_dominant(browser, tmp_path):
         host.wait_for_selector("[data-testid=stack-look-sliders]")
         host.locator("[data-testid=live-chat-toggle]").click()
         host.wait_for_selector("[data-testid=stack-look-sliders]", state="detached")
+        assert host.locator("[data-testid=live-badge]").count() == 1
+        assert host.locator("[data-testid=live-pause]").count() == 1
+        assert host.locator("[data-testid=live-invite]").count() == 1
+        assert host.locator("[data-testid=live-status]").count() == 1
+        host.locator("[data-testid=live-more]").click()
+        host.locator("[data-testid=close-party]").click()
+        host.locator("[data-testid=close-confirm-yes]").click()
+        host.wait_for_selector("[data-testid=live-badge]", state="detached", timeout=2000)
+        assert host.locator("[data-testid=close-party]").count() == 0
     finally:
         host.close()
     wide = _open_room(browser, html, 1280, 800, "host")
@@ -452,6 +461,9 @@ def test_the_real_live_room_keeps_the_picture_dominant(browser, tmp_path):
         _assert_real_picture(guest, 1024, 768)
         assert guest.locator("[data-testid=stack-look-toggle]").count() == 0
         assert guest.locator("[data-testid=stack-look-sliders]").count() == 0
+        assert guest.locator("[data-testid=live-pause]").count() == 0
+        assert guest.locator("[data-testid=live-invite]").count() == 0
+        assert guest.locator("[data-testid=live-status]").count() == 0
         guest.screenshot(path=str(shots / "live-participant-1024x768-chip.png"))
     finally:
         guest.close()

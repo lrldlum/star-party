@@ -162,7 +162,8 @@ def test_waiting_frames_are_counted_once_and_stacked_survives(tmp_path, monkeypa
     sink.accept(frame)
     waiting = sink.status()
     assert waiting.queued == 1
-    assert "Open a party" in (waiting.last_error or "")
+    from host.core.ingest import FEED_HOLD_NOTICE
+    assert waiting.last_error == FEED_HOLD_NOTICE
     party = _open(client)
     deadline = time.monotonic() + 8
     drained = sink.status()
@@ -678,6 +679,81 @@ def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):
     assert client.post("/host/api/asiair/connect", json={}).status_code == 202
     assert source.wait_until(lambda snap: snap.frames_pulled >= pulled + 1), "the second connect did not pull"
     source.stop()
+
+
+def _desktop_token(client) -> str:
+    signed = client.post(
+        "/api/auth/desktop",
+        json={"key": client.host_key},
+        headers={"X-StarParty-Desktop": "1"},
+    )
+    assert signed.status_code == 200, signed.text
+    return signed.json()["token"]
+
+
+def test_closing_a_party_updates_the_host_feed_before_the_next_frame(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    opened = _open(client)
+    assert client.get("/host/api/party").json()["party"]["status"] == "open"
+    token = _desktop_token(client)
+    ended = client.post(
+        f"/api/parties/{opened['id']}/end",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert ended.status_code == 200, ended.text
+    party = client.get("/host/api/party").json()["party"]
+    assert party is None or party.get("status") == "closed"
+
+
+def test_starting_a_party_from_the_host_window_takes_an_idle_feed(tmp_path, monkeypatch):
+    from app.db import session
+    from app.models import Party
+
+    client = _client(tmp_path, monkeypatch)
+    opened = _open(client)
+    db = session()
+    row = db.get(Party, opened["id"])
+    row.ingest_selected = True
+    db.commit()
+    db.close()
+    token = _desktop_token(client)
+    assert client.post(
+        f"/api/parties/{opened['id']}/end",
+        headers={"Authorization": f"Bearer {token}"},
+    ).status_code == 200
+    started = client.put("/host/api/party", json={"name": "Next night", "target": "M45"})
+    assert started.status_code == 200, started.text
+    new_id = started.json()["party"]["id"]
+    assert new_id != opened["id"]
+    db = session()
+    try:
+        old = db.get(Party, opened["id"])
+        new = db.get(Party, new_id)
+        assert old.status == "closed" and old.ingest_selected is False
+        assert new.status == "live" and new.target_id is None
+        assert new.ingest_selected is True
+    finally:
+        db.close()
+
+
+def test_held_frames_name_the_missing_feed(tmp_path, monkeypatch):
+    from host.core.ingest import FEED_HOLD_NOTICE
+    from app.party_logic import frames_held_notice
+
+    client = _client(tmp_path, monkeypatch)
+    body = _fits()
+    path = tmp_path / "waiting.fits"
+    path.write_bytes(body)
+    client.host_state.frame_sink.accept(PulledFrame(
+        local_path=path,
+        name="waiting.fits",
+        size=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+        frame_type="light",
+        remote_key="EMMC/waiting.fits",
+        mtime=0.0,
+    ))
+    assert frames_held_notice() == FEED_HOLD_NOTICE
 
 
 def test_status_reports_when_asiair_pulling_is_off(tmp_path, monkeypatch):

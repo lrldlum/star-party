@@ -27,7 +27,7 @@ ManifestDPIAware true
   !define INSTALLROOT "$LOCALAPPDATA\StarParty"
   !define OUTNAME "StarPartySetup.exe"
 !endif
-!define APPVERSION "1.0.2.7"
+!define APPVERSION "1.0.2.8"
 
 Name "${APPNAME}"
 OutFile "${OUTNAME}"
@@ -149,4 +149,5 @@ Section "Uninstall"
     test_data_keep:
   !endif
   RMDir /r "$INSTDIR"
+  Delete /REBOOTOK "$EXEPATH"
 SectionEnd

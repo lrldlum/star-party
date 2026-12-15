@@ -305,3 +305,71 @@ def test_idle_close_and_reopen_stay_on_utc_in_new_york(env):
         else:
             os.environ["TZ"] = previous
         time.tzset()
+
+
+def test_a_host_window_party_reopens_live_without_a_target_id(env):
+    """Parties started from the Windows host have a label and no target id. Reopen keeps them live."""
+    client, _old, auth, Session, _stacks = env
+    labeled = _create(client, auth, name="Host window")
+    chosen = _create(client, auth, name="Voted field")
+    now = utcnow()
+    with Session() as db:
+        host_row = db.get(Party, labeled["id"])
+        host_row.target_id = None
+        host_row.target_label = "M42"
+        host_row.status = "live"
+        host_row.created_at = now - timedelta(hours=25)
+        voted = db.get(Party, chosen["id"])
+        voted.created_at = now - timedelta(hours=25)
+        db.commit()
+        assert auto_end_if_idle(db, db.get(Party, labeled["id"]), {}, now) is True
+        assert auto_end_if_idle(db, db.get(Party, chosen["id"]), {}, now) is True
+        saved = db.get(Party, labeled["id"])
+        assert saved.status_before_close == "live" and saved.target_id is None
+        assert db.get(Party, chosen["id"]).status_before_close == "live"
+        assert db.get(Party, chosen["id"]).target_id is not None
+    reopened = client.post(f"/api/parties/{labeled['id']}/reopen", headers=auth["Justin"])
+    assert reopened.status_code == 200, reopened.text
+    body = reopened.json()
+    assert body["status"] == "live" and body["target_id"] is None
+    again = client.post(f"/api/parties/{chosen['id']}/reopen", headers=auth["Justin"])
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "live" and again.json()["target_id"]
+    with Session() as db:
+        assert db.get(Party, labeled["id"]).status == "live"
+        assert db.get(Party, labeled["id"]).status_before_close is None
+
+
+def test_joining_a_stack_on_a_closed_party_is_refused(env, monkeypatch):
+    client, _old, auth, Session, _stacks = env
+    monkeypatch.setattr("app.db.session", Session)
+    from app import party_end_cache
+
+    party = _create(client, auth, name="Join after close")
+    stacks_api = _stack_api()
+    created = stacks_api.post(
+        "/api/stacks",
+        json={"name": "Open stack", "party_id": party["id"]},
+        headers=auth["Justin"],
+    )
+    assert created.status_code == 200, created.text
+    sid = created.json()["id"]
+    assert stacks_api.post(f"/api/stacks/{sid}/join", headers=auth["Justin"]).status_code == 200
+    assert client.post(f"/api/parties/{party['id']}/end", headers=auth["Justin"]).status_code == 200
+    party_end_cache.forget(party["id"])
+    denied = stacks_api.post(f"/api/stacks/{sid}/join", headers=auth["Justin"])
+    assert denied.status_code == 409
+    assert denied.json()["detail"] == "This party is over."
+
+
+def test_the_host_sees_when_frames_are_waiting_for_a_feed(env, monkeypatch):
+    client, _old, auth, _Session, _stacks = env
+    monkeypatch.setattr(
+        "app.party_logic.frames_held_notice",
+        lambda: "Frames are waiting in the spool. No open party has the ASIAIR feed.",
+    )
+    party = _create(client, auth, name="Waiting")
+    body = client.get(f"/api/parties/{party['id']}", headers=auth["Justin"]).json()["party"]
+    assert body["frames_held_notice"] == "Frames are waiting in the spool. No open party has the ASIAIR feed."
+    hidden = client.get(f"/api/parties/{party['id']}", headers=auth["Amy"]).json()["party"]
+    assert hidden["frames_held_notice"] is None

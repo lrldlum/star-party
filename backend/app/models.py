@@ -244,6 +244,9 @@ class Party(Base):
     # The party this host's ASIAIR feeds. A closed row that stays selected is a tombstone:
     # ingest stops instead of falling through to whichever party was created last.
     ingest_selected: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Status before the party was closed, so an inactivity reopen puts it back.
+    # Null on rows closed before this column existed.
+    status_before_close: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class Nomination(Base):

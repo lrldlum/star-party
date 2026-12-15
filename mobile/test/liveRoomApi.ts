@@ -60,8 +60,14 @@ const savedLook = {
   preset: "custom",
 };
 
+let partyClosed = false;
+
 export async function api(path: string, options: { method?: string } = {}) {
   const method = (options.method || "GET").toUpperCase();
+  if (path.includes("/end") && method === "POST") {
+    partyClosed = true;
+    return { ...party().party, status: "closed", state: "ended", close_reason: "host", can_reopen: false };
+  }
   if (path.includes("display-look") && (method === "PUT" || method === "POST")) {
     return {
       display_look: savedLook,
@@ -73,7 +79,13 @@ export async function api(path: string, options: { method?: string } = {}) {
   if (path.includes("/telemetry")) return telemetry;
   if (path.includes("/chat")) return { messages: [{ id: 1, body: "First note", display_name: "Amy" }] };
   if (path.includes("/rigs")) return { rigs: [] };
-  if (path.includes("/parties/")) return party();
+  if (path.includes("/parties/")) {
+    const body = party();
+    if (partyClosed) {
+      body.party = { ...body.party, status: "closed", state: "ended", close_reason: "host" };
+    }
+    return body;
+  }
   return {};
 }
 

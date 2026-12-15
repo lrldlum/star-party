@@ -260,6 +260,7 @@ class SqliteInviteStore:
         StackSession.create(root, name=name or "Star Party", session_id=stack_id, party_id=party_id,
                             live={"defer_full_outputs": True})
         StackSession(root).join(str(host_id), host_name, host=True)
+        _claim_feed_for_new_party(party_id, host_id)
         return {
             "id": party_id,
             "name": (name or "Star Party")[:80],
@@ -286,7 +287,9 @@ class SqliteInviteStore:
                 device.token_hash = _dead_hash()
                 device.expires_at = when
             closing = [party.id for party in db.scalars(select(Party).where(Party.status != "closed")).all()]
+            from app.party_logic import remember_open_status
             for party in db.scalars(select(Party).where(Party.status != "closed")).all():
+                remember_open_status(party)
                 party.status = "closed"
                 party.closed_at = when
             db.commit()
@@ -374,6 +377,28 @@ class SqliteInviteStore:
             return _feed_dict(db, party)
         finally:
             db.close()
+
+
+def _claim_feed_for_new_party(party_id: int, host_id: int) -> None:
+    """A party the host just started gets the feed when nothing else has it.
+
+    A closed party's selection stays a tombstone until this explicit start.
+    An open party that already has the feed is left alone.
+    """
+    from app.db import session
+    from app.models import Party
+    from app.party_logic import resolve_ingest_party, set_ingest_party
+
+    db = session()
+    try:
+        if resolve_ingest_party(db, host_id) is not None:
+            return
+        party = db.get(Party, party_id)
+        if party is None or party.status == "closed":
+            return
+        set_ingest_party(db, party)
+    finally:
+        db.close()
 
 
 KEEP = object()
