@@ -26,6 +26,9 @@ log = logging.getLogger("starparty.engine.display_look")
 # Fixed by the Dec 6 chain. Not sliders.
 PSF_PX = 15
 GRADIENT_ORDER = 2
+# The live look is a display copy. Its long side is at least this many pixels,
+# unless the stack itself is smaller. Masters are never resampled.
+DISPLAY_LONG_EDGE = 1600
 
 DEC6_DEFAULTS: dict[str, Any] = {
     "stretch": {
@@ -273,8 +276,8 @@ def _preview_copy(root: Path):
         if arr is None:
             return None
         image = np.array(arr, dtype=np.float32, copy=True)
-    small = preview_source(image, 480)
-    return np.array(small, dtype=np.float32, copy=True)
+    shown = preview_source(np.asarray(image), DISPLAY_LONG_EDGE)
+    return np.array(shown, dtype=np.float32, copy=True)
 
 
 def publish_display(root: Path, look: Mapping | None = None) -> dict:
@@ -289,8 +292,9 @@ def publish_display(root: Path, look: Mapping | None = None) -> dict:
 
     out = root / "outputs"
     out.mkdir(parents=True, exist_ok=True)
-    write_preview_png(out / "display_preview.png", shown, max_edge=1200)
-    write_jpeg(out / "display_preview.jpg", shown, quality=85, max_edge=1200)
+    long_side = max(int(shown.shape[0]), int(shown.shape[1]))
+    write_preview_png(out / "display_preview.png", shown, max_edge=long_side)
+    write_jpeg(out / "display_preview.jpg", shown, quality=85, max_edge=long_side)
     return {
         "ran": True,
         "applied_version": int(cfg.get("applied_version") or 0),

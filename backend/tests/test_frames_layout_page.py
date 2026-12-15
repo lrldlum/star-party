@@ -272,12 +272,17 @@ def _room_page(tmp_path: Path, bundle: Path) -> Path:
 window.__STARPARTY_TEST_ROLE = new URLSearchParams(location.search).get("role") || "host";
 window.fetch = async (input) => {{
   const url = String(input);
-  if (url.includes("/views/")) {{
+  const small = url.includes("/live/display");
+  if (small || url.includes("/views/")) {{
     const canvas = document.createElement("canvas");
-    canvas.width = 1500; canvas.height = 1000;
+    canvas.width = small ? 624 : 1500;
+    canvas.height = small ? 417 : 1000;
     const pen = canvas.getContext("2d");
-    pen.fillStyle = "#102033"; pen.fillRect(0, 0, 1500, 1000);
-    pen.strokeStyle = "#21dce8"; pen.lineWidth = 16; pen.strokeRect(12, 12, 1476, 976);
+    pen.fillStyle = "#102033";
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.strokeStyle = "#21dce8";
+    pen.lineWidth = 16;
+    pen.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     return new Response(blob, {{ status: 200, headers: {{ "Content-Type": "image/png" }} }});
   }}
@@ -312,23 +317,37 @@ def _overlaps(a: dict, b: dict) -> bool:
     )
 
 
-def _assert_real_picture(page, width: int, height: int) -> dict:
-    image = page.locator("[data-testid=live-image]")
-    box = _box(page, "[data-testid=live-image]")
-    stage = _box(page, "[data-testid=live-stage]")
-    assert box["width"] >= width * 0.55, box
-    assert box["height"] >= height * 0.50, box
-    assert image.evaluate("node => getComputedStyle(node).objectFit") == "contain"
-    ratio = image.evaluate(
+def _painted(page) -> dict:
+    return page.locator("[data-testid=live-image]").evaluate(
         """node => {
-          const shown = node.getBoundingClientRect();
-          return { shown: shown.width / shown.height, intrinsic: node.naturalWidth / node.naturalHeight };
+          const box = node.getBoundingClientRect();
+          const css = getComputedStyle(node);
+          const scale = Math.min(box.width / node.naturalWidth, box.height / node.naturalHeight);
+          return {
+            w: node.naturalWidth * scale,
+            h: node.naturalHeight * scale,
+            fit: css.objectFit,
+            naturalW: node.naturalWidth,
+            naturalH: node.naturalHeight,
+            boxW: box.width,
+            boxH: box.height,
+            x: box.x,
+            y: box.y,
+          };
         }"""
     )
-    assert abs(ratio["shown"] - ratio["intrinsic"]) < 0.08
-    assert box["x"] >= stage["x"] - 1 and box["y"] >= stage["y"] - 1
-    assert box["x"] + box["width"] <= stage["x"] + stage["width"] + 1
-    assert box["y"] + box["height"] <= stage["y"] + stage["height"] + 1
+
+
+def _assert_real_picture(page, width: int, height: int) -> dict:
+    stage = _box(page, "[data-testid=live-stage]")
+    shown = _painted(page)
+    assert shown["fit"] == "contain"
+    assert abs(shown["boxW"] - stage["width"]) <= 2
+    assert abs(shown["boxH"] - stage["height"]) <= 2
+    assert shown["w"] >= width * 0.55, shown
+    assert shown["h"] >= height * 0.50, shown
+    assert abs((shown["w"] / shown["h"]) - (shown["naturalW"] / shown["naturalH"])) < 0.02
+    box = {"x": shown["x"], "y": shown["y"], "width": shown["boxW"], "height": shown["boxH"]}
     if width <= 1100:
         chrome = _box(page, ".sb-live-chrome")
         assert chrome["height"] <= 90
@@ -354,6 +373,45 @@ def _assert_real_picture(page, width: int, height: int) -> dict:
     return box
 
 
+def _slider_names(page) -> list[dict]:
+    return page.locator("[data-testid=stack-look-sliders] label span").evaluate_all(
+        """nodes => nodes.map(node => ({
+          text: node.textContent,
+          clipped: node.scrollWidth > node.clientWidth + 1
+        }))"""
+    )
+
+
+def _move_saturation(page) -> None:
+    page.locator("[aria-label=Saturation]").evaluate(
+        """el => {
+          const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+          set.call(el, "1.4");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }"""
+    )
+    page.wait_for_function(
+        "() => document.querySelector('[data-testid=live-image]')?.naturalWidth === 624",
+        timeout=8000,
+    )
+
+
+def _after_slider(page, width: int, height: int) -> dict:
+    page.locator("[data-testid=stack-look-toggle]").click()
+    page.wait_for_selector("[data-testid=stack-look-sliders]")
+    _move_saturation(page)
+    shown = _assert_real_picture(page, width, height)
+    names = _slider_names(page)
+    texts = [row["text"] for row in names]
+    assert "Stretch strength" in texts
+    assert "Colour calibration" in texts
+    assert "Noise reduction" in texts
+    assert all(not row["clipped"] for row in names), names
+    assert not _overlaps(_box(page, "[data-testid=stack-look-sliders]"), shown)
+    return shown
+
+
 def test_the_real_live_room_keeps_the_picture_dominant(browser, tmp_path):
     """The shipped StarboardLive tree, nav included, at 1024x768 and 1280x800."""
     shots = _shot_dir(tmp_path)
@@ -364,23 +422,29 @@ def test_the_real_live_room_keeps_the_picture_dominant(browser, tmp_path):
         collapsed = _assert_real_picture(host, 1024, 768)
         assert host.locator("[data-testid=stack-look-sliders]").count() == 0
         host.screenshot(path=str(shots / "live-host-1024x768-chat-collapsed.png"))
-        host.locator("[data-testid=stack-look-toggle]").click()
-        host.wait_for_selector("[data-testid=stack-look-sliders]")
-        opened = _assert_real_picture(host, 1024, 768)
+        opened = _after_slider(host, 1024, 768)
         assert abs(opened["width"] - collapsed["width"]) <= 2
         assert abs(opened["height"] - collapsed["height"]) <= 2
-        drawer = _box(host, "[data-testid=stack-look-sliders]")
-        assert not _overlaps(drawer, opened)
-        host.screenshot(path=str(shots / "live-host-1024x768-chat-expanded.png"))
+        host.screenshot(path=str(shots / "live-host-1024x768-after-slider.png"))
+        host.locator("[data-testid=stack-look-close]").click()
+        assert host.locator("[data-testid=stack-look-sliders]").count() == 0
+        host.locator("[data-testid=stack-look-toggle]").click()
+        host.wait_for_selector("[data-testid=stack-look-sliders]")
+        host.locator("#sb-chat").focus()
+        host.wait_for_selector("[data-testid=stack-look-sliders]", state="detached")
+        host.locator("[data-testid=stack-look-toggle]").click()
+        host.wait_for_selector("[data-testid=stack-look-sliders]")
+        host.locator("[data-testid=live-chat-toggle]").click()
+        host.wait_for_selector("[data-testid=stack-look-sliders]", state="detached")
     finally:
         host.close()
     wide = _open_room(browser, html, 1280, 800, "host")
     try:
-        _assert_real_picture(wide, 1280, 800)
-        wide.locator("[data-testid=stack-look-toggle]").click()
-        wide.wait_for_selector("[data-testid=stack-look-sliders]")
-        again = _assert_real_picture(wide, 1280, 800)
-        assert not _overlaps(_box(wide, "[data-testid=stack-look-sliders]"), again)
+        before = _assert_real_picture(wide, 1280, 800)
+        after = _after_slider(wide, 1280, 800)
+        assert abs(after["width"] - before["width"]) <= 2
+        assert abs(after["height"] - before["height"]) <= 2
+        wide.screenshot(path=str(shots / "live-host-1280x800-after-slider.png"))
     finally:
         wide.close()
     guest = _open_room(browser, html, 1024, 768, "guest")

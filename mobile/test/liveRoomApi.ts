@@ -48,7 +48,28 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path: string) {
+const savedLook = {
+  stretch: { strength: 1, black_point: 0, midtone: 0.5, saturation: 1.4 },
+  gradient: { strength: 1, order: 2, method: "polynomial" },
+  colorcal: { strength: 1, fallback: "star-average" },
+  deconv: { strength: 0.6, iterations: 6, psf_px: 15 },
+  star_reduction: { strength: 0.45 },
+  noise: { strength: 0.25 },
+  applied_version: 2,
+  set_by: "1",
+  preset: "custom",
+};
+
+export async function api(path: string, options: { method?: string } = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  if (path.includes("display-look") && (method === "PUT" || method === "POST")) {
+    return {
+      display_look: savedLook,
+      preview_url: "/api/stacks/abc123/live/display.jpg?v=2",
+      can_edit: role() === "host",
+      chip: "Stretch set by host",
+    };
+  }
   if (path.includes("/telemetry")) return telemetry;
   if (path.includes("/chat")) return { messages: [{ id: 1, body: "First note", display_name: "Amy" }] };
   if (path.includes("/rigs")) return { rigs: [] };

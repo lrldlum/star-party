@@ -12,9 +12,10 @@ type Props = {
   canEdit: boolean;
   initial?: DisplayLook | null;
   onPreview?: (url: string | null) => void;
+  closeSignal?: number;
 };
 
-export function StarboardLook({ stackId, canEdit, initial, onPreview }: Props) {
+export function StarboardLook({ stackId, canEdit, initial, onPreview, closeSignal = 0 }: Props) {
   const [look, setLook] = useState<DisplayLook>(initial ? cloneLook(initial) : cloneLook());
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState("");
@@ -24,6 +25,9 @@ export function StarboardLook({ stackId, canEdit, initial, onPreview }: Props) {
   useEffect(() => {
     if (initial) setLook(cloneLook(initial));
   }, [initial]);
+  useEffect(() => {
+    if (closeSignal) setOpen(false);
+  }, [closeSignal]);
   useEffect(() => () => debounce.cancel(), [debounce]);
 
   function push(next: DisplayLook, immediate = false) {
@@ -78,6 +82,10 @@ export function StarboardLook({ stackId, canEdit, initial, onPreview }: Props) {
       </div>
       {open && canEdit ? (
         <div className="sb-look-drawer" data-testid="stack-look-sliders">
+          <div className="sb-look-actions">
+            <strong>Look</strong>
+            <button type="button" className="sb-button sb-look-close" data-testid="stack-look-close" aria-label="Close look" onClick={() => setOpen(false)}>×</button>
+          </div>
           <div className="sb-look-grid">
             {LOOK_SLIDERS.map((spec) => {
               const value = sliderValue(look, spec);

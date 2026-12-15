@@ -229,6 +229,25 @@ def test_sliders_leave_masters_and_finals_byte_identical(tmp_path):
     assert not list(after.glob("**/display_look.json"))
 
 
+def test_the_display_preview_stays_large_enough_to_fill_the_stage(tmp_path, monkeypatch):
+    """A slider repaint keeps a long side of 1600, or the stack's own size when that is smaller."""
+    from PIL import Image
+
+    from app.engine import display_look
+
+    monkeypatch.setattr(display_look, "render_copy", lambda image, look: (image, {}))
+    wide = tmp_path / "wide"
+    _running(wide, np.zeros((1100, 1800, 3), np.float32))
+    assert display_look.publish_display(wide, defaults())["ran"] is True
+    with Image.open(wide / "outputs" / "display_preview.jpg") as image:
+        assert max(image.size) >= 1600
+    small = tmp_path / "small"
+    _running(small, np.zeros((36, 48, 3), np.float32))
+    display_look.publish_display(small, defaults())
+    with Image.open(small / "outputs" / "display_preview.jpg") as image:
+        assert max(image.size) == 48
+
+
 def test_default_levels_do_not_move_pixels_and_debounce_renders_once(tmp_path, monkeypatch):
     image = np.linspace(0, 1, 12, dtype=np.float32).reshape(3, 4)
     rgb = np.stack([image, image, image], axis=-1)

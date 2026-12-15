@@ -48,6 +48,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [party, setParty] = useState<any>(null);
   const partyTicket = useRef(0);
   const [lookPreview, setLookPreview] = useState<string | null>(null);
+  const [lookClose, setLookClose] = useState(0);
   const [confirmClose, setConfirmClose] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
@@ -357,7 +358,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <button type="button" className="sb-button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
             <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
           </div>
-          <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>Chat</button>
+          <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
           <details className="sb-live-more">
             <summary className="sb-button" data-testid="live-more">More</summary>
             <div className="sb-live-more-panel">
@@ -417,6 +418,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           canEdit={!!party?.is_host}
           initial={party?.stack?.display_look}
           onPreview={setLookPreview}
+          closeSignal={lookClose}
         />
       )}
       <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
@@ -461,7 +463,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           {selectedFrame && (
             <p data-testid="frame-detail">{selectedFrame.name || selectedFrame.member}: {selectedStats ? `${selectedStats.accepted} accepted · ${selectedStats.rejected} rejected · ${selectedStats.hoursAcc} h` : "No totals yet"}</p>
           )}
-          {fill.mode === "bottom" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} />}
+          {fill.mode === "bottom" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
           {tab !== "frames" && (
             <div className="sb-live-rows">
               {(tab === "timeline" ? [...view.rigs].sort((a, b) => a.age.localeCompare(b.age)) : view.rigs).map((rig) => {
@@ -480,20 +482,20 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             </div>
           )}
         </section>
-        {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} />}
+        {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
       </div>
     </main>
   );
 }
 
-function ChatPanel({ messages, draft, setDraft, send }: { messages: ChatMessage[]; draft: string; setDraft(value: string): void; send(event: FormEvent): void }) {
+function ChatPanel({ messages, draft, setDraft, send, onFocus }: { messages: ChatMessage[]; draft: string; setDraft(value: string): void; send(event: FormEvent): void; onFocus?: () => void }) {
   return (
     <aside className="sb-live-chat" data-testid="live-chat">
       <h2>Chat</h2>
       <ul>{messages.map((message) => <li key={message.id}><strong>{message.display_name || "Member"}</strong> {message.deleted ? "Removed" : message.body}</li>)}</ul>
       <form onSubmit={send}>
         <label htmlFor="sb-chat">Message</label>
-        <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} />
+        <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} onFocus={onFocus} />
         <button className="sb-button sb-primary" type="submit" data-testid="live-chat-send">Send</button>
       </form>
     </aside>
