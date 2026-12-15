@@ -56,14 +56,6 @@ export default function RootLayout() {
           doc.documentElement.classList.toggle("night", saved === "1" || (saved !== "0" && (hour >= 18 || hour < 6)));
         };
         applyNight();
-        doc.addEventListener("keydown", (ev: KeyboardEvent) => {
-          const tag = (ev.target as HTMLElement | null)?.tagName || "";
-          if (ev.key !== "n" && ev.key !== "N") return;
-          if (/input|textarea/i.test(tag)) return;
-          const on = !doc.documentElement.classList.contains("night");
-          try { doc.defaultView.localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private */ }
-          applyNight();
-        });
       } catch { /* no DOM */ }
     }
   }, []);
@@ -108,7 +100,7 @@ export default function RootLayout() {
           <Stack.Screen name="asiair" options={{ headerShown: false }} />
           <Stack.Screen name="+not-found" options={{ title: "Not found" }} />
           <Stack.Screen name="master" options={{ title: "Master" }} />
-          <Stack.Screen name="sky" options={{ title: "Sky view" }} />
+          <Stack.Screen name="sky" options={{ title: "Sky view", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="sky-checker" options={{ title: "Sky Checker" }} />
           <Stack.Screen name="library" options={{ title: "Library" }} />
           <Stack.Screen name="party/join" options={{ title: "Join a party", headerShown: !isDesktopHostShell() }} />

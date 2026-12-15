@@ -1,0 +1,120 @@
+"""Frames tab geometry in the shipped stylesheet. Checks boxes, not how the picture looks."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+CSS = Path(__file__).resolve().parents[1] / "app" / "static" / "starboard" / "starboard.css"
+
+PAGE = """<!doctype html>
+<html><head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="{css}">
+<style>
+  html, body, #root {{ margin: 0; height: 100%; background: #080f1c; }}
+  #root {{ display: flex; min-height: 0; }}
+  .stack-standin {{ width: 100%; height: 100%; background: #102033; }}
+</style>
+</head><body>
+<div id="root">
+<nav class="sb-nav" aria-label="Star Party"><div class="sb-brand"><strong>Star Party</strong></div>
+<a aria-current="page"><span>Star Parties</span></a></nav>
+<main class="sb-page sb-live sb-frames-fill" data-testid="live-layout-frames-fill-window" data-frames-mode="{mode}">
+  <header class="sb-live-head"><div><h1>Orion <span class="sb-live-pill">Live</span></h1><p>Waiting for the first preview</p></div>
+  <div class="sb-live-actions"><span class="sb-chip">online</span><button class="sb-button" type="button">Pause preview</button><button class="sb-button sb-primary" type="button">Invite</button><a class="sb-button">Add subs</a><button class="sb-button" type="button">Status</button><button class="sb-button" type="button">Frame list</button><button class="sb-button" type="button">Chat</button></div></header>
+  <div class="sb-live-tabs" role="tablist">
+    <button class="sb-button" type="button" data-testid="live-tab-dashboard">Dashboard</button>
+    <button class="sb-button" type="button" aria-selected="true" data-testid="live-tab-frames">Frames</button>
+    <button class="sb-button" type="button" data-testid="live-tab-timeline">Timeline</button>
+  </div>
+  <div class="sb-live-tools" data-testid="live-tools">
+    <button class="sb-button" type="button" aria-pressed="true">Global</button>
+    <button class="sb-button" type="button" aria-pressed="true">Personal</button>
+    <button class="sb-button" type="button">Coverage</button>
+    <button class="sb-button" type="button" aria-pressed="true">Raw</button>
+    <button class="sb-button" type="button">Processed</button>
+    <button class="sb-button" type="button">Show everyone's frames</button>
+    <select aria-label="Rig"><option>Rig</option></select>
+    <select aria-label="Filter"><option>Filter</option></select>
+    <select aria-label="Channel"><option>Channel</option></select>
+  </div>
+  <div class="sb-live-layout {layout}">
+    <section class="sb-frames-main">
+      <div class="sb-live-stage sb-frames-picture" data-testid="live-stage"><div class="sb-live-transform"><div class="stack-standin"></div></div></div>
+      {bottom}
+    </section>
+    {side}
+  </div>
+</main>
+</div></body></html>
+"""
+
+CHAT = """<aside class="sb-live-chat" data-testid="live-chat"><h2>Chat</h2>
+<ul><li>First note</li><li>Second note</li><li>Third note</li><li>Fourth note</li></ul>
+<form><label for="sb-chat">Message</label><input id="sb-chat"><button class="sb-button sb-primary" id="send" type="submit">Send</button></form></aside>"""
+
+
+def _html(mode: str) -> str:
+    bottom = CHAT if mode == "bottom" else ""
+    side = CHAT if mode == "side" else ""
+    layout = "sb-frames-side" if mode == "side" else "sb-frames-stack"
+    return PAGE.format(css=CSS.as_uri(), mode=mode, layout=layout, bottom=bottom, side=side)
+
+
+def _box(page, selector: str) -> dict:
+    box = page.locator(selector).bounding_box()
+    assert box is not None, selector
+    return box
+
+
+@pytest.fixture
+def browser():
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as pw:
+        launched = pw.chromium.launch(headless=True)
+        try:
+            yield launched
+        finally:
+            launched.close()
+
+
+def _open(browser, tmp_path: Path, width: int, height: int, mode: str):
+    path = tmp_path / f"frames-{width}.html"
+    path.write_text(_html(mode), encoding="utf-8")
+    page = browser.new_page(viewport={"width": width, "height": height})
+    page.goto(path.as_uri())
+    return page
+
+
+@pytest.mark.parametrize("height", [768, 700])
+def test_full_frames_page_keeps_send_inside_1024(browser, tmp_path, height):
+    """Toolbar and filter rows are on the page. Send stays inside the viewport without scrolling."""
+    page = _open(browser, tmp_path, 1024, height, "bottom")
+    try:
+        page.evaluate("window.scrollTo(0, 0)")
+        send = _box(page, "#send")
+        assert send["y"] + send["height"] <= height
+        assert send["x"] >= 0 and send["x"] + send["width"] <= 1024
+        field = _box(page, "#sb-chat")
+        assert field["y"] + field["height"] <= height
+        tab = _box(page, "[data-testid=live-tab-timeline]")
+        assert tab["y"] + tab["height"] <= _box(page, "[data-testid=live-chat] h2")["y"] + 1
+        assert _box(page, "[data-testid=live-tools]")["height"] > 0
+        assert page.locator("[aria-label=Filter]").count() == 1
+    finally:
+        page.close()
+
+
+def test_frames_picture_dominates_at_1920(browser, tmp_path):
+    page = _open(browser, tmp_path, 1920, 1080, "side")
+    try:
+        stage = _box(page, "[data-testid=live-stage]")
+        send = _box(page, "#send")
+        assert stage["width"] >= 1200
+        assert stage["width"] * stage["height"] > 1920 * 1080 * 0.45
+        assert send["x"] + send["width"] <= 1920
+        assert stage["x"] + stage["width"] <= send["x"]
+    finally:
+        page.close()
