@@ -1588,6 +1588,7 @@ def reopen_party(db: Session, party: Party, now: datetime | None = None) -> Part
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    notify_party_closed(party.id)
     return party
 
 

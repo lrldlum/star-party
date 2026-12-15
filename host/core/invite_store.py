@@ -135,12 +135,15 @@ class SqliteInviteStore:
             if already is None:
                 db.add(PartyMember(party_id=invite.party_id, user_id=user.id))
             db.commit()
-            user_id, uses = user.id, invite.uses
+            user_id, uses, party_id = user.id, invite.uses, invite.party_id
         finally:
             db.close()
-        stack = stacks_root() / stack_id
-        if (stack / "manifest.json").is_file():
-            StackSession(stack).join(str(user_id), (device_name or "Guest")[:80], host=False)
+        if not stack_id:
+            stack_id = _stack_for_party(party_id)
+        if stack_id:
+            stack = stacks_root() / str(stack_id)
+            if (stack / "manifest.json").is_file():
+                StackSession(stack).join(str(user_id), (device_name or "Guest")[:80], host=False)
         return user_id, uses
 
     def replace_device(self, old_hash: str, new_hash: str, device_name: str) -> None:
@@ -458,7 +461,11 @@ def _stack_for_party(party_id: int) -> Optional[str]:
             data = json.loads(manifest.read_text(encoding="utf-8"))
         except ValueError:
             continue
-        if data.get("party_id") == party_id:
+        try:
+            same = int(data.get("party_id")) == int(party_id)
+        except (TypeError, ValueError):
+            same = False
+        if same:
             return str(data.get("id") or child.name)
     return None
 

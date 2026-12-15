@@ -260,6 +260,17 @@ def _patch_schema(conn, database_url: str) -> None:
         _apply_sql_file(conn, name)
 
 
+def _sqlite_add(conn, statement: str) -> None:
+    """One statement of its own. A later failure must not roll back a column that already landed."""
+    nested = conn.begin_nested()
+    try:
+        conn.execute(text(statement))
+        nested.commit()
+    except Exception:
+        nested.rollback()
+        raise
+
+
 def _sqlite_patch(conn) -> None:
     for table, column, typ in _SQLITE_COLUMNS:
         try:
@@ -268,12 +279,21 @@ def _sqlite_patch(conn) -> None:
             continue
         have = {row[1] for row in rows}
         if column not in have:
-            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {typ}"))
-    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_subs_channel ON subs (channel)"))
-    conn.execute(text(
-        "CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client "
-        "ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"
-    ))
+            try:
+                _sqlite_add(conn, f"ALTER TABLE {table} ADD COLUMN {column} {typ}")
+            except Exception:
+                continue
+    try:
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_subs_channel ON subs (channel)"))
+    except Exception:
+        pass
+    try:
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client "
+            "ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"
+        ))
+    except Exception:
+        pass
     conn.execute(text(
         "CREATE TABLE IF NOT EXISTS vote_vetoes ("
         "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "

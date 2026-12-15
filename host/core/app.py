@@ -1524,6 +1524,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             if exc.reason:
                 body_out["reason"] = exc.reason
             return JSONResponse(body_out, status_code=exc.status)
+        except Exception:
+            # pythonw has no console, and uvicorn's traceback does not go to host.log.
+            logging.getLogger("starparty.host").exception("guest redeem failed")
+            raise
 
     # FastAPI's HTTPException detail is a string. Attach reason via a handler below.
     @app.exception_handler(InviteError)
@@ -1693,13 +1697,38 @@ def _pace_redeem(pace: _Pace, state: HostState, request: Request, invite: str) -
     return None
 
 
+def _party_is_open(party) -> bool:
+    """Host memory says "open". The database says "live" for the same party."""
+    return isinstance(party, dict) and party.get("status") in {"open", "live"}
+
+
+def _reload_party(state: HostState) -> None:
+    """Read the feed now. A reopen or a new party must not wait for the next frame."""
+    store = getattr(getattr(state, "invites", None), "store", None)
+    resolve = getattr(store, "resolve_feed", None)
+    if not callable(resolve):
+        return
+    try:
+        memory = state.party if isinstance(state.party, dict) else None
+        resolved = resolve(memory)
+    except Exception:
+        logging.getLogger("starparty.host").exception("could not read the party feed")
+        return
+    from host.core.invite_store import KEEP
+    if resolved is KEEP:
+        return
+    state.party = resolved if isinstance(resolved, dict) else None
+
+
 def _redeem(state: HostState, token: str, device_name: str, *, presented: str | None = None, client_id: str | None = None) -> dict:
-    if not state.party or state.party.get("status") != "open":
+    if not _party_is_open(state.party):
+        _reload_party(state)
+    if not _party_is_open(state.party):
         if state.invites._row_for(token) is None:
             raise InviteError(404, "Unknown invite")
         raise InviteError(410, GENERIC, "party_ended")
     redeemed = state.invites.redeem(
-        token, device_name, state.party["id"], state.party["stack_id"],
+        token, device_name, state.party["id"], state.party.get("stack_id"),
         presented=presented, client_id=client_id,
     )
     live = sum(1 for device in state.invites.devices.values() if not device["revoked"])
