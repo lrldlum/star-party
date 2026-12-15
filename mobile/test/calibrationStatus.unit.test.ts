@@ -65,6 +65,16 @@ test("QA P2-B: flat darks the server left out are shown, only for the caller", a
   assert.deepEqual(skippedCalibrationLines(null, "4"), []);
 });
 
+test("saved picks replace the Uncalibrated badge and list the saved types", async () => {
+  const { savedPickBadges } = await import("../src/calibrationStatus");
+  assert.deepEqual(savedPickBadges([]), [{ label: "Uncalibrated", tone: "warn" }]);
+  assert.deepEqual(savedPickBadges(["bias"]), [{ label: "Bias", tone: "ok" }]);
+  assert.deepEqual(savedPickBadges(["dark", "flat", "bias"]), [
+    { label: "Flats", tone: "ok" }, { label: "Darks", tone: "ok" }, { label: "Bias", tone: "ok" },
+  ]);
+  assert.ok(savedPickBadges(["dark"]).every((badge) => badge.label !== "Uncalibrated"));
+});
+
 test("rig-sheet badges: Justin's flats + flat darks read as calibrated; only a missing flat warns", async () => {
   const { calibrationBadges } = await import("../src/calibrationStatus");
   assert.deepEqual(calibrationBadges({ flat: true, darkflat: true }), [{ label: "Flats ✓", tone: "ok" }, { label: "Flat darks ✓", tone: "ok" }]);

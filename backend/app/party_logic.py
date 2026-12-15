@@ -14,6 +14,17 @@ from .pipeline.grouping import angular_separation_deg
 from .pipeline.naming import resolve_name
 from .pipeline.visibility import visibility
 
+
+def _publish_deferred_masters(party_id: int) -> None:
+    """The full master, PNG and TIFF are written when the night ends, not after every sub."""
+    try:
+        from .engine.live_accumulator import publish_deferred_masters
+
+        publish_deferred_masters(party_id)
+    except Exception:
+        pass
+
+
 MATCH_RADIUS_DEG = 0.7
 SUGGESTED = ("M42", "M45", "M31", "M1")
 RATE_LIMIT = 5
@@ -121,6 +132,76 @@ def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -
     return {"name": card["name"][:160], "ra": float(card["ra"]), "dec": float(card["dec"])}
 
 
+def target_guard_for(party_id: int) -> dict | None:
+    """The party's target and match radius, for the stack that will accept lights."""
+    from .db import session as open_session
+    from .models import Target
+    from .pipeline.target_match import radius_for_fov
+
+    db = open_session()
+    try:
+        party = db.get(Party, int(party_id))
+        if party is None:
+            return None
+        ra = dec = None
+        name = party.target_label
+        if party.target_id:
+            target = db.get(Target, party.target_id)
+            if target is not None:
+                ra, dec = target.center_ra, target.center_dec
+                name = name or target.name
+        if ra is None and name:
+            from .pipeline import targets
+
+            card = targets.resolve(str(name).split("·")[0])
+            if card is None:
+                card = targets.resolve(name)
+            if card:
+                ra, dec = card["ra"], card["dec"]
+                name = card["name"]
+        if ra is None:
+            return None
+        if party.target_match_radius_deg:
+            radius = float(party.target_match_radius_deg)
+            default = party.reference_fov_width is None
+        else:
+            radius, default = radius_for_fov(party.reference_fov_width, party.reference_fov_height)
+        return {
+            "name": (name or "the party target")[:160],
+            "ra": float(ra), "dec": float(dec), "radius_deg": round(radius, 4),
+            "default_radius": bool(default),
+        }
+    finally:
+        db.close()
+
+
+def stamp_party_stacks(party_id: int) -> None:
+    """Write the target guard onto every live stack for this party. Missing stacks are left alone."""
+    try:
+        guard = target_guard_for(party_id)
+        if not guard:
+            return
+        from .engine.session import StackSession
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.exists():
+            return
+        for directory in root.iterdir():
+            if not directory.is_dir() or not _ID.match(directory.name):
+                continue
+            try:
+                stack = StackSession(directory)
+            except Exception:
+                continue
+            if stack.m.get("party_id") != party_id:
+                continue
+            with stack._locked():
+                stack.m["target_guard"] = guard
+    except Exception:
+        return
+
+
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
                  vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None,
                  access: dict | None = None, discovery_radius_miles: int | None = None,
@@ -129,12 +210,17 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
 
+    from .pipeline.target_match import radius_for_fov
+
+    fov_w = reference_fov[0] if reference_fov else None
+    fov_h = reference_fov[1] if reference_fov else None
+    match_radius, _default_radius = radius_for_fov(fov_w, fov_h)
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
                   vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
                   latitude=host.latitude, longitude=host.longitude,
                   discovery_radius_miles=discovery_radius_miles,
-                  reference_fov_width=reference_fov[0] if reference_fov else None,
-                  reference_fov_height=reference_fov[1] if reference_fov else None)
+                  reference_fov_width=fov_w, reference_fov_height=fov_h,
+                  target_match_radius_deg=match_radius)
     db.add(party)
     db.flush()
     db.add(PartyMember(party_id=party.id, user_id=host.id, role="host", join_status="active"))
@@ -164,6 +250,7 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     party.name = clean_party_name(name) or default_party_name(db, party, tz_offset_min)
     db.commit()
     db.refresh(party)
+    stamp_party_stacks(party.id)
     return party
 
 
@@ -210,6 +297,7 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
     db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=note))
     db.commit()
     db.refresh(party)
+    stamp_party_stacks(party.id)
     return {"retired_stacks": retired, "message": note}
 
 
@@ -288,9 +376,9 @@ def _night_label() -> str:
 
 def _as_utc(moment: datetime | None) -> datetime | None:
     """SQLite returns naive datetimes. The clock is aware. Compare them as UTC."""
-    if moment is None or moment.tzinfo is not None:
-        return moment
-    return moment.replace(tzinfo=timezone.utc)
+    from .utc_time import as_utc
+
+    return as_utc(moment)
 
 
 def maybe_close_voting(db: Session, party: Party) -> Party:
@@ -355,6 +443,7 @@ def close_voting(db: Session, party: Party) -> Party:
     }, announce=True)
     db.commit()
     db.refresh(party)
+    stamp_party_stacks(party.id)
     return party
 
 
@@ -370,6 +459,7 @@ def end_party(db: Session, party: Party) -> Party:
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    _publish_deferred_masters(party.id)
     return party
 
 
@@ -577,13 +667,9 @@ _member_activity_cache: dict[str, tuple[int, dict]] = {}
 
 
 def _parse_ts(v) -> datetime | None:
-    if not v:
-        return None
-    try:
-        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    from .utc_time import parse_utc
+
+    return parse_utc(v) if v else None
 
 
 def engine_member_activity(party_id: int) -> dict[str, dict]:
@@ -795,7 +881,8 @@ def _target_card(db: Session, party: Party, target: Target | None, viewer: User 
         except Exception:
             sky = None
     return {"name": label, "ra": target.center_ra, "dec": target.center_dec, "target_id": target.id,
-            "visibility": sky}
+            "visibility": sky, "match_radius_deg": party.target_match_radius_deg,
+            "match_default": party.reference_fov_width is None}
 
 
 def party_stack_summary(target: Target | None, party_id: int) -> dict | None:
@@ -863,7 +950,19 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "accepted_count": accepted,
                     "received_count": received,
                     "processing_count": processing,
-                    "rejected_count": counts.get("rejected", 0) + counts.get("failed", 0),
+                    "rejected_count": counts.get("rejected", 0) + counts.get("failed", 0) + counts.get("flagged", 0),
+                    "frame_notices": [
+                        {"member": c.get("name") or "A member", "file": item.get("file"), "reason": item.get("reason")}
+                        for c in (st.get("contributions") or [])
+                        for item in (c.get("rejections") or [])
+                        if item.get("reason")
+                    ][:12],
+                    "frame_warnings": [
+                        {"member": c.get("name") or "A member", "file": item.get("file"), "code": item.get("code")}
+                        for c in (st.get("contributions") or [])
+                        for item in (c.get("warnings") or [])
+                        if item.get("code")
+                    ][:12],
                     "calibration_frames": calib,
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
                     "stack_version": version,
@@ -1209,9 +1308,7 @@ def stack_activity() -> dict[int, datetime]:
 
 
 def last_activity(party: Party, activity: dict[int, datetime] | None = None) -> datetime:
-    created = party.created_at or utcnow()
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
+    created = _as_utc(party.created_at) or utcnow()
     seen = (activity if activity is not None else stack_activity()).get(party.id)
     return max(created, seen) if seen else created
 
@@ -1234,6 +1331,7 @@ def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | 
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    _publish_deferred_masters(party.id)
     return True
 
 

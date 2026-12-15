@@ -66,14 +66,9 @@ def header_from_text(text: str) -> fits.Header:
 
 
 def _when(meta: dict):
-    v = meta.get("date_obs")
-    if not v:
-        return None
-    try:
-        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    from app.utc_time import parse_utc
+
+    return parse_utc(meta.get("date_obs"))
 
 
 def match(kind: str, master: dict, light: dict) -> str | None:

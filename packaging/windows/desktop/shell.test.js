@@ -193,9 +193,52 @@ test("the installer is one Star Party shortcut and drops a Host (GPU) shortcut",
   const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
   assert.match(nsi, /RequestExecutionLevel user/);
   assert.match(nsi, /InstallDirRegKey HKCU/);
-  assert.match(nsi, /\$DESKTOP\\Star Party\.lnk/);
-  assert.match(nsi, /\$SMPROGRAMS\\Star Party\\Star Party\.lnk/);
+  assert.match(nsi, /\$DESKTOP\\\$\{LINKNAME\}\.lnk/);
+  assert.match(nsi, /!define LINKNAME "Star Party"/);
+  assert.match(nsi, /!define REGKEY "Software\\Star Party"/);
+  assert.match(nsi, /!define APPID "com\.polaroytech\.starparty"/);
   assert.equal(/CreateShortCut[^\n]*Host \(GPU\)/.test(nsi), false);
   assert.match(nsi, /Delete "\$DESKTOP\\Host \(GPU\)\.lnk"/);
   assert.match(nsi, /Delete "\$SMPROGRAMS\\Star Party\\Host \(GPU\)\.lnk"/);
+});
+
+test("a test install cannot re-point or delete the real shortcuts", () => {
+  const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
+  assert.match(nsi, /!define LINKNAME "Star Party Test"/);
+  assert.match(nsi, /!define REGKEY "Software\\Star Party Test"/);
+  assert.match(nsi, /!define UNKEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Star Party Test"/);
+  assert.match(nsi, /!define APPID "com\.polaroytech\.starparty\.test"/);
+  assert.match(nsi, /StarPartyTest/);
+  assert.match(nsi, /DeleteRegKey HKCU "\$\{UNKEY\}"/);
+  assert.match(nsi, /DeleteRegKey HKCU "\$\{REGKEY\}"/);
+  assert.equal(/Delete "\$DESKTOP\\Star Party\.lnk"/.test(nsi), false);
+  assert.equal(/DeleteRegKey HKCU "Software\\Star Party"/.test(nsi), false);
+});
+
+test("Test setup and removal require the exact directory suffix and clean only Test data", () => {
+  const nsi = fs.readFileSync(path.join(HERE, "installer.nsi"), "utf8");
+  for (const name of [".onInit", "un.onInit"]) {
+    const init = nsi.split("Function " + name)[1].split("FunctionEnd")[0];
+    assert.match(init, /!insertmacro GuardTestDirectory/);
+  }
+  const guard = nsi.split("!macro GuardTestDirectory")[1].split("!macroend")[0];
+  const suffix = "\\StarPartyTest";
+  assert.ok(guard.includes('!if ${STARPARTY_TEST} == 1'));
+  assert.ok(guard.includes('StrCpy $1 $0 "" -' + suffix.length));
+  assert.ok(guard.includes('StrCmp $1 "' + suffix + '" +2\n    Abort'));
+  const removal = nsi.split('Section "Uninstall"')[1];
+  assert.match(nsi, /WriteRegStr HKCU "\$\{UNKEY\}" "DisplayVersion" "\$\{APPVERSION\}"/);
+  assert.match(removal, /MessageBox MB_YESNO\|MB_DEFBUTTON2/);
+  assert.match(removal, /IfSilent test_data_keep/);
+  assert.match(removal, /StrCmp \$2 "\/DELETEDATA" test_data_delete/);
+  assert.match(removal, /RMDir \/r "\$LOCALAPPDATA\\StarPartyTestData"/);
+  assert.match(removal, /RMDir \/r "\$APPDATA\\Star Party Test"/);
+  const withoutTestProfile = removal.replaceAll("$APPDATA\\Star Party Test", "");
+  assert.equal(/RMDir \/r "\$APPDATA\\Star Party"/.test(withoutTestProfile), false);
+  const deleted = removal.split("test_data_delete:")[1].split("test_data_keep:")[0];
+  assert.match(deleted, /RMDir \/r "\$LOCALAPPDATA\\StarPartyTestData"/);
+  assert.match(deleted, /RMDir \/r "\$APPDATA\\Star Party Test"/);
+  assert.equal(removal.split("test_data_keep:")[1].includes("Star Party Test"), false);
+  assert.match(removal, /IfSilent test_data_keep/);
+  assert.match(removal, /RMDir \/r "\$INSTDIR"/);
 });

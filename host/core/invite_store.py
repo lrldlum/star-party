@@ -13,11 +13,10 @@ from typing import Optional
 
 
 def _aware(value: Optional[datetime]) -> Optional[datetime]:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+    from app.utc_time import as_utc
+
+    moment = as_utc(value)
+    return None if moment is None else moment.astimezone(timezone.utc)
 
 
 class SqliteInviteStore:
@@ -258,7 +257,8 @@ class SqliteInviteStore:
             db.close()
         stack_id = secrets.token_hex(6)
         root = stacks_root() / stack_id
-        StackSession.create(root, name=name or "Star Party", session_id=stack_id, party_id=party_id)
+        StackSession.create(root, name=name or "Star Party", session_id=stack_id, party_id=party_id,
+                            live={"defer_full_outputs": True})
         StackSession(root).join(str(host_id), host_name, host=True)
         return {
             "id": party_id,
@@ -278,18 +278,27 @@ class SqliteInviteStore:
         from app.models import Device, Invite, Party
 
         db = session()
+        closing: list[int] = []
         try:
             for invite in db.scalars(select(Invite).where(Invite.revoked_at.is_(None))).all():
                 invite.revoked_at = when
             for device in db.scalars(select(Device).where(Device.invite_id.is_not(None))).all():
                 device.token_hash = _dead_hash()
                 device.expires_at = when
+            closing = [party.id for party in db.scalars(select(Party).where(Party.status != "closed")).all()]
             for party in db.scalars(select(Party).where(Party.status != "closed")).all():
                 party.status = "closed"
                 party.closed_at = when
             db.commit()
         finally:
             db.close()
+        for party_id in closing:
+            try:
+                from app.engine.live_accumulator import publish_deferred_masters
+
+                publish_deferred_masters(party_id)
+            except Exception:
+                pass
 
     def migrate_open_parties(self) -> int:
         """Parties opened before the live-status change stay usable after an upgrade."""
@@ -342,18 +351,10 @@ class SqliteInviteStore:
 
 
 def _epoch(value) -> float | None:
-    stamp = getattr(value, "timestamp", None)
-    if not callable(stamp):
-        return None
-    try:
-        # The database stores naive UTC. A naive .timestamp() would read it as local time (5 h off in New York), which put a
-        # restored party's start in the future so the ASIAIR puller ignored every frame newer than the restart.
-        if getattr(value, "tzinfo", None) is None and hasattr(value, "replace"):
-            from datetime import timezone
-            value = value.replace(tzinfo=timezone.utc)
-        return float(value.timestamp())
-    except (TypeError, ValueError, OSError):
-        return None
+    # The database stores naive UTC. A naive .timestamp() would read it as local time.
+    from app.utc_time import epoch
+
+    return epoch(value)
 
 
 def _dead_hash() -> str:

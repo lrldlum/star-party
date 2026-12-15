@@ -28,6 +28,10 @@ path = pathlib.Path(sys.argv[1])
 html = path.read_text(encoding="utf-8")
 boot = (
     "<style>html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}"
+    "html.night [data-testid=calibration-selected-choice]{border-color:red!important}"
+    "html.night [data-testid=calibration-selected-choice]>*{color:red!important}"
+    "html.night [data-testid=calibration-save]{background:red!important}"
+    "html.night [data-testid=calibration-save]>*{color:black!important}"
     "html.night [data-testid=live-badge]{background:transparent!important;border:1px solid #ff2414!important}"
     "html.night [data-testid=live-badge] *{color:#ff2414!important;background:transparent!important}html.night [data-testid=live-badge] > :first-child{background:#ff2414!important}</style>"
     "<script>try{var n=localStorage.getItem('sp-night');"

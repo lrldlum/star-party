@@ -79,6 +79,11 @@ def _kind(method: str, path: str) -> str | None:
         return "stream"
     if method == "POST" and "/subs" in path:
         return "subs"
+    if method == "PUT":
+        parts = path.strip("/").split("/")
+        if (len(parts) == 6 and parts[:3] == ["api", "me", "rigs"] and parts[3].isdigit()
+                and parts[4] == "calibration" and parts[5] in {"flat", "dark", "bias", "darkflat"}):
+            return "calibration"
     if method == "POST" and path.endswith("/calibration"):
         return "calibration"
     if method == "POST" and path.endswith("/quick_preview"):
@@ -764,6 +769,7 @@ def _fd_or_sqlite(exc: BaseException) -> bool:
     text = str(exc).lower()
     return (
         "too many open files" in text
+        or "no usable temporary directory" in text
         or "unable to open database file" in text
         or "database is locked" in text
         or "database is busy" in text

@@ -13,6 +13,7 @@ from host.contracts.asiair import AsiairStatus
 from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable
 from host.asiair.clock import Clock, RealClock
 from host.asiair.config import load_config
+from host.core.local_paths import local_error, local_path
 from host.asiair.copying import pull_resumable
 from host.asiair.discovery import (
     CANNOT_SEE,
@@ -21,9 +22,10 @@ from host.asiair.discovery import (
     RealTransport,
     discover,
     shares_that_count,
+    split_host,
 )
 from host.asiair.names import ASIAIR_SHARES
-from host.asiair.smb_io import drop_smb_cache
+from host.asiair.smb_io import bounded, close_bounded, drop_smb_cache
 from host.asiair.errors import SmbLinkError, SmbLoginError, Stopped, as_link
 from host.asiair.fits import HEADER_PEEK
 from host.asiair.identify import identify
@@ -67,6 +69,12 @@ def _public_link_detail(exc: BaseException | str) -> str:
         return "It is unreachable."
     return text or "It is unreachable."
 
+
+def _link_message(detail: str) -> str:
+    prefix = "Lost the connection to the ASIAIR"
+    return f"{prefix}. {detail.removeprefix(prefix).lstrip('. ')}".rstrip()
+
+
 _PAUSE_OK = {"disk_full", "user"}
 
 
@@ -86,8 +94,8 @@ class AsiairSourceImpl:
     def __init__(self, config: dict, platform, data_dir: Path, root: Path, transport=None, clock: Clock | None = None) -> None:
         self._cfg = load_config(config)
         self._platform = platform
-        self._data_dir = Path(data_dir)
-        self._root = Path(root)
+        self._data_dir = local_path(data_dir)
+        self._root = local_path(root)
         self._transport = transport if transport is not None else RealTransport()
         self._clock = clock if clock is not None else RealClock()
         self._seen = SeenStore(self._root / "asiair-seen.json", self._replace)
@@ -111,6 +119,8 @@ class AsiairSourceImpl:
         self._folder_mode = False
         self._connect_time: float | None = None
         self._attempt = 0
+        self._reconnect_index = 0
+        self._address_plan = None
         self._ignored: set[str] = set()
         self._counted: set[str] = set()
         self._conflicted: set[str] = set()
@@ -182,7 +192,8 @@ class AsiairSourceImpl:
         if self._conn is not None and self._address != host:
             self._drop()
             self._host_verified = False
-        self._update(state="searching", last_error=None)
+        # The badge shows the address we are moving to, not the one we just left.
+        self._update(state="searching", address=host, last_error=None)
 
     def _nap(self, seconds: float) -> bool:
         """Idle wait that a retarget can cut short. True only when stop() was requested."""
@@ -268,6 +279,19 @@ class AsiairSourceImpl:
                 "party_start": self._party_start,
             }
 
+    def calibration_share(self, drive: str):
+        """Only the connected ASIAIR's discovered drive IDs may be browsed."""
+        with self._lock:
+            if self._status.state != "connected" or self._share is None:
+                raise RuntimeError("Connect to the ASIAIR first.")
+            if not drive and (self._folder_mode or not self._present_drives):
+                return self._share
+            conn = self._conn
+            name = next((d["share"] for d in self._present_drives if d["id"] == drive), None)
+        if not conn or not name:
+            raise ValueError("Choose a listed ASIAIR drive.")
+        return conn.open_share(name)
+
     def pause(self, reason: str = "user") -> None:
         with self._lock:
             self._status.paused_reason = reason if reason in _PAUSE_OK else "user"
@@ -309,7 +333,9 @@ class AsiairSourceImpl:
                     continue
                 self._update(state="connected", next_retry_in_s=None, last_error=self._status.last_error)
                 self._scan()
+                self._address_plan = None
                 self._attempt = 0
+                self._reconnect_index = 0
                 with self._lock:
                     self._status.reconnect_attempt = 0
                 if self._nap(float(self._cfg["scan_interval_s"])):
@@ -322,6 +348,17 @@ class AsiairSourceImpl:
             except SmbLinkError as exc:
                 self._note_link(exc)
                 self._on_link(_public_link_detail(exc))
+            except OSError as exc:
+                link = as_link(exc)
+                if link is not None:
+                    self._on_link(_public_link_detail(link))
+                else:
+                    self._local_failure(exc, self._status.current_file or self._data_dir)
+
+    def _local_failure(self, exc: OSError, fallback: str | Path) -> None:
+        self._update(last_error=local_error(exc, fallback), next_retry_in_s=None, reconnect_attempt=0)
+        if self._nap(max(1.0, float(self._cfg["scan_interval_s"]))):
+            raise Stopped()
 
     def _ensure_connected(self) -> bool:
         folder = self._cfg["folder_fallback"]
@@ -329,7 +366,9 @@ class AsiairSourceImpl:
             return self._ensure_folder(Path(folder))
         if self._conn is not None and self._share is not None:
             return True
-        self._update(state="searching")
+        if not self._cfg["manual_only"] and self._connect_located():
+            return True
+        self._update(state="searching", address=(self._manual_host or self._address))
         env = DiscoveryEnv(
             transport=self._transport,
             ssid=self._call(self._platform, "wifi_ssid"),
@@ -351,6 +390,7 @@ class AsiairSourceImpl:
             return False
         found = result.found
         self._address = found.host
+        self._remember_link(found.host)
         self._port = found.port
         self._via = found.via
         self._service_name = found.service_name
@@ -395,47 +435,181 @@ class AsiairSourceImpl:
 
     def _note_link(self, exc: BaseException) -> None:
         detail = _public_link_detail(exc)
-        self._update(state="reconnecting", last_error=f"Lost the connection to the ASIAIR. {detail}")
+        self._update(state="reconnecting", last_error=_link_message(detail))
 
-    def _on_link(self, detail: str = "") -> None:
-        """Back off, drop the dead session, then reopen. After three failures, rediscover."""
+    def _party_open(self) -> bool:
+        return self._party_start is not None
+
+    def _backoff_delay(self) -> float:
+        """Wait before the next try. While a party is open the wait never exceeds 30 s."""
+        backoff = [float(item) for item in self._cfg["backoff_s"]] or [1.0]
+        delay = backoff[min(max(self._attempt, 1) - 1, len(backoff) - 1)]
+        if self._party_open():
+            delay = min(delay, 30.0)
+        return delay
+
+    def _connect_located(self) -> bool:
+        """Try the saved order before the wide search. No locator means no extra probes."""
+        if not callable(getattr(self, "_locate", None)):
+            return False
+        for host in self._iter_addresses():
+            if self._stop.is_set():
+                raise Stopped()
+            self._update(state="searching", address=host)
+            try:
+                self._conn = self._transport.connect(host, self._port)
+                self._bind(self._conn)
+            except Stopped:
+                raise
+            except Exception:
+                self._drop()
+                continue
+            self._address = host
+            self._remember_link(host)
+            self._via = "resolved"
+            if self._connect_time is None:
+                self._connect_time = self._clock.now()
+            self._address_plan = None
+            self._update(
+                state="connected",
+                address=host,
+                via=self._via,
+                share=self._share_name,
+                last_error=None,
+            )
+            return True
+        return False
+
+    def _iter_addresses(self):
+        """IPv4 addresses to reconnect to. Never the name asiair.local.
+
+        A locator yields the last saved IP first, then a resolved mDNS address,
+        the MAC's current IP, a confirmed subnet hit, and the hotspot gateway.
+        Each step runs only after the previous address failed, so a scan does
+        not delay the first retry.
+        """
+        from host.asiair.locate import ipv4
+
+        yielded = False
+        hook = getattr(self, "_locate", None)
+        if callable(hook):
+            try:
+                found = hook()
+            except Exception:
+                found = []
+            for item in found:
+                host = ipv4(item)
+                if host:
+                    yielded = True
+                    yield host
+        if yielded:
+            return
+        saved = None
+        try:
+            from host.asiair.windows_equipment import last_device
+
+            device = last_device(self._root)
+            saved = device["host"] if device else None
+        except Exception:
+            saved = None
+        host = ipv4(saved) or ipv4(self._manual_host) or ipv4(self._address)
+        if host:
+            yield host
+
+    def _take_address(self) -> str | None:
+        """Next IPv4 to try. A plan survives a failed session so the following step can run."""
+        # A pin supersedes even a partially consumed discovery plan.
+        if self._manual_host or self._cfg["manual_only"]:
+            self._address_plan = None
+            if self._manual_host:
+                host, self._port = split_host(self._manual_host, int(self._cfg["smb_port"]))
+                return host
+            return self._address
+        # Resolve lazily. A slow name lookup must not hold up future attempts.
+        # Keep a timed-out iterator private to its worker.
+        plan, self._address_plan = self._address_plan, None
+
+        def advance():
+            if plan is not None:
+                candidate = next(plan, None)
+                if candidate:
+                    return candidate, plan
+            fresh = self._iter_addresses()
+            return next(fresh, None), fresh
+
+        candidate, self._address_plan = bounded(advance, 20, "discovery")
+        return candidate
+
+    def _remember_link(self, host: str) -> None:
+        """Save the IP that just worked, and its MAC when the neighbor table has one."""
+        from host.asiair.locate import mac_for_ip, parse_neighbors
+        from host.asiair.windows_equipment import last_device, remember_device
+
+        previous = {}
+        try:
+            previous = last_device(self._root) or {}
+        except Exception:
+            previous = {}
+        mac = previous.get("mac") if previous.get("host") == host else None
+        reader = getattr(self, "_neighbor_text", None)
+        if callable(reader):
+            try:
+                found = mac_for_ip(parse_neighbors(reader() or ""), host)
+            except Exception:
+                found = None
+            if found:
+                mac = found
+        try:
+            remember_device(self._root, {"host": host, "mac": mac} if mac else {"host": host})
+        except Exception:
+            return
+
+    def _on_link(self, detail: str = "", *, resume=False) -> None:
+        """One wait and one ordered candidate per attempt, including mid-file."""
         self._drop()
         while not self._stop.is_set():
             self._attempt += 1
-            backoff = list(self._cfg["backoff_s"])
-            delay = backoff[min(self._attempt - 1, len(backoff) - 1)]
-            message = "Lost the connection to the ASIAIR."
-            shown = _public_link_detail(detail) if detail else ""
-            if shown:
-                message = f"{message} {shown}"
+            delay = self._backoff_delay()
+            message = _link_message(_public_link_detail(detail) if detail else "")
             self._update(
                 state="reconnecting",
                 reconnect_attempt=self._attempt,
-                next_retry_in_s=delay,
+                next_retry_in_s=delay or None,
                 last_error=message,
             )
-            if self._nap(delay):
-                raise Stopped()
-            self._update(next_retry_in_s=None)
-            if self._retarget_to is not None:
-                return  # the loop applies it and rediscovers with the new address
-            if self._folder_mode:
+            while delay > 0 and self._retarget_to is None:
+                tick = min(delay, 1.0)
+                if self._nap(tick):
+                    raise Stopped()
+                delay -= tick
+                self._update(next_retry_in_s=delay or None)
+            if self._retarget_to is not None or self._folder_mode:
                 return
-            if self._attempt >= 3:
-                self._attempt = 0
-                with self._lock:
-                    self._status.reconnect_attempt = 0
-                return
+            log.info("ASIAIR reconnect attempt %d", self._attempt)
             try:
-                conn = self._transport.connect(self._address, self._port)
-                self._prime_login(conn)
-                self._bind(conn)
+                target = self._take_address()
+                if not target:
+                    if not resume:
+                        return
+                    raise SmbLinkError("No ASIAIR address yet.")
+                self._update(address=target)
+                self._conn = self._transport.connect(target, self._port)
+                if resume:
+                    self._prime_login(self._conn)
+                    self._share = self._conn.open_share(self._share_name)
+                else:
+                    self._bind(self._conn)
+                self._address = target
+                self._remember_link(target)
+                self._update(state="connected", address=target, next_retry_in_s=None, last_error=None)
+                return
+            except Stopped:
+                raise
             except Exception as exc:
+                log.warning("ASIAIR reconnect attempt %d failed (%s)", self._attempt, type(exc).__name__)
                 detail = _public_link_detail(exc)
-                self._note_link(SmbLinkError(detail) if isinstance(exc, SmbLoginError) else exc)
                 self._drop()
-                continue
-            return
+        raise Stopped()
 
     def _prime_login(self, conn) -> None:
         """Register the guest session before any path call. A restart otherwise reports a login failure."""
@@ -484,6 +658,8 @@ class AsiairSourceImpl:
             if link is not None:
                 raise link
             raise
+        # The address answered a real listing, so the next drop starts again at this IP.
+        self._address_plan = None
         files = self._apply_folder(files)
         for item in files:
             if self._stop.is_set():
@@ -604,24 +780,15 @@ class AsiairSourceImpl:
             return current.open_rb(item.path)
 
         def on_progress(got: int, total: int) -> None:
-            self._update(current_file=item.name, current_bytes=got, current_total=total)
+            self._note_read_progress(item.name, got, total)
 
-        def on_reconnect(delay: float, _timeout: bool) -> None:
-            self._attempt += 1
-            self._update(
-                state="reconnecting",
-                reconnect_attempt=self._attempt,
-                next_retry_in_s=delay,
-                last_error="Lost the connection to the ASIAIR. Trying again.",
-                current_file=item.name,
-            )
-            if not self._folder_mode:
-                self._reopen()
-
-        def sleep(seconds: float) -> bool:
-            stopped = self._clock.sleep(seconds, self._stop)
-            self._update(next_retry_in_s=None, state="connected")
-            return stopped
+        def retry(seconds: float) -> bool:
+            if self._folder_mode:
+                return self._nap(seconds)
+            self._reopen()
+            if self._retarget_to is not None:
+                raise SmbLinkError("ASIAIR address changed")
+            return self._stop.is_set()
 
         try:
             copied = pull_resumable(
@@ -630,8 +797,7 @@ class AsiairSourceImpl:
                 size=stable.size,
                 tuner=ReadTuner(1 << 20),
                 backoff_s=list(self._cfg["backoff_s"]),
-                sleep=sleep,
-                on_reconnect=on_reconnect,
+                sleep=retry,
                 on_progress=on_progress,
                 stop=self._stop.is_set,
             )
@@ -678,7 +844,20 @@ class AsiairSourceImpl:
         # with frames_pulled still 0, and the status history already contains it.
         self._update(frames_pulled=previous_pulled + 1, last_frame_at=self._clock.now())
         try:
-            self._sink.accept(frame)
+            while True:
+                try:
+                    self._sink.accept(frame)
+                    break
+                except (SmbLinkError, SmbLoginError):
+                    raise
+                except OSError as exc:
+                    if as_link(exc) is not None:
+                        raise
+                    self._update(frames_pulled=previous_pulled, last_frame_at=previous_at)
+                    self._local_failure(exc, frame.name)
+                    if self._retarget_to is not None or self._paused():
+                        return
+                    self._update(frames_pulled=previous_pulled + 1, last_frame_at=self._clock.now())
         except SinkRetryable as exc:
             wait = exc.retry_after_s if exc.retry_after_s is not None else float(self._cfg["backoff_s"][0])
             self._retry_at[remote_key] = self._clock.now() + wait
@@ -708,16 +887,16 @@ class AsiairSourceImpl:
         self._discard(spool, meta)
         self._update(last_error=None, current_file=None, current_bytes=0, current_total=0, state="connected")
 
+    def _note_read_progress(self, name: str, got: int, total: int) -> None:
+        """Bytes arrived. A resumed read that moves starts the next drop at the base delay."""
+        self._update(current_file=name, current_bytes=got, current_total=total)
+        if got > 0 and self._attempt:
+            self._attempt = 0
+            self._update(reconnect_attempt=0, next_retry_in_s=None)
+
     def _reopen(self) -> None:
-        self._drop()
-        try:
-            self._conn = self._transport.connect(self._address, self._port)
-            self._share = self._conn.open_share(self._share_name)
-        except SmbLinkError:
-            raise
-        except Exception as exc:
-            link = as_link(exc)
-            raise (link if link is not None else SmbLinkError("Lost the connection to the ASIAIR")) from exc
+        """Reconnect and keep the spool. The next read continues from the last byte."""
+        self._on_link(resume=True)
 
     # --- helpers -----------------------------------------------------------
 
@@ -784,7 +963,7 @@ class AsiairSourceImpl:
             return False
         try:
             raw = json.loads(meta.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (FileNotFoundError, json.JSONDecodeError):
             return False
         return (
             raw.get("remote_key") == remote_key
@@ -812,15 +991,14 @@ class AsiairSourceImpl:
         conn = self._conn
         self._conn = None
         self._share = None
-        if not self._folder_mode:
-            drop_smb_cache(self._address, self._port)
-        if conn is not None and not self._folder_mode:
-            closer = getattr(conn, "close", None)
-            if closer is not None:
-                try:
-                    closer()
-                except Exception as exc:
-                    log.warning("closing the ASIAIR session failed: %s", exc)
+        if self._folder_mode:
+            return
+        closer = getattr(conn, "close", None)
+        if closer is not None:
+            close_bounded(closer)
+        elif conn is None:
+            host, port = self._address, self._port
+            close_bounded(lambda: drop_smb_cache(host, port))
 
     def _paused(self) -> bool:
         with self._lock:
@@ -863,6 +1041,8 @@ class AsiairSourceImpl:
 
     def _update(self, **fields) -> None:
         with self._lock:
+            previous = self._status.state
+            pulled = self._status.frames_pulled
             state = fields.pop("state", None)
             steps = fields.pop("steps", None)
             for key, value in fields.items():
@@ -876,6 +1056,16 @@ class AsiairSourceImpl:
                 self._status.state = state
             self.status_history.append(self._copy_status())
             self._progress.notify_all()
+            if state and state != previous:
+                log.info(
+                    "asiair %s -> %s target=%s pulled=%s",
+                    previous,
+                    state,
+                    self._status.address,
+                    self._status.frames_pulled,
+                )
+            elif self._status.frames_pulled != pulled:
+                log.info("asiair stored a frame total=%s", self._status.frames_pulled)
 
     def _copy_status(self) -> AsiairStatus:
         src = self._status

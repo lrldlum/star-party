@@ -52,6 +52,17 @@ finally:
     assert completed.returncode == 0, completed.stderr + completed.stdout
 
 
+def test_puller_lines_reach_the_host_log(tmp_path):
+    import logging
+
+    configure_host_log(tmp_path, ["super-secret-host-key"])
+    logging.getLogger("host.asiair").info("asiair idle -> searching target=192.0.2.10 pulled=0")
+    logging.getLogger("host.asiair").info("sign-in super-secret-host-key")
+    text = (tmp_path / "host.log").read_text(encoding="utf-8")
+    assert "asiair idle -> searching target=192.0.2.10" in text
+    assert "super-secret-host-key" not in text
+
+
 def test_console_line_is_not_the_log_line(tmp_path):
     public, admin = console_lines(32111, "super-secret-host-key")
     assert "32111" in public

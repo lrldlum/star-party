@@ -112,12 +112,10 @@ def _rank(frame_type: str) -> int:
 
 
 def _expired(expires_at: str, now: float) -> bool:
-    if not expires_at:
-        return False
-    try:
-        text = expires_at.replace("Z", "+00:00")
-        stamp = __import__("datetime").datetime.fromisoformat(text).timestamp()
-    except ValueError:
+    from app.utc_time import epoch
+
+    stamp = epoch(expires_at)
+    if stamp is None:
         return False
     return stamp <= now
 
@@ -832,7 +830,11 @@ class HttpUploader:
         if self.source_factory is not None:
             return self.source_factory(cfg, self.platform, self.data_dir, self.home)
         from host.asiair import create_source
-        return create_source(cfg, self.platform, self.data_dir, self.home)
+        from host.asiair.locate_live import attach_locator
+
+        source = create_source(cfg, self.platform, self.data_dir, self.home)
+        attach_locator(source)
+        return source
 
     def _set_banner(self, message: str, error: str, reason: Optional[str]) -> None:
         with self._lock:
