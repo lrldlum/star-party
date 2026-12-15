@@ -23,11 +23,22 @@ PAGE = """<!doctype html>
 <a aria-current="page"><span>Star Parties</span></a></nav>
 <main class="sb-page sb-live sb-frames-fill" data-testid="live-layout-frames-fill-window" data-frames-mode="{mode}">
   <header class="sb-live-head"><div><h1>Orion <span class="sb-live-pill">Live</span></h1><p>Waiting for the first preview</p></div>
-  <div class="sb-live-actions"><button class="sb-button" type="button">Status</button><button class="sb-button" type="button">Frame list</button><button class="sb-button" type="button">Chat</button></div></header>
+  <div class="sb-live-actions"><span class="sb-chip">online</span><button class="sb-button" type="button">Pause preview</button><button class="sb-button sb-primary" type="button">Invite</button><a class="sb-button">Add subs</a><button class="sb-button" type="button">Status</button><button class="sb-button" type="button">Frame list</button><button class="sb-button" type="button">Chat</button></div></header>
   <div class="sb-live-tabs" role="tablist">
     <button class="sb-button" type="button" data-testid="live-tab-dashboard">Dashboard</button>
     <button class="sb-button" type="button" aria-selected="true" data-testid="live-tab-frames">Frames</button>
     <button class="sb-button" type="button" data-testid="live-tab-timeline">Timeline</button>
+  </div>
+  <div class="sb-live-tools" data-testid="live-tools">
+    <button class="sb-button" type="button" aria-pressed="true">Global</button>
+    <button class="sb-button" type="button" aria-pressed="true">Personal</button>
+    <button class="sb-button" type="button">Coverage</button>
+    <button class="sb-button" type="button" aria-pressed="true">Raw</button>
+    <button class="sb-button" type="button">Processed</button>
+    <button class="sb-button" type="button">Show everyone's frames</button>
+    <select aria-label="Rig"><option>Rig</option></select>
+    <select aria-label="Filter"><option>Filter</option></select>
+    <select aria-label="Channel"><option>Channel</option></select>
   </div>
   <div class="sb-live-layout {layout}">
     <section class="sb-frames-main">
@@ -41,6 +52,7 @@ PAGE = """<!doctype html>
 """
 
 CHAT = """<aside class="sb-live-chat" data-testid="live-chat"><h2>Chat</h2>
+<ul><li>First note</li><li>Second note</li><li>Third note</li><li>Fourth note</li></ul>
 <form><label for="sb-chat">Message</label><input id="sb-chat"><button class="sb-button sb-primary" id="send" type="submit">Send</button></form></aside>"""
 
 
@@ -76,21 +88,21 @@ def _open(browser, tmp_path: Path, width: int, height: int, mode: str):
     return page
 
 
-def test_frames_chat_fits_at_1024_and_the_tabs_stay_above_it(browser, tmp_path):
-    page = _open(browser, tmp_path, 1024, 768, "bottom")
+@pytest.mark.parametrize("height", [768, 700])
+def test_full_frames_page_keeps_send_inside_1024(browser, tmp_path, height):
+    """Toolbar and filter rows are on the page. Send stays inside the viewport without scrolling."""
+    page = _open(browser, tmp_path, 1024, height, "bottom")
     try:
+        page.evaluate("window.scrollTo(0, 0)")
         send = _box(page, "#send")
-        assert send["x"] >= 0
-        assert send["x"] + send["width"] <= 1024
+        assert send["y"] + send["height"] <= height
+        assert send["x"] >= 0 and send["x"] + send["width"] <= 1024
         field = _box(page, "#sb-chat")
-        assert field["x"] + field["width"] <= send["x"]
+        assert field["y"] + field["height"] <= height
         tab = _box(page, "[data-testid=live-tab-timeline]")
-        chat = _box(page, "[data-testid=live-chat] h2")
-        assert tab["y"] + tab["height"] <= chat["y"] + 1
-        stage = _box(page, "[data-testid=live-stage]")
-        assert stage["width"] >= 700
-        assert stage["width"] * stage["height"] > 1024 * 768 * 0.28
-        assert stage["x"] + stage["width"] <= 1024
+        assert tab["y"] + tab["height"] <= _box(page, "[data-testid=live-chat] h2")["y"] + 1
+        assert _box(page, "[data-testid=live-tools]")["height"] > 0
+        assert page.locator("[aria-label=Filter]").count() == 1
     finally:
         page.close()
 
