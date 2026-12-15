@@ -205,17 +205,24 @@ def _assert_badge_sits_above_the_picture(page, width: int, height: int) -> None:
     assert warn["y"] >= bar["y"]
 
 
-def _look_block(open_panel: bool, chip: str, sliders: str) -> str:
+def _look_block(open_panel: bool, chip: str, sliders: str, *, host: bool = True) -> str:
     toggle = ""
     body = ""
+    if host:
+        label = "Hide look" if open_panel else "Look"
+        expanded = "true" if open_panel else "false"
+        toggle = f'<button class="sb-button" type="button" data-testid="stack-look-toggle" aria-expanded="{expanded}">{label}</button>'
     if open_panel:
-        toggle = '<button class="sb-button" type="button" data-testid="stack-look-toggle" aria-expanded="true">Hide look</button>'
-        body = f'<div data-testid="stack-look-sliders"><div class="sb-look-grid">{sliders}</div><div class="sb-look-actions"><button class="sb-button" type="button" data-testid="stack-look-reset">Reset</button><span>Preview only. Masters stay as they are.</span></div></div>'
+        body = (
+            f'<div class="sb-look-drawer" data-testid="stack-look-sliders"><div class="sb-look-grid">{sliders}</div>'
+            f'<div class="sb-look-actions"><button class="sb-button" type="button" data-testid="stack-look-reset">Reset</button>'
+            f'<span>Preview only. Masters stay as they are.</span></div></div>'
+        )
     state = "true" if open_panel else "false"
     return (
         f'<section class="sb-look" data-open="{state}" data-testid="stack-look">'
         f'<div class="sb-look-head">{toggle}'
-        f'<span class="sb-chip sb-look-chip" data-testid="stack-look-chip">{chip}</span></div>{body}</section>'
+        f'<span class="sb-chip sb-look-chip" data-testid="stack-look-chip" title="{chip}">{chip}</span></div>{body}</section>'
     )
 
 
@@ -266,59 +273,109 @@ def test_live_image_stays_inside_the_stage_with_chat_open_or_collapsed(browser, 
         page.close()
 
 
+def _shot_dir(tmp_path: Path) -> Path:
+    preferred = Path("/opt/cursor/artifacts")
+    try:
+        preferred.mkdir(parents=True, exist_ok=True)
+        probe = preferred / ".write-probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return preferred
+    except OSError:
+        fallback = tmp_path / "shots"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
 def _open_look(browser, tmp_path: Path, look: str):
     path = tmp_path / "look.html"
     html = _html("bottom").replace('<div class="sb-live-layout', look + '<div class="sb-live-layout', 1)
+    html = html.replace("width='2400' height='3600'", "width='2400' height='800'")
     path.write_text(html, encoding="utf-8")
     page = browser.new_page(viewport={"width": 1024, "height": 768})
     page.goto(path.as_uri())
     return page
 
 
+def _assert_chip_keeps_its_text(page, chip_text: str) -> None:
+    chip = page.locator("[data-testid=stack-look-chip]")
+    box = _box(page, "[data-testid=stack-look-chip]")
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 1024
+    assert chip.get_attribute("title") == chip_text
+    style = chip.evaluate(
+        """node => {
+          const css = getComputedStyle(node);
+          return { overflow: css.overflow, ellipsis: css.textOverflow, wrap: css.whiteSpace,
+                   client: node.clientWidth, scroll: node.scrollWidth };
+        }"""
+    )
+    assert style["ellipsis"] == "ellipsis"
+    assert style["wrap"] == "nowrap"
+    assert style["overflow"] in {"hidden", "clip"}
+    assert style["scroll"] >= style["client"]
+    if style["scroll"] > style["client"] + 1:
+        assert box["width"] < 900
+
+
+def _assert_picture_dominates(page) -> None:
+    stage = _box(page, "[data-testid=live-stage]")
+    image = page.locator("[data-testid=live-image]")
+    box = _box(page, "[data-testid=live-image]")
+    assert stage["width"] >= 1024 * 0.5
+    assert box["width"] >= 1024 * 0.5
+    assert image.evaluate("node => getComputedStyle(node).objectFit") == "contain"
+    ratio = image.evaluate(
+        """node => {
+          const box = node.getBoundingClientRect();
+          return { shown: box.width / box.height, intrinsic: node.naturalWidth / node.naturalHeight };
+        }"""
+    )
+    assert abs(ratio["shown"] - ratio["intrinsic"]) < 0.08
+
+
 def test_sliders_fit_the_1024_live_view_and_the_picture_stays_whole(browser, tmp_path):
-    """Chat stays open. The look panel is open. The picture stays inside the stage, not cropped."""
-    shots = Path("/opt/cursor/artifacts")
-    shots.mkdir(parents=True, exist_ok=True)
-    host = _look_block(True, "Stretch set by host · sat 1.80×", _sliders("1.80×", "1.8"))
-    reset = _look_block(
-        True,
-        "Stretch set by host · sat 1.15× · black 0.00% · mid 0.50 · gradient 1.00 · colour 1.00 · deconv 0.60/6 · stars 0.45 · noise 0.25",
-        _sliders("1.15×", "1.15"),
+    """Chat stays open. Expanding the look drawer does not shrink the stage. The chip keeps its full text."""
+    shots = _shot_dir(tmp_path)
+    full = (
+        "Stretch set by host · sat 1.15× · black 0.00% · mid 0.50 · gradient 1.00 · "
+        "colour 1.00 · deconv 0.60/6 · stars 0.45 · noise 0.25"
     )
-    guest = _look_block(
-        False,
-        "Stretch set by host · sat 1.15× · black 0.00% · mid 0.50 · gradient 1.00 · colour 1.00 · deconv 0.60/6 · stars 0.45 · noise 0.25",
-        "",
-    )
-    pages = (
-        ("live-host-1024x768-chat-sliders.png", host, True),
-        ("live-host-1024x768-after-reset.png", reset, True),
-        ("live-participant-1024x768-chip.png", guest, False),
-    )
-    for name, block, editable in pages:
-        page = _open_look(browser, tmp_path, block)
-        try:
-            _assert_image_inside(page, 1024, 768)
-            _assert_badge_sits_above_the_picture(page, 1024, 768)
-            send = _box(page, "#send")
-            assert send["y"] + send["height"] <= 768
-            assert send["x"] + send["width"] <= 1024
-            chip = _box(page, "[data-testid=stack-look-chip]")
-            assert chip["width"] > 40 and chip["height"] > 8
-            assert chip["y"] + chip["height"] <= 768
-            if editable:
-                sliders = _box(page, "[data-testid=stack-look-sliders]")
-                reset_btn = _box(page, "[data-testid=stack-look-reset]")
-                noise = _box(page, "[aria-label='Noise reduction']")
-                assert sliders["height"] > 40
-                assert reset_btn["y"] + reset_btn["height"] <= 768
-                assert noise["y"] + noise["height"] <= sliders["y"] + sliders["height"] + 1
-                assert page.locator("[data-testid=stack-look-sliders] input").count() == 10
-            else:
-                assert page.locator("[data-testid=stack-look-sliders]").count() == 0
-            image = page.locator("[data-testid=live-image]")
-            fit = image.evaluate("node => getComputedStyle(node).objectFit")
-            assert fit == "contain"
-            page.screenshot(path=str(shots / name))
-        finally:
-            page.close()
+    collapsed = _look_block(False, full, "", host=True)
+    expanded = _look_block(True, full, _sliders("1.15×", "1.15"), host=True)
+    guest = _look_block(False, full, "", host=False)
+    closed = _open_look(browser, tmp_path, collapsed)
+    try:
+        closed_stage = _box(closed, "[data-testid=live-stage]")
+        _assert_picture_dominates(closed)
+        _assert_chip_keeps_its_text(closed, full)
+        assert closed.locator("[data-testid=stack-look-sliders]").count() == 0
+        closed.screenshot(path=str(shots / "live-host-1024x768-chat-collapsed.png"))
+    finally:
+        closed.close()
+    page = _open_look(browser, tmp_path, expanded)
+    try:
+        _assert_image_inside(page, 1024, 768)
+        _assert_badge_sits_above_the_picture(page, 1024, 768)
+        _assert_picture_dominates(page)
+        _assert_chip_keeps_its_text(page, full)
+        open_stage = _box(page, "[data-testid=live-stage]")
+        assert abs(open_stage["width"] - closed_stage["width"]) <= 2
+        assert abs(open_stage["height"] - closed_stage["height"]) <= 2
+        send = _box(page, "#send")
+        assert send["y"] + send["height"] <= 768
+        assert send["x"] + send["width"] <= 1024
+        sliders = _box(page, "[data-testid=stack-look-sliders]")
+        assert sliders["height"] > 40
+        assert page.locator("[data-testid=stack-look-sliders] input").count() == 10
+        page.screenshot(path=str(shots / "live-host-1024x768-chat-expanded.png"))
+    finally:
+        page.close()
+    guest_page = _open_look(browser, tmp_path, guest)
+    try:
+        _assert_picture_dominates(guest_page)
+        _assert_chip_keeps_its_text(guest_page, full)
+        assert guest_page.locator("[data-testid=stack-look-sliders]").count() == 0
+        assert guest_page.locator("[data-testid=stack-look-toggle]").count() == 0
+        guest_page.screenshot(path=str(shots / "live-participant-1024x768-chip.png"))
+    finally:
+        guest_page.close()

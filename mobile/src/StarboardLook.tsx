@@ -16,7 +16,7 @@ type Props = {
 
 export function StarboardLook({ stackId, canEdit, initial, onPreview }: Props) {
   const [look, setLook] = useState<DisplayLook>(initial ? cloneLook(initial) : cloneLook());
-  const [open, setOpen] = useState(canEdit);
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const debounce = useMemo(() => createDebounce(400), []);
   const generation = useRef(0);
@@ -24,7 +24,6 @@ export function StarboardLook({ stackId, canEdit, initial, onPreview }: Props) {
   useEffect(() => {
     if (initial) setLook(cloneLook(initial));
   }, [initial]);
-  useEffect(() => { setOpen(canEdit); }, [canEdit]);
   useEffect(() => () => debounce.cancel(), [debounce]);
 
   function push(next: DisplayLook, immediate = false) {
@@ -75,10 +74,10 @@ export function StarboardLook({ stackId, canEdit, initial, onPreview }: Props) {
             {open ? "Hide look" : "Look"}
           </button>
         ) : null}
-        <span className="sb-chip sb-look-chip" data-testid="stack-look-chip">{chip}</span>
+        <span className="sb-chip sb-look-chip" data-testid="stack-look-chip" title={chip}>{chip}</span>
       </div>
       {open && canEdit ? (
-        <div data-testid="stack-look-sliders">
+        <div className="sb-look-drawer" data-testid="stack-look-sliders">
           <div className="sb-look-grid">
             {LOOK_SLIDERS.map((spec) => {
               const value = sliderValue(look, spec);

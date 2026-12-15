@@ -27,7 +27,7 @@ ManifestDPIAware true
   !define INSTALLROOT "$LOCALAPPDATA\StarParty"
   !define OUTNAME "StarPartySetup.exe"
 !endif
-!define APPVERSION "1.0.2.4"
+!define APPVERSION "1.0.2.5"
 
 Name "${APPNAME}"
 OutFile "${OUTNAME}"
