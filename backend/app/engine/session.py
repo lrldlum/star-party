@@ -1111,6 +1111,21 @@ class StackSession:
         chans = self.channels_with_data()
         return chans[0] if chans else None
 
+    def _target_decision(self, info, header, filename: str | None) -> dict | None:
+        """Reject a light aimed at a different object. No guard on the stack means no check."""
+        guard = self.m.get("target_guard")
+        if not isinstance(guard, dict):
+            return None
+        from ..pipeline.target_match import classify_frame
+
+        ra, dec = info.ra, info.dec
+        if ra is None or dec is None:
+            try:
+                ra, dec = float(header["CRVAL1"]), float(header["CRVAL2"])
+            except (KeyError, TypeError, ValueError):
+                ra = dec = None
+        return classify_frame(guard, ra, dec, getattr(info, "object_name", None), filename)
+
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
                 integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None,
                 content_sha: str | None = None, frame_type: str | None = None) -> dict:
@@ -1148,6 +1163,14 @@ class StackSession:
             rec["header"] = info.to_dict()
             if info.imagetyp != "light":
                 rec["status"], rec["reason"] = "rejected", f"{info.imagetyp} frame, not a light (upload it as calibration)"
+                return self._store_sub(rec)
+            # Wrong-target and mosaic frames are not calibrated or stacked.
+            decision = self._target_decision(info, header, filename or path.name)
+            if decision is not None and decision["action"] != "accept":
+                rec["status"] = "rejected" if decision["action"] == "reject" else "flagged"
+                rec["reason"] = decision["reason"]
+                rec["flags"] = list(decision.get("flags") or [])
+                rec["target_check"] = {"action": decision["action"], "separation_deg": decision.get("separation_deg")}
                 return self._store_sub(rec)
             cal, real_kinds, synth_kinds, autocal_gen, warnings = self._calibration_for_light(
                 member_id, rig, path, rec["rig_profile"], header=header)
@@ -2856,7 +2879,7 @@ class StackSession:
         for mid, mem in self.m["members"].items():
             mine = [s for s in subs.values() if s["member"] == mid]
             acc = [s for s in mine if s["status"] == "accepted"]
-            rej = [s for s in mine if s["status"] in ("rejected", "failed")]
+            rej = [s for s in mine if s["status"] in ("rejected", "failed", "flagged")]
             wd = [s for s in mine if s["status"] == WITHDRAWN]
             exp = sum((s["header"] or {}).get("exptime", 0) for s in acc)
             fracs = [s["rejected_pixel_fraction"] for s in acc if s.get("rejected_pixel_fraction") is not None]

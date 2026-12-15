@@ -62,10 +62,17 @@ export function PartyLink({ party, children }: { party: PartyIdentity; children:
 
 export function TargetIllustration({ name }: { name: string }) {
   const art = targetArtwork(name);
-  return art ? <figure className="sb-target-art">
+  if (!art) {
+    const label = (name || "Target").replace(/\s+/g, " ").trim();
+    return <figure className="sb-target-art sb-target-placeholder" data-testid="target-placeholder">
+      <span>{label.slice(0, 18)}</span>
+      <figcaption>No preview photo</figcaption>
+    </figure>;
+  }
+  return <figure className="sb-target-art">
     <img src={assetRoot + art.thumbnail} alt="" />
     <figcaption>Catalog illustration</figcaption>
-  </figure> : null;
+  </figure>;
 }
 
 export function usePartyResource<T>(load: () => Promise<T>, interval = 30000) {
