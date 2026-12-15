@@ -187,6 +187,15 @@ _SQLITE_COLUMNS = (
 )
 
 
+# Linear schema scripts. 003 is the target-match radius from the catalog work.
+# The equipment snapshot script that also wanted number 003 was not included:
+# live view does not read reference_fov_snapshotted.
+POSTGRES_MIGRATIONS = (
+    "002_phase2_party_access.sql",
+    "003_target_match_radius.sql",
+)
+
+
 def _apply_sql_file(conn, name: str) -> None:
     """Run one migration script. Comments are dropped. Each statement ends with a semicolon."""
     from pathlib import Path
@@ -240,8 +249,9 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS invite_id VARCHAR(32)"))
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
-    # Phase 2 lives in one file. Postgres runs it. SQLite uses the matching column list above.
-    _apply_sql_file(conn, "002_phase2_party_access.sql")
+    # Numbered scripts run in order. SQLite uses the matching column list above.
+    for name in POSTGRES_MIGRATIONS:
+        _apply_sql_file(conn, name)
 
 
 def _sqlite_patch(conn) -> None:

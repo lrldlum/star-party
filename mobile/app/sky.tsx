@@ -3,6 +3,8 @@
 // Live: polls GET /api/parties/{id}/sky every 5 s. Tap a frame for the member's rig.
 // Stars: Yale Bright Star Catalogue (V/50 via CDS/VizieR), credited on screen. Renderer is our own code.
 import { useLocalSearchParams } from "expo-router";
+import { isDesktopHostShell } from "../src/hosting";
+import { StarboardSky } from "../src/StarboardSky";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dimensions, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../src/api";
@@ -15,6 +17,11 @@ const H = Math.round(W * 0.92);
 
 function SkyScreen() {
   const { party } = useLocalSearchParams<{ party: string }>();
+  if (isDesktopHostShell()) return <StarboardSky partyId={party ? String(party) : ""} />;
+  return <PhoneSky party={party} />;
+}
+
+function PhoneSky({ party }: { party?: string }) {
   const [data, setData] = useState<SkyData | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [error, setError] = useState("");

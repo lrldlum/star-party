@@ -102,3 +102,102 @@ def party_sky_forecast(
         return out
     finally:
         db.close()
+
+
+def _when(text: str | None):
+    from datetime import datetime, timezone
+
+    if not text:
+        return datetime.now(timezone.utc)
+    try:
+        when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Time must be an ISO timestamp.") from exc
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    when = when.astimezone(timezone.utc)
+    if when.year < 1990 or when.year > 2100:
+        raise HTTPException(status_code=422, detail="Time is outside the planetarium range.")
+    return when
+
+
+def _saved_site(user) -> tuple[float | None, float | None]:
+    return getattr(user, "latitude", None), getattr(user, "longitude", None)
+
+
+@router.get("/api/sky/chart")
+def sky_chart(request: Request, at: str | None = None):
+    """Bodies and twilight at the caller's coarse saved location. Query coordinates are ignored."""
+    from .planetarium import chart
+
+    db = session()
+    try:
+        viewer = _viewer(db, request)
+        return chart(*_saved_site(viewer), _when(at))
+    finally:
+        db.close()
+
+
+@router.get("/api/sky/search")
+def sky_search(request: Request, q: str = "", limit: int = Query(20, ge=1, le=50)):
+    from .planetarium import search
+
+    db = session()
+    try:
+        _viewer(db, request)
+        return {"query": q, "results": search(q, limit=limit)}
+    finally:
+        db.close()
+
+
+@router.get("/api/sky/object")
+def sky_object(request: Request, q: str = "", at: str | None = None):
+    from .planetarium import object_card
+
+    db = session()
+    try:
+        viewer = _viewer(db, request)
+        card = object_card(q, *_saved_site(viewer), _when(at))
+        if card is None:
+            raise HTTPException(status_code=404, detail="No catalog object matches that name.")
+        return {"object": card}
+    finally:
+        db.close()
+
+
+@router.get("/api/sky/figures")
+def sky_figures(request: Request):
+    from .planetarium import figures
+
+    db = session()
+    try:
+        _viewer(db, request)
+        return figures()
+    finally:
+        db.close()
+
+
+@router.get("/api/sky/stars")
+def sky_stars(request: Request, max_mag: float = Query(6.5, ge=0, le=8)):
+    from .planetarium import stars
+
+    db = session()
+    try:
+        _viewer(db, request)
+        rows = stars(max_mag=max_mag)
+        return {"stars": rows, "count": len(rows)}
+    finally:
+        db.close()
+
+
+@router.get("/api/sky/deep")
+def sky_deep(request: Request, min_arcmin: float = Query(10, ge=0, le=600), limit: int = Query(400, ge=1, le=2000)):
+    from .planetarium import deep_sky
+
+    db = session()
+    try:
+        _viewer(db, request)
+        rows = deep_sky(min_arcmin=min_arcmin, limit=limit)
+        return {"objects": rows, "count": len(rows)}
+    finally:
+        db.close()

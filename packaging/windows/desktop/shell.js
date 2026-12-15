@@ -11,7 +11,7 @@ const COLOR_DEFAULT = "full";
 
 const SIDEBAR = [
   { id: "tonight", label: "Tonight", href: "/tonight" },
-  { id: "sky", label: "Sky", href: "/static/host/sky.html?embed=1" },
+  { id: "sky", label: "Sky", href: "/sky" },
   { id: "dashboard", label: "Dashboard", href: "/host/dashboard" },
   { id: "live", label: "Live View", href: "/party", live: true },
   { id: "party", label: "Party", href: "/party" },

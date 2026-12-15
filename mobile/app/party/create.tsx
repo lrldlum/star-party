@@ -1,5 +1,5 @@
-import { Link, useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { Link, useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Text } from "react-native";
 import { api } from "../../src/api";
@@ -27,6 +27,7 @@ const loadSetup = async () => {
 
 function CreateParty() {
   const router = useRouter();
+  const preset = useLocalSearchParams<{ name?: string; ra?: string; dec?: string }>();
   const heading = useRef<HTMLHeadingElement>(null);
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
@@ -46,6 +47,13 @@ function CreateParty() {
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    const presetRa = Number(preset.ra);
+    const presetDec = Number(preset.dec);
+    const presetName = typeof preset.name === "string" ? preset.name : "";
+    if (!presetName || !Number.isFinite(presetRa) || !Number.isFinite(presetDec)) return;
+    setPicked({ name: presetName, designation: presetName, aliases: [], common_name: null, ra: presetRa, dec: presetDec, type: null, size_arcmin: null, source: "catalog" });
+  }, [preset.name, preset.ra, preset.dec]);
 
   const canSetRadius = visibility === "public" && setup.data?.hasLocation;
   const selectedRadius = canSetRadius ? radiusChoices[radius] : 0;
