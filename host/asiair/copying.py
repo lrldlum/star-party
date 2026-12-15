@@ -7,9 +7,12 @@ in the spool and resumes from that offset when the remote size and mtime match.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger("host.asiair")
 
 from host.asiair.errors import SmbLinkError, SmbTimeoutError, Stopped, as_link
 from host.asiair.fits import HEADER_PEEK, expected_fits_size, parse_fits_header
@@ -57,6 +60,8 @@ def verify_local_copy(path: Path, source_size: int | None) -> str | None:
         with path.open("rb") as handle:
             head = handle.read(HEADER_PEEK)
         promised = expected_fits_size(parse_fits_header(head))
+    except OSError:
+        raise
     except Exception:
         promised = None
     if promised is not None and promised != have:
@@ -99,6 +104,10 @@ def pull_resumable(
             raise
         except SmbLinkError as exc:
             got = spool.stat().st_size if spool.exists() else 0
+            if isinstance(exc, SmbTimeoutError):
+                # The next try uses a smaller chunk. A 1 MiB read is what stalled at 6 MiB.
+                tuner.step_down()
+                log.warning("SMB read stalled at %s of %s bytes; resuming with a smaller chunk", got, size)
             if last_fail >= 0 and got - last_fail >= PROGRESS_RESET:
                 attempt = 0
             last_fail = got
@@ -126,10 +135,39 @@ def _copy_once(open_remote, spool: Path, size: int, tuner: ReadTuner, on_progres
     if have > size:
         spool.unlink()
         have = 0
+    if have and have == size:
+        # A previous flush may have failed after all bytes reached the OS.
+        with spool.open("r+b") as complete:
+            os.fsync(complete.fileno())
+        return
+    try:
+        remote = open_remote()
+    except OSError as exc:
+        link = as_link(exc)
+        if link is None or link is exc:
+            raise
+        raise link from exc
     mode = "ab" if have else "wb"
-    with open_remote() as remote, spool.open(mode) as local:
-        if have and hasattr(remote, "seek"):
-            remote.seek(have)
+    try:
+        local = spool.open(mode)
+    except Exception:
+        closer = getattr(remote, "close", None)
+        if closer is not None:
+            try:
+                closer()
+            except Exception:
+                pass
+        raise
+    try:
+        if have:
+            try:
+                position = remote.seek(have)
+                if hasattr(remote, "tell"):
+                    position = remote.tell()
+            except (AttributeError, OSError) as exc:
+                raise SmbLinkError("Could not resume the remote read") from exc
+            if position is not None and position != have:
+                raise SmbLinkError("Remote read resumed at the wrong offset")
         got = have
         while got < size:
             if stop and stop():
@@ -150,16 +188,27 @@ def _copy_once(open_remote, spool: Path, size: int, tuner: ReadTuner, on_progres
                 raise SmbLinkError("empty read")
             if not chunk:
                 break
+            if len(chunk) > chunk_n:
+                raise SmbLinkError("Remote read exceeded the requested chunk")
             local.write(chunk)
             got += len(chunk)
             tuner.on_success(len(chunk))
             if on_progress is not None:
                 on_progress(got, size)
         local.flush()
+        os.fsync(local.fileno())
+    finally:
+        # A dead socket's close() must not replace the link error that tells the
+        # puller to resume the bytes already in the spool.
         try:
-            os.fsync(local.fileno())
-        except OSError:
-            pass
+            local.close()
+        finally:
+            closer = getattr(remote, "close", None)
+            if closer is not None:
+                try:
+                    closer()
+                except Exception:
+                    pass
     if not spool.exists() or spool.stat().st_size != size:
         got = spool.stat().st_size if spool.exists() else 0
         raise SmbLinkError(f"copied {got} of {size} bytes; will resume")

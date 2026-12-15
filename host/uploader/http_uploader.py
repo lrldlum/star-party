@@ -832,7 +832,11 @@ class HttpUploader:
         if self.source_factory is not None:
             return self.source_factory(cfg, self.platform, self.data_dir, self.home)
         from host.asiair import create_source
-        return create_source(cfg, self.platform, self.data_dir, self.home)
+        from host.asiair.locate_live import attach_locator
+
+        source = create_source(cfg, self.platform, self.data_dir, self.home)
+        attach_locator(source)
+        return source
 
     def _set_banner(self, message: str, error: str, reason: Optional[str]) -> None:
         with self._lock:

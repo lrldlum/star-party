@@ -9,6 +9,7 @@ import ipaddress
 import logging
 import os
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
@@ -16,12 +17,13 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from host import __version__
 from host.contracts import API_VERSION
 from host.core.disk import DiskMonitor, install_monitor
+from host.core.local_paths import local_path
 from host.core.limits import GuestBuckets
 from host.core.ports import resolve_metrics_port
 from host.core.factories import load_asiair, load_network, load_uploader
@@ -273,7 +275,7 @@ def build_state(
     data_dir: Optional[Path] = None,
 ) -> HostState:
     root = Path(root)
-    data = Path(data_dir or config.get("data_dir") or (root / "data"))
+    data = local_path(data_dir or config.get("data_dir") or (root / "data"))
     for sub in ("db", "objects", "stacks", "spool/asiair", "cache"):
         (data / sub).mkdir(parents=True, exist_ok=True)
     (root / "uploader").mkdir(parents=True, exist_ok=True)
@@ -1093,6 +1095,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _stamp_party_start(state)
         _save_party_config(state, body.name, body.target)
         _push_import(state)
+        sink = getattr(state, "frame_sink", None)
+        drain = getattr(sink, "_drain", None)
+        if callable(drain):
+            drain()
         return {"party": _party_view(state)}
 
     @app.post("/host/api/party/end")
@@ -1161,9 +1167,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.post("/host/api/windows-equipment/discover")
     def windows_equipment_discover(request: Request):
         require_windows_equipment(request)
-        from host.asiair.windows_equipment import request as probe
+        from host.asiair.windows_equipment import last_device, request as probe
 
-        return probe("discover")
+        return probe("discover", saved=last_device(state.root))
 
     @app.post("/host/api/windows-equipment/connect")
     def windows_equipment_connect(body: EquipmentAddress, request: Request):
@@ -1184,14 +1190,38 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.get("/host/api/windows-equipment/status")
     def windows_equipment_status(request: Request):
         require_windows_equipment(request)
-        from host.asiair.windows_equipment import last_device, request as probe
+        from host.asiair.windows_equipment import ProbeGate, last_device, status_report
 
         device = last_device(state.root)
         puller = state.asiair.status()
-        if puller.state == "connected" and (not device or puller.address == device["host"]):
-            # The frame puller already holds a session; a second probe session only adds load on the ASIAIR.
-            return {"host": puller.address, "name": "ASIAIR", "puller": "connected"}
-        return probe("connect", device["host"]) if device else {"error": "not_found"}
+        gate = getattr(state, "equipment_probe", None)
+        if not isinstance(gate, ProbeGate):
+            gate = ProbeGate()
+            state.equipment_probe = gate
+
+        def start_probe(host: str) -> None:
+            def run() -> None:
+                from host.asiair.windows_equipment import request as probe
+
+                try:
+                    gate.body = probe("connect", host)
+                except Exception:
+                    gate.body = {"error": "not_found"}
+                finally:
+                    gate.running = False
+
+            threading.Thread(target=run, name="equipment-status", daemon=True).start()
+
+        # Connected: never open a second SMB session. Otherwise at most one probe every 30 s,
+        # and this response does not wait for it.
+        return status_report(puller, device, gate, time.monotonic(), start_probe)
+
+    @app.post("/host/api/windows-equipment/cancel")
+    def windows_equipment_cancel(_body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import cancel_probe
+
+        return {"ok": cancel_probe()}
 
     @app.get("/host/api/windows-equipment/firewall")
     def windows_equipment_firewall(request: Request):
@@ -1206,6 +1236,49 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         from host.platform.windows_firewall import repair
 
         return {"ok": repair()}
+
+    @app.get("/host/api/asiair/calibration")
+    def asiair_calibration(request: Request, kind: str, drive: str = ""):
+        _require_admin(state, request)
+        from host.asiair.manual_calibration import list_frames
+        try:
+            return {"frames": list_frames(state.asiair.calibration_share(drive), kind)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (OSError, RuntimeError, AttributeError) as exc:
+            raise HTTPException(409, "Connect to the ASIAIR to read its calibration folders.") from exc
+
+    @app.get("/host/api/asiair/calibration/frame")
+    def asiair_calibration_frame(request: Request, kind: str, root: str, folder: str, path: str, drive: str = ""):
+        _require_admin(state, request)
+        from host.asiair.manual_calibration import frame_reader, roots_for
+        from app.manual_calibration import require_under
+        try:
+            if root not in roots_for(kind):
+                raise ValueError("Choose a listed ASIAIR calibration folder.")
+            if folder != root:
+                require_under(folder, root)
+            require_under(path, folder)
+            if path.rpartition("/")[0] != folder:
+                raise ValueError("Choose a file directly inside the selected folder.")
+            stream, size = frame_reader(state.asiair.calibration_share(drive), kind, root, path)
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(422, "Choose a listed frame inside the selected calibration folder.") from exc
+        except (OSError, RuntimeError, AttributeError) as exc:
+            raise HTTPException(409, "Reconnect to the ASIAIR and try again.") from exc
+
+        def chunks():
+            with stream:
+                remaining = size
+                while remaining:
+                    data = stream.read(min(remaining, 1024 * 1024))
+                    if not data:
+                        break
+                    remaining -= len(data)
+                    yield data
+
+        return StreamingResponse(chunks(), media_type="application/octet-stream",
+                                 headers={"Content-Length": str(size), "Cache-Control": "no-store"})
 
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):

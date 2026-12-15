@@ -8,7 +8,7 @@
 // Secondary controls (upload status, watch, rigs, invite, rename, change target, leaderboard, master tabs, sky,
 // members, Join/Leave/Sign in) live in the ⋯ Tools sheet. Phase 2 features are not shown.
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -21,7 +21,7 @@ import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, desktopPhoneSize, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, desktopPhoneSize, FRAMES_FILL_LAYOUT, framesWindowSize, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
@@ -29,6 +29,8 @@ import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { partyPhase } from "../../src/partyUtils";
 import { createReload, shouldPoll } from "../../src/livePoll";
 import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
+import { isDesktopHostShell } from "../../src/hosting";
+import { StarboardLive } from "../../src/StarboardLive";
 import { webProfileName } from "../../src/storage/webProfile";
 import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
 import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
@@ -44,7 +46,8 @@ import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel"
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
-import { calibrationBadges, recalibrationOffer, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
+import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
+import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
@@ -63,6 +66,15 @@ function useKeyboard() {
 }
 
 export default function PartyRoom() {
+  const params = useLocalSearchParams<{ id: string }>();
+  // The desktop shell never mounts the phone room, so its cal bar cannot appear here.
+  if (isDesktopHostShell() && Platform.OS === "web") {
+    return <><Stack.Screen options={{ headerShown: false }} /><StarboardLive partyId={String(params.id || "")} /></>;
+  }
+  return <PhonePartyRoom />;
+}
+
+function PhonePartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const navigation = useNavigation();
@@ -114,6 +126,7 @@ export default function PartyRoom() {
   const [myStack, setMyStack] = useState<any>(null);
   const [compareOn, setCompareOn] = useState(false);
   const [myBoard, setMyBoard] = useState<{ rank: number; points: number } | null>(null);
+  const [savedKinds, setSavedKinds] = useState<string[]>([]);
 
   const zoomScale = useSharedValue(1);
   const chromeSV = useSharedValue(1);
@@ -281,7 +294,9 @@ export default function PartyRoom() {
   // sidebar and clip the chat, the menu, and the picture inside the phone column.
   const desktopShell = (globalThis as any).__STARPARTY_DESKTOP__ === true
     || (globalThis as any).window?.__STARPARTY_DESKTOP__ === true;
-  const frame = desktopPhoneSize(win.width, win.height, desktopShell);
+  const frame = liveTab === "frames" && desktopShell
+    ? framesWindowSize(win.width, win.height)
+    : desktopPhoneSize(win.width, win.height, desktopShell);
   const keyboardOpen = kbH > 0 || (Platform.OS === "web" && composerFocused);
   const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
   const isLandscape = resolveIsLandscape(frame.width, frame.height, keyboardOpen, orient.current);
@@ -308,6 +323,17 @@ export default function PartyRoom() {
   const stageH = useSharedValue(stageHeight);
   useEffect(() => { stageH.value = withTiming(stageHeight, { duration: motion.medium }); }, [stageHeight]);
   const stageStyle = useAnimatedStyle(() => ({ height: stageH.value }));
+  const activeRig = joinRig(rigs, rigId);
+  useEffect(() => {
+    if (!activeRig) { setSavedKinds([]); return; }
+    let live = true;
+    api(calibrationEndpoint(activeRig)).then((body) => {
+      if (!live) return;
+      const kinds = [...new Set((body?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))];
+      setSavedKinds(kinds);
+    }).catch(() => { if (live) setSavedKinds([]); });
+    return () => { live = false; };
+  }, [activeRig]);
 
   if (!data) {
     return (
@@ -342,9 +368,12 @@ export default function PartyRoom() {
   if (calEvents.length && progressEv?.phase === "restack") calEvents.unshift({ kind: "calib_progress", phase: "recalibrate", done: progressEv.total, total: progressEv.total });
   const calDone = !!stack?.before_url && (!calRun || progressEv?.phase === "done");
   const calUploaded = calRun ? Math.min(calRun.frames, job && progress ? progress.uploaded : (stack?.calibration_frames?.[calRun.kind] ?? calRun.frames)) : 0;
-  const skippedLines = skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null);
-  // CDS 75b2656 must-fix 7: badges from the frames actually applied (+ kinds the server skipped).
-  const myBadges = calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
+  const skippedLines = [...skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null),
+    ...new Set<string>(myStack?.calibration_warnings ?? [])];
+  // Saved picks win over the stack's applied flags, so a rig with picks is not Uncalibrated before the first light.
+  const myBadges = savedKinds.length
+    ? savedPickBadges(savedKinds)
+    : calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
   // CDS must-fix 6 (design 11): two lines, t1 the rig name (15/600 ink), t2 the badges (11.5 ink3).
   const calBarT1 = job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : (myRig?.name ?? "Your rig");
   const calBarT2 = myBadges.map((b) => b.label).join(" · ");
@@ -393,6 +422,7 @@ export default function PartyRoom() {
       <View style={styles.metaRow}>
         {phase === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]} testID="party-phase">{phase === "voting" ? "VOTING" : "Closed"}</Text>}
         <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{liveMetaParts({ accepted: stack?.accepted_count ?? 0, totalExposureSec: stack?.total_exposure ?? 0 }).join("  ·  ")}</Text>
+        {stack?.frame_notices?.length ? <Text style={[styles.metaText, { color: colors.err }]} numberOfLines={2} testID="frame-notices">{stack.frame_notices[0].reason}{stack.frame_notices.length > 1 ? ` (+${stack.frame_notices.length - 1})` : ""}</Text> : null}
       </View>
     )
   );
@@ -496,6 +526,9 @@ export default function PartyRoom() {
             ) : (
               <>
                 {phoneGuest ? null : <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />}
+                {Array.isArray(stack?.frame_warnings) && stack.frame_warnings.some((item: { code?: string }) => item.code === "coordinates_missing") ? (
+                  <Text testID="coordinates-missing-warning" style={styles.calBarSub}>No coordinates - not checked against the target</Text>
+                ) : null}
                 {!phoneGuest && isMember && party.status === "live" && engineId ? (
                   <View style={styles.calBar} testID="live-cal-bar">
                     <View style={styles.calBarDot} />
@@ -523,7 +556,7 @@ export default function PartyRoom() {
   const dash = liveTab !== "frames";
   const dashView = dashboardState(telemetry, "joiner");
   return (
-    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait")}>
+    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
       {dash ? (
         <ScrollView contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 28 }} testID="live-dashboard-scroll">
@@ -623,6 +656,13 @@ export default function PartyRoom() {
                       </View>
                     </View>
                   ) : null}
+
+                  {stack?.frame_notices?.length ? <View testID="frame-notice-list" style={{ gap: 8 }}>
+                    <Text style={styles.label}>FRAMES NOT STACKED</Text>
+                    {stack.frame_notices.map((notice: { member?: string; file?: string; reason: string }, index: number) => (
+                      <Text key={`${notice.file ?? ""}-${index}`} style={[styles.sub, { color: colors.err }]}>{notice.member ? `${notice.member}: ` : ""}{notice.reason}</Text>
+                    ))}
+                  </View> : null}
 
                   <WatchCard partyId={String(id)} />
 

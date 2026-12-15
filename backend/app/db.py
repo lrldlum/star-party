@@ -151,6 +151,7 @@ _SQLITE_COLUMNS = (
     ("parties", "discovery_radius_miles", "INTEGER"),
     ("parties", "reference_fov_width", "FLOAT"),
     ("parties", "reference_fov_height", "FLOAT"),
+    ("parties", "target_match_radius_deg", "FLOAT"),
     ("parties", "site_name", "VARCHAR(80)"),
     ("parties", "elevation_m", "FLOAT"),
     ("party_members", "session_bortle", "INTEGER"),
@@ -189,6 +190,16 @@ _SQLITE_COLUMNS = (
 )
 
 
+# Linear schema scripts. 003 is the target-match radius from the catalog work.
+# The equipment snapshot script that also wanted number 003 was not included:
+# live view does not read reference_fov_snapshotted.
+POSTGRES_MIGRATIONS = (
+    "002_phase2_party_access.sql",
+    "003_target_match_radius.sql",
+    "004_party_lifecycle.sql",
+)
+
+
 def _apply_sql_file(conn, name: str) -> None:
     """Run one migration script. Comments are dropped. Each statement ends with a semicolon."""
     from pathlib import Path
@@ -220,6 +231,7 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS discovery_radius_miles INTEGER"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS reference_fov_width DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS reference_fov_height DOUBLE PRECISION"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS target_match_radius_deg DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS site_name VARCHAR(80)"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS elevation_m DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE party_members ADD COLUMN IF NOT EXISTS session_bortle INTEGER"))
@@ -241,12 +253,9 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS invite_id VARCHAR(32)"))
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
-    # Party close reason, host-action clock, and the ASIAIR feed choice (Dec 13 2026).
-    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS close_reason VARCHAR(16)"))
-    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS activity_at TIMESTAMP WITH TIME ZONE"))
-    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS ingest_selected BOOLEAN NOT NULL DEFAULT FALSE"))
-    # Phase 2 lives in one file. Postgres runs it. SQLite uses the matching column list above.
-    _apply_sql_file(conn, "002_phase2_party_access.sql")
+    # Numbered scripts run in order. SQLite uses the matching column list above.
+    for name in POSTGRES_MIGRATIONS:
+        _apply_sql_file(conn, name)
 
 
 def _sqlite_patch(conn) -> None:

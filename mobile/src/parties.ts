@@ -51,11 +51,13 @@ export type PartySummary = {
   members?: PartyMemberInfo[];
   target: { name: string; ra: number; dec: number; visibility?: { altitude: number; hours_above_30: number; up: boolean } | null } | null;
   nominations?: { id: number; name: string; votes: number }[];
-  stack?: { accepted_count?: number; name?: string; total_exposure?: number; received_count?: number; status?: string } | null;
+  stack?: { accepted_count?: number; name?: string; total_exposure?: number; received_count?: number; status?: string; rejected_count?: number; frame_notices?: { member?: string; file?: string; reason: string }[]; frame_warnings?: { member?: string; file?: string; code?: string }[] } | null;
   closed_at?: string | null;
   created_at?: string | null;
   close_reason?: string | null;
   history_label?: string;
+  can_reopen?: boolean;
+  rights?: { end?: boolean } | null;
 };
 
 export type PartyVisibility = "public" | "unlisted" | "invite";

@@ -33,6 +33,35 @@ test("finds the TUF package and prefers pythonw with no browser and no host key"
   assert.equal(packed.includes("--no-browser"), true);
 });
 
+test("a test copy derives its own home and runtime and never uses the installed package", () => {
+  const plan = runtime.isolationPlan({ STARPARTY_USER_DATA: "D:\\StarPartyTest" });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.isolated, true);
+  assert.equal(plan.home, "D:\\StarPartyTest\\home");
+  assert.equal(plan.runtime, "D:\\StarPartyTest\\runtime");
+  assert.equal(plan.env.STARPARTY_HOME, plan.home);
+  assert.equal(plan.env.STARPARTY_RUNTIME, plan.runtime);
+  assert.equal(plan.env.STARPARTY_PORT, "0");
+  const explicit = runtime.isolationPlan({
+    STARPARTY_USER_DATA: "D:\\StarPartyTest",
+    STARPARTY_HOME: "D:\\StarPartyTest\\mine",
+    STARPARTY_RUNTIME: "D:\\kits\\host",
+    STARPARTY_PORT: "19080",
+  });
+  assert.equal(explicit.home, "D:\\StarPartyTest\\mine");
+  assert.equal(explicit.runtime, "D:\\kits\\host");
+  assert.equal(explicit.env.STARPARTY_PORT, "19080");
+  const candidates = runtime.runtimeCandidates({
+    envRuntime: explicit.runtime,
+    isolated: true,
+  });
+  assert.deepEqual(candidates, ["D:\\kits\\host"]);
+  assert.equal(candidates.includes(runtime.DEFAULT_RUNTIME), false);
+  assert.equal(runtime.isolationPlan({}).isolated, false);
+  const refused = runtime.isolationPlan({ STARPARTY_USER_DATA: "D:\\StarPartyTest", STARPARTY_HOME: "", STARPARTY_RUNTIME: "" });
+  assert.equal(refused.ok, true);
+});
+
 test("a missing runtime names the folder and does not mention a browser", () => {
   assert.equal(runtime.findRuntime(runtime.runtimeCandidates({}), () => false), null);
   assert.match(runtime.MISSING_RUNTIME, /StarPartyHost-60bb9dd3cb5b/);
@@ -190,4 +219,121 @@ test("tray text says Quit stops a host this app started", () => {
   assert.match(runtime.trayTooltip(true), /Quit to stop it/);
   assert.match(runtime.trayTooltip(false), /already running/);
   assert.match(runtime.OLD_HOST, /Close that host window/);
+});
+
+test("test shortcut isolates host and Electron before acquiring the instance lock", () => {
+  const id = require("./client").APP_ID;
+  const env = { STARPARTY_RUNTIME: "production", STARPARTY_HOME: "production", STARPARTY_PORT: "8741" };
+  const real = runtime.installation(false, env, "local", id);
+  assert.deepEqual(real, { name: "Star Party", id, env });
+  const copy = runtime.installation(true, env, "local", id);
+  assert.equal(copy.name, "Star Party Test");
+  assert.equal(copy.id, "com.polaroytech.starparty.test");
+  const root = path.win32.join("local", "StarPartyTestData");
+  assert.equal(copy.env.STARPARTY_USER_DATA, root);
+  assert.equal(copy.env.STARPARTY_HOME, path.win32.join(root, "home"));
+  assert.equal(copy.env.STARPARTY_RUNTIME, path.win32.join(root, "runtime"));
+  assert.equal(copy.env.STARPARTY_PORT, "0");
+  assert.deepEqual(runtime.runtimeCandidates({
+    envRuntime: copy.env.STARPARTY_RUNTIME, runtimeFile: env.STARPARTY_RUNTIME, isolated: true,
+  }), [copy.env.STARPARTY_RUNTIME]);
+  const installer = fs.readFileSync(path.join(__dirname, "installer.nsi"), "utf8");
+  assert.match(installer, /STARPARTY_TEST\} == 1\s+FileOpen .*starparty\.test/);
+});
+
+test("site-packages data is copied and only top-level frame folders are skipped", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-pkg-data-"));
+  const donor = path.join(root, "donor");
+  const dest = path.join(root, "runtime");
+  const nested = path.join(donor, "python", "Lib", "site-packages", "pkg", "data");
+  fs.mkdirSync(nested, { recursive: true });
+  fs.writeFileSync(path.join(nested, "resource.txt"), "needed\n");
+  fs.writeFileSync(path.join(donor, "launch_host.py"), "ok\n");
+  fs.writeFileSync(path.join(donor, "python", "python.exe"), "py");
+  for (const name of ["data", "spool", "logs", "stacks"]) {
+    fs.mkdirSync(path.join(donor, name), { recursive: true });
+    fs.writeFileSync(path.join(donor, name, "keep.txt"), "frames\n");
+  }
+  fs.mkdirSync(path.join(donor, "home", "data"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "home", "data", "keep.txt"), "home\n");
+  fs.mkdirSync(path.join(donor, "app", "stacks"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "app", "stacks", "keep.txt"), "app\n");
+  runtime.copyRuntimeTree(donor, dest);
+  assert.equal(fs.readFileSync(path.join(dest, "python", "Lib", "site-packages", "pkg", "data", "resource.txt"), "utf8"), "needed\n");
+  assert.equal(fs.readFileSync(path.join(dest, "launch_host.py"), "utf8"), "ok\n");
+  for (const name of ["data", "spool", "logs", "stacks"]) {
+    assert.equal(fs.existsSync(path.join(dest, name)), false);
+  }
+  assert.equal(fs.existsSync(path.join(dest, "home", "data")), false);
+  assert.equal(fs.existsSync(path.join(dest, "app", "stacks")), false);
+  assert.equal(fs.readFileSync(path.join(donor, "data", "keep.txt"), "utf8"), "frames\n");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("first launch copies a donor runtime into an empty folder and leaves the donor unchanged", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-seed-"));
+  const donor = path.join(root, "real");
+  const dest = path.join(root, "StarPartyTestData", "runtime");
+  fs.mkdirSync(path.join(donor, "python"), { recursive: true });
+  fs.mkdirSync(path.join(donor, "data", "stacks"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "launch_host.py"), "print(1)\n");
+  fs.writeFileSync(path.join(donor, "python", "python.exe"), "py");
+  fs.writeFileSync(path.join(donor, "data", "stacks", "keep.txt"), "frames\n");
+  const exists = (file) => fs.existsSync(String(file).replace(/\\/g, path.sep));
+  const found = runtime.seedRuntime(dest, [donor], exists, runtime.copyRuntimeTree);
+  assert.equal(fs.readFileSync(path.join(dest, "launch_host.py"), "utf8"), "print(1)\n");
+  assert.equal(fs.readFileSync(path.join(dest, "python", "python.exe"), "utf8"), "py");
+  assert.equal(fs.existsSync(path.join(dest, "data")), false);
+  assert.equal(fs.readFileSync(path.join(donor, "data", "stacks", "keep.txt"), "utf8"), "frames\n");
+  assert.ok(found);
+  assert.equal(exists(path.join(found.replace(/\\/g, path.sep), "launch_host.py")), true);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("an empty test runtime is seeded from the real host and the real host is not the launch path", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sp-seed-lookup-"));
+  const donor = path.join(root, "host");
+  const data = path.join(root, "StarPartyTestData");
+  fs.mkdirSync(path.join(donor, "python"), { recursive: true });
+  fs.writeFileSync(path.join(donor, "launch_host.py"), "ok\n");
+  fs.writeFileSync(path.join(donor, "python", "python.exe"), "py");
+  const exists = (file) => fs.existsSync(String(file).replace(/\\/g, path.sep));
+  const { dir } = runtime.lookupRuntime(
+    { STARPARTY_USER_DATA: data },
+    donor,
+    exists,
+    { copy: runtime.copyRuntimeTree },
+  );
+  const expected = path.win32.join(data, "runtime");
+  assert.equal(dir.replace(/\//g, "\\").toLowerCase(), expected.toLowerCase());
+  assert.equal(fs.readFileSync(path.join(donor, "launch_host.py"), "utf8"), "ok\n");
+  assert.equal(fs.readFileSync(path.join(data, "runtime", "launch_host.py"), "utf8"), "ok\n");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("missing test runtime names only the folders actually probed", () => {
+  const checked = [];
+  const { dir, message } = runtime.lookupRuntime(
+    { STARPARTY_USER_DATA: "C:\\QA Copy" }, runtime.DEFAULT_RUNTIME,
+    file => { checked.push(file); return false; },
+  );
+  assert.equal(dir, null);
+  assert.deepEqual(checked, ["C:\\QA Copy\\runtime\\launch_host.py"]);
+  assert.ok(message.includes("C:\\QA Copy\\runtime"));
+  assert.ok(!message.includes(runtime.DEFAULT_RUNTIME));
+});
+
+test("Test build ignores inherited writable paths with an explicit QA root", () => {
+  const root = "D:\\QA";
+  for (const inherited of [
+    { STARPARTY_HOME: ROOT },
+    { STARPARTY_RUNTIME: ROOT },
+    { STARPARTY_HOME: ROOT, STARPARTY_RUNTIME: ROOT },
+  ]) {
+    const env = { STARPARTY_USER_DATA: root, ...inherited };
+    const copy = runtime.installation(true, env, "local", "app");
+    assert.equal(copy.env.STARPARTY_HOME, path.win32.join(root, "home"));
+    assert.equal(copy.env.STARPARTY_RUNTIME, path.win32.join(root, "runtime"));
+    assert.equal(runtime.installation(false, env, "local", "app").env, env);
+  }
 });

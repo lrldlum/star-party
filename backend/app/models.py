@@ -217,6 +217,8 @@ class Party(Base):
     # A snapshot of the selected rig's optical field, so editing or deleting the rig doesn't change the match.
     reference_fov_width: Mapped[float | None] = mapped_column(Float, nullable=True)
     reference_fov_height: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Half the host rig's field-of-view diagonal, plus a margin. Lights centered farther away are not stacked.
+    target_match_radius_deg: Mapped[float | None] = mapped_column(Float, nullable=True)
     site_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Phase 2 access. visibility: public | invite | unlisted. Unlisted never appears in search or listing.

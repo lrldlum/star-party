@@ -1,8 +1,9 @@
+import { CalibrationPicker } from "../../src/CalibrationPicker";
 // Create / edit one rig: the rig photo (= your avatar, rig-avatars 04: crop to a circle, 36/22 pt previews),
 // searchable presets for camera and telescope, or type your own; filter; live optics; "Use as my avatar".
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { CropHint, CropPreviews, PhotoCropper, pickRigPhoto, renderCrop, uploadRigPhoto, type PickedPhoto } from "../../src/PhotoCropper";
 import { RigAvatar } from "../../src/RigAvatar";
 import type { CropState } from "../../src/rigPhoto";
@@ -215,6 +216,7 @@ function RigEditor() {
       <Pressable style={[s.primary, (Object.keys(errs).length > 0 || saving) && { opacity: 0.5 }]} disabled={Object.keys(errs).length > 0 || saving} onPress={save} accessibilityRole="button">
         <Text style={s.primaryText}>{saving ? "Saving…" : id ? "Save rig" : "Add rig"}</Text>
       </Pressable>
+      {Platform.OS === "web" && id && saved && <CalibrationPicker key={id} rigId={Number(id)} initialFilter={spec.filter?.model ?? ""} />}
     </ScrollView>
     {/* QA 9b3ee71 B2: the save error is a toast pinned above the bottom edge, visible on an 844 pt screen. */}
     {error ? (

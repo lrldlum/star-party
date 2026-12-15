@@ -150,7 +150,9 @@ def test_host_changes_target_old_subs_kept_in_retired_stack(env):
     with Session() as db:
         last = db.scalars(select(PartyMessage).where(PartyMessage.party_id == old_id).order_by(PartyMessage.id)).all()[-1]
         assert "changed the target from M45 · Pleiades to NGC 7000" in last.body
-        assert db.get(Target, db.get(Party, old_id).target_id).center_ra == pytest.approx(314.70, abs=0.1)
+        expect = targets.resolve("NGC 7000")
+        assert expect is not None
+        assert db.get(Target, db.get(Party, old_id).target_id).center_ra == pytest.approx(expect["ra"], abs=0.02)
         assert db.scalar(select(Target).where(Target.name == "M45 · Pleiades")) is not None
     # Same field again (tiny nudge): no stack is retired.
     r2 = client.patch(f"/api/parties/{old_id}", json={"target": {"name": "North America", "ra": 314.8, "dec": 44.4}},

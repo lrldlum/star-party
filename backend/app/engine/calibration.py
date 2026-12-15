@@ -179,6 +179,7 @@ class CalibrationSet:
     # (docs/calibration_offset.md): a frame (a matching master bias or flat dark) or a pedestal fitted per light.
     offset_frame: np.ndarray | None = None
     offset_source: str | None = None
+    manual: bool = False
     fit_pedestal: bool = False
     last_offset: dict | None = None  # what apply() did about the offset for the last light
 
@@ -217,11 +218,24 @@ class CalibrationSet:
         dark_master: np.ndarray | None = None,
         dark_master_exptime: float = 0.0,
         dark_for_flats: bool = True,
+        picked: dict[str, np.ndarray] | None = None,
     ) -> "CalibrationSet":
-        """``dark_master``: a saved master dark (reused from the library, not rebuilt here). It is only used for the
+        """An explicit picked mapping uses only those masters, with one global flat median.
+        Without picks, preserve the automatic library path described below.
+
+        ``dark_master``: a saved master dark (reused from the library, not rebuilt here). It is only used for the
         flats, when it is at the flats' exposure (QA b856fcc info: P3-E for library darks too); the lights load it
         from the rig folder as before. ``dark_for_flats`` (QA 482b5e5 P3-H): False when the dark was shot at another
         gain/offset/temperature than the flats; then neither master dark is subtracted from them (bias instead)."""
+        if picked is not None:
+            frames = {k: np.asarray(v, dtype=np.float32) for k, v in picked.items()}
+            cal = cls(manual=True, dark=frames.get("dark"), bias=frames.get("bias"))
+            if "flat" in frames:
+                cal.darkflat = frames.get("darkflat")
+                offset = frames.get("darkflat", cal.bias)
+                flat = frames["flat"]
+                cal.flat = normalize_flat(flat if offset is None else flat - offset, bayer=False, standard=True)
+            return cal
         cal = cls()
         if bias:
             images, _ = _load_all(bias)
@@ -292,7 +306,7 @@ class CalibrationSet:
             else:
                 self.last_offset = {"source": "none"}
         scale = None
-        if self.dark is not None and self.bias is not None and self.dark_exptime > 0 and exptime > 0 \
+        if not self.manual and self.dark is not None and self.bias is not None and self.dark_exptime > 0 and exptime > 0 \
                 and abs(exptime - self.dark_exptime) > 1e-3:
             scale = exptime / self.dark_exptime  # scale thermal signal only
         h = data.shape[0]
@@ -316,7 +330,7 @@ class CalibrationSet:
             elif pedestal:
                 band -= np.float32(pedestal)
             if self.flat is not None:
-                band /= np.maximum(self.flat[y0:y1], 1e-3)
+                band /= self.flat[y0:y1] if self.manual else np.maximum(self.flat[y0:y1], 1e-3)
         if self.hot_pixels is not None and self.hot_pixels.any():
             data = fix_pixels(data, self.hot_pixels, step=2 if bayer else 1, inplace=True)
         return data
@@ -384,7 +398,7 @@ def estimate_pedestal(light: np.ndarray, flat: np.ndarray, bayer: bool = True, s
             "bins": int(keep.sum())}
 
 
-def normalize_flat(flat: np.ndarray, bayer: bool = True) -> np.ndarray:
+def normalize_flat(flat: np.ndarray, bayer: bool = True, *, standard: bool = False) -> np.ndarray:
     """Normalize a master flat to unit median.
 
     For CFA data the four Bayer cells are normalized to one common median so the
@@ -395,7 +409,10 @@ def normalize_flat(flat: np.ndarray, bayer: bool = True) -> np.ndarray:
     level = float(np.nanmedian(flat))
     if not np.isfinite(level) or level <= 0:
         raise CalibrationError("master flat has no signal")
-    out = flat / level
+    out = flat / np.float32(level)
+    if standard:
+        # One median for the whole frame, in float32. Nonpositive pixels divide by 1.
+        return np.where(np.isfinite(out) & (out > 0), out, np.float32(1)).astype(np.float32, copy=False)
     if bayer:
         # Remove the flat panel's own color: equalize each CFA cell to median 1.
         for r in range(2):

@@ -23,6 +23,7 @@ class DirEnt:
     is_dir: bool
     size: int
     mtime_ns: int
+    is_link: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ def walk_files(share: ReadOnlyShare, root: str, max_depth: int = 8) -> list[Remo
         except FileNotFoundError:
             continue
         for entry in entries:
-            if not entry.name or entry.name in (".", "..") or entry.name.startswith("."):
+            if entry.is_link or not entry.name or entry.name in (".", "..") or entry.name.startswith("."):
                 continue
             rel = f"{here}/{entry.name}" if here else entry.name
             if entry.is_dir:

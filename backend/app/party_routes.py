@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
@@ -257,6 +257,46 @@ def search_targets(q: str = "", limit: int = 20):
     from .pipeline import targets
 
     return {"query": q, "results": targets.search(q, limit=limit), "credit": targets.CREDIT}
+
+
+@router.post("/api/targets/from-header")
+async def target_from_header(file: UploadFile = File(...)):
+    """Read RA/Dec from a plate-solved sub (CRVAL or OBJCTRA/OBJCTDEC) and name it from the catalog.
+
+    The file is not stored. Only the header is read.
+    """
+    from astropy.io import fits
+
+    from .engine.fitsio import describe
+    from .pipeline import targets
+
+    raw = await file.read(2_000_000)
+    if not raw.startswith(b"SIMPLE"):
+        raise HTTPException(status_code=400, detail="That file is not a FITS header.")
+    if len(raw) % 2880:
+        raw += b" " * (2880 - len(raw) % 2880)
+    try:
+        header = fits.Header.fromstring(raw)
+        info = describe(header)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Could not read a RA and Dec from that FITS header.") from exc
+    ra, dec = info.ra, info.dec
+    if ra is None or dec is None:
+        try:
+            ra, dec = float(header["CRVAL1"]), float(header["CRVAL2"])
+        except (KeyError, TypeError, ValueError):
+            ra = dec = None
+    if ra is None or dec is None or not (0 <= float(ra) < 360 and -90 <= float(dec) <= 90):
+        raise HTTPException(
+            status_code=422,
+            detail="This frame has no plate-solve or FITS coordinates (no CRVAL and no OBJCTRA/OBJCTDEC).",
+        )
+    card = targets.nearest(float(ra), float(dec), radius_deg=1.0)
+    label = card["name"] if card else (info.object_name or f"RA {float(ra):.3f} Dec {float(dec):+.3f}")
+    return {
+        "ra": float(ra), "dec": float(dec), "object_name": info.object_name,
+        "name": label, "catalog": card, "credit": targets.CREDIT,
+    }
 
 
 @router.get("/api/targets/guess")

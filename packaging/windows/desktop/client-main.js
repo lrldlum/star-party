@@ -14,7 +14,13 @@ const runtime = require("./runtime");
 const shell = require("./shell");
 
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
-app.setAppUserModelId(client.APP_ID);
+const install = runtime.installation(
+  fs.existsSync(path.join(path.dirname(process.execPath), "starparty.test")),
+  process.env, process.env.LOCALAPPDATA || app.getPath("appData"), client.APP_ID,
+);
+app.setName(install.name);
+app.setAppUserModelId(install.id);
+if (install.env !== process.env) Object.assign(process.env, install.env);
 
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
@@ -32,6 +38,15 @@ function hostHome() {
   const local = process.env.LOCALAPPDATA
     || path.join(process.env.USERPROFILE || "", "AppData", "Local");
   return path.join(local, "StarPartyHost");
+}
+
+function applyIsolation() {
+  const plan = runtime.isolationPlan(process.env);
+  if (!plan.ok) return plan;
+  if (plan.isolated) {
+    for (const [key, value] of Object.entries(plan.env)) process.env[key] = value;
+  }
+  return plan;
 }
 
 function readJson(file) {
@@ -90,20 +105,15 @@ function killChild(child) {
   }
 }
 
-function findRuntimeDir() {
+function lookupRuntime() {
   let fromFile = "";
   try {
     fromFile = fs.readFileSync(path.join(path.dirname(process.execPath), "runtime.path"), "utf8");
   } catch { /* the default folder is enough */ }
-  return runtime.findRuntime(
-    runtime.runtimeCandidates({
-      envRuntime: process.env.STARPARTY_RUNTIME || "",
-      runtimeFile: fromFile,
-    }),
-    (file) => {
-      try { return fs.existsSync(file); } catch { return false; }
-    },
-  );
+  return runtime.lookupRuntime(process.env, fromFile, fs.existsSync, {
+    copy: runtime.copyRuntimeTree,
+    bundled: path.join(path.dirname(process.execPath), "runtime"),
+  });
 }
 
 function listOverlay(dir, prefix, out) {
@@ -245,8 +255,9 @@ async function signInAndConnect(port, desktopPort) {
     await postJson(spec.url, spec.headers, spec.body);
   }
   if (win && !quitting) {
+    require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, desktopOrigin);
     await win.loadURL(desktopOrigin + "/");
-    win.setTitle("Star Party");
+    win.setTitle(install.name);
   }
 }
 
@@ -254,7 +265,7 @@ function fail(message) {
   if (quitting) return;
   quitting = true;
   if (startedByUs && supervisor) supervisor.stop();
-  dialog.showErrorBox("Star Party", message);
+  dialog.showErrorBox(install.name, message);
   app.quit();
 }
 
@@ -281,7 +292,7 @@ function createWindow() {
     height: 800,
     minWidth: 960,
     minHeight: 640,
-    title: "Star Party",
+    title: install.name,
     icon: ICON,
     backgroundColor: "#04080E",
     ...shell.windowChrome(process.platform),
@@ -293,12 +304,20 @@ function createWindow() {
       devTools: false,
     },
   });
+  if (process.platform === "win32") {
+    win.setAppDetails({
+      appId: install.id,
+      relaunchCommand: `"${process.execPath}"`,
+      relaunchDisplayName: install.name,
+      appIconPath: ICON,
+    });
+  }
   bindWindowChrome(win);
   win.setMenuBarVisibility(false);
   win.removeMenu();
   win.on("page-title-updated", (event) => {
     event.preventDefault();
-    if (win) win.setTitle("Star Party");
+    if (win) win.setTitle(install.name);
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event, url) => {
@@ -314,6 +333,11 @@ function createWindow() {
 }
 
 async function boot() {
+  const plan = applyIsolation();
+  if (!plan.ok) {
+    fail(plan.message);
+    return;
+  }
   createWindow();
   try {
     secret = shell.ensureInstallSecret(app.getPath("userData"), fs);
@@ -326,16 +350,17 @@ async function boot() {
   const readyFile = path.join(app.getPath("userData"), "ready-port.txt");
   const desktopPortFile = path.join(app.getPath("userData"), "desktop-port.txt");
   try {
-    if (await healthOk(portGuess)) {
+    // A test copy must not attach to the real host that is already on 8741.
+    if (!plan.isolated && await healthOk(portGuess)) {
       startedByUs = false;
       const desktopPort = await waitForPortFile(desktopPortFile, 3000);
       await signInAndConnect(portGuess, desktopPort);
       attached = true;
       return;
     }
-    const runtimeDir = findRuntimeDir();
+    const { dir: runtimeDir, message } = lookupRuntime();
     if (!runtimeDir) {
-      fail(runtime.MISSING_RUNTIME);
+      fail(message);
       return;
     }
     if (!applyOverlay(runtimeDir).ok) return;
@@ -424,8 +449,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
   app.whenReady().then(() => {
     if (process.argv.includes("--restore-host")) {
-      const dir = findRuntimeDir();
-      const result = dir ? runtime.restoreHost(dir) : { ok: false, message: runtime.MISSING_RUNTIME };
+      const { dir, message } = lookupRuntime();
+      const result = dir ? runtime.restoreHost(dir) : { ok: false, message };
       if (result.ok) clearSignIn();
       const extra = result.warnings && result.warnings.length ? "\n" + result.warnings[0] : "";
       dialog.showMessageBox({
@@ -434,7 +459,7 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     boot().then(() => {
-      try { openTray(findRuntimeDir()); } catch { /* the window still works without a tray */ }
+      try { openTray(lookupRuntime().dir); } catch { /* the window still works without a tray */ }
     });
   });
   app.on("before-quit", () => {

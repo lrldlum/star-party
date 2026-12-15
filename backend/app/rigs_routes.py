@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from sqlalchemy import select
+from pydantic import BaseModel, Field
 
 from . import rig_photos as P
 from . import rigs as R
@@ -106,7 +107,7 @@ def user_rig_snapshot(db, uid: int, rig_id: int | None) -> dict | None:
     r = next((x for x in rows if x.id == rig_id), None) if rig_id else next((x for x in rows if x.is_default), None)
     if rig_id and r is None:
         raise HTTPException(404, "No such rig")
-    return R.snapshot(r.id, json.loads(r.spec)) if r else None
+    return {**R.snapshot(r.id, json.loads(r.spec)), "rig_created_at": r.created_at.isoformat()} if r else None
 
 
 @router.get("/api/rigs/presets")
@@ -237,3 +238,79 @@ def get_photo(user_id: int, rig_id: int, name: str, db=Depends(get_db)):
         raise HTTPException(404, "No such photo")
     return Response(data, media_type="image/jpeg",
                     headers={"Cache-Control": "public, max-age=31536000, immutable", "ETag": f'"{m.group("hash")}"'})
+
+
+@router.get("/api/me/rigs/{rig_id}/calibration")
+def rig_calibration(rig_id: int, uid: int = Depends(current_user_id), db=Depends(get_db)):
+    from .manual_calibration import rig_root, selections
+    rig = _mine(db, uid, rig_id)
+    return {"selections": selections(rig_root(uid, rig_id, rig.created_at.isoformat()))}
+
+
+@router.put("/api/me/rigs/{rig_id}/calibration/{kind}")
+def set_rig_calibration(rig_id: int, kind: str, files: list[UploadFile] = File(...),
+                        source: str = Form("local"), filter_name: str = Form(""), master: bool = Form(False),
+                        uid: int = Depends(current_user_id), db=Depends(get_db)):
+    from .manual_calibration import rig_root, save_selection
+    rig = _mine(db, uid, rig_id)
+    try:
+        return save_selection(rig_root(uid, rig_id, rig.created_at.isoformat()), kind, filter_name, source, master, files)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/api/me/rigs/{rig_id}/calibration/{kind}", status_code=204)
+def clear_rig_calibration(rig_id: int, kind: str, filter_name: str = "",
+                          uid: int = Depends(current_user_id), db=Depends(get_db)):
+    from .manual_calibration import rig_root, selection_path
+    rig = _mine(db, uid, rig_id)
+    try:
+        selection_path(rig_root(uid, rig_id, rig.created_at.isoformat()), kind, filter_name).unlink(missing_ok=True)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(status_code=204)
+
+
+class LightCalibrationMetadata(BaseModel):
+    shape: tuple[int, int] | None = None
+    xbin: int | None = None
+    ybin: int | None = None
+    camera: str | None = Field(default=None, max_length=100)
+    filter: str | None = Field(default=None, max_length=100)
+    bayer: str | None = Field(default=None, max_length=20)
+    gain: float | None = None
+    offset: float | None = None
+    temp: float | None = None
+    exptime: float | None = None
+
+
+class CalibrationCheck(BaseModel):
+    filter_name: str = Field(default="", max_length=100)
+    lights: list[LightCalibrationMetadata] = Field(max_length=32)
+
+
+@router.post("/api/me/rigs/{rig_id}/calibration/{kind}/check")
+def check_rig_calibration(rig_id: int, kind: str, body: CalibrationCheck,
+                          uid: int = Depends(current_user_id), db=Depends(get_db)):
+    from astropy.io import fits
+    from .manual_calibration import differences, rig_root, selection_path
+
+    rig = _mine(db, uid, rig_id)
+    try:
+        path = selection_path(rig_root(uid, rig_id, rig.created_at.isoformat()), kind, body.filter_name)
+        record = json.loads(fits.getheader(path)["SPSELECT"])
+    except FileNotFoundError:
+        return {"warnings": []}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    warnings = set()
+    for light in body.lights:
+        meta = light.model_dump()
+        meta["shape"] = list(light.shape) if light.shape else None
+        for key in ("camera", "filter", "bayer"):
+            meta[key] = (meta[key] or "").strip().upper() or None
+        for name, frame in zip(record["files"], record["metadata"]):
+            errors, missing = differences("bias" if kind == "darkflat" else kind, frame, meta)
+            warnings.update(f"{name} will be skipped for incompatible lights. {detail}." for detail in errors)
+            warnings.update(f"{name} could not be checked for all lights. {detail}." for detail in missing)
+    return {"warnings": sorted(warnings)}
