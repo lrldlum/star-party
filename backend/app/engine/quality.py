@@ -75,13 +75,9 @@ def rate(fwhm_px, ecc, scale, median_night, n_subs: int, n_rigs: int) -> dict:
 
 
 def _parse(ts):
-    if not ts:
-        return None
-    try:
-        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    from app.utc_time import parse_utc
+
+    return parse_utc(ts)
 
 
 def sub_scale(rec: dict) -> tuple[float | None, str]:

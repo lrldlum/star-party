@@ -1,6 +1,7 @@
 // Live-room decisions shared by the desktop view: which stack image to ask for,
 // how to read the response, and where a member's field sits on that image.
 
+import { savedPickBadges } from "./calibrationStatus";
 import { project } from "./sky";
 import { corners } from "./astronomy";
 
@@ -52,13 +53,17 @@ export function telemetryStale(preview: { age_s?: number | null; updated_at?: st
   return (now.getTime() - updated) / 1000 > STALE_AFTER_S;
 }
 
-export function calibrationMarks(calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string } | null, autocal?: { active?: boolean } | null): string[] {
+export function timelineBadges(calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string } | null): string[] {
+  const flags = calibration || {};
+  const kinds = (["flat", "darkflat", "dark", "bias"] as const).filter((kind) => !!flags[kind]);
+  return savedPickBadges(kinds).map((badge) => badge.label);
+}
+
+export function calibrationMarks(calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string } | null, _autocal?: { active?: boolean } | null): string[] {
   const flags = calibration || {};
   const real = !!flags.flat && !!(flags.dark || flags.bias || flags.darkflat) || flags.status === "calibrated";
-  const marks: string[] = [];
-  if (autocal?.active) marks.push("Auto-calibrated");
-  if (real) marks.push("Real calibration");
-  return marks;
+  // Saved picks turn Auto off. No picks is not labeled Auto-calibrated on the Timeline.
+  return real ? ["Real calibration"] : [];
 }
 
 export const FRAME_COLORS = ["#21dce8", "#f2a65e", "#46e88c", "#7eb6ff", "#ffb020", "#ff7a7a", "#9ad7c8", "#e8d27a"];

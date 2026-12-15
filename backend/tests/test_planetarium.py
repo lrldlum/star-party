@@ -214,8 +214,9 @@ def test_fov_rectangle_covers_the_image_and_mosaic_panels_tile():
 
 
 def test_calibration_badges_for_auto_and_real_masters():
-    assert calibration_marks({"flat": True, "dark": True}, {"active": True}) == ["Auto-calibrated", "Real calibration"]
-    assert calibration_marks({"flat": False}, {"active": True}) == ["Auto-calibrated"]
+    assert calibration_marks({"flat": True, "dark": True}, {"active": True}) == ["Real calibration"]
+    assert calibration_marks({"flat": False}, {"active": True}) == []
+    assert "Auto-calibrated" not in calibration_marks({}, {"active": True})
     assert calibration_marks({"flat": True, "bias": True}, {"active": False}) == ["Real calibration"]
     assert calibration_marks({}, {}) == []
 

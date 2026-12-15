@@ -5,7 +5,7 @@ import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
 import { dashboardState, type TelemetryPayload } from "./dashboardModel";
 import { savedPickBadges } from "./calibrationStatus";
 import { calibrationEndpoint } from "./calibrationSelection";
-import { assignColors, calibrationMarks, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
+import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
@@ -367,7 +367,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <div className="sb-live-rows">
               {(tab === "timeline" ? [...view.rigs].sort((a, b) => a.age.localeCompare(b.age)) : view.rigs).map((rig) => {
                 const member = members.find((row) => String(row.id) === rig.id);
-                const marks = calibrationMarks(member?.calibration, member?.autocal);
+                const marks = timelineBadges(member?.calibration);
                 return (
                   <article key={rig.id || rig.name} style={{ opacity: rig.opacity }} data-testid={`rig-${rig.name}`}>
                     <header><strong>{rig.name}</strong> {rig.host && <span>Host</span>}<span className={`sb-status sb-${rig.status}`}>{rig.status}</span></header>

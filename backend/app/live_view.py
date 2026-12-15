@@ -96,28 +96,26 @@ def telemetry_stale(preview: dict | None, now: datetime | None = None) -> bool:
     stamp = preview.get("updated_at")
     if not stamp:
         return age is None
-    now = now or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    try:
-        updated = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-    except ValueError:
+    from app.utc_time import as_utc, parse_utc
+
+    now = as_utc(now or datetime.now(timezone.utc))
+    updated = parse_utc(stamp)
+    if now is None or updated is None:
         return True
-    if updated.tzinfo is None:
-        updated = updated.replace(tzinfo=timezone.utc)
     return (now - updated).total_seconds() > STALE_AFTER_S
 
 
 def calibration_marks(calibration: dict | None, autocal: dict | None) -> list[str]:
-    """Auto-calibrated and real-calibration badges for one member rig."""
+    """Timeline badges follow saved picks. No picks is not labeled Auto-calibrated.
+
+    A saved pick turns Auto off. Members with no picks still stack in Auto, but the
+    Timeline does not call that Auto-calibrated.
+    """
     flags = calibration or {}
     real = bool(flags.get("flat")) and bool(flags.get("dark") or flags.get("bias") or flags.get("darkflat"))
-    marks = []
-    if (autocal or {}).get("active"):
-        marks.append("Auto-calibrated")
-    if real or (calibration or {}).get("status") == "calibrated":
-        marks.append("Real calibration")
-    return marks
+    if real or flags.get("status") == "calibrated":
+        return ["Real calibration"]
+    return []
 
 
 def frame_pixels(

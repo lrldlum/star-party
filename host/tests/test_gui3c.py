@@ -14,7 +14,7 @@ import pytest
 
 from host.contracts.types import PulledFrame
 from host.core.ingest import HostIngest
-from host.tests.test_gui_flow import _client, _fits, _open
+from host.tests.test_gui_flow import _client, _fits, _open, _stamp_after_party
 
 
 @pytest.fixture(autouse=True)
@@ -202,6 +202,7 @@ def test_six_pulled_frames_stack_well_under_a_minute(tmp_path, monkeypatch):
         blob = bytearray(path.read_bytes())
         blob[-1 - index] = 8 + index
         path.write_bytes(blob)
+        _stamp_after_party(path, party)
     data = tmp_path / "home" / "data"
     client.host_state.asiair = create_source(
         {**FAST, "folder_fallback": str(tmp_path / "usb"), "manual_only": True},

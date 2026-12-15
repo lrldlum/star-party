@@ -1675,17 +1675,9 @@ def _redeem(state: HostState, token: str, device_name: str, *, presented: str | 
 
 
 def _party_epoch(value) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    stamp = getattr(value, "timestamp", None)
-    if not callable(stamp):
-        return None
-    try:
-        return float(stamp())
-    except (TypeError, ValueError, OSError):
-        return None
+    from app.utc_time import epoch
+
+    return epoch(value)
 
 
 def _stamp_party_start(state: HostState) -> None:

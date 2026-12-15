@@ -232,5 +232,13 @@ test("Test setup and removal require the exact directory suffix and clean only T
   assert.match(removal, /IfSilent test_data_keep/);
   assert.match(removal, /StrCmp \$2 "\/DELETEDATA" test_data_delete/);
   assert.match(removal, /RMDir \/r "\$LOCALAPPDATA\\StarPartyTestData"/);
+  assert.match(removal, /RMDir \/r "\$APPDATA\\Star Party Test"/);
+  const withoutTestProfile = removal.replaceAll("$APPDATA\\Star Party Test", "");
+  assert.equal(/RMDir \/r "\$APPDATA\\Star Party"/.test(withoutTestProfile), false);
+  const deleted = removal.split("test_data_delete:")[1].split("test_data_keep:")[0];
+  assert.match(deleted, /RMDir \/r "\$LOCALAPPDATA\\StarPartyTestData"/);
+  assert.match(deleted, /RMDir \/r "\$APPDATA\\Star Party Test"/);
+  assert.equal(removal.split("test_data_keep:")[1].includes("Star Party Test"), false);
+  assert.match(removal, /IfSilent test_data_keep/);
   assert.match(removal, /RMDir \/r "\$INSTDIR"/);
 });

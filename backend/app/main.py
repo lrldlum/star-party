@@ -590,15 +590,9 @@ def unfollow(target_id: int, request: Request):
 
 
 def _sort_ts(value) -> float:
-    if not value:
-        return 0.0
-    try:
-        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.timestamp()
-    except ValueError:
-        return 0.0
+    from .utc_time import epoch
+
+    return epoch(value) or 0.0
 
 
 @app.get("/api/me/subs")

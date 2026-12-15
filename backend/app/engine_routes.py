@@ -1284,11 +1284,9 @@ def resume_calibration(max_age_h: float = 6.0) -> int:
     now = datetime.now(timezone.utc)
 
     def ts(v):
-        try:
-            d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
+        from app.utc_time import parse_utc
+
+        return parse_utc(v)
     n = 0
     for index_path in root.glob("*/calib/*/*/raw/frames.json"):
         rig_dir = index_path.parent.parent

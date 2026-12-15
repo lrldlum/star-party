@@ -109,12 +109,14 @@ def _when(text: str | None):
 
     if not text:
         return datetime.now(timezone.utc)
+    from app.utc_time import parse_utc
+
     try:
-        when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        when = parse_utc(text)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Time must be an ISO timestamp.") from exc
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
+    if when is None:
+        raise HTTPException(status_code=422, detail="Time must be an ISO timestamp.")
     when = when.astimezone(timezone.utc)
     if when.year < 1990 or when.year > 2100:
         raise HTTPException(status_code=422, detail="Time is outside the planetarium range.")
