@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -205,48 +206,18 @@ def _assert_badge_sits_above_the_picture(page, width: int, height: int) -> None:
     assert warn["y"] >= bar["y"]
 
 
-def _look_block(open_panel: bool, chip: str, sliders: str, *, host: bool = True) -> str:
-    toggle = ""
-    body = ""
-    if host:
-        label = "Hide look" if open_panel else "Look"
-        expanded = "true" if open_panel else "false"
-        toggle = f'<button class="sb-button" type="button" data-testid="stack-look-toggle" aria-expanded="{expanded}">{label}</button>'
-    if open_panel:
-        body = (
-            f'<div class="sb-look-drawer" data-testid="stack-look-sliders"><div class="sb-look-grid">{sliders}</div>'
-            f'<div class="sb-look-actions"><button class="sb-button" type="button" data-testid="stack-look-reset">Reset</button>'
-            f'<span>Preview only. Masters stay as they are.</span></div></div>'
-        )
-    state = "true" if open_panel else "false"
-    return (
-        f'<section class="sb-look" data-open="{state}" data-testid="stack-look">'
-        f'<div class="sb-look-head">{toggle}'
-        f'<span class="sb-chip sb-look-chip" data-testid="stack-look-chip" title="{chip}">{chip}</span></div>{body}</section>'
-    )
-
-
-def _slider(label: str, value: str, current: str) -> str:
-    return (
-        f'<label><span>{label}</span><strong>{value}</strong>'
-        f'<input type="range" min="0" max="2" step="0.01" value="{current}" aria-label="{label}"></label>'
-    )
-
-
-def _sliders(saturation: str, sat_value: str) -> str:
-    rows = [
-        ("Stretch strength", "1.00", "1"),
-        ("Black point", "0.00 %", "0"),
-        ("Midtones · shadows", "0.50", "0.5"),
-        ("Saturation", saturation, sat_value),
-        ("Gradient", "1.00", "1"),
-        ("Colour calibration", "1.00", "1"),
-        ("Deconvolution", "0.60", "0.6"),
-        ("Deconv iterations", "6", "6"),
-        ("Star reduction", "0.45", "0.45"),
-        ("Noise reduction", "0.25", "0.25"),
-    ]
-    return "".join(_slider(label, shown, current) for label, shown, current in rows)
+def _shot_dir(tmp_path: Path) -> Path:
+    preferred = Path("/opt/cursor/artifacts")
+    try:
+        preferred.mkdir(parents=True, exist_ok=True)
+        probe = preferred / ".write-probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return preferred
+    except OSError:
+        fallback = tmp_path / "shots"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
 
 
 @pytest.mark.parametrize(
@@ -273,109 +244,150 @@ def test_live_image_stays_inside_the_stage_with_chat_open_or_collapsed(browser, 
         page.close()
 
 
-def _shot_dir(tmp_path: Path) -> Path:
-    preferred = Path("/opt/cursor/artifacts")
-    try:
-        preferred.mkdir(parents=True, exist_ok=True)
-        probe = preferred / ".write-probe"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
-        return preferred
-    except OSError:
-        fallback = tmp_path / "shots"
-        fallback.mkdir(parents=True, exist_ok=True)
-        return fallback
+ROOM = Path(__file__).resolve().parents[2] / "mobile"
 
 
-def _open_look(browser, tmp_path: Path, look: str):
-    path = tmp_path / "look.html"
-    html = _html("bottom").replace('<div class="sb-live-layout', look + '<div class="sb-live-layout', 1)
-    html = html.replace("width='2400' height='3600'", "width='2400' height='800'")
-    path.write_text(html, encoding="utf-8")
-    page = browser.new_page(viewport={"width": 1024, "height": 768})
-    page.goto(path.as_uri())
+def _bundle_live_room(tmp_path: Path) -> Path:
+    out = tmp_path / "live-room.js"
+    subprocess.run(
+        ["node", "test/build_live_room.mjs", str(out)],
+        cwd=ROOM,
+        check=True,
+    )
+    return out
+
+
+def _room_page(tmp_path: Path, bundle: Path) -> Path:
+    page = tmp_path / "live-room.html"
+    page.write_text(
+        f"""<!doctype html>
+<html><head>
+<meta charset="utf-8">
+<meta name="starparty-local-host" content="1">
+<link rel="stylesheet" href="{CSS.as_uri()}">
+<style>html, body {{ margin: 0; height: 100%; background: #080f1c; }}</style>
+</head><body>
+<div id="root"></div>
+<script>
+window.__STARPARTY_TEST_ROLE = new URLSearchParams(location.search).get("role") || "host";
+window.fetch = async (input) => {{
+  const url = String(input);
+  if (url.includes("/views/")) {{
+    const canvas = document.createElement("canvas");
+    canvas.width = 1500; canvas.height = 1000;
+    const pen = canvas.getContext("2d");
+    pen.fillStyle = "#102033"; pen.fillRect(0, 0, 1500, 1000);
+    pen.strokeStyle = "#21dce8"; pen.lineWidth = 16; pen.strokeRect(12, 12, 1476, 976);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    return new Response(blob, {{ status: 200, headers: {{ "Content-Type": "image/png" }} }});
+  }}
+  return new Response("{{}}", {{ status: 404, headers: {{ "Content-Type": "application/json" }} }});
+}};
+</script>
+<script src="{bundle.as_uri()}"></script>
+</body></html>
+""",
+        encoding="utf-8",
+    )
     return page
 
 
-def _assert_chip_keeps_its_text(page, chip_text: str) -> None:
-    chip = page.locator("[data-testid=stack-look-chip]")
-    box = _box(page, "[data-testid=stack-look-chip]")
-    assert box["x"] >= 0 and box["x"] + box["width"] <= 1024
-    assert chip.get_attribute("title") == chip_text
-    style = chip.evaluate(
-        """node => {
-          const css = getComputedStyle(node);
-          return { overflow: css.overflow, ellipsis: css.textOverflow, wrap: css.whiteSpace,
-                   client: node.clientWidth, scroll: node.scrollWidth };
-        }"""
+def _open_room(browser, html: Path, width: int, height: int, role: str):
+    page = browser.new_page(viewport={"width": width, "height": height})
+    page.goto(html.as_uri() + f"?role={role}")
+    page.wait_for_selector("[data-testid=live-image]", timeout=10000)
+    page.locator("[data-testid=live-tab-frames]").click()
+    page.locator("[data-testid=live-chat-toggle]").click()
+    page.wait_for_selector("[data-testid=live-chat]")
+    page.wait_for_selector("[data-testid=coordinates-missing-warning]")
+    return page
+
+
+def _overlaps(a: dict, b: dict) -> bool:
+    return not (
+        a["x"] + a["width"] <= b["x"] + 1
+        or b["x"] + b["width"] <= a["x"] + 1
+        or a["y"] + a["height"] <= b["y"] + 1
+        or b["y"] + b["height"] <= a["y"] + 1
     )
-    assert style["ellipsis"] == "ellipsis"
-    assert style["wrap"] == "nowrap"
-    assert style["overflow"] in {"hidden", "clip"}
-    assert style["scroll"] >= style["client"]
-    if style["scroll"] > style["client"] + 1:
-        assert box["width"] < 900
 
 
-def _assert_picture_dominates(page) -> None:
-    stage = _box(page, "[data-testid=live-stage]")
+def _assert_real_picture(page, width: int, height: int) -> dict:
     image = page.locator("[data-testid=live-image]")
     box = _box(page, "[data-testid=live-image]")
-    assert stage["width"] >= 1024 * 0.5
-    assert box["width"] >= 1024 * 0.5
+    stage = _box(page, "[data-testid=live-stage]")
+    assert box["width"] >= width * 0.55, box
+    assert box["height"] >= height * 0.50, box
     assert image.evaluate("node => getComputedStyle(node).objectFit") == "contain"
     ratio = image.evaluate(
         """node => {
-          const box = node.getBoundingClientRect();
-          return { shown: box.width / box.height, intrinsic: node.naturalWidth / node.naturalHeight };
+          const shown = node.getBoundingClientRect();
+          return { shown: shown.width / shown.height, intrinsic: node.naturalWidth / node.naturalHeight };
         }"""
     )
     assert abs(ratio["shown"] - ratio["intrinsic"]) < 0.08
-
-
-def test_sliders_fit_the_1024_live_view_and_the_picture_stays_whole(browser, tmp_path):
-    """Chat stays open. Expanding the look drawer does not shrink the stage. The chip keeps its full text."""
-    shots = _shot_dir(tmp_path)
-    full = (
-        "Stretch set by host · sat 1.15× · black 0.00% · mid 0.50 · gradient 1.00 · "
-        "colour 1.00 · deconv 0.60/6 · stars 0.45 · noise 0.25"
+    assert box["x"] >= stage["x"] - 1 and box["y"] >= stage["y"] - 1
+    assert box["x"] + box["width"] <= stage["x"] + stage["width"] + 1
+    assert box["y"] + box["height"] <= stage["y"] + stage["height"] + 1
+    if width <= 1100:
+        chrome = _box(page, ".sb-live-chrome")
+        assert chrome["height"] <= 90
+        nav = _box(page, "[data-testid=desktop-sidebar]")
+        assert nav["width"] <= 64
+    chat = _box(page, "[data-testid=live-chat]")
+    assert chat["x"] >= box["x"] + box["width"] - 1
+    send = _box(page, "[data-testid=live-chat-send]")
+    assert send["y"] + send["height"] <= chat["y"] + chat["height"] + 2
+    assert send["y"] >= chat["y"] + chat["height"] * 0.5
+    chip = page.locator("[data-testid=stack-look-chip]")
+    chip_box = _box(page, "[data-testid=stack-look-chip]")
+    assert chip_box["x"] + chip_box["width"] <= width
+    title = chip.get_attribute("title") or ""
+    assert title.startswith("Stretch set by host")
+    style = chip.evaluate(
+        """node => {
+          const css = getComputedStyle(node);
+          return { ellipsis: css.textOverflow, wrap: css.whiteSpace, overflow: css.overflow };
+        }"""
     )
-    collapsed = _look_block(False, full, "", host=True)
-    expanded = _look_block(True, full, _sliders("1.15×", "1.15"), host=True)
-    guest = _look_block(False, full, "", host=False)
-    closed = _open_look(browser, tmp_path, collapsed)
+    assert style["ellipsis"] == "ellipsis" and style["wrap"] == "nowrap" and style["overflow"] in {"hidden", "clip"}
+    return box
+
+
+def test_the_real_live_room_keeps_the_picture_dominant(browser, tmp_path):
+    """The shipped StarboardLive tree, nav included, at 1024x768 and 1280x800."""
+    shots = _shot_dir(tmp_path)
+    bundle = _bundle_live_room(tmp_path)
+    html = _room_page(tmp_path, bundle)
+    host = _open_room(browser, html, 1024, 768, "host")
     try:
-        closed_stage = _box(closed, "[data-testid=live-stage]")
-        _assert_picture_dominates(closed)
-        _assert_chip_keeps_its_text(closed, full)
-        assert closed.locator("[data-testid=stack-look-sliders]").count() == 0
-        closed.screenshot(path=str(shots / "live-host-1024x768-chat-collapsed.png"))
+        collapsed = _assert_real_picture(host, 1024, 768)
+        assert host.locator("[data-testid=stack-look-sliders]").count() == 0
+        host.screenshot(path=str(shots / "live-host-1024x768-chat-collapsed.png"))
+        host.locator("[data-testid=stack-look-toggle]").click()
+        host.wait_for_selector("[data-testid=stack-look-sliders]")
+        opened = _assert_real_picture(host, 1024, 768)
+        assert abs(opened["width"] - collapsed["width"]) <= 2
+        assert abs(opened["height"] - collapsed["height"]) <= 2
+        drawer = _box(host, "[data-testid=stack-look-sliders]")
+        assert not _overlaps(drawer, opened)
+        host.screenshot(path=str(shots / "live-host-1024x768-chat-expanded.png"))
     finally:
-        closed.close()
-    page = _open_look(browser, tmp_path, expanded)
+        host.close()
+    wide = _open_room(browser, html, 1280, 800, "host")
     try:
-        _assert_image_inside(page, 1024, 768)
-        _assert_badge_sits_above_the_picture(page, 1024, 768)
-        _assert_picture_dominates(page)
-        _assert_chip_keeps_its_text(page, full)
-        open_stage = _box(page, "[data-testid=live-stage]")
-        assert abs(open_stage["width"] - closed_stage["width"]) <= 2
-        assert abs(open_stage["height"] - closed_stage["height"]) <= 2
-        send = _box(page, "#send")
-        assert send["y"] + send["height"] <= 768
-        assert send["x"] + send["width"] <= 1024
-        sliders = _box(page, "[data-testid=stack-look-sliders]")
-        assert sliders["height"] > 40
-        assert page.locator("[data-testid=stack-look-sliders] input").count() == 10
-        page.screenshot(path=str(shots / "live-host-1024x768-chat-expanded.png"))
+        _assert_real_picture(wide, 1280, 800)
+        wide.locator("[data-testid=stack-look-toggle]").click()
+        wide.wait_for_selector("[data-testid=stack-look-sliders]")
+        again = _assert_real_picture(wide, 1280, 800)
+        assert not _overlaps(_box(wide, "[data-testid=stack-look-sliders]"), again)
     finally:
-        page.close()
-    guest_page = _open_look(browser, tmp_path, guest)
+        wide.close()
+    guest = _open_room(browser, html, 1024, 768, "guest")
     try:
-        _assert_picture_dominates(guest_page)
-        _assert_chip_keeps_its_text(guest_page, full)
-        assert guest_page.locator("[data-testid=stack-look-sliders]").count() == 0
-        assert guest_page.locator("[data-testid=stack-look-toggle]").count() == 0
-        guest_page.screenshot(path=str(shots / "live-participant-1024x768-chip.png"))
+        _assert_real_picture(guest, 1024, 768)
+        assert guest.locator("[data-testid=stack-look-toggle]").count() == 0
+        assert guest.locator("[data-testid=stack-look-sliders]").count() == 0
+        guest.screenshot(path=str(shots / "live-participant-1024x768-chip.png"))
     finally:
-        guest_page.close()
+        guest.close()

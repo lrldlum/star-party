@@ -331,9 +331,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const channelOptions = unique(masters.filter((row) => (!personal.rig || row.rig === personal.rig) && (!personal.filter || row.filter === personal.filter)).map((row) => row.channel));
 
   return (
-    <main className={tab === "frames" ? "sb-page sb-live sb-frames-fill" : "sb-page sb-live"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
-      <header className="sb-live-head">
-        <div>
+    <main className={tab === "frames" ? "sb-page sb-live sb-live-fill sb-frames-fill" : "sb-page sb-live sb-live-fill"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
+      <header className="sb-live-head sb-live-chrome">
+        <div className="sb-live-title">
           <h1>{view.name} {closed ? <span className="sb-closed" data-testid="party-closed-label">Closed</span> : live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>
           {closed ? (
             <p data-testid="party-closed-state">
@@ -344,15 +344,33 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             </p>
           ) : <p>{view.title}{revision != null ? ` · v${revision}` : ""}{stale ? " · preview is stale" : ""}</p>}
         </div>
-        <div className="sb-live-actions">
-          <span className="sb-chip">{view.onlineLabel} online</span>
-          {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
-          {host && <button type="button" className="sb-button" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
-          {host && <button type="button" className="sb-button sb-primary" onClick={() => void sendInvite()}>Invite</button>}
-          <Link className="sb-button" href="/asiair">Add subs</Link>
-          <button type="button" className="sb-button" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>
-          <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
-          <button type="button" className="sb-button" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>Chat</button>
+        <div className="sb-live-bar">
+          <div className="sb-live-tabs" role="tablist">
+            {TABS.map((item) => (
+              <button key={item} type="button" role="tab" aria-selected={tab === item} data-testid={`live-tab-${item}`} className="sb-button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
+            ))}
+          </div>
+          <div className="sb-live-tools">
+            {(["global", "personal", "coverage"] as const).map((item) => (
+              <button key={item} type="button" className="sb-button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
+            ))}
+            <button type="button" className="sb-button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
+            <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
+          </div>
+          <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>Chat</button>
+          <details className="sb-live-more">
+            <summary className="sb-button" data-testid="live-more">More</summary>
+            <div className="sb-live-more-panel">
+              <span className="sb-chip">{view.onlineLabel} online</span>
+              {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
+              {host && <button type="button" className="sb-button" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
+              {host && <button type="button" className="sb-button sb-primary" onClick={() => void sendInvite()}>Invite</button>}
+              <Link className="sb-button" href="/asiair">Add subs</Link>
+              <button type="button" className="sb-button" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>
+              <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
+              <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+            </div>
+          </details>
         </div>
       </header>
       {invite && <p role="status">{invite}</p>}
@@ -368,20 +386,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           </div>
         </div>
       )}
-      <div className="sb-live-tabs" role="tablist">
-        {TABS.map((item) => (
-          <button key={item} type="button" role="tab" aria-selected={tab === item} data-testid={`live-tab-${item}`} className="sb-button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
-        ))}
-      </div>
-      <div className="sb-live-tools">
-        {(["global", "personal", "coverage"] as const).map((item) => (
-          <button key={item} type="button" className="sb-button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
-        ))}
-        <button type="button" className="sb-button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
-        <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
-        <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
-        {stackView === "personal" && (
-          <>
+      {stackView === "personal" && (
+        <div className="sb-live-tools sb-live-picks">
             <select aria-label="Rig" value={personal.rig} onChange={(event) => setPersonal({ ...personal, rig: event.target.value, filter: "", channel: "" })}>
               <option value="">Rig</option>
               {rigOptions.map((option) => <option key={option}>{option}</option>)}
@@ -394,9 +400,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               <option value="">Channel</option>
               {channelOptions.map((option) => <option key={option}>{option}</option>)}
             </select>
-          </>
-        )}
-      </div>
+        </div>
+      )}
       {banner && <p role="status">{banner}</p>}
       {error && <p role="alert">{error}</p>}
       {tab === "frames" && (
@@ -423,10 +428,10 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <article><h2>Storage</h2><p>{view.storage.line || "—"}</p></article>
           </div>}
           {(tab === "dashboard" || tab === "frames") && (
-            <div ref={stage} className={tab === "frames" ? "sb-live-stage sb-frames-picture" : "sb-live-stage"} data-testid="live-stage" onPointerMove={onDrag}>
+            <div ref={stage} className="sb-live-stage sb-frames-picture" data-testid="live-stage" onPointerMove={onDrag}>
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
-                  <img src={imageUrl} alt="Live stack" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
+                  <img src={imageUrl} alt="Live stack" data-testid="live-image" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
                   {showFrames && field && sky?.center && (
                     <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!showFrames}>
                       {frames.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
@@ -489,7 +494,7 @@ function ChatPanel({ messages, draft, setDraft, send }: { messages: ChatMessage[
       <form onSubmit={send}>
         <label htmlFor="sb-chat">Message</label>
         <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} />
-        <button className="sb-button sb-primary" type="submit">Send</button>
+        <button className="sb-button sb-primary" type="submit" data-testid="live-chat-send">Send</button>
       </form>
     </aside>
   );

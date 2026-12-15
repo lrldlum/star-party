@@ -522,7 +522,16 @@ html.night [data-testid="calibration-save"] > * { color: var(--sb-on-primary) !i
 .sb-frames-stack .sb-live-chat { flex: 0 0 auto; display: flex; flex-direction: column; max-height: none; overflow: hidden; }
 .sb-frames-stack .sb-live-chat ul { flex: 0 1 auto; max-height: 4.5rem; overflow: auto; }
 .sb-frames-stack .sb-live-chat form { flex: 0 0 auto; }
-.sb-frames-side .sb-live-chat { max-height: none; height: 100%; }
+.sb-frames-side .sb-live-chat {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.sb-frames-side .sb-live-chat ul { flex: 1 1 auto; max-height: none; min-height: 0; }
+.sb-frames-side .sb-live-chat form { flex: 0 0 auto; margin-top: auto; }
 .sb-live-chat form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; min-width: 0; }
 .sb-live-chat form label { grid-column: 1 / -1; }
 .sb-live-chat ul, .sb-sky-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 36vh; overflow: auto; }
@@ -591,18 +600,96 @@ html.night [data-testid="calibration-save"] > * { color: var(--sb-on-primary) !i
   font-size: 12px;
   line-height: 28px;
 }
+html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
+#root:has(.sb-live) { height: 100%; display: flex; min-height: 0; }
+#root:has(.sb-live) > .sb-live-fill { flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; max-height: 100%; }
 .sb-look-drawer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 4px);
+  position: fixed;
   z-index: 6;
-  max-height: 220px;
+  top: 96px;
+  right: 12px;
+  width: 246px;
+  bottom: 12px;
+  max-height: none;
   overflow: auto;
   padding: 8px;
   background: var(--sb-panel);
   border: 1px solid var(--sb-border);
   border-radius: var(--sb-radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.sb-live-chrome { align-items: center; }
+.sb-live-title { flex: 0 1 auto; min-width: 0; }
+.sb-live-title h1 { font-size: 22px; }
+.sb-live-title p { display: none; }
+.sb-live-title [data-testid="party-closed-state"] { display: block; }
+.sb-live-bar, .sb-live-more-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sb-live-more { position: relative; }
+.sb-live-more > summary { list-style: none; cursor: pointer; }
+.sb-live-more > summary::-webkit-details-marker { display: none; }
+.sb-live-more-panel {
+  position: absolute;
+  z-index: 7;
+  top: calc(100% + 4px);
+  right: 0;
+  width: max-content;
+  max-width: 280px;
+  padding: 8px;
+  background: var(--sb-panel);
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+}
+@media (max-width: 1100px) {
+  #root:has(.sb-live) { --sb-sidebar: 56px; }
+  #root:has(.sb-live) .sb-nav {
+    width: 56px;
+    padding: 12px 6px;
+    align-items: center;
+  }
+  #root:has(.sb-live) .sb-nav .sb-brand strong,
+  #root:has(.sb-live) .sb-nav a span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  #root:has(.sb-live) .sb-nav a { justify-content: center; min-height: 40px; padding: 8px; }
+  #root:has(.sb-live) .sb-live-fill {
+    flex: 1;
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  #root:has(.sb-live) .sb-live-chrome { max-height: 90px; overflow: hidden; gap: 6px; }
+  #root:has(.sb-live) .sb-live-kpis,
+  #root:has(.sb-live) .sb-live-rows { display: none; }
+  #root:has(.sb-live) .sb-live-layout.sb-frames-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 270px;
+    align-items: stretch;
+    flex: 1;
+    min-height: 0;
+  }
+  #root:has(.sb-live) .sb-frames-side .sb-live-chat {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: none;
+    min-height: 0;
+    overflow: hidden;
+  }
+  #root:has(.sb-live) .sb-frames-side .sb-live-chat ul { flex: 1 1 auto; max-height: none; min-height: 0; }
+  #root:has(.sb-live) .sb-frames-side .sb-live-chat form { flex: 0 0 auto; margin-top: auto; }
+  #root:has(.sb-live) .sb-button,
+  #root:has(.sb-live) .sb-chip { min-height: 32px; }
 }
 .sb-look-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin-top: 4px; }
 .sb-look-grid label { display: grid; grid-template-columns: minmax(0, 1fr) 42px minmax(48px, 1.2fr); gap: 0 6px; align-items: center; font-size: 12px; min-width: 0; min-height: 22px; }
