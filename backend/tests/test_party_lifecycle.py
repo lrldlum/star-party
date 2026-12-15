@@ -1,7 +1,9 @@
 """Close a party, keep its data, stop ingest, and reopen an idle one within 7 days."""
 from __future__ import annotations
 
-from datetime import timedelta
+import os
+import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -9,9 +11,11 @@ from fastapi import HTTPException
 from app.models import Nomination, Party, PartyMember, PartyMessage, Target, User, Vote, utcnow
 from app.party_logic import (
     auto_end_if_idle,
+    can_reopen,
     resolve_ingest_party,
     sweep_idle_parties,
 )
+from app.utc_time import as_utc, epoch
 from test_party_multi import env  # noqa: F401
 
 
@@ -185,3 +189,42 @@ def test_the_host_chooses_the_party_the_asiair_feeds(env):
         assert resolve_ingest_party(db, justin.id).id == second["id"]
     denied = client.post(f"/api/parties/{second['id']}/ingest", headers=auth["Amy"])
     assert denied.status_code == 403
+
+
+def test_idle_close_and_reopen_stay_on_utc_in_new_york(env):
+    """Naive database times are UTC. America/New_York must not shrink the idle gap or the reopen window."""
+    client, _old, auth, Session, _stacks = env
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = "America/New_York"
+    time.tzset()
+    try:
+        now = datetime(2026, 12, 14, 8, 0, tzinfo=timezone.utc)
+        started = (now - timedelta(hours=25)).replace(tzinfo=None)
+        assert epoch(started) == (now - timedelta(hours=25)).timestamp()
+        assert started.timestamp() == epoch(started) + 5 * 3600
+        party = _create(client, auth, name="Eastern idle")
+        with Session() as db:
+            row = db.get(Party, party["id"])
+            row.created_at = started
+            row.activity_at = None
+            assert auto_end_if_idle(db, row, {}, now) is True
+            assert row.close_reason == "inactivity"
+            assert as_utc(row.closed_at) == now
+            assert epoch(row.closed_at) == now.timestamp()
+        shown = client.get(f"/api/parties/{party['id']}", headers=auth["Justin"]).json()["party"]
+        assert shown["closed_at"].startswith("2026-12-14T08:00:00")
+        with Session() as db:
+            row = db.get(Party, party["id"])
+            row.closed_at = (now - timedelta(days=6)).replace(tzinfo=None)
+            db.commit()
+            assert can_reopen(db.get(Party, party["id"]), now) is True
+            row = db.get(Party, party["id"])
+            row.closed_at = (now - timedelta(days=7, hours=1)).replace(tzinfo=None)
+            db.commit()
+            assert can_reopen(db.get(Party, party["id"]), now) is False
+    finally:
+        if previous is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()

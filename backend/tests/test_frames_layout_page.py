@@ -47,7 +47,7 @@ PAGE = """<!doctype html>
   </div>
   <div class="sb-live-layout {layout}">
     <section class="sb-frames-main">
-      <div class="sb-live-stage sb-frames-picture" data-testid="live-stage"><div class="sb-live-transform"><div class="stack-standin"></div></div></div>
+      <div class="sb-live-stage sb-frames-picture" data-testid="live-stage"><div class="sb-live-transform"><img data-testid="live-image" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2400' height='3600'%3E%3Crect width='100%25' height='100%25' fill='%23102033'/%3E%3C/svg%3E" /></div></div>
       {bottom}
     </section>
     {side}
@@ -109,6 +109,7 @@ def test_full_frames_page_keeps_send_inside_1024(browser, tmp_path, height):
         assert _box(page, "[data-testid=live-tools]")["height"] > 0
         assert page.locator("[aria-label=Filter]").count() == 1
         _assert_badge_sits_above_the_picture(page, 1024, height)
+        _assert_image_inside(page, 1024, height)
     finally:
         page.close()
 
@@ -123,6 +124,7 @@ def test_frames_picture_dominates_at_1920(browser, tmp_path):
         assert send["x"] + send["width"] <= 1920
         assert stage["x"] + stage["width"] <= send["x"]
         _assert_badge_sits_above_the_picture(page, 1920, 1080)
+        _assert_image_inside(page, 1920, 1080)
     finally:
         page.close()
 
@@ -176,6 +178,19 @@ def test_close_confirm_and_closed_state_fit_at_1024(browser, tmp_path):
         page.close()
 
 
+def _assert_image_inside(page, width: int, height: int) -> None:
+    stage = _box(page, "[data-testid=live-stage]")
+    image = _box(page, "[data-testid=live-image]")
+    assert image["width"] > 8 and image["height"] > 8
+    assert image["x"] >= stage["x"] - 1
+    assert image["y"] >= stage["y"] - 1
+    assert image["x"] + image["width"] <= stage["x"] + stage["width"] + 1
+    assert image["y"] + image["height"] <= stage["y"] + stage["height"] + 1
+    assert image["x"] >= -1 and image["y"] >= -1
+    assert image["x"] + image["width"] <= width + 1
+    assert image["y"] + image["height"] <= height + 1
+
+
 def _assert_badge_sits_above_the_picture(page, width: int, height: int) -> None:
     """The saved-pick bar and the coordinates warning sit above the picture and inside the window."""
     bar = _box(page, "[data-testid=starboard-saved-picks]")
@@ -188,3 +203,27 @@ def _assert_badge_sits_above_the_picture(page, width: int, height: int) -> None:
     assert warn["x"] >= 0 and warn["x"] + warn["width"] <= width
     assert bar["y"] + bar["height"] <= height
     assert warn["y"] >= bar["y"]
+
+
+@pytest.mark.parametrize(
+    "width,height,mode",
+    [
+        (1024, 768, "bottom"),
+        (1024, 700, "bottom"),
+        (1920, 1080, "side"),
+        (1024, 768, "none"),
+        (1024, 700, "none"),
+        (1920, 1080, "none"),
+    ],
+)
+def test_live_image_stays_inside_the_stage_with_chat_open_or_collapsed(browser, tmp_path, width, height, mode):
+    page = _open(browser, tmp_path, width, height, mode)
+    try:
+        _assert_image_inside(page, width, height)
+        _assert_badge_sits_above_the_picture(page, width, height)
+        if mode != "none":
+            send = _box(page, "#send")
+            assert send["y"] + send["height"] <= height
+            assert send["x"] >= 0 and send["x"] + send["width"] <= width
+    finally:
+        page.close()

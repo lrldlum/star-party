@@ -381,9 +381,9 @@ def _night_label() -> str:
 
 def _as_utc(moment: datetime | None) -> datetime | None:
     """SQLite returns naive datetimes. The clock is aware. Compare them as UTC."""
-    if moment is None or moment.tzinfo is not None:
-        return moment
-    return moment.replace(tzinfo=timezone.utc)
+    from .utc_time import as_utc
+
+    return as_utc(moment)
 
 
 def maybe_close_voting(db: Session, party: Party) -> Party:
@@ -678,13 +678,9 @@ _member_activity_cache: dict[str, tuple[int, dict]] = {}
 
 
 def _parse_ts(v) -> datetime | None:
-    if not v:
-        return None
-    try:
-        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    from .utc_time import parse_utc
+
+    return parse_utc(v) if v else None
 
 
 def engine_member_activity(party_id: int) -> dict[str, dict]:

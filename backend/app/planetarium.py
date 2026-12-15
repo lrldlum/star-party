@@ -230,9 +230,9 @@ def coarse_site(lat: float | None, lon: float | None) -> dict:
 
 
 def _aware(moment: datetime) -> datetime:
-    if moment.tzinfo is None:
-        return moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
+    from app.utc_time import as_utc
+
+    return as_utc(moment).astimezone(timezone.utc)
 
 
 @lru_cache(maxsize=8)

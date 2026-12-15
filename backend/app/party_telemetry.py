@@ -454,15 +454,9 @@ def _rate(accepted: int, received: int) -> float | None:
 
 
 def _parse_ts(value) -> datetime | None:
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
+    from app.utc_time import parse_utc
+
+    return parse_utc(value)
 
 
 def _stamp(when: datetime | None) -> str | None:

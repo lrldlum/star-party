@@ -1682,18 +1682,10 @@ def _redeem(state: HostState, token: str, device_name: str, *, presented: str | 
 
 
 def _party_epoch(value) -> float | None:
-    """Party start as a UTC epoch.
+    """Party start as a UTC epoch. Naive database values are UTC, not local time."""
+    from app.utc_time import epoch
 
-    A naive datetime from SQLite is UTC. Reading it with ``timestamp()`` would treat it as local
-    time and, in America/New_York, move the start five hours forward so frames taken after the
-    real start were skipped.
-    """
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    from host.core.invite_store import _epoch
-    return _epoch(value)
+    return epoch(value)
 
 
 def _stamp_party_start(state: HostState) -> None:

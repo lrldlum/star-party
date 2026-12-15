@@ -27,7 +27,7 @@ ManifestDPIAware true
   !define INSTALLROOT "$LOCALAPPDATA\StarParty"
   !define OUTNAME "StarPartySetup.exe"
 !endif
-!define APPVERSION "1.0.2.1"
+!define APPVERSION "1.0.2.2"
 
 Name "${APPNAME}"
 OutFile "${OUTNAME}"
@@ -145,6 +145,7 @@ Section "Uninstall"
       MessageBox MB_YESNO|MB_DEFBUTTON2 "Delete Star Party Test data (about 3 GB) in $LOCALAPPDATA\StarPartyTestData?$\n$\nNo keeps it." IDYES test_data_delete IDNO test_data_keep
     test_data_delete:
       RMDir /r "$LOCALAPPDATA\StarPartyTestData"
+      RMDir /r "$APPDATA\Star Party Test"
     test_data_keep:
   !endif
   RMDir /r "$INSTDIR"

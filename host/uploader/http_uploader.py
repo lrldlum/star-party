@@ -112,12 +112,10 @@ def _rank(frame_type: str) -> int:
 
 
 def _expired(expires_at: str, now: float) -> bool:
-    if not expires_at:
-        return False
-    try:
-        text = expires_at.replace("Z", "+00:00")
-        stamp = __import__("datetime").datetime.fromisoformat(text).timestamp()
-    except ValueError:
+    from app.utc_time import epoch
+
+    stamp = epoch(expires_at)
+    if stamp is None:
         return False
     return stamp <= now
 

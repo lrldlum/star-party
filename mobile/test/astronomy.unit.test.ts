@@ -63,7 +63,8 @@ test("view switching, fallback, revisions and calibration badges", () => {
   const now = new Date("2026-06-21T00:00:00Z");
   assert.equal(telemetryStale({ age_s: 121, updated_at: now.toISOString() }, now), true);
   assert.equal(telemetryStale({ age_s: 10, updated_at: now.toISOString() }, now), false);
-  assert.deepEqual(calibrationMarks({ flat: true, dark: true }, { active: true }), ["Auto-calibrated", "Real calibration"]);
+  assert.deepEqual(calibrationMarks({ flat: true, dark: true }, { active: true }), ["Real calibration"]);
+  assert.deepEqual(calibrationMarks({}, { active: true }), []);
 });
 
 test("a centered field fills the image and a mosaic tiles around it", () => {
