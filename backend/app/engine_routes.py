@@ -154,11 +154,15 @@ CAL_KINDS = {"bias", "dark", "flat", "darkflat"}
 
 def stacks_root() -> Path:
     root = os.environ.get("STACKS_DIR")
-    if root:
-        return Path(root)
-    from .config import get_settings
+    if not root:
+        from .config import get_settings
 
-    return get_settings().data_dir / "stacks"
+        root = get_settings().data_dir / "stacks"
+    if os.name == "nt" and os.environ.get("HOST_MODE") == "1":
+        from host.core.local_paths import local_path
+
+        return local_path(Path(root))
+    return Path(root)
 
 
 def current_member(request: Request) -> dict:
@@ -236,8 +240,12 @@ def create_stack(body: CreateBody, who: dict = Depends(current_member)):
     _require_stack_officer(body.party_id, who.get("id"))
     stack_id = uuid.uuid4().hex[:12]
     try:
+        live = dict(body.live or {})
+        if body.party_id is not None and "defer_full_outputs" not in live:
+            # A party stack publishes the preview as each sub lands. The full master waits.
+            live["defer_full_outputs"] = True
         s = StackSession.create(stacks_root() / stack_id, name=body.name, session_id=stack_id,
-                                integration=body.integration, stretch=body.stretch, live=body.live,
+                                integration=body.integration, stretch=body.stretch, live=live,
                                 party_id=body.party_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
@@ -591,7 +599,8 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
     key = s.rig_key(who["id"], rig, (rig_snapshot_for(who, rig_id) or {}).get("rig_id") if rig_id else None)
     if flush_calibration(stack_id, who["id"], key):  # frames still waiting for a master rebuild calibrate this light
         s = _open(stack_id)  # re-read the manifest the rebuild just updated
-    with tempfile.TemporaryDirectory() as tmp:
+    staging = s.root if os.name == "nt" and os.environ.get("HOST_MODE") == "1" else None
+    with tempfile.TemporaryDirectory(dir=staging) as tmp:
         path = Path(tmp) / "sub.fits"
         budget = _host_budget()
         if budget is None:
@@ -618,8 +627,9 @@ def _ingest_sync_body(stack_id: str, file: UploadFile, rig: str, rig_id: int | N
         try:
             _schedule_live(stack_id, rec["id"], pending_key)
         finally:
-            # The restack must be queued even when the live view is skipped or its thread never starts.
-            _schedule_integrate(stack_id, rec["id"])
+            # The full master waits when this party only publishes the preview per sub.
+            if not _open(stack_id)._defer_full_products():
+                _schedule_integrate(stack_id, rec["id"])
     if rec.get("status") not in {"failed", "rejected"} and not rec.get("duplicate"):
         from host.core.ingest import note_guest_frame
         note_guest_frame(who)
@@ -1176,7 +1186,8 @@ def _live_worker(stack_id: str) -> None:
             # Skipped, failed, or finished: this light must not stay in progress.
             _last_light_at[stack_id] = _time.monotonic()
             _clear_pending(stack_id, digest)
-        _schedule_integrate(stack_id, sid)  # full-resolution master later, when no light is waiting
+        if not _open(stack_id)._defer_full_products():
+            _schedule_integrate(stack_id, sid)  # full-resolution master later, when no light is waiting
 
 
 def refresh_live_looks(limit: int | None = None) -> int:
@@ -1414,14 +1425,20 @@ def _integrate_worker(stack_id: str) -> None:
                 with heavy.slot(f"integrate {stack_id}", key=("integrate", stack_id)), _lock(stack_id):
                     preempt.check()
                     s = _open(stack_id)
-                    if sid == "*":  # every channel (group exclude / include)
+                    if s._defer_full_products():
+                        # Preview and the running accumulator already landed with the sub.
+                        # master.fits, the 16-bit PNG and the TIFF wait for the end of the
+                        # night or POST /integrate.
+                        s = None
+                    elif sid == "*":  # every channel (group exclude / include)
                         if s.accepted_ids() or party_accumulator_enabled():
                             s.integrate()
                     else:
                         sub = s.m["subs"].get(sid)
                         if sub and sub["status"] == "accepted":
                             s.integrate(channel=s._channel(sub))
-            _notify_party(stack_id, "stack")
+            if s is not None:
+                _notify_party(stack_id, "stack")
             with _integrate_state_lock:
                 st["fails"] = 0
         except preempt.Preempted:

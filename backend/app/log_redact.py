@@ -65,8 +65,17 @@ def configure_app_logging() -> None:
     app_log = logging.getLogger("stacktogether")
     level = os.environ.get("LOG_LEVEL", "INFO").upper()
     app_log.setLevel(getattr(logging, level, logging.INFO))
-    if any(getattr(h, "_stacktogether", False) for h in app_log.handlers):
-        return
+    for existing in app_log.handlers:
+        if getattr(existing, "_stacktogether", False):
+            # Capture and desktop launchers can replace stderr after import.
+            # setStream flushes the old stream, which may already be closed.
+            if existing.stream is not sys.stderr:
+                existing.acquire()
+                try:
+                    existing.stream = sys.stderr
+                finally:
+                    existing.release()
+            return
     h = logging.StreamHandler(sys.stderr)
     h._stacktogether = True
     h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))

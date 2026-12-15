@@ -28,9 +28,13 @@ def load_asiair(
         return StubAsiairSource()
     try:
         create_source = _import_asiair()
-        return create_source(
+        source = create_source(
             (config or {}).get("asiair") or {}, platform, Path(data_dir), Path(root)
         )
+        from host.asiair.locate_live import attach_locator
+
+        attach_locator(source)
+        return source
     except (ImportError, NotImplementedError) as exc:
         log.error(
             "ASIAIR library did not load (%s: %s). Star Party will not pull frames.",

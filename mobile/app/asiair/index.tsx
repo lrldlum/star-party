@@ -14,6 +14,8 @@ import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
 import { colors, font } from "../../src/theme";
+import { isDesktopHostShell } from "../../src/hosting";
+import { WindowsEquipment } from "../../src/asiair/WindowsEquipment";
 import { withV5 } from "../../src/v5/withV5";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
@@ -244,7 +246,7 @@ function ConnectStep({ initialHost }: { initialHost: string }) {
         <Text style={styles.ghostText}>Open Wi-Fi settings</Text>
       </Pressable>
       <Text style={styles.label}>ASIAIR address (only if it is not found)</Text>
-      <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="10.0.0.1 or 192.168.1.40" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
+      <TextInput style={styles.input} autoCapitalize="none" keyboardType="numbers-and-punctuation" placeholder="192.0.2.10 or 198.51.100.20" placeholderTextColor={colors.muted} value={manual} onChangeText={setManual} testID="asiair-address" />
       <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-asiair">
         {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my ASIAIR</Text>}
       </Pressable>
@@ -357,4 +359,15 @@ const nav = {
   btn: { flex: 1, marginTop: 0 },
 };
 
-export default withV5(UploadWizard, { art: "app" });
+function AsiairIndex() {
+  const { party } = useLocalSearchParams<{ party?: string }>();
+  const navigation = useNavigation();
+  const equipment = isDesktopHostShell() && !party;
+  useLayoutEffect(() => {
+    navigation.setOptions({ title: equipment ? "My Equipment" : "Upload from ASIAIR" });
+  }, [navigation, equipment]);
+  // Party uploads keep the wizard. The desktop sidebar's My Equipment screen is native.
+  return equipment ? <WindowsEquipment /> : <UploadWizard />;
+}
+
+export default withV5(AsiairIndex, { art: "app" });

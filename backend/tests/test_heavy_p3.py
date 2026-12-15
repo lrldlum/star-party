@@ -110,13 +110,17 @@ def test_no_cgroup_falls_back_to_meminfo(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------ P3-4: logging + box-local counters
-def test_deferral_is_logged_and_counted(short_memory, capfd):
+def test_deferral_is_logged_and_counted(short_memory, capfd, monkeypatch):
+    import io
     import logging
 
     from app.log_redact import configure_app_logging
 
-    configure_app_logging()
-    configure_app_logging()  # idempotent: one handler
+    # Reproduce app startup before the current stderr capture was installed.
+    with monkeypatch.context() as startup:
+        startup.setattr("sys.stderr", io.StringIO())
+        configure_app_logging()
+    configure_app_logging()  # idempotent: one handler, current stream
     lg = logging.getLogger("stacktogether")
     assert sum(1 for h in lg.handlers if getattr(h, "_stacktogether", False)) == 1
     before = heavy.stats["deferred_by_kind"].get("recalibrate", 0)

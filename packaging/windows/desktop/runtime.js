@@ -37,12 +37,71 @@ function winLongPath(filePath, platform) {
   return "\\\\?\\" + (full.startsWith("\\\\") ? "UNC\\" + full.slice(2) : full);
 }
 
-const MISSING_RUNTIME =
-  "Star Party could not find the host on this PC.\n\n" +
-  "It looks for:\n" +
-  DEFAULT_RUNTIME + "\n\n" +
-  "That folder needs python\\pythonw.exe and launch_host.py (the package already on this laptop). " +
-  "This installer does not include the Python runtime or CUDA. Unzip that package there, then open Star Party again.";
+function missingRuntime(candidates) {
+  return "Star Party could not find the host on this PC.\n\n" +
+    "Folders checked\n" + candidates.join("\n") + "\n\n" +
+    "The host folder needs launch_host.py and python\\pythonw.exe or python\\python.exe. " +
+    "This installer does not include the Python runtime or CUDA. Unzip the host package there, then open Star Party again.";
+}
+
+function hostPath(file) {
+  return String(file || "").replace(/[\\/]+/g, nodePath.sep);
+}
+
+function skipRuntimeDir(relParts) {
+  const name = String(relParts[relParts.length - 1] || "").toLowerCase();
+  if (!PRESERVE_DIRS.has(name)) return false;
+  const lower = relParts.map((part) => String(part).toLowerCase());
+  // Package data under python\\Lib\\site-packages must be copied. The skip list is only the
+  // runtime's own frame folders, at the top and under app/ or home/.
+  if (lower.includes("python") || lower.includes("site-packages")) return false;
+  if (relParts.length === 1) return true;
+  const head = lower[0];
+  return head === "app" || head === "home";
+}
+
+function copyRuntimeTree(from, to, relParts) {
+  const srcRoot = hostPath(from);
+  const destRoot = hostPath(to);
+  fs.mkdirSync(destRoot, { recursive: true });
+  const prefix = relParts || [];
+  for (const name of fs.readdirSync(srcRoot)) {
+    const rel = prefix.concat(name);
+    if (skipRuntimeDir(rel)) continue;
+    const abs = nodePath.join(srcRoot, name);
+    const dest = nodePath.join(destRoot, name);
+    if (fs.statSync(abs).isDirectory()) copyRuntimeTree(abs, dest, rel);
+    else fs.copyFileSync(abs, dest);
+  }
+}
+
+function seedRuntime(destination, donors, exists, copy) {
+  if (findRuntime([destination], exists)) return String(destination).replace(/[\\/]+$/, "").replace(/\//g, "\\");
+  const donor = findRuntime(donors || [], exists);
+  if (!donor || donor.replace(/\//g, "\\").toLowerCase() === String(destination).replace(/\//g, "\\").toLowerCase()) return null;
+  (copy || copyRuntimeTree)(donor, destination);
+  return findRuntime([destination], exists);
+}
+
+function lookupRuntime(env, runtimeFile, exists, options) {
+  const plan = isolationPlan(env);
+  const folders = runtimeCandidates({
+    envRuntime: plan.env.STARPARTY_RUNTIME,
+    runtimeFile,
+    isolated: plan.isolated,
+  });
+  let dir = findRuntime(folders, exists);
+  const copy = options && options.copy;
+  if (!dir && copy && folders[0]) {
+    const donors = [];
+    if (options.bundled) donors.push(options.bundled);
+    if (plan.isolated) donors.push(...runtimeCandidates({ runtimeFile, isolated: false }));
+    dir = seedRuntime(folders[0], donors, exists, copy);
+  }
+  return { dir, message: dir ? "" : missingRuntime(folders) };
+}
+
+const MISSING_RUNTIME = missingRuntime([DEFAULT_RUNTIME]);
 
 const OLD_HOST =
   "Star Party Host is already running from the older launcher, so this window cannot show the iPhone app yet. " +
@@ -54,12 +113,57 @@ function joinWin(dir, ...parts) {
   return [root, ...parts].join("\\");
 }
 
-function runtimeCandidates({ envRuntime, runtimeFile } = {}) {
+function runtimeCandidates({ envRuntime, runtimeFile, isolated } = {}) {
   const list = [];
   if (envRuntime && String(envRuntime).trim()) list.push(String(envRuntime).trim());
-  if (runtimeFile && String(runtimeFile).trim()) list.push(String(runtimeFile).trim());
-  list.push(DEFAULT_RUNTIME);
+  if (!isolated && runtimeFile && String(runtimeFile).trim()) list.push(String(runtimeFile).trim());
+  // A test copy must not fall through to the installed package and copy files over it.
+  if (!isolated) list.push(DEFAULT_RUNTIME);
   return list;
+}
+
+function joinData(dir, name) {
+  const root = String(dir || "").replace(/[\\/]+$/, "");
+  return root + "\\" + name;
+}
+
+function installation(testBuild, env, local, appId) {
+  if (!testBuild) return { name: "Star Party", id: appId, env };
+  // Only the QA data root may redirect the Test build's writable paths.
+  const root = String(env.STARPARTY_USER_DATA || "").trim();
+  const settings = {
+    ...env,
+    STARPARTY_USER_DATA: root || nodePath.win32.join(local, "StarPartyTestData"),
+    STARPARTY_HOME: "",
+    STARPARTY_RUNTIME: "",
+    STARPARTY_PORT: root ? env.STARPARTY_PORT : "0",
+  };
+  return { name: "Star Party Test", id: appId + ".test", env: isolationPlan(settings).env };
+}
+
+function isolationPlan(env) {
+  const source = env || {};
+  const userData = String(source.STARPARTY_USER_DATA || "").trim();
+  if (!userData) return { isolated: false, ok: true, env: { ...source } };
+  const home = String(source.STARPARTY_HOME || "").trim() || joinData(userData, "home");
+  const runtimeDir = String(source.STARPARTY_RUNTIME || "").trim() || joinData(userData, "runtime");
+  if (!home || !runtimeDir) {
+    return {
+      isolated: true,
+      ok: false,
+      message: "This test copy set STARPARTY_USER_DATA but has no home or runtime folder. "
+        + "Leave STARPARTY_HOME and STARPARTY_RUNTIME unset so they are created under that folder, or set both.",
+    };
+  }
+  const next = {
+    ...source,
+    STARPARTY_USER_DATA: userData,
+    STARPARTY_HOME: home,
+    STARPARTY_RUNTIME: runtimeDir,
+  };
+  // Port 0 is an ephemeral port. A test copy must not attach to the real host on 8741.
+  if (!String(source.STARPARTY_PORT || "").trim()) next.STARPARTY_PORT = "0";
+  return { isolated: true, ok: true, userData, home, runtime: runtimeDir, env: next };
 }
 
 function findRuntime(candidates, exists) {
@@ -356,8 +460,13 @@ module.exports = {
   DEFAULT_RUNTIME,
   OVERLAY_FILES,
   MISSING_RUNTIME,
+  lookupRuntime,
+  seedRuntime,
+  copyRuntimeTree,
   OLD_HOST,
   joinWin,
+  installation,
+  isolationPlan,
   runtimeCandidates,
   findRuntime,
   hostLaunchSpec,

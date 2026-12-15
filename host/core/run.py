@@ -21,6 +21,7 @@ from pathlib import Path
 
 from host.core.config import load_config
 from host.core.log import configure_host_log
+from host.core.local_paths import local_path
 from host.core.ports import PortError, bind_host_socket, chosen_port, port_fallback_enabled, resolve_port
 from host.core.secrets import SecretError, load_or_create_secrets
 from host.platform import get_platform
@@ -133,8 +134,8 @@ def _prepare(argv: list[str] | None):
     # Before the slow imports. A harness reads this instead of polling for a listener.
     publish_bound_port(port)
     data_dir = Path(config["data_dir"]) if config.get("data_dir") else root / "data"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    (data_dir / "db").mkdir(parents=True, exist_ok=True)
+    # Keep the Windows device prefix out of the SQLite URL (it contains ?).
+    (local_path(data_dir) / "db").mkdir(parents=True, exist_ok=True)
     os.environ["JWT_SECRET"] = secrets_data["jwt_secret"]
     os.environ["DATABASE_URL"] = "sqlite:///" + str((data_dir / "db" / "host.sqlite").resolve())
     os.environ["STORAGE_BACKEND"] = "local"
@@ -232,7 +233,7 @@ def _flush_spool(state) -> None:
     root = getattr(state, "data_dir", None)
     if root is None:
         return
-    spool = Path(root) / "spool"
+    spool = local_path(root) / "spool"
     if not spool.is_dir():
         return
     for path in spool.rglob("*"):
