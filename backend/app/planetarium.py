@@ -347,7 +347,23 @@ def stars(max_mag: float = 6.5, limit: int = 9000) -> list[dict]:
     return out
 
 
+def _catalog_record(ids, names, ra, dec, otype, size) -> dict | None:
+    try:
+        ra_f, dec_f = float(ra), float(dec)
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= ra_f < 360 and -90 <= dec_f <= 90):
+        return None
+    return {
+        "ids": [str(i) for i in ids] if isinstance(ids, list) else ([str(ids)] if ids else []),
+        "names": [str(n) for n in names] if isinstance(names, list) else [],
+        "ra": ra_f, "dec": dec_f, "type": str(otype or "object"),
+        "size_arcmin": float(size) if isinstance(size, (int, float)) else None,
+    }
+
+
 def _load_rows(path: Path) -> list[dict]:
+    """List rows from the planetarium snapshot, or dict rows from the offline catalog."""
     try:
         raw = json.loads(gzip.open(path, "rt").read())
     except (OSError, ValueError, json.JSONDecodeError):
@@ -357,21 +373,17 @@ def _load_rows(path: Path) -> list[dict]:
     if not isinstance(rows, list):
         return out
     for row in rows:
-        if not isinstance(row, (list, tuple)) or len(row) < 6:
-            continue
-        ids, names, ra, dec, otype, size = row[:6]
-        try:
-            ra_f, dec_f = float(ra), float(dec)
-        except (TypeError, ValueError):
-            continue
-        if not (0 <= ra_f < 360 and -90 <= dec_f <= 90):
-            continue
-        out.append({
-            "ids": [str(i) for i in ids] if isinstance(ids, list) else [str(ids)],
-            "names": [str(n) for n in names] if isinstance(names, list) else [],
-            "ra": ra_f, "dec": dec_f, "type": str(otype or "object"),
-            "size_arcmin": float(size) if isinstance(size, (int, float)) else None,
-        })
+        if isinstance(row, dict):
+            size = row.get("size_arcmin")
+            if size is None:
+                size = row.get("major_arcmin")
+            parsed = _catalog_record(row.get("ids"), row.get("names"), row.get("ra"), row.get("dec"), row.get("type"), size)
+        elif isinstance(row, (list, tuple)) and len(row) >= 6:
+            parsed = _catalog_record(*row[:6])
+        else:
+            parsed = None
+        if parsed:
+            out.append(parsed)
     return out
 
 

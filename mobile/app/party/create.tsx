@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Text } from "react-native";
 import { api } from "../../src/api";
+import { browserFileForm } from "../../src/asiair/uploadQueue";
 import { parseRaDec } from "../../src/coords";
 import { isDesktopHostShell } from "../../src/hosting";
 import { cleanName, NAME_MAX } from "../../src/partyName";
@@ -71,9 +72,7 @@ function CreateParty() {
     setError("");
     setResults(null);
     try {
-      const body = new FormData();
-      body.append("file", file);
-      const found = await api("/api/targets/from-header", { method: "POST", body });
+      const found = await api("/api/targets/from-header", { method: "POST", body: browserFileForm(file) });
       const card: TargetCard = found.catalog ?? {
         name: found.name, designation: null, aliases: [], common_name: null, ra: found.ra, dec: found.dec,
         type: null, size_arcmin: null, source: "coordinates",

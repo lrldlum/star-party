@@ -537,6 +537,13 @@ export function multipartFields(fields: Record<string, string>): FormData {
   return form;
 }
 
+/** A browser File for a small web upload. Native {uri} parts stay on the sender below. */
+export function browserFileForm(file: Blob, field = "file"): FormData {
+  const form = new FormData();
+  form.append(field, file);
+  return form;
+}
+
 export function httpSender(opts: {
   baseUrl: () => Promise<string> | string;
   headers?: () => Promise<Record<string, string>> | Record<string, string>;
