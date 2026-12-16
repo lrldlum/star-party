@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useState } from "react";
 import { Link } from "expo-router";
 import type { DashboardView } from "../dashboardModel";
-import { formatChatTime, sessionDataLabel } from "../dashboardModel";
+import { formatChatTime, goalLabel, sessionDataLabel } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
@@ -123,7 +123,7 @@ export function LiveDashboard({
         <h3>Integration by Filter</h3>
         {loading ? <p>Loading session stats.</p> : view.filters.length ? view.filters.map((row) => (
           <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
-            <b>{row.name}</b>
+            <b title={goalLabel(row.name).title}>{goalLabel(row.name).text}</b>
             <span>{row.goalHours ? `${hoursText(row.hoursNumber)} / ${hoursText(row.goalHours)}` : hoursText(row.hoursNumber)}</span>
             <em>{row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : ""}</em>
             <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />

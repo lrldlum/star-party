@@ -246,6 +246,9 @@ test("Test setup and removal require the exact directory suffix and clean only T
   assert.match(removal, /find \/I "~nsu"/);
   assert.match(removal, /ExecShell "" "\$SYSDIR\\cmd.exe"/);
   assert.match(removal, /SW_HIDE/);
+  assert.match(removal, /FileWrite \$R8 "exit\$\\r\$\\n"/);
+  assert.equal(/\/min/.test(nsi), false);
+  assert.equal(/\bstart\s+""/.test(nsi), false);
   assert.equal(/rmdir "\$EXEDIR"/.test(removal), false);
   assert.equal(/Delete \/REBOOTOK "\$EXEPATH"/.test(removal), false);
 });

@@ -127,7 +127,14 @@ export async function api(path: string, options: { method?: string } = {}) {
   }
   if (path.includes("/telemetry")) return telemetry();
   if (path.includes("/chat")) return { messages: dashFixture() ? [{ id: 1, body: "First light is in.", display_name: "North pier", created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString() }] : [{ id: 1, body: "First note", display_name: "Amy" }] };
-  if (path.includes("/rigs")) return { rigs: [] };
+  if (path.includes("/rigs")) {
+    return dashFixture() ? {
+      rigs: [
+        { id: 11, name: "North pier", camera: { color: "mono" }, filter: { model: "L" } },
+        { id: 12, name: "Deck OSC", camera: { color: "osc" } },
+      ],
+    } : { rigs: [] };
+  }
   if (path.includes("/parties/")) {
     const body = party();
     if (partyClosed) {

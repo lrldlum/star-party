@@ -27,7 +27,7 @@ ManifestDPIAware true
   !define INSTALLROOT "$LOCALAPPDATA\StarParty"
   !define OUTNAME "StarPartySetup.exe"
 !endif
-!define APPVERSION "1.0.3.2"
+!define APPVERSION "1.0.3.3"
 
 Name "${APPNAME}"
 OutFile "${OUTNAME}"
@@ -166,6 +166,7 @@ Section "Uninstall"
   FileWrite $R8 'rmdir /s /q "$EXEDIR" >nul 2>&1$\r$\n'
   FileWrite $R8 ":done$\r$\n"
   FileWrite $R8 'del /f /q "%~f0" >nul 2>&1$\r$\n'
+  FileWrite $R8 "exit$\r$\n"
   FileClose $R8
-  ExecShell "" "$SYSDIR\cmd.exe" '/c start "" /min "$TEMP\sp-uninst-cleanup.cmd"' SW_HIDE
+  ExecShell "" "$SYSDIR\cmd.exe" '/c "$TEMP\sp-uninst-cleanup.cmd"' SW_HIDE
 SectionEnd

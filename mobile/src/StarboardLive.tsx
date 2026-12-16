@@ -2,7 +2,7 @@ import { Link, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
-import { dashboardState, goalFields, liveTimeLabel, type TelemetryPayload } from "./dashboardModel";
+import { dashboardState, goalFields, goalLabel, liveTimeLabel, type TelemetryPayload } from "./dashboardModel";
 import { savedPickBadges } from "./calibrationStatus";
 import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
@@ -517,14 +517,18 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
             {myRigs.length ? myRigs.map((rig) => {
               const saved = (telemetry?.filter_goals || []).find((row) => String(row.rig_id) === String(rig.id))?.goals || {};
-              const rigFilters = [rig.filter?.model, rig.camera?.color === "osc" ? "OSC / no filter" : ""].filter((name): name is string => !!name);
-              const fields = goalFields(Object.keys(telemetry?.totals?.by_filter || {}), rigFilters, Object.keys(saved));
+              const shooting = (telemetry?.array || []).find((row) => String(row.rig_id) === String(rig.id))?.filter;
+              const rigFilters = [rig.filter?.model, shooting, rig.camera?.color === "osc" ? "OSC / no filter" : ""].filter((name): name is string => !!name && name !== "—");
+              const fields = goalFields(rigFilters, Object.keys(saved));
               return (
                 <form key={`${rig.id}:${fields.map((name) => saved[name] ?? "").join("|")}`} data-testid="filter-goals" onSubmit={(event) => { event.preventDefault(); void saveGoals(rig.id, event.currentTarget); }}>
                   <p>{rig.name || "Rig"} goals (hours)</p>
-                  {fields.map((name) => (
-                    <label key={name}>{name}<input name={name} inputMode="decimal" defaultValue={saved[name] ?? ""} aria-label={`${rig.name || "Rig"} ${name} goal hours`} /></label>
-                  ))}
+                  {fields.map((name) => {
+                    const label = goalLabel(name);
+                    return (
+                      <label key={name} title={label.title}>{label.text}<input name={name} inputMode="decimal" defaultValue={saved[name] ?? ""} aria-label={`${rig.name || "Rig"} ${name} goal hours`} /></label>
+                    );
+                  })}
                   <button type="submit">Save goals</button>
                 </form>
               );

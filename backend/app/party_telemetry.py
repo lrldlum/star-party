@@ -63,19 +63,28 @@ def imaging_limit_s(exposure_s: float | None) -> float:
     return max(base, 2.0 * exposure + UPLOAD_SLACK_S)
 
 
-def status_from_age(age_s: float | None, exposure_s: float | None = None) -> str:
+def status_from_age(age_s: float | None, exposure_s: float | None = None, *, queue_empty: bool = True) -> str:
+    """Imaging while the rig is still on cadence.
+
+    Once the last frame is older than its exposure plus the upload grace, an
+    empty queue is idle. Uploading stays only while something is still queued.
+    """
     if age_s is None:
         return "offline"
     imaging = imaging_limit_s(exposure_s)
+    exposure = _number(exposure_s)
+    past_frame = exposure is None or exposure <= 0 or age_s >= exposure + UPLOAD_SLACK_S
     uploading = max(float(UPLOADING_MAX_AGE_S), imaging + (UPLOADING_MAX_AGE_S - IMAGING_MAX_AGE_S))
     idle = max(float(IDLE_MAX_AGE_S), uploading + (IDLE_MAX_AGE_S - UPLOADING_MAX_AGE_S))
     if age_s < imaging:
         return "imaging"
+    if age_s >= idle:
+        return "offline"
+    if queue_empty and past_frame:
+        return "idle"
     if age_s < uploading:
         return "uploading"
-    if age_s < idle:
-        return "idle"
-    return "offline"
+    return "idle"
 
 
 def filter_bucket(header: dict | None) -> str:
@@ -403,7 +412,7 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
         "rig_id": rig_id,
         "rig_name": rig_name,
         "host": bool(mem.get("host")),
-        "status": status_from_age(_age(when, now), exposure),
+        "status": status_from_age(_age(when, now), exposure, queue_empty=_queue_empty(uploads)),
         "target": target,
         "filter": filt,
         "exposure_s": exposure,
@@ -603,6 +612,14 @@ def _upload_state(row: dict) -> str:
     if kind in {"failed", "rejected", "accepted"}:
         return kind
     return "processing"
+
+
+def _queue_empty(uploads: list[dict]) -> bool:
+    for row in uploads:
+        kind = str(row.get("status") or "").lower()
+        if kind in _QUEUED or kind in {"processing", "uploading"}:
+            return False
+    return True
 
 
 def _upload_progress(uploads: list[dict]) -> tuple[int | None, int]:

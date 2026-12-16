@@ -236,11 +236,20 @@ def test_filter_aliases_and_other_bucket():
     assert session["array"][0]["filter"] == "L"
 
 
+def test_an_empty_queue_is_idle_after_the_exposure_grace():
+    from app.party_telemetry import status_from_age
+
+    assert status_from_age(600, exposure_s=240, queue_empty=True) == "idle"
+    assert status_from_age(600, exposure_s=240, queue_empty=False) == "uploading"
+    assert status_from_age(10, exposure_s=300, queue_empty=True) == "imaging"
+
+
 def test_imaging_threshold_scales_with_exposure():
     from app.party_telemetry import build_session, status_from_age
 
     assert status_from_age(180, exposure_s=300) == "imaging"
-    assert status_from_age(180, exposure_s=30) == "uploading"
+    assert status_from_age(180, exposure_s=30) == "idle"
+    assert status_from_age(180, exposure_s=30, queue_empty=False) == "uploading"
     assert status_from_age(None, exposure_s=300) == "offline"
     now = datetime.now(timezone.utc).replace(microsecond=0)
     long_at = _iso(now - timedelta(seconds=180))
@@ -255,4 +264,4 @@ def test_imaging_threshold_scales_with_exposure():
     }
     rows = {row["name"]: row for row in build_session(_manifest(members, subs), [], now)["array"]}
     assert rows["Long"]["status"] == "imaging"
-    assert rows["Short"]["status"] == "uploading"
+    assert rows["Short"]["status"] == "idle"

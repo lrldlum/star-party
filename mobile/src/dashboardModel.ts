@@ -171,17 +171,21 @@ export function formatChatTime(iso: string | undefined, timeZone?: string): stri
   return when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone });
 }
 
-export function goalFields(byFilter: string[], rigFilters: string[], saved: string[]): string[] {
+export function goalFields(rigFilters: string[], saved: string[] = []): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const name of [...byFilter, ...rigFilters, ...saved]) {
+  for (const name of [...rigFilters, ...saved]) {
     const label = !name || name === "Other" ? "OSC / no filter" : name;
     if (seen.has(label)) continue;
     seen.add(label);
     out.push(label);
   }
-  if (!out.length) out.push("OSC / no filter");
   return out;
+}
+
+export function goalLabel(name: string): { text: string; title?: string } {
+  if (name === "OSC / no filter") return { text: "OSC", title: "OSC / no filter" };
+  return { text: name };
 }
 
 export function formatAgo(seconds: number | null): string {

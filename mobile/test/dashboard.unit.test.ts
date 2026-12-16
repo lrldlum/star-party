@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { dashboardState, exposureLine, formatChatTime, goalFields, liveTimeLabel, rigOpacity, rigTitle, sessionDataLabel, storageForRole, uploadText, type TelemetryPayload } from "../src/dashboardModel";
+import { dashboardState, exposureLine, formatChatTime, goalFields, goalLabel, liveTimeLabel, rigOpacity, rigTitle, sessionDataLabel, storageForRole, uploadText, type TelemetryPayload } from "../src/dashboardModel";
 
 const NOW = new Date("2026-12-06T20:00:00Z");
 
@@ -151,9 +151,16 @@ test("a member with two rigs keeps separate goals and each row shows x / goal", 
   assert.match(exposureLine(null, 240, "2026-12-06T19:56:00Z", NOW, "imaging"), /^OSC \/ no filter 240 s /);
 });
 
-test("goal fields come from the party filters plus the rig, and a save keeps blanks as clears", () => {
-  assert.deepEqual(goalFields(["L", "OSC / no filter"], ["Ha"], ["SII"]), ["L", "OSC / no filter", "Ha", "SII"]);
-  assert.deepEqual(goalFields(["Other"], [], []), ["OSC / no filter"]);
+test("each rig's goal form lists only that rig's filters", () => {
+  assert.deepEqual(goalFields(["L"], []), ["L"]);
+  assert.deepEqual(goalFields(["OSC / no filter"], ["Ha"]), ["OSC / no filter", "Ha"]);
+  assert.deepEqual(goalFields(["L"], []), ["L"]);
+  const osc = goalFields(["OSC / no filter"]);
+  const mono = goalFields(["L", "Ha"]);
+  assert.equal(osc.includes("L"), false);
+  assert.equal(mono.includes("OSC / no filter"), false);
+  assert.deepEqual(goalLabel("OSC / no filter"), { text: "OSC", title: "OSC / no filter" });
+  assert.deepEqual(goalLabel("Ha"), { text: "Ha" });
 });
 
 test("live time and session data stay filled while the party is live", () => {
