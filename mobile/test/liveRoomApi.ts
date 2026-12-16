@@ -9,8 +9,9 @@ const party = () => ({
   party: {
     id: 1,
     name: "Orion",
-    status: "live",
-    state: "active",
+    status: closedFixture() ? "closed" : "live",
+    state: closedFixture() ? "ended" : "active",
+    can_reopen: closedFixture() ? true : undefined,
     is_host: role() === "host",
     my_role: role() === "host" ? "host" : "contributor",
     stack: {
@@ -25,6 +26,10 @@ const party = () => ({
 
 function dashFixture() {
   return (globalThis as { __STARPARTY_DASH_FIXTURE?: string }).__STARPARTY_DASH_FIXTURE === "populated";
+}
+
+function closedFixture() {
+  return (globalThis as { __STARPARTY_DASH_CLOSED?: string }).__STARPARTY_DASH_CLOSED === "1" || partyClosed;
 }
 
 const telemetry = () => dashFixture() ? {

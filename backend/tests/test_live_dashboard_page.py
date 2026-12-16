@@ -75,6 +75,29 @@ def _painted(page) -> dict:
     )
 
 
+def _stats_stay_inside(page):
+    fit = page.evaluate(
+        """() => {
+          const stats = document.querySelector('[data-testid=dash-zone-stats]');
+          const chat = document.querySelector('[data-testid=live-chat]');
+          const label = [...stats.querySelectorAll('em')].find((node) => node.textContent.trim() === 'Session Data');
+          const header = chat && chat.querySelector('header');
+          if (!stats || !label || !chat || !header) return null;
+          const data = label.getBoundingClientRect();
+          const box = stats.getBoundingClientRect();
+          const head = header.getBoundingClientRect();
+          return {
+            inside: data.top >= box.top - 1 && data.bottom <= box.bottom + 1,
+            clear: data.bottom <= head.top + 1,
+            scroll: stats.scrollHeight > stats.clientHeight + 2,
+            chat: header.innerText.replace(/\\s+/g, ' ').trim(),
+          };
+        }"""
+    )
+    assert fit and fit["inside"] and fit["clear"] and not fit["scroll"], fit
+    assert fit["chat"].startswith("Chat") and "Live" in fit["chat"] and not fit["chat"].startswith("•")
+
+
 def test_the_dashboard_source_does_not_embed_the_concept_art():
     text = SOURCE.read_text(encoding="utf-8")
     for sample in ("Pinwheel", "Maya", "DeepSkyCam", "21.4 hr", "286.6"):
@@ -107,6 +130,12 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert host.get_by_text("Start Imaging").count() == 1
         assert host.get_by_text("Integration by Filter").count() == 1
         assert host.get_by_text("Session Stats").count() == 1
+        _stats_stay_inside(host)
+        filters = host.locator("[data-testid=dash-zone-filters]").inner_text()
+        assert "1.5 hr / 6.0 hr" in filters and "25%" in filters
+        assert "0.3 hr" in filters and "22%" not in filters
+        assert "none" == host.locator(".sb-topnav-items a").first.evaluate("node => getComputedStyle(node).textDecorationLine")
+        assert host.locator("[data-testid=live-chat] header").inner_text().replace("\n", " ").startswith("Chat")
         reached = host.evaluate(
             """() => {
               const shell = document.querySelector('[data-testid=desktop-shell]');
@@ -146,6 +175,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert wide.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "dock"
         chat = wide.locator("[data-testid=live-chat]").bounding_box()
         assert chat and 280 <= chat["width"] <= 340
+        _stats_stay_inside(wide)
         wide.close()
 
         guest = browser.new_page(viewport={"width": 1024, "height": 768})

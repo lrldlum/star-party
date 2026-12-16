@@ -125,7 +125,7 @@ export function LiveDashboard({
           <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
             <b>{row.name}</b>
             <span>{row.goalHours ? `${hoursText(row.hoursNumber)} / ${hoursText(row.goalHours)}` : hoursText(row.hoursNumber)}</span>
-            <em>{row.percent != null ? `${Math.round(row.percent * 100)}%` : `${Math.round(row.share * 100)}%`}</em>
+            <em>{row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : ""}</em>
             <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />
           </div>
         )) : <p>No filter totals yet.</p>}
@@ -207,7 +207,7 @@ function ChatPanel({ messages, draft, setDraft, send, onFocus, onClose }: {
   return (
     <aside className="sb-concept-chat" data-testid="live-chat">
       <header>
-        <span>• Chat · <i /> Live</span>
+        <span>Chat <i /> Live</span>
         <button type="button" aria-label="Close chat" data-testid="live-chat-toggle" aria-expanded="true" onClick={onClose}><Icon d={I.close} /></button>
       </header>
       <ul>

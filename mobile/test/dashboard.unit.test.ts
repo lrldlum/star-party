@@ -73,6 +73,7 @@ test("filter goals sum across rigs and the percent is integrated over that sum",
   assert.equal(byName.L.percent, 0.25);
   assert.equal(byName.Ha.goalHours, null);
   assert.equal(byName.Ha.percent, null);
+  assert.equal(byName.L.percent, byName.L.hoursNumber / (byName.L.goalHours || 1));
 });
 
 test("an empty party shows dashes and the v5 empty line", () => {
