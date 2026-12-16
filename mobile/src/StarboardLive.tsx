@@ -69,7 +69,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   useEffect(() => {
     const read = () => setBox({ w: window.innerWidth, h: window.innerHeight });
     read();
-    if (window.innerWidth >= 1200) setChatOpen(true);
+    if (window.innerWidth >= 800) setChatOpen(true);
     window.addEventListener("resize", read);
     return () => window.removeEventListener("resize", read);
   }, []);

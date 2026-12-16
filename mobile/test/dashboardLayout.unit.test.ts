@@ -11,7 +11,9 @@ test("dashboard chat docks wide and becomes a drawer under 1200", () => {
   assert.equal(laptop.chat, "dock");
   assert.equal(laptop.chatWidth, 280);
   const narrow = dashboardLayout(1024, true);
-  assert.equal(narrow.chat, "drawer");
-  assert.equal(narrow.stacked, true);
+  assert.equal(narrow.chat, "dock");
+  assert.equal(narrow.stacked, false);
+  assert.equal(dashboardLayout(720, true).chat, "drawer");
+  assert.equal(dashboardLayout(720, true).stacked, true);
   assert.equal(dashboardLayout(1920, false).chat, "hidden");
 });

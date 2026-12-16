@@ -129,12 +129,10 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
             }"""
         )
         assert reached["filtersSeen"] and reached["rigsSeen"], reached
-        assert host.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "hidden"
+        assert host.locator("[data-testid=live-dashboard]").get_attribute("data-layout") == "columns"
+        assert host.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "dock"
         host.locator("[data-testid=live-more]").click()
         assert host.locator("[data-testid=live-pause]").count() == 1
-        host.get_by_role("button", name="Chat", exact=True).click()
-        host.wait_for_selector("[data-testid=dash-chat-drawer]")
-        assert host.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "drawer"
         host.close()
 
         wide = browser.new_page(viewport={"width": 1920, "height": 1080})
