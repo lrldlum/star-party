@@ -58,6 +58,19 @@ def _zone_area(page, testid: str) -> float:
     return box["width"] * box["height"]
 
 
+def _painted(page) -> dict:
+    page.wait_for_function(
+        "() => { const node = document.querySelector('[data-testid=live-image]'); return node && node.naturalWidth > 0; }"
+    )
+    return page.locator("[data-testid=live-image]").evaluate(
+        """node => {
+          const box = node.getBoundingClientRect();
+          const scale = Math.min(box.width / node.naturalWidth, box.height / node.naturalHeight);
+          return {width: node.naturalWidth * scale, height: node.naturalHeight * scale, boxWidth: box.width, boxHeight: box.height};
+        }"""
+    )
+
+
 def test_the_dashboard_source_does_not_embed_the_concept_art():
     text = SOURCE.read_text(encoding="utf-8")
     for sample in ("Pinwheel", "Maya", "DeepSkyCam", "21.4 hr", "286.6"):
@@ -85,6 +98,14 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert image > _zone_area(host, "dash-zone-rigs")
         fit = host.locator("[data-testid=live-image]").evaluate("node => getComputedStyle(node).objectFit")
         assert fit == "contain"
+        painted = _painted(host)
+        assert painted["width"] >= 640 and painted["height"] >= 420, painted
+        for label in ("Dashboard", "Frames", "Timeline", "Global", "Personal", "Coverage", "Raw", "Processed", "Chat", "More"):
+            control = host.locator("button, summary").filter(has_text=label).first
+            box = control.bounding_box()
+            assert box and box["height"] >= 24 and box["width"] >= 24, (label, box)
+            assert 0 <= box["y"] and box["y"] + box["height"] <= 768, (label, box)
+            assert control.inner_text().strip() == label
         host.locator("[data-testid=live-chat-toggle]").click()
         host.wait_for_selector("[data-testid=dash-chat-drawer]")
         assert host.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "drawer"
