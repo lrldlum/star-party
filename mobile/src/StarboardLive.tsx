@@ -8,6 +8,7 @@ import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
+import { LiveDashboard } from "./starboard/LiveDashboard";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
@@ -444,15 +445,31 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           closeSignal={lookClose}
         />
       )}
-      <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
+      {tab === "dashboard" && (
+        <LiveDashboard
+          view={view}
+          loading={telemetry == null && !error}
+          error={error}
+          imageUrl={imageUrl}
+          live={live && !closed}
+          width={box.w}
+          chatOpen={chatOpen}
+          chat={chat}
+          draft={draft}
+          setDraft={setDraft}
+          send={sendChat}
+          onChatFocus={() => setLookClose((n) => n + 1)}
+        />
+      )}
+      {tab !== "dashboard" && <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
         <section className="sb-frames-main">
-          {tab !== "frames" && <div className="sb-live-kpis">
+          {tab === "timeline" && <div className="sb-live-kpis">
             <article><h2>Array</h2><p>{view.onlineLabel}</p><span>{view.countsLabel}</span></article>
             <article><h2>Integration</h2><p>{view.integration}</p></article>
             <article><h2>Accept rate</h2><p>{view.accept}</p><span>{view.accepted} accepted · {view.rejected} rejected</span></article>
             <article><h2>Storage</h2><p>{view.storage.line || "—"}</p></article>
           </div>}
-          {(tab === "dashboard" || tab === "frames") && (
+          {tab === "frames" && (
             <div ref={stage} className="sb-live-stage sb-frames-picture" data-testid="live-stage" onPointerMove={onDrag}>
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
@@ -487,7 +504,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <p data-testid="frame-detail">{selectedFrame.name || selectedFrame.member}: {selectedStats ? `${selectedStats.accepted} accepted · ${selectedStats.rejected} rejected · ${selectedStats.hoursAcc} h` : "No totals yet"}</p>
           )}
           {fill.mode === "bottom" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
-          {tab !== "frames" && (
+          {tab === "timeline" && (
             <div className="sb-live-rows">
               {(tab === "timeline" ? [...view.rigs].sort((a, b) => a.age.localeCompare(b.age)) : view.rigs).map((rig) => {
                 const member = members.find((row) => String(row.id) === rig.id);
@@ -506,7 +523,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           )}
         </section>
         {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
-      </div>
+      </div>}
     </main>
   );
 }

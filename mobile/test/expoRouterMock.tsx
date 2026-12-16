@@ -18,9 +18,9 @@ export function useNavigation() {
   return {};
 }
 
-export function Link({ href, children, asChild }: { href: string; children?: ReactNode; asChild?: boolean }) {
+export function Link({ href, children, asChild, ...rest }: { href: string; children?: ReactNode; asChild?: boolean; className?: string }) {
   if (asChild && isValidElement(children)) {
     return cloneElement(children as ReactElement<{ href?: string }>, { href });
   }
-  return <a href={href}>{children}</a>;
+  return <a href={href} {...rest}>{children}</a>;
 }

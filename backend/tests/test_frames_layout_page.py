@@ -302,6 +302,10 @@ def _open_room(browser, html: Path, width: int, height: int, role: str):
     page.goto(html.as_uri() + f"?role={role}")
     page.wait_for_selector("[data-testid=live-image]", timeout=10000)
     page.locator("[data-testid=live-tab-frames]").click()
+    page.wait_for_function(
+        "() => { const node = document.querySelector('[data-testid=live-image]'); return node && node.naturalWidth > 0; }",
+        timeout=10000,
+    )
     page.locator("[data-testid=live-chat-toggle]").click()
     page.wait_for_selector("[data-testid=live-chat]")
     page.wait_for_selector("[data-testid=coordinates-missing-warning]")

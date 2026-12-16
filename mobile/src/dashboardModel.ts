@@ -2,7 +2,7 @@
 // without rendering React Native. The phone is the joiner view: a free-space line,
 // never the host's byte counts.
 
-export type RigStatus = "imaging" | "uploading" | "idle" | "offline";
+export type RigStatus = "imaging" | "uploading" | "idle" | "offline" | "clouds";
 export type DashboardRole = "host" | "joiner";
 
 export type TelemetryRig = {
@@ -99,7 +99,7 @@ export type DashboardView = {
   filters: Array<{ name: string; hours: string; frames: number; share: number }>;
 };
 
-const STATUSES: RigStatus[] = ["imaging", "uploading", "idle", "offline"];
+const STATUSES: RigStatus[] = ["imaging", "uploading", "idle", "offline", "clouds"];
 
 export function rigOpacity(status: string): number {
   if (status === "offline") return 0.55;
@@ -174,7 +174,7 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
   const body = payload || {};
   const array = Array.isArray(body.array) ? body.array : [];
   const members = new Map((body.members || []).map((row) => [String(row.member_id), row]));
-  const counts = { imaging: 0, uploading: 0, idle: 0, offline: 0 };
+  const counts = { imaging: 0, uploading: 0, idle: 0, offline: 0, clouds: 0 };
   const rigs: DashRig[] = array.map((row) => {
     const status = asStatus(row.status);
     counts[status] += 1;

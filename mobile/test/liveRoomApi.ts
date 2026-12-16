@@ -21,7 +21,42 @@ const party = () => ({
   },
 });
 
-const telemetry = {
+function dashFixture() {
+  return (globalThis as { __STARPARTY_DASH_FIXTURE?: string }).__STARPARTY_DASH_FIXTURE === "populated";
+}
+
+const telemetry = () => dashFixture() ? {
+  party: { name: "Orion", target: "NGC 2244", live: true, status: "live", stack_id: "abc123" },
+  live: true,
+  array: [
+    { member_id: "1", name: "North pier", host: true, status: "imaging", filter: "L", exposure_s: 180, last_frame_at: "2026-12-15T22:00:00Z", upload_state: "synced" },
+    { member_id: "2", name: "East pier", host: false, status: "uploading", filter: "Ha", exposure_s: 300, last_frame_at: "2026-12-15T21:58:00Z", upload_state: "uploading", upload_progress: 40, queued_count: 1 },
+    { member_id: "3", name: "South pier", host: false, status: "idle", filter: "L", exposure_s: 180, last_frame_at: "2026-12-15T21:20:00Z", upload_state: "queued", queued_count: 2 },
+    { member_id: "4", name: "West pier", host: false, status: "offline", filter: "OIII", exposure_s: null, upload_state: "failed" },
+  ],
+  members: [
+    { member_id: "1", frames_accepted: 12, frames_rejected: 1, accept_rate: 0.92, hours_uploaded: 1.2, hours_accepted: 1.1 },
+    { member_id: "2", frames_accepted: 4, frames_rejected: 0, accept_rate: 1, hours_uploaded: 0.4, hours_accepted: 0.33 },
+    { member_id: "3", frames_accepted: 6, frames_rejected: 2, accept_rate: 0.75, hours_uploaded: 0.6, hours_accepted: 0.5 },
+    { member_id: "4", frames_accepted: 0, frames_rejected: 0, accept_rate: null, hours_uploaded: 0, hours_accepted: 0 },
+  ],
+  totals: {
+    online: 3,
+    array_size: 4,
+    frames_received: 25,
+    frames_accepted: 22,
+    frames_rejected: 3,
+    accept_rate: 0.88,
+    integration_hours: 1.93,
+    by_filter: {
+      L: { integration_s: 5400, frames_accepted: 16 },
+      Ha: { integration_s: 1200, frames_accepted: 4 },
+      OIII: { integration_s: 360, frames_accepted: 2 },
+    },
+  },
+  preview: { version: 4, age_s: 12, paused: false, updated_at: "2026-12-15T22:00:00Z" },
+  storage: { used_bytes: 8 * 1024 ** 3, free_bytes: 40 * 1024 ** 3, free_pct: 83, free_gb: 40, total_gb: 48 },
+} : {
   party: { name: "Orion", target: "", live: true, status: "live", stack_id: "abc123" },
   live: true,
   array: [],
@@ -76,7 +111,7 @@ export async function api(path: string, options: { method?: string } = {}) {
       chip: "Stretch set by host",
     };
   }
-  if (path.includes("/telemetry")) return telemetry;
+  if (path.includes("/telemetry")) return telemetry();
   if (path.includes("/chat")) return { messages: [{ id: 1, body: "First note", display_name: "Amy" }] };
   if (path.includes("/rigs")) return { rigs: [] };
   if (path.includes("/parties/")) {
