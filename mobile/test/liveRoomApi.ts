@@ -56,6 +56,10 @@ const telemetry = () => dashFixture() ? {
     },
   },
   preview: { version: 4, age_s: 12, paused: false, updated_at: "2026-12-15T22:00:00Z" },
+  filter_goals: [
+    { member_id: "1", goals: { L: 4 } },
+    { member_id: "2", goals: { L: 2 } },
+  ],
   storage: { used_bytes: 8 * 1024 ** 3, free_bytes: 40 * 1024 ** 3, free_pct: 83, free_gb: 40, total_gb: 48 },
 } : {
   party: { name: "Orion", target: "", live: true, status: "live", stack_id: "abc123" },

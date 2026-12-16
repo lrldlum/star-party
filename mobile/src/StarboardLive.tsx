@@ -275,6 +275,20 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }
   }
 
+  async function saveGoals(form: HTMLFormElement) {
+    const goals: Record<string, number> = {};
+    for (const input of form.querySelectorAll("input")) {
+      const hours = Number(input.value);
+      if (input.value !== "" && Number.isFinite(hours)) goals[input.name] = hours;
+    }
+    try {
+      await api(`/api/parties/${encodeURIComponent(partyId)}/filter-goals`, { method: "PUT", body: JSON.stringify({ goals }) });
+      void loadTelemetry();
+    } catch {
+      setError("Could not save filter goals.");
+    }
+  }
+
   async function togglePause() {
     const paused = !telemetry?.preview?.paused;
     try {
@@ -481,6 +495,13 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
+            <form data-testid="filter-goals" onSubmit={(event) => { event.preventDefault(); void saveGoals(event.currentTarget); }}>
+              <p>My filter goals (hours)</p>
+              {["L", "Ha", "OIII", "SII", "R", "G", "B"].map((name) => (
+                <label key={name}>{name}<input name={name} inputMode="decimal" aria-label={`${name} goal hours`} /></label>
+              ))}
+              <button type="submit">Save goals</button>
+            </form>
             {(["global", "personal", "coverage"] as const).map((item) => (
               <button key={item} type="button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
             ))}

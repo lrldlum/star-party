@@ -186,6 +186,60 @@ def load_party_manifest(party_id: int) -> tuple[Path, dict] | None:
     return None
 
 
+def parse_filter_goals(raw: str | None) -> dict[str, float]:
+    """Stored JSON of filter name to planned hours. Empty or junk is no goal."""
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, float] = {}
+    for name, hours in data.items():
+        try:
+            value = float(hours)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            out[canonical_filter(str(name))] = value
+    return out
+
+
+def sum_filter_goals(rows: list[dict]) -> dict[str, float]:
+    """Party goal per filter: the sum of every rig's goal. Missing goals add nothing."""
+    totals: dict[str, float] = {}
+    for row in rows:
+        for name, hours in (row.get("goals") or {}).items():
+            try:
+                value = float(hours)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                totals[name] = totals.get(name, 0.0) + value
+    return totals
+
+
+def goal_percent(integrated_hours: float, goal_hours: float | None) -> float | None:
+    """Integrated hours over the summed goal. None when nobody set a goal."""
+    if goal_hours is None or goal_hours <= 0:
+        return None
+    return float(integrated_hours) / float(goal_hours)
+
+
+def apply_filter_goals(payload: dict, rows: list[dict]) -> dict:
+    """Stamp summed goal hours onto totals.by_filter. Filters with no goal are unchanged."""
+    totals = payload.setdefault("totals", {})
+    by_filter = totals.setdefault("by_filter", {})
+    summed = sum_filter_goals(rows)
+    for name, goal in summed.items():
+        bucket = by_filter.setdefault(name, {"integration_s": 0.0, "integration_hours": 0.0, "frames_accepted": 0})
+        bucket["goal_hours"] = goal
+    payload["filter_goals"] = rows
+    return payload
+
+
 def member_payload(party) -> dict:
     """Joiner view: the same session, with a rounded storage line and no byte counts."""
     now = datetime.now(timezone.utc)

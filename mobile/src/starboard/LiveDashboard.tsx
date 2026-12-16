@@ -118,8 +118,8 @@ export function LiveDashboard({
         {loading ? <p>Loading session stats.</p> : view.filters.length ? view.filters.map((row) => (
           <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
             <b>{row.name}</b>
-            <span>{hoursText(row.hoursNumber)}</span>
-            <em>{Math.round(row.share * 100)}%</em>
+            <span>{row.goalHours ? `${hoursText(row.hoursNumber)} / ${hoursText(row.goalHours)}` : hoursText(row.hoursNumber)}</span>
+            <em>{row.percent != null ? `${Math.round(row.percent * 100)}%` : `${Math.round(row.share * 100)}%`}</em>
             <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />
           </div>
         )) : <p>No filter totals yet.</p>}

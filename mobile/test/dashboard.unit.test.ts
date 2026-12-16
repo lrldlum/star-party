@@ -56,6 +56,25 @@ test("rig rows keep imaging, uploading, idle and offline, with the approved opac
   assert.equal(cloudyByName.Unknown.status, "offline");
 });
 
+test("filter goals sum across rigs and the percent is integrated over that sum", () => {
+  const view = dashboardState({
+    party: { name: "Orion", target: "NGC 2244", live: true },
+    live: true,
+    array: [rig({ name: "North", status: "imaging" })],
+    members: [],
+    totals: { online: 1, array_size: 1, integration_hours: 1.5, accept_rate: 1, frames_accepted: 16, frames_rejected: 0, frames_received: 16, by_filter: { L: { integration_s: 5400, frames_accepted: 16 }, Ha: { integration_s: 1200, frames_accepted: 4 } } },
+    filter_goals: [{ member_id: "1", goals: { L: 4 } }, { member_id: "2", goals: { L: 2 } }],
+    preview: { version: 1, age_s: 1 },
+    storage: null,
+  }, "host", NOW);
+  const byName = Object.fromEntries(view.filters.map((row) => [row.name, row]));
+  assert.equal(byName.L.goalHours, 6);
+  assert.equal(byName.L.hoursNumber, 1.5);
+  assert.equal(byName.L.percent, 0.25);
+  assert.equal(byName.Ha.goalHours, null);
+  assert.equal(byName.Ha.percent, null);
+});
+
 test("an empty party shows dashes and the v5 empty line", () => {
   const view = dashboardState({ party: { name: "Orion", target: "M42", live: false }, live: false, array: [], members: [], totals: { online: 0, array_size: 0, frames_received: 0, frames_accepted: 0, frames_rejected: 0, accept_rate: null, integration_hours: 0, by_filter: {} }, preview: { version: 0, age_s: null }, storage: null }, "host", NOW);
   assert.equal(view.empty, true);

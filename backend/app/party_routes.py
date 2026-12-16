@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime
 from typing import Literal
@@ -532,6 +533,52 @@ def get_party(party_id: int, request: Request):
         db.close()
 
 
+def _goal_rows(db, party_id: int) -> list[dict]:
+    from sqlalchemy import select
+
+    from .models import PartyMember
+    from .party_telemetry import parse_filter_goals
+
+    rows = db.scalars(select(PartyMember).where(PartyMember.party_id == party_id)).all()
+    return [{"member_id": str(row.user_id), "goals": parse_filter_goals(row.filter_goals)} for row in rows]
+
+
+def _with_goals(db, party, payload: dict) -> dict:
+    from .party_telemetry import apply_filter_goals
+
+    return apply_filter_goals(payload, _goal_rows(db, party.id))
+
+
+class FilterGoalsBody(BaseModel):
+    goals: dict[str, float] = Field(default_factory=dict)
+
+
+@router.put("/api/parties/{party_id}/filter-goals")
+def set_filter_goals(party_id: int, body: FilterGoalsBody, request: Request):
+    """This member's planned hours per filter. Replaces their previous goals. Not an ASIAIR write."""
+    from .party_telemetry import canonical_filter
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = party_member(db, party, viewer)
+        if member is None:
+            raise HTTPException(status_code=403, detail="Join the party to set filter goals.")
+        cleaned: dict[str, float] = {}
+        for name, hours in body.goals.items():
+            if hours < 0 or hours > 48:
+                raise HTTPException(status_code=400, detail="Goal hours must be between 0 and 48.")
+            if hours == 0:
+                continue
+            cleaned[canonical_filter(name)] = round(float(hours), 2)
+        member.filter_goals = json.dumps(cleaned) if cleaned else None
+        db.commit()
+        return {"goals": cleaned}
+    finally:
+        db.close()
+
+
 @router.get("/api/parties/{party_id}/telemetry")
 def party_live_telemetry(party_id: int, request: Request):
     """Read-only live session for a member. Host disk figures stay on the host route."""
@@ -543,7 +590,7 @@ def party_live_telemetry(party_id: int, request: Request):
         party = _party_or_404(db, party_id)
         if party_member(db, party, viewer) is None:
             raise HTTPException(status_code=403, detail="Join the party to see the live session.")
-        return member_payload(party)
+        return _with_goals(db, party, member_payload(party))
     finally:
         db.close()
 

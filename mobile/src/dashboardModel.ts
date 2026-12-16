@@ -43,8 +43,9 @@ export type TelemetryPayload = {
     frames_accepted?: number;
     frames_rejected?: number;
     frames_received?: number;
-    by_filter?: Record<string, { integration_s?: number; frames_accepted?: number }>;
+    by_filter?: Record<string, { integration_s?: number; frames_accepted?: number; goal_hours?: number }>;
   };
+  filter_goals?: Array<{ member_id?: string; goals?: Record<string, number> }>;
   storage?: {
     used_bytes?: number;
     free_bytes?: number;
@@ -99,7 +100,7 @@ export type DashboardView = {
   integrationHours: number;
   activeCount: number;
   rigCount: number;
-  filters: Array<{ name: string; hours: string; hoursNumber: number; frames: number; share: number }>;
+  filters: Array<{ name: string; hours: string; hoursNumber: number; frames: number; share: number; goalHours: number | null; percent: number | null }>;
 };
 
 const STATUSES: RigStatus[] = ["imaging", "uploading", "idle", "offline", "clouds"];
@@ -211,11 +212,21 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
   const accepted = body.totals?.frames_accepted || 0;
   const rejected = body.totals?.frames_rejected || 0;
   const rate = body.totals?.accept_rate;
+  const goalTotals: Record<string, number> = {};
+  for (const row of body.filter_goals || []) {
+    for (const [name, hours] of Object.entries(row.goals || {})) {
+      if (hours > 0) goalTotals[name] = (goalTotals[name] || 0) + hours;
+    }
+  }
   const filters = Object.entries(body.totals?.by_filter || {}).map(([name, bucket]) => ({
     name,
     seconds: bucket.integration_s || 0,
     frames: bucket.frames_accepted || 0,
+    goalHours: bucket.goal_hours && bucket.goal_hours > 0 ? bucket.goal_hours : (goalTotals[name] || null),
   }));
+  for (const [name, hours] of Object.entries(goalTotals)) {
+    if (!filters.some((row) => row.name === name)) filters.push({ name, seconds: 0, frames: 0, goalHours: hours });
+  }
   const max = Math.max(1, ...filters.map((row) => row.seconds));
   const target = body.party?.target || "";
   return {
@@ -234,6 +245,19 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
     activeCount: online,
     rigCount: size,
     storage: storageForRole(body.storage, role),
-    filters: filters.map((row) => ({ name: row.name, hours: formatHours(row.seconds / 3600), hoursNumber: row.seconds / 3600, frames: row.frames, share: row.seconds / max })),
+    filters: filters.map((row) => {
+      const hoursNumber = row.seconds / 3600;
+      const goal = row.goalHours && row.goalHours > 0 ? row.goalHours : null;
+      const percent = goal ? hoursNumber / goal : null;
+      return {
+        name: row.name,
+        hours: formatHours(hoursNumber),
+        hoursNumber,
+        frames: row.frames,
+        share: goal ? Math.min(1, hoursNumber / goal) : row.seconds / max,
+        goalHours: goal,
+        percent,
+      };
+    }),
   };
 }

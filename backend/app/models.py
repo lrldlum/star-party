@@ -338,6 +338,9 @@ class PartyMember(Base):
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # active | pending | denied. Pending is waiting on the host for an invite-only party.
     join_status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    # Hours this rig plans to contribute, per filter. JSON object, e.g. {"L": 4, "Ha": 2}.
+    # The party goal for a filter is the sum across rigs. Null until someone sets one.
+    filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Rig(Base):
