@@ -45,7 +45,13 @@ _FILTER_KEYS = {
     "l extreme": "L-eXtreme", "lextreme": "L-eXtreme",
     "dual band": "L-eXtreme", "dualband": "L-eXtreme",
     "osc": "OSC",
+    "osc / no filter": "OSC / no filter",
+    "osc no filter": "OSC / no filter",
 }
+
+# A light with a Bayer pattern and no FILTER card. Not the generic "Other" bucket.
+OSC_UNTAGGED = "OSC / no filter"
+_ROLE_NAMES = {"host", "guest", "member"}
 
 
 def imaging_limit_s(exposure_s: float | None) -> float:
@@ -70,6 +76,17 @@ def status_from_age(age_s: float | None, exposure_s: float | None = None) -> str
     if age_s < idle:
         return "idle"
     return "offline"
+
+
+def filter_bucket(header: dict | None) -> str:
+    """Dashboard name for one frame. Untagged color frames are OSC / no filter."""
+    header = header or {}
+    raw = _text(header.get("filter_name"))
+    if raw:
+        return canonical_filter(raw)
+    if _text(header.get("bayerpat")):
+        return OSC_UNTAGGED
+    return "Other"
 
 
 def canonical_filter(name: str | None) -> str:
@@ -140,7 +157,7 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
         mem = members.get(mid) or {}
         if not mem.get("host") and not by_sub.get(mid) and not by_upload.get(mid):
             continue
-        rows.append(_member_row(mid, mem, by_sub.get(mid) or [], by_upload.get(mid) or [], now, target, sheets.get(str(mid))))
+        rows.extend(_member_rows(mid, mem, by_sub.get(mid) or [], by_upload.get(mid) or [], now, target, sheets.get(str(mid))))
     rows.sort(key=lambda row: (not row["host"], (row["name"] or "").casefold(), row["member_id"]))
     return {
         "preview": _preview(manifest, now),
@@ -221,6 +238,24 @@ def sum_filter_goals(rows: list[dict]) -> dict[str, float]:
     return totals
 
 
+def merge_filter_goals(existing: dict[str, float], updates: dict) -> dict[str, float]:
+    """Apply one save onto the rig's goals. Absent keys stay. Empty or 0 clears that filter."""
+    out = dict(existing)
+    for name, hours in updates.items():
+        key = canonical_filter(str(name))
+        if hours is None or hours == "" or hours == 0:
+            out.pop(key, None)
+            continue
+        try:
+            value = float(hours)
+        except (TypeError, ValueError):
+            raise ValueError("Goal hours must be between 0 and 48.")
+        if value < 0 or value > 48:
+            raise ValueError("Goal hours must be between 0 and 48.")
+        out[key] = round(value, 2)
+    return out
+
+
 def goal_percent(integrated_hours: float, goal_hours: float | None) -> float | None:
     """Integrated hours over the summed goal. None when nobody set a goal."""
     if goal_hours is None or goal_hours <= 0:
@@ -266,6 +301,7 @@ def member_payload(party) -> dict:
             "stack_id": stack_id,
             "target": target,
             "status": status,
+            "created_at": _iso_created(getattr(party, "created_at", None)),
         },
         **session,
         "storage": joiner_storage(raw_storage),
@@ -302,7 +338,44 @@ def joiner_storage(raw: dict | None) -> dict | None:
     }
 
 
-def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now: datetime, party_target: str | None, sheet: dict | None = None) -> dict:
+def _rig_identity(row: dict) -> str:
+    profile = row.get("rig_profile") if isinstance(row.get("rig_profile"), dict) else {}
+    if profile.get("rig_id") is not None:
+        return f"id:{profile['rig_id']}"
+    rig = row.get("rig")
+    return f"key:{rig}" if rig else ""
+
+
+def _member_rows(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now: datetime, party_target: str | None, sheet: dict | None) -> list[dict]:
+    """One contributor row per rig when a member is shooting with more than one.
+
+    An upload that does not name a rig stays with that member's only rig, so a
+    single-rig row still shows the in-flight percent.
+    """
+    buckets: dict[str, dict] = {}
+    for sub in subs:
+        buckets.setdefault(_rig_identity(sub) or "member", {"subs": [], "uploads": []})["subs"].append(sub)
+    loose: list[dict] = []
+    for row in uploads:
+        key = _rig_identity(row)
+        if key and key in buckets:
+            buckets[key]["uploads"].append(row)
+        elif key and len(buckets) != 1:
+            buckets.setdefault(key, {"subs": [], "uploads": []})["uploads"].append(row)
+        else:
+            loose.append(row)
+    if len(buckets) <= 1:
+        key = next(iter(buckets), "")
+        return [_member_row(mid, mem, subs, uploads, now, party_target, sheet, key, split=False)]
+    home = _rig_identity(_newest(subs) or {}) or next(iter(buckets))
+    buckets.setdefault(home, {"subs": [], "uploads": []})["uploads"].extend(loose)
+    return [
+        _member_row(mid, mem, bucket["subs"], bucket["uploads"], now, party_target, sheet, key, split=True)
+        for key, bucket in buckets.items()
+    ]
+
+
+def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now: datetime, party_target: str | None, sheet: dict | None = None, rig_key: str = "", split: bool = False) -> dict:
     latest_sub = _newest(subs)
     latest_upload = _newest(uploads)
     activity = latest_sub
@@ -313,8 +386,8 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
     when = _parse_ts((activity or {}).get("received_at")) if activity else None
     header_sub = latest_sub
     header = (header_sub or {}).get("header") or {}
-    raw_filter = _text(header.get("filter_name"))
-    filt = canonical_filter(raw_filter) if raw_filter else None
+    filt = filter_bucket(header) if header_sub else None
+    rig_id, rig_name = _rig_label(mem, subs, sheet, rig_key)
     exposure = _number(header.get("exptime")) if header_sub else None
     target = _text(header.get("object_name")) or party_target
     received = len(subs)
@@ -326,7 +399,9 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
     progress, queued = _upload_progress(uploads)
     return {
         "member_id": mid,
-        "name": str(mem.get("name") or mid),
+        "name": rig_name if split and rig_name else str(mem.get("name") or mid),
+        "rig_id": rig_id,
+        "rig_name": rig_name,
         "host": bool(mem.get("host")),
         "status": status_from_age(_age(when, now), exposure),
         "target": target,
@@ -364,6 +439,9 @@ def _live(row: dict) -> dict:
         "photo_url": row["photo_url"],
         "camera": row["camera"],
         "scope": row["scope"],
+        "rig_id": row.get("rig_id"),
+        "rig_name": row.get("rig_name"),
+        "hours_accepted": row.get("hours_accepted"),
     }
 
 
@@ -391,8 +469,7 @@ def _totals(rows: list[dict], subs: list[dict]) -> dict:
     for sub in accepted:
         seconds = _exptime(sub)
         integration_s += seconds
-        raw_filter = _text((sub.get("header") or {}).get("filter_name"))
-        key = canonical_filter(raw_filter) if raw_filter else "Other"
+        key = filter_bucket(sub.get("header") or {})
         bucket = by_filter.setdefault(key, {"integration_s": 0.0, "frames_accepted": 0})
         bucket["integration_s"] += seconds
         bucket["frames_accepted"] += 1
@@ -547,6 +624,36 @@ def _percent(row: dict) -> int | None:
     if value is None:
         return None
     return int(max(0, min(100, round(value))))
+
+
+def _iso_created(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat()
+    text = str(value).strip()
+    return text or None
+
+
+def _rig_label(mem: dict, subs: list[dict], sheet: dict | None, rig_key: str) -> tuple[str | None, str | None]:
+    profile: dict = {}
+    for sub in reversed(subs):
+        snap = sub.get("rig_profile") if isinstance(sub.get("rig_profile"), dict) else None
+        if snap:
+            profile = snap
+            break
+    if not profile and isinstance(mem.get("rig"), dict):
+        profile = mem["rig"]
+    rig_id = rig_key[3:] if rig_key.startswith("id:") else None
+    if rig_id is None and profile.get("rig_id") is not None:
+        rig_id = str(profile["rig_id"])
+    name = _text(profile.get("name")) or _text((sheet or {}).get("name"))
+    member = _text(mem.get("name")) or ""
+    if name is None and member.casefold() not in _ROLE_NAMES:
+        name = member or None
+    return rig_id, name
 
 
 def _rig_fields(mem: dict, sheet: dict | None) -> tuple[str | None, str | None, str | None]:

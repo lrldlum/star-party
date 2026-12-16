@@ -2,7 +2,7 @@ import { Link, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
-import { dashboardState, type TelemetryPayload } from "./dashboardModel";
+import { dashboardState, goalFields, liveTimeLabel, type TelemetryPayload } from "./dashboardModel";
 import { savedPickBadges } from "./calibrationStatus";
 import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
@@ -14,18 +14,10 @@ import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
-type ChatMessage = { id: number; body: string; display_name?: string; deleted?: boolean };
+type ChatMessage = { id: number; body: string; display_name?: string; deleted?: boolean; created_at?: string };
+type MyRig = { id: number; name?: string; camera?: { color?: string }; filter?: { model?: string } | null };
 
 const TABS = ["dashboard", "frames", "timeline"] as const;
-
-function elapsedSince(start: string | undefined): string {
-  if (!start) return "—";
-  const ms = Date.now() - Date.parse(start);
-  if (!Number.isFinite(ms) || ms < 0) return "—";
-  const minutes = Math.floor(ms / 60000);
-  const hours = Math.floor(minutes / 60);
-  return hours > 0 ? `${hours}h ${String(minutes % 60).padStart(2, "0")}m` : `${minutes}m`;
-}
 
 export function StarboardLive({ partyId }: { partyId: string }) {
   const router = useRouter();
@@ -63,6 +55,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [confirmClose, setConfirmClose] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
+  const [myRigs, setMyRigs] = useState<MyRig[]>([]);
+  const [diskUsed, setDiskUsed] = useState<number | null>(null);
+  const [diskFree, setDiskFree] = useState<number | null>(null);
   const imageUrlRef = useRef<string | null>(null);
   const revisionRef = useRef<number | null>(null);
   const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
@@ -116,6 +111,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     let live = true;
     api("/api/me/rigs").then(async (body) => {
       const rigs = body?.rigs || [];
+      if (live) setMyRigs(rigs);
       const rig = rigs.find((row: { is_default?: boolean; id?: number }) => row.is_default) || rigs[0];
       if (!rig?.id) { if (live) setSavedKinds([]); return; }
       const saved = await api(calibrationEndpoint(rig.id));
@@ -125,6 +121,22 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }).catch(() => { if (live) setSavedKinds([]); });
     return () => { live = false; };
   }, [partyId]);
+
+  useEffect(() => {
+    if (!host) return undefined;
+    let stop = false;
+    async function loadDisk() {
+      try {
+        const body = await api("/host/api/status");
+        if (stop) return;
+        if (typeof body?.storage?.used_bytes === "number") setDiskUsed(body.storage.used_bytes);
+        if (typeof body?.storage?.free_bytes === "number") setDiskFree(body.storage.free_bytes);
+      } catch { /* the party feed still paints the room */ }
+    }
+    void loadDisk();
+    const timer = setInterval(loadDisk, 15000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [host]);
 
   useEffect(() => {
     if (!showFrames || !partyId) return undefined;
@@ -275,14 +287,15 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }
   }
 
-  async function saveGoals(form: HTMLFormElement) {
-    const goals: Record<string, number> = {};
+  async function saveGoals(rigId: number, form: HTMLFormElement) {
+    const goals: Record<string, number | null> = {};
     for (const input of form.querySelectorAll("input")) {
+      if (!input.name) continue;
       const hours = Number(input.value);
-      if (input.value !== "" && Number.isFinite(hours)) goals[input.name] = hours;
+      goals[input.name] = input.value === "" || !Number.isFinite(hours) ? null : hours;
     }
     try {
-      await api(`/api/parties/${encodeURIComponent(partyId)}/filter-goals`, { method: "PUT", body: JSON.stringify({ goals }) });
+      await api(`/api/parties/${encodeURIComponent(partyId)}/filter-goals`, { method: "PUT", body: JSON.stringify({ rig_id: rigId, goals }) });
       void loadTelemetry();
     } catch {
       setError("Could not save filter goals.");
@@ -358,7 +371,11 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const fill = framesFillLayout(box.w, box.h, { chat: chatOpen, list: tab === "frames" && listOpen });
   const pickBadges = savedPickBadges(savedKinds);
   const coordinateWarning = coordinateWarningLabel(warningCodes);
-  const view = dashboardState(telemetry, host ? "host" : "joiner");
+  const telemetryForView = diskUsed == null || telemetry == null ? telemetry : {
+    ...telemetry,
+    storage: { ...(telemetry.storage || {}), used_bytes: diskUsed, free_bytes: diskFree ?? telemetry.storage?.free_bytes },
+  };
+  const view = dashboardState(telemetryForView, host ? "host" : "joiner", new Date(), { closed });
   const stale = telemetryStale(telemetry?.preview);
   const frames = [...(sky?.frames || []), ...(sky?.pending || [])].filter((frame) => frame.corners);
   const colors = assignColors(frames.map(frameKey));
@@ -452,7 +469,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             </select>
         </div>
       )}
-      {banner && <p role="status">{banner}</p>}
+      {tab !== "dashboard" && banner ? <p role="status">{banner}</p> : null}
       {error && <p role="alert">{error}</p>}
       {tab === "frames" && (
         <div className="sb-cal-bar" data-testid={STARBOARD_SAVED_PICKS}>
@@ -477,6 +494,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           error={error}
           imageUrl={imageUrl}
           live={live && !closed}
+          closed={closed}
           width={box.w}
           processed={processed}
           chatOpen={chatOpen}
@@ -486,22 +504,31 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           setDraft={setDraft}
           send={sendChat}
           onChatFocus={() => setLookClose((n) => n + 1)}
-          liveTime={elapsedSince(party?.session_starts_at)}
+          liveTime={liveTimeLabel(party?.created_at || telemetry?.party?.created_at, new Date(), live && !closed)}
           participants={Math.max(telemetry?.members?.length || 0, members.length, view.rigCount)}
           showStart={machineHost}
           onStart={() => { if (telemetry?.preview?.paused) void togglePause(); else router.push("/asiair"); }}
           onLive={() => setTab("dashboard")}
           onTimeline={() => setTab("timeline")}
+          onReopen={() => void reopenParty()}
+          stackHint={banner}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
-            <form data-testid="filter-goals" onSubmit={(event) => { event.preventDefault(); void saveGoals(event.currentTarget); }}>
-              <p>My filter goals (hours)</p>
-              {["L", "Ha", "OIII", "SII", "R", "G", "B"].map((name) => (
-                <label key={name}>{name}<input name={name} inputMode="decimal" aria-label={`${name} goal hours`} /></label>
-              ))}
-              <button type="submit">Save goals</button>
-            </form>
+            {myRigs.length ? myRigs.map((rig) => {
+              const saved = (telemetry?.filter_goals || []).find((row) => String(row.rig_id) === String(rig.id))?.goals || {};
+              const rigFilters = [rig.filter?.model, rig.camera?.color === "osc" ? "OSC / no filter" : ""].filter((name): name is string => !!name);
+              const fields = goalFields(Object.keys(telemetry?.totals?.by_filter || {}), rigFilters, Object.keys(saved));
+              return (
+                <form key={`${rig.id}:${fields.map((name) => saved[name] ?? "").join("|")}`} data-testid="filter-goals" onSubmit={(event) => { event.preventDefault(); void saveGoals(rig.id, event.currentTarget); }}>
+                  <p>{rig.name || "Rig"} goals (hours)</p>
+                  {fields.map((name) => (
+                    <label key={name}>{name}<input name={name} inputMode="decimal" defaultValue={saved[name] ?? ""} aria-label={`${rig.name || "Rig"} ${name} goal hours`} /></label>
+                  ))}
+                  <button type="submit">Save goals</button>
+                </form>
+              );
+            }) : <p>Add a rig to set a goal.</p>}
             {(["global", "personal", "coverage"] as const).map((item) => (
               <button key={item} type="button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
             ))}

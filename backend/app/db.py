@@ -201,6 +201,7 @@ POSTGRES_MIGRATIONS = (
     "004_party_lifecycle.sql",
     "005_party_status_before_close.sql",
     "006_filter_goals.sql",
+    "007_rig_filter_goals.sql",
 )
 
 

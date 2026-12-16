@@ -27,7 +27,7 @@ ManifestDPIAware true
   !define INSTALLROOT "$LOCALAPPDATA\StarParty"
   !define OUTNAME "StarPartySetup.exe"
 !endif
-!define APPVERSION "1.0.3.1"
+!define APPVERSION "1.0.3.2"
 
 Name "${APPNAME}"
 OutFile "${OUTNAME}"
@@ -149,8 +149,23 @@ Section "Uninstall"
     test_data_keep:
   !endif
   RMDir /r "$INSTDIR"
-  ; $EXEPATH is the temp copy %TEMP%\~nsu*.tmp\Un.exe. Delete /REBOOTOK only
-  ; removes it on the next boot. A detached cmd waits until this process exits,
-  ; then deletes the copy and its folder. /S /DELETEDATA already ran above.
-  Exec '"$SYSDIR\cmd.exe" /c ping -n 3 127.0.0.1 >nul & del /f /q "$EXEPATH" & rmdir "$EXEDIR"'
+  ; NSIS runs from %TEMP%\~nsu*.tmp. Retry until that copy unlocks, then delete
+  ; the file or the ~nsu folder. Never remove %TEMP% itself. The window stays hidden.
+  StrCpy $R9 "$TEMP\sp-uninst-cleanup.cmd"
+  FileOpen $R8 $R9 w
+  FileWrite $R8 "@echo off$\r$\n"
+  FileWrite $R8 "set /a N=0$\r$\n"
+  FileWrite $R8 ":again$\r$\n"
+  FileWrite $R8 "set /a N+=1$\r$\n"
+  FileWrite $R8 "if %N% GTR 40 goto done$\r$\n"
+  FileWrite $R8 "ping -n 2 127.0.0.1 >nul$\r$\n"
+  FileWrite $R8 'del /f /q "$EXEPATH" >nul 2>&1$\r$\n'
+  FileWrite $R8 'if exist "$EXEPATH" goto again$\r$\n'
+  FileWrite $R8 'if /I "$EXEDIR"=="$TEMP" goto done$\r$\n'
+  FileWrite $R8 'echo "$EXEDIR"| find /I "~nsu" >nul || goto done$\r$\n'
+  FileWrite $R8 'rmdir /s /q "$EXEDIR" >nul 2>&1$\r$\n'
+  FileWrite $R8 ":done$\r$\n"
+  FileWrite $R8 'del /f /q "%~f0" >nul 2>&1$\r$\n'
+  FileClose $R8
+  ExecShell "" "$SYSDIR\cmd.exe" '/c start "" /min "$TEMP\sp-uninst-cleanup.cmd"' SW_HIDE
 SectionEnd

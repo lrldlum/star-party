@@ -241,6 +241,11 @@ test("Test setup and removal require the exact directory suffix and clean only T
   assert.equal(removal.split("test_data_keep:")[1].includes("Star Party Test"), false);
   assert.match(removal, /IfSilent test_data_keep/);
   assert.match(removal, /RMDir \/r "\$INSTDIR"/);
-  assert.match(removal, /Exec '"\$SYSDIR\\cmd.exe" \/c ping -n 3 127.0.0.1 >nul & del \/f \/q "\$EXEPATH" & rmdir "\$EXEDIR"'/);
+  assert.match(removal, /del \/f \/q "\$EXEPATH"/);
+  assert.match(removal, /if \/I "\$EXEDIR"=="\$TEMP" goto done/);
+  assert.match(removal, /find \/I "~nsu"/);
+  assert.match(removal, /ExecShell "" "\$SYSDIR\\cmd.exe"/);
+  assert.match(removal, /SW_HIDE/);
+  assert.equal(/rmdir "\$EXEDIR"/.test(removal), false);
   assert.equal(/Delete \/REBOOTOK "\$EXEPATH"/.test(removal), false);
 });

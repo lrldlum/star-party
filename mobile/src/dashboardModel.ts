@@ -7,6 +7,8 @@ export type DashboardRole = "host" | "joiner";
 
 export type TelemetryRig = {
   member_id?: string;
+  rig_id?: string | number | null;
+  rig_name?: string | null;
   name?: string;
   host?: boolean;
   status?: string;
@@ -20,11 +22,12 @@ export type TelemetryRig = {
   photo_url?: string | null;
   camera?: string | null;
   scope?: string | null;
+  hours_accepted?: number;
 };
 
 export type TelemetryPayload = {
   live?: boolean;
-  party?: { name?: string; target?: string | null; live?: boolean; status?: string } | null;
+  party?: { name?: string; target?: string | null; live?: boolean; status?: string; created_at?: string | null } | null;
   preview?: { version?: number; age_s?: number | null; paused?: boolean; updated_at?: string | null } | null;
   array?: TelemetryRig[];
   members?: Array<{
@@ -45,7 +48,7 @@ export type TelemetryPayload = {
     frames_received?: number;
     by_filter?: Record<string, { integration_s?: number; frames_accepted?: number; goal_hours?: number }>;
   };
-  filter_goals?: Array<{ member_id?: string; goals?: Record<string, number> }>;
+  filter_goals?: Array<{ rig_id?: string | number; member_id?: string; goals?: Record<string, number> }>;
   storage?: {
     used_bytes?: number;
     free_bytes?: number;
@@ -72,6 +75,8 @@ export type DashRig = {
   rate: string;
   hoursUp: string;
   hoursAcc: string;
+  integrationText: string;
+  exposureLine: string;
   photo: string | null;
 };
 
@@ -114,6 +119,69 @@ export function rigOpacity(status: string): number {
 export function formatHours(hours: number): string {
   const minutes = Math.round(hours * 60);
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+const ROLE_NAMES = new Set(["host", "guest", "member"]);
+
+export function rigTitle(row: { name?: string | null; rig_name?: string | null }): string {
+  const rig = (row.rig_name || "").trim();
+  const member = (row.name || "").trim();
+  if (rig && !ROLE_NAMES.has(rig.toLowerCase())) return rig;
+  if (member && !ROLE_NAMES.has(member.toLowerCase())) return member;
+  return "Rig";
+}
+
+export function exposureLine(filter: string | null | undefined, exposureS: number | null | undefined, lastFrameAt: string | null | undefined, now: Date, status: string): string {
+  const name = !filter || filter === "—" || filter === "Other" ? "OSC / no filter" : filter;
+  if (exposureS == null) return name;
+  const seconds = Math.max(0, Math.round(exposureS));
+  let clock = "";
+  if (lastFrameAt && (status === "imaging" || status === "uploading")) {
+    const start = Date.parse(lastFrameAt);
+    if (!Number.isNaN(start)) {
+      const elapsed = Math.min(seconds, Math.max(0, Math.round((now.getTime() - start) / 1000)));
+      clock = ` (${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")})`;
+    }
+  }
+  return `${name} ${seconds} s${clock}`;
+}
+
+export function liveTimeLabel(start: string | null | undefined, now = new Date(), live = true): string {
+  if (!live) return "—";
+  const parsed = start ? Date.parse(start) : Number.NaN;
+  if (!Number.isFinite(parsed)) return "0m";
+  const minutes = Math.max(0, Math.floor((now.getTime() - parsed) / 60000));
+  const hours = Math.floor(minutes / 60);
+  return hours > 0 ? `${hours}h ${String(minutes % 60).padStart(2, "0")}m` : `${minutes}m`;
+}
+
+export function sessionDataLabel(usedGb: number | null, line: string | null, live: boolean): string {
+  if (usedGb != null) return `${usedGb.toFixed(1)} GB`;
+  if (line) return line;
+  return live ? "0.0 GB" : "—";
+}
+
+export function formatChatTime(iso: string | undefined, timeZone?: string): string {
+  if (!iso) return "";
+  const trimmed = iso.trim();
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const normalized = hasZone ? trimmed : `${trimmed.replace(" ", "T")}Z`;
+  const when = new Date(normalized);
+  if (Number.isNaN(when.getTime())) return "";
+  return when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone });
+}
+
+export function goalFields(byFilter: string[], rigFilters: string[], saved: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const name of [...byFilter, ...rigFilters, ...saved]) {
+    const label = !name || name === "Other" ? "OSC / no filter" : name;
+    if (seen.has(label)) continue;
+    seen.add(label);
+    out.push(label);
+  }
+  if (!out.length) out.push("OSC / no filter");
+  return out;
 }
 
 export function formatAgo(seconds: number | null): string {
@@ -174,25 +242,38 @@ function ageSeconds(stamp: string | null | undefined, now: Date): number | null 
   return Math.max(0, Math.round((now.getTime() - parsed) / 1000));
 }
 
-export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date()): DashboardView {
+export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date(), options: { closed?: boolean } = {}): DashboardView {
   const body = payload || {};
   const array = Array.isArray(body.array) ? body.array : [];
   const members = new Map((body.members || []).map((row) => [String(row.member_id), row]));
   const counts = { imaging: 0, uploading: 0, idle: 0, offline: 0, clouds: 0 };
+  const goalsByRig = new Map<string, Record<string, number>>();
+  for (const goal of body.filter_goals || []) {
+    if (goal.rig_id == null) continue;
+    goalsByRig.set(String(goal.rig_id), { ...(goalsByRig.get(String(goal.rig_id)) || {}), ...(goal.goals || {}) });
+  }
   const rigs: DashRig[] = array.map((row) => {
-    const status = asStatus(row.status);
+    let status = asStatus(row.status);
+    if (options.closed && (status === "imaging" || status === "uploading")) status = "idle";
     counts[status] += 1;
     const stats = members.get(String(row.member_id)) || {};
     const upload = uploadText(row.upload_state, row.upload_progress, row.queued_count);
     const rate = stats.accept_rate;
+    const hours = row.hours_accepted != null ? row.hours_accepted : (stats.hours_accepted || 0);
+    const rigGoals = row.rig_id == null ? null : goalsByRig.get(String(row.rig_id));
+    const goalSum = rigGoals ? Object.values(rigGoals).reduce((sum, value) => sum + (value > 0 ? value : 0), 0) : 0;
+    const integrationText = goalSum > 0
+      ? `${hours.toFixed(1)} hr / ${goalSum.toFixed(1)} hr · ${Math.round(hours / goalSum * 100)}%`
+      : `${hours.toFixed(1)} hr`;
     return {
-      id: String(row.member_id || row.name || ""),
-      name: row.name || "Rig",
+      id: String(row.rig_id || row.member_id || row.name || ""),
+      name: rigTitle(row),
       host: !!row.host,
       status,
       opacity: rigOpacity(status),
-      filter: row.filter || "—",
-      exposure: row.exposure_s == null ? "—" : `${Math.round(row.exposure_s)} s`,
+      filter: row.filter || "OSC / no filter",
+      exposure: row.exposure_s == null ? "" : `${Math.round(row.exposure_s)} s`,
+      exposureLine: exposureLine(row.filter, row.exposure_s, row.last_frame_at, now, status),
       target: row.target || "",
       age: formatAgo(ageSeconds(row.last_frame_at, now)),
       upload: upload.text,
@@ -201,7 +282,8 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
       rejected: stats.frames_rejected || 0,
       rate: rate == null ? "—" : `${Math.round(rate * 100)}%`,
       hoursUp: (stats.hours_uploaded || 0).toFixed(2),
-      hoursAcc: (stats.hours_accepted || 0).toFixed(2),
+      hoursAcc: hours.toFixed(2),
+      integrationText,
       photo: row.photo_url || null,
     };
   });

@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useState } from "react";
 import { Link } from "expo-router";
 import type { DashboardView } from "../dashboardModel";
+import { formatChatTime, sessionDataLabel } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
@@ -43,16 +44,17 @@ const I = {
 };
 
 export function LiveDashboard({
-  view, loading, error, imageUrl, live, width, processed,
+  view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
-  liveTime, participants, showStart, onStart, onLive, onTimeline,
-  gear, more,
+  liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
+  gear, more, stackHint,
 }: {
   view: DashboardView;
   loading: boolean;
   error: string;
   imageUrl: string | null;
   live: boolean;
+  closed?: boolean;
   width: number;
   processed: boolean;
   chatOpen: boolean;
@@ -68,22 +70,26 @@ export function LiveDashboard({
   onStart: () => void;
   onLive: () => void;
   onTimeline: () => void;
+  onReopen?: () => void;
   gear: ReactNode;
   more: ReactNode;
+  stackHint?: string;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
-  const [mode, setMode] = useState<"fill" | "fit" | "native" | "zoom">("fill");
+  const [mode, setMode] = useState<"fill" | "fit" | "native" | "zoom">("fit");
   const [zoom, setZoom] = useState(1);
   const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
-  const sessionData = view.storage.usedGb != null ? `${view.storage.usedGb.toFixed(1)} GB` : (view.storage.line || "—");
+  const sessionData = sessionDataLabel(view.storage.usedGb, view.storage.line, live);
   const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
 
   return (
     <div className="sb-concept" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat}>
       <header className="sb-concept-head">
         <div className="sb-concept-title">
-          {live ? <span className="sb-concept-live" data-testid="live-badge"><i />LIVE</span> : null}
+          {live ? <span className="sb-concept-live" data-testid="live-badge">LIVE</span> : closed ? (
+            <button type="button" className="sb-concept-closed" data-testid="closed-reopen" onClick={onReopen}>Closed · Reopen</button>
+          ) : null}
           <div>
             <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
             <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active Rigs · ${participants} Participants`}</p>
@@ -110,7 +116,7 @@ export function LiveDashboard({
             else if (node) void (node as HTMLElement).requestFullscreen();
           }}><Icon d={I.full} /></button>
         </div>
-        <span className="sb-concept-feed">Live Stack ({processed ? "Processed" : "Raw"})</span>
+        <span className="sb-concept-feed" title={stackHint || undefined}>Live Stack ({processed ? "Processed" : "Raw"})</span>
       </section>
 
       <section className="sb-concept-filters" data-testid="dash-zone-filters">
@@ -144,8 +150,8 @@ export function LiveDashboard({
                 <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
                   <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
                   <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
-                  <td>{rig.filter} {rig.exposure}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
-                  <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{Number(rig.hoursAcc).toFixed(1)} hr</span></span></td>
+                  <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
+                  <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
                 </tr>
               ))}
             </tbody>
@@ -207,8 +213,7 @@ function ChatPanel({ messages, draft, setDraft, send, onFocus, onClose }: {
       <ul>
         {messages.map((message) => {
           const name = message.display_name || "Member";
-          const when = message.created_at ? new Date(message.created_at) : null;
-          const stamp = when && !Number.isNaN(when.getTime()) ? when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+          const stamp = formatChatTime(message.created_at);
           return <li key={message.id}><b aria-hidden="true">{name.slice(0, 1).toUpperCase()}</b><div><strong>{name}</strong> {stamp ? <time>{stamp}</time> : null}<p>{message.deleted ? "Removed" : message.body}</p></div></li>;
         })}
       </ul>

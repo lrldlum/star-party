@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import socket
 import subprocess
+import sys
 
 from host.asiair.discovery import ASIAIR_GATEWAY
 from host.asiair.locate import confirmed_scan, live_plan, normalize_mac, parse_neighbors
@@ -34,6 +35,7 @@ def _arp_command() -> str:
         text=True,
         timeout=2,
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
     )
     return completed.stdout or ""
 
