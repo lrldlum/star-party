@@ -338,6 +338,24 @@ class PartyMember(Base):
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # active | pending | denied. Pending is waiting on the host for an invite-only party.
     join_status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    # Older per-member goals. New goals live on rig_filter_goals, one row per rig.
+    filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class RigFilterGoal(Base):
+    """Hours one rig plans to contribute to this party, per filter.
+
+    Keyed by rig, so one member with two rigs can set two goals. The party
+    total for a filter is the sum of these rows. JSON, e.g. {"L": 4, "Ha": 2}.
+    """
+
+    __tablename__ = "rig_filter_goals"
+    __table_args__ = (UniqueConstraint("party_id", "rig_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    rig_id: Mapped[int] = mapped_column(ForeignKey("rigs.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Rig(Base):

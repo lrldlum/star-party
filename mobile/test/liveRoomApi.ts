@@ -9,8 +9,9 @@ const party = () => ({
   party: {
     id: 1,
     name: "Orion",
-    status: "live",
-    state: "active",
+    status: closedFixture() ? "closed" : "live",
+    state: closedFixture() ? "ended" : "active",
+    can_reopen: closedFixture() ? true : undefined,
     is_host: role() === "host",
     my_role: role() === "host" ? "host" : "contributor",
     stack: {
@@ -18,10 +19,58 @@ const party = () => ({
       frame_warnings: [{ code: "coordinates_missing" }],
       display_look: null,
     },
+    created_at: dashFixture() ? new Date(Date.now() - 2.8 * 3600 * 1000).toISOString() : undefined,
+    session_starts_at: dashFixture() ? new Date(Date.now() - 2.8 * 3600 * 1000).toISOString() : undefined,
   },
 });
 
-const telemetry = {
+function dashFixture() {
+  return (globalThis as { __STARPARTY_DASH_FIXTURE?: string }).__STARPARTY_DASH_FIXTURE === "populated";
+}
+
+function closedFixture() {
+  return (globalThis as { __STARPARTY_DASH_CLOSED?: string }).__STARPARTY_DASH_CLOSED === "1" || partyClosed;
+}
+
+const telemetry = () => dashFixture() ? {
+  party: { name: "Orion", target: "NGC 2244", live: true, status: "live", stack_id: "abc123" },
+  live: true,
+  array: [
+    { member_id: "1", rig_id: "11", rig_name: "North pier", name: "Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 1.1, last_frame_at: new Date(Date.now() - 72 * 1000).toISOString(), upload_state: "synced" },
+    { member_id: "1", rig_id: "12", rig_name: "Deck OSC", name: "Host", host: true, status: "imaging", filter: "OSC / no filter", exposure_s: 240, hours_accepted: 0.8, last_frame_at: new Date(Date.now() - 100 * 1000).toISOString(), upload_state: "synced" },
+    { member_id: "2", rig_id: "21", name: "East pier", host: false, status: "uploading", filter: "Ha", exposure_s: 300, hours_accepted: 0.33, last_frame_at: new Date(Date.now() - 40 * 1000).toISOString(), upload_state: "uploading", upload_progress: 40, queued_count: 1 },
+    { member_id: "3", rig_id: "31", name: "South pier", host: false, status: "idle", filter: "L", exposure_s: 180, hours_accepted: 0.5, last_frame_at: new Date(Date.now() - 40 * 60 * 1000).toISOString(), upload_state: "queued", queued_count: 2 },
+    { member_id: "4", rig_id: "41", name: "West pier", host: false, status: "offline", filter: "OIII", exposure_s: null, hours_accepted: 0, upload_state: "failed" },
+  ],
+  members: [
+    { member_id: "1", frames_accepted: 12, frames_rejected: 1, accept_rate: 0.92, hours_uploaded: 1.2, hours_accepted: 1.1 },
+    { member_id: "2", frames_accepted: 4, frames_rejected: 0, accept_rate: 1, hours_uploaded: 0.4, hours_accepted: 0.33 },
+    { member_id: "3", frames_accepted: 6, frames_rejected: 2, accept_rate: 0.75, hours_uploaded: 0.6, hours_accepted: 0.5 },
+    { member_id: "4", frames_accepted: 0, frames_rejected: 0, accept_rate: null, hours_uploaded: 0, hours_accepted: 0 },
+  ],
+  totals: {
+    online: 4,
+    array_size: 5,
+    frames_received: 25,
+    frames_accepted: 22,
+    frames_rejected: 3,
+    accept_rate: 0.88,
+    integration_hours: 1.93,
+    by_filter: {
+      L: { integration_s: 5400, frames_accepted: 16, goal_hours: 6 },
+      "OSC / no filter": { integration_s: 2880, frames_accepted: 12, goal_hours: 3 },
+      Ha: { integration_s: 1200, frames_accepted: 4 },
+      OIII: { integration_s: 360, frames_accepted: 2 },
+    },
+  },
+  preview: { version: 4, age_s: 12, paused: false, updated_at: new Date().toISOString() },
+  filter_goals: [
+    { rig_id: "11", member_id: "1", goals: { L: 4 } },
+    { rig_id: "12", member_id: "1", goals: { "OSC / no filter": 3 } },
+    { rig_id: "21", member_id: "2", goals: { L: 2 } },
+  ],
+  storage: { used_bytes: 8 * 1024 ** 3, free_bytes: 40 * 1024 ** 3, free_pct: 83, free_gb: 40, total_gb: 48 },
+} : {
   party: { name: "Orion", target: "", live: true, status: "live", stack_id: "abc123" },
   live: true,
   array: [],
@@ -76,9 +125,16 @@ export async function api(path: string, options: { method?: string } = {}) {
       chip: "Stretch set by host",
     };
   }
-  if (path.includes("/telemetry")) return telemetry;
-  if (path.includes("/chat")) return { messages: [{ id: 1, body: "First note", display_name: "Amy" }] };
-  if (path.includes("/rigs")) return { rigs: [] };
+  if (path.includes("/telemetry")) return telemetry();
+  if (path.includes("/chat")) return { messages: dashFixture() ? [{ id: 1, body: "First light is in.", display_name: "North pier", created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString() }] : [{ id: 1, body: "First note", display_name: "Amy" }] };
+  if (path.includes("/rigs")) {
+    return dashFixture() ? {
+      rigs: [
+        { id: 11, name: "North pier", camera: { color: "mono" }, filter: { model: "L" } },
+        { id: 12, name: "Deck OSC", camera: { color: "osc" } },
+      ],
+    } : { rigs: [] };
+  }
   if (path.includes("/parties/")) {
     const body = party();
     if (partyClosed) {

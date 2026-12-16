@@ -31,6 +31,7 @@ import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUt
 import { createReload, shouldPoll } from "../../src/livePoll";
 import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
 import { isDesktopHostShell } from "../../src/hosting";
+import { DesktopContentFrame } from "../../src/DesktopFrame";
 import { StarboardLive } from "../../src/StarboardLive";
 import { webProfileName } from "../../src/storage/webProfile";
 import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
@@ -70,7 +71,7 @@ export default function PartyRoom() {
   const params = useLocalSearchParams<{ id: string }>();
   // The desktop shell never mounts the phone room, so its cal bar cannot appear here.
   if (isDesktopHostShell() && Platform.OS === "web") {
-    return <><Stack.Screen options={{ headerShown: false }} /><StarboardLive partyId={String(params.id || "")} /></>;
+    return <><Stack.Screen options={{ headerShown: false }} /><DesktopContentFrame><StarboardLive partyId={String(params.id || "")} /></DesktopContentFrame></>;
   }
   return <PhonePartyRoom />;
 }

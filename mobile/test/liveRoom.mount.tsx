@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { DesktopContentFrame } from "../src/DesktopFrame";
 import { StarboardNav } from "../src/Starboard";
 import { StarboardLive } from "../src/StarboardLive";
 
@@ -7,7 +8,9 @@ if (root) {
   createRoot(root).render(
     <>
       <StarboardNav />
-      <StarboardLive partyId="1" />
+      <DesktopContentFrame>
+        <StarboardLive partyId="1" />
+      </DesktopContentFrame>
     </>,
   );
 }

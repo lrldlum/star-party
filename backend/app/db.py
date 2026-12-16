@@ -188,6 +188,7 @@ _SQLITE_COLUMNS = (
     ("parties", "activity_at", "DATETIME"),
     ("parties", "ingest_selected", "INTEGER NOT NULL DEFAULT 0"),
     ("parties", "status_before_close", "VARCHAR(16)"),
+    ("party_members", "filter_goals", "TEXT"),
 )
 
 
@@ -199,6 +200,8 @@ POSTGRES_MIGRATIONS = (
     "003_target_match_radius.sql",
     "004_party_lifecycle.sql",
     "005_party_status_before_close.sql",
+    "006_filter_goals.sql",
+    "007_rig_filter_goals.sql",
 )
 
 

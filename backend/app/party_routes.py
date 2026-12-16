@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime
 from typing import Literal
@@ -532,6 +533,79 @@ def get_party(party_id: int, request: Request):
         db.close()
 
 
+def _goal_rows(db, party_id: int) -> list[dict]:
+    from sqlalchemy import select
+
+    from .models import PartyMember, Rig, RigFilterGoal
+    from .party_telemetry import parse_filter_goals
+
+    stored = db.scalars(select(RigFilterGoal).where(RigFilterGoal.party_id == party_id)).all()
+    if not stored:
+        # 006 stored one map per member. Keep it by attaching it to that member's default rig.
+        for member in db.scalars(select(PartyMember).where(PartyMember.party_id == party_id)).all():
+            goals = parse_filter_goals(member.filter_goals)
+            if not goals:
+                continue
+            rig = db.scalars(
+                select(Rig).where(Rig.user_id == member.user_id, Rig.is_default.is_(True)).order_by(Rig.id)
+            ).first()
+            if rig is None:
+                rig = db.scalars(select(Rig).where(Rig.user_id == member.user_id).order_by(Rig.id)).first()
+            if rig is None:
+                continue
+            db.add(RigFilterGoal(party_id=party_id, rig_id=rig.id, user_id=member.user_id, filter_goals=json.dumps(goals)))
+        db.commit()
+        stored = db.scalars(select(RigFilterGoal).where(RigFilterGoal.party_id == party_id)).all()
+    return [
+        {"rig_id": str(row.rig_id), "member_id": str(row.user_id), "goals": parse_filter_goals(row.filter_goals)}
+        for row in stored
+    ]
+
+
+def _with_goals(db, party, payload: dict) -> dict:
+    from .party_telemetry import apply_filter_goals
+
+    return apply_filter_goals(payload, _goal_rows(db, party.id))
+
+
+class FilterGoalsBody(BaseModel):
+    rig_id: int
+    goals: dict[str, float | None] = Field(default_factory=dict)
+
+
+@router.put("/api/parties/{party_id}/filter-goals")
+def set_filter_goals(party_id: int, body: FilterGoalsBody, request: Request):
+    """This rig's planned hours per filter. Merges into the saved map. Not an ASIAIR write."""
+    from .models import Rig, RigFilterGoal
+    from .party_telemetry import merge_filter_goals, parse_filter_goals
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = party_member(db, party, viewer)
+        if member is None:
+            raise HTTPException(status_code=403, detail="Join the party to set filter goals.")
+        rig = db.get(Rig, body.rig_id)
+        if rig is None or rig.user_id != viewer.id:
+            raise HTTPException(status_code=404, detail="No such rig.")
+        row = db.scalars(
+            select(RigFilterGoal).where(RigFilterGoal.party_id == party.id, RigFilterGoal.rig_id == rig.id)
+        ).first()
+        try:
+            cleaned = merge_filter_goals(parse_filter_goals(row.filter_goals) if row else {}, body.goals)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if row is None:
+            row = RigFilterGoal(party_id=party.id, rig_id=rig.id, user_id=viewer.id)
+            db.add(row)
+        row.filter_goals = json.dumps(cleaned) if cleaned else None
+        db.commit()
+        return {"rig_id": rig.id, "goals": cleaned}
+    finally:
+        db.close()
+
+
 @router.get("/api/parties/{party_id}/telemetry")
 def party_live_telemetry(party_id: int, request: Request):
     """Read-only live session for a member. Host disk figures stay on the host route."""
@@ -543,7 +617,7 @@ def party_live_telemetry(party_id: int, request: Request):
         party = _party_or_404(db, party_id)
         if party_member(db, party, viewer) is None:
             raise HTTPException(status_code=403, detail="Join the party to see the live session.")
-        return member_payload(party)
+        return _with_goals(db, party, member_payload(party))
     finally:
         db.close()
 
