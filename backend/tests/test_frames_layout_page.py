@@ -265,7 +265,11 @@ def _room_page(tmp_path: Path, bundle: Path) -> Path:
 <meta charset="utf-8">
 <meta name="starparty-local-host" content="1">
 <link rel="stylesheet" href="{CSS.as_uri()}">
-<style>html, body {{ margin: 0; height: 100%; background: #080f1c; }}</style>
+<style>
+html, body {{ margin: 0; height: 100%; background: #080f1c; }}
+body {{ overflow: hidden; }}
+#root {{ display: flex; height: 100%; flex: 1; min-height: 0; }}
+</style>
 </head><body>
 <div id="root"></div>
 <script>

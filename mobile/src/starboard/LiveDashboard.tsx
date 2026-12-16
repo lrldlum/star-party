@@ -1,6 +1,6 @@
 // Windows live dashboard. Three zones bound to live telemetry. Sample art is not data.
 import type { ButtonHTMLAttributes, FormEvent, ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "expo-router";
 import type { DashboardView, RigStatus } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
@@ -85,7 +85,7 @@ export function RigRow({ name, host, status, filter, exposure, accepted, rejecte
   );
 }
 
-export function ImageViewport({ url, error, onLoad }: { url: string | null; error: string; onLoad?: (width: number, height: number) => void }) {
+export function ImageViewport({ url, error, onLoad, shellFit }: { url: string | null; error: string; onLoad?: (width: number, height: number) => void; shellFit?: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"fit" | "native" | "zoom">("fit");
   const [zoom, setZoom] = useState(1);
@@ -95,6 +95,36 @@ export function ImageViewport({ url, error, onLoad }: { url: string | null; erro
     document.addEventListener("fullscreenchange", sync);
     return () => document.removeEventListener("fullscreenchange", sync);
   }, []);
+  useLayoutEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    if (!shellFit) {
+      node.style.height = "";
+      return;
+    }
+    const apply = () => {
+      const shell = node.closest("[data-testid=desktop-shell]") as HTMLElement | null;
+      const shellBottom = shell ? shell.getBoundingClientRect().bottom : window.innerHeight;
+      const visibleBottom = Math.min(shellBottom, window.innerHeight);
+      const available = Math.floor(visibleBottom - node.getBoundingClientRect().top - 2);
+      const img = node.querySelector("img");
+      const width = node.clientWidth || 1;
+      const aspectFit = img && img.naturalWidth > 0 ? Math.floor(width * (img.naturalHeight / img.naturalWidth)) : available;
+      const height = Math.max(1, Math.min(Math.max(available, 1), aspectFit));
+      if (Math.abs(node.getBoundingClientRect().height - height) > 1) node.style.height = `${height}px`;
+    };
+    apply();
+    const shell = node.closest("[data-testid=desktop-shell]");
+    const observer = new ResizeObserver(apply);
+    if (shell) observer.observe(shell);
+    node.addEventListener("load", apply, true);
+    window.addEventListener("resize", apply);
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("load", apply, true);
+      window.removeEventListener("resize", apply);
+    };
+  }, [shellFit, url]);
 
   function fit() {
     setMode("fit");
@@ -169,7 +199,7 @@ export function LiveDashboard({
           <MetricTile label="Integration" value={loading ? "…" : view.integration} detail={loading ? undefined : `${view.accepted} accepted · ${view.rejected} rejected`} />
         </header>
         <div className="sb-dash-zones">
-          <ImageViewport url={imageUrl} error={error} />
+          <ImageViewport url={imageUrl} error={error} shellFit={layout.stacked} />
           <section className="sb-dash-zone" data-testid="dash-zone-filters">
             <h2>Integration by filter</h2>
             {loading ? <p>Loading session stats.</p> : (

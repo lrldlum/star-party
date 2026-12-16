@@ -61,10 +61,10 @@ export default function RootLayout() {
   }, []);
   if (!fontsLoaded && !fontError && !fontWaitOver) return null;
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-    <SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1, height: "100%", minHeight: 0 }}>
+    <SafeAreaProvider style={{ flex: 1, height: "100%", minHeight: 0 }}>
       {isDesktopHostShell() && <StarboardNav />}
-      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: colors.bg }}>
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({

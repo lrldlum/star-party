@@ -662,12 +662,16 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
     border: 0;
   }
   #root:has(.sb-live) .sb-nav a { justify-content: center; min-height: 40px; padding: 8px; }
-  #root:has(.sb-live) .sb-live-fill {
+  #root:has(.sb-frames-fill) .sb-frames-fill {
     flex: 1;
     height: 100%;
     max-height: 100%;
     min-height: 0;
     overflow: hidden;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  #root:has(.sb-live) .sb-live-fill:not(.sb-frames-fill) {
     padding: 8px 12px;
     gap: 6px;
   }
@@ -741,7 +745,25 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 }
 
 /* Windows live dashboard. Tokens from the design handoff. Frames tab is unchanged. */
-.sb-live-fill:not(.sb-frames-fill) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.sb-live-fill:not(.sb-frames-fill) { display: flex; flex-direction: column; min-height: 0; overflow: visible; }
+#root:has([data-testid="desktop-shell"]) [data-testid="desktop-shell"] {
+  height: 100vh;
+  max-height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+#root:has(.sb-dash[data-layout="columns"]) [data-testid="desktop-shell"] > .sb-live-fill,
+#root:has(.sb-frames-fill) [data-testid="desktop-shell"] > .sb-frames-fill {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+#root:has(.sb-dash[data-layout="stack"]) .sb-live-fill:not(.sb-frames-fill) {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
 .sb-dash {
   --dash-canvas: #07111b;
   --dash-surface: #102330;
@@ -764,12 +786,12 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-dash-zones { flex: 1 1 auto; min-height: 0; display: grid; gap: 8px; }
 /* Wide layout: image zone stays the largest area. 1.2/0.55/1 is about 44/20/36. */
 .sb-dash[data-layout="columns"] .sb-dash-zones { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.55fr) minmax(0, 1fr); }
-/* Narrow layout: the stack fills the first screen. Filters and contributors scroll below it. */
-.sb-dash[data-layout="stack"] { overflow: auto; }
+/* Narrow layout: the shell scrolls. The picture is sized to the space under the header. */
+.sb-dash[data-layout="stack"] { overflow: visible; }
 .sb-dash[data-layout="stack"] .sb-dash-main { min-height: min-content; }
 .sb-dash[data-layout="stack"] .sb-dash-zones { display: flex; flex-direction: column; flex: none; min-height: auto; overflow: visible; }
 .sb-dash[data-layout="stack"] .sb-dash-zone { flex: none; overflow: visible; }
-.sb-dash[data-layout="stack"] .sb-viewport { flex: none; height: max(460px, calc(100vh - 320px)); min-height: 460px; }
+.sb-dash[data-layout="stack"] .sb-viewport { flex: none; min-height: 0; height: auto; }
 .sb-dash[data-layout="stack"] .sb-dash-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .sb-dash[data-layout="stack"] .sb-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sb-dash-zone, .sb-dash-head, .sb-dash-actions, .sb-dash-chat {

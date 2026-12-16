@@ -29,7 +29,11 @@ def _page(tmp_path: Path, bundle: Path, fixture: bool) -> Path:
 <meta charset="utf-8">
 <meta name="starparty-local-host" content="1">
 <link rel="stylesheet" href="{CSS.as_uri()}">
-<style>html, body {{ margin: 0; height: 100%; background: #07111b; }}</style>
+<style>
+html, body {{ margin: 0; height: 100%; background: #07111b; }}
+body {{ overflow: hidden; }}
+#root {{ display: flex; height: 100%; flex: 1; min-height: 0; }}
+</style>
 </head><body>
 <div id="root"></div>
 <script>
@@ -100,6 +104,32 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert fit == "contain"
         painted = _painted(host)
         assert painted["width"] >= 640 and painted["height"] >= 420, painted
+        picture = host.locator("[data-testid=live-image]").bounding_box()
+        assert picture and picture["y"] + picture["height"] <= 768, picture
+        shell = host.locator("[data-testid=desktop-shell]")
+        reached = host.evaluate(
+            """() => {
+              const shell = document.querySelector('[data-testid=desktop-shell]');
+              const filters = document.querySelector('[data-testid=dash-zone-filters]');
+              const rigs = document.querySelector('[data-testid=dash-zone-rigs]');
+              const card = document.querySelector('[data-testid=desktop-card]');
+              if (!shell || !filters || !rigs) return null;
+              const scrollable = shell.scrollHeight > shell.clientHeight + 20;
+              const show = (zone) => {
+                const top = zone.getBoundingClientRect().top - shell.getBoundingClientRect().top + shell.scrollTop;
+                shell.scrollTop = top;
+                const box = zone.getBoundingClientRect();
+                const frame = shell.getBoundingClientRect();
+                return box.top >= frame.top - 2 && box.top < frame.bottom - 8;
+              };
+              const filtersSeen = show(filters);
+              const rigsSeen = show(rigs);
+              shell.scrollTop = 0;
+              return {scrollable, filtersSeen, rigsSeen, scrollHeight: shell.scrollHeight, clientHeight: shell.clientHeight, cardClips: card ? getComputedStyle(card).overflowY : ""};
+            }"""
+        )
+        assert reached["scrollable"], reached
+        assert reached["filtersSeen"] and reached["rigsSeen"], reached
         for label in ("Dashboard", "Frames", "Timeline", "Global", "Personal", "Coverage", "Raw", "Processed", "Chat", "More"):
             control = host.locator("button, summary").filter(has_text=label).first
             box = control.bounding_box()
