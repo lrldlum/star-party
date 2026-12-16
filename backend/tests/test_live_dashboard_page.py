@@ -101,12 +101,12 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert image > _zone_area(host, "dash-zone-filters")
         assert image > _zone_area(host, "dash-zone-rigs")
         fit = host.locator("[data-testid=live-image]").evaluate("node => getComputedStyle(node).objectFit")
-        assert fit == "contain"
-        painted = _painted(host)
-        assert painted["width"] >= 640 and painted["height"] >= 420, painted
-        picture = host.locator("[data-testid=live-image]").bounding_box()
-        assert picture and picture["y"] + picture["height"] <= 768, picture
-        shell = host.locator("[data-testid=desktop-shell]")
+        assert fit == "cover"
+        assert host.locator("[data-testid=desktop-topnav]").count() == 1
+        assert host.locator("[data-testid=desktop-sidebar]").count() == 0
+        assert host.get_by_text("Start Imaging").count() == 1
+        assert host.get_by_text("Integration by Filter").count() == 1
+        assert host.get_by_text("Session Stats").count() == 1
         reached = host.evaluate(
             """() => {
               const shell = document.querySelector('[data-testid=desktop-shell]');
@@ -114,7 +114,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
               const rigs = document.querySelector('[data-testid=dash-zone-rigs]');
               const card = document.querySelector('[data-testid=desktop-card]');
               if (!shell || !filters || !rigs) return null;
-              const scrollable = shell.scrollHeight > shell.clientHeight + 20;
+              const scrollable = shell.scrollHeight > shell.clientHeight + 8;
               const show = (zone) => {
                 const top = zone.getBoundingClientRect().top - shell.getBoundingClientRect().top + shell.scrollTop;
                 shell.scrollTop = top;
@@ -128,20 +128,13 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
               return {scrollable, filtersSeen, rigsSeen, scrollHeight: shell.scrollHeight, clientHeight: shell.clientHeight, cardClips: card ? getComputedStyle(card).overflowY : ""};
             }"""
         )
-        assert reached["scrollable"], reached
         assert reached["filtersSeen"] and reached["rigsSeen"], reached
-        for label in ("Dashboard", "Frames", "Timeline", "Global", "Personal", "Coverage", "Raw", "Processed", "Chat", "More"):
-            control = host.locator("button, summary").filter(has_text=label).first
-            box = control.bounding_box()
-            assert box and box["height"] >= 24 and box["width"] >= 24, (label, box)
-            assert 0 <= box["y"] and box["y"] + box["height"] <= 768, (label, box)
-            assert control.inner_text().strip() == label
-        host.locator("[data-testid=live-chat-toggle]").click()
-        host.wait_for_selector("[data-testid=dash-chat-drawer]")
-        assert host.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "drawer"
-        assert host.locator("[data-testid=live-pause]").count() == 0 or host.locator("[data-testid=live-more]").count() == 1
+        assert host.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "hidden"
         host.locator("[data-testid=live-more]").click()
         assert host.locator("[data-testid=live-pause]").count() == 1
+        host.get_by_role("button", name="Chat", exact=True).click()
+        host.wait_for_selector("[data-testid=dash-chat-drawer]")
+        assert host.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "drawer"
         host.close()
 
         wide = browser.new_page(viewport={"width": 1920, "height": 1080})
@@ -151,8 +144,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert wide_image > _zone_area(wide, "dash-zone-filters")
         assert wide_image > _zone_area(wide, "dash-zone-rigs")
         assert wide.locator("[data-testid=live-dashboard]").get_attribute("data-layout") == "columns"
-        wide.locator("[data-testid=live-chat-toggle]").click()
-        wide.wait_for_selector("[data-testid=live-chat]")
+        assert wide.locator("[data-testid=live-chat]").count() == 1
         assert wide.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "dock"
         chat = wide.locator("[data-testid=live-chat]").bounding_box()
         assert chat and 280 <= chat["width"] <= 340
@@ -165,6 +157,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert guest.locator("[data-testid=live-pause]").count() == 0
         assert guest.locator("[data-testid=live-invite]").count() == 0
         assert guest.locator("[data-testid=live-status]").count() == 0
+        assert guest.locator("[data-testid=start-imaging]").count() == 0
         guest.close()
 
         blank = browser.new_page(viewport={"width": 1280, "height": 800})

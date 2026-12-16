@@ -305,12 +305,15 @@ def _open_room(browser, html: Path, width: int, height: int, role: str):
     page = browser.new_page(viewport={"width": width, "height": height})
     page.goto(html.as_uri() + f"?role={role}")
     page.wait_for_selector("[data-testid=live-image]", timeout=10000)
+    page.locator("[data-testid=live-more]").click()
     page.locator("[data-testid=live-tab-frames]").click()
     page.wait_for_function(
         "() => { const node = document.querySelector('[data-testid=live-image]'); return node && node.naturalWidth > 0; }",
         timeout=10000,
     )
-    page.locator("[data-testid=live-chat-toggle]").click()
+    toggle = page.locator("[data-testid=live-chat-toggle]")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
     page.wait_for_selector("[data-testid=live-chat]")
     page.wait_for_selector("[data-testid=coordinates-missing-warning]")
     return page
@@ -359,8 +362,12 @@ def _assert_real_picture(page, width: int, height: int) -> dict:
     if width <= 1100:
         chrome = _box(page, ".sb-live-chrome")
         assert chrome["height"] <= 90
-        nav = _box(page, "[data-testid=desktop-sidebar]")
-        assert nav["width"] <= 64
+        if page.locator("[data-testid=desktop-sidebar]").count():
+            nav = _box(page, "[data-testid=desktop-sidebar]")
+            assert nav["width"] <= 64
+        else:
+            top = _box(page, "[data-testid=desktop-topnav]")
+            assert top["height"] <= 72 and top["width"] >= width * 0.7
     chat = _box(page, "[data-testid=live-chat]")
     assert chat["x"] >= box["x"] + box["width"] - 1
     send = _box(page, "[data-testid=live-chat-send]")

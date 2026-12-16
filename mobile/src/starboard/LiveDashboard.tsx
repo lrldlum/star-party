@@ -1,178 +1,52 @@
-// Windows live dashboard. Three zones bound to live telemetry. Sample art is not data.
-import type { ButtonHTMLAttributes, FormEvent, ReactNode } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+// Windows live dashboard, laid out like the concept crop. Values come from telemetry.
+import type { FormEvent, ReactNode } from "react";
+import { useState } from "react";
 import { Link } from "expo-router";
-import type { DashboardView, RigStatus } from "../dashboardModel";
+import type { DashboardView } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
 
-type ChatMessage = { id: number; body: string; display_name?: string; deleted?: boolean };
+type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
-const STATUS_LABEL: Record<string, string> = {
-  imaging: "Imaging",
-  uploading: "Uploading",
-  idle: "Idle",
-  offline: "Offline",
-  clouds: "Clouds",
+const FILTER_TONE: Record<string, string> = {
+  L: "l", R: "r", G: "g", B: "b", Ha: "ha", OIII: "oiii", SII: "sii", OSC: "osc",
 };
 
-export function StarboardButton({
-  variant = "secondary",
-  children,
-  pressed,
-  ...props
-}: {
-  variant?: "primary" | "secondary" | "quiet";
-  children: ReactNode;
-  pressed?: boolean;
-} & ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button type="button" className={`sb-btn sb-btn-${variant}`} aria-pressed={pressed} {...props}>
-      {children}
-    </button>
-  );
+function hoursText(hours: number): string {
+  if (!Number.isFinite(hours)) return "—";
+  return `${hours.toFixed(1)} hr`;
 }
 
-export function StatusPill({ status }: { status: RigStatus | string }) {
-  const key = STATUS_LABEL[status] ? status : "offline";
-  return (
-    <span className={`sb-pill sb-pill-${key}`} data-testid={`status-${key}`}>
-      <i aria-hidden="true" />
-      {STATUS_LABEL[key] || "Offline"}
-    </span>
-  );
+function Icon({ d }: { d: string }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24"><path d={d} /></svg>;
 }
 
-export function MetricTile({ label, value, detail }: { label: string; value: string; detail?: string }) {
-  return (
-    <article className="sb-metric">
-      <h3>{label}</h3>
-      <p>{value}</p>
-      {detail ? <span>{detail}</span> : null}
-    </article>
-  );
-}
-
-export function FilterProgress({ name, hours, frames, share }: { name: string; hours: string; frames: number; share: number }) {
-  const width = `${Math.max(4, Math.round(share * 100))}%`;
-  return (
-    <div className="sb-filter">
-      <div><strong>{name}</strong><span>{hours} · {frames} frames</span></div>
-      <div className="sb-filter-track" aria-hidden="true"><i style={{ width }} /></div>
-    </div>
-  );
-}
-
-export function RigRow({ name, host, status, filter, exposure, accepted, rejected, hours }: {
-  name: string;
-  host?: boolean;
-  status: string;
-  filter: string;
-  exposure: string;
-  accepted: number;
-  rejected: number;
-  hours: string;
-}) {
-  return (
-    <article className="sb-rig" data-testid={`rig-${name}`}>
-      <header>
-        <strong>{name}</strong>
-        {host ? <span className="sb-rig-host">Host</span> : null}
-        <StatusPill status={status} />
-      </header>
-      <p>{filter} · {exposure} · {hours} h accepted</p>
-      <p>{accepted} accepted · {rejected} rejected</p>
-    </article>
-  );
-}
-
-export function ImageViewport({ url, error, onLoad, shellFit }: { url: string | null; error: string; onLoad?: (width: number, height: number) => void; shellFit?: boolean }) {
-  const frame = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<"fit" | "native" | "zoom">("fit");
-  const [zoom, setZoom] = useState(1);
-  const [full, setFull] = useState(false);
-  useEffect(() => {
-    const sync = () => setFull(document.fullscreenElement === frame.current);
-    document.addEventListener("fullscreenchange", sync);
-    return () => document.removeEventListener("fullscreenchange", sync);
-  }, []);
-  useLayoutEffect(() => {
-    const node = frame.current;
-    if (!node) return;
-    if (!shellFit) {
-      node.style.height = "";
-      return;
-    }
-    const apply = () => {
-      const shell = node.closest("[data-testid=desktop-shell]") as HTMLElement | null;
-      const shellBottom = shell ? shell.getBoundingClientRect().bottom : window.innerHeight;
-      const visibleBottom = Math.min(shellBottom, window.innerHeight);
-      const available = Math.floor(visibleBottom - node.getBoundingClientRect().top - 2);
-      const img = node.querySelector("img");
-      const width = node.clientWidth || 1;
-      const aspectFit = img && img.naturalWidth > 0 ? Math.floor(width * (img.naturalHeight / img.naturalWidth)) : available;
-      const height = Math.max(1, Math.min(Math.max(available, 1), aspectFit));
-      if (Math.abs(node.getBoundingClientRect().height - height) > 1) node.style.height = `${height}px`;
-    };
-    apply();
-    const shell = node.closest("[data-testid=desktop-shell]");
-    const observer = new ResizeObserver(apply);
-    if (shell) observer.observe(shell);
-    node.addEventListener("load", apply, true);
-    window.addEventListener("resize", apply);
-    return () => {
-      observer.disconnect();
-      node.removeEventListener("load", apply, true);
-      window.removeEventListener("resize", apply);
-    };
-  }, [shellFit, url]);
-
-  function fit() {
-    setMode("fit");
-    setZoom(1);
-  }
-  function native() {
-    setMode("native");
-    setZoom(1);
-  }
-  function zoomIn() {
-    setMode("zoom");
-    setZoom((value) => Math.min(8, value * 1.25));
-  }
-  async function fullscreen() {
-    const node = frame.current;
-    if (!node) return;
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await node.requestFullscreen();
-  }
-
-  return (
-    <section className="sb-dash-zone sb-dash-image" data-testid="dash-zone-image">
-      <div className="sb-dash-zone-head">
-        <h2>Live stack</h2>
-        <div className="sb-dash-tools">
-          <StarboardButton variant="quiet" pressed={mode === "fit"} onClick={fit}>Fit</StarboardButton>
-          <StarboardButton variant="quiet" pressed={mode === "native"} onClick={native}>1:1</StarboardButton>
-          <StarboardButton variant="quiet" pressed={mode === "zoom"} onClick={zoomIn}>Zoom</StarboardButton>
-          <StarboardButton variant="quiet" pressed={full} onClick={() => void fullscreen()}>Fullscreen</StarboardButton>
-        </div>
-      </div>
-      <div ref={frame} className={`sb-viewport sb-viewport-${mode}`} data-testid="live-stage">
-        {url ? (
-          <img
-            src={url}
-            alt="Live stack"
-            data-testid="live-image"
-            style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined}
-            onLoad={(event) => onLoad?.(event.currentTarget.naturalWidth || 1, event.currentTarget.naturalHeight || 1)}
-          />
-        ) : <p role={error ? "alert" : undefined}>{error || "Waiting for the first preview."}</p>}
-      </div>
-    </section>
-  );
-}
+const I = {
+  fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
+  full: "M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",
+  layers: "M12 3 3 8l9 5 9-5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5",
+  camera: "M4 8h3l2-2h6l2 2h3v11H4zM12 10a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+  reject: "M6 6l12 12M18 6 6 18",
+  users: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z",
+  disk: "M4 6h16v12H4zM4 10h16M8 14h4",
+  scope: "M4 14 16 8l3 3-12 6zM14 16v3M10 18l-3 3M18 18l3 3",
+  play: "M8 5v14l11-7z",
+  image: "M4 5h16v14H4zM4 15l4-4 3 3 3-3 6 6",
+  bars: "M5 19V9M12 19V5M19 19v-7",
+  target: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+  gear: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M17.7 6.3l-1.4 1.4M7.7 16.3l-1.4 1.4",
+  more: "M6 12h.01M12 12h.01M18 12h.01",
+  send: "M4 12 20 4l-6 16-2-6z",
+  close: "M6 6l12 12M18 6 6 18",
+  cloud: "M7 18h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6-1.5A3.5 3.5 0 0 0 7 18z",
+};
 
 export function LiveDashboard({
-  view, loading, error, imageUrl, live, width, chatOpen, chat, draft, setDraft, send, onChatFocus,
+  view, loading, error, imageUrl, live, width, processed,
+  chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
+  liveTime, participants, showStart, onStart, onLive, onTimeline,
+  gear, more,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -180,83 +54,168 @@ export function LiveDashboard({
   imageUrl: string | null;
   live: boolean;
   width: number;
+  processed: boolean;
   chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
   chat: ChatMessage[];
   draft: string;
   setDraft: (value: string) => void;
   send: (event: FormEvent) => void;
   onChatFocus?: () => void;
+  liveTime: string;
+  participants: number;
+  showStart: boolean;
+  onStart: () => void;
+  onLive: () => void;
+  onTimeline: () => void;
+  gear: ReactNode;
+  more: ReactNode;
 }) {
   const layout = dashboardLayout(width, chatOpen);
+  const dockChat = layout.chat === "dock";
+  const [mode, setMode] = useState<"fill" | "fit" | "native" | "zoom">("fill");
+  const [zoom, setZoom] = useState(1);
+  const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
+  const sessionData = view.storage.usedGb != null ? `${view.storage.usedGb.toFixed(1)} GB` : (view.storage.line || "—");
+  const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
+
   return (
-    <div className="sb-dash" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat} style={layout.chat === "dock" ? { gridTemplateColumns: `minmax(0, 1fr) ${layout.chatWidth}px` } : undefined}>
-      <div className="sb-dash-main">
-        <header className="sb-dash-head">
+    <div className="sb-concept" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat}>
+      <header className="sb-concept-head">
+        <div className="sb-concept-title">
+          {live ? <span className="sb-concept-live" data-testid="live-badge"><i />LIVE</span> : null}
           <div>
-            <h2>{view.name} {live ? <span className="sb-live-pill" data-testid="dash-live">Live</span> : null}</h2>
-            <p data-testid="dash-target">{loading ? "Loading the live session." : view.title}</p>
+            <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
+            <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active Rigs · ${participants} Participants`}</p>
           </div>
-          <MetricTile label="Integration" value={loading ? "…" : view.integration} detail={loading ? undefined : `${view.accepted} accepted · ${view.rejected} rejected`} />
-        </header>
-        <div className="sb-dash-zones">
-          <ImageViewport url={imageUrl} error={error} shellFit={layout.stacked} />
-          <section className="sb-dash-zone" data-testid="dash-zone-filters">
-            <h2>Integration by filter</h2>
-            {loading ? <p>Loading session stats.</p> : (
-              <>
-                <div className="sb-dash-metrics">
-                  <MetricTile label="Accept rate" value={view.accept} />
-                  <MetricTile label="Array" value={view.onlineLabel} detail={view.countsLabel} />
-                  <MetricTile label="Storage" value={view.storage.line || "—"} />
-                </div>
-                {view.filters.length ? (
-                  <div className="sb-filters">
-                    {view.filters.map((row) => (
-                      <FilterProgress key={row.name} name={row.name} hours={row.hours} frames={row.frames} share={row.share} />
-                    ))}
-                  </div>
-                ) : <p>No filter totals yet.</p>}
-              </>
-            )}
-          </section>
-          <section className="sb-dash-zone" data-testid="dash-zone-rigs">
-            <h2>Contributors</h2>
-            {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : view.rigs.map((rig) => (
-              <RigRow key={rig.id || rig.name} name={rig.name} host={rig.host} status={rig.status} filter={rig.filter} exposure={rig.exposure} accepted={rig.accepted} rejected={rig.rejected} hours={rig.hoursAcc} />
-            ))}
-          </section>
         </div>
-        <div className="sb-dash-actions">
-          <Link className="sb-btn sb-btn-primary" href="/asiair">Add subs</Link>
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>Live Time</span></article>
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours)}</strong><span>Total Integration</span></article>
+      </header>
+
+      <section className="sb-concept-image" data-testid="dash-zone-image">
+        <div className={`sb-concept-viewport sb-concept-viewport-${mode}`} data-testid="live-stage">
+          {error && !imageUrl ? <p role="alert">{error}</p> : imageUrl ? (
+            <img src={imageUrl} alt="Live stack" data-testid="live-image" style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
+          ) : <p>Waiting for the first preview.</p>}
         </div>
-      </div>
-      {layout.chat === "dock" && (
-        <ChatDock messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} />
-      )}
-      {layout.chat === "drawer" && (
-        <div className="sb-dash-drawer" data-testid="dash-chat-drawer">
-          <ChatDock messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} />
+        <div className="sb-concept-zoom">
+          <button type="button" aria-label="Fit" aria-pressed={mode === "fit"} onClick={() => { setMode("fit"); setZoom(1); }}><Icon d={I.fit} /></button>
+          <button type="button" aria-pressed={mode === "native"} onClick={() => { setMode("native"); setZoom(1); }}>1:1</button>
+          <button type="button" aria-label="Zoom in" onClick={() => { setMode("zoom"); setZoom((value) => Math.min(8, value * 1.25)); }}><Icon d={I.plus} /></button>
+          <button type="button" aria-label="Zoom out" onClick={() => { setMode("zoom"); setZoom((value) => Math.max(1, value / 1.25)); }}><Icon d={I.minus} /></button>
+          <button type="button" aria-label="Fullscreen" onClick={() => {
+            const node = document.querySelector("[data-testid=live-stage]");
+            if (node && document.fullscreenElement) void document.exitFullscreen();
+            else if (node) void (node as HTMLElement).requestFullscreen();
+          }}><Icon d={I.full} /></button>
         </div>
-      )}
+        <span className="sb-concept-feed">Live Stack ({processed ? "Processed" : "Raw"})</span>
+      </section>
+
+      <section className="sb-concept-filters" data-testid="dash-zone-filters">
+        <h3>Integration by Filter</h3>
+        {loading ? <p>Loading session stats.</p> : view.filters.length ? view.filters.map((row) => (
+          <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
+            <b>{row.name}</b>
+            <span>{hoursText(row.hoursNumber)}</span>
+            <em>{Math.round(row.share * 100)}%</em>
+            <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />
+          </div>
+        )) : <p>No filter totals yet.</p>}
+      </section>
+
+      <section className="sb-concept-session" data-testid="dash-zone-stats">
+        <h3>Session Stats</h3>
+        <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours)} label="Integration" />
+        <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label="Accepted Frames" />
+        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" />
+        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label="Active Rigs" />
+        <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" />
+      </section>
+
+      <section className="sb-concept-contrib" data-testid="dash-zone-rigs">
+        <h3>Contributors ({loading ? "…" : view.activeCount} Active)</h3>
+        {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
+          <table>
+            <thead><tr><th>Rig / Location</th><th>Status</th><th>Current Exposure</th><th>Integration</th></tr></thead>
+            <tbody>
+              {view.rigs.map((rig) => (
+                <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
+                  <td><Icon d={I.scope} /><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
+                  <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
+                  <td>{rig.filter} {rig.exposure}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
+                  <td><span className="sb-concept-hours"><i style={{ width: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} />{Number(rig.hoursAcc).toFixed(1)} hr</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {dockChat ? <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} /> : null}
+      {layout.chat === "drawer" ? (
+        <div className="sb-concept-drawer" data-testid="dash-chat-drawer">
+          <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} />
+        </div>
+      ) : null}
+
+      <footer className="sb-concept-bar">
+        {showStart ? <button type="button" className="sb-concept-start" data-testid="start-imaging" onClick={onStart}><Icon d={I.play} />Start Imaging</button> : null}
+        <button type="button" data-testid="live-tab-dashboard" onClick={onLive}><Icon d={I.image} />Live View</button>
+        <button type="button" data-testid="live-tab-timeline" onClick={onTimeline}><Icon d={I.bars} />Timeline</button>
+        <Link href="/party/vote" className="sb-concept-link"><Icon d={I.target} />Vote / Target</Link>
+        <details className="sb-concept-pop">
+          <summary aria-label="Settings"><Icon d={I.gear} /></summary>
+          <div>{gear}</div>
+        </details>
+        <details className="sb-concept-pop">
+          <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
+          <div>{more}</div>
+        </details>
+      </footer>
     </div>
   );
 }
 
-function ChatDock({ messages, draft, setDraft, send, onFocus }: {
+function labelFor(status: string): string {
+  if (status === "imaging") return "Imaging";
+  if (status === "uploading") return "Uploading";
+  if (status === "clouds") return "Clouds";
+  if (status === "idle") return "Idle";
+  return "Offline";
+}
+
+function Stat({ icon, value, label }: { icon: string; value: string; label: string }) {
+  return <p><Icon d={icon} /><span><strong>{value}</strong><em>{label}</em></span></p>;
+}
+
+function ChatPanel({ messages, draft, setDraft, send, onFocus, onClose }: {
   messages: ChatMessage[];
   draft: string;
   setDraft: (value: string) => void;
   send: (event: FormEvent) => void;
   onFocus?: () => void;
+  onClose: () => void;
 }) {
   return (
-    <aside className="sb-live-chat sb-dash-chat" data-testid="live-chat">
-      <h2>Chat</h2>
-      <ul>{messages.map((message) => <li key={message.id}><strong>{message.display_name || "Member"}</strong> {message.deleted ? "Removed" : message.body}</li>)}</ul>
+    <aside className="sb-concept-chat" data-testid="live-chat">
+      <header>
+        <span>• Chat · <i /> Live</span>
+        <button type="button" aria-label="Close chat" data-testid="live-chat-toggle" aria-expanded="true" onClick={onClose}><Icon d={I.close} /></button>
+      </header>
+      <ul>
+        {messages.map((message) => {
+          const name = message.display_name || "Member";
+          const when = message.created_at ? new Date(message.created_at) : null;
+          const stamp = when && !Number.isNaN(when.getTime()) ? when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+          return <li key={message.id}><b aria-hidden="true">{name.slice(0, 1).toUpperCase()}</b><div><strong>{name}</strong> {stamp ? <time>{stamp}</time> : null}<p>{message.deleted ? "Removed" : message.body}</p></div></li>;
+        })}
+      </ul>
       <form onSubmit={send}>
         <label htmlFor="sb-chat">Message</label>
-        <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} onFocus={onFocus} />
-        <button className="sb-btn sb-btn-primary" type="submit" data-testid="live-chat-send">Send</button>
+        <input id="sb-chat" placeholder="Type a message..." value={draft} onChange={(event) => setDraft(event.target.value)} onFocus={onFocus} />
+        <button type="submit" aria-label="Send" data-testid="live-chat-send"><Icon d={I.send} /></button>
       </form>
     </aside>
   );

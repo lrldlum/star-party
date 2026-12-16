@@ -96,7 +96,10 @@ export type DashboardView = {
   rejected: number;
   rigs: DashRig[];
   storage: DashStorage;
-  filters: Array<{ name: string; hours: string; frames: number; share: number }>;
+  integrationHours: number;
+  activeCount: number;
+  rigCount: number;
+  filters: Array<{ name: string; hours: string; hoursNumber: number; frames: number; share: number }>;
 };
 
 const STATUSES: RigStatus[] = ["imaging", "uploading", "idle", "offline", "clouds"];
@@ -227,7 +230,10 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
     accepted,
     rejected,
     rigs,
+    integrationHours: hours,
+    activeCount: online,
+    rigCount: size,
     storage: storageForRole(body.storage, role),
-    filters: filters.map((row) => ({ name: row.name, hours: formatHours(row.seconds / 3600), frames: row.frames, share: row.seconds / max })),
+    filters: filters.map((row) => ({ name: row.name, hours: formatHours(row.seconds / 3600), hoursNumber: row.seconds / 3600, frames: row.frames, share: row.seconds / max })),
   };
 }

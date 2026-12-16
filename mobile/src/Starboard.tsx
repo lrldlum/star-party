@@ -42,6 +42,32 @@ export function StarboardNav() {
   const standalone = path === "/login" || path === "/signup";
   const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
+  const partyLive = /^\/party\/(?!create|join|vote|settings|masters|compare|leaderboard|score)[^/]+$/.test(path);
+  if (partyLive && !standalone) {
+    const top = [
+      { path: "/", label: "Home", icon: "home" as const },
+      { path: "/party", label: "Star Parties", icon: "users" as const },
+      { path: "/sky", label: "Sky", icon: "sky" as const },
+      { path: "/asiair", label: "Equipment", icon: "scope" as const },
+      { path: "/library", label: "Library", icon: "library" as const },
+      { path: "/fields", label: "Fields", icon: "fields" as const },
+    ];
+    return (
+      <header className="sb-topnav" data-testid="desktop-topnav">
+        <Brand />
+        <nav className="sb-topnav-items" aria-label="Star Party">
+          {top.map((item) => (
+            <Link key={item.path} href={item.path} asChild>
+              <a aria-current={item.path === "/party" ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
+            </Link>
+          ))}
+        </nav>
+        <Link href="/profile" asChild>
+          <a className="sb-avatar" aria-label="Profile"><Symbol name="profile" /></a>
+        </Link>
+      </header>
+    );
+  }
   return (
     <>
       {surface && <span className="sb-active-surface" hidden />}

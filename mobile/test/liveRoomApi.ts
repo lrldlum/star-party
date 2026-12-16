@@ -18,6 +18,7 @@ const party = () => ({
       frame_warnings: [{ code: "coordinates_missing" }],
       display_look: null,
     },
+    session_starts_at: dashFixture() ? new Date(Date.now() - 2.8 * 3600 * 1000).toISOString() : undefined,
   },
 });
 
@@ -112,7 +113,7 @@ export async function api(path: string, options: { method?: string } = {}) {
     };
   }
   if (path.includes("/telemetry")) return telemetry();
-  if (path.includes("/chat")) return { messages: [{ id: 1, body: "First note", display_name: "Amy" }] };
+  if (path.includes("/chat")) return { messages: dashFixture() ? [{ id: 1, body: "First light is in.", display_name: "North pier", created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString() }] : [{ id: 1, body: "First note", display_name: "Amy" }] };
   if (path.includes("/rigs")) return { rigs: [] };
   if (path.includes("/parties/")) {
     const body = party();

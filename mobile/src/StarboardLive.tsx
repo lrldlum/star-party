@@ -1,4 +1,4 @@
-import { Link } from "expo-router";
+import { Link, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
@@ -18,7 +18,17 @@ type ChatMessage = { id: number; body: string; display_name?: string; deleted?: 
 
 const TABS = ["dashboard", "frames", "timeline"] as const;
 
+function elapsedSince(start: string | undefined): string {
+  if (!start) return "—";
+  const ms = Date.now() - Date.parse(start);
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const minutes = Math.floor(ms / 60000);
+  const hours = Math.floor(minutes / 60);
+  return hours > 0 ? `${hours}h ${String(minutes % 60).padStart(2, "0")}m` : `${minutes}m`;
+}
+
 export function StarboardLive({ partyId }: { partyId: string }) {
+  const router = useRouter();
   const stage = useRef<HTMLDivElement>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -59,6 +69,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   useEffect(() => {
     const read = () => setBox({ w: window.innerWidth, h: window.innerHeight });
     read();
+    if (window.innerWidth >= 1200) setChatOpen(true);
     window.addEventListener("resize", read);
     return () => window.removeEventListener("resize", read);
   }, []);
@@ -346,7 +357,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
 
   return (
     <main className={tab === "frames" ? "sb-page sb-live sb-live-fill sb-frames-fill" : "sb-page sb-live sb-live-fill"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
-      <header className="sb-live-head sb-live-chrome">
+      {tab !== "dashboard" && <header className="sb-live-head sb-live-chrome">
         <div className="sb-live-title">
           <h1>{view.name} {closed ? <span className="sb-closed" data-testid="party-closed-label">Closed</span> : live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>
           {closed ? (
@@ -386,7 +397,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             </div>
           </details>
         </div>
-      </header>
+      </header>}
       {invite && <p role="status">{invite}</p>}
       {feedLine && (
         <div className="sb-feed-choice" data-testid="ingest-selector">
@@ -436,7 +447,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           {coordinateWarning && <span className="sb-warn-chip" data-testid={COORDINATES_MISSING_WARNING}>{coordinateWarning}</span>}
         </div>
       )}
-      {(tab === "dashboard" || tab === "frames") && (
+      {tab === "frames" && (
         <StarboardLook
           stackId={stackId}
           canEdit={!!party?.is_host}
@@ -453,12 +464,38 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           imageUrl={imageUrl}
           live={live && !closed}
           width={box.w}
+          processed={processed}
           chatOpen={chatOpen}
+          setChatOpen={setChatOpen}
           chat={chat}
           draft={draft}
           setDraft={setDraft}
           send={sendChat}
           onChatFocus={() => setLookClose((n) => n + 1)}
+          liveTime={elapsedSince(party?.session_starts_at)}
+          participants={Math.max(telemetry?.members?.length || 0, members.length, view.rigCount)}
+          showStart={machineHost}
+          onStart={() => { if (telemetry?.preview?.paused) void togglePause(); else router.push("/asiair"); }}
+          onLive={() => setTab("dashboard")}
+          onTimeline={() => setTab("timeline")}
+          gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
+          more={<>
+            <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
+            {(["global", "personal", "coverage"] as const).map((item) => (
+              <button key={item} type="button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
+            ))}
+            <button type="button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
+            <button type="button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
+            <button type="button" onClick={() => setChatOpen(true)}>Chat</button>
+            {canClose && <button type="button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
+            {machineHost && <button type="button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
+            {machineHost && <button type="button" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+            <Link href="/asiair">Add subs</Link>
+            {machineHost && <button type="button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
+            <button type="button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
+            <button type="button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+            {party?.can_reopen ? <button type="button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
+          </>}
         />
       )}
       {tab !== "dashboard" && <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>

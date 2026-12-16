@@ -6,7 +6,7 @@ import { View } from "react-native";
 export function DesktopContentFrame({ children }: { children: ReactNode }) {
   return (
     <View style={{ flex: 1, minHeight: 0, height: "100%", overflow: "hidden" }} testID="desktop-card">
-      <View style={{ flex: 1, minHeight: 0, height: "100vh", maxHeight: "100vh", overflowY: "auto" }} testID="desktop-shell">
+      <View style={{ flex: 1, minHeight: 0, overflowY: "auto" }} testID="desktop-shell">
         {children}
       </View>
     </View>
