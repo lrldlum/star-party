@@ -367,7 +367,7 @@ def _assert_real_picture(page, width: int, height: int) -> dict:
             assert nav["width"] <= 64
         else:
             top = _box(page, "[data-testid=desktop-topnav]")
-            assert top["height"] <= 72 and top["width"] >= width * 0.7
+            assert top["height"] <= 112 and top["width"] >= width * 0.7
     chat = _box(page, "[data-testid=live-chat]")
     assert chat["x"] >= box["x"] + box["width"] - 1
     send = _box(page, "[data-testid=live-chat-send]")

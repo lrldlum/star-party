@@ -99,7 +99,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert "Imaging" in host.locator("[data-testid=status-imaging]").first.inner_text()
         image = _zone_area(host, "dash-zone-image")
         assert image > _zone_area(host, "dash-zone-filters")
-        assert image > _zone_area(host, "dash-zone-rigs")
+        assert image > _zone_area(host, "dash-zone-stats")
         fit = host.locator("[data-testid=live-image]").evaluate("node => getComputedStyle(node).objectFit")
         assert fit == "cover"
         assert host.locator("[data-testid=desktop-topnav]").count() == 1
@@ -140,7 +140,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         wide.locator("[data-testid=dash-zone-rigs]").get_by_text("North pier").wait_for()
         wide_image = _zone_area(wide, "dash-zone-image")
         assert wide_image > _zone_area(wide, "dash-zone-filters")
-        assert wide_image > _zone_area(wide, "dash-zone-rigs")
+        assert wide_image > _zone_area(wide, "dash-zone-stats")
         assert wide.locator("[data-testid=live-dashboard]").get_attribute("data-layout") == "columns"
         assert wide.locator("[data-testid=live-chat]").count() == 1
         assert wide.locator("[data-testid=live-dashboard]").get_attribute("data-chat") == "dock"

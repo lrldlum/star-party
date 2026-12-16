@@ -774,9 +774,9 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  height: clamp(56px, 4.4vw, 88px);
+  height: clamp(72px, 8vh, 108px);
   padding: 0 1.2vw;
-  font-size: clamp(12px, 0.85vw, 18px);
+  font-size: clamp(15px, 1.15vw, 22px);
   background: #07111b;
   border-bottom: 1px solid rgba(34, 211, 216, 0.28);
   color: #f2f6fc;
@@ -787,15 +787,17 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  min-width: 76px;
-  min-height: 52px;
+  min-width: 5.4em;
+  min-height: 3.2em;
   justify-content: center;
   color: #9fb0c3;
-  font-size: 12px;
+  font-size: 1em;
 }
-.sb-topnav svg { width: 20px; height: 20px; }
+.sb-topnav svg { width: 1.7em; height: 1.7em; }
+.sb-topnav .sb-brand { font-size: 1.35em; }
+.sb-topnav .sb-brand svg { width: 1.6em; height: 1.6em; }
 .sb-topnav-items a[aria-current="page"] { color: #22d3d8; box-shadow: inset 0 -2px 0 #22d3d8; }
-.sb-avatar { min-width: 40px; width: 40px; height: 40px; border: 1px solid #22d3d8; border-radius: 99px; }
+.sb-avatar { min-width: 2.4em; width: 2.4em; height: 2.4em; border: 1px solid #22d3d8; border-radius: 99px; }
 .sb-dash {
   --dash-canvas: #07111b;
   --dash-surface: #102330;
@@ -911,7 +913,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(220px, 1.15fr) minmax(190px, 0.85fr);
-  grid-template-rows: auto minmax(0, 1.25fr) minmax(0, 0.85fr) auto;
+  grid-template-rows: auto minmax(0, 1.25fr) auto auto;
   grid-template-areas: "head head head" "image filters stats" "contrib contrib chat" "bar bar bar";
   gap: 0.55em;
   padding: 0.7em;
@@ -964,28 +966,30 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-session em { font-style: normal; color: #a8b7ca; font-size: 0.68em; }
 .sb-concept-contrib { grid-area: contrib; padding: 0.75em 0.9em; overflow: auto; }
 .sb-concept-contrib table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
-.sb-concept-contrib th { text-align: left; color: #a8b7ca; font-weight: 600; font-size: 0.78em; padding-bottom: 0.45em; }
-.sb-concept-contrib td { height: 2.5em; padding: 0.35em 0.5em 0.35em 0; vertical-align: middle; }
-.sb-concept-contrib td:first-child svg { width: 1.6em; height: 1.6em; }
-.sb-concept-contrib td:first-child { display: flex; gap: 8px; align-items: center; }
+.sb-concept-contrib th { text-align: left; color: #a8b7ca; font-weight: 600; font-size: 0.78em; padding-bottom: 0.45em; white-space: nowrap; }
+.sb-concept-contrib td { height: 2.4em; padding: 0.3em 0.5em 0.3em 0; vertical-align: middle; white-space: nowrap; }
+.sb-rig-thumb { width: 2em; height: 2em; border-radius: 0.35em; background: #1a3440; border: 1px solid rgba(34, 211, 216, .4); display: grid; place-items: center; flex: none; overflow: hidden; }
+.sb-rig-thumb svg, .sb-rig-thumb img { width: 1.25em; height: 1.25em; object-fit: cover; }
+.sb-concept-contrib td:first-child { display: flex; gap: 0.45em; align-items: center; }
 .sb-concept-contrib small { display: block; color: #22d3d8; font-size: 12px; }
 .sb-concept-status { display: inline-flex; align-items: center; gap: 6px; }
 .sb-concept-status i, .sb-concept-chat header i { width: 0.55em; height: 0.55em; border-radius: 99px; background: #8ea0b5; display: inline-block; }
 .sb-status-imaging i { background: #3dd68c; } .sb-status-uploading { color: #22d3d8; }
 .sb-status-clouds i, .sb-status-idle i { background: #ffb66e; } .sb-status-offline i { background: #8ea0b5; }
-.sb-concept-hours { display: flex; align-items: center; gap: 8px; }
-.sb-concept-hours i { width: 7em; height: 0.4em; border-radius: 99px; background: #22d3d8; display: block; }
-.sb-concept-chat { grid-area: chat; display: flex; flex-direction: column; min-height: 0; padding: 10px; }
+.sb-concept-hours { display: inline-flex; align-items: center; gap: 0.45em; white-space: nowrap; }
+.sb-concept-hours i { width: 4.5em; height: 0.4em; border-radius: 99px; background: #1a3440; display: block; flex: none; overflow: hidden; }
+.sb-concept-hours i::before { content: ""; display: block; height: 100%; width: var(--share, 0%); background: #22d3d8; }
+.sb-concept-chat { grid-area: chat; display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 0.6em; overflow: hidden; }
 .sb-concept-chat header { display: flex; justify-content: space-between; align-items: center; }
 .sb-concept-chat header i { background: #ef4444; }
-.sb-concept-chat ul { list-style: none; margin: 8px 0; padding: 0; overflow: auto; display: grid; gap: 8px; flex: 1; }
+.sb-concept-chat ul { list-style: none; margin: 0.4em 0; padding: 0; overflow: auto; display: grid; gap: 0.45em; flex: 1 1 auto; min-height: 0; }
 .sb-concept-chat li { display: flex; gap: 8px; }
 .sb-concept-chat b { width: 28px; height: 28px; border-radius: 99px; background: #1a3440; display: grid; place-items: center; font-size: 13px; }
 .sb-concept-chat time { color: #a8b7ca; font-size: 12px; margin-left: 6px; }
-.sb-concept-chat form { display: grid; grid-template-columns: 1fr 36px; gap: 6px; }
+.sb-concept-chat form { display: grid; grid-template-columns: minmax(0, 1fr) 2.2em; gap: 0.35em; flex: 0 0 auto; }
 .sb-concept-chat label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.sb-concept-chat input { min-height: 36px; border-radius: 99px; border: 1px solid #22d3d8; background: #07111b; color: #f2f6fc; padding: 0 12px; }
-.sb-concept-chat form button { border-radius: 99px; background: #22d3d8; color: #07111b; border: 0; }
+.sb-concept-chat input { min-width: 0; width: 100%; min-height: 2.2em; border-radius: 99px; border: 1px solid #22d3d8; background: #07111b; color: #f2f6fc; padding: 0 0.7em; }
+.sb-concept-chat form button { width: 2.2em; height: 2.2em; border-radius: 99px; background: #22d3d8; color: #07111b; border: 0; padding: 0; }
 .sb-concept-bar { grid-area: bar; display: flex; gap: 8px; align-items: center; position: relative; z-index: 9; }
 .sb-concept-start { min-height: 2.8em; padding: 0 1em; border: 0; border-radius: 0.55em; background: #ffb66e; color: #07111b; font-weight: 800; font-size: 1em; display: inline-flex; gap: 0.45em; align-items: center; }
 .sb-concept-start svg { fill: #07111b; stroke: none; width: 1em; height: 1em; }
