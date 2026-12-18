@@ -575,8 +575,6 @@ function PhonePartyRoom() {
             </Pressable>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
-          <Text style={styles.dashTitle}>{party.target?.name ? `${party.target.name}` : shortName}</Text>
-          <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : `Collaborative Session · ${dashView.activeCount} Active Rigs`}</Text>
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
               {dashView.empty ? <Text style={styles.sub}>Waiting for the first sub.</Text> : dashView.rigs.map((rig) => (
@@ -593,6 +591,7 @@ function PhonePartyRoom() {
               imageUrl={stack?.preview_url ? server + stack.preview_url : null}
               liveTime={party.created_at || party.session_starts_at}
               live={showLivePill(party)}
+              subtitle={dashView.empty ? undefined : `Collaborative Session · ${dashView.activeCount} Active Rigs`}
               onOpenFrames={() => setLiveTab("frames")}
               onStartImaging={party.is_host ? openWizard : undefined}
             />
@@ -604,6 +603,13 @@ function PhonePartyRoom() {
           <LiveTabs tab={liveTab} onChange={setLiveTab} />
           <PhoneTabBar force />
         </View>
+        </>
+      ) : desktopShell ? (
+        <>
+          {stage}
+          {chat}
+          {topBar}
+          <View style={{ position: "absolute", top: ins.top + 48, left: 12, right: 12, zIndex: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
         </>
       ) : (
         <PhoneImmersive

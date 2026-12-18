@@ -105,21 +105,23 @@ function Stat({ label, value }: { label: string; value: string }) {
   return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.muted}>{label}</Text></View>;
 }
 
+const T = { canvas: "#07111B", surface: "#102330", teal: "#22D3D8", amber: "#FFB66E", live: "#EF4444", ink: "#F2F6FC", muted: "#A8B7CA" };
+
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
-  kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
-  title: { color: colors.ink, fontSize: 32, fontFamily: font.sb, marginBottom: 8 },
-  h2: { fontFamily: font.r, color: colors.ink, fontSize: 18, marginTop: 18, marginBottom: 8 },
-  muted: { fontFamily: font.r, color: colors.muted },
+  screen: { flex: 1, backgroundColor: T.canvas, padding: 16 },
+  kicker: { color: T.teal, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
+  title: { color: T.ink, fontSize: 32, fontFamily: font.sb, marginBottom: 8 },
+  h2: { fontFamily: font.r, color: T.ink, fontSize: 18, marginTop: 18, marginBottom: 8 },
+  muted: { fontFamily: font.r, color: T.muted },
   error: { fontFamily: font.r, color: colors.rose, marginVertical: 6 },
   row: { flexDirection: "row", gap: 10 },
-  stat: { flex: 1, backgroundColor: colors.glass2, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: colors.line },
-  statValue: { color: colors.ink, fontSize: 22, fontFamily: font.b },
-  card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.line },
-  cardTitle: { color: colors.ink, fontFamily: font.sb },
-  link: { fontFamily: font.r, color: colors.teal, marginVertical: 20 },
-  party: { backgroundColor: colors.amber, borderRadius: 26, paddingVertical: 16, alignItems: "center", marginBottom: 16 , minHeight: 52, justifyContent: "center", shadowColor: colors.pri, shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }},
-  partyText: { color: colors.amberInk, fontFamily: font.xb, fontSize: 18 },
+  stat: { flex: 1, backgroundColor: T.surface, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: T.teal },
+  statValue: { color: T.ink, fontSize: 22, fontFamily: font.b },
+  card: { backgroundColor: T.surface, borderRadius: 16, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: T.teal },
+  cardTitle: { color: T.ink, fontFamily: font.sb },
+  link: { fontFamily: font.r, color: T.teal, marginVertical: 20 },
+  party: { backgroundColor: T.amber, borderRadius: 26, paddingVertical: 16, alignItems: "center", marginBottom: 16, minHeight: 52, justifyContent: "center" },
+  partyText: { color: T.canvas, fontFamily: font.xb, fontSize: 18 },
 });
 
 export default withV5(Tonight, { art: "app" });

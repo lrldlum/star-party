@@ -41,7 +41,7 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
 }
 
 export function DashboardPanel({
-  payload, role, viewerId, partyId, imageUrl, liveTime, live, onOpenFrames, onStartImaging,
+  payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, onOpenFrames, onStartImaging,
 }: {
   payload: TelemetryPayload | null;
   role: DashboardRole;
@@ -50,6 +50,7 @@ export function DashboardPanel({
   imageUrl?: string | null;
   liveTime?: string | null;
   live?: boolean;
+  subtitle?: string;
   onOpenFrames?: () => void;
   onStartImaging?: () => void;
 }) {
@@ -71,7 +72,7 @@ export function DashboardPanel({
         {live ? <Text style={styles.live} testID="live-badge">LIVE</Text> : <Text style={styles.closed}>Closed</Text>}
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.title} numberOfLines={2}>{view.title}</Text>
-          <Text style={styles.sub}>{view.empty ? "Waiting for the first sub." : `${view.activeCount} active rigs`}</Text>
+          <Text style={styles.sub}>{view.empty ? "Waiting for the first sub." : (subtitle || `${view.activeCount} active rigs`)}</Text>
         </View>
       </View>
       <View style={styles.statRow}>
