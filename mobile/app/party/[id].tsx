@@ -118,7 +118,7 @@ function PhonePartyRoom() {
     if (data?.party?.viewer_signed_in === false) refreshMe();
   }, [data?.party?.viewer_signed_in, refreshMe]);
   const [boardOpen, setBoardOpen] = useState(false);
-  const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [chatCollapsed, setChatCollapsed] = useState(true);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const kbH = useKeyboard();
@@ -313,7 +313,7 @@ function PhonePartyRoom() {
     return () => clearInterval(timer);
   }, [phoneGuest, updatedAt]);
   const layoutBase = computeLiveStageLayout(frame.width, frame.height, ins, {
-    keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
+    keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed,
     watch: phoneGuest,
   });
   const topInset = phoneGuest && !layoutBase.isLandscape ? ins.top + 56 : 0;
@@ -570,22 +570,38 @@ function PhonePartyRoom() {
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
           <Text style={styles.dashTitle}>{party.target?.name ? `${party.target.name}` : shortName}</Text>
-          <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : dashView.countsLabel}</Text>
-          <View style={{ marginTop: 12, marginBottom: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
+          <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : `Collaborative Session · ${dashView.activeCount} Active Rigs`}</Text>
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
               {dashView.empty ? <Text style={styles.sub}>Waiting for the first sub.</Text> : dashView.rigs.map((rig) => (
                 <Text key={rig.id || rig.name} style={styles.sub}>{rig.name} · {rig.status} · last frame {rig.age}</Text>
               ))}
             </View>
-          ) : <DashboardPanel payload={telemetry} role="joiner" viewerId={meId == null ? null : String(meId)} />}
+          ) : (
+            <DashboardPanel
+              payload={telemetry}
+              role="joiner"
+              viewerId={meId == null ? null : String(meId)}
+              partyId={String(id)}
+              imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+              liveTime={party.created_at}
+              live={showLivePill(party)}
+              onOpenFrames={() => setLiveTab("frames")}
+            />
+          )}
         </ScrollView>
+        <View style={{ paddingBottom: ins.bottom, backgroundColor: "#07111B" }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
       ) : (
         <>
           {stage}
-          {chat}
+          {(layout.isLandscape ? layout.chatWidth > 0 : !chatCollapsed) ? chat : null}
           {topBar}
-          <View style={{ position: "absolute", top: ins.top + 48, left: 12, right: 12, zIndex: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
+          <View style={{ position: "absolute", left: 8, right: 8, bottom: ins.bottom + 8, zIndex: 12, gap: 8 }} pointerEvents="box-none">
+            <Pressable onPress={() => setChatCollapsed((open) => !open)} style={styles.chatToggle} testID="live-chat-expand" accessibilityRole="button">
+              <Text style={styles.chatToggleText}>{chatCollapsed ? "Chat" : "Hide chat"}</Text>
+            </Pressable>
+            <LiveTabs tab={liveTab} onChange={setLiveTab} />
+          </View>
         </>
       )}
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
@@ -827,7 +843,9 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 14, lineHeight: 17, fontFamily: font.b },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
   metaText: { color: colors.ink2, fontSize: 11.5, lineHeight: 14, fontFamily: font.sb, flexShrink: 1 },
-  moreBtn: { ...glassPill, width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  moreBtn: { ...glassPill, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  chatToggle: { alignSelf: "flex-end", minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: "rgba(7,17,27,0.82)", borderWidth: 1, borderColor: "#22D3D8", alignItems: "center", justifyContent: "center" },
+  chatToggleText: { color: "#F2F6FC", fontFamily: font.sb, fontSize: 15 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.line2, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8 },
   grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2, marginBottom: 10 },

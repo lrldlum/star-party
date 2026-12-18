@@ -1,7 +1,8 @@
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 
 export function usePathname() {
-  return "/party/1";
+  const path = (globalThis as { __STARPARTY_PHONE_PATH?: string }).__STARPARTY_PHONE_PATH;
+  return path || "/party/1";
 }
 
 export function useRouter() {
