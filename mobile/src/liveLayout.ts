@@ -76,6 +76,13 @@ export function computeLiveStageLayout(
       chatPadR: Math.max(12, ins.right), hudPadL: Math.max(12, ins.left), bottomPad: ins.bottom,
     };
   }
+  if (opts.chatCollapsed) {
+    const bar = 72 + ins.bottom;
+    return {
+      isLandscape: false, direction: "column", imageWidth: w, imageHeight: Math.max(120, h - bar), chatWidth: 0,
+      chatPadR: 16, hudPadL: Math.max(12, ins.left), bottomPad: ins.bottom,
+    };
+  }
   const ratio = opts.watch ? 0.78 : (h < 740 ? 0.475 : 0.54); // SE 375x667 -> 317 pt ; 390x844 -> 456 pt ; phone guest 0.78
   let imageHeight = Math.round(h * ratio);
   if (opts.keyboardOpen) {

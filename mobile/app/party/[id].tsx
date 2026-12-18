@@ -44,7 +44,9 @@ import { colors, font, glassCard, glassPill, motion, type } from "../../src/them
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton, useBottomPad } from "../../src/v5/ui";
 import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
-import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel";
+import { PhoneImmersive } from "../../src/PhoneImmersive";
+import { PhoneTabBar } from "../../src/PhoneTabBar";
+import { dashboardState, liveTimeLabel, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
@@ -118,7 +120,7 @@ function PhonePartyRoom() {
     if (data?.party?.viewer_signed_in === false) refreshMe();
   }, [data?.party?.viewer_signed_in, refreshMe]);
   const [boardOpen, setBoardOpen] = useState(false);
-  const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [chatCollapsed, setChatCollapsed] = useState(true);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const kbH = useKeyboard();
@@ -313,7 +315,7 @@ function PhonePartyRoom() {
     return () => clearInterval(timer);
   }, [phoneGuest, updatedAt]);
   const layoutBase = computeLiveStageLayout(frame.width, frame.height, ins, {
-    keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
+    keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed,
     watch: phoneGuest,
   });
   const topInset = phoneGuest && !layoutBase.isLandscape ? ins.top + 56 : 0;
@@ -469,7 +471,7 @@ function PhonePartyRoom() {
         emptyAction={emptyAction}
         statusLine={watchLine}
         hideVersion={phoneGuest}
-        fit={phoneGuest}
+        fit={true}
         topInset={topInset}
         onFrameAspect={setFrameAspect}
       />
@@ -556,11 +558,15 @@ function PhonePartyRoom() {
 
   const sheetMaxH = win.height - ins.top - 12;
   const dash = liveTab !== "frames";
-  const dashView = dashboardState(telemetry, "joiner");
+  const dashRole = party.is_host ? "host" as const : "joiner" as const;
+  const dashView = dashboardState(telemetry, dashRole);
+  const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
+  const integrationLine = dashView.empty ? "—" : `${dashView.integrationHours.toFixed(1)} hr`;
   return (
     <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
       {dash ? (
+        <>
         <ScrollView contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 28 }} testID="live-dashboard-scroll">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <BackButton fallback="/party" variant="pill" />
@@ -569,24 +575,54 @@ function PhonePartyRoom() {
             </Pressable>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
-          <Text style={styles.dashTitle}>{party.target?.name ? `${party.target.name}` : shortName}</Text>
-          <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : dashView.countsLabel}</Text>
-          <View style={{ marginTop: 12, marginBottom: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
               {dashView.empty ? <Text style={styles.sub}>Waiting for the first sub.</Text> : dashView.rigs.map((rig) => (
                 <Text key={rig.id || rig.name} style={styles.sub}>{rig.name} · {rig.status} · last frame {rig.age}</Text>
               ))}
             </View>
-          ) : <DashboardPanel payload={telemetry} role="joiner" viewerId={meId == null ? null : String(meId)} />}
+          ) : (
+            <>
+            <DashboardPanel
+              payload={telemetry}
+              role={dashRole}
+              viewerId={meId == null ? null : String(meId)}
+              partyId={String(id)}
+              imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+              liveTime={party.created_at || party.session_starts_at}
+              live={showLivePill(party)}
+              subtitle={dashView.empty ? undefined : `Collaborative Session · ${dashView.activeCount} Active Rigs`}
+              onOpenFrames={() => setLiveTab("frames")}
+              onStartImaging={party.is_host ? openWizard : undefined}
+            />
+            <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
+            </>
+          )}
         </ScrollView>
-      ) : (
+        <View style={{ backgroundColor: "#07111B" }}>
+          <LiveTabs tab={liveTab} onChange={setLiveTab} />
+          <PhoneTabBar force />
+        </View>
+        </>
+      ) : desktopShell ? (
         <>
           {stage}
           {chat}
           {topBar}
           <View style={{ position: "absolute", top: ins.top + 48, left: 12, right: 12, zIndex: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
         </>
+      ) : (
+        <PhoneImmersive
+          imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+          target={party.target?.name || shortName}
+          liveTime={liveClock}
+          integration={integrationLine}
+          expanded={!chatCollapsed}
+          onExpandedChange={(open) => setChatCollapsed(!open)}
+          tab="frames"
+          onTabChange={setLiveTab}
+          chat={chat}
+        />
       )}
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
@@ -827,7 +863,9 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 14, lineHeight: 17, fontFamily: font.b },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
   metaText: { color: colors.ink2, fontSize: 11.5, lineHeight: 14, fontFamily: font.sb, flexShrink: 1 },
-  moreBtn: { ...glassPill, width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  moreBtn: { ...glassPill, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  chatToggle: { alignSelf: "flex-end", minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: "rgba(7,17,27,0.82)", borderWidth: 1, borderColor: "#22D3D8", alignItems: "center", justifyContent: "center" },
+  chatToggleText: { color: "#F2F6FC", fontFamily: font.sb, fontSize: 15 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.line2, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8 },
   grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2, marginBottom: 10 },
