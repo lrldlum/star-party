@@ -1,6 +1,6 @@
 // Phone live dashboard. Same session numbers as the Windows 1.0.3.3 screen, stacked for a phone.
 import { useEffect, useState } from "react";
-import { Image, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
 import { font } from "./theme";
@@ -53,9 +53,17 @@ export function DashboardPanel({
   onOpenFrames?: () => void;
 }) {
   const view = dashboardState(payload, role);
-  const mine = view.rigs.find((row) => viewerId && row.id === String(viewerId)) || view.rigs.find((row) => !row.host) || view.rigs[0];
   const [goalsOpen, setGoalsOpen] = useState(false);
+  if (goalsOpen && partyId) {
+    return (
+      <View testID="live-dashboard-panel" style={{ flex: 1 }}>
+        <GoalSheet visible partyId={partyId} payload={payload} onClose={() => setGoalsOpen(false)} />
+      </View>
+    );
+  }
   const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
+  const sessionData = view.storage.usedGb != null ? `${view.storage.usedGb.toFixed(1)} GB` : (view.storage.line || (live ? "0.0 GB" : "—"));
+  void viewerId;
   return (
     <View testID="live-dashboard-panel" style={{ gap: 12 }}>
       <View style={styles.head}>
@@ -72,8 +80,8 @@ export function DashboardPanel({
       <Pressable onPress={onOpenFrames} style={styles.imageCard} accessibilityRole="button" accessibilityLabel="Open the live stack">
         {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
       </Pressable>
-      <Text style={styles.label}>Integration by Filter</Text>
       <View style={styles.card}>
+        <Text style={styles.label}>Integration by Filter</Text>
         {view.filters.length ? view.filters.map((row) => {
           const label = goalLabel(row.name);
           const hours = row.goalHours ? `${row.hoursNumber.toFixed(1)} hr / ${row.goalHours.toFixed(1)} hr` : `${row.hoursNumber.toFixed(1)} hr`;
@@ -88,23 +96,22 @@ export function DashboardPanel({
           );
         }) : <Text style={styles.muted}>No accepted frames yet.</Text>}
       </View>
-      <Text style={styles.label}>Session Stats</Text>
       <View style={styles.card} testID="phone-session-stats">
-        <StatLine k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
-        <StatLine k="Accepted Frames" v={String(view.accepted)} />
-        <StatLine k="Rejected" v={`${view.rejected} (${rejectedPct}%)`} />
-        <StatLine k="Active Rigs" v={`${view.activeCount} / ${view.rigCount}`} />
-        <StatLine k="Session Data" v={view.storage.line || (live ? "0.0 GB" : "—")} testID="joiner-storage" />
-      </View>
-      <View style={styles.rowBetween}>
-        <Text style={styles.label}>Contributors ({view.activeCount} Active)</Text>
-        {partyId ? <Pressable onPress={() => setGoalsOpen(true)} style={styles.goalBtn} testID="open-filter-goals" accessibilityRole="button"><Text style={styles.goalBtnText}>Goals</Text></Pressable> : null}
+        <Text style={styles.label}>Session Stats</Text>
+        <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
+        <StatLine icon="▣" k="Accepted Frames" v={String(view.accepted)} />
+        <StatLine icon="✕" k="Rejected" v={`${view.rejected} (${rejectedPct}%)`} />
+        <StatLine icon="☺" k="Active Rigs" v={`${view.activeCount} / ${view.rigCount}`} />
+        <StatLine icon="▭" k="Session Data" v={sessionData} testID="joiner-storage" />
       </View>
       <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.label}>Contributors ({view.activeCount} Active)</Text>
+          {partyId ? <Pressable onPress={() => setGoalsOpen(true)} style={styles.goalBtn} testID="open-filter-goals" accessibilityRole="button"><Text style={styles.goalBtnText}>Goals</Text></Pressable> : null}
+        </View>
         {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} />)}
       </View>
-      {mine ? <Text style={styles.muted} testID="kpi-my-hours">{mine.name} · {mine.integrationText}</Text> : null}
-      {partyId ? <GoalSheet visible={goalsOpen} partyId={partyId} payload={payload} onClose={() => setGoalsOpen(false)} /> : null}
+      {null}
     </View>
   );
 }
@@ -134,10 +141,9 @@ function GoalSheet({ visible, partyId, payload, onClose }: { visible: boolean; p
       setNote("Could not save filter goals.");
     }
   }
+  if (!visible) return null;
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.sheetBackdrop}>
-        <View style={styles.sheet} testID="filter-goals-sheet">
+      <View style={styles.sheet} testID="filter-goals-sheet">
           <View style={styles.rowBetween}>
             <Text style={styles.title}>Filter goals</Text>
             <Pressable onPress={onClose} style={styles.goalBtn} accessibilityRole="button"><Text style={styles.goalBtnText}>Done</Text></Pressable>
@@ -170,9 +176,7 @@ function GoalSheet({ visible, partyId, payload, onClose }: { visible: boolean; p
               </View>
             );
           }) : <Text style={styles.muted}>Add a rig to set a goal.</Text>}
-        </View>
       </View>
-    </Modal>
   );
 }
 
@@ -185,11 +189,12 @@ function StatBox({ k, v, testID }: { k: string; v: string; testID: string }) {
   );
 }
 
-function StatLine({ k, v, testID }: { k: string; v: string; testID?: string }) {
+function StatLine({ icon, k, v, testID }: { icon: string; k: string; v: string; testID?: string }) {
   return (
     <View style={styles.statLine} testID={testID}>
-      <Text style={styles.sub}>{k}</Text>
-      <Text style={styles.filterHours}>{v}</Text>
+      <Text style={styles.statIcon}>{icon}</Text>
+      <Text style={[styles.sub, { flex: 1 }]}>{k}</Text>
+      <Text style={styles.filterHours} numberOfLines={1}>{v}</Text>
     </View>
   );
 }
@@ -227,7 +232,10 @@ const styles = StyleSheet.create({
   imageCard: { height: 220, borderRadius: 12, overflow: "hidden", backgroundColor: T.canvas, borderWidth: 1, borderColor: T.teal, alignItems: "center", justifyContent: "center" },
   image: { width: "100%", height: "100%" },
   label: { color: T.ink, fontFamily: font.b, fontSize: 17 },
-  card: { backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.45)", padding: 12, gap: 8 },
+  card: {
+    backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", padding: 12, gap: 8,
+    shadowColor: T.teal, shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 0 },
+  },
   filterRow: { gap: 4 },
   filterName: { color: T.ink, fontFamily: font.b, fontSize: 16, minWidth: 36 },
   filterHours: { color: T.ink, fontFamily: font.sb, fontSize: 15 },
@@ -241,7 +249,8 @@ const styles = StyleSheet.create({
   rig: { flexDirection: "row", gap: 10, paddingVertical: 8 },
   rigName: { color: T.ink, fontFamily: font.b, fontSize: 16 },
   status: { color: T.teal, fontFamily: font.b, fontSize: 13, textTransform: "capitalize" },
-  statLine: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 28 },
+  statLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 },
+  statIcon: { color: T.teal, fontFamily: font.b, fontSize: 16, width: 22 },
   sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
   sheet: { backgroundColor: T.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 12, maxHeight: "80%" },
   goalRow: { flexDirection: "row", alignItems: "center", gap: 8 },

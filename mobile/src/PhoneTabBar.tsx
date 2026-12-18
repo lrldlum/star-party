@@ -20,13 +20,13 @@ const MORE = [
   { href: "/profile", label: "Profile" },
 ] as const;
 
-export function PhoneTabBar() {
+export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const path = usePathname() || "";
   const router = useRouter();
   const [more, setMore] = useState(false);
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
-  if (/^\/party\/[^/]+$/.test(path)) return null;
+  if (!force && /^\/party\/[^/]+$/.test(path)) return null;
   return (
     <View style={[styles.bar, { paddingBottom: Platform.OS === "web" ? 10 : 28 }]} testID="phone-tab-bar">
       {more ? (

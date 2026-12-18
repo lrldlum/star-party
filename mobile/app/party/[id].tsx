@@ -44,6 +44,7 @@ import { colors, font, glassCard, glassPill, motion, type } from "../../src/them
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton, useBottomPad } from "../../src/v5/ui";
 import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
+import { PhoneTabBar } from "../../src/PhoneTabBar";
 import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
@@ -469,7 +470,7 @@ function PhonePartyRoom() {
         emptyAction={emptyAction}
         statusLine={watchLine}
         hideVersion={phoneGuest}
-        fit={phoneGuest}
+        fit={true}
         topInset={topInset}
         onFrameAspect={setFrameAspect}
       />
@@ -590,12 +591,21 @@ function PhonePartyRoom() {
             />
           )}
         </ScrollView>
-        <View style={{ paddingBottom: ins.bottom, backgroundColor: "#07111B" }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
+        <View style={{ backgroundColor: "#07111B" }}>
+          <LiveTabs tab={liveTab} onChange={setLiveTab} />
+          <PhoneTabBar force />
+        </View>
       ) : (
         <>
           {stage}
           {(layout.isLandscape ? layout.chatWidth > 0 : !chatCollapsed) ? chat : null}
           {topBar}
+          <View style={{ position: "absolute", left: 12, bottom: ins.bottom + 150, zIndex: 13, flexDirection: "row", gap: 6 }} pointerEvents="box-none">
+            <Pressable onPress={() => { zoomScale.value = 1; }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="Fit"><Text style={styles.chatToggleText}>Fit</Text></Pressable>
+            <Pressable onPress={() => { zoomScale.value = 2; }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="1:1"><Text style={styles.chatToggleText}>1:1</Text></Pressable>
+            <Pressable onPress={() => { zoomScale.value = Math.min(8, zoomScale.value * 1.25); }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="Zoom in"><Text style={styles.chatToggleText}>+</Text></Pressable>
+            <Pressable onPress={() => { zoomScale.value = Math.max(1, zoomScale.value / 1.25); }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="Zoom out"><Text style={styles.chatToggleText}>−</Text></Pressable>
+          </View>
           <View style={{ position: "absolute", left: 8, right: 8, bottom: ins.bottom + 8, zIndex: 12, gap: 8 }} pointerEvents="box-none">
             <Pressable onPress={() => setChatCollapsed((open) => !open)} style={styles.chatToggle} testID="live-chat-expand" accessibilityRole="button">
               <Text style={styles.chatToggleText}>{chatCollapsed ? "Chat" : "Hide chat"}</Text>
