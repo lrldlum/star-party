@@ -35,6 +35,7 @@ export function dewpointF(tf: number, rh: number): number {
   const td = (b * g) / (a - g);
   return td * 1.8 + 32;
 }
+export function cToF(celsius: number): number { return celsius * 1.8 + 32; }
 export function msToMph(ms: number): number { return ms * MPH; }
 export function msToKmh(ms: number): number { return ms * 3.6; }
 

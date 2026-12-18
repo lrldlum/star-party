@@ -44,8 +44,9 @@ import { colors, font, glassCard, glassPill, motion, type } from "../../src/them
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton, useBottomPad } from "../../src/v5/ui";
 import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
+import { PhoneImmersive } from "../../src/PhoneImmersive";
 import { PhoneTabBar } from "../../src/PhoneTabBar";
-import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel";
+import { dashboardState, liveTimeLabel, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
@@ -557,11 +558,15 @@ function PhonePartyRoom() {
 
   const sheetMaxH = win.height - ins.top - 12;
   const dash = liveTab !== "frames";
-  const dashView = dashboardState(telemetry, "joiner");
+  const dashRole = party.is_host ? "host" as const : "joiner" as const;
+  const dashView = dashboardState(telemetry, dashRole);
+  const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
+  const integrationLine = dashView.empty ? "—" : `${dashView.integrationHours.toFixed(1)} hr`;
   return (
     <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
       {dash ? (
+        <>
         <ScrollView contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 28 }} testID="live-dashboard-scroll">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <BackButton fallback="/party" variant="pill" />
@@ -579,40 +584,39 @@ function PhonePartyRoom() {
               ))}
             </View>
           ) : (
+            <>
             <DashboardPanel
               payload={telemetry}
-              role="joiner"
+              role={dashRole}
               viewerId={meId == null ? null : String(meId)}
               partyId={String(id)}
               imageUrl={stack?.preview_url ? server + stack.preview_url : null}
-              liveTime={party.created_at}
+              liveTime={party.created_at || party.session_starts_at}
               live={showLivePill(party)}
               onOpenFrames={() => setLiveTab("frames")}
+              onStartImaging={party.is_host ? openWizard : undefined}
             />
+            <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
+            </>
           )}
         </ScrollView>
         <View style={{ backgroundColor: "#07111B" }}>
           <LiveTabs tab={liveTab} onChange={setLiveTab} />
           <PhoneTabBar force />
         </View>
-      ) : (
-        <>
-          {stage}
-          {(layout.isLandscape ? layout.chatWidth > 0 : !chatCollapsed) ? chat : null}
-          {topBar}
-          <View style={{ position: "absolute", left: 12, bottom: ins.bottom + 150, zIndex: 13, flexDirection: "row", gap: 6 }} pointerEvents="box-none">
-            <Pressable onPress={() => { zoomScale.value = 1; }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="Fit"><Text style={styles.chatToggleText}>Fit</Text></Pressable>
-            <Pressable onPress={() => { zoomScale.value = 2; }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="1:1"><Text style={styles.chatToggleText}>1:1</Text></Pressable>
-            <Pressable onPress={() => { zoomScale.value = Math.min(8, zoomScale.value * 1.25); }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="Zoom in"><Text style={styles.chatToggleText}>+</Text></Pressable>
-            <Pressable onPress={() => { zoomScale.value = Math.max(1, zoomScale.value / 1.25); }} style={styles.chatToggle} accessibilityRole="button" accessibilityLabel="Zoom out"><Text style={styles.chatToggleText}>−</Text></Pressable>
-          </View>
-          <View style={{ position: "absolute", left: 8, right: 8, bottom: ins.bottom + 8, zIndex: 12, gap: 8 }} pointerEvents="box-none">
-            <Pressable onPress={() => setChatCollapsed((open) => !open)} style={styles.chatToggle} testID="live-chat-expand" accessibilityRole="button">
-              <Text style={styles.chatToggleText}>{chatCollapsed ? "Chat" : "Hide chat"}</Text>
-            </Pressable>
-            <LiveTabs tab={liveTab} onChange={setLiveTab} />
-          </View>
         </>
+      ) : (
+        <PhoneImmersive
+          imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+          target={party.target?.name || shortName}
+          liveTime={liveClock}
+          integration={integrationLine}
+          expanded={!chatCollapsed}
+          onExpandedChange={(open) => setChatCollapsed(!open)}
+          tab="frames"
+          onTabChange={setLiveTab}
+          chat={chat}
+        />
       )}
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />

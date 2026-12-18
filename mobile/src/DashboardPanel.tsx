@@ -41,7 +41,7 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
 }
 
 export function DashboardPanel({
-  payload, role, viewerId, partyId, imageUrl, liveTime, live, onOpenFrames,
+  payload, role, viewerId, partyId, imageUrl, liveTime, live, onOpenFrames, onStartImaging,
 }: {
   payload: TelemetryPayload | null;
   role: DashboardRole;
@@ -51,6 +51,7 @@ export function DashboardPanel({
   liveTime?: string | null;
   live?: boolean;
   onOpenFrames?: () => void;
+  onStartImaging?: () => void;
 }) {
   const view = dashboardState(payload, role);
   const [goalsOpen, setGoalsOpen] = useState(false);
@@ -111,7 +112,11 @@ export function DashboardPanel({
         </View>
         {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} />)}
       </View>
-      {null}
+      {role === "host" && onStartImaging ? (
+        <Pressable onPress={onStartImaging} style={styles.save} testID="start-imaging" accessibilityRole="button">
+          <Text style={styles.saveText}>Start Imaging</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

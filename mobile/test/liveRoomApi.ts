@@ -5,7 +5,16 @@ function role(): Role {
   return value === "guest" ? "guest" : "host";
 }
 
+const picture = () => (globalThis as { __STARPARTY_IMAGE?: string }).__STARPARTY_IMAGE || "";
+
+const chatMessages = () => [
+  { id: 1, kind: "chat", body: "First light is in.", display_name: "North pier", user_id: 2, created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(), deleted: false },
+  { id: 2, kind: "chat", body: "Ha frame is uploading.", display_name: "East pier", user_id: 3, created_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(), deleted: false },
+];
+
 const party = () => ({
+  viewer_id: 1,
+  members: [],
   party: {
     id: 1,
     name: "Orion",
@@ -13,11 +22,20 @@ const party = () => ({
     state: closedFixture() ? "ended" : "active",
     can_reopen: closedFixture() ? true : undefined,
     is_host: role() === "host",
+    is_member: true,
+    viewer_signed_in: true,
     my_role: role() === "host" ? "host" : "contributor",
+    member_count: 4,
+    target: dashFixture() ? { name: "NGC 2244" } : null,
+    host: { id: 1, display_name: "Host" },
     stack: {
       engine_stack_id: "abc123",
       frame_warnings: [{ code: "coordinates_missing" }],
       display_look: null,
+      preview_url: picture(),
+      accepted_count: dashFixture() ? 22 : 1,
+      total_exposure: dashFixture() ? 1.9 * 3600 : 180,
+      preview_updated_at: new Date().toISOString(),
     },
     created_at: dashFixture() ? new Date(Date.now() - 2.8 * 3600 * 1000).toISOString() : undefined,
     session_starts_at: dashFixture() ? new Date(Date.now() - 2.8 * 3600 * 1000).toISOString() : undefined,
@@ -126,15 +144,24 @@ export async function api(path: string, options: { method?: string } = {}) {
     };
   }
   if (path.includes("/telemetry")) return telemetry();
-  if (path.includes("/chat")) return { messages: dashFixture() ? [{ id: 1, body: "First light is in.", display_name: "North pier", created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString() }] : [{ id: 1, body: "First note", display_name: "Amy" }] };
-  if (path.includes("/rigs")) {
+  if (path.includes("/messages") || path.includes("/chat")) {
+    if (method === "POST" && path.endsWith("/chat")) {
+      return { id: 3, kind: "chat", body: "Sent", display_name: "You", user_id: 1, created_at: new Date().toISOString(), deleted: false };
+    }
+    return { messages: dashFixture() ? chatMessages() : [{ id: 1, kind: "chat", body: "First note", display_name: "Amy", user_id: 2, created_at: new Date().toISOString(), deleted: false }], can_post: true, max_length: 500, deleted_ids: [] };
+  }
+  if (path.startsWith("/api/me/subs")) return { subs: [] };
+  if (path.startsWith("/api/me/notifications")) return { notifications: [] };
+  if (path.startsWith("/api/me/rigs") || path.includes("/rigs")) {
     return dashFixture() ? {
       rigs: [
-        { id: 11, name: "North pier", camera: { color: "mono" }, filter: { model: "L" } },
-        { id: 12, name: "Deck OSC", camera: { color: "osc" } },
+        { id: 11, name: "North pier", camera: { color: "mono", model: "ASI2600MM" }, filter: { model: "L" }, telescope: { model: "Esprit 100" } },
+        { id: 12, name: "Deck OSC", camera: { color: "osc", model: "ASI2600MC" }, telescope: { model: "RedCat" } },
       ],
     } : { rigs: [] };
   }
+  if (path === "/api/me" || path.startsWith("/api/me?")) return { user: { id: 1, display_name: "Alex" }, stats: { sub_count: 12, exposure_s: 5400, target_count: 3 } };
+  if (path.startsWith("/api/parties?") || path === "/api/parties") return { parties: [{ id: 1, name: "NGC 2244" }] };
   if (path.includes("/parties/")) {
     const body = party();
     if (partyClosed) {
@@ -150,12 +177,27 @@ export async function getServer() {
 }
 
 export async function getToken() {
-  return "";
+  return "phone-shot";
 }
 
 export function fetchCredentials() {
   return {};
 }
+
+export const FETCH_CREDENTIALS = {};
+export const PERMANENT_SERVER = "";
+export function defaultServer() { return ""; }
+export async function getPairedAsiair() { return null; }
+export async function setPairedAsiair() {}
+export async function getAsiairDrive() { return null; }
+export async function setAsiairDrive() {}
+export async function getAsiairFolder() { return null; }
+export async function setAsiairFolder() {}
+export async function getAsiairSeen() { return [] as string[]; }
+export async function setAsiairSeen() {}
+export async function setServer() {}
+export async function setToken() {}
+export async function uploadFits() { return {}; }
 
 export function isSameOriginWeb() {
   return true;
