@@ -127,6 +127,7 @@ def test_library_lists_my_stacks_and_calibration_masters(env, monkeypatch):
     assert s["subs"] == 1 and s["integration_s"] == 240 and s["thumb_url"] and s["party_name"]
     assert lib["masters"] == [{"kind": "flat", "rig": "asiair", "stack_id": "abcdef123456", "party_id": lib["stacks"][0]["party_id"], "party_name": s["party_name"],
                                "date": "2026-11-22T02:22:13+00:00", "frames": 5, "exptime_s": None,
+                               "integration_s": 240, "thumb_url": s["thumb_url"],
                                "notes": ["master flat from 5 frames"]}]
     assert client.get("/api/library", headers=auth["Amy"]).json()["stacks"] == []  # not hers
     assert client.get("/api/library").status_code == 401

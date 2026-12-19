@@ -15,6 +15,7 @@ import { RigSheet, type RigSheetData } from "../../src/RigSheet";
 import type { PartyMemberInfo } from "../../src/parties";
 import { useAsiair } from "../../src/asiair/rn/controller";
 import { isDesktopHostShell, partyActions } from "../../src/hosting";
+import { StarboardParties } from "../../src/StarboardPartyList";
 import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { formatPartyTime } from "../../src/partyTime";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
@@ -25,6 +26,11 @@ import { PartyCard } from "../../src/v5/PartyCard";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useBottomPad, useScreenPadding } from "../../src/v5/ui";
 
 export default function PartyList() {
+  if (isDesktopHostShell()) return <StarboardParties />;
+  return <PhonePartyList />;
+}
+
+function PhonePartyList() {
   const router = useRouter();
   const { create: createRequested } = useLocalSearchParams<{ create?: string }>();
   const s = useAsiair();

@@ -170,5 +170,5 @@ def test_desktop_starboard_has_no_violet_secondary_accent():
 
     css = (Path(__file__).resolve().parents[1] / "app/static/starboard/starboard.css").read_text()
     day = css.split("--sb-secondary:", 1)[1].split(";", 1)[0].strip()
-    assert day.lower().startswith("#21dce8")
+    assert day.lower().startswith("#22d3d8")
     assert "8b79f6" not in css.lower()

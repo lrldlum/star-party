@@ -52,7 +52,11 @@ def library_for(db, viewer) -> dict:
             target_ids.add(party.target_id)
         acc = [s for s in (m.get("subs") or {}).values() if s.get("status") == "accepted"]
         exposure = float(sum(((s.get("header") or {}).get("exptime") or 0) for s in acc))
-        rigs = {(s.get("member"), s.get("rig")) for s in acc}
+        rigs = {(s.get("member"), s.get("rig") or (s.get("rig_profile") or {}).get("name")) for s in acc}
+        rig_names = sorted({
+            str((s.get("rig_profile") or {}).get("name") or s.get("rig") or "").strip()
+            for s in acc
+        } - {""})
         rendered = int(((m.get("last_render") or {}).get("version")) or 0)
         has_preview = (d / "outputs" / "preview.png").exists() and rendered > 0 and acc
         share = d / "outputs" / "master_share.jpg"
@@ -62,6 +66,7 @@ def library_for(db, viewer) -> dict:
             "party_state": party_state(party) if party else "ended",
             "target": (party.target_label if party else None) or m.get("name"),
             "date": m.get("created_at"), "subs": len(acc), "integration_s": exposure, "rigs": len(rigs),
+            "rig_names": rig_names,
             "thumb_url": live_preview_url(m["id"], rendered) if has_preview else None,
             "share_url": f"/api/stacks/{m['id']}/outputs/jpeg" if share.exists() else
                          (live_preview_url(m["id"], rendered) if has_preview else None),
@@ -77,6 +82,8 @@ def library_for(db, viewer) -> dict:
                     "date": info.get("updated_at") or m.get("created_at"),
                     "frames": (counts.get(kind) or {}).get(rig),
                     "exptime_s": info.get("dark_exptime") if kind == "dark" else None,
+                    "integration_s": stacks[-1]["integration_s"],
+                    "thumb_url": stacks[-1]["thumb_url"],
                     "notes": [n for n in (info.get("notes") or [])
                               if (("flat dark" in n) if kind == "darkflat" else (kind in n and "flat dark" not in n))],
                 })

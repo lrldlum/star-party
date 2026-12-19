@@ -1,0 +1,118 @@
+import { Link, useRouter } from "expo-router";
+import { useCallback } from "react";
+import { listJoinable, listMyParties, listOpenParties, type PartySummary } from "./parties";
+import { partyTitle } from "./partyUtils";
+import { assetRoot, targetArtwork } from "./starboardCatalog";
+import { usePartyResource } from "./starboardParties";
+
+function hours(seconds?: number | null) {
+  const value = Number(seconds) || 0;
+  if (value < 60) return "0 min";
+  const h = value / 3600;
+  return h >= 1 ? `${h.toFixed(1)} hr` : `${Math.round(value / 60)} min`;
+}
+
+function statusOf(party: PartySummary) {
+  if (party.status === "live") return { key: "live", label: "Live" };
+  if (party.status === "voting") return { key: "voting", label: "Voting" };
+  return { key: "idle", label: "Idle" };
+}
+
+function PartyCard({ party, mine }: { party: PartySummary; mine: boolean }) {
+  const title = partyTitle(party);
+  const target = party.target?.name || "";
+  const art = targetArtwork(target || title);
+  const status = statusOf(party);
+  const members = party.member_count ?? party.members?.length ?? 0;
+  const rigs = party.members?.filter((row) => row.shooting).length ?? 0;
+  const accepted = party.stack?.accepted_count ?? 0;
+  const exposure = party.stack?.total_exposure ?? 0;
+  const goal = Math.max(exposure, 1);
+  const share = Math.min(100, Math.round((exposure / Math.max(goal, 4 * 3600)) * 100));
+  const preview = party.stack?.preview_url || null;
+  const action = mine || party.is_member ? "Resume" : party.status === "live" || party.status === "voting" ? "Join" : "View";
+  const href = party.status === "voting"
+    ? { pathname: "/party/vote" as const, params: { id: String(party.id) } }
+    : mine || party.is_member
+      ? { pathname: "/party/[id]" as const, params: { id: String(party.id) } }
+      : { pathname: "/party/join" as const };
+
+  return (
+    <article className="sb-party-card" data-testid={`party-card-${party.id}`}>
+      <div className="sb-party-card-art">
+        {art ? <img src={assetRoot + (art.wide ?? art.thumbnail)} alt="" /> : preview ? <img src={preview} alt="" /> : <span>{(target || title).slice(0, 18)}</span>}
+        <p className={`sb-status-pill sb-status-${status.key}`}>
+          <i aria-hidden="true" />
+          {status.label}
+        </p>
+      </div>
+      <div className="sb-party-card-body">
+        <h2>{title}</h2>
+        <p className="sb-party-card-meta">{target || "Target pending"} · Host {party.host?.display_name ?? "Unknown"}</p>
+        <p className="sb-party-card-meta">{rigs} active {rigs === 1 ? "rig" : "rigs"} · {members} {members === 1 ? "participant" : "participants"}</p>
+        <div className="sb-party-progress" aria-label={`${hours(exposure)} integration`}>
+          <span>{hours(exposure)} · {accepted} accepted</span>
+          <i style={{ ["--share" as string]: `${Math.max(share, accepted ? 8 : 0)}%` }} />
+        </div>
+        <div className="sb-party-card-actions">
+          <Link href={href as never} asChild>
+            <a className="sb-button sb-amber">{action}</a>
+          </Link>
+          <Link href={{ pathname: "/party/[id]", params: { id: String(party.id) } }} asChild>
+            <a className="sb-button sb-secondary">View</a>
+          </Link>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function StarboardParties() {
+  const router = useRouter();
+  const load = useCallback(async () => {
+    const [mine, open, joinable] = await Promise.all([
+      listMyParties().catch(() => [] as PartySummary[]),
+      listOpenParties().catch(() => [] as PartySummary[]),
+      listJoinable().catch(() => [] as PartySummary[]),
+    ]);
+    const mineIds = new Set(mine.map((party) => party.id));
+    return {
+      mine,
+      open: open.filter((party) => !mineIds.has(party.id)),
+      joinable,
+    };
+  }, []);
+  const data = usePartyResource(load, 10000);
+  const mine = data.data?.mine || [];
+  const open = data.data?.open || [];
+  const empty = !!data.data && !mine.length && !open.length;
+
+  return (
+    <main className="sb-page sb-party-page sb-wave2" data-testid="starboard-parties">
+      <header className="sb-wave2-head">
+        <div>
+          <h1>Star Parties</h1>
+          <p>Resume a session you are in, or join an open party.</p>
+        </div>
+        <div className="sb-wave2-actions">
+          <button className="sb-button sb-amber" type="button" onClick={() => router.push("/party/create")}>Create a Party</button>
+          <Link href="/party/join" asChild><a className="sb-button sb-secondary">Discover & Join</a></Link>
+        </div>
+      </header>
+      {data.error ? <p role="alert">{data.error}</p> : null}
+      {!data.data && !data.error ? <p role="status">Loading parties…</p> : null}
+      {mine.length ? <section>
+        <h2>Your parties</h2>
+        <div className="sb-party-grid">{mine.map((party) => <PartyCard key={party.id} party={party} mine />)}</div>
+      </section> : null}
+      {open.length ? <section>
+        <h2>Open live parties</h2>
+        <div className="sb-party-grid">{open.map((party) => <PartyCard key={party.id} party={party} mine={false} />)}</div>
+      </section> : null}
+      {empty ? <section className="sb-empty-card" data-testid="parties-empty">
+        <h2>No active parties</h2>
+        <p>Create one, or join an open session.</p>
+      </section> : null}
+    </main>
+  );
+}

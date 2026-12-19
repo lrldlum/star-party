@@ -11,6 +11,8 @@ import { duration, groupByDay } from "../src/libraryUtils";
 import { MASTER_KIND_CHIP, MASTER_KIND_LABEL, sortMasters } from "../src/calibrationStatus";
 import { colors, font } from "../src/theme";
 import { withV5 } from "../src/v5/withV5";
+import { isDesktopHostShell } from "../src/hosting";
+import { StarboardLibrary } from "../src/StarboardLibrary";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
 
@@ -150,4 +152,8 @@ const st = StyleSheet.create({
   err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
 });
 
-export default withV5(Library, { art: "app" });
+const PhoneLibrary = withV5(Library, { art: "app" });
+
+export default function LibraryScreen() {
+  return isDesktopHostShell() ? <StarboardLibrary /> : <PhoneLibrary />;
+}

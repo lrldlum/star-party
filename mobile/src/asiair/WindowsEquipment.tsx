@@ -1,7 +1,8 @@
 // My Equipment for the Windows desktop shell. Party uploads keep the wizard.
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { colors, font } from "../theme";
+import { api } from "../api";
+import { CalibrationPicker } from "../CalibrationPicker";
+import { calibrationEndpoint, type Selection } from "../calibrationSelection";
 import {
   BUSY_PROMPT,
   EquipmentDevice,
@@ -26,6 +27,15 @@ type ViewState = {
   busy: boolean;
 };
 
+type Rig = {
+  id: number;
+  name?: string;
+  is_default?: boolean;
+  camera?: { model?: string };
+  telescope?: { model?: string };
+  mount?: { model?: string };
+};
+
 const empty: ViewState = {
   pill: "Checking…",
   online: false,
@@ -38,9 +48,31 @@ const empty: ViewState = {
   busy: false,
 };
 
+const KINDS = [
+  { kind: "flat" as const, title: "Flats", note: "Correct dust and vignetting on the lights." },
+  { kind: "dark" as const, title: "Darks", note: "Match the light exposure, gain, and temperature." },
+  { kind: "bias" as const, title: "Bias", note: "Zero-second bias frames. These are not dark flats." },
+  { kind: "darkflat" as const, title: "Dark Flats", note: "Dark frames matched to the flat exposure. Distinct from bias." },
+];
+
+function summary(row: Selection | undefined) {
+  const meta = ((row as Selection & { metadata?: Array<Record<string, unknown>> })?.metadata || [])[0] || {};
+  return {
+    source: row?.source === "asiair" ? "ASIAIR" : row?.source === "local" ? "Local files" : "Auto match",
+    frames: row?.files?.length ?? 0,
+    exposure: meta.exptime != null ? `${meta.exptime}s` : "—",
+    gain: meta.gain != null ? String(meta.gain) : "—",
+    temp: meta.temp != null ? `${meta.temp}°C` : "—",
+    valid: row ? (row.warnings?.length ? "Check warnings" : "Saved") : "Not saved",
+  };
+}
+
 export function WindowsEquipment() {
   const [view, setView] = useState<ViewState>(empty);
   const [advanced, setAdvanced] = useState(false);
+  const [rigs, setRigs] = useState<Rig[]>([]);
+  const [rigId, setRigId] = useState<number | undefined>();
+  const [rows, setRows] = useState<Selection[]>([]);
   const viewRef = useRef(view);
   viewRef.current = view;
   const abortRef = useRef<AbortController | null>(null);
@@ -61,8 +93,20 @@ export function WindowsEquipment() {
       remembered.current = host;
       setView((cur) => ({ ...cur, address: cur.address || host }));
     }).catch(() => {});
+    api("/api/me/rigs").then((body) => {
+      if (stop) return;
+      const list = (body?.rigs || []) as Rig[];
+      setRigs(list);
+      const current = list.find((row) => row.is_default) || list[0];
+      if (current?.id) setRigId(current.id);
+    }).catch(() => {});
     return () => { stop = true; };
   }, [io]);
+
+  useEffect(() => {
+    if (!rigId) return;
+    api(calibrationEndpoint(rigId)).then((body) => setRows(body.selections || [])).catch(() => setRows([]));
+  }, [rigId]);
 
   useEffect(() => {
     let stop = false;
@@ -204,83 +248,113 @@ export function WindowsEquipment() {
     }
   }
 
+  const rig = rigs.find((row) => row.id === rigId);
+  const camera = rig?.camera?.model || "Camera not set";
+  const scope = rig?.telescope?.model || "Telescope not set";
+  const ready = [
+    { ok: view.online, label: view.online ? "ASIAIR connected" : "ASIAIR disconnected" },
+    { ok: !!rig, label: rig ? `Rig ${rig.name || "saved"}` : "No imaging rig saved" },
+    { ok: rows.some((row) => row.kind === "flat"), label: rows.some((row) => row.kind === "flat") ? "Flats saved" : "Flats not saved" },
+    { ok: rows.some((row) => row.kind === "darkflat" || row.kind === "bias" || row.kind === "dark"), label: "Dark, bias, or dark-flat set" },
+  ];
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" testID="windows-equipment">
-      <View style={styles.header}>
-        <Text style={styles.title} accessibilityRole="header">My Equipment</Text>
-        <Text style={[styles.pill, view.online && styles.pillOn]} accessibilityRole="text" testID="equipment-status">{view.pill}</Text>
-      </View>
-      <View style={styles.card}>
-        <Pressable style={styles.primary} onPress={() => { void find(); }} disabled={view.busy} testID="equipment-find">
-          <Text style={styles.primaryText}>Find ASIAIR</Text>
-        </Pressable>
-        <View testID="equipment-devices" accessibilityLabel="Found ASIAIR devices">
-          {view.devices.map((device) => (
-            <View key={device.host} style={styles.device}>
-              <Text style={styles.body}>{(device.name || "ASIAIR") + " · " + device.host}</Text>
-              <Pressable onPress={() => { void connect(device.host); }} disabled={view.busy} accessibilityLabel={"Connect to " + device.host} testID={"equipment-connect-" + device.host}>
-                <Text style={styles.link}>Connect</Text>
-              </Pressable>
-            </View>
+    <main className="sb-page sb-party-page sb-wave2 sb-equipment" data-testid="windows-equipment">
+      <header className="sb-wave2-head">
+        <div>
+          <h1>My Equipment</h1>
+          <p>Connection, rig health, and the four calibration sets for this computer.</p>
+        </div>
+        <p className={`sb-status-pill ${view.online ? "sb-status-imaging" : "sb-status-offline"}`} data-testid="equipment-status">
+          <i aria-hidden="true" />
+          {view.pill}
+        </p>
+      </header>
+
+      <section className="sb-rig-health" data-testid="rig-health-card">
+        <div>
+          <h2>{rig?.name || "Imaging rig"}</h2>
+          <p>{camera} · {scope}{rig?.mount?.model ? ` · ${rig.mount.model}` : ""}</p>
+          <p className="sb-party-card-meta">{view.online ? "Camera reachable through the connected ASIAIR." : "Connect the ASIAIR to read the camera and pull frames."}</p>
+        </div>
+        <ul className="sb-ready-list">
+          {ready.map((item) => (
+            <li key={item.label} className={item.ok ? "is-ready" : "is-wait"}>
+              <i aria-hidden="true" />
+              {item.label}
+            </li>
           ))}
-        </View>
-        <Pressable onPress={() => setAdvanced((open) => !open)} disabled={view.busy} testID="equipment-advanced" accessibilityRole="button">
-          <Text style={styles.link}>Advanced</Text>
-        </Pressable>
+        </ul>
+        <button
+          className={view.online ? "sb-button sb-secondary" : "sb-button sb-amber"}
+          type="button"
+          onClick={() => { void find(); }}
+          disabled={view.busy}
+          data-testid="equipment-find"
+        >
+          Find ASIAIR
+        </button>
+      </section>
+
+      <section className="sb-equipment-connect">
+        <div data-testid="equipment-devices" aria-label="Found ASIAIR devices">
+          {view.devices.map((device) => (
+            <div key={device.host} className="sb-device-row">
+              <span>{(device.name || "ASIAIR") + " · " + device.host}</span>
+              <button className="sb-button sb-secondary" type="button" onClick={() => { void connect(device.host); }} disabled={view.busy} aria-label={"Connect to " + device.host} data-testid={"equipment-connect-" + device.host}>Connect</button>
+            </div>
+          ))}
+        </div>
+        <button className="sb-button sb-quiet" type="button" onClick={() => setAdvanced((open) => !open)} disabled={view.busy} data-testid="equipment-advanced">Advanced</button>
         {advanced ? (
-          <View testID="equipment-manual">
-            <Text style={styles.label}>ASIAIR address</Text>
-            <TextInput
-              style={styles.input}
-              value={view.address}
-              onChangeText={(address) => patch({ address })}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="192.0.2.10"
-              placeholderTextColor={colors.ink3}
-              testID="equipment-address"
-              editable={!view.busy}
-            />
-            <Pressable style={styles.primary} onPress={() => { void connect(view.address); }} disabled={view.busy || !view.address.trim()} testID="equipment-connect">
-              {view.busy && !view.progress.startsWith("Searching") ? <ActivityIndicator color={colors.priInk} /> : <Text style={styles.primaryText}>Connect</Text>}
-            </Pressable>
-          </View>
+          <div data-testid="equipment-manual">
+            <label>ASIAIR address
+              <input
+                value={view.address}
+                onChange={(event) => patch({ address: event.target.value })}
+                autoCapitalize="none"
+                autoCorrect="off"
+                placeholder="Device name or address"
+                data-testid="equipment-address"
+                disabled={view.busy}
+              />
+            </label>
+            <button className="sb-button sb-secondary" type="button" onClick={() => { void connect(view.address); }} disabled={view.busy || !view.address.trim()} data-testid="equipment-connect">Connect</button>
+          </div>
         ) : null}
-        {view.progress ? <Text style={styles.progress} testID="equipment-progress">{view.progress}</Text> : null}
-        {view.detail ? <Text style={styles.message} testID="equipment-detail">{view.detail}</Text> : null}
-        {view.message ? <Text style={styles.message} testID="equipment-message">{view.message}</Text> : null}
-        {view.busy ? (
-          <Pressable style={styles.ghost} onPress={() => { void cancel(); }} testID="equipment-cancel">
-            <Text style={styles.ghostText}>Cancel</Text>
-          </Pressable>
-        ) : null}
-        {view.canFix ? (
-          <Pressable style={styles.ghost} onPress={() => { void fixFirewall(); }} testID="equipment-firewall">
-            <Text style={styles.ghostText}>Allow through Windows Firewall</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    </ScrollView>
+        {view.progress ? <p data-testid="equipment-progress">{view.progress}</p> : null}
+        {view.detail ? <p data-testid="equipment-detail">{view.detail}</p> : null}
+        {view.message ? <p data-testid="equipment-message">{view.message}</p> : null}
+        {view.busy ? <button className="sb-button sb-quiet" type="button" onClick={() => { void cancel(); }} data-testid="equipment-cancel">Cancel</button> : null}
+        {view.canFix ? <button className="sb-button sb-secondary" type="button" onClick={() => { void fixFirewall(); }} data-testid="equipment-firewall">Allow through Windows Firewall</button> : null}
+      </section>
+
+      <section className="sb-cal-grid" aria-label="Calibration cards">
+        {KINDS.map((item) => {
+          const saved = rows.find((row) => row.kind === item.kind);
+          const meta = summary(saved);
+          return (
+            <article key={item.kind} className="sb-cal-card" data-testid={`calibration-card-${item.kind}`}>
+              <h2>{item.title}</h2>
+              <p>{item.note}</p>
+              <dl>
+                <div><dt>Source</dt><dd>{meta.source}</dd></div>
+                <div><dt>Frames</dt><dd>{meta.frames || "—"}</dd></div>
+                <div><dt>Exposure</dt><dd>{meta.exposure}</dd></div>
+                <div><dt>Gain</dt><dd>{meta.gain}</dd></div>
+                <div><dt>Temperature</dt><dd>{meta.temp}</dd></div>
+                <div><dt>Validity</dt><dd>{meta.valid}</dd></div>
+              </dl>
+            </article>
+          );
+        })}
+      </section>
+
+      {rigId ? <CalibrationPicker rigId={rigId} onChange={setRows} /> : <p>Save an imaging rig to set calibration sources.</p>}
+
+      <div className="sb-save-rig">
+        <a className="sb-button sb-amber" href={rigId ? `/profile/rig?id=${rigId}` : "/profile/rig"} data-testid="save-rig">Save Rig</a>
+      </div>
+    </main>
   );
 }
-
-const styles = {
-  screen: { flex: 1 },
-  content: { padding: 24, paddingBottom: 48, maxWidth: 720 },
-  header: { flexDirection: "row" as const, alignItems: "center" as const, justifyContent: "space-between" as const, marginBottom: 16 },
-  title: { color: colors.ink, fontFamily: font.b, fontSize: 28 },
-  pill: { color: colors.ink2, fontFamily: font.sb, fontSize: 14, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
-  pillOn: { color: colors.priInk, backgroundColor: colors.pri, borderColor: colors.pri },
-  card: { backgroundColor: colors.surf, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 20, gap: 12 },
-  primary: { backgroundColor: colors.pri, borderRadius: 28, minHeight: 48, alignItems: "center" as const, justifyContent: "center" as const },
-  primaryText: { color: colors.priInk, fontFamily: font.b, fontSize: 16 },
-  label: { color: colors.ink2, fontFamily: font.m, fontSize: 13, marginTop: 8 },
-  input: { color: colors.ink, fontFamily: font.r, fontSize: 16, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: colors.bg },
-  body: { color: colors.ink, fontFamily: font.r, fontSize: 15, flex: 1 },
-  link: { color: colors.pri, fontFamily: font.sb, fontSize: 15 },
-  device: { flexDirection: "row" as const, alignItems: "center" as const, gap: 12, paddingVertical: 8 },
-  progress: { color: colors.pri, fontFamily: font.m, fontSize: 14 },
-  message: { color: colors.ink2, fontFamily: font.r, fontSize: 15, lineHeight: 22 },
-  ghost: { borderWidth: 1, borderColor: colors.line, borderRadius: 28, minHeight: 44, alignItems: "center" as const, justifyContent: "center" as const },
-  ghostText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
-};

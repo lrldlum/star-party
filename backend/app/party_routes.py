@@ -622,6 +622,22 @@ def party_live_telemetry(party_id: int, request: Request):
         db.close()
 
 
+@router.get("/api/parties/{party_id}/timeline")
+def party_contributor_timeline(party_id: int, request: Request):
+    """Per-rig exposure timeline from frames the stacker already stored."""
+    from .party_timeline import party_timeline
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party to see the live session.")
+        return party_timeline(party)
+    finally:
+        db.close()
+
+
 @router.post("/api/parties/{party_id}/nominations")
 def nominate(party_id: int, body: NominateBody, request: Request):
     db = session()

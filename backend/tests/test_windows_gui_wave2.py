@@ -1,0 +1,102 @@
+"""Windows 1.0.3.4: goals menu labels stay one line and the 1024 menu does not scroll."""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import sync_playwright
+
+CSS = Path(__file__).resolve().parents[1] / "app" / "static" / "starboard" / "starboard.css"
+ROOM = Path(__file__).resolve().parents[2] / "mobile"
+
+
+def _bundle(tmp_path: Path) -> Path:
+    out = tmp_path / "live-room.js"
+    subprocess.run(["node", "test/build_live_room.mjs", str(out)], cwd=ROOM, check=True)
+    return out
+
+
+def _page(tmp_path: Path, bundle: Path) -> Path:
+    page = tmp_path / "dashboard-goals.html"
+    page.write_text(
+        f"""<!doctype html>
+<html><head>
+<meta charset="utf-8">
+<meta name="starparty-local-host" content="1">
+<link rel="stylesheet" href="{CSS.as_uri()}">
+<style>
+html, body {{ margin: 0; height: 100%; background: #07111b; }}
+body {{ overflow: hidden; }}
+#root {{ display: flex; height: 100%; flex: 1; min-height: 0; }}
+</style>
+</head><body>
+<div id="root"></div>
+<script>
+window.__STARPARTY_TEST_ROLE = "host";
+window.__STARPARTY_DASH_FIXTURE = "populated";
+window.fetch = async () => {{
+  const canvas = document.createElement("canvas");
+  canvas.width = 1600; canvas.height = 1000;
+  const pen = canvas.getContext("2d");
+  pen.fillStyle = "#102033"; pen.fillRect(0, 0, 1600, 1000);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  return new Response(blob, {{ status: 200, headers: {{ "Content-Type": "image/png" }} }});
+}};
+</script>
+<script src="{bundle.as_uri()}"></script>
+</body></html>
+""",
+        encoding="utf-8",
+    )
+    return page
+
+
+def test_goals_menu_labels_stay_single_line_and_fit_1024(tmp_path):
+    bundle = _bundle(tmp_path)
+    html = _page(tmp_path, bundle)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1024, "height": 768})
+        page.goto(html.as_uri() + "?role=host")
+        page.wait_for_selector("[data-testid=live-more]")
+        page.locator("[data-testid=live-more]").click()
+        page.wait_for_selector("[data-testid=live-more-menu]")
+        page.wait_for_selector("[data-testid=filter-goals]")
+        report = page.evaluate(
+            """() => {
+              const menu = document.querySelector('[data-testid=live-more-menu]');
+              const labels = [...document.querySelectorAll('[data-testid=filter-goals] .sb-goal-label span, [data-testid=filter-goals] .sb-goal-title')];
+              const box = menu.getBoundingClientRect();
+              return {
+                scrollHeight: menu.scrollHeight,
+                clientHeight: menu.clientHeight,
+                overflowY: getComputedStyle(menu).overflowY,
+                fits: box.top >= 0 && box.bottom <= window.innerHeight + 1 && box.left >= 0 && box.right <= window.innerWidth + 1,
+                labels: labels.map((node) => {
+                  const style = getComputedStyle(node);
+                  return {
+                    text: node.textContent.trim(),
+                    height: node.getBoundingClientRect().height,
+                    lineHeight: parseFloat(style.lineHeight) || parseFloat(style.fontSize),
+                    fontSize: parseFloat(style.fontSize),
+                    whiteSpace: style.whiteSpace,
+                    wrap: node.getClientRects().length > 1 || node.scrollWidth > node.clientWidth + 2,
+                  };
+                }),
+              };
+            }"""
+        )
+        assert report["scrollHeight"] <= report["clientHeight"], report
+        assert report["fits"], report
+        assert report["labels"], report
+        for label in report["labels"]:
+            if not label["text"]:
+                continue
+            assert label["fontSize"] >= 12, label
+            assert label["whiteSpace"] == "nowrap", label
+            assert label["wrap"] is False, label
+            assert label["height"] <= max(label["lineHeight"], label["fontSize"]) + 4, label
+        browser.close()

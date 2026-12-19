@@ -90,7 +90,7 @@ export default function RootLayout() {
           <Stack.Screen name="login" options={{ title: "Sign in", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="fields" options={{ headerShown: false }} />
-          <Stack.Screen name="party/index" options={{ title: "Star Parties" }} />
+          <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/create" options={{ title: "Create a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/settings" options={{ title: "Party settings" }} />
@@ -102,7 +102,7 @@ export default function RootLayout() {
           <Stack.Screen name="master" options={{ title: "Master" }} />
           <Stack.Screen name="sky" options={{ title: "Sky view", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="sky-checker" options={{ title: "Sky Checker" }} />
-          <Stack.Screen name="library" options={{ title: "Library" }} />
+          <Stack.Screen name="library" options={{ title: "Library", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/join" options={{ title: "Join a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/masters" options={{ title: "Masters" }} />
           <Stack.Screen name="party/compare" options={{ title: "Compare masters" }} />

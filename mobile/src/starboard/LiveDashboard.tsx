@@ -177,7 +177,7 @@ export function LiveDashboard({
         </details>
         <details className="sb-concept-pop">
           <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
-          <div>{more}</div>
+          <div data-testid="live-more-menu">{more}</div>
         </details>
       </footer>
     </div>

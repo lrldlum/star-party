@@ -125,6 +125,25 @@ export async function api(path: string, options: { method?: string } = {}) {
       chip: "Stretch set by host",
     };
   }
+  if (path.includes("/timeline")) {
+    if (!dashFixture()) return { empty: true, rigs: [], filters: [], frame_count: 0 };
+    const start = Date.now() - 2.6 * 3600 * 1000;
+    const frame = (id: string, rig: string, filter: string, offsetMin: number, exposure: number, rejected = false) => ({
+      id, rig, rig_id: rig, filter, exposure_s: exposure, started_at: new Date(start + offsetMin * 60000).toISOString(), rejected, status: rejected ? "rejected" : "accepted",
+    });
+    return {
+      empty: false,
+      started_at: new Date(start).toISOString(),
+      ended_at: new Date(start + 150 * 60000).toISOString(),
+      filters: ["L", "Ha", "OSC"],
+      frame_count: 8,
+      rigs: [
+        { id: "11", name: "North pier", status: "imaging", frames: [frame("a", "North pier", "L", 0, 180), frame("b", "North pier", "L", 8, 180), frame("c", "North pier", "L", 40, 180)], gaps: [{ started_at: new Date(start + 11 * 60000).toISOString(), ended_at: new Date(start + 40 * 60000).toISOString(), kind: "gap" }], pauses: [] },
+        { id: "21", name: "East pier", status: "clouds", frames: [frame("d", "East pier", "Ha", 5, 300), frame("e", "East pier", "Ha", 20, 300, true)], gaps: [], pauses: [{ started_at: new Date(start + 30 * 60000).toISOString(), kind: "clouds", label: "Clouds" }] },
+        { id: "12", name: "Deck OSC", status: "uploading", frames: [frame("f", "Deck OSC", "OSC", 2, 240), frame("g", "Deck OSC", "OSC", 12, 240), frame("h", "Deck OSC", "OSC", 22, 240)], gaps: [], pauses: [] },
+      ],
+    };
+  }
   if (path.includes("/telemetry")) return telemetry();
   if (path.includes("/chat")) return { messages: dashFixture() ? [{ id: 1, body: "First light is in.", display_name: "North pier", created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString() }] : [{ id: 1, body: "First note", display_name: "Amy" }] };
   if (path.includes("/rigs")) {

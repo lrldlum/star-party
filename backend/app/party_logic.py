@@ -1016,6 +1016,29 @@ def _engine_stack_payload(party_id: int) -> dict | None:
             try:
                 st = StackSession(d).status()
             except Exception:
+                try:
+                    import json as _json
+                    manifest = _json.loads((d / "manifest.json").read_text())
+                except Exception:
+                    continue
+                if manifest.get("party_id") != party_id:
+                    continue
+                subs = [s for s in (manifest.get("subs") or {}).values() if isinstance(s, dict)]
+                accepted_rows = [s for s in subs if s.get("status") == "accepted"]
+                exposure = float(sum(((s.get("header") or {}).get("exptime") or 0) for s in accepted_rows))
+                rendered = int(((manifest.get("last_render") or {}).get("version")) or 0)
+                preview = live_preview_url(d.name, rendered) if rendered and (d / "outputs" / "preview.png").exists() else None
+                candidate = {
+                    "name": manifest.get("name"),
+                    "engine_stack_id": d.name,
+                    "accepted_count": len(accepted_rows),
+                    "received_count": len(subs),
+                    "total_exposure": exposure,
+                    "preview_url": preview,
+                    "status": "stacking" if accepted_rows else "waiting",
+                }
+                if best is None or candidate["accepted_count"] > best["accepted_count"]:
+                    best = candidate
                 continue
             if st.get("party_id") != party_id:
                 continue

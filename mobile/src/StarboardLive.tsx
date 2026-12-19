@@ -5,10 +5,11 @@ import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, type TelemetryPayload } from "./dashboardModel";
 import { savedPickBadges } from "./calibrationStatus";
 import { calibrationEndpoint } from "./calibrationSelection";
-import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, timelineBadges, viewRequest, type PersonalPick, type StackView } from "./liveView";
+import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { LiveDashboard } from "./starboard/LiveDashboard";
+import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
@@ -58,6 +59,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [myRigs, setMyRigs] = useState<MyRig[]>([]);
   const [diskUsed, setDiskUsed] = useState<number | null>(null);
   const [diskFree, setDiskFree] = useState<number | null>(null);
+  const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
   const imageUrlRef = useRef<string | null>(null);
   const revisionRef = useRef<number | null>(null);
   const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
@@ -106,6 +109,25 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     const timer = setInterval(() => void loadParty(), 10000);
     return () => clearInterval(timer);
   }, [loadParty]);
+
+  useEffect(() => {
+    if (tab !== "timeline") return undefined;
+    let stop = false;
+    async function loadTimeline() {
+      setTimelineLoading(true);
+      try {
+        const body = await api(`/api/parties/${encodeURIComponent(partyId)}/timeline`);
+        if (!stop) setTimeline(body);
+      } catch {
+        if (!stop) setTimeline({ empty: true, rigs: [], filters: [], frame_count: 0 });
+      } finally {
+        if (!stop) setTimelineLoading(false);
+      }
+    }
+    void loadTimeline();
+    const timer = setInterval(() => void loadTimeline(), 8000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [partyId, tab]);
 
   useEffect(() => {
     let live = true;
@@ -406,13 +428,13 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               <button key={item} type="button" role="tab" aria-selected={tab === item} data-testid={`live-tab-${item}`} className="sb-button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
             ))}
           </div>
-          <div className="sb-live-tools">
+          {tab === "frames" ? <div className="sb-live-tools">
             {(["global", "personal", "coverage"] as const).map((item) => (
               <button key={item} type="button" className="sb-button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
             ))}
             <button type="button" className="sb-button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
             <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
-          </div>
+          </div> : null}
           <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
           <details className="sb-live-more">
             <summary className="sb-button" data-testid="live-more">More</summary>
@@ -522,11 +544,11 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               const fields = goalFields(rigFilters, Object.keys(saved));
               return (
                 <form key={`${rig.id}:${fields.map((name) => saved[name] ?? "").join("|")}`} data-testid="filter-goals" onSubmit={(event) => { event.preventDefault(); void saveGoals(rig.id, event.currentTarget); }}>
-                  <p>{rig.name || "Rig"} goals (hours)</p>
+                  <p className="sb-goal-title">{rig.name || "Rig"} goals (hours)</p>
                   {fields.map((name) => {
                     const label = goalLabel(name);
                     return (
-                      <label key={name} title={label.title}>{label.text}<input name={name} inputMode="decimal" defaultValue={saved[name] ?? ""} aria-label={`${rig.name || "Rig"} ${name} goal hours`} /></label>
+                      <label key={name} className="sb-goal-label" title={label.title}><span>{label.text}</span><input name={name} inputMode="decimal" defaultValue={saved[name] ?? ""} aria-label={`${rig.name || "Rig"} ${name} goal hours`} /></label>
                     );
                   })}
                   <button type="submit">Save goals</button>
@@ -552,12 +574,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       )}
       {tab !== "dashboard" && <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
         <section className="sb-frames-main">
-          {tab === "timeline" && <div className="sb-live-kpis">
-            <article><h2>Array</h2><p>{view.onlineLabel}</p><span>{view.countsLabel}</span></article>
-            <article><h2>Integration</h2><p>{view.integration}</p></article>
-            <article><h2>Accept rate</h2><p>{view.accept}</p><span>{view.accepted} accepted · {view.rejected} rejected</span></article>
-            <article><h2>Storage</h2><p>{view.storage.line || "—"}</p></article>
-          </div>}
+          {tab === "timeline" && <p className="sb-party-card-meta">Exposure bars use the frames this party has already received.</p>}
           {tab === "frames" && (
             <div ref={stage} className="sb-live-stage sb-frames-picture" data-testid="live-stage" onPointerMove={onDrag}>
               {imageUrl ? (
@@ -593,23 +610,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <p data-testid="frame-detail">{selectedFrame.name || selectedFrame.member}: {selectedStats ? `${selectedStats.accepted} accepted · ${selectedStats.rejected} rejected · ${selectedStats.hoursAcc} h` : "No totals yet"}</p>
           )}
           {fill.mode === "bottom" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
-          {tab === "timeline" && (
-            <div className="sb-live-rows">
-              {(tab === "timeline" ? [...view.rigs].sort((a, b) => a.age.localeCompare(b.age)) : view.rigs).map((rig) => {
-                const member = members.find((row) => String(row.id) === rig.id);
-                const marks = tab === "timeline" ? timelineBadges(savedKinds) : timelineBadges(member?.calibration);
-                return (
-                  <article key={rig.id || rig.name} style={{ opacity: rig.opacity }} data-testid={`rig-${rig.name}`}>
-                    <header><strong>{rig.name}</strong> {rig.host && <span>Host</span>}<span className={`sb-status sb-${rig.status}`}>{rig.status}</span></header>
-                    <p>{member?.rig?.name || "Rig"} · {rig.filter} · last frame {rig.age}</p>
-                    <p>{rig.accepted} accepted · {rig.rejected} rejected · {rig.hoursAcc} h integration</p>
-                    <p>{marks.join(" · ") || "No calibration badge"}</p>
-                  </article>
-                );
-              })}
-              {view.empty && <p>Waiting for the first sub.</p>}
-            </div>
-          )}
+          {tab === "timeline" && <ContributorTimeline data={timeline} loading={timelineLoading} />}
         </section>
         {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
       </div>}
