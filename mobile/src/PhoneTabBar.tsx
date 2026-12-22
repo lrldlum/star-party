@@ -85,8 +85,9 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
 const styles = StyleSheet.create({
   bar: { backgroundColor: T.canvas, borderTopWidth: 1, borderTopColor: T.teal },
   row: { flexDirection: "row" },
-  item: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  item: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center" },
   label: { color: T.ink, fontFamily: font.sb, fontSize: 13 },
+
   more: { backgroundColor: T.surface, borderTopWidth: 1, borderTopColor: T.teal },
   moreItem: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 },
   moreText: { color: T.muted, fontFamily: font.m, fontSize: 16 },

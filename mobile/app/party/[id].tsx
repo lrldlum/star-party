@@ -45,6 +45,8 @@ import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton, useBottomPad } from "../../src/v5/ui";
 import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
 import { PhoneImmersive } from "../../src/PhoneImmersive";
+import { PhoneTimeline } from "../../src/PhoneTimeline";
+import type { TimelinePayload } from "../../src/starboard/ContributorTimeline";
 import { PhoneTabBar } from "../../src/PhoneTabBar";
 import { dashboardState, liveTimeLabel, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
@@ -99,6 +101,8 @@ function PhonePartyRoom() {
   const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
   const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
+  const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
   const [changeBusy, setChangeBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [renaming, setRenaming] = useState("");
@@ -179,6 +183,19 @@ function PhonePartyRoom() {
     const timer = setInterval(pull, 5000);
     return () => { stop = true; clearInterval(timer); };
   }, [id, isMember]);
+  useEffect(() => {
+    if (!id || liveTab !== "timeline") return undefined;
+    let stop = false;
+    setTimelineLoading(true);
+    const pull = () => {
+      api(`/api/parties/${id}/timeline`).then((body) => {
+        if (!stop) { setTimeline(body); setTimelineLoading(false); }
+      }).catch(() => { if (!stop) setTimelineLoading(false); });
+    };
+    pull();
+    const timer = setInterval(pull, 8000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [id, liveTab]);
   const reload = useRef(createReload(400)).current;
   useEffect(() => {
     void load();
@@ -577,9 +594,8 @@ function PhonePartyRoom() {
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
-              {dashView.empty ? <Text style={styles.sub}>Waiting for the first sub.</Text> : dashView.rigs.map((rig) => (
-                <Text key={rig.id || rig.name} style={styles.sub}>{rig.name} · {rig.status} · last frame {rig.age}</Text>
-              ))}
+              <Text style={styles.sub}>Exposure bars use the frames this party has already received.</Text>
+              <PhoneTimeline data={timeline} loading={timelineLoading} />
             </View>
           ) : (
             <>

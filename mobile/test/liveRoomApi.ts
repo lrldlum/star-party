@@ -7,6 +7,15 @@ function role(): Role {
 
 const picture = () => (globalThis as { __STARPARTY_IMAGE?: string }).__STARPARTY_IMAGE || "";
 
+function phoneParties() {
+  return [
+    { id: 1, name: "Orion ridge", status: "live", state: "active", night_label: "Tonight", host: { id: 1, display_name: "Alex" }, is_host: true, is_member: true, member_count: 4, members: [{ id: 1, display_name: "Alex", is_host: true, shooting: true }, { id: 2, display_name: "East pier", is_host: false, shooting: true }], target: { name: "M42 · Orion Nebula", ra: 83.8, dec: -5.4 }, stack: { accepted_count: 38, total_exposure: 3.1 * 3600, preview_url: picture() || null } },
+    { id: 2, name: "Andromeda deck", status: "live", state: "active", night_label: "Tonight", host: { id: 1, display_name: "Alex" }, is_host: true, is_member: true, member_count: 2, members: [{ id: 1, display_name: "Alex", is_host: true, shooting: true }], target: { name: "M31 · Andromeda Galaxy", ra: 10.7, dec: 41.3 }, stack: { accepted_count: 22, total_exposure: 2.1 * 3600, preview_url: picture() || null } },
+    { id: 3, name: "Pleiades watch", status: "live", state: "active", night_label: "Tonight", host: { id: 1, display_name: "Alex" }, is_host: true, is_member: true, member_count: 2, members: [{ id: 1, display_name: "Alex", is_host: true, shooting: false }], target: { name: "M45 · Pleiades", ra: 56.8, dec: 24.1 }, stack: { accepted_count: 14, total_exposure: 1.4 * 3600, preview_url: picture() || null } },
+    { id: 4, name: "Rosette east", status: "live", state: "active", night_label: "Tonight", host: { id: 5, display_name: "Sam" }, is_host: false, is_member: false, member_count: 1, members: [], target: { name: "NGC 2244 · Rosette Cluster", ra: 97.9, dec: 4.9 }, stack: { accepted_count: 0, total_exposure: 0, preview_url: null }, distance_band_miles: 50, compatible: true },
+  ];
+}
+
 const chatMessages = () => [
   { id: 1, kind: "chat", body: "First light is in.", display_name: "North pier", user_id: 2, created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(), deleted: false },
   { id: 2, kind: "chat", body: "Ha frame is uploading.", display_name: "East pier", user_id: 3, created_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(), deleted: false },
@@ -171,16 +180,42 @@ export async function api(path: string, options: { method?: string } = {}) {
   }
   if (path.startsWith("/api/me/subs")) return { subs: [] };
   if (path.startsWith("/api/me/notifications")) return { notifications: [] };
+  if (path.includes("/calibration")) {
+    return {
+      selections: [
+        { kind: "flat", filter: "", source: "auto", master: false, files: ["flat-1.fit", "flat-2.fit"], warnings: [], metadata: [{ exptime: 2, gain: 100, temp: -10 }] },
+        { kind: "dark", filter: "", source: "auto", master: false, files: ["dark-1.fit"], warnings: [], metadata: [{ exptime: 180, gain: 100, temp: -10 }] },
+        { kind: "bias", filter: "", source: "auto", master: false, files: ["bias-1.fit"], warnings: [], metadata: [{ exptime: 0, gain: 100, temp: -10 }] },
+        { kind: "darkflat", filter: "", source: "auto", master: false, files: ["darkflat-1.fit"], warnings: [], metadata: [{ exptime: 2, gain: 100, temp: -10 }] },
+      ],
+    };
+  }
   if (path.startsWith("/api/me/rigs") || path.includes("/rigs")) {
-    return dashFixture() ? {
+    return {
       rigs: [
-        { id: 11, name: "North pier", camera: { color: "mono", model: "ASI2600MM" }, filter: { model: "L" }, telescope: { model: "Esprit 100" } },
+        { id: 11, name: "Backyard rig", is_default: true, camera: { color: "osc", model: "ASI2600MC" }, filter: { model: "L" }, telescope: { model: "Newtonian 600" }, mount: { model: "AM5" } },
         { id: 12, name: "Deck OSC", camera: { color: "osc", model: "ASI2600MC" }, telescope: { model: "RedCat" } },
       ],
-    } : { rigs: [] };
+    };
   }
   if (path === "/api/me" || path.startsWith("/api/me?")) return { user: { id: 1, display_name: "Alex" }, stats: { sub_count: 12, exposure_s: 5400, target_count: 3 } };
-  if (path.startsWith("/api/parties?") || path === "/api/parties") return { parties: [{ id: 1, name: "NGC 2244" }] };
+  if (path.startsWith("/api/library")) {
+    return {
+      stacks: [
+        { stack_id: "s1", party_id: 1, party_name: "Orion ridge", party_state: "ended", target: "M42 · Orion Nebula", date: "2026-12-18T04:10:00Z", subs: 42, integration_s: 3.2 * 3600, rigs: 3, rig_names: ["North pier", "Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s1/share.jpg" },
+        { stack_id: "s2", party_id: 2, party_name: "Andromeda deck", party_state: "ended", target: "M31 · Andromeda Galaxy", date: "2026-12-16T03:40:00Z", subs: 28, integration_s: 2.1 * 3600, rigs: 2, rig_names: ["Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s2/share.jpg" },
+      ],
+      masters: [
+        { kind: "flat", rig: "Backyard rig", stack_id: "s1", party_id: 1, party_name: "Orion ridge", date: "2026-12-18T04:10:00Z", frames: 20, exptime_s: 2, notes: [], thumb_url: picture() || null },
+        { kind: "darkflat", rig: "Backyard rig", stack_id: "s1", party_id: 1, party_name: "Orion ridge", date: "2026-12-18T04:10:00Z", frames: 20, exptime_s: 2, notes: [], thumb_url: picture() || null },
+      ],
+      target_masters: [],
+    };
+  }
+  if (path.startsWith("/api/parties/discover")) {
+    return { parties: phoneParties().filter((party) => !party.is_member), has_location: true, has_rig: true, signed_in: true };
+  }
+  if (path.startsWith("/api/parties?") || path === "/api/parties") return { parties: phoneParties() };
   if (path.includes("/parties/")) {
     const body = party();
     if (partyClosed) {

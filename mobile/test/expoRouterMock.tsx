@@ -2,7 +2,14 @@ import { cloneElement, isValidElement, useEffect, type ReactElement, type ReactN
 
 export function usePathname() {
   const path = (globalThis as { __STARPARTY_PHONE_PATH?: string }).__STARPARTY_PHONE_PATH;
-  return path || "/party/1";
+  if (path) return path;
+  const screen = (globalThis as { __STARPARTY_PHONE_SCREEN?: string }).__STARPARTY_PHONE_SCREEN;
+  if (screen === "parties") return "/party";
+  if (screen === "join") return "/party/join";
+  if (screen === "library") return "/library";
+  if (screen === "equipment") return "/asiair";
+  if (screen === "nav" || screen === "more") return "/(tabs)/tonight";
+  return "/party/1";
 }
 
 export function useRouter() {
@@ -14,6 +21,8 @@ export function useFocusEffect(effect: () => void | (() => void)) {
 }
 
 export function useLocalSearchParams() {
+  const screen = (globalThis as { __STARPARTY_PHONE_SCREEN?: string }).__STARPARTY_PHONE_SCREEN;
+  if (screen === "equipment") return {};
   return { id: "1" };
 }
 

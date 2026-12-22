@@ -17,6 +17,7 @@ import type { RemoteSub } from "../../src/asiair/listing";
 import { colors, font } from "../../src/theme";
 import { isDesktopHostShell } from "../../src/hosting";
 import { WindowsEquipment } from "../../src/asiair/WindowsEquipment";
+import { PhoneEquipment } from "../../src/PhoneEquipment";
 import { withV5 } from "../../src/v5/withV5";
 
 const mb = (n: number) => (n / 1048576).toFixed(n > 1e9 ? 0 : 1);
@@ -382,12 +383,15 @@ const nav = {
 function AsiairIndex() {
   const { party } = useLocalSearchParams<{ party?: string }>();
   const navigation = useNavigation();
-  const equipment = isDesktopHostShell() && !party;
+  const desktopEquipment = isDesktopHostShell() && !party;
+  const phoneEquipment = !isDesktopHostShell() && !party;
   useLayoutEffect(() => {
-    navigation.setOptions({ title: equipment ? "My Equipment" : "Upload from ASIAIR" });
-  }, [navigation, equipment]);
-  // Party uploads keep the wizard. The desktop sidebar's My Equipment screen is native.
-  return equipment ? <WindowsEquipment /> : <UploadWizard />;
+    navigation.setOptions({ title: desktopEquipment || phoneEquipment ? "My Equipment" : "Upload from ASIAIR" });
+  }, [navigation, desktopEquipment, phoneEquipment]);
+  // Party uploads keep the wizard. My Equipment is the wave-2 health and calibration screen.
+  if (desktopEquipment) return <WindowsEquipment />;
+  if (phoneEquipment) return <PhoneEquipment />;
+  return <UploadWizard />;
 }
 
 export default withV5(AsiairIndex, { art: "app" });
