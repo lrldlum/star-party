@@ -1051,8 +1051,33 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   border-radius: 16px;
   overflow: hidden;
 }
-.sb-party-card-art, .sb-library-thumb { position: relative; min-height: 132px; background: #1A3440; display: grid; place-items: center; }
-.sb-party-card-art img, .sb-library-thumb img, .sb-party-card-art .sb-target-art, .sb-party-card-art figure { width: 100%; height: 148px; object-fit: cover; }
+.sb-party-card-art, .sb-library-thumb { position: relative; min-height: 132px; background: #1A3440; display: grid; place-items: center; overflow: hidden; }
+.sb-party-card-art > img, .sb-library-thumb img { width: 100%; height: 148px; object-fit: cover; }
+.sb-party-card-art .sb-target-art, .sb-party-card-art figure {
+  width: 100%;
+  height: 148px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sb-party-card-art .sb-target-art img {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  aspect-ratio: auto;
+  object-fit: cover;
+  border-radius: 0;
+}
+.sb-party-card-art .sb-target-art figcaption {
+  flex: none;
+  padding: 3px 6px;
+  border-radius: 0;
+  background: #07111B;
+  font-size: 12px;
+  line-height: 1.2;
+}
 .sb-party-card-body, .sb-library-card, .sb-cal-card, .sb-rig-health, .sb-empty-card, .sb-equipment-connect { padding: 14px 16px; }
 .sb-party-card-body { display: grid; gap: 8px; }
 .sb-status-pill { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 4px 10px; border-radius: 999px; background: rgba(7, 17, 27, .88); color: #f2f6fc; font-size: 13px; font-weight: 700; }

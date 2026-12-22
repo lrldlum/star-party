@@ -148,3 +148,74 @@ def test_session_stats_labels_and_values_do_not_overlap(tmp_path):
                 assert row["overlap"] is False, (width, height, row)
             page.close()
         browser.close()
+
+
+def test_join_card_catalog_caption_stays_above_the_title(tmp_path):
+    html = tmp_path / "join-card.html"
+    html.write_text(
+        f"""<!doctype html>
+<html><head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="{CSS.as_uri()}">
+<style>
+html, body {{ margin: 0; background: #07111b; color: #f2f6fc; }}
+.sb-party-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; padding: 16px; }}
+</style>
+</head><body>
+<div class="sb-party-grid">
+  <article class="sb-party-card" data-testid="join-card-art">
+    <div class="sb-party-card-art">
+      <figure class="sb-target-art">
+        <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='160'%3E%3Crect width='320' height='160' fill='%23c45a8a'/%3E%3C/svg%3E">
+        <figcaption>Catalog illustration</figcaption>
+      </figure>
+    </div>
+    <div class="sb-party-card-body"><h2>Solo rig night</h2></div>
+  </article>
+  <article class="sb-party-card" data-testid="join-card-placeholder">
+    <div class="sb-party-card-art">
+      <figure class="sb-target-art sb-target-placeholder">
+        <span>NGC 2244</span>
+        <figcaption>No preview photo</figcaption>
+      </figure>
+    </div>
+    <div class="sb-party-card-body"><h2>Rosette east</h2></div>
+  </article>
+</div>
+</body></html>
+""",
+        encoding="utf-8",
+    )
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for width, height in ((1920, 1080), (1024, 768)):
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.goto(html.as_uri())
+            report = page.evaluate(
+                """() => [...document.querySelectorAll('.sb-party-card')].map((card) => {
+                  const caption = card.querySelector('figcaption');
+                  const title = card.querySelector('h2');
+                  const art = card.querySelector('.sb-party-card-art');
+                  const cap = caption.getBoundingClientRect();
+                  const head = title.getBoundingClientRect();
+                  const banner = art.getBoundingClientRect();
+                  return {
+                    title: title.textContent.trim(),
+                    caption: caption.textContent.trim(),
+                    fontSize: parseFloat(getComputedStyle(caption).fontSize),
+                    captionBottom: cap.bottom,
+                    titleTop: head.top,
+                    artBottom: banner.bottom,
+                    insideArt: cap.bottom <= banner.bottom + 0.5 && cap.top >= banner.top - 0.5,
+                    clear: cap.bottom <= head.top + 0.5,
+                  };
+                })"""
+            )
+            assert len(report) == 2, report
+            for row in report:
+                assert row["fontSize"] >= 12, (width, height, row)
+                assert row["insideArt"] is True, (width, height, row)
+                assert row["clear"] is True, (width, height, row)
+                assert row["captionBottom"] <= row["titleTop"] + 0.5, (width, height, row)
+            page.close()
+        browser.close()
