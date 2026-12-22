@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import { api, fetchCredentials, getServer, getToken } from "./api";
 import { asiair, useAsiair } from "./asiair/rn/controller";
-import { colors } from "./theme";
+import { colors, isDesktopStarboard } from "./theme";
 import { styles } from "./asiair/rn/styles";
 import type { RemoteSub } from "./asiair/listing";
 import type { CalibrationKind } from "./asiair/names";
@@ -237,7 +237,7 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
           active={source === value} disabled={!!busy || !loaded} onPress={() => { reset(); setMode(value); }} />)}
       </View>
       {saved && source === saved.source && <View style={{ gap: 4 }}>
-        <Text style={styles.okLine}>{saved.files.length} {saved.master ? "master" : "frames"} saved · {saved.filter || "No filter"}</Text>
+        <Text testID="calibration-saved-status" style={[styles.okLine, isDesktopStarboard() && { color: "#9BE7C4" }]}>{saved.files.length} {saved.master ? "master" : "frames"} saved · {saved.filter || "No filter"}</Text>
         {saved.files.map((name, index) => <Text key={index} style={styles.mutedSmall}>{name}</Text>)}
         {saved.warnings.map((warning, index) => <Text key={index} style={styles.mutedSmall}>{warning}</Text>)}
       </View>}

@@ -178,6 +178,7 @@ export function StarboardJoin() {
           const exposure = Number((party as { stack?: { total_exposure?: number } }).stack?.total_exposure || 0);
           const accepted = Number((party as { stack?: { accepted_count?: number } }).stack?.accepted_count || 0);
           const host = (party as { host?: { display_name?: string } | null }).host?.display_name;
+          const hostText = host ? (/^host\b/i.test(host.trim()) ? host.trim() : `Host ${host}`) : "";
           return <article className="sb-party-card" key={party.id} data-testid={`join-card-${party.id}`}>
             <div className="sb-party-card-art">
               <TargetIllustration name={party.target?.name || ""} />
@@ -185,7 +186,7 @@ export function StarboardJoin() {
             </div>
             <div className="sb-party-card-body">
               <h2>{partyTitle(party)}</h2>
-              <p className="sb-party-card-meta">{party.target?.name || "Target pending"}{host ? ` · Host ${host}` : ""}</p>
+              <p className="sb-party-card-meta">{party.target?.name || "Target pending"}{hostText ? ` · ${hostText}` : ""}</p>
               <p className="sb-party-card-meta">
                 {typeof party.member_count === "number" ? `${party.member_count} ${party.member_count === 1 ? "participant" : "participants"}` : "Participants unknown"}
                 {` · ${visibilityLabels[party.visibility]}`}

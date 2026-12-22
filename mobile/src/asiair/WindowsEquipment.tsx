@@ -352,7 +352,7 @@ export function WindowsEquipment() {
 
       {rigId ? <CalibrationPicker rigId={rigId} onChange={setRows} /> : <p>Save an imaging rig to set calibration sources.</p>}
 
-      <div className="sb-save-rig">
+      <div className="sb-save-rig" data-testid="save-rig-bar">
         <a className="sb-button sb-amber" href={rigId ? `/profile/rig?id=${rigId}` : "/profile/rig"} data-testid="save-rig">Save Rig</a>
       </div>
     </main>

@@ -99,4 +99,52 @@ def test_goals_menu_labels_stay_single_line_and_fit_1024(tmp_path):
             assert label["whiteSpace"] == "nowrap", label
             assert label["wrap"] is False, label
             assert label["height"] <= max(label["lineHeight"], label["fontSize"]) + 4, label
+        overlaps = page.evaluate(
+            """() => {
+              const rows = [...document.querySelectorAll('[data-testid=filter-goals] .sb-goal-label')];
+              return rows.map((row) => {
+                const label = row.querySelector('span');
+                const input = row.querySelector('input');
+                if (!label || !input) return { missing: true };
+                const a = label.getBoundingClientRect();
+                const b = input.getBoundingClientRect();
+                const overlap = !(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5);
+                return { text: label.textContent.trim(), overlap, labelRight: a.right, inputLeft: b.left, minWidth: getComputedStyle(label).minWidth };
+              });
+            }"""
+        )
+        assert overlaps, overlaps
+        for row in overlaps:
+            assert not row.get("missing"), row
+            assert row["overlap"] is False, row
+            assert row["labelRight"] <= row["inputLeft"] + 0.5, row
+        browser.close()
+
+
+def test_session_stats_labels_and_values_do_not_overlap(tmp_path):
+    bundle = _bundle(tmp_path)
+    html = _page(tmp_path, bundle)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for width, height in ((1920, 1080), (1024, 768)):
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.goto(html.as_uri() + "?role=host")
+            page.wait_for_selector("[data-testid=dash-zone-stats]")
+            report = page.evaluate(
+                """() => {
+                  const rows = [...document.querySelectorAll('[data-testid=dash-zone-stats] .sb-concept-stat-row')];
+                  return rows.map((row) => {
+                    const label = row.querySelector('em');
+                    const value = row.querySelector('strong');
+                    const a = label.getBoundingClientRect();
+                    const b = value.getBoundingClientRect();
+                    const overlap = !(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5);
+                    return { label: label.textContent.trim(), value: value.textContent.trim(), overlap, labelBox: a, valueBox: b };
+                  });
+                }"""
+            )
+            assert len(report) == 5, report
+            for row in report:
+                assert row["overlap"] is False, (width, height, row)
+            page.close()
         browser.close()

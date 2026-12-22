@@ -12,6 +12,11 @@ function hours(seconds?: number | null) {
   return h >= 1 ? `${h.toFixed(1)} hr` : `${Math.round(value / 60)} min`;
 }
 
+function hostLine(name?: string | null) {
+  const value = (name || "Unknown").trim();
+  return /^host\b/i.test(value) ? value : `Host ${value}`;
+}
+
 function statusOf(party: PartySummary) {
   if (party.status === "live") return { key: "live", label: "Live" };
   if (party.status === "voting") return { key: "voting", label: "Voting" };
@@ -48,7 +53,7 @@ function PartyCard({ party, mine }: { party: PartySummary; mine: boolean }) {
       </div>
       <div className="sb-party-card-body">
         <h2>{title}</h2>
-        <p className="sb-party-card-meta">{target || "Target pending"} · Host {party.host?.display_name ?? "Unknown"}</p>
+        <p className="sb-party-card-meta">{target || "Target pending"} · {hostLine(party.host?.display_name)}</p>
         <p className="sb-party-card-meta">{rigs} active {rigs === 1 ? "rig" : "rigs"} · {members} {members === 1 ? "participant" : "participants"}</p>
         <div className="sb-party-progress" aria-label={`${hours(exposure)} integration`}>
           <span>{hours(exposure)} · {accepted} accepted</span>

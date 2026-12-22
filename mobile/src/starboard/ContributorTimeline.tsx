@@ -64,7 +64,7 @@ export function ContributorTimeline({ data, loading }: { data: TimelinePayload |
     <section className="sb-timeline" data-testid="contributor-timeline">
       <header>
         <h2>Contributor timeline</h2>
-        <p>{data.frame_count || 0} frames · {data.rigs?.length || 0} rigs</p>
+        <p>{data.frame_count || 0} frames · {data.rigs?.length || 0} {(data.rigs?.length || 0) === 1 ? "rig" : "rigs"}</p>
       </header>
       <div className="sb-timeline-legend" aria-label="Filter legend">
         {filters.map((filter) => <span key={filter} className={`sb-tone-${tone(filter)}`}><i />{filter}</span>)}

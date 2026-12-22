@@ -92,7 +92,7 @@ export function LiveDashboard({
           ) : null}
           <div>
             <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
-            <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active Rigs · ${participants} Participants`}</p>
+            <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
           </div>
         </div>
         <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>Live Time</span></article>
@@ -136,7 +136,7 @@ export function LiveDashboard({
         <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours)} label="Integration" />
         <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label="Accepted Frames" />
         <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" />
-        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label="Active Rigs" />
+        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={view.rigCount === 1 ? "Active Rig" : "Active Rigs"} />
         <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" />
       </section>
 
@@ -193,7 +193,12 @@ function labelFor(status: string): string {
 }
 
 function Stat({ icon, value, label }: { icon: string; value: string; label: string }) {
-  return <p><Icon d={icon} /><span><strong>{value}</strong><em>{label}</em></span></p>;
+  return (
+    <p className="sb-concept-stat-row" data-testid={`session-stat-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+      <span className="sb-concept-stat-label"><Icon d={icon} /><em>{label}</em></span>
+      <strong>{value}</strong>
+    </p>
+  );
 }
 
 function ChatPanel({ messages, draft, setDraft, send, onFocus, onClose }: {
