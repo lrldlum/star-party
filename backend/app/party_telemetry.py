@@ -155,17 +155,12 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
     for row in uploads:
         by_upload.setdefault(_upload_member(row), []).append(row)
 
-    ids = set(by_sub) | set(by_upload)
-    for mid, mem in members.items():
-        if mem.get("host"):
-            ids.add(str(mid))
+    ids = set(by_sub) | set(by_upload) | {str(mid) for mid in members}
 
     sheets = _rig_sheets(list(ids))
     rows = []
     for mid in ids:
         mem = members.get(mid) or {}
-        if not mem.get("host") and not by_sub.get(mid) and not by_upload.get(mid):
-            continue
         rows.extend(_member_rows(mid, mem, by_sub.get(mid) or [], by_upload.get(mid) or [], now, target, sheets.get(str(mid))))
     rows.sort(key=lambda row: (not row["host"], (row["name"] or "").casefold(), row["member_id"]))
     return {
@@ -328,6 +323,8 @@ def storage_bytes(root: Path) -> dict:
         used = dir_size(root)
     except Exception:
         used = _walk_size(root)
+    if not used:
+        used = _walk_size(root)
     return {"used_bytes": int(used), "free_bytes": free}
 
 
@@ -373,6 +370,12 @@ def _member_rows(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now
             buckets.setdefault(key, {"subs": [], "uploads": []})["uploads"].append(row)
         else:
             loose.append(row)
+    named = [key for key in buckets if key != "member"]
+    if "member" in buckets and len(named) == 1:
+        home = named[0]
+        buckets[home]["subs"].extend(buckets["member"]["subs"])
+        buckets[home]["uploads"].extend(buckets["member"]["uploads"])
+        del buckets["member"]
     if len(buckets) <= 1:
         key = next(iter(buckets), "")
         return [_member_row(mid, mem, subs, uploads, now, party_target, sheet, key, split=False)]

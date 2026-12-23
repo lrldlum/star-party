@@ -41,7 +41,7 @@ export const type = {   // size / lineHeight / family  (Inter; RN letterSpacing 
   t2:   { fontSize: 14, lineHeight: 19, fontFamily: font.r },
   cap:  { fontSize: 13, lineHeight: 18, fontFamily: font.r },
   t3:   { fontSize: 12.5, lineHeight: 17, fontFamily: font.m },
-  label:{ fontSize: 11.5, lineHeight: 14, fontFamily: font.b, letterSpacing: 1.15, textTransform: "uppercase" as const },
+  label:{ fontSize: 12, lineHeight: 16, fontFamily: font.b, letterSpacing: 1.15, textTransform: "uppercase" as const },
   btn:  { fontSize: 17, fontFamily: font.b },
 };
 export const glassCard = { backgroundColor: colors.glass2, borderWidth: 1, borderColor: colors.hair, borderRadius: radii.cardLg,

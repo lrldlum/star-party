@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "./api";
-import { dashboardState, goalFields, goalLabel, liveTimeLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
+import { dashboardState, goalFields, goalLabel, liveTimeLabel, plural, sessionDataLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
 import { font } from "./theme";
 
 const T = {
@@ -41,7 +41,7 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
 }
 
 export function DashboardPanel({
-  payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, onOpenFrames, onStartImaging,
+  payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
 }: {
   payload: TelemetryPayload | null;
   role: DashboardRole;
@@ -51,10 +51,11 @@ export function DashboardPanel({
   liveTime?: string | null;
   live?: boolean;
   subtitle?: string;
+  members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean }>;
   onOpenFrames?: () => void;
   onStartImaging?: () => void;
 }) {
-  const view = dashboardState(payload, role);
+  const view = dashboardState(payload, role, new Date(), { members });
   const [goalsOpen, setGoalsOpen] = useState(false);
   if (goalsOpen && partyId) {
     return (
@@ -64,7 +65,7 @@ export function DashboardPanel({
     );
   }
   const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
-  const sessionData = view.storage.usedGb != null ? `${view.storage.usedGb.toFixed(1)} GB` : (view.storage.line || (live ? "0.0 GB" : "—"));
+  const sessionData = sessionDataLabel(view.storage.usedGb, view.storage.line, !!live);
   void viewerId;
   return (
     <View testID="live-dashboard-panel" style={{ gap: 12 }}>
@@ -72,7 +73,7 @@ export function DashboardPanel({
         {live ? <Text style={styles.live} testID="live-badge">LIVE</Text> : <Text style={styles.closed}>Closed</Text>}
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.title} numberOfLines={2}>{view.title}</Text>
-          <Text style={styles.sub}>{view.empty ? "Waiting for the first sub." : (subtitle || `${view.activeCount} active rigs`)}</Text>
+          <Text style={styles.sub}>{view.empty ? "Waiting for the first sub." : (subtitle || plural(view.activeCount, "active rig", "active rigs"))}</Text>
         </View>
       </View>
       <View style={styles.statRow}>
@@ -82,6 +83,14 @@ export function DashboardPanel({
       <Pressable onPress={onOpenFrames} style={styles.imageCard} accessibilityRole="button" accessibilityLabel="Open the live stack">
         {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
       </Pressable>
+      <View style={styles.card} testID="phone-session-stats">
+        <Text style={styles.label}>Session Stats</Text>
+        <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
+        <StatLine icon="▣" k="Accepted Frames" v={String(view.accepted)} />
+        <StatLine icon="✕" k="Rejected" v={`${view.rejected} (${rejectedPct}%)`} />
+        <StatLine icon="☺" k="Active Rigs" v={`${view.activeCount} / ${view.rigCount}`} />
+        <StatLine icon="▭" k="Session Data" v={sessionData} testID="joiner-storage" />
+      </View>
       <View style={styles.card}>
         <Text style={styles.label}>Integration by Filter</Text>
         {view.filters.length ? view.filters.map((row) => {
@@ -98,17 +107,9 @@ export function DashboardPanel({
           );
         }) : <Text style={styles.muted}>No accepted frames yet.</Text>}
       </View>
-      <View style={styles.card} testID="phone-session-stats">
-        <Text style={styles.label}>Session Stats</Text>
-        <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
-        <StatLine icon="▣" k="Accepted Frames" v={String(view.accepted)} />
-        <StatLine icon="✕" k="Rejected" v={`${view.rejected} (${rejectedPct}%)`} />
-        <StatLine icon="☺" k="Active Rigs" v={`${view.activeCount} / ${view.rigCount}`} />
-        <StatLine icon="▭" k="Session Data" v={sessionData} testID="joiner-storage" />
-      </View>
       <View style={styles.card}>
         <View style={styles.rowBetween}>
-          <Text style={styles.label}>Contributors ({view.activeCount} Active)</Text>
+          <Text style={styles.label}>Contributors ({plural(view.activeCount, "Active Rig", "Active Rigs")})</Text>
           {partyId ? <Pressable onPress={() => setGoalsOpen(true)} style={styles.goalBtn} testID="open-filter-goals" accessibilityRole="button"><Text style={styles.goalBtnText}>Goals</Text></Pressable> : null}
         </View>
         {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} />)}
@@ -227,7 +228,7 @@ const styles = StyleSheet.create({
   tabText: { color: T.muted, fontFamily: font.sb, fontSize: 15 },
   tabTextOn: { color: T.ink },
   head: { flexDirection: "row", gap: 10, alignItems: "center" },
-  live: { backgroundColor: T.live, color: T.ink, fontFamily: font.b, fontSize: 13, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, overflow: "hidden" },
+  live: { backgroundColor: "#B91C1C", color: "#FFFFFF", fontFamily: font.b, fontSize: 13, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, overflow: "hidden", flexShrink: 0 },
   closed: { color: T.amber, fontFamily: font.b, fontSize: 15 },
   title: { color: T.ink, fontFamily: font.b, fontSize: 24, lineHeight: 28 },
   sub: { color: T.muted, fontFamily: font.r, fontSize: 15, lineHeight: 20 },
@@ -235,8 +236,8 @@ const styles = StyleSheet.create({
   statBox: { flex: 1, backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: T.teal, padding: 12, alignItems: "center" },
   statValue: { color: T.ink, fontFamily: font.b, fontSize: 22 },
   statLabel: { color: T.muted, fontFamily: font.m, fontSize: 13, marginTop: 2 },
-  imageCard: { height: 220, borderRadius: 12, overflow: "hidden", backgroundColor: T.canvas, borderWidth: 1, borderColor: T.teal, alignItems: "center", justifyContent: "center" },
-  image: { width: "100%", height: "100%" },
+  imageCard: { width: "100%", aspectRatio: 6248 / 4176, maxHeight: 200, borderRadius: 12, overflow: "hidden", backgroundColor: T.canvas, borderWidth: 1, borderColor: T.teal, alignItems: "center", justifyContent: "center" },
+  image: { width: "100%", height: "100%", objectFit: "contain" } as never,
   label: { color: T.ink, fontFamily: font.b, fontSize: 17 },
   card: {
     backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", padding: 12, gap: 8,

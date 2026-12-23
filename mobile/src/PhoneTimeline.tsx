@@ -72,7 +72,7 @@ export function PhoneTimeline({ data, loading }: { data: TimelinePayload | null;
     <View style={styles.card} testID="contributor-timeline">
       <View style={styles.head}>
         <Text style={styles.section}>Contributor timeline</Text>
-        <Text style={styles.support}>{data.frame_count || 0} frames · {data.rigs?.length || 0} rigs</Text>
+        <Text style={styles.support}>{data.frame_count || 0} frames · {(data.rigs?.length || 0) === 1 ? "1 rig" : `${data.rigs?.length || 0} rigs`}</Text>
       </View>
       <View style={styles.legend} accessibilityLabel="Filter legend">
         {filters.map((filter) => (

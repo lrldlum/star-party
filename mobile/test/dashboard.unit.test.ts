@@ -186,7 +186,8 @@ test("live time and session data stay filled while the party is live", () => {
   assert.equal(liveTimeLabel(undefined, NOW, true), "0m");
   assert.equal(liveTimeLabel(undefined, NOW, false), "—");
   assert.equal(sessionDataLabel(8.6, null, true), "8.6 GB");
-  assert.equal(sessionDataLabel(null, null, true), "0.0 GB");
+  assert.equal(sessionDataLabel(null, null, true), "—");
+  assert.equal(sessionDataLabel(null, "Host PC · 40 GB free of 48 GB", true), "Host PC · 40 GB free of 48 GB");
   assert.equal(sessionDataLabel(null, null, false), "—");
   const closed = dashboardState(payload([rig({ name: "Amy", status: "uploading" })]), "host", NOW, { closed: true });
   assert.equal(closed.rigs[0].status, "idle");

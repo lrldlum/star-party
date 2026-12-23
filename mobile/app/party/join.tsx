@@ -42,6 +42,21 @@ function JoinParty() {
     } catch { /* still open the room */ }
     router.replace({ pathname: "/party/[id]", params: { id: String(id) } });
   }
+  async function joinDirect(id: number | string) {
+    setError("");
+    try {
+      const result = await api(`/api/parties/${encodeURIComponent(String(id))}/join`, { method: "POST", body: JSON.stringify({ accept_terms: true, role: "contributor" }) });
+      if (result.status === "pending") return setError("Request sent. The host still has to approve you.");
+      router.replace({ pathname: "/party/[id]", params: { id: String(id) } });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not join.";
+      if (/already|member|joined/i.test(message)) {
+        router.replace({ pathname: "/party/[id]", params: { id: String(id) } });
+        return;
+      }
+      setError(message);
+    }
+  }
   async function requestJoin() {
     if (!chosen) return;
     if (chosen.terms?.must_accept && !accepted) return setError("Accept the party terms to join.");
@@ -55,7 +70,7 @@ function JoinParty() {
   }
   const num = partyNumber(code);
   return (
-    <ScrollView style={st.screen} contentContainerStyle={{ padding: 16, paddingBottom: PHONE_TAB_PAD }} keyboardShouldPersistTaps="handled">
+    <ScrollView style={[st.screen, { flex: 1, minHeight: 0 }]} contentContainerStyle={{ padding: 16, paddingBottom: PHONE_TAB_PAD }} keyboardShouldPersistTaps="handled">
       <Text style={st.title} accessibilityRole="header">Discover & Join</Text>
       <Text style={st.body}>Find an imaging session or open a party by invitation.</Text>
       {chosen ? (
@@ -83,7 +98,7 @@ function JoinParty() {
           key={p.id}
           party={p as PartySummary}
           mine={!!p.is_member}
-          onPrimary={() => open(p.id)}
+          onPrimary={() => joinDirect(p.id)}
           onView={() => open(p.id)}
           testID={`joinable-${p.id}`}
         />

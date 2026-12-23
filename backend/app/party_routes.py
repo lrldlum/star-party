@@ -617,7 +617,14 @@ def party_live_telemetry(party_id: int, request: Request):
         party = _party_or_404(db, party_id)
         if party_member(db, party, viewer) is None:
             raise HTTPException(status_code=403, detail="Join the party to see the live session.")
-        return _with_goals(db, party, member_payload(party))
+        payload = member_payload(party)
+        if party.host_user_id == viewer.id:
+            from .party_telemetry import load_party_manifest, storage_bytes
+            loaded = load_party_manifest(party.id)
+            if loaded is not None:
+                raw = storage_bytes(loaded[0])
+                payload["storage"] = {**(payload.get("storage") or {}), "used_bytes": raw["used_bytes"], "free_bytes": raw["free_bytes"]}
+        return _with_goals(db, party, payload)
     finally:
         db.close()
 

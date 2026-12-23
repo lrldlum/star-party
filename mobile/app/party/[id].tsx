@@ -48,7 +48,7 @@ import { PhoneImmersive } from "../../src/PhoneImmersive";
 import { PhoneTimeline } from "../../src/PhoneTimeline";
 import type { TimelinePayload } from "../../src/starboard/ContributorTimeline";
 import { PhoneTabBar } from "../../src/PhoneTabBar";
-import { dashboardState, liveTimeLabel, type TelemetryPayload } from "../../src/dashboardModel";
+import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
@@ -576,15 +576,15 @@ function PhonePartyRoom() {
   const sheetMaxH = win.height - ins.top - 12;
   const dash = liveTab !== "frames";
   const dashRole = party.is_host ? "host" as const : "joiner" as const;
-  const dashView = dashboardState(telemetry, dashRole);
+  const dashView = dashboardState(telemetry, dashRole, new Date(), { members });
   const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
   const integrationLine = dashView.empty ? "—" : `${dashView.integrationHours.toFixed(1)} hr`;
   return (
-    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
+    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
       {dash ? (
         <>
-        <ScrollView contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 28 }} testID="live-dashboard-scroll">
+        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36 }} testID="live-dashboard-scroll">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <BackButton fallback="/party" variant="pill" />
             <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
@@ -607,7 +607,8 @@ function PhonePartyRoom() {
               imageUrl={stack?.preview_url ? server + stack.preview_url : null}
               liveTime={party.created_at || party.session_starts_at}
               live={showLivePill(party)}
-              subtitle={dashView.empty ? undefined : `Collaborative Session · ${dashView.activeCount} Active Rigs`}
+              members={members}
+              subtitle={dashView.empty ? undefined : `Collaborative Session · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
               onOpenFrames={() => setLiveTab("frames")}
               onStartImaging={party.is_host ? openWizard : undefined}
             />
@@ -659,7 +660,7 @@ function PhonePartyRoom() {
                     </Text>
                   </View>
                 </View>
-                <Pressable onPress={() => setToolsOpen(false)} hitSlop={10} testID="party-tools-close" accessibilityRole="button">
+                <Pressable onPress={() => setToolsOpen(false)} hitSlop={10} testID="party-tools-close" accessibilityRole="button" style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}>
                   <Text style={styles.done}>Done</Text>
                 </Pressable>
               </View>
@@ -745,7 +746,7 @@ function PhonePartyRoom() {
                           })}
                         </ScrollView>
                       ) : (
-                        <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }} style={styles.textBtn}><Text style={styles.link}>Add your rig (camera + scope) ›</Text></Pressable>
+                        <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }} style={[styles.textBtn, { minHeight: 44, justifyContent: "center" }]}><Text style={[styles.link, { color: "#9BE7C4" }]}>Add your rig (camera + scope) ›</Text></Pressable>
                       )}
                     </View>
                   ) : null}
@@ -861,16 +862,16 @@ const styles = StyleSheet.create({
   calBar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surf },
   calBarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.acc },
   calBarText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
-  calBarSub: { color: colors.ink3, fontFamily: font.r, fontSize: 11.5, marginTop: 1 },
-  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, height: 30, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(61,130,115,0.5)", backgroundColor: colors.accBg },
-  calBtnText: { color: colors.acc, fontFamily: font.b, fontSize: 13 },
+  calBarSub: { color: "#C5D0DE", fontFamily: font.r, fontSize: 12, marginTop: 1 },
+  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, minWidth: 44, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", backgroundColor: "#102330" },
+  calBtnText: { color: "#9BE7C4", fontFamily: font.b, fontSize: 13 },
   calIco: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" },
-  calBadge: { fontFamily: font.b, fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
+  calBadge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
   calOk: { color: colors.acc, backgroundColor: colors.accBg },
   calWarn: { color: colors.warn, backgroundColor: colors.warnBg },
   calMuted: { color: colors.ink3, backgroundColor: colors.surf2 },
   screen: { flex: 1, backgroundColor: colors.bg },
-  dashKicker: { color: colors.pri, fontFamily: font.b, fontSize: 11.5, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
+  dashKicker: { color: "#D5DEEA", fontFamily: font.b, fontSize: 12, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
   dashTitle: { color: colors.ink, fontFamily: font.xb, fontSize: 30, lineHeight: 36, marginTop: 2 },
   loadingBar: { flexDirection: "row", alignItems: "center", gap: 10, height: 44 },
   loadingText: { color: colors.ink2, fontSize: 14, fontFamily: font.m, flex: 1 },
@@ -878,7 +879,7 @@ const styles = StyleSheet.create({
   titlePill: { ...glassPill, borderRadius: 18, flex: 1, minWidth: 0, height: 36, paddingHorizontal: 12, justifyContent: "center" },
   title: { color: colors.ink, fontSize: 14, lineHeight: 17, fontFamily: font.b },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
-  metaText: { color: colors.ink2, fontSize: 11.5, lineHeight: 14, fontFamily: font.sb, flexShrink: 1 },
+  metaText: { color: colors.ink2, fontSize: 12, lineHeight: 16, fontFamily: font.sb, flexShrink: 1 },
   moreBtn: { ...glassPill, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   chatToggle: { alignSelf: "flex-end", minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: "rgba(7,17,27,0.82)", borderWidth: 1, borderColor: "#22D3D8", alignItems: "center", justifyContent: "center" },
   chatToggleText: { color: "#F2F6FC", fontFamily: font.sb, fontSize: 15 },
@@ -888,7 +889,7 @@ const styles = StyleSheet.create({
   sheetHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   sheetTitle: { color: colors.ink, fontSize: 17, fontFamily: font.xb },
   sheetMeta: { color: colors.ink3, fontSize: 12.5, fontFamily: font.m, flexShrink: 1 },
-  done: { color: colors.acc, fontSize: 16, fontFamily: font.sb },
+  done: { color: "#9BE7C4", fontSize: 16, fontFamily: font.sb },
   label: { ...type.label, color: colors.ink3, marginBottom: 8 },
   card: { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
   cardRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -907,7 +908,7 @@ const styles = StyleSheet.create({
   lockedText: { color: colors.ink3, fontSize: 13, fontFamily: font.r, flex: 1 },
   tile: { flex: 1, height: 50, borderRadius: 14, backgroundColor: colors.surf2, borderWidth: 1, borderColor: colors.line, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12 },
   tileTitle: { color: colors.ink, fontSize: 14, fontFamily: font.sb },
-  tileSub: { color: colors.ink3, fontSize: 11.5, fontFamily: font.r },
+  tileSub: { color: "#C5D0DE", fontSize: 12, fontFamily: font.r },
   memberChips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   memberChip: { borderRadius: 999, borderWidth: 1, borderColor: colors.line2, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.surf },
   memberChipHost: { borderColor: colors.pri },

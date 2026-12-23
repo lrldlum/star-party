@@ -55,8 +55,8 @@ export function BackButton({ fallback, variant = "header" }: { fallback: Href; v
       testID="header-back"
       onPress={() => (router.canGoBack() ? router.back() : router.replace(fallback))}
       style={pill
-        ? [glassPill, { height: 36, paddingLeft: 6, paddingRight: 12, flexDirection: "row", alignItems: "center", gap: 2 }]
-        : { paddingRight: 12, paddingVertical: 4, flexDirection: "row", alignItems: "center", gap: 2 }}
+        ? [glassPill, { minHeight: 44, minWidth: 44, paddingLeft: 8, paddingRight: 12, flexDirection: "row", alignItems: "center", gap: 2 }]
+        : { minHeight: 44, minWidth: 44, paddingRight: 12, paddingVertical: 4, flexDirection: "row", alignItems: "center", gap: 2 }}
     >
       <Icon name="back" size={20} color={colors.ink} />
       <Text style={{ color: colors.ink, fontSize: pill ? 15 : 17, fontFamily: font.sb }}>Back</Text>

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { getServer, getToken } from "../src/api";
 import { getLibrary, type LibraryMaster, type LibraryStack, type TargetMasterRow } from "../src/parties";
-import { duration } from "../src/libraryUtils";
+import { dedupeRigNames, duration } from "../src/libraryUtils";
 import { MASTER_KIND_LABEL, sortMasters } from "../src/calibrationStatus";
 import { font } from "../src/theme";
 import { isDesktopHostShell } from "../src/hosting";
@@ -83,7 +83,7 @@ function PhoneLibrary() {
           thumb={thumb(r.thumb_url)}
           date={r.date}
           meta={`${duration(r.integration_s)} · ${r.subs} subs`}
-          rigs={r.rig_names?.length ? r.rig_names.join(" · ") : `${r.rigs} contributing ${r.rigs === 1 ? "rig" : "rigs"}`}
+          rigs={r.rig_names?.length ? dedupeRigNames(r.rig_names).join(" · ") : `${r.rigs} contributing ${r.rigs === 1 ? "rig" : "rigs"}`}
           onView={r.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(r.party_id) } }) : undefined}
           onExport={r.share_url ? () => shareFile(r.stack_id, r.share_url!, `${(r.target || "stack").replace(/[^\w.-]+/g, "_")}_${r.stack_id}.jpg`, "image/jpeg") : undefined}
           busy={busy === r.stack_id}

@@ -53,7 +53,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const [more, setMore] = useState(false);
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
-  if (!force && /^\/party\/[^/]+$/.test(path)) return null;
+  if (!force && /^\/party\/\d+$/.test(path)) return null;
   return (
     <View style={[styles.bar, { paddingBottom: Platform.OS === "web" ? 10 : 28 }]} testID="phone-tab-bar">
       {more ? (

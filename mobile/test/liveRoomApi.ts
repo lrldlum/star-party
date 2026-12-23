@@ -23,7 +23,10 @@ const chatMessages = () => [
 
 const party = () => ({
   viewer_id: 1,
-  members: [],
+  members: qaFixture() ? [
+    { id: 1, display_name: "QA100 Rig A Host", is_host: true },
+    { id: 2, display_name: "Joined guest", is_host: false },
+  ] : [],
   party: {
     id: 1,
     name: "Orion",
@@ -34,7 +37,7 @@ const party = () => ({
     is_member: true,
     viewer_signed_in: true,
     my_role: role() === "host" ? "host" : "contributor",
-    member_count: 4,
+    member_count: qaFixture() ? 2 : 4,
     target: dashFixture() ? { name: "NGC 2244" } : null,
     host: { id: 1, display_name: "Host" },
     stack: {
@@ -55,11 +58,37 @@ function dashFixture() {
   return (globalThis as { __STARPARTY_DASH_FIXTURE?: string }).__STARPARTY_DASH_FIXTURE === "populated";
 }
 
+function qaFixture() {
+  return (globalThis as { __STARPARTY_QA?: string }).__STARPARTY_QA === "1";
+}
+
 function closedFixture() {
   return (globalThis as { __STARPARTY_DASH_CLOSED?: string }).__STARPARTY_DASH_CLOSED === "1" || partyClosed;
 }
 
-const telemetry = () => dashFixture() ? {
+const telemetry = () => qaFixture() ? {
+  party: { name: "Orion", target: "NGC 2244", live: true, status: "live", stack_id: "abc123" },
+  live: true,
+  array: [
+    { member_id: "1", rig_id: null, name: "QA100 Rig A Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 0.2, last_frame_at: new Date(Date.now() - 72 * 1000).toISOString(), upload_state: "synced" },
+    { member_id: "1", rig_id: "1", rig_name: "QA100 Rig A", name: "QA100 Rig A Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 0.4, last_frame_at: new Date(Date.now() - 40 * 1000).toISOString(), upload_state: "synced" },
+  ],
+  members: [
+    { member_id: "1", frames_accepted: 5, frames_rejected: 0, accept_rate: 1, hours_uploaded: 0.6, hours_accepted: 0.6 },
+  ],
+  totals: {
+    online: 1,
+    array_size: 2,
+    frames_received: 5,
+    frames_accepted: 5,
+    frames_rejected: 0,
+    accept_rate: 1,
+    integration_hours: 0.6,
+    by_filter: { L: { integration_s: 2160, frames_accepted: 5, goal_hours: 6 } },
+  },
+  preview: { version: 4, age_s: 12, paused: false, updated_at: new Date().toISOString() },
+  storage: { used_bytes: 260 * 1024 ** 2, free_bytes: 40 * 1024 ** 3, free_pct: 83, free_gb: 40, total_gb: 48 },
+} : dashFixture() ? {
   party: { name: "Orion", target: "NGC 2244", live: true, status: "live", stack_id: "abc123" },
   live: true,
   array: [
@@ -140,6 +169,9 @@ let partyClosed = false;
 
 export async function api(path: string, options: { method?: string } = {}) {
   const method = (options.method || "GET").toUpperCase();
+  if (path.includes("/join") && method === "POST") {
+    return { status: "active", role: "contributor" };
+  }
   if (path.includes("/end") && method === "POST") {
     partyClosed = true;
     return { ...party().party, status: "closed", state: "ended", close_reason: "host", can_reopen: false };
@@ -153,11 +185,23 @@ export async function api(path: string, options: { method?: string } = {}) {
     };
   }
   if (path.includes("/timeline")) {
-    if (!dashFixture()) return { empty: true, rigs: [], filters: [], frame_count: 0 };
+    if (!dashFixture() && !qaFixture()) return { empty: true, rigs: [], filters: [], frame_count: 0 };
     const start = Date.now() - 2.6 * 3600 * 1000;
     const frame = (id: string, rig: string, filter: string, offsetMin: number, exposure: number, rejected = false) => ({
       id, rig, rig_id: rig, filter, exposure_s: exposure, started_at: new Date(start + offsetMin * 60000).toISOString(), rejected, status: rejected ? "rejected" : "accepted",
     });
+    if (qaFixture()) {
+      return {
+        empty: false,
+        started_at: new Date(start).toISOString(),
+        ended_at: new Date(start + 150 * 60000).toISOString(),
+        filters: ["L"],
+        frame_count: 5,
+        rigs: [
+          { id: "1", name: "QA100 Rig A", status: "imaging", frames: [frame("a", "QA100 Rig A", "L", 0, 180), frame("b", "QA100 Rig A", "L", 8, 180), frame("c", "QA100 Rig A", "L", 16, 180), frame("d", "QA100 Rig A", "L", 24, 180), frame("e", "QA100 Rig A", "L", 32, 180)], gaps: [], pauses: [] },
+        ],
+      };
+    }
     return {
       empty: false,
       started_at: new Date(start).toISOString(),
@@ -202,7 +246,7 @@ export async function api(path: string, options: { method?: string } = {}) {
   if (path.startsWith("/api/library")) {
     return {
       stacks: [
-        { stack_id: "s1", party_id: 1, party_name: "Orion ridge", party_state: "ended", target: "M42 · Orion Nebula", date: "2026-12-18T04:10:00Z", subs: 42, integration_s: 3.2 * 3600, rigs: 3, rig_names: ["North pier", "Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s1/share.jpg" },
+        { stack_id: "s1", party_id: 1, party_name: "Orion ridge", party_state: "ended", target: "M42 · Orion Nebula", date: "2026-12-18T04:10:00Z", subs: 42, integration_s: 3.2 * 3600, rigs: 1, rig_names: qaFixture() ? ["QA100 Rig A", "QA100_Rig_A"] : ["North pier", "Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s1/share.jpg" },
         { stack_id: "s2", party_id: 2, party_name: "Andromeda deck", party_state: "ended", target: "M31 · Andromeda Galaxy", date: "2026-12-16T03:40:00Z", subs: 28, integration_s: 2.1 * 3600, rigs: 2, rig_names: ["Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s2/share.jpg" },
       ],
       masters: [
