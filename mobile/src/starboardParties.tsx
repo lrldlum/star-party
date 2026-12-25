@@ -113,7 +113,7 @@ export function PartyResourceStatus({ updated, error, refresh }: { updated?: Dat
   </div>;
 }
 
-export function SaveObservingLocation({ onSaved }: { onSaved(): void }) {
+export function SaveObservingLocation({ onSaved, startOpen = false }: { onSaved(): void; startOpen?: boolean }) {
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const [busy, setBusy] = useState(false);
@@ -136,7 +136,7 @@ export function SaveObservingLocation({ onSaved }: { onSaved(): void }) {
     }
   }
 
-  return <details className="sb-location">
+  return <details className="sb-location" open={startOpen || undefined}>
     <summary>Save observing location</summary>
     <form onSubmit={submit}>
       <div className="sb-coordinate-row">
