@@ -9,6 +9,8 @@ import { cleanName, NAME_MAX } from "../../src/partyName";
 import { createParty, searchTargets } from "../../src/parties";
 import type { PartyVisibility, TargetCard, TargetPick } from "../../src/parties";
 import { distanceBands, message, SaveObservingLocation, TargetIllustration, usePartyResource } from "../../src/starboardParties";
+import { HostReadinessCallout } from "../../src/HostReadinessBanner";
+import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 
 const visibilityOptions = [
   { value: "public", title: "Public", detail: "Discoverable by any user" },
@@ -23,6 +25,11 @@ type SavedRig = { id: number; name: string; is_default: boolean; computed: { lab
 const loadSetup = async () => {
   const [{ user }, { rigs }] = await Promise.all([api("/api/me"), api("/api/me/rigs")]);
   return { hasLocation: user.latitude != null && user.longitude != null, rigs: rigs as SavedRig[] };
+};
+const loadReadiness = async () => {
+  const body = await api("/api/host/stacking");
+  if (!body?.applicable) return null;
+  return classifyHostReadiness(body) as HostReadiness;
 };
 
 function CreateParty() {
@@ -47,6 +54,7 @@ function CreateParty() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const host = !!document.querySelector('meta[name="starparty-local-host"]');
+  const readiness = usePartyResource(loadReadiness);
 
   const canSetRadius = visibility === "public" && setup.data?.hasLocation;
   const selectedRadius = canSetRadius ? radiusChoices[radius] : 0;
@@ -105,6 +113,7 @@ function CreateParty() {
 
   return <main className="sb-page sb-party-page" data-testid="starboard-create">
     <header><h1>Create a Star Party</h1><p>Set up a collaborative imaging session.</p></header>
+    <HostReadinessCallout readiness={readiness.data ?? null} />
     <ol className="sb-steps" aria-label="Setup progress">{steps.map((label, index) =>
       <li key={label} aria-current={step === index ? "step" : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
     <div className="sb-create-grid">

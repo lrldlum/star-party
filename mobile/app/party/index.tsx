@@ -22,6 +22,8 @@ import { colors, font, type } from "../../src/theme";
 import { bg } from "../../src/v5/art";
 import { PartyCard } from "../../src/v5/PartyCard";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useBottomPad, useScreenPadding } from "../../src/v5/ui";
+import { HostReadinessBanner } from "../../src/HostReadinessBanner";
+import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 
 export default function PartyList() {
   const router = useRouter();
@@ -42,6 +44,7 @@ export default function PartyList() {
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [rigSheet, setRigSheet] = useState<RigSheetData | null>(null);
+  const [readiness, setReadiness] = useState<HostReadiness | null>(null);
 
   // 02: tap a member on a party card -> their rig sheet (party members only; others see the card row only)
   async function openMember(p: PartySummary, m: PartyMemberInfo) {
@@ -99,6 +102,12 @@ export default function PartyList() {
   const desktopHost = isDesktopHostShell();
   const actions = partyActions(desktopHost);
   useEffect(() => {
+    if (!desktopHost || !signedIn) { setReadiness(null); return; }
+    api("/api/host/stacking").then((body) => {
+      setReadiness(body?.applicable ? classifyHostReadiness(body) : null);
+    }).catch(() => setReadiness(null));
+  }, [desktopHost, signedIn]);
+  useEffect(() => {
     if (desktopHost && createRequested === "1") {
       router.setParams({ create: "" });
       void openCreate();
@@ -117,6 +126,8 @@ export default function PartyList() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.ink2} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
+        {desktopHost ? <HostReadinessBanner readiness={readiness} /> : null}
+
         {creating && actions.includes("create") ? (
           <GlassCard testID="create-panel" style={{ gap: 4 }}>
             <Text style={styles.h2}>New party</Text>

@@ -473,6 +473,36 @@ def _party_view(state: HostState) -> Optional[dict]:
     }
 
 
+def _stacking_readiness(active: str, gpu_name: object, reason: str | None, disk: dict) -> dict:
+    """GPU / CPU / incapable warning used when hosting or creating a Star Party."""
+    try:
+        from app.stacking_readiness import classify_stacking_readiness, probe_stacking_readiness
+
+        disk_full = bool(disk.get("full"))
+        disk_reason = disk.get("full_reason")
+        probed = probe_stacking_readiness(disk_full=disk_full, disk_reason=disk_reason)
+        # Prefer the live status backend so the host page and the create screen agree.
+        return classify_stacking_readiness(
+            capable=probed.get("capable", True) and not disk_full,
+            backend=active,
+            gpu_name=str(gpu_name) if gpu_name else probed.get("gpu_name"),
+            reason=reason or probed.get("reason"),
+            disk_full=disk_full,
+            disk_reason=disk_reason,
+        )
+    except Exception:
+        from app.stacking_readiness import classify_stacking_readiness
+
+        return classify_stacking_readiness(
+            capable=False,
+            backend=active or "cpu",
+            gpu_name=str(gpu_name) if gpu_name else None,
+            reason=reason,
+            disk_full=bool(disk.get("full")),
+            disk_reason=disk.get("full_reason"),
+        )
+
+
 def _active_backend() -> tuple[str, object]:
     """The stacker that is actually running. Status used to report cpu even when CUDA was in use."""
     try:
@@ -483,6 +513,12 @@ def _active_backend() -> tuple[str, object]:
             mods = gpu_mod.get_cupy()
             if mods:
                 return "cuda", gpu_mod.device_name(mods[0])
+        if active == "metal":
+            from app.engine import gpu_metal
+
+            mods = gpu_mod.get_metal()
+            if mods:
+                return "metal", gpu_metal.device_name(mods[0])
         return active if active in {"cpu", "cuda", "metal"} else "cpu", None
     except Exception:
         return "cpu", None
@@ -583,6 +619,7 @@ def _status(state: HostState) -> dict:
             "reason": reason,
             "max_concurrent_stacks": int(slots),
         },
+        "readiness": _stacking_readiness(active, gpu_name, reason, disk),
         "storage": disk,
         "network": {
             "port": state.port,

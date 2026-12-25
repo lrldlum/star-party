@@ -295,6 +295,22 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-party-page summary { cursor: pointer; min-height: var(--sb-hit); padding-block: 10px; }
 .sb-party-page button:disabled { opacity: .65; cursor: default; }
 .sb-party-page a.sb-primary { color: var(--sb-on-primary); }
+.sb-readiness-warning {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(246, 203, 98, 0.55);
+  border-radius: 14px;
+  background: rgba(246, 203, 98, 0.10);
+  color: var(--sb-text);
+}
+.sb-readiness-warning[data-kind="incapable"] {
+  border-color: rgba(255, 138, 122, 0.55);
+  background: rgba(255, 92, 92, 0.10);
+}
+.sb-readiness-warning strong { font-size: 15px; }
+.sb-readiness-warning span { color: var(--sb-muted); font-size: 13.5px; line-height: 1.4; }
 .sb-party-panel {
   padding: 16px;
   border: 1px solid var(--sb-border);

@@ -50,7 +50,7 @@ type Props = {
   onToggleChat?: () => void;
   onToggleChrome?: () => void;
   onZoomedChange?: (zoomed: boolean) => void;
-  /** Empty stage: primary action (Upload from ASIAIR / Join). */
+  /** Empty stage: primary action (Collect images from rig / Join). */
   emptyAction?: { label: string; onPress: () => void; testID?: string } | null;
   statusLine?: string | null;
   hideVersion?: boolean;

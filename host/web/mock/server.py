@@ -911,6 +911,46 @@ class MockApp:
         if self.stacks:
             self.stacks[0]["subs"] += 1
 
+    def _readiness(self) -> dict[str, Any]:
+        active = str(self.backend.get("active") or "cpu")
+        gpu_name = self.backend.get("gpu_name")
+        disk_full = bool(self.storage.get("full"))
+        if disk_full:
+            return {
+                "kind": "incapable",
+                "capable": False,
+                "gpu": False,
+                "backend": active,
+                "gpu_name": gpu_name,
+                "show_warning": True,
+                "blocks_hosting": False,
+                "title": "This computer is not ready to stack",
+                "body": "A stacking-capable computer, preferably with a GPU for fast live stacking, is recommended before hosting a Star Party.",
+            }
+        if active in {"cuda", "metal"}:
+            return {
+                "kind": "gpu_ready",
+                "capable": True,
+                "gpu": True,
+                "backend": active,
+                "gpu_name": gpu_name,
+                "show_warning": False,
+                "blocks_hosting": False,
+                "title": "GPU ready for live stacking",
+                "body": "This computer has a GPU available for fast live stacking.",
+            }
+        return {
+            "kind": "cpu_only",
+            "capable": True,
+            "gpu": False,
+            "backend": "cpu",
+            "gpu_name": None,
+            "show_warning": True,
+            "blocks_hosting": False,
+            "title": "CPU-only stacking on this computer",
+            "body": "A stacking-capable computer with a GPU is recommended for fast live stacking. This host can still stack frames on the CPU.",
+        }
+
     def _status_dict(self) -> dict[str, Any]:
         party = dict(self.party) if self.party else None
         return {
@@ -920,6 +960,7 @@ class MockApp:
             "mode": "host",
             "party": party,
             "backend": dict(self.backend),
+            "readiness": self._readiness(),
             "storage": dict(self.storage),
             "network": {
                 "port": ADVERTISED_PORT,
