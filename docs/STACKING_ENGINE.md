@@ -6,7 +6,7 @@ Star Party live stack.
 
 ```
 read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pixels)
--> debayer (RGGB/BGGR/GRBG/GBRG) -> star detection + quality gate
+-> debayer (RGGB/BGGR/GRBG/GBRG) -> star detection + quality gate (HFR, star-count drop, satellite trail)
 -> register to the reference (triangle asterisms, affine; phase correlation for star-poor subs)
 -> normalize (per-channel sky offset + star-flux scale) -> weight (inverse noise variance)
 -> reject (winsorized or sigma clipping) + weighted mean -> linear float32 FITS
@@ -19,6 +19,7 @@ read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pi
 | `calibration.py` | Sigma-clipped master bias/dark/flat, dark scaling by exposure when a bias exists, flat normalization per CFA cell (corrects vignetting/dust without changing white balance), hot-pixel map from the dark, and darkless cosmetic correction. |
 | `debayer.py` | Bilinear demosaic by normalized convolution (exact edges, NaN-safe). |
 | `stars.py` | `sep` detection, FWHM, eccentricity, background/noise; rejects trailed, star-starved or unresolved frames. |
+| `frame_gate.py` | Pre-stack gate: reject or flag `high_hfr`, `low_star_count`, and `satellite_trail` before registration. Host can toggle checks or override one rejected sub. |
 | `align.py` | Triangle-invariant matching (rotation-, scale-, flip-invariant, so a 600 mm Newtonian and an 80 mm refractor with a diagonal register to each other), least-squares affine refinement, bicubic warp; FFT phase correlation fallback for star-poor subs from the reference rig. |
 | `integrate.py` | Normalization, winsorized / sigma clipping with a noise floor, weighted mean, chunked over rows to bound memory, per-frame rejected-pixel fraction; `RunningStack` for cheap incremental updates. |
 | `stretch.py` | Applied stretch (see below). |

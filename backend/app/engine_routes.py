@@ -15,6 +15,9 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/stacks/{id}/contributions
     GET    /api/stacks/{id}/stretch
     PUT    /api/stacks/{id}/stretch            host only; stored per stack, re-applied on every update
+    GET    /api/stacks/{id}/quality-gate       pre-stack reject settings (HFR, star count, satellite)
+    PUT    /api/stacks/{id}/quality-gate       host only; toggle or retune the pre-stack gate
+    POST   /api/stacks/{id}/subs/{sid}/quality-override  host only; stack a gate-rejected frame
     POST   /api/stacks/{id}/stretch/preview    anyone in the stack; returns a JPEG, nothing stored
     GET    /api/stacks/{id}/display-look       the host's live-preview sliders (display only)
     PUT    /api/stacks/{id}/display-look       party host only; co-hosts and members get 403
@@ -1933,6 +1936,56 @@ def put_stretch(stack_id: str, body: dict, who: dict = Depends(current_member)):
             return s.set_stretch(**body)
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc))
+
+
+@router.get("/{stack_id}/quality-gate")
+def get_quality_gate(stack_id: str, who: dict = Depends(current_member)):
+    from .engine.frame_gate import GateConfig
+    from .engine.session import LiveParams
+
+    s = _open(stack_id)
+    _member_of(s, who)
+    live = LiveParams.from_dict(s.m.get("live"))
+    counts = {"accepted": 0, "rejected": 0, "by_code": {}}
+    for sub in s.m["subs"].values():
+        if sub.get("status") == "accepted":
+            counts["accepted"] += 1
+        elif sub.get("status") == "rejected":
+            counts["rejected"] += 1
+            code = sub.get("reject_code") or "other"
+            counts["by_code"][code] = counts["by_code"].get(code, 0) + 1
+    return {"quality_gate": GateConfig.from_live(live).__dict__, "live": {
+        k: getattr(live, k) for k in (
+            "quality_gate", "quality_gate_hfr", "quality_gate_stars", "quality_gate_satellite",
+            "quality_gate_hfr_rel", "quality_gate_hfr_cap_px", "quality_gate_star_rel",
+            "quality_gate_min_baseline",
+        )
+    }, "counts": counts}
+
+
+@router.put("/{stack_id}/quality-gate")
+def put_quality_gate(stack_id: str, body: dict, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _host(s, who)
+    with _lock(stack_id):
+        try:
+            return s.set_quality_gate(**(body or {}))
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc))
+
+
+@router.post("/{stack_id}/subs/{sid}/quality-override")
+def override_quality_reject(stack_id: str, sid: str, who: dict = Depends(current_member)):
+    s = _open(stack_id)
+    _host(s, who)
+    with _lock(stack_id):
+        try:
+            rec = s.override_quality_reject(sid)
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+    return {"sub": rec}
 
 
 def _display_payload(s: StackSession, who: dict) -> dict:
