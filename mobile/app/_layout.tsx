@@ -14,6 +14,7 @@ import { diag } from "../src/diag";
 import { ReconnectChip } from "../src/ReconnectBanner";
 import { launchServerCheck } from "../src/serverConfig";
 import { isDesktopHostShell } from "../src/hosting";
+import { PhoneTabBar } from "../src/PhoneTabBar";
 import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
@@ -111,6 +112,7 @@ export default function RootLayout() {
         </Stack>
         </View>
         <UploadBanner />
+        <PhoneTabBar />
       </View>
     </SafeAreaProvider>
     </GestureHandlerRootView>

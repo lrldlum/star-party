@@ -127,6 +127,24 @@ test("Dashboard is the first Live View tab and Histogram sits in the more menu",
   assert.doesNotMatch(room, /live-tab-histogram/);
 });
 
+test("the desktop shell keeps the a54ac1c Frames layout and the phone uses PhoneImmersive", () => {
+  const room = fs.readFileSync(path.join(__dirname, "../app/party/[id].tsx"), "utf8");
+  const windows = fs.readFileSync(path.join(__dirname, "../src/StarboardLive.tsx"), "utf8");
+  assert.match(room, /isDesktopHostShell\(\) && Platform\.OS === "web"/);
+  assert.match(room, /<StarboardLive partyId=/);
+  const desktop = room.slice(room.indexOf("desktopShell ? ("), room.indexOf("<PhoneImmersive"));
+  assert.ok(desktop.length > 0, "desktop Frames branch is missing");
+  assert.match(desktop, /\{stage\}/);
+  assert.match(desktop, /\{chat\}/);
+  assert.match(desktop, /\{topBar\}/);
+  assert.match(desktop, /<LiveTabs tab=\{liveTab\}/);
+  assert.doesNotMatch(desktop, /PhoneImmersive/);
+  assert.match(room, /<ZoomableLiveImage\b/);
+  assert.doesNotMatch(windows, /PhoneImmersive|DashboardPanel/);
+  assert.match(windows, /data-testid="live-tab-frames"/);
+  assert.match(windows, /data-testid="live-stage"/);
+});
+
 test("a member with two rigs keeps separate goals and each row shows x / goal", () => {
   const view = dashboardState({
     party: { name: "Orion", target: "NGC 2244", live: true, created_at: "2026-12-16T01:00:00Z" },
@@ -168,7 +186,8 @@ test("live time and session data stay filled while the party is live", () => {
   assert.equal(liveTimeLabel(undefined, NOW, true), "0m");
   assert.equal(liveTimeLabel(undefined, NOW, false), "—");
   assert.equal(sessionDataLabel(8.6, null, true), "8.6 GB");
-  assert.equal(sessionDataLabel(null, null, true), "0.0 GB");
+  assert.equal(sessionDataLabel(null, null, true), "—");
+  assert.equal(sessionDataLabel(null, "Host PC · 40 GB free of 48 GB", true), "Host PC · 40 GB free of 48 GB");
   assert.equal(sessionDataLabel(null, null, false), "—");
   const closed = dashboardState(payload([rig({ name: "Amy", status: "uploading" })]), "host", NOW, { closed: true });
   assert.equal(closed.rigs[0].status, "idle");

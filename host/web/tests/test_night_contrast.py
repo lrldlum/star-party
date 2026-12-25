@@ -70,7 +70,7 @@ def test_night_idle_badge_clears_aa_under_the_red_overlay() -> None:
 def test_day_live_badge_uses_dark_text_on_coral() -> None:
     theme = (ROOT / "mobile" / "src" / "theme.ts").read_text(encoding="utf-8")
     ui = (ROOT / "mobile" / "src" / "v5" / "ui.tsx").read_text(encoding="utf-8")
-    coral = re.search(r'live:\s*"#([0-9A-Fa-f]{6})"', theme)
+    coral = re.search(r'live:\s*\{[^}]*backgroundColor:\s*"#([0-9A-Fa-f]{6})"', ui)
     ink = re.search(r'liveText:\s*\{[^}]*color:\s*"#([0-9A-Fa-f]{6})"', ui)
     assert coral and ink
     assert _contrast(_hex(ink.group(1)), _hex(coral.group(1))) >= 4.5

@@ -22,6 +22,24 @@ export function groupByDay<T extends { date?: string | null }>(rows: T[], now: D
   return out;
 }
 
+export function normalizeRigName(name: string): string {
+  return name.trim().toLowerCase().replace(/[_\s]+/g, " ");
+}
+
+export function dedupeRigNames(names: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names) {
+    const name = (raw || "").trim();
+    if (!name) continue;
+    const key = normalizeRigName(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name.includes("_") ? name.replace(/_/g, " ") : name);
+  }
+  return out;
+}
+
 export function duration(seconds: number | null | undefined): string {
   const s = Math.max(0, Math.round(seconds || 0));
   const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);

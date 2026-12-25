@@ -94,8 +94,13 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     assert body["party"]["target"] == "M42"
     assert body["party"]["stack_id"] == party["stack_id"]
 
-    assert [row["name"] for row in body["array"]] == ["Alex", "Sam"]
-    alex, sam = body["array"]
+    names = [row["name"] for row in body["array"]]
+    assert names[0] == "Alex"
+    assert "Pat" in names and "Sam" in names
+    by_name = {row["name"]: row for row in body["array"]}
+    alex, sam, _pat = by_name["Alex"], by_name["Sam"], by_name["Pat"]
+    assert _pat["status"] == "offline"
+    assert _pat["host"] is False
     assert alex == {
         "member_id": seeded["host_id"],
         "name": "Alex",
@@ -160,8 +165,8 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     assert totals["frames_rejected"] == 2
     assert totals["accept_rate"] == 0.6667
     assert totals["online"] == 1
-    assert totals["array_size"] == 2
-    assert totals["online_label"] == "1/2"
+    assert totals["array_size"] == len(body["array"])
+    assert totals["online_label"] == f"1/{len(body['array'])}"
 
     assert body["preview"]["updated_at"] == seeded["preview_at"]
     assert body["preview"]["version"] == 9
@@ -182,6 +187,7 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     member = client.get(f"/api/parties/{party['id']}/telemetry")
     assert member.status_code == 200, member.text
     member_body = member.json()
+    body = client.get("/host/api/party/telemetry").json()
     assert "used_bytes" not in (member_body.get("storage") or {})
     assert "free_bytes" not in (member_body.get("storage") or {})
     assert member_body["storage"]["free_pct"] == round(

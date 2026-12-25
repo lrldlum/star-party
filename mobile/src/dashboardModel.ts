@@ -158,7 +158,55 @@ export function liveTimeLabel(start: string | null | undefined, now = new Date()
 export function sessionDataLabel(usedGb: number | null, line: string | null, live: boolean): string {
   if (usedGb != null) return `${usedGb.toFixed(1)} GB`;
   if (line) return line;
-  return live ? "0.0 GB" : "—";
+  return live ? "—" : "—";
+}
+
+export function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+export function contributorKey(row: { member_id?: string | null; rig_id?: string | number | null }): string {
+  const member = String(row.member_id || "");
+  const rig = row.rig_id == null || row.rig_id === "" ? "" : String(row.rig_id);
+  return rig ? `${member}:${rig}` : member;
+}
+
+export function mergeContributorRows(rows: TelemetryRig[]): TelemetryRig[] {
+  const named = new Map<string, TelemetryRig>();
+  const loose: TelemetryRig[] = [];
+  for (const row of rows) {
+    if (row.rig_id == null || row.rig_id === "") loose.push(row);
+    else named.set(contributorKey(row), { ...row });
+  }
+  for (const row of loose) {
+    const member = String(row.member_id || "");
+    const matches = [...named.values()].filter((item) => String(item.member_id || "") === member);
+    if (matches.length === 1) {
+      const home = matches[0];
+      home.hours_accepted = (home.hours_accepted || 0) + (row.hours_accepted || 0);
+      if (!home.last_frame_at || (row.last_frame_at && row.last_frame_at > home.last_frame_at)) {
+        home.last_frame_at = row.last_frame_at;
+        home.status = row.status || home.status;
+        home.filter = row.filter || home.filter;
+        home.exposure_s = row.exposure_s ?? home.exposure_s;
+      }
+      continue;
+    }
+    const key = contributorKey(row) || member || String(row.name || "");
+    if (!named.has(key)) named.set(key, { ...row });
+  }
+  return [...named.values()];
+}
+
+export function withJoinedMembers(rows: TelemetryRig[], members: Array<{ id?: number | string; display_name?: string; is_host?: boolean }> | undefined): TelemetryRig[] {
+  const seen = new Set(rows.map((row) => String(row.member_id || "")));
+  const extra = (members || []).flatMap((member) => {
+    const id = String(member.id ?? "");
+    if (!id || seen.has(id)) return [];
+    seen.add(id);
+    return [{ member_id: id, name: member.display_name || "Member", host: !!member.is_host, status: "idle", hours_accepted: 0 }];
+  });
+  return [...rows, ...extra];
 }
 
 export function formatChatTime(iso: string | undefined, timeZone?: string): string {
@@ -219,6 +267,10 @@ export function storageForRole(storage: TelemetryPayload["storage"], role: Dashb
     const line = free == null || total == null ? null : `Host PC · ${Math.round(free)} GB free of ${Math.round(total)} GB`;
     return { showsBytes: false, line, freeGb: free, usedGb: null, totalGb: total, usedPct };
   }
+  if (storage.used_bytes == null && storage.free_gb != null && storage.total_gb != null) {
+    const line = `Host PC · ${Math.round(storage.free_gb)} GB free of ${Math.round(storage.total_gb)} GB`;
+    return { showsBytes: false, line, freeGb: storage.free_gb, usedGb: null, totalGb: storage.total_gb, usedPct: storage.free_pct == null ? null : Math.round(100 - storage.free_pct) };
+  }
   if (storage.used_bytes == null || storage.free_bytes == null) return hidden;
   const gb = 1024 ** 3;
   const used = storage.used_bytes / gb;
@@ -246,9 +298,9 @@ function ageSeconds(stamp: string | null | undefined, now: Date): number | null 
   return Math.max(0, Math.round((now.getTime() - parsed) / 1000));
 }
 
-export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date(), options: { closed?: boolean } = {}): DashboardView {
+export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date(), options: { closed?: boolean; members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean }> } = {}): DashboardView {
   const body = payload || {};
-  const array = Array.isArray(body.array) ? body.array : [];
+  const array = withJoinedMembers(mergeContributorRows(Array.isArray(body.array) ? body.array : []), options.members);
   const members = new Map((body.members || []).map((row) => [String(row.member_id), row]));
   const counts = { imaging: 0, uploading: 0, idle: 0, offline: 0, clouds: 0 };
   const goalsByRig = new Map<string, Record<string, number>>();
@@ -292,8 +344,8 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
     };
   });
   const empty = rigs.length === 0;
-  const online = body.totals?.online ?? rigs.filter((row) => row.status !== "offline").length;
-  const size = body.totals?.array_size ?? rigs.length;
+  const online = rigs.filter((row) => row.status === "imaging" || row.status === "uploading").length;
+  const size = rigs.length;
   const hours = body.totals?.integration_hours || 0;
   const accepted = body.totals?.frames_accepted || 0;
   const rejected = body.totals?.frames_rejected || 0;

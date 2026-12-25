@@ -1,13 +1,27 @@
-// Phone live-dashboard tab. Joiner view: KPIs, filter bars, the array, hours.
-// Host byte counts stay off this screen; the storage line is the rounded free-space field.
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { dashboardState, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
-import { colors, font } from "./theme";
+// Phone live dashboard. Same session numbers as the Windows 1.0.3.3 screen, stacked for a phone.
+import { useEffect, useState } from "react";
+import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { api } from "./api";
+import { dashboardState, goalFields, goalLabel, liveTimeLabel, plural, sessionDataLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
+import { font } from "./theme";
+
+const T = {
+  canvas: "#07111B",
+  surface: "#102330",
+  raised: "#1A3440",
+  teal: "#22D3D8",
+  amber: "#FFB66E",
+  live: "#EF4444",
+  ink: "#F2F6FC",
+  muted: "#A8B7CA",
+};
 
 const FILTER_COLOR: Record<string, string> = {
-  L: "#DCE6F0", R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#E0566A", OIII: "#62D6BE", OSC: "#644DC4",
-  SII: "#C9B6FF", "UV/IR-cut": "#9DB8FF", "L-eXtreme": "#F7A8C8", Other: "#7F93A7",
+  L: "#F2F6FC", R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#F7A8C8", OIII: "#22D3D8", OSC: "#C9B6FF",
+  SII: "#FFB66E", "UV/IR-cut": "#9DB8FF", "L-eXtreme": "#F7A8C8", Other: "#A8B7CA",
 };
+
+type RigRecord = { id: number; name?: string; camera?: { color?: string }; filter?: { model?: string } | null };
 
 export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "timeline"; onChange: (tab: "dashboard" | "frames" | "timeline") => void }) {
   const items = [
@@ -26,86 +40,228 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
   );
 }
 
-export function DashboardPanel({ payload, role, viewerId }: { payload: TelemetryPayload | null; role: DashboardRole; viewerId?: string | null }) {
-  const view = dashboardState(payload, role);
-  const mine = view.rigs.find((row) => viewerId && row.id === String(viewerId)) || view.rigs.find((row) => !row.host) || view.rigs[0];
+export function DashboardPanel({
+  payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
+}: {
+  payload: TelemetryPayload | null;
+  role: DashboardRole;
+  viewerId?: string | null;
+  partyId?: string;
+  imageUrl?: string | null;
+  liveTime?: string | null;
+  live?: boolean;
+  subtitle?: string;
+  members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean }>;
+  onOpenFrames?: () => void;
+  onStartImaging?: () => void;
+}) {
+  const view = dashboardState(payload, role, new Date(), { members });
+  const [goalsOpen, setGoalsOpen] = useState(false);
+  if (goalsOpen && partyId) {
+    return (
+      <View testID="live-dashboard-panel" style={{ flex: 1 }}>
+        <GoalSheet visible partyId={partyId} payload={payload} onClose={() => setGoalsOpen(false)} />
+      </View>
+    );
+  }
+  const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
+  const sessionData = sessionDataLabel(view.storage.usedGb, view.storage.line, !!live);
+  void viewerId;
   return (
     <View testID="live-dashboard-panel" style={{ gap: 12 }}>
-      <View style={styles.kpis}>
-        <Kpi testID="kpi-array" k="Array online" v={view.onlineLabel} s={view.countsLabel} />
-        <Kpi testID="kpi-integration" k="Integration" v={view.integration} s="accepted exposure" />
-        <Kpi testID="kpi-accept" k="Accept rate" v={view.accept} s={`${view.accepted} in · ${view.rejected} rejected`} />
-        <Kpi testID="kpi-my-hours" k="My hours" v={mine ? `${mine.hoursAcc} h` : "—"} s={mine ? `${mine.accepted} in · ${mine.rejected} rejected` : "accepted"} />
+      <View style={styles.head}>
+        {live ? <Text style={styles.live} testID="live-badge">LIVE</Text> : <Text style={styles.closed}>Closed</Text>}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.title} numberOfLines={2}>{view.title}</Text>
+          <Text style={styles.sub}>{view.empty ? "Waiting for the first sub." : (subtitle || plural(view.activeCount, "active rig", "active rigs"))}</Text>
+        </View>
       </View>
-      {view.storage.line ? <Text testID="joiner-storage" style={styles.storage}>{view.storage.line}</Text> : null}
-      <Text style={styles.label}>Integration by filter</Text>
-      <View style={styles.card}>
-        {view.filters.length ? view.filters.map((row) => (
-          <View key={row.name} style={styles.filterRow}>
-            <View style={[styles.dot, { backgroundColor: FILTER_COLOR[row.name] || colors.ink3 }]} />
-            <Text style={styles.filterName}>{row.name}</Text>
-            <View style={styles.track}><View style={[styles.fill, { width: `${Math.max(4, row.share * 100)}%`, backgroundColor: FILTER_COLOR[row.name] || colors.ink3 }]} /></View>
-            <Text style={styles.filterHours}>{row.hours}</Text>
-          </View>
-        )) : <Text style={styles.muted}>No accepted frames yet.</Text>}
+      <View style={styles.statRow}>
+        <StatBox testID="kpi-array" k="Live Time" v={liveTimeLabel(liveTime, new Date(), !!live)} />
+        <StatBox testID="kpi-integration" k="Total Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} />
       </View>
-      <Text style={styles.label}>Live array</Text>
+      <Pressable onPress={onOpenFrames} style={styles.imageCard} accessibilityRole="button" accessibilityLabel="Open the live stack">
+        {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
+      </Pressable>
+      <View style={styles.card} testID="phone-session-stats">
+        <Text style={styles.label}>Session Stats</Text>
+        <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
+        <StatLine icon="▣" k="Accepted Frames" v={String(view.accepted)} />
+        <StatLine icon="✕" k="Rejected" v={`${view.rejected} (${rejectedPct}%)`} />
+        <StatLine icon="☺" k="Active Rigs" v={`${view.activeCount} / ${view.rigCount}`} />
+        <StatLine icon="▭" k="Session Data" v={sessionData} testID="joiner-storage" />
+      </View>
       <View style={styles.card}>
+        <Text style={styles.label}>Integration by Filter</Text>
+        {view.filters.length ? view.filters.map((row) => {
+          const label = goalLabel(row.name);
+          const hours = row.goalHours ? `${row.hoursNumber.toFixed(1)} hr / ${row.goalHours.toFixed(1)} hr` : `${row.hoursNumber.toFixed(1)} hr`;
+          const pct = row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : "";
+          return (
+            <View key={row.name} style={styles.filterRow}>
+              <Text style={[styles.filterName, { color: FILTER_COLOR[row.name] || T.ink }]} accessibilityLabel={label.title || label.text} {...(Platform.OS === "web" && label.title ? { title: label.title } : {})}>{label.text}</Text>
+              <Text style={styles.filterHours}>{hours}</Text>
+              <Text style={styles.filterPct}>{pct}</Text>
+              <View style={styles.track}><View style={[styles.fill, { width: `${Math.max(4, row.share * 100)}%`, backgroundColor: FILTER_COLOR[row.name] || T.teal }]} /></View>
+            </View>
+          );
+        }) : <Text style={styles.muted}>No accepted frames yet.</Text>}
+      </View>
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.label}>Contributors ({plural(view.activeCount, "Active Rig", "Active Rigs")})</Text>
+          {partyId ? <Pressable onPress={() => setGoalsOpen(true)} style={styles.goalBtn} testID="open-filter-goals" accessibilityRole="button"><Text style={styles.goalBtnText}>Goals</Text></Pressable> : null}
+        </View>
         {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} />)}
       </View>
+      {role === "host" && onStartImaging ? (
+        <Pressable onPress={onStartImaging} style={styles.save} testID="start-imaging" accessibilityRole="button">
+          <Text style={styles.saveText}>Start Imaging</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-function Kpi({ k, v, s, testID }: { k: string; v: string; s: string; testID: string }) {
+function GoalSheet({ visible, partyId, payload, onClose }: { visible: boolean; partyId: string; payload: TelemetryPayload | null; onClose: () => void }) {
+  const [rigs, setRigs] = useState<RigRecord[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!visible) return;
+    api("/api/me/rigs").then((body) => setRigs(body?.rigs || [])).catch(() => setRigs([]));
+  }, [visible]);
+  async function save(rig: RigRecord) {
+    const saved = (payload?.filter_goals || []).find((row) => String(row.rig_id) === String(rig.id))?.goals || {};
+    const shooting = (payload?.array || []).find((row) => String(row.rig_id) === String(rig.id))?.filter;
+    const fields = goalFields([rig.filter?.model, shooting, rig.camera?.color === "osc" ? "OSC / no filter" : ""].filter((name): name is string => !!name && name !== "—"), Object.keys(saved));
+    const goals: Record<string, number | null> = {};
+    for (const name of fields) {
+      const raw = drafts[String(rig.id)]?.[name];
+      const value = raw == null ? (saved[name] ?? "") : raw;
+      goals[name] = value === "" ? null : Number(value);
+    }
+    try {
+      await api(`/api/parties/${encodeURIComponent(partyId)}/filter-goals`, { method: "PUT", body: JSON.stringify({ rig_id: rig.id, goals }) });
+      setNote("Saved");
+    } catch {
+      setNote("Could not save filter goals.");
+    }
+  }
+  if (!visible) return null;
   return (
-    <View style={styles.kpi} testID={testID}>
-      <Text style={styles.k}>{k}</Text>
-      <Text style={styles.v}>{v}</Text>
-      <Text style={styles.s} numberOfLines={2}>{s}</Text>
+      <View style={styles.sheet} testID="filter-goals-sheet">
+          <View style={styles.rowBetween}>
+            <Text style={styles.title}>Filter goals</Text>
+            <Pressable onPress={onClose} style={styles.goalBtn} accessibilityRole="button"><Text style={styles.goalBtnText}>Done</Text></Pressable>
+          </View>
+          {note ? <Text style={styles.sub}>{note}</Text> : null}
+          {rigs.length ? rigs.map((rig) => {
+            const saved = (payload?.filter_goals || []).find((row) => String(row.rig_id) === String(rig.id))?.goals || {};
+            const shooting = (payload?.array || []).find((row) => String(row.rig_id) === String(rig.id))?.filter;
+            const fields = goalFields([rig.filter?.model, shooting, rig.camera?.color === "osc" ? "OSC / no filter" : ""].filter((name): name is string => !!name && name !== "—"), Object.keys(saved));
+            return (
+              <View key={rig.id} testID="filter-goals" style={{ gap: 8 }}>
+                <Text style={styles.filterHours}>{rig.name || "Rig"} goals (hours)</Text>
+                {fields.map((name) => {
+                  const label = goalLabel(name);
+                  const current = drafts[String(rig.id)]?.[name] ?? (saved[name] != null ? String(saved[name]) : "");
+                  return (
+                    <View key={name} style={styles.goalRow}>
+                      <Text style={styles.filterName} accessibilityLabel={label.title || label.text} {...(Platform.OS === "web" && label.title ? { title: label.title } : {})}>{label.text}</Text>
+                      <TextInput
+                        value={current}
+                        onChangeText={(text) => setDrafts((prev) => ({ ...prev, [String(rig.id)]: { ...(prev[String(rig.id)] || {}), [name]: text } }))}
+                        keyboardType="decimal-pad"
+                        style={styles.goalInput}
+                        accessibilityLabel={`${rig.name || "Rig"} ${name} goal hours`}
+                      />
+                    </View>
+                  );
+                })}
+                <Pressable onPress={() => void save(rig)} style={styles.save} accessibilityRole="button"><Text style={styles.saveText}>Save goals</Text></Pressable>
+              </View>
+            );
+          }) : <Text style={styles.muted}>Add a rig to set a goal.</Text>}
+      </View>
+  );
+}
+
+function StatBox({ k, v, testID }: { k: string; v: string; testID: string }) {
+  return (
+    <View style={styles.statBox} testID={testID}>
+      <Text style={styles.statValue}>{v}</Text>
+      <Text style={styles.statLabel}>{k}</Text>
+    </View>
+  );
+}
+
+function StatLine({ icon, k, v, testID }: { icon: string; k: string; v: string; testID?: string }) {
+  return (
+    <View style={styles.statLine} testID={testID}>
+      <Text style={styles.statIcon}>{icon}</Text>
+      <Text style={[styles.sub, { flex: 1 }]}>{k}</Text>
+      <Text style={styles.filterHours} numberOfLines={1}>{v}</Text>
     </View>
   );
 }
 
 function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
   return (
-    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={[styles.rig, { opacity: rig.opacity }]}>
+    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={styles.rig}>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.rigName}>{rig.name}{rig.host ? "  HOST" : ""}</Text>
-        <Text style={styles.muted}>{rig.filter} · {rig.exposure} · {rig.target}</Text>
-        <Text style={styles.muted}>{rig.accepted} in · {rig.rejected} rejected · {rig.age}</Text>
+        <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
+        <Text style={styles.muted}>{rig.exposureLine}</Text>
       </View>
       <View style={{ alignItems: "flex-end", gap: 4 }}>
         <Text style={styles.status}>{rig.status}</Text>
-        <Text style={styles.muted}>{rig.upload}</Text>
-        {rig.progress != null ? <View style={styles.track}><View style={[styles.fill, { width: `${rig.progress}%`, backgroundColor: colors.pri }]} /></View> : null}
+        <Text style={styles.muted}>{rig.integrationText}</Text>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  tabs: { flexDirection: "row", gap: 4, padding: 4, borderRadius: 16, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair },
-  tab: { flex: 1, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  tabOn: { backgroundColor: colors.pri + "29", borderWidth: 1, borderColor: colors.pri + "59" }, // 16% / 35% of the primary (cyan on the desktop shell, violet on iPhone)
-  tabText: { color: colors.ink2, fontFamily: font.sb, fontSize: 14 },
-  tabTextOn: { color: colors.pri },
-  kpis: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  kpi: { width: "48%", flexGrow: 1, backgroundColor: colors.glass, borderRadius: 14, borderWidth: 1, borderColor: colors.hair, padding: 10 },
-  k: { color: colors.ink3, fontFamily: font.b, fontSize: 11, letterSpacing: 0.6, textTransform: "uppercase" },
-  v: { color: colors.ink, fontFamily: font.b, fontSize: 22, marginTop: 2 },
-  s: { color: colors.ink3, fontFamily: font.m, fontSize: 12, marginTop: 4 },
-  storage: { color: colors.ink3, fontFamily: font.m, fontSize: 12.5 },
-  label: { color: colors.ink3, fontFamily: font.b, fontSize: 11.5, letterSpacing: 1.1, textTransform: "uppercase" },
-  card: { backgroundColor: colors.glass, borderRadius: 18, borderWidth: 1, borderColor: colors.hair, paddingHorizontal: 14, paddingVertical: 8 },
-  filterRow: { flexDirection: "row", alignItems: "center", gap: 8, height: 30 },
-  filterName: { color: colors.ink, fontFamily: font.b, fontSize: 13.5, width: 72 },
-  filterHours: { color: colors.ink, fontFamily: font.b, fontSize: 13, width: 64, textAlign: "right" },
-  dot: { width: 9, height: 9, borderRadius: 5 },
-  track: { flex: 1, height: 8, borderRadius: 4, backgroundColor: colors.track, overflow: "hidden" },
-  fill: { height: 8, borderRadius: 4 },
-  muted: { color: colors.ink3, fontFamily: font.r, fontSize: 12.5 },
-  rig: { flexDirection: "row", gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line },
-  rigName: { color: colors.ink, fontFamily: font.b, fontSize: 15 },
-  status: { color: colors.acc, fontFamily: font.b, fontSize: 12, textTransform: "capitalize" },
+  tabs: { flexDirection: "row", gap: 6, padding: 6, backgroundColor: T.surface, borderTopWidth: 1, borderTopColor: T.teal },
+  tab: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: T.teal },
+  tabOn: { backgroundColor: T.raised },
+  tabText: { color: T.muted, fontFamily: font.sb, fontSize: 15 },
+  tabTextOn: { color: T.ink },
+  head: { flexDirection: "row", gap: 10, alignItems: "center" },
+  live: { backgroundColor: "#B91C1C", color: "#FFFFFF", fontFamily: font.b, fontSize: 13, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, overflow: "hidden", flexShrink: 0 },
+  closed: { color: T.amber, fontFamily: font.b, fontSize: 15 },
+  title: { color: T.ink, fontFamily: font.b, fontSize: 24, lineHeight: 28 },
+  sub: { color: T.muted, fontFamily: font.r, fontSize: 15, lineHeight: 20 },
+  statRow: { flexDirection: "row", gap: 8 },
+  statBox: { flex: 1, backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: T.teal, padding: 12, alignItems: "center" },
+  statValue: { color: T.ink, fontFamily: font.b, fontSize: 22 },
+  statLabel: { color: T.muted, fontFamily: font.m, fontSize: 13, marginTop: 2 },
+  imageCard: { width: "100%", aspectRatio: 6248 / 4176, maxHeight: 200, borderRadius: 12, overflow: "hidden", backgroundColor: T.canvas, borderWidth: 1, borderColor: T.teal, alignItems: "center", justifyContent: "center" },
+  image: { width: "100%", height: "100%", objectFit: "contain" } as never,
+  label: { color: T.ink, fontFamily: font.b, fontSize: 17 },
+  card: {
+    backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", padding: 12, gap: 8,
+    shadowColor: T.teal, shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 0 },
+  },
+  filterRow: { gap: 4 },
+  filterName: { color: T.ink, fontFamily: font.b, fontSize: 16, minWidth: 36 },
+  filterHours: { color: T.ink, fontFamily: font.sb, fontSize: 15 },
+  filterPct: { color: T.muted, fontFamily: font.m, fontSize: 13 },
+  track: { height: 6, borderRadius: 4, backgroundColor: T.raised, overflow: "hidden" },
+  fill: { height: 6, borderRadius: 4 },
+  muted: { color: T.muted, fontFamily: font.r, fontSize: 15 },
+  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  goalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
+  goalBtnText: { color: T.teal, fontFamily: font.sb, fontSize: 15 },
+  rig: { flexDirection: "row", gap: 10, paddingVertical: 8 },
+  rigName: { color: T.ink, fontFamily: font.b, fontSize: 16 },
+  status: { color: T.teal, fontFamily: font.b, fontSize: 13, textTransform: "capitalize" },
+  statLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 },
+  statIcon: { color: T.teal, fontFamily: font.b, fontSize: 16, width: 22 },
+  sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
+  sheet: { backgroundColor: T.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 12, maxHeight: "80%" },
+  goalRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  goalInput: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: T.teal, borderRadius: 8, color: T.ink, fontSize: 16, paddingHorizontal: 10, backgroundColor: T.canvas },
+  save: { minHeight: 48, borderRadius: 10, backgroundColor: T.amber, alignItems: "center", justifyContent: "center" },
+  saveText: { color: T.canvas, fontFamily: font.b, fontSize: 16 },
 });

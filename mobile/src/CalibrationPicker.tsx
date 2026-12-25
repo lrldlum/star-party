@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import * as DocumentPicker from "expo-document-picker";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { isDesktopHostShell } from "./hosting";
 import { api, fetchCredentials, getServer, getToken } from "./api";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { colors, isDesktopStarboard } from "./theme";
@@ -31,7 +33,7 @@ function Choice({ title, active, onPress, disabled = false, checkbox = false, pr
   return <Pressable testID={primary ? "calibration-save" : active ? "calibration-selected-choice" : undefined}
     accessibilityRole={checkbox ? "checkbox" : "button"} aria-checked={checkbox ? !!active : undefined}
     accessibilityState={checkbox ? { checked: active, disabled } : { selected: active, disabled }}
-    disabled={disabled} onPress={onPress} style={[styles.ghost, { marginTop: 0, alignItems: "flex-start" },
+    disabled={disabled} onPress={onPress} style={[styles.ghost, { marginTop: 0, alignItems: "flex-start", minHeight: 44, minWidth: 44, justifyContent: "center" },
       active && { borderColor: "#21dce8" }, primary && { backgroundColor: "#21dce8" }, disabled && { opacity: 0.5 }]}>
     <Text style={[styles.ghostText, active && { color: "#21dce8" }, primary && { color: colors.amberInk, fontWeight: "700" }]}>{checkbox && (active ? "☑︎  " : "☐  ")}{title}</Text>
   </Pressable>;
@@ -163,11 +165,19 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
   }
 
   async function choose(folder: boolean) {
-    if (!picker?.chooseCalibration) return;
+    if (picker?.chooseCalibration) {
+      await run("Choosing files…", async () => {
+        const result = await picker.chooseCalibration(folder);
+        if (result.error) throw new Error(result.error);
+        if (result.files?.length) setLocal(result.files);
+      });
+      return;
+    }
+    if (isDesktopHostShell()) return;
     await run("Choosing files…", async () => {
-      const result = await picker.chooseCalibration(folder);
-      if (result.error) throw new Error(result.error);
-      if (result.files?.length) setLocal(result.files);
+      const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+      if (result.canceled) return;
+      setLocal((result.assets || []).map((file, index) => ({ id: file.uri || `phone-${index}`, name: file.name || `frame-${index + 1}`, size: file.size || 0 })));
     });
   }
 
@@ -193,6 +203,11 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
               parts.push(chunk.bytes);
             }
             form.append("files", new Blob(parts), file.name);
+          }
+        } else if (source === "local") {
+          for (const file of local) {
+            const response = await fetch(file.id, { credentials: "omit" });
+            form.append("files", await response.blob(), file.name);
           }
         } else {
           for (const frame of picked) {
@@ -249,7 +264,10 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
         </View>
         <Choice title="Use a prepared master" checkbox active={master} onPress={() => setMaster(!master)} disabled={!!busy} />
         {local.map((file) => <Text key={file.id} style={styles.mutedSmall}>{file.name}</Text>)}
-      </> : <Text style={styles.mutedSmall}>Open the Windows desktop app to choose local files.</Text>)}
+      </> : isDesktopHostShell() ? <Text style={styles.mutedSmall}>Open the Windows desktop app to choose local files.</Text> : <>
+        <Choice title="Choose files from this iPhone" onPress={() => void choose(false)} disabled={!!busy} />
+        {local.map((file) => <Text key={file.id} style={styles.mutedSmall}>{file.name}</Text>)}
+      </>)}
       {source === "asiair" && <>
         <Text style={styles.mutedSmall}>Read-only. Selected frames are copied to your rig library.</Text>
         {!connected && !availableDrives.length && <Text style={styles.mutedSmall}>Connect to the ASIAIR in Equipment or the upload wizard, then reopen this picker.</Text>}
