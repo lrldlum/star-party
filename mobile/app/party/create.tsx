@@ -14,6 +14,8 @@ import { TargetCatalogPicker } from "../../src/TargetCatalogPicker";
 import { applyCatalogSelection } from "../../src/targetSelection";
 import type { ImagingTarget } from "../../src/imagingCatalog";
 import { distanceBands, message, SaveObservingLocation, TargetIllustration, usePartyResource } from "../../src/starboardParties";
+import { HostReadinessCallout } from "../../src/HostReadinessBanner";
+import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 
 const visibilityOptions = [
   { value: "public", title: "Public", detail: "Discoverable by any user" },
@@ -28,6 +30,11 @@ type SavedRig = { id: number; name: string; is_default: boolean; computed: { lab
 const loadSetup = async () => {
   const [{ user }, { rigs }] = await Promise.all([api("/api/me"), api("/api/me/rigs")]);
   return { location: observingLocationFromUser(user), rigs: rigs as SavedRig[] };
+};
+const loadReadiness = async () => {
+  const body = await api("/api/host/stacking");
+  if (!body?.applicable) return null;
+  return classifyHostReadiness(body) as HostReadiness;
 };
 
 function CreateParty() {
@@ -59,6 +66,7 @@ function CreateParty() {
     if (!presetName || !Number.isFinite(presetRa) || !Number.isFinite(presetDec)) return;
     setPicked({ name: presetName, designation: presetName, aliases: [], common_name: null, ra: presetRa, dec: presetDec, type: null, size_arcmin: null, source: "catalog" });
   }, [preset.name, preset.ra, preset.dec]);
+  const readiness = usePartyResource(loadReadiness);
 
   const locationUi = locationSectionState(setup);
   const slider = radiusSliderState({ visibility, setup, radiusIndex: radius, radiusChoices });
@@ -93,6 +101,8 @@ function CreateParty() {
     } finally {
       setSearching(false);
     }
+  }
+
   function pickCatalogTarget(item: ImagingTarget) {
     const next = applyCatalogSelection(item);
     setPicked(next.picked);
@@ -148,6 +158,7 @@ function CreateParty() {
 
   return <main className="sb-page sb-party-page" data-testid="starboard-create">
     <header><h1>Create a Star Party</h1><p>Set up a collaborative imaging session.</p></header>
+    <HostReadinessCallout readiness={readiness.data ?? null} />
     <ol className="sb-steps" aria-label="Setup progress">{steps.map((label, index) =>
       <li key={label} aria-current={step === index ? "step" : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
     <div className="sb-create-grid">

@@ -57,6 +57,8 @@ import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
+import { ContributeBanner, CollectImagesHowto } from "../../src/ContributeBanner";
+import { COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "../../src/partyContribute";
 
 const POLL_MS = 3000;
 
@@ -110,9 +112,11 @@ function PhonePartyRoom() {
   const [meId, setMeId] = useState<number | null>(null);
   const [meDetail, setMeDetail] = useState("");
   const [meChecked, setMeChecked] = useState(false);
+  const [profileSubCount, setProfileSubCount] = useState<number | null>(null);
   const refreshMe = useCallback(() => {
     api("/api/me").then((m) => {
       setMeId(m?.user?.id ?? null);
+      setProfileSubCount(typeof m?.stats?.sub_count === "number" ? m.stats.sub_count : 0);
       setMeDetail("");
     }).catch((err) => {
       setMeDetail(err instanceof Error ? err.message : "");
@@ -200,13 +204,16 @@ function PhonePartyRoom() {
   useEffect(() => {
     void load();
     const timer = setInterval(() => {
-      if (shouldPoll(isRoomOpen(String(id)))) void load();
+      if (shouldPoll(isRoomOpen(String(id)))) {
+        void load();
+        refreshMe();
+      }
     }, POLL_MS);
     const sub = AppState.addEventListener("change", (st) => {
       if (st === "active") { void load(); reconnectNow(String(id)); }
     });
     return () => { clearInterval(timer); sub.remove(); };
-  }, [id, load]);
+  }, [id, load, refreshMe]);
 
   // Room events (members / stack / party / chat): the socket is members-only, so subscribe once a member.
   useEffect(() => {
@@ -380,6 +387,16 @@ function PhonePartyRoom() {
   const shortName = displayName(party);
 
   const me = members.find((m: any) => String(m.id) === String(data.viewer_id));
+  const myBoardCount = (data.leaderboard || []).find((row: any) => row.display_name && me?.display_name && row.display_name === me.display_name)?.sub_count ?? null;
+  const warning = contributeWarning({
+    signedIn,
+    isMember,
+    spectator: party.my_role === "spectator",
+    closed,
+    profileSubCount,
+    partyHasMySubs: partyHasMemberSubs(me, myBoardCount),
+    rigConnected: rigIsConnected(asiairState.phase, watchActive),
+  });
   const myRig = me?.rig ?? null;
   const rigFilter = myRig?.filter ?? null;
   const myCal = me?.calibration ?? null;
@@ -429,7 +446,7 @@ function PhonePartyRoom() {
   const emptyAction = inviteOff || closed || (phoneGuest && !meChecked) ? null : !signedIn ? { label: "Sign in to join", onPress: signIn, testID: "stage-signin" }
     : !isMember ? { label: membershipBusy ? "Joining…" : "Join the party", onPress: handleJoin, testID: "stage-join" }
     : phoneGuest ? null
-    : { label: "Upload from ASIAIR", onPress: openWizard, testID: "open-wizard" };
+    : { label: COLLECT_IMAGES_LABEL, onPress: openWizard, testID: "open-wizard" };
 
   const meta = (
     reconnecting ? (
@@ -592,6 +609,16 @@ function PhonePartyRoom() {
             </Pressable>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
+          {warning.show ? (
+            <View style={{ marginTop: 12 }}>
+              <ContributeBanner warning={warning} onCollect={openWizard} showCollect={isMember && party.my_role !== "spectator" && !closed && !phoneGuest} />
+            </View>
+          ) : isMember && party.my_role !== "spectator" && !closed && !phoneGuest ? (
+            <View style={{ marginTop: 12, gap: 6 }}>
+              <PrimaryButton title={COLLECT_IMAGES_LABEL} height={50} onPress={openWizard} testID="collect-images" />
+              <CollectImagesHowto />
+            </View>
+          ) : null}
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
               <Text style={styles.sub}>Exposure bars use the frames this party has already received.</Text>
@@ -627,6 +654,11 @@ function PhonePartyRoom() {
           {chat}
           {topBar}
           <View style={{ position: "absolute", top: ins.top + 48, left: 12, right: 12, zIndex: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
+          {warning.show ? (
+            <View style={{ position: "absolute", top: ins.top + 96, left: 12, right: 12, zIndex: 12 }} pointerEvents="box-none">
+              <ContributeBanner warning={warning} onCollect={openWizard} showCollect={false} />
+            </View>
+          ) : null}
         </>
       ) : (
         <PhoneImmersive
@@ -751,7 +783,14 @@ function PhonePartyRoom() {
                     </View>
                   ) : null}
 
-                  {isMember && party.my_role !== "spectator" && !closed ? <PrimaryButton title="Upload from ASIAIR" height={50} onPress={openWizard} testID="sheet-upload" /> : null}
+                  {warning.show ? <ContributeBanner warning={warning} /> : null}
+
+                  {isMember && party.my_role !== "spectator" && !closed ? (
+                    <View style={{ gap: 6 }}>
+                      <PrimaryButton title={COLLECT_IMAGES_LABEL} height={50} onPress={openWizard} testID="sheet-upload" />
+                      <CollectImagesHowto />
+                    </View>
+                  ) : null}
 
                   {isMember && engineId ? (
                     <View testID="sheet-calibration">
