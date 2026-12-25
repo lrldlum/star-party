@@ -34,7 +34,7 @@ export const BACK_FALLBACK: Record<string, Href | ((params: Params) => Href)> = 
   transfer: "/asiair",
 };
 
-/** Screens with no back control: the welcome screen and the signed-in home. */
+/** Screens with no back control: the welcome / intro screen and the signed-in home. */
 export const ROOT_ROUTES = new Set(["index", "(tabs)/tonight"]);
 
 export function backFallback(routeName: string, params?: Params): Href {
