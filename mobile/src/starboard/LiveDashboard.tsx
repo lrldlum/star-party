@@ -5,6 +5,7 @@ import { Link } from "expo-router";
 import type { DashboardView } from "../dashboardModel";
 import { formatChatTime, goalLabel, sessionDataLabel } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
+import { scoreForMember, sessionScoreLine, type SessionScore } from "../lifetime";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
@@ -47,7 +48,7 @@ export function LiveDashboard({
   view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
-  gear, more, stackHint,
+  gear, more, stackHint, scores,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -74,6 +75,7 @@ export function LiveDashboard({
   gear: ReactNode;
   more: ReactNode;
   stackHint?: string;
+  scores?: SessionScore[] | null;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -82,6 +84,7 @@ export function LiveDashboard({
   const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
   const sessionData = sessionDataLabel(view.storage.usedGb, view.storage.line, live);
   const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
+  const myScore = scores?.find((row) => row.is_you) || null;
 
   return (
     <div className="sb-concept" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat}>
@@ -146,14 +149,17 @@ export function LiveDashboard({
           <table>
             <thead><tr><th>Rig / Location</th><th>Status</th><th>Current Exposure</th><th>Integration</th></tr></thead>
             <tbody>
-              {view.rigs.map((rig) => (
-                <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
-                  <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
-                  <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
-                  <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
-                  <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
-                </tr>
-              ))}
+              {view.rigs.map((rig) => {
+                const score = scoreForMember(scores, rig.memberId);
+                return (
+                  <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
+                    <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}{score ? <small data-testid={`rig-score-${rig.name}`}>{sessionScoreLine(score)}</small> : null}</span></td>
+                    <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
+                    <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
+                    <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -177,7 +183,10 @@ export function LiveDashboard({
         </details>
         <details className="sb-concept-pop">
           <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
-          <div data-testid="live-more-menu">{more}</div>
+          <div data-testid="live-more-menu">
+            <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
+            {more}
+          </div>
         </details>
       </footer>
     </div>

@@ -301,6 +301,12 @@ def logout(response: Response):
     return {"ok": True}
 
 
+def _lifetime(db, user_id: int) -> dict:
+    from .lifetime import lifetime_stats
+
+    return lifetime_stats(db, user_id)
+
+
 def _my_avatar(db, user_id: int) -> dict | None:
     """Header avatar (rig-avatars SPEC 1.2/1.5): the active rig's photo + gear, or None (the app draws the badge)."""
     from .rigs_routes import active_rigs, public_rig
@@ -333,6 +339,7 @@ def me(request: Request):
             },
             "devices": [{"id": device.id, "name": device.name, "last_seen": device.last_seen.isoformat() if device.last_seen else None} for device in devices],
             "avatar": _my_avatar(db, user.id),
+            "lifetime": _lifetime(db, user.id),
         }
     finally:
         db.close()
