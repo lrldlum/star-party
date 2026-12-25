@@ -5,6 +5,8 @@ import type { PartySummary } from "./parties";
 import { partyTitle } from "./parties";
 import { partyPhase } from "./partyUtils";
 import { font } from "./theme";
+import { framingLabel } from "./plainLanguage";
+import { currentPlainLanguage } from "./plainLanguageStore";
 import { cardArt, cardArtKey } from "./v5/art";
 import { phone, phoneType } from "./phoneTokens";
 
@@ -54,7 +56,8 @@ export function PhonePartyCard({
   const action = partyAction(party, mine);
   const distance = party.distance_band_miles;
   const distanceLabel = distance == null ? null : distance > 500 ? "500+ mi" : `Within ${distance} mi`;
-  const compatibleLabel = party.compatible == null ? null : party.compatible ? "Compatible framing" : "Framing differs";
+  const plain = currentPlainLanguage(party.my_role);
+  const compatibleLabel = party.compatible == null ? null : plain ? framingLabel(party.compatible, true) : party.compatible ? "Compatible framing" : "Framing differs";
 
   return (
     <View style={styles.card} testID={testID ?? `party-card-${party.id}`}>

@@ -9,6 +9,8 @@ import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLay
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { LiveDashboard } from "./starboard/LiveDashboard";
+import { usePlainLanguage } from "./usePlainLanguage";
+import { targetBlurb } from "./targetBlurb";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
@@ -387,6 +389,10 @@ export function StarboardLive({ partyId }: { partyId: string }) {
 
   const closed = party?.status === "closed" || party?.state === "ended";
   const live = showLivePill(party);
+  const spectatorRole = party?.my_role || (party?.is_host ? "host" : null);
+  const plain = usePlainLanguage(spectatorRole);
+  const guide = targetBlurb(party?.target?.name || telemetry?.party?.target);
+  const showSpectatorGuide = spectatorRole === "spectator" || plain.enabled;
   const canClose = !!party && !closed && (party.is_host || party.my_role === "co-host" || !!party.rights?.end);
   const machineHost = host && !!party?.is_host;
   const feedLine = ingestPrompt(party);
@@ -534,6 +540,11 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           onTimeline={() => setTab("timeline")}
           onReopen={() => void reopenParty()}
           stackHint={banner}
+          plainLanguage={plain.enabled}
+          showPlainToggle={plain.showToggle}
+          onTogglePlainLanguage={plain.setEnabled}
+          targetBlurb={showSpectatorGuide ? guide.blurb : null}
+          liveExplainer={guide.explainer}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
