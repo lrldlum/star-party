@@ -19,7 +19,8 @@ test("UI mode selection offers Mobile Host (2-Person) on a phone", () => {
   assert.equal(phone.length, 1);
   assert.equal(phone[0].mode, HOST_MODE_MOBILE_2P);
   assert.equal(phone[0].title, MOBILE_HOST_LABEL);
-  assert.match(phone[0].detail, /PC or GPU/);
+  assert.match(phone[0].detail, /preview-resolution/);
+  assert.match(PC_HOST_NOTE, /PC or GPU/);
   const desktop = hostModeChoices(true);
   assert.deepEqual(desktop.map((choice) => choice.mode), [HOST_MODE_PC, HOST_MODE_MOBILE_2P]);
 });

@@ -44,7 +44,7 @@ export function hostModeChoices(desktopShell: boolean): { mode: HostMode; title:
   const mobile = {
     mode: HOST_MODE_MOBILE_2P as HostMode,
     title: MOBILE_HOST_LABEL,
-    detail: `${MOBILE_2P_NOTE} ${PC_HOST_NOTE}`,
+    detail: MOBILE_2P_NOTE,
   };
   if (!desktopShell) return [mobile];
   return [

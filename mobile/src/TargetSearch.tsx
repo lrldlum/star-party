@@ -80,9 +80,9 @@ export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target"
       {/* RA / Dec right under the object name: sexagesimal (05h35m17s, -05°23'28") or decimal degrees */}
       <Text style={s.muted}>or RA / Dec</Text>
       <View style={s.row}>
-        <TextInput style={[s.input, { flex: 1 }]} value={ra} onChangeText={setRa} autoCorrect={false} autoCapitalize="none" keyboardType="numbers-and-punctuation"
+        <TextInput style={[s.input, s.coord]} value={ra} onChangeText={setRa} autoCorrect={false} autoCapitalize="none" keyboardType="numbers-and-punctuation"
           placeholder="RA 05h35m17s / 83.82" placeholderTextColor={colors.muted} testID="target-ra" accessibilityLabel="Right ascension" />
-        <TextInput style={[s.input, { flex: 1 }]} value={dec} onChangeText={setDec} autoCorrect={false} autoCapitalize="none" keyboardType="numbers-and-punctuation"
+        <TextInput style={[s.input, s.coord]} value={dec} onChangeText={setDec} autoCorrect={false} autoCapitalize="none" keyboardType="numbers-and-punctuation"
           placeholder={"Dec -05°23'28\" / -5.39"} placeholderTextColor={colors.muted} testID="target-dec" accessibilityLabel="Declination" />
       </View>
       {ra.trim() || dec.trim() ? (
@@ -107,7 +107,8 @@ const s = StyleSheet.create({
   title: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
   muted: { fontFamily: font.r, color: colors.muted },
   link: { fontFamily: font.r, color: colors.amber, marginVertical: 8 },
-  row: { flexDirection: "row", gap: 8 },
+  row: { flexDirection: "row", gap: 8, width: "100%" },
+  coord: { flex: 1, minWidth: 0 },
   button: { backgroundColor: colors.amber, borderRadius: 26, paddingHorizontal: 18, alignItems: "center", marginTop: 4 , minHeight: 52, justifyContent: "center", shadowColor: colors.pri, shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }},
   buttonText: { color: colors.amberInk, fontFamily: font.xb },
   error: { fontFamily: font.r, color: "#ff8a80", marginTop: 6 },

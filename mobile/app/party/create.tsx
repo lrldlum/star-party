@@ -297,7 +297,7 @@ function PhoneCreateParty() {
           </Pressable>
         ))}
       </View>
-      {mode === HOST_MODE_MOBILE_2P ? <MobileHostGuide /> : null}
+      {mode === HOST_MODE_MOBILE_2P ? <MobileHostGuide compact={false} /> : null}
       {mode === HOST_MODE_PC ? (
         <Text testID="pc-host-required" style={{ color: phone.body, fontFamily: font.r }}>
           Start a PC / GPU party on the computer running Star Party.
