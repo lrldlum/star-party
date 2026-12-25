@@ -16,12 +16,14 @@ for a party that does not have a stack yet.
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 
 from .db import session
 from .models import Party, Target, User
 from .party_logic import party_member
 from .security import resolve_user
 from .sky.forecast import build_forecast
+from .sky import survey as sky_survey
 
 router = APIRouter(tags=["sky"])
 
@@ -203,3 +205,34 @@ def sky_deep(request: Request, min_arcmin: float = Query(10, ge=0, le=600), limi
         return {"objects": rows, "count": len(rows)}
     finally:
         db.close()
+
+
+@router.get("/api/sky/survey")
+def sky_survey_cutout(
+    request: Request,
+    ra: float = Query(..., ge=0, lt=360),
+    dec: float = Query(..., ge=-90, le=90),
+    fov: float = Query(..., ge=0.02, le=20),
+    width: int = Query(640, ge=32, le=1024),
+    height: int = Query(480, ge=32, le=1024),
+):
+    """TAN JPEG of the DSS2 HiPS centered on (ra, dec). 503 when the survey is offline."""
+    db = session()
+    try:
+        _viewer(db, request)
+    finally:
+        db.close()
+    try:
+        data = sky_survey.fetch_cutout(ra, dec, fov, width, height)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not data:
+        return JSONResponse(
+            status_code=503,
+            content={"available": False, "fallback": "starfield", "credit": sky_survey.CREDIT},
+        )
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600", "X-Sky-Survey": sky_survey.HIPS},
+    )

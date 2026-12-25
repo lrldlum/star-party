@@ -126,7 +126,11 @@ def snapshot(rig_id: int | None, spec: dict) -> dict:
     return {"rig_id": rig_id, "name": spec["name"], "camera": spec["camera"]["model"], "color": spec["camera"]["color"],
             "telescope": spec["telescope"]["model"], "binning": spec["binning"],
             "image_scale_arcsec_px": c["image_scale_arcsec_px"], "fov_deg": c["fov_deg"],
-            "effective_focal_mm": c["effective_focal_mm"], "binned_px": c["binned_px"]}
+            "effective_focal_mm": c["effective_focal_mm"], "binned_px": c["binned_px"],
+            "sensor_w_mm": spec["camera"]["sensor_w_mm"], "sensor_h_mm": spec["camera"]["sensor_h_mm"],
+            "pixel_um": spec["camera"]["pixel_um"], "width_px": spec["camera"]["width_px"],
+            "height_px": spec["camera"]["height_px"], "focal_mm": spec["telescope"]["focal_mm"],
+            "reducer_factor": spec["reducer"]["factor"]}
 
 
 # ---------------------------------------------------------------- presets (manufacturer data)
