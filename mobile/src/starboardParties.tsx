@@ -113,9 +113,23 @@ export function PartyResourceStatus({ updated, error, refresh }: { updated?: Dat
   </div>;
 }
 
-export function SaveObservingLocation({ onSaved }: { onSaved(): void }) {
-  const [latitude, setLatitude] = useState("");
-  const [longitude, setLongitude] = useState("");
+export function SaveObservingLocation({
+  onSaved,
+  startOpen = false,
+  initialLatitude,
+  initialLongitude,
+  summary = "Save observing location",
+  submitLabel = "Save location",
+}: {
+  onSaved(): void;
+  startOpen?: boolean;
+  initialLatitude?: number | null;
+  initialLongitude?: number | null;
+  summary?: string;
+  submitLabel?: string;
+}) {
+  const [latitude, setLatitude] = useState(initialLatitude != null ? String(initialLatitude) : "");
+  const [longitude, setLongitude] = useState(initialLongitude != null ? String(initialLongitude) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -136,15 +150,18 @@ export function SaveObservingLocation({ onSaved }: { onSaved(): void }) {
     }
   }
 
+  const form = <form onSubmit={submit}>
+    <div className="sb-coordinate-row">
+      <label>Latitude<input type="number" min={-90} max={90} step="any" required value={latitude} onChange={(event) => setLatitude(event.target.value)} /></label>
+      <label>Longitude<input type="number" min={-180} max={180} step="any" required value={longitude} onChange={(event) => setLongitude(event.target.value)} /></label>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    <button className="sb-button" disabled={busy}>{submitLabel}</button>
+  </form>;
+
+  if (startOpen) return <div className="sb-location sb-location-open">{form}</div>;
   return <details className="sb-location">
-    <summary>Save observing location</summary>
-    <form onSubmit={submit}>
-      <div className="sb-coordinate-row">
-        <label>Latitude<input type="number" min={-90} max={90} step="any" required value={latitude} onChange={(event) => setLatitude(event.target.value)} /></label>
-        <label>Longitude<input type="number" min={-180} max={180} step="any" required value={longitude} onChange={(event) => setLongitude(event.target.value)} /></label>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      <button className="sb-button" disabled={busy}>Save location</button>
-    </form>
+    <summary>{summary}</summary>
+    {form}
   </details>;
 }

@@ -373,5 +373,11 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 .sb-radius-label output { color: var(--sb-primary); }
 .sb-party-page input[type="range"] { width: 100%; min-height: var(--sb-hit); margin: 0; accent-color: var(--sb-primary); }
 .sb-radius-ticks { display: flex; justify-content: space-between; color: var(--sb-muted); font-size: 12px; }
+.sb-radius-block.is-disabled { opacity: .45; }
+.sb-radius-block.is-disabled input[type="range"] { cursor: not-allowed; }
+.sb-party-page .sb-radius-reason { margin-top: 8px; color: var(--sb-text); font-weight: 500; }
+.sb-observing-location { margin-top: 16px; }
+.sb-party-page .sb-observing-location h3 { margin: 0; font-size: 15px; }
 .sb-location { margin-top: 8px; }
+.sb-location-open { margin-top: 8px; }
 .sb-party-panel select + .sb-button { margin-top: 12px; }
