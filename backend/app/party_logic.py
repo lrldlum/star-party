@@ -557,6 +557,8 @@ def end_party(db: Session, party: Party) -> Party:
     db.refresh(party)
     _publish_deferred_masters(party.id)
     notify_party_closed(party.id)
+    from .party_recap import try_generate_recap
+    try_generate_recap(db, party)
     return party
 
 
@@ -714,6 +716,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "vote_closes_at": party.vote_closes_at.isoformat(),
         "closed_at": _iso_utc(party.closed_at),
         "close_reason": getattr(party, "close_reason", None),
+        "recap_url": f"/api/parties/{party.id}/recap.png" if party.status == "closed" else None,
         "can_reopen": can_reopen(party),
         "ingest_selected": bool(getattr(party, "ingest_selected", False)) and party.status in OPEN,
         "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else False,
@@ -1537,6 +1540,8 @@ def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | 
     db.refresh(party)
     _publish_deferred_masters(party.id)
     notify_party_closed(party.id)
+    from .party_recap import try_generate_recap
+    try_generate_recap(db, party)
     return True
 
 
@@ -1612,6 +1617,8 @@ def reopen_party(db: Session, party: Party, now: datetime | None = None) -> Part
     party_end_cache.forget(party.id)
     db.refresh(party)
     notify_party_closed(party.id)
+    from .party_recap import forget_recap
+    forget_recap(party.id)
     return party
 
 
@@ -1709,4 +1716,9 @@ def set_party_state(db: Session, party: Party, state: str) -> Party:
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    from .party_recap import forget_recap, try_generate_recap
+    if party.status == "closed":
+        try_generate_recap(db, party)
+    else:
+        forget_recap(party.id)
     return party

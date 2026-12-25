@@ -11,6 +11,7 @@ import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
+import { StarboardRecap } from "./StarboardRecap";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
@@ -351,6 +352,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       partyTicket.current += 1;
       setParty((current) => partyAfterLifecycle(current, body));
       setConfirmClose(false);
+      document.querySelector("details.sb-live-more")?.removeAttribute("open");
       void loadParty();
       void loadTelemetry();
     } catch (failure) {
@@ -509,6 +511,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           closeSignal={lookClose}
         />
       )}
+      {closed ? <StarboardRecap partyId={String(partyId)} closed={closed} targetName={party?.target?.name || party?.name} /> : null}
       {tab === "dashboard" && (
         <LiveDashboard
           view={view}

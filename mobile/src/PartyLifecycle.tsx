@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { api } from "./api";
+import { PartyRecapCard } from "./PartyRecapCard";
 import { formatPartyTime } from "./partyTime";
 import { colors, font, isDesktopStarboard } from "./theme";
 
@@ -117,6 +118,7 @@ export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChang
               <Text style={[styles.btnText, { color: tone.accent }]}>{busy ? "Reopening…" : "Reopen party"}</Text>
             </Pressable>
           ) : null}
+          <PartyRecapCard partyId={party.id} closed={closed} targetName={party.name} night={night} />
         </View>
       ) : null}
       {showFeed ? (
