@@ -17,6 +17,8 @@ os.environ.setdefault("REFRESH_LIVE_LOOKS", "0")  # the startup Live-look refres
 # Recalibration tests need retained lights even on small test volumes. Disk guard tests set their own threshold.
 os.environ.setdefault("RAW_DISK_MIN_FREE_GB", "0")
 os.environ.setdefault("PARTY_IDLE_SWEEP", "0")  # tests call sweep_idle_parties with their own clock
+# Shared TestClient addresses would otherwise share login/signup/pair buckets across unrelated tests.
+os.environ.setdefault("STARPARTY_AUTH_RATE_LIMIT", "0")
 
 # ---- automatic end-of-run cleanup (Justin, Nov 23 2026): no test run leaves data behind, pass or fail.
 # Everything a test writes goes under ONE session directory (DATA_DIR, STACKS_DIR unset -> DATA_DIR/stacks, TMPDIR,

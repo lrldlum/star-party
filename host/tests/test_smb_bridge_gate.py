@@ -28,6 +28,7 @@ REFUSED = [
     ("foreign-origin", {"Origin": "https://evil.example", **GOOD}, "desktop"),
     ("secret-on-main-port", GOOD, "main"),
     ("secret-on-tunnel-port", GOOD, "tunnel"),
+    ("spoofed-desktop-host-on-main", {"Host": f"127.0.0.1:{DESKTOP}", **GOOD}, "main"),
 ]
 
 

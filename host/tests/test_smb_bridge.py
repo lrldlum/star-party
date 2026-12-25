@@ -56,6 +56,25 @@ def test_desktop_host_check():
     assert not smb_bridge.desktop_host_ok("127.0.0.1:5001", None)
 
 
+def test_ipv4_mapped_loopback_counts_as_loopback():
+    assert smb_bridge._is_loopback("::ffff:127.0.0.1")
+    assert not smb_bridge._is_loopback("::ffff:192.168.1.20")
+
+
+def test_lan_bind_is_refused_even_for_a_loopback_client(monkeypatch):
+    monkeypatch.setattr(smb_bridge, "_is_loopback", lambda c: True)
+    app = FastAPI()
+    smb_bridge.register(app, lambda ws: True)
+    client = TestClient(app)
+    # Force a LAN server address on the websocket scope.
+    original = smb_bridge.server_is_loopback
+    monkeypatch.setattr(smb_bridge, "server_is_loopback", lambda ws: False)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/smb-bridge/?host=192.168.1.20&port=445") as ws:
+            ws.receive_text()
+    monkeypatch.setattr(smb_bridge, "server_is_loopback", original)
+
+
 def test_non_loopback_client_is_refused():
     with pytest.raises(WebSocketDisconnect):
         with _app().websocket_connect("/smb-bridge/?host=192.168.1.20&port=445") as ws:

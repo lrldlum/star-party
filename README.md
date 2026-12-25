@@ -85,7 +85,7 @@ cp .env.example .env    # then edit .env
 docker compose up --build
 ```
 
-Then open [http://127.0.0.1:8741](http://127.0.0.1:8741). Postgres and MinIO listen on 127.0.0.1 only.
+Then open [http://127.0.0.1:8741](http://127.0.0.1:8741). The API, Postgres, MinIO, and the simulated ASIAIR share listen on 127.0.0.1 only.
 
 Run the phone app:
 

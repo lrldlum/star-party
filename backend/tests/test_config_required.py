@@ -5,7 +5,7 @@ from app import config
 
 
 def _fresh(monkeypatch, **env):
-    for k in ("JWT_SECRET", "DATABASE_URL", "S3_ACCESS_KEY", "S3_SECRET_KEY", "HOST_MODE"):
+    for k in ("JWT_SECRET", "DATABASE_URL", "S3_ACCESS_KEY", "S3_SECRET_KEY", "HOST_MODE", "STARPARTY_DEV"):
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
@@ -22,6 +22,18 @@ def test_a_missing_jwt_secret_fails_fast_with_a_clear_message(monkeypatch):
     _fresh(monkeypatch)
     with pytest.raises(config.ConfigError, match="JWT_SECRET is not set"):
         config.get_settings()
+
+
+def test_short_jwt_secret_is_refused_outside_dev(monkeypatch):
+    _fresh(monkeypatch, JWT_SECRET="too-short-secret")
+    with pytest.raises(config.ConfigError, match="at least 32"):
+        config.get_settings()
+
+
+def test_dev_flag_allows_a_short_local_jwt_secret(monkeypatch):
+    _fresh(monkeypatch, JWT_SECRET="too-short-secret", STARPARTY_DEV="1")
+    monkeypatch.setenv("STARPARTY_DEV", "1")
+    assert config.get_settings().jwt_secret == "too-short-secret"
 
 
 @pytest.mark.parametrize("value", ["dev-only-change-me", "stackstack12"])
@@ -67,5 +79,8 @@ def test_compose_has_no_literal_secrets_and_binds_db_and_minio_to_loopback():
     text = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text()
     for secret in ("dev-only-change-me", "stackstack12", "stack:stack@"):
         assert secret not in text
-    for port in ('"127.0.0.1:5433:5432"', '"127.0.0.1:9000:9000"', '"127.0.0.1:9001:9001"'):
+    for port in ('"127.0.0.1:5433:5432"', '"127.0.0.1:9000:9000"', '"127.0.0.1:9001:9001"',
+                 '"127.0.0.1:8741:8741"', '"127.0.0.1:1445:445"'):
         assert port in text
+    assert '"8741:8741"' not in text
+    assert '"1445:445"' not in text

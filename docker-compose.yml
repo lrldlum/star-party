@@ -36,7 +36,8 @@ services:
     restart: unless-stopped
     build: ./deploy/asiair-sim
     ports:
-      - "1445:445"
+      # Loopback only: LAN clients must not reach the simulated SMB share.
+      - "127.0.0.1:1445:445"
     volumes:
       - ./data/asiair:/share
 
@@ -77,7 +78,9 @@ services:
       RAW_KEEP_PARTIES: ${RAW_KEEP_PARTIES:-}
       RAW_KEEP_STACKS: ${RAW_KEEP_STACKS:-}
     ports:
-      - "8741:8741"
+      # Loopback only: admin and API routes are not published on 0.0.0.0. A tunnel or local
+      # reverse proxy on this machine can still reach 127.0.0.1:8741.
+      - "127.0.0.1:8741:8741"
     volumes:
       - ${ASTRO_DATA:-/workspace/astro/data}/spool:/data
       - ./docs:/srv/docs:ro

@@ -254,7 +254,10 @@ def health():
 
 
 @app.post("/api/auth/signup")
-def signup(body: SignupBody, response: Response):
+def signup(body: SignupBody, request: Request, response: Response):
+    from .auth_rate_limit import check as _rate_check
+
+    _rate_check(request, "signup", body.email)
     if not body.share_consent:
         raise HTTPException(status_code=400, detail="Tick the box to share the combined master. That is the point of the project.")
     db = session()
@@ -282,7 +285,10 @@ def signup(body: SignupBody, response: Response):
 
 
 @app.post("/api/auth/login")
-def login(body: LoginBody, response: Response):
+def login(body: LoginBody, request: Request, response: Response):
+    from .auth_rate_limit import check as _rate_check
+
+    _rate_check(request, "login", body.email)
     db = session()
     try:
         user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
@@ -353,7 +359,11 @@ def create_pair_code(request: Request):
 
 
 @app.post("/api/pair")
-def pair_device(body: PairBody):
+def pair_device(body: PairBody, request: Request):
+    from .auth_rate_limit import check as _rate_check
+
+    code = body.code.strip().upper().replace("-", "").replace(" ", "")
+    _rate_check(request, "pair", code)
     db = session()
     try:
         code = body.code.strip().upper().replace("-", "").replace(" ", "")

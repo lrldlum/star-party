@@ -2,8 +2,9 @@
 
 Allowed when either
   * the caller's token belongs to an email in ADMIN_EMAILS (comma-separated env list), or
-  * ADMIN_LOCAL=1 (the default) and the request comes from the box itself: a loopback/private address and none of
-    the headers Cloudflare adds to every tunnelled request (so nobody on the internet can use this path).
+  * ADMIN_LOCAL=1 (off by default) and the request comes from loopback on the box itself, with none of
+    the headers Cloudflare adds to every tunnelled request. Private, RFC1918, and Docker-bridge
+    addresses are never treated as admin.
 Account delete also requires ?confirm_email= to match the account exactly, refuses admins and party hosts,
 and by default only @example.com accounts (pass allow_real=1 to override).
 """
@@ -37,7 +38,7 @@ def require_admin(request: Request) -> str:
             db.close()
         if user and user.email.lower() in _admin_emails():
             return user.email
-    if os.environ.get("ADMIN_LOCAL", "1") == "1":
+    if os.environ.get("ADMIN_LOCAL", "0") == "1":
         from .diag_routes import _box_only
 
         try:

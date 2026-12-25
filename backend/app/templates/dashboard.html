@@ -25,13 +25,18 @@
   </div>
 </section>
 <script>
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
 async function refresh() {
   const me = await fetch("/api/me").then((r) => r.json());
   const hours = (me.stats.exposure_s / 3600).toFixed(2);
   document.getElementById("stats").innerHTML = `
-    <div><strong>${me.stats.sub_count}</strong> accepted subs</div>
-    <div><strong>${hours} h</strong> your integration</div>
-    <div><strong>${me.stats.target_count}</strong> fields</div>`;
+    <div><strong>${esc(me.stats.sub_count)}</strong> accepted subs</div>
+    <div><strong>${esc(hours)} h</strong> your integration</div>
+    <div><strong>${esc(me.stats.target_count)}</strong> fields</div>`;
   const subs = await fetch("/api/me/subs").then((r) => r.json());
   const host = document.getElementById("subs");
   if (!subs.subs.length) {
@@ -40,10 +45,10 @@ async function refresh() {
   }
   host.innerHTML = `<table><thead><tr><th>File</th><th>Status</th><th>FWHM</th><th>Stars</th></tr></thead><tbody>
     ${subs.subs.slice(0, 12).map((sub) => `<tr>
-      <td>${sub.target_id ? `<a href="/fields/${sub.target_id}">${sub.filename}</a>` : sub.filename}</td>
-      <td><span class="pill ${sub.status === "accepted" ? "ok" : sub.status === "rejected" || sub.status === "failed" ? "bad" : "wait"}">${sub.status}</span></td>
-      <td>${sub.fwhm_arcsec ? sub.fwhm_arcsec.toFixed(2) + "″" : "—"}</td>
-      <td>${sub.star_count ?? "—"}</td>
+      <td>${sub.target_id ? `<a href="/fields/${encodeURIComponent(String(sub.target_id))}">${esc(sub.filename)}</a>` : esc(sub.filename)}</td>
+      <td><span class="pill ${sub.status === "accepted" ? "ok" : sub.status === "rejected" || sub.status === "failed" ? "bad" : "wait"}">${esc(sub.status)}</span></td>
+      <td>${sub.fwhm_arcsec ? esc(sub.fwhm_arcsec.toFixed(2)) + "″" : "—"}</td>
+      <td>${esc(sub.star_count ?? "—")}</td>
     </tr>`).join("")}
   </tbody></table>`;
 }
