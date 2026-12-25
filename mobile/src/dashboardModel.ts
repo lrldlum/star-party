@@ -2,6 +2,8 @@
 // without rendering React Native. The phone is the joiner view: a free-space line,
 // never the host's byte counts.
 
+import { lastRejectLine } from "./rejectReasons";
+
 export type RigStatus = "imaging" | "uploading" | "idle" | "offline" | "clouds";
 export type DashboardRole = "host" | "joiner";
 
@@ -49,6 +51,8 @@ export type TelemetryPayload = {
     by_filter?: Record<string, { integration_s?: number; frames_accepted?: number; goal_hours?: number }>;
   };
   filter_goals?: Array<{ rig_id?: string | number; member_id?: string; goals?: Record<string, number> }>;
+  rejections?: Array<{ member_id?: string; name?: string; file?: string | null; reason?: string | null; label?: string | null; received_at?: string | null }>;
+  last_rejection?: { member_id?: string; name?: string; file?: string | null; reason?: string | null; label?: string | null } | null;
   storage?: {
     used_bytes?: number;
     free_bytes?: number;
@@ -100,6 +104,8 @@ export type DashboardView = {
   accept: string;
   accepted: number;
   rejected: number;
+  lastRejectReason: string | null;
+  rejections: Array<{ member_id?: string; name?: string; file?: string | null; reason?: string | null; label?: string | null }>;
   rigs: DashRig[];
   storage: DashStorage;
   integrationHours: number;
@@ -378,6 +384,8 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
     accept: rate == null ? "—" : `${(rate * 100).toFixed(1)}%`,
     accepted,
     rejected,
+    lastRejectReason: lastRejectLine(body.rejections) || (body.last_rejection ? lastRejectLine([body.last_rejection]) : null),
+    rejections: Array.isArray(body.rejections) ? body.rejections : [],
     rigs,
     integrationHours: hours,
     activeCount: online,

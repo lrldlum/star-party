@@ -18,6 +18,8 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.reject_reasons import rejection_record
+
 # A short exposure still counts as imaging for two minutes. A long sub stays
 # imaging for two exposures plus a little upload slack, so a 300 s frame does
 # not flip to "uploading" while the rig is still on cadence. The uploading and
@@ -140,6 +142,8 @@ def empty_session() -> dict:
         "array": [],
         "members": [],
         "totals": _totals([], []),
+        "rejections": [],
+        "last_rejection": None,
     }
 
 
@@ -163,11 +167,19 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
         mem = members.get(mid) or {}
         rows.extend(_member_rows(mid, mem, by_sub.get(mid) or [], by_upload.get(mid) or [], now, target, sheets.get(str(mid))))
     rows.sort(key=lambda row: (not row["host"], (row["name"] or "").casefold(), row["member_id"]))
+    names = {str(mid): str((members.get(mid) or {}).get("name") or mid) for mid in ids}
+    rejections = []
+    for sub in sorted(subs, key=lambda row: str(row.get("received_at") or "")):
+        record = rejection_record(sub, names.get(str(sub.get("member") or ""), "A member"))
+        if record:
+            rejections.append(record)
     return {
         "preview": _preview(manifest, now),
         "array": [_live(row) for row in rows],
         "members": [_stats(row) for row in rows],
         "totals": _totals(rows, subs),
+        "rejections": rejections,
+        "last_rejection": rejections[-1] if rejections else None,
     }
 
 

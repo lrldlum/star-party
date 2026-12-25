@@ -18,6 +18,7 @@ import { PhoneTabBar } from "../src/PhoneTabBar";
 import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
+import { UploadKeepAwake, UploadPauseBanner } from "../src/UploadPauseBanner";
 import { HEADER_RIGHT_INSET } from "../src/safeArea";
 
 const INTER_FONTS = {
@@ -112,6 +113,8 @@ export default function RootLayout() {
         </Stack>
         </View>
         <UploadBanner />
+        <UploadPauseBanner />
+        <UploadKeepAwake />
         <PhoneTabBar />
       </View>
     </SafeAreaProvider>

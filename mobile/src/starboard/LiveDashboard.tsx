@@ -1,10 +1,12 @@
 // Windows live dashboard, laid out like the concept crop. Values come from telemetry.
 import type { FormEvent, ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "expo-router";
 import type { DashboardView } from "../dashboardModel";
 import { formatChatTime, goalLabel, sessionDataLabel } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
+import { scrollChatList, visibleChatBody } from "../chatDisplay";
+import { lastRejectLine } from "../rejectReasons";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
@@ -135,7 +137,7 @@ export function LiveDashboard({
         <h3>Session Stats</h3>
         <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours)} label="Integration" />
         <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label="Accepted Frames" />
-        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" />
+        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" detail={loading ? null : (view.lastRejectReason || lastRejectLine(view.rejections))} />
         <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={view.rigCount === 1 ? "Active Rig" : "Active Rigs"} />
         <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" />
       </section>
@@ -192,11 +194,12 @@ function labelFor(status: string): string {
   return "Offline";
 }
 
-function Stat({ icon, value, label }: { icon: string; value: string; label: string }) {
+function Stat({ icon, value, label, detail }: { icon: string; value: string; label: string; detail?: string | null }) {
   return (
     <p className="sb-concept-stat-row" data-testid={`session-stat-${label.toLowerCase().replace(/\s+/g, "-")}`}>
       <span className="sb-concept-stat-label"><Icon d={icon} /><em>{label}</em></span>
       <strong>{value}</strong>
+      {detail ? <small className="sb-reject-reason" data-testid="last-reject-reason">{detail}</small> : null}
     </p>
   );
 }
@@ -209,17 +212,24 @@ function ChatPanel({ messages, draft, setDraft, send, onFocus, onClose }: {
   onFocus?: () => void;
   onClose: () => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const node = list.current;
+    const last = node?.lastElementChild as HTMLElement | null;
+    scrollChatList(node, last);
+  }, [messages]);
   return (
     <aside className="sb-concept-chat" data-testid="live-chat">
       <header>
         <span>Chat <i /> Live</span>
         <button type="button" aria-label="Close chat" data-testid="live-chat-toggle" aria-expanded="true" onClick={onClose}><Icon d={I.close} /></button>
       </header>
-      <ul>
+      <ul ref={list}>
         {messages.map((message) => {
           const name = message.display_name || "Member";
           const stamp = formatChatTime(message.created_at);
-          return <li key={message.id}><b aria-hidden="true">{name.slice(0, 1).toUpperCase()}</b><div><strong>{name}</strong> {stamp ? <time>{stamp}</time> : null}<p>{message.deleted ? "Removed" : message.body}</p></div></li>;
+          const body = message.deleted ? "Removed" : visibleChatBody(message.body);
+          return <li key={message.id}><b aria-hidden="true">{name.slice(0, 1).toUpperCase()}</b><div><strong>{name}</strong> {stamp ? <time>{stamp}</time> : null}<p data-testid={body.startsWith("Framing lock") ? "framing-lock-chat" : undefined}>{body}</p></div></li>;
         })}
       </ul>
       <form onSubmit={send}>

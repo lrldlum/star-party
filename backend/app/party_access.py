@@ -552,11 +552,26 @@ def write_framing(db: Session, party: Party, user: User | None, spec: dict, *, a
         tile_bit = f" Mosaic {tile_text}." if tile_text else ""
         db.add(PartyMessage(
             party_id=party.id, user_id=None, kind="system",
-            body=(f"Framing lock v{version} (suggested settings, not a command): {field} · "
-                  f"RA {ra:.3f}° Dec {dec:+.3f}° · rotation {rotation:.1f}°.{tile_bit}{filters_bit} "
-                  "The ASIAIR stays read-only."),
+            body=framing_lock_chat_body(version, field, ra, dec, rotation, tile_bit, filters_bit),
         ))
     return row
+
+
+def framing_lock_chat_body(
+    version: int,
+    field: str,
+    ra: float,
+    dec: float,
+    rotation: float,
+    tile_bit: str = "",
+    filters_bit: str = "",
+) -> str:
+    """Full Live Chat announcement. The start must stay visible on Windows and phones."""
+    return (
+        f"Framing lock v{version} (suggested settings, not a command): {field} · "
+        f"RA {ra:.3f}° Dec {dec:+.3f}° · rotation {rotation:.1f}°.{tile_bit}{filters_bit} "
+        "The ASIAIR stays read-only."
+    )
 
 
 def shared_sites(db: Session, party: Party) -> list[tuple[float, float]]:

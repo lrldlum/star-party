@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, plural, sessionDataLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
+import { lastRejectLine } from "./rejectReasons";
+import { RejectedFramesList } from "./RejectedFrames";
 import { font } from "./theme";
 
 const T = {
@@ -88,6 +90,7 @@ export function DashboardPanel({
         <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
         <StatLine icon="▣" k="Accepted Frames" v={String(view.accepted)} />
         <StatLine icon="✕" k="Rejected" v={`${view.rejected} (${rejectedPct}%)`} />
+        {(view.lastRejectReason || lastRejectLine(view.rejections)) ? <Text testID="last-reject-reason" style={styles.muted}>{view.lastRejectReason || lastRejectLine(view.rejections)}</Text> : null}
         <StatLine icon="☺" k="Active Rigs" v={`${view.activeCount} / ${view.rigCount}`} />
         <StatLine icon="▭" k="Session Data" v={sessionData} testID="joiner-storage" />
       </View>

@@ -57,6 +57,8 @@ import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
+import { UncalibratedBadge, UncalibratedHelp } from "../../src/UncalibratedHelp";
+import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
 
 const POLL_MS = 3000;
 
@@ -135,6 +137,7 @@ function PhonePartyRoom() {
   const [compareOn, setCompareOn] = useState(false);
   const [myBoard, setMyBoard] = useState<{ rank: number; points: number } | null>(null);
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
+  const [uncalOpen, setUncalOpen] = useState(false);
 
   const zoomScale = useSharedValue(1);
   const chromeSV = useSharedValue(1);
@@ -555,7 +558,11 @@ function PhonePartyRoom() {
                     <View style={styles.calBarDot} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.calBarText} numberOfLines={1} testID="live-cal-t1">{calBarT1}</Text>
-                      <Text style={styles.calBarSub} numberOfLines={1} testID="live-cal-t2">{calBarT2}</Text>
+                      {showsUncalibratedBadge(myBadges.map((b) => b.label)) ? (
+                        <UncalibratedBadge onPress={() => setUncalOpen(true)} />
+                      ) : (
+                        <Text style={styles.calBarSub} numberOfLines={1} testID="live-cal-t2">{calBarT2}</Text>
+                      )}
                     </View>
                     <Pressable style={styles.calBtn} onPress={() => setCalOpen(true)} testID="live-cal-btn" accessibilityRole="button" accessibilityLabel="Add calibration frames">
                       <Icon name="plus" size={13} color={colors.acc} /><Text style={styles.calBtnText}>Calibration</Text>
@@ -639,8 +646,10 @@ function PhonePartyRoom() {
           tab="frames"
           onTabChange={setLiveTab}
           chat={chat}
+          rejected={stack?.frame_notices || telemetry?.rejections || []}
         />
       )}
+      <UncalibratedHelp visible={uncalOpen} onClose={() => setUncalOpen(false)} onAdd={() => { setUncalOpen(false); setCalOpen(true); }} />
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
 
@@ -762,7 +771,11 @@ function PhonePartyRoom() {
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={styles.cardTitle}>Add calibration frames</Text>
                             <View style={{ flexDirection: "row", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
-                              {myBadges.map((b) => <Text key={b.label} style={[styles.calBadge, b.tone === "ok" ? styles.calOk : b.tone === "warn" ? styles.calWarn : styles.calMuted]}>{b.tone === "warn" ? "⚠ " : ""}{b.label}</Text>)}
+                              {myBadges.map((b) => b.label === "Uncalibrated" ? (
+                                <UncalibratedBadge key={b.label} onPress={() => { setToolsOpen(false); setUncalOpen(true); }} />
+                              ) : (
+                                <Text key={b.label} style={[styles.calBadge, b.tone === "ok" ? styles.calOk : b.tone === "warn" ? styles.calWarn : styles.calMuted]}>{b.tone === "warn" ? "⚠ " : ""}{b.label}</Text>
+                              ))}
                             </View>
                           </View>
                           <Icon name="chev" size={16} color={colors.ink3} />
