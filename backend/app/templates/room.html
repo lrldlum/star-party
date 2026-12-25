@@ -193,8 +193,9 @@ function paintActions() {
       parts.push(`<button class="btn ghost" id="leave" type="button">Leave party</button>`);
     }
   }
-  if (party.is_host && party.status === "live") {
-    parts.push(`<button class="btn ghost" id="end" type="button">End party</button>`);
+  const canClose = party.is_host || party.my_role === "co-host" || (party.rights && party.rights.end);
+  if (canClose && party.status !== "closed" && party.state !== "ended") {
+    parts.push(`<button class="btn ghost" id="end" type="button">Close party</button>`);
   }
   actions.innerHTML = parts.join(" ");
   const join = document.getElementById("join");
@@ -203,6 +204,7 @@ function paintActions() {
   if (leave) leave.onclick = leaveParty;
   const end = document.getElementById("end");
   if (end) end.onclick = async () => {
+    if (!window.confirm("Close this party? It leaves the live list and stops taking joins and subs. Stacks, frames, and member data stay.")) return;
     await fetch(`/api/parties/${partyId}/end`, {method: "POST"});
     location.href = "/parties";
   };

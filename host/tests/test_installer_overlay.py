@@ -41,7 +41,7 @@ def test_overlay_on_60bb9dd_runs_create_app(tmp_path):
     archive = subprocess.check_output(["git", "-C", str(REPO), "archive", BASE])
     subprocess.run(["tar", "-x", "-C", str(checkout)], input=archive, check=True)
     config = checkout / "config.json"
-    config.write_text('{"asiair":{"manual_host":"192.168.40.200"}}\n', encoding="utf-8")
+    config.write_text('{"asiair":{"manual_host":"192.168.77.200"}}\n', encoding="utf-8")
     kept = checkout / "data" / "spool" / "keep.txt"
     kept.parent.mkdir(parents=True)
     kept.write_text("keep", encoding="utf-8")
@@ -52,7 +52,7 @@ def test_overlay_on_60bb9dd_runs_create_app(tmp_path):
     assert (overlay / "app" / "backend" / "app" / "static" / "host" / "sky.html").is_file()
     assert not (overlay / "app" / "host" / "tests").exists()
     _apply(checkout, overlay)
-    assert "192.168.40.200" in config.read_text(encoding="utf-8")
+    assert "192.168.77.200" in config.read_text(encoding="utf-8")
     assert kept.read_text(encoding="utf-8") == "keep"
 
     script = textwrap.dedent(

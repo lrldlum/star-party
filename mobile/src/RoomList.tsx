@@ -34,8 +34,8 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Text style={st.name} numberOfLines={1}>{m.display_name}</Text>
                   <BortleChip bortle={m.bortle?.bortle} source={m.bortle?.source} size="sm" testID={`${testID}-bortle-${m.id}`} />
-                  {m.is_host ? <Text style={[st.tag, st.host]}>HOST</Text> : null}
-                  {m.id === meId ? <Text style={[st.tag, st.you]}>YOU</Text> : null}
+                  {m.is_host ? <Text style={[st.tag, st.host]} numberOfLines={1}>HOST</Text> : null}
+                  {m.id === meId ? <Text style={[st.tag, st.you]} numberOfLines={1}>YOU</Text> : null}
                 </View>
                 <Text style={st.gear} numberOfLines={1}>{gearLine(m.rig)}</Text>
               </View>
@@ -55,14 +55,14 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
 }
 
 const st = StyleSheet.create({
-  label: { color: colors.ink3, fontFamily: font.b, fontSize: 11.5, letterSpacing: 1.15, marginBottom: 6 },
+  label: { color: "#C5D0DE", fontFamily: font.b, fontSize: 12, letterSpacing: 1.15, marginBottom: 6 },
   box: { borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, minHeight: 56, borderBottomWidth: 1, borderBottomColor: colors.line },
-  name: { color: colors.ink, fontFamily: font.b, fontSize: 15, flexShrink: 1 },
+  name: { color: colors.ink, fontFamily: font.b, fontSize: 15, flex: 1, flexShrink: 1, minWidth: 0 },
   gear: { color: colors.ink2, fontFamily: font.r, fontSize: 13 },
-  tag: { fontFamily: font.b, fontSize: 10.5, letterSpacing: 0.8, paddingHorizontal: 5, borderRadius: 5, borderWidth: 1, overflow: "hidden" },
-  host: { color: colors.pri, borderColor: "rgba(100,77,196,0.6)" },
-  you: { color: colors.acc, borderColor: "rgba(61,130,115,0.6)" },
+  tag: { fontFamily: font.b, fontSize: 12, letterSpacing: 0.8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, borderWidth: 1, overflow: "hidden", flexShrink: 0 },
+  host: { color: "#F2F6FC", borderColor: "rgba(34,211,216,0.7)" },
+  you: { color: "#9BE7C4", borderColor: "rgba(155,231,196,0.7)" },
   badge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, overflow: "hidden" },
   ok: { color: colors.acc, backgroundColor: colors.accBg },
   warn: { color: colors.warn, backgroundColor: colors.warnBg },

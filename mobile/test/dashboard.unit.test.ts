@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { dashboardState, rigOpacity, storageForRole, uploadText, type TelemetryPayload } from "../src/dashboardModel";
+import { dashboardState, exposureLine, formatChatTime, goalFields, goalLabel, liveTimeLabel, rigOpacity, rigTitle, sessionDataLabel, storageForRole, uploadText, type TelemetryPayload } from "../src/dashboardModel";
 
 const NOW = new Date("2026-12-06T20:00:00Z");
 
@@ -50,6 +50,30 @@ test("rig rows keep imaging, uploading, idle and offline, with the approved opac
   assert.equal(byName.Jenna.status, "idle");
   assert.equal(byName.Jenna.opacity, 0.85);
   assert.equal(view.countsLabel, "2 imaging · 2 uploading · 1 idle · 1 offline");
+  const cloudy = dashboardState(payload([rig({ name: "Ridge", status: "clouds" }), rig({ name: "Unknown", status: "paused" })]), "host", NOW);
+  const cloudyByName = Object.fromEntries(cloudy.rigs.map((row) => [row.name, row]));
+  assert.equal(cloudyByName.Ridge.status, "clouds");
+  assert.equal(cloudyByName.Unknown.status, "offline");
+});
+
+test("filter goals sum across rigs and the percent is integrated over that sum", () => {
+  const view = dashboardState({
+    party: { name: "Orion", target: "NGC 2244", live: true },
+    live: true,
+    array: [rig({ name: "North", status: "imaging" })],
+    members: [],
+    totals: { online: 1, array_size: 1, integration_hours: 1.5, accept_rate: 1, frames_accepted: 16, frames_rejected: 0, frames_received: 16, by_filter: { L: { integration_s: 5400, frames_accepted: 16 }, Ha: { integration_s: 1200, frames_accepted: 4 } } },
+    filter_goals: [{ member_id: "1", goals: { L: 4 } }, { member_id: "2", goals: { L: 2 } }],
+    preview: { version: 1, age_s: 1 },
+    storage: null,
+  }, "host", NOW);
+  const byName = Object.fromEntries(view.filters.map((row) => [row.name, row]));
+  assert.equal(byName.L.goalHours, 6);
+  assert.equal(byName.L.hoursNumber, 1.5);
+  assert.equal(byName.L.percent, 0.25);
+  assert.equal(byName.Ha.goalHours, null);
+  assert.equal(byName.Ha.percent, null);
+  assert.equal(byName.L.percent, byName.L.hoursNumber / (byName.L.goalHours || 1));
 });
 
 test("an empty party shows dashes and the v5 empty line", () => {
@@ -101,4 +125,76 @@ test("Dashboard is the first Live View tab and Histogram sits in the more menu",
   assert.match(room, /<LiveTabs/);
   assert.doesNotMatch(room, /testID="tab-chat"/);
   assert.doesNotMatch(room, /live-tab-histogram/);
+});
+
+test("the desktop shell keeps the a54ac1c Frames layout and the phone uses PhoneImmersive", () => {
+  const room = fs.readFileSync(path.join(__dirname, "../app/party/[id].tsx"), "utf8");
+  const windows = fs.readFileSync(path.join(__dirname, "../src/StarboardLive.tsx"), "utf8");
+  assert.match(room, /isDesktopHostShell\(\) && Platform\.OS === "web"/);
+  assert.match(room, /<StarboardLive partyId=/);
+  const desktop = room.slice(room.indexOf("desktopShell ? ("), room.indexOf("<PhoneImmersive"));
+  assert.ok(desktop.length > 0, "desktop Frames branch is missing");
+  assert.match(desktop, /\{stage\}/);
+  assert.match(desktop, /\{chat\}/);
+  assert.match(desktop, /\{topBar\}/);
+  assert.match(desktop, /<LiveTabs tab=\{liveTab\}/);
+  assert.doesNotMatch(desktop, /PhoneImmersive/);
+  assert.match(room, /<ZoomableLiveImage\b/);
+  assert.doesNotMatch(windows, /PhoneImmersive|DashboardPanel/);
+  assert.match(windows, /data-testid="live-tab-frames"/);
+  assert.match(windows, /data-testid="live-stage"/);
+});
+
+test("a member with two rigs keeps separate goals and each row shows x / goal", () => {
+  const view = dashboardState({
+    party: { name: "Orion", target: "NGC 2244", live: true, created_at: "2026-12-16T01:00:00Z" },
+    live: true,
+    array: [
+      { member_id: "1", rig_id: "11", rig_name: "North pier", name: "Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 1.1, last_frame_at: "2026-12-06T19:58:12Z" },
+      { member_id: "1", rig_id: "12", rig_name: "Deck OSC", name: "Host", host: true, status: "imaging", filter: "OSC / no filter", exposure_s: 240, hours_accepted: 0.5, last_frame_at: "2026-12-06T19:56:00Z" },
+    ],
+    members: [{ member_id: "1", hours_accepted: 1.6 }],
+    totals: { online: 2, array_size: 2, integration_hours: 1.6, frames_accepted: 8, frames_rejected: 0, frames_received: 8, by_filter: { L: { integration_s: 3960 }, "OSC / no filter": { integration_s: 1800 } } },
+    filter_goals: [{ rig_id: "11", goals: { L: 4 } }, { rig_id: "12", goals: { "OSC / no filter": 2 } }],
+    preview: { version: 1, age_s: 1 },
+    storage: { used_bytes: 8.6 * 1024 ** 3, free_bytes: 40 * 1024 ** 3 },
+  }, "host", NOW);
+  assert.equal(rigTitle({ name: "Host", rig_name: "North pier" }), "North pier");
+  assert.equal(view.rigs[0].integrationText, "1.1 hr / 4.0 hr · 28%");
+  assert.equal(view.rigs[1].name, "Deck OSC");
+  assert.equal(view.rigs[1].integrationText, "0.5 hr / 2.0 hr · 25%");
+  assert.equal(view.filters.find((row) => row.name === "L")?.goalHours, 4);
+  assert.equal(view.filters.find((row) => row.name === "OSC / no filter")?.goalHours, 2);
+  assert.match(view.rigs[0].exposureLine, /^L 180 s \(\d+:\d{2}\)$/);
+  assert.match(exposureLine(null, 240, "2026-12-06T19:56:00Z", NOW, "imaging"), /^OSC \/ no filter 240 s /);
+});
+
+test("each rig's goal form lists only that rig's filters", () => {
+  assert.deepEqual(goalFields(["L"], []), ["L"]);
+  assert.deepEqual(goalFields(["OSC / no filter"], ["Ha"]), ["OSC / no filter", "Ha"]);
+  assert.deepEqual(goalFields(["L"], []), ["L"]);
+  const osc = goalFields(["OSC / no filter"]);
+  const mono = goalFields(["L", "Ha"]);
+  assert.equal(osc.includes("L"), false);
+  assert.equal(mono.includes("OSC / no filter"), false);
+  assert.deepEqual(goalLabel("OSC / no filter"), { text: "OSC", title: "OSC / no filter" });
+  assert.deepEqual(goalLabel("Ha"), { text: "Ha" });
+});
+
+test("live time and session data stay filled while the party is live", () => {
+  assert.equal(liveTimeLabel("2026-12-06T17:12:00Z", NOW, true), "2h 48m");
+  assert.equal(liveTimeLabel(undefined, NOW, true), "0m");
+  assert.equal(liveTimeLabel(undefined, NOW, false), "—");
+  assert.equal(sessionDataLabel(8.6, null, true), "8.6 GB");
+  assert.equal(sessionDataLabel(null, null, true), "—");
+  assert.equal(sessionDataLabel(null, "Host PC · 40 GB free of 48 GB", true), "Host PC · 40 GB free of 48 GB");
+  assert.equal(sessionDataLabel(null, null, false), "—");
+  const closed = dashboardState(payload([rig({ name: "Amy", status: "uploading" })]), "host", NOW, { closed: true });
+  assert.equal(closed.rigs[0].status, "idle");
+});
+
+test("chat stamps a UTC message in the viewer's zone", () => {
+  const stamp = formatChatTime("2026-12-16T04:35:00", "America/New_York");
+  assert.match(stamp, /11:35/);
+  assert.match(stamp, /PM/);
 });

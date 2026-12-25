@@ -119,7 +119,7 @@ More: [Getting started](docs/GETTING_STARTED.md), [host app](host/README.md), [W
 - **Seeing and transparency:** [7Timer!](https://7timer.info/) (non-commercial use). The forecast is free in the app for that reason.
 - **Light pollution estimate:** [Natural Earth](https://www.naturalearthdata.com/) populated places (public domain).
 - **Moon, sun and target altitude:** [astropy](https://www.astropy.org/).
-- **Object catalog:** CDS/SIMBAD (ODbL 1.0). *This research has made use of the SIMBAD database, operated at CDS, Strasbourg, France* (Wenger et al. 2000, A&AS 143, 9).
+- **Object catalog:** NGC and IC from [OpenNGC](https://github.com/mattiaverga/OpenNGC) (CC BY-SA 4.0). Sharpless, Barnard, LDN, LBN, vdB, Melotte, Collinder, Arp, Hickson, Abell and named aliases from CDS/SIMBAD (ODbL 1.0). *This research has made use of the SIMBAD database, operated at CDS, Strasbourg, France* (Wenger et al. 2000, A&AS 143, 9). Details in [backend/app/pipeline/CATALOG.md](backend/app/pipeline/CATALOG.md).
 
 Terms, limits and what is not used are in [docs/sky_data_licenses.md](docs/sky_data_licenses.md).
 

@@ -1,20 +1,22 @@
-// Masters & Library: finished stacks and master frames from past (and tonight's) sessions, apart from the
-// party list. Segmented Stacks | Masters, grouped by session date, each row with a thumb and share.
+// Masters & Library: finished stacks and master frames from past (and tonight's) sessions.
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { getServer, getToken } from "../src/api";
 import { getLibrary, type LibraryMaster, type LibraryStack, type TargetMasterRow } from "../src/parties";
-import { duration, groupByDay } from "../src/libraryUtils";
-import { MASTER_KIND_CHIP, MASTER_KIND_LABEL, sortMasters } from "../src/calibrationStatus";
-import { colors, font } from "../src/theme";
-import { withV5 } from "../src/v5/withV5";
+import { dedupeRigNames, duration } from "../src/libraryUtils";
+import { MASTER_KIND_LABEL, sortMasters } from "../src/calibrationStatus";
+import { font } from "../src/theme";
+import { isDesktopHostShell } from "../src/hosting";
+import { StarboardLibrary } from "../src/StarboardLibrary";
+import { phone, phoneType } from "../src/phoneTokens";
+import { cardArt, cardArtKey } from "../src/v5/art";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
 
-function Library() {
+function PhoneLibrary() {
   const router = useRouter();
   const [tab, setTab] = useState<"stacks" | "masters">("stacks");
   const [lib, setLib] = useState<Lib | null>(null);
@@ -52,102 +54,143 @@ function Library() {
 
   const empty = lib && (tab === "stacks" ? !lib.stacks.length : !lib.masters.length && !lib.target_masters.length);
   return (
-    <ScrollView style={st.screen} contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
-      <Text style={st.kicker}>YOUR SESSIONS</Text>
+    <View style={st.screen} testID="phone-library">
+    <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 16, paddingBottom: 28 }}>
       <Text style={st.title} accessibilityRole="header">Library</Text>
+      <Text style={st.body}>Finished stacks and master frames from your sessions.</Text>
       <View style={st.seg} accessibilityRole="tablist">
         {(["stacks", "masters"] as const).map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} style={[st.segBtn, tab === t && st.segOn]} accessibilityRole="tab"
             accessibilityState={{ selected: tab === t }} testID={`lib-tab-${t}`}>
-            <Text style={[st.segText, tab === t && st.segTextOn]}>{t === "stacks" ? "☆ Stacks" : "≋ Masters"}</Text>
+            <Text style={[st.segText, tab === t && st.segTextOn]}>{t === "stacks" ? "Stacks" : "Masters"}</Text>
           </Pressable>
         ))}
       </View>
-      {lib === null ? <Text style={st.muted}>Loading…</Text> : null}
+      {lib === null ? <Text style={st.body}>Loading library…</Text> : null}
       {error ? <Text style={st.err}>{error}</Text> : null}
-      {empty ? <Text style={[st.muted, { marginTop: 24, textAlign: "center" }]} testID="library-empty">Finished stacks and master frames from past sessions show up here.</Text> : null}
-      {lib && tab === "stacks" ? groupByDay(lib.stacks).map((g) => (
-        <View key={g.day}>
-          <Text style={st.day}>{g.day}</Text>
-          {g.rows.map((r: LibraryStack) => (
-            <Row key={r.stack_id} thumb={thumb(r.thumb_url)} testID={`lib-stack-${r.stack_id}`}
-              title={r.target || r.party_name} sub={`${r.party_name}${r.rigs ? ` · ${r.rigs} ${r.rigs === 1 ? "rig" : "rigs"}` : ""}`}
-              meta={`${duration(r.integration_s)} · ${r.subs} subs`}
-              onOpen={r.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(r.party_id) } }) : undefined}
-              onShare={r.share_url ? () => shareFile(r.stack_id, r.share_url!, `${(r.target || "stack").replace(/[^\w.-]+/g, "_")}_${r.stack_id}.jpg`, "image/jpeg") : undefined}
-              busy={busy === r.stack_id} />
-          ))}
+      {empty ? (
+        <View style={st.empty} testID="library-empty">
+          <Text style={st.section}>{tab === "stacks" ? "No finished stacks yet" : "No masters yet"}</Text>
+          <Text style={st.body}>When a session finishes, its stack preview, integration time, and contributing rigs appear here.</Text>
         </View>
+      ) : null}
+      {lib && tab === "stacks" ? lib.stacks.map((r: LibraryStack) => (
+        <LibraryCard
+          key={r.stack_id}
+          testID={`lib-stack-${r.stack_id}`}
+          title={r.target || r.party_name}
+          artName={r.target || r.party_name}
+          thumb={thumb(r.thumb_url)}
+          date={r.date}
+          meta={`${duration(r.integration_s)} · ${r.subs} subs`}
+          rigs={r.rig_names?.length ? dedupeRigNames(r.rig_names).join(" · ") : `${r.rigs} contributing ${r.rigs === 1 ? "rig" : "rigs"}`}
+          onView={r.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(r.party_id) } }) : undefined}
+          onExport={r.share_url ? () => shareFile(r.stack_id, r.share_url!, `${(r.target || "stack").replace(/[^\w.-]+/g, "_")}_${r.stack_id}.jpg`, "image/jpeg") : undefined}
+          busy={busy === r.stack_id}
+        />
       )) : null}
       {lib && tab === "masters" ? (
         <>
-          {groupByDay(lib.masters).map((g) => (
-            <View key={g.day}>
-              <Text style={st.day}>{g.day}</Text>
-              {sortMasters(g.rows).map((m: LibraryMaster, i: number) => (
-                <Row key={`${m.stack_id}-${m.rig}-${m.kind}-${i}`} icon={MASTER_KIND_CHIP[m.kind]} testID={`lib-master-${m.kind}`}
-                  title={MASTER_KIND_LABEL[m.kind]} sub={`${m.rig} · ${m.party_name}`}
-                  meta={m.frames ? `${m.frames} frames${m.exptime_s ? ` · ${m.exptime_s}s` : ""}` : m.exptime_s ? `${m.exptime_s}s` : "built"}
-                  onOpen={m.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(m.party_id) } }) : undefined} />
-              ))}
-            </View>
+          {sortMasters(lib.masters).map((m: LibraryMaster, i: number) => (
+            <LibraryCard
+              key={`${m.stack_id}-${m.rig}-${m.kind}-${i}`}
+              testID={`lib-master-${m.kind}`}
+              title={MASTER_KIND_LABEL[m.kind]}
+              artName={m.party_name}
+              thumb={thumb(m.thumb_url)}
+              date={m.date}
+              meta={m.frames ? `${m.frames} frames${m.exptime_s ? ` · ${m.exptime_s}s` : ""}` : m.exptime_s ? `${m.exptime_s}s` : "Master built"}
+              rigs={`${m.rig} · ${m.party_name}`}
+              onView={m.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(m.party_id) } }) : undefined}
+            />
           ))}
-          {lib.target_masters.length ? <Text style={st.day}>TARGET MASTERS</Text> : null}
           {lib.target_masters.map((t: TargetMasterRow) => (
-            <Row key={`${t.target_id}-${t.channel}`} thumb={thumb(t.thumb_url)} testID={`lib-target-${t.target_id}-${t.channel}`}
-              title={`${t.target ?? "Target"} · ${t.channel}`} sub={t.date ? new Date(t.date).toLocaleDateString() : ""}
+            <LibraryCard
+              key={`${t.target_id}-${t.channel}`}
+              testID={`lib-target-${t.target_id}-${t.channel}`}
+              title={`${t.target ?? "Target"} · ${t.channel}`}
+              artName={t.target || ""}
+              thumb={thumb(t.thumb_url)}
+              date={t.date}
               meta={`${duration(t.integration_s)} · ${t.subs} subs`}
-              onShare={t.fits_url ? () => shareFile(`${t.target_id}${t.channel}`, t.fits_url!, `${(t.target || "target").replace(/[^\w.-]+/g, "_")}_${t.channel}.fits`, "application/fits") : undefined}
-              busy={busy === `${t.target_id}${t.channel}`} />
+              rigs="Target master"
+              onExport={t.fits_url ? () => shareFile(`${t.target_id}${t.channel}`, t.fits_url!, `${(t.target || "target").replace(/[^\w.-]+/g, "_")}_${t.channel}.fits`, "application/fits") : undefined}
+              busy={busy === `${t.target_id}${t.channel}`}
+            />
           ))}
         </>
       ) : null}
     </ScrollView>
+    </View>
   );
 }
 
-function Row({ thumb, icon, title, sub, meta, onOpen, onShare, busy, testID }: {
-  thumb?: { uri: string; headers?: Record<string, string> } | null; icon?: string; title: string; sub: string; meta: string;
-  onOpen?: () => void; onShare?: () => void; busy?: boolean; testID?: string;
+function LibraryCard({
+  title, artName, thumb, date, meta, rigs, onView, onExport, busy, testID,
+}: {
+  title: string;
+  artName: string;
+  thumb?: { uri: string; headers?: Record<string, string> } | null;
+  date: string | null;
+  meta: string;
+  rigs: string;
+  onView?: () => void;
+  onExport?: () => void;
+  busy?: boolean;
+  testID?: string;
 }) {
+  const art = cardArt[cardArtKey(artName, title)];
   return (
-    <Pressable style={st.row} onPress={onOpen} disabled={!onOpen} testID={testID} accessibilityRole="button">
+    <View style={st.card} testID={testID}>
       <View style={st.thumb}>
-        {thumb ? <Image source={thumb} style={{ width: 62, height: 62 }} resizeMode="cover" /> : <Text style={st.thumbIcon}>{icon ?? "✦"}</Text>}
+        {thumb ? <Image source={thumb} style={st.thumbImg} resizeMode="cover" /> : <Image source={art} style={st.thumbImg} resizeMode="cover" />}
       </View>
-      <View style={{ flex: 1 }}>
-        <Text style={st.rowTitle} numberOfLines={1}>{title}</Text>
-        <Text style={st.muted} numberOfLines={1}>{sub}</Text>
-        <Text style={st.muted}>{meta}</Text>
+      <View style={st.cardBody}>
+        <Text style={st.cardTitle}>{title}</Text>
+        <Text style={st.body}>{date ? new Date(date).toLocaleString() : "Date unavailable"}</Text>
+        <Text style={st.body}>{meta}</Text>
+        <Text style={st.body}>{rigs}</Text>
+        <View style={st.actions}>
+          {onView ? (
+            <Pressable style={st.secondary} onPress={onView} accessibilityRole="button" testID={testID ? `${testID}-view` : undefined}>
+              <Text style={st.secondaryText}>View</Text>
+            </Pressable>
+          ) : null}
+          {onExport ? (
+            <Pressable style={st.primary} onPress={onExport} disabled={busy} accessibilityRole="button" testID={testID ? `${testID}-export` : undefined}>
+              <Text style={st.primaryText}>{busy ? "…" : "Export"}</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
-      {onShare ? (
-        <Pressable style={st.share} onPress={onShare} disabled={busy} accessibilityLabel={`Share ${title}`} testID={testID ? `${testID}-share` : undefined} hitSlop={6}>
-          <Text style={st.shareIcon}>{busy ? "…" : "⇪"}</Text>
-        </Pressable>
-      ) : onOpen ? <Text style={st.chev}>›</Text> : null}
-    </Pressable>
+    </View>
   );
 }
 
 const st = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "transparent" },
-  kicker: { color: colors.amber, letterSpacing: 1.4, fontSize: 12, fontFamily: font.xb },
-  title: { color: colors.ink, fontSize: 30, fontFamily: font.xb, marginBottom: 12 },
-  seg: { flexDirection: "row", backgroundColor: colors.glass2, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 4, marginBottom: 8 },
+  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
+  title: { color: phone.ink, ...phoneType.heading, fontFamily: font.b, marginBottom: 6 },
+  section: { color: phone.ink, ...phoneType.section, fontFamily: font.b },
+  body: { color: phone.body, ...phoneType.body, fontFamily: font.r },
+  seg: { flexDirection: "row", backgroundColor: phone.surface, borderRadius: 14, borderWidth: 1, borderColor: phone.line, padding: 4, marginTop: 12, marginBottom: 14 },
   segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: colors.glass2, borderWidth: 1, borderColor: colors.line },
-  segText: { color: colors.muted, fontFamily: font.b, fontSize: 16 },
-  segTextOn: { fontFamily: font.r, color: colors.ink },
-  day: { color: colors.muted, fontFamily: font.xb, letterSpacing: 1, fontSize: 13, marginTop: 18, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.line },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
-  thumb: { width: 62, height: 62, borderRadius: 16, overflow: "hidden", backgroundColor: colors.glass2, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
-  thumbIcon: { color: colors.teal, fontSize: 22, fontFamily: font.xb },
-  rowTitle: { color: colors.ink, fontFamily: font.b, fontSize: 17 },
-  muted: { fontFamily: font.r, color: colors.muted, marginTop: 1 },
-  share: { width: 48, height: 48, borderRadius: 16, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.glass2 },
-  shareIcon: { fontFamily: font.r, color: colors.teal, fontSize: 20 },
-  chev: { fontFamily: font.r, color: colors.muted, fontSize: 22 },
-  err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
+  segOn: { backgroundColor: phone.raised, borderWidth: 1, borderColor: phone.teal },
+  segText: { color: phone.muted, fontFamily: font.b, fontSize: 16 },
+  segTextOn: { color: phone.ink },
+  empty: { backgroundColor: phone.surface, borderRadius: 16, borderWidth: 1, borderColor: phone.line, padding: 16, gap: 8, marginTop: 8 },
+  card: { backgroundColor: phone.surface, borderRadius: 16, borderWidth: 1, borderColor: phone.line, overflow: "hidden", marginBottom: 14 },
+  thumb: { height: 168, backgroundColor: phone.raised },
+  thumbImg: { width: "100%", height: "100%" },
+  cardBody: { padding: 16, gap: 6 },
+  cardTitle: { color: phone.ink, fontFamily: font.b, ...phoneType.section },
+  actions: { flexDirection: "row", gap: 10, marginTop: 8 },
+  primary: { minHeight: 48, minWidth: 96, paddingHorizontal: 16, borderRadius: 12, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
+  primaryText: { color: phone.canvas, fontFamily: font.b, fontSize: 16 },
+  secondary: { minHeight: 48, minWidth: 88, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: phone.teal, alignItems: "center", justifyContent: "center" },
+  secondaryText: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
+  err: { fontFamily: font.r, color: "#FF8A7A", marginTop: 8, fontSize: 15 },
 });
 
-export default withV5(Library, { art: "app" });
+export default function LibraryScreen() {
+  return isDesktopHostShell() ? <StarboardLibrary /> : <PhoneLibrary />;
+}

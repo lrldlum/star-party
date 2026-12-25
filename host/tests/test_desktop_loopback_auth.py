@@ -91,7 +91,7 @@ def test_install_secret_is_refused_off_the_machine(tmp_path, monkeypatch):
     assert "token" not in tunneled.text
     assert client.host_key not in tunneled.text
 
-    off = TestClient(client.app, base_url=f"http://127.0.0.1:{PORT}", client=("192.168.40.50", 4450))
+    off = TestClient(client.app, base_url=f"http://127.0.0.1:{PORT}", client=("192.168.77.50", 4450))
     lan = off.post("/api/auth/desktop", json={}, headers=_secret_headers())
     assert lan.status_code == 403
     assert "token" not in lan.text
@@ -127,7 +127,7 @@ def test_install_secret_does_not_connect_asiair_off_the_machine(tmp_path, monkey
     assert tunneled.status_code == 403
     assert client.host_key not in tunneled.text
 
-    off = TestClient(client.app, base_url=f"http://127.0.0.1:{PORT}", client=("192.168.40.50", 4450))
+    off = TestClient(client.app, base_url=f"http://127.0.0.1:{PORT}", client=("192.168.77.50", 4450))
     lan = off.post("/host/api/asiair/connect", json={}, headers=_secret_headers())
     assert lan.status_code in {401, 403}
     assert client.host_key not in lan.text

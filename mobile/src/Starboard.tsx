@@ -9,7 +9,8 @@ import { webStorageKey } from "./storage/webProfile";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
-  { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|tonight|sky|sky-checker|capture)(\/|$)/ },
+  { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|tonight|capture)(\/|$)/ },
+  { path: "/sky", label: "Sky", icon: "sky", match: /^\/(sky|sky-checker)(\/|$)/ },
   { path: "/asiair", label: "My Equipment", icon: "scope", match: /^\/(asiair|profile\/rig)(\/|$)/ },
   { path: "/library", label: "Library", icon: "library", match: /^\/(library|master)(\/|$)/ },
   { path: "/profile", label: "Profile", icon: "profile", match: /^\/profile(\/|$)/ },
@@ -25,6 +26,7 @@ const icons = {
   profile: "M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2zM16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   fields: "M3 3h18v18H3zM3 12h18M12 3v18",
   settings: "M10 3h4l.7 2.5 2.4 1.4 2.6-.7 2 3.5-1.8 1.9v2.8l1.8 1.9-2 3.5-2.6-.7-2.4 1.4-.7 2.5h-4l-.7-2.5-2.4-1.4-2.6.7-2-3.5 1.8-1.9v-2.8L2.3 9.7l2-3.5 2.6.7 2.4-1.4zM15 13a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
+  sky: "M12 3v2M12 19v2M3 12H5M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
 };
 
 function Symbol({ name }: { name: keyof typeof icons }) {
@@ -32,7 +34,15 @@ function Symbol({ name }: { name: keyof typeof icons }) {
 }
 
 function Brand() {
-  return <div className="sb-brand"><img src={assetRoot + "M51_thumb.png"} alt="" /><strong>Star Party</strong></div>;
+  return (
+    <div className="sb-brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="13" />
+        <path d="M16 5.5 18.2 12h6.8l-5.5 4 2.1 6.5L16 18.6l-5.6 3.9 2.1-6.5-5.5-4h6.8z" />
+      </svg>
+      <strong>Star Party</strong>
+    </div>
+  );
 }
 
 export function StarboardNav() {
@@ -40,6 +50,32 @@ export function StarboardNav() {
   const standalone = path === "/login" || path === "/signup";
   const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
+  const partyLive = /^\/party\/(?!create|join|vote|settings|masters|compare|leaderboard|score)[^/]+$/.test(path);
+  if (partyLive && !standalone) {
+    const top = [
+      { path: "/", label: "Home", icon: "home" as const },
+      { path: "/party", label: "Star Parties", icon: "users" as const },
+      { path: "/sky", label: "Sky", icon: "sky" as const },
+      { path: "/asiair", label: "Equipment", icon: "scope" as const },
+      { path: "/library", label: "Library", icon: "library" as const },
+      { path: "/fields", label: "Fields", icon: "fields" as const },
+    ];
+    return (
+      <header className="sb-topnav" data-testid="desktop-topnav">
+        <Brand />
+        <nav className="sb-topnav-items" aria-label="Star Party">
+          {top.map((item) => (
+            <Link key={item.path} href={item.path} asChild>
+              <a aria-current={item.path === "/party" ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
+            </Link>
+          ))}
+        </nav>
+        <Link href="/profile" asChild>
+          <a className="sb-avatar" aria-label="Profile"><Symbol name="profile" /></a>
+        </Link>
+      </header>
+    );
+  }
   return (
     <>
       {surface && <span className="sb-active-surface" hidden />}

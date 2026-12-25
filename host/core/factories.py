@@ -28,9 +28,13 @@ def load_asiair(
         return StubAsiairSource()
     try:
         create_source = _import_asiair()
-        return create_source(
+        source = create_source(
             (config or {}).get("asiair") or {}, platform, Path(data_dir), Path(root)
         )
+        from host.asiair.locate_live import attach_locator
+
+        attach_locator(source)
+        return source
     except (ImportError, NotImplementedError) as exc:
         log.error(
             "ASIAIR library did not load (%s: %s). Star Party will not pull frames.",
@@ -49,8 +53,49 @@ def autostart_desktop_asiair(state) -> bool:
     start = getattr(sink, "start", None)
     if callable(start):
         start()
-    state.asiair.start(sink, manual_host=block.get("manual_host"))
+    state.asiair.start(sink, manual_host=block.get("manual_host") or remembered_asiair_host(state))
     return True
+
+
+def remembered_asiair_host(state) -> str | None:
+    """The address My Equipment last verified, so the puller tries it before a full search."""
+    root = getattr(state, "root", None)
+    if root is None:
+        return None
+    try:
+        from host.asiair.windows_equipment import last_device
+
+        device = last_device(root)
+    except Exception:
+        return None
+    return device["host"] if device else None
+
+
+def point_puller_at(state, host: str) -> str:
+    """After My Equipment verifies an ASIAIR, make the frame puller use it.
+
+    Returns "started", "retargeted", "switching" (connected to a different ASIAIR; it moves at the next
+    idle point, never mid-frame), "kept" (already on this device), "busy" (no worker could be started)
+    or "off". Success is only reported while a worker is alive.
+    """
+    block = (getattr(state, "config", None) or {}).get("asiair") or {}
+    if block.get("enabled") is False:
+        return "off"
+    source = state.asiair
+    sink = getattr(state, "frame_sink", None)
+    start = getattr(sink, "start", None)
+    if callable(start):
+        start()
+    retarget = getattr(source, "retarget", None)
+    if callable(retarget):
+        result = retarget(host)
+        if result != "stopped":
+            return result
+    source.start(sink, manual_host=host)
+    running = getattr(source, "is_running", None)
+    if callable(running) and not running():
+        return "busy"
+    return "started"
 
 
 def load_network(config: dict, platform, port: int, *, stubs: bool = False):

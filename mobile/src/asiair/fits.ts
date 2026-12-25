@@ -39,6 +39,11 @@ export function parseFitsHeader(bytes: Uint8Array): FitsHeader {
 export type SubMeta = {
   exptime?: number;
   gain?: number;
+  offset?: number;
+  binning?: number;
+  ybin?: number;
+  width?: number;
+  height?: number;
   filter?: string;
   ccdTemp?: number;
   dateObs?: string;
@@ -53,6 +58,11 @@ export function subMeta(cards: Record<string, string | number | boolean>): SubMe
   return {
     exptime: num("EXPTIME") ?? num("EXPOSURE"),
     gain: num("GAIN"),
+    offset: num("OFFSET"),
+    binning: num("XBINNING"),
+    ybin: num("YBINNING") ?? num("XBINNING"),
+    width: num("NAXIS1"),
+    height: num("NAXIS2"),
     filter: str("FILTER"),
     ccdTemp: num("CCD-TEMP") ?? num("SET-TEMP"),
     dateObs: str("DATE-OBS"),

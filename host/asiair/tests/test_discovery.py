@@ -32,7 +32,7 @@ def test_manual_only_probes_the_typed_address_and_nothing_else():
         _env(
             transport,
             ssid="ASIAIR_123",
-            local_ips=["192.168.40.170"],
+            local_ips=["192.168.77.170"],
             manual_host="192.168.1.40",
             manual_only=True,
             mdns_names=["asiair.local"],

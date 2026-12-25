@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -13,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
+from host.core.local_paths import local_error, local_path
 from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable, SinkStatus
 
 log = logging.getLogger("stacktogether.host")
@@ -61,8 +63,6 @@ def _origin_from_spool_name(filename: str) -> tuple[str | None, str]:
 
 def _temporary_capacity(exc: BaseException) -> bool:
     """A full file table or a full disk. The spool file stays until the frame stacks."""
-    import errno
-
     if isinstance(exc, OSError) and getattr(exc, "errno", None) in {errno.EMFILE, errno.ENFILE, errno.ENOSPC}:
         return True
     text = str(exc).lower()
@@ -116,12 +116,14 @@ class LocalIngest:
             self._upload(self.stack_id, self.member, frame)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
-            detail = str(getattr(exc, "detail", exc))
+            detail = local_error(exc, frame.local_path) if isinstance(exc, OSError) else str(getattr(exc, "detail", exc))
             self._status.uploading = 0
             self._status.failed += 1
             self._status.last_error = detail
             with self._gate:
                 self._busy.discard(frame.sha256)
+            if isinstance(exc, OSError):
+                raise SinkRetryable(detail, retry_after_s=2.0) from exc
             if _shutdown_error(exc) or status in _RETRY or status is None and _retryable_text(detail):
                 retry = 60.0 if status == 507 else None
                 header = getattr(exc, "headers", None) or {}
@@ -143,6 +145,9 @@ class LocalIngest:
         self._status.paused_reason = None
         return True
 
+
+# Shown on the Live page while pulled frames sit in the spool with no selected feed.
+FEED_HOLD_NOTICE = "Frames are waiting in the spool. No open party has the ASIAIR feed."
 
 # Two lights register at once, matching the async ingest workers. The pull thread only queues.
 _INGEST_WORKERS = 2
@@ -228,7 +233,7 @@ class HostIngest:
             self._enqueue_waiting_locked()
             if self._bind() is None:
                 self._waiting[owned.sha256] = owned
-                self._status.last_error = "Open a party so frames can be stacked."
+                self._status.last_error = FEED_HOLD_NOTICE
                 self._status.queued = len(self._waiting) + len(self._queue) + len(self._deferred)
                 self._wake.notify_all()
                 return
@@ -240,7 +245,7 @@ class HostIngest:
         if frame.sha256 in self._waiting:
             return
         party_root = getattr(self._state, "data_dir", None)
-        folder = (party_root or frame.local_path.parent) / "spool" / "held"
+        folder = local_path(party_root or frame.local_path.parent) / "spool" / "held"
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"{frame.sha256}.fits"
         if not dest.exists():
@@ -366,7 +371,7 @@ class HostIngest:
         if inner is None:
             with self._wake:
                 self._waiting[frame.sha256] = frame
-                self._status.last_error = "Open a party so frames can be stacked."
+                self._status.last_error = FEED_HOLD_NOTICE
                 self._wake.notify_all()
             return
         try:
@@ -383,7 +388,7 @@ class HostIngest:
             elapsed = now - started
             disk_full = "disk is full" in str(exc).lower() or exc.retry_after_s == 60.0
             if not (disk_full and self._disk_full_paused()) and elapsed >= _INGEST_GIVE_UP_S:
-                if disk_full or _temporary_capacity(exc):
+                if disk_full or isinstance(exc.__cause__, OSError) or _temporary_capacity(exc):
                     # Still temporary. Leave the spool file and try again later.
                     delay = exc.retry_after_s if exc.retry_after_s is not None else 30.0
                     self._defer(frame, min(30.0, delay))
@@ -453,7 +458,7 @@ class HostIngest:
 
     def _spool_dir(self) -> Path:
         root = getattr(self._state, "data_dir", None) or Path(".")
-        return Path(root) / "spool" / "queued"
+        return local_path(root) / "spool" / "queued"
 
     def _write_sidecar(self, dest: Path, frame: PulledFrame) -> None:
         payload = {
@@ -633,21 +638,27 @@ class HostIngest:
     def _own(self, frame: PulledFrame) -> PulledFrame:
         """Take the file before the pull deletes its spool. A rename on the same disk is the fast path."""
         root = getattr(self._state, "data_dir", None) or frame.local_path.parent
-        folder = Path(root) / "spool" / "queued"
+        folder = local_path(root) / "spool" / "queued"
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / _spooled_name(frame.sha256, frame.remote_key, frame.name)
-        src = frame.local_path
+        src = local_path(frame.local_path)
+        owned = replace(frame, local_path=dest)
+        # Publish metadata first. A failed write or rename leaves the verified
+        # download at its resumable path, including across a process restart.
+        self._write_sidecar(dest, owned)
         if src.resolve() != dest.resolve():
             if not dest.exists():
                 try:
                     os.replace(src, dest)
-                except OSError:
-                    shutil.copyfile(src, dest)
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV and getattr(exc, "winerror", None) != 17:
+                        raise
+                    partial = dest.with_name(dest.name + ".partial")
+                    shutil.copyfile(src, partial)
+                    os.replace(partial, dest)
                     src.unlink(missing_ok=True)
             else:
                 src.unlink(missing_ok=True)
-        owned = replace(frame, local_path=dest)
-        self._write_sidecar(dest, owned)
         self._drop_legacy_sidecar(src, dest)
         return owned
 
@@ -676,7 +687,38 @@ class HostIngest:
         if isinstance(party, dict) and party.get("stack_id"):
             party["subs"] = stack_accepted(str(party["stack_id"]))
 
+    def refresh_feed(self) -> None:
+        """Re-read the feed now. A party close does not wait for the next frame."""
+        self._refresh_feed()
+
+    def _refresh_feed(self) -> None:
+        """Re-read which party is open. A close or a new party applies on the next frame, no restart."""
+        store = getattr(getattr(self._state, "invites", None), "store", None)
+        resolve = getattr(store, "resolve_feed", None)
+        if not callable(resolve):
+            return
+        memory = self._state.party if isinstance(getattr(self._state, "party", None), dict) else None
+        try:
+            resolved = resolve(memory)
+        except Exception:
+            return
+        from host.core.invite_store import KEEP
+        if resolved is KEEP:
+            return
+        if isinstance(resolved, dict) and not resolved.get("stack_id") and isinstance(memory, dict):
+            if memory.get("id") == resolved.get("id") and memory.get("stack_id"):
+                resolved = {**resolved, "stack_id": memory.get("stack_id")}
+        if _same_party(memory, resolved if isinstance(resolved, dict) else None):
+            return
+        self._state.party = resolved if isinstance(resolved, dict) else None
+        try:
+            from host.core.app import _push_import
+            _push_import(self._state)
+        except Exception:
+            return
+
     def _bind(self) -> LocalIngest | None:
+        self._refresh_feed()
         party = getattr(self._state, "party", None)
         if not isinstance(party, dict) or party.get("status") == "closed":
             return None
@@ -688,6 +730,18 @@ class HostIngest:
         self._inner = LocalIngest(str(stack_id), _host_member())
         self._inner.start()
         return self._inner
+
+
+def _same_party(left, right) -> bool:
+    if left is None and right is None:
+        return True
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    return (
+        left.get("id") == right.get("id")
+        and left.get("status") == right.get("status")
+        and left.get("stack_id") == right.get("stack_id")
+    )
 
 
 _guest_frames = 0
@@ -752,6 +806,10 @@ def _engine_upload(stack_id: str, member: dict, frame: PulledFrame) -> None:
 
     import app.engine_routes as routes
 
+    # Bind host-pulled lights to the active profile rig while preserving the
+    # ASIAIR's existing stack-local rig key and calibration directory.
+    profile = routes.rig_snapshot_for(member, None)
+    who = {**member, "rig_profile": profile} if profile else member
     with open(frame.local_path, "rb") as handle:
         head = handle.read(80)
         handle.seek(0)
@@ -761,7 +819,7 @@ def _engine_upload(stack_id: str, member: dict, frame: PulledFrame) -> None:
             file=UploadFile(file=handle, filename=frame.name),
             rig=frame.rig or "default",
             rig_id=None,
-            who=member,
+            who=who,
             upload_id=frame.sha256,
             content_sha=frame.sha256,
             frame_type=frame.frame_type,

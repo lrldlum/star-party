@@ -2,23 +2,63 @@
 
 from __future__ import annotations
 
+import os
+import threading
+
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import party_end_cache
-from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, Target, User, Vote, utcnow
+from .models import Nomination, Notification, Party, PartyMember, PartyMessage, PartyMute, PartyReport, Target, User, Vote, utcnow
 from .pipeline.catalog import BRIGHT_OBJECTS
 from .pipeline.grouping import angular_separation_deg
 from .pipeline.naming import resolve_name
 from .pipeline.visibility import visibility
+
+
+def _publish_deferred_masters(party_id: int) -> None:
+    """The full master, PNG and TIFF are written when the night ends, not after every sub."""
+    try:
+        from .engine.live_accumulator import publish_deferred_masters
+
+        publish_deferred_masters(party_id)
+    except Exception:
+        pass
+
 
 MATCH_RADIUS_DEG = 0.7
 SUGGESTED = ("M42", "M45", "M31", "M1")
 RATE_LIMIT = 5
 RATE_WINDOW_SEC = 20
 _recent: dict[int, list[float]] = {}
+CLOSED_PARTY = "This party is over."
+
+
+def party_blocks_new_stack(party_id) -> str | None:
+    """A closed party does not get a new stack. None means create is allowed.
+
+    A missing party (legacy stacks, and tests that never wrote a row) is allowed.
+    A database that cannot be read is left alone so stack create without a party
+    database keeps working.
+    """
+    if party_id is None:
+        return None
+    try:
+        pid = int(party_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        from .db import session
+
+        with session() as db:
+            party = db.get(Party, pid)
+            if party is not None and party.status == "closed":
+                return CLOSED_PARTY
+    except Exception:
+        return None
+    return None
 
 
 def allow_chat(user_id: int, now: float | None = None) -> bool:
@@ -121,6 +161,76 @@ def resolve_target_spec(name: str | None, ra: float | None, dec: float | None) -
     return {"name": card["name"][:160], "ra": float(card["ra"]), "dec": float(card["dec"])}
 
 
+def target_guard_for(party_id: int) -> dict | None:
+    """The party's target and match radius, for the stack that will accept lights."""
+    from .db import session as open_session
+    from .models import Target
+    from .pipeline.target_match import radius_for_fov
+
+    db = open_session()
+    try:
+        party = db.get(Party, int(party_id))
+        if party is None:
+            return None
+        ra = dec = None
+        name = party.target_label
+        if party.target_id:
+            target = db.get(Target, party.target_id)
+            if target is not None:
+                ra, dec = target.center_ra, target.center_dec
+                name = name or target.name
+        if ra is None and name:
+            from .pipeline import targets
+
+            card = targets.resolve(str(name).split("·")[0])
+            if card is None:
+                card = targets.resolve(name)
+            if card:
+                ra, dec = card["ra"], card["dec"]
+                name = card["name"]
+        if ra is None:
+            return None
+        if party.target_match_radius_deg:
+            radius = float(party.target_match_radius_deg)
+            default = party.reference_fov_width is None
+        else:
+            radius, default = radius_for_fov(party.reference_fov_width, party.reference_fov_height)
+        return {
+            "name": (name or "the party target")[:160],
+            "ra": float(ra), "dec": float(dec), "radius_deg": round(radius, 4),
+            "default_radius": bool(default),
+        }
+    finally:
+        db.close()
+
+
+def stamp_party_stacks(party_id: int) -> None:
+    """Write the target guard onto every live stack for this party. Missing stacks are left alone."""
+    try:
+        guard = target_guard_for(party_id)
+        if not guard:
+            return
+        from .engine.session import StackSession
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.exists():
+            return
+        for directory in root.iterdir():
+            if not directory.is_dir() or not _ID.match(directory.name):
+                continue
+            try:
+                stack = StackSession(directory)
+            except Exception:
+                continue
+            if stack.m.get("party_id") != party_id:
+                continue
+            with stack._locked():
+                stack.m["target_guard"] = guard
+    except Exception:
+        return
+
+
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
                  vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None,
                  access: dict | None = None, discovery_radius_miles: int | None = None,
@@ -129,12 +239,17 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
 
+    from .pipeline.target_match import radius_for_fov
+
+    fov_w = reference_fov[0] if reference_fov else None
+    fov_h = reference_fov[1] if reference_fov else None
+    match_radius, _default_radius = radius_for_fov(fov_w, fov_h)
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
                   vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
                   latitude=host.latitude, longitude=host.longitude,
                   discovery_radius_miles=discovery_radius_miles,
-                  reference_fov_width=reference_fov[0] if reference_fov else None,
-                  reference_fov_height=reference_fov[1] if reference_fov else None)
+                  reference_fov_width=fov_w, reference_fov_height=fov_h,
+                  target_match_radius_deg=match_radius)
     db.add(party)
     db.flush()
     db.add(PartyMember(party_id=party.id, user_id=host.id, role="host", join_status="active"))
@@ -162,8 +277,10 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
         db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
                             body="Voting is open. One vote each. The winner is tonight's field."))
     party.name = clean_party_name(name) or default_party_name(db, party, tz_offset_min)
+    _claim_feed_if_clear(db, party)
     db.commit()
     db.refresh(party)
+    stamp_party_stacks(party.id)
     return party
 
 
@@ -208,8 +325,10 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
     }, announce=False)
     note += " Suggested framing was updated (not a command). The ASIAIR stays read-only."
     db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=note))
+    note_activity(party)
     db.commit()
     db.refresh(party)
+    stamp_party_stacks(party.id)
     return {"retired_stacks": retired, "message": note}
 
 
@@ -288,9 +407,9 @@ def _night_label() -> str:
 
 def _as_utc(moment: datetime | None) -> datetime | None:
     """SQLite returns naive datetimes. The clock is aware. Compare them as UTC."""
-    if moment is None or moment.tzinfo is not None:
-        return moment
-    return moment.replace(tzinfo=timezone.utc)
+    from .utc_time import as_utc
+
+    return as_utc(moment)
 
 
 def maybe_close_voting(db: Session, party: Party) -> Party:
@@ -355,7 +474,71 @@ def close_voting(db: Session, party: Party) -> Party:
     }, announce=True)
     db.commit()
     db.refresh(party)
+    stamp_party_stacks(party.id)
     return party
+
+
+def remember_open_status(party: Party) -> None:
+    """Keep the status a reopen should restore. A second close does not overwrite it."""
+    if party.status in ("live", "voting", "open"):
+        party.status_before_close = party.status
+
+
+def restored_status(party: Party) -> str:
+    """The status an inactivity reopen uses.
+
+    The saved pre-close status wins. Older rows have none: a target, a target label,
+    or the ASIAIR feed means the party was live. Otherwise it was still voting.
+    """
+    saved = getattr(party, "status_before_close", None) or ""
+    if saved == "open" or saved == "live":
+        return "live"
+    if saved == "voting":
+        return "voting"
+    label = (getattr(party, "target_label", None) or "").strip()
+    if party.target_id or label or getattr(party, "ingest_selected", False):
+        return "live"
+    return "voting"
+
+
+_party_closed_hook = None
+_frames_held_reader = None
+
+
+def set_party_closed_hook(fn) -> None:
+    """The host process registers this so a close updates its feed before the next frame."""
+    global _party_closed_hook
+    _party_closed_hook = fn
+
+
+def set_frames_held_reader(fn) -> None:
+    """The host process registers this. It returns a short notice, or None."""
+    global _frames_held_reader
+    _frames_held_reader = fn
+
+
+def notify_party_closed(party_id: int) -> None:
+    hook = _party_closed_hook
+    if hook is None:
+        return
+    try:
+        hook(party_id)
+    except Exception:
+        return
+
+
+def frames_held_notice() -> str | None:
+    reader = _frames_held_reader
+    if reader is None:
+        return None
+    try:
+        text = reader()
+    except Exception:
+        return None
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    return text or None
 
 
 def end_party(db: Session, party: Party) -> Party:
@@ -364,12 +547,16 @@ def end_party(db: Session, party: Party) -> Party:
     if party.status == "voting":
         close_voting(db, party)
         db.refresh(party)
+    remember_open_status(party)
     party.status = "closed"
     party.closed_at = utcnow()
-    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body="The party is over. The master, the chat, and the credits stay here."))
+    party.close_reason = "host"
+    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body="The party is closed. The master, the frames, the chat, and the credits stay here."))
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    _publish_deferred_masters(party.id)
+    notify_party_closed(party.id)
     return party
 
 
@@ -478,6 +665,13 @@ def _party_site(db: Session, party: Party) -> dict | None:
     }
 
 
+def _can_approve(party: Party, role: str | None) -> bool:
+    """Host, or a co-host the host let approve joiners (same rule as _require_right(..., "approve"))."""
+    if role == "host":
+        return True
+    return role == "co-host" and getattr(party, "cohost_can_approve", True) is not False
+
+
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     from .models import PartyMember
     from .party_access import (
@@ -495,6 +689,8 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     target = db.get(Target, party.target_id) if party.target_id else None
     member = party_member(db, party, viewer) if viewer is not None else None
     role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
+    # Site coordinates and site name are for people in the party (host, co-host, members, spectators). Anonymous callers,
+    # outsiders and pending requesters get none of them (QA, Dec 8 2026).
     terms = terms_payload(party)
     join_status = "active" if member is not None else None
     if viewer is not None and member is None:
@@ -514,9 +710,15 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "state": party_state(party),
         "status": "live" if party.status == "open" else party.status,
         "night_label": party.night_label,
-        "created_at": party.created_at.isoformat() if party.created_at else None,
+        "created_at": _iso_utc(party.created_at),
         "vote_closes_at": party.vote_closes_at.isoformat(),
-        "closed_at": party.closed_at.isoformat() if party.closed_at else None,
+        "closed_at": _iso_utc(party.closed_at),
+        "close_reason": getattr(party, "close_reason", None),
+        "can_reopen": can_reopen(party),
+        "ingest_selected": bool(getattr(party, "ingest_selected", False)) and party.status in OPEN,
+        "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else False,
+        "ingest_choices": ingest_choices(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else [],
+        "frames_held_notice": frames_held_notice() if viewer and viewer.id == party.host_user_id else None,
         "host": {"id": host.id, "display_name": host.display_name} if host else None,
         "is_host": bool(viewer and viewer.id == party.host_user_id),
         "nominations": cards,
@@ -551,7 +753,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "tie_break": terms["tie_break"],
         "session": terms["session"],
         "terms": terms,
-        "access": access_summary(db, party),
+        "access": access_summary(db, party, with_profiles=_can_approve(party, role)),
         "remote_control": False,
         "asiair": "read-only",
         "my_role": role,
@@ -568,13 +770,9 @@ _member_activity_cache: dict[str, tuple[int, dict]] = {}
 
 
 def _parse_ts(v) -> datetime | None:
-    if not v:
-        return None
-    try:
-        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    from .utc_time import parse_utc
+
+    return parse_utc(v) if v else None
 
 
 def engine_member_activity(party_id: int) -> dict[str, dict]:
@@ -786,7 +984,8 @@ def _target_card(db: Session, party: Party, target: Target | None, viewer: User 
         except Exception:
             sky = None
     return {"name": label, "ra": target.center_ra, "dec": target.center_dec, "target_id": target.id,
-            "visibility": sky}
+            "visibility": sky, "match_radius_deg": party.target_match_radius_deg,
+            "match_default": party.reference_fov_width is None}
 
 
 def party_stack_summary(target: Target | None, party_id: int) -> dict | None:
@@ -804,8 +1003,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
     engine re-renders after every accepted sub (the URL carries the stack version, so it refreshes)."""
     try:
         from .engine.session import StackSession
-        from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_url,
-                                    stacks_root)
+        from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_token,
+                                    live_preview_url, stacks_root)
 
         root = stacks_root()
         if not root.exists():
@@ -817,6 +1016,29 @@ def _engine_stack_payload(party_id: int) -> dict | None:
             try:
                 st = StackSession(d).status()
             except Exception:
+                try:
+                    import json as _json
+                    manifest = _json.loads((d / "manifest.json").read_text())
+                except Exception:
+                    continue
+                if manifest.get("party_id") != party_id:
+                    continue
+                subs = [s for s in (manifest.get("subs") or {}).values() if isinstance(s, dict)]
+                accepted_rows = [s for s in subs if s.get("status") == "accepted"]
+                exposure = float(sum(((s.get("header") or {}).get("exptime") or 0) for s in accepted_rows))
+                rendered = int(((manifest.get("last_render") or {}).get("version")) or 0)
+                preview = live_preview_url(d.name, rendered) if rendered and (d / "outputs" / "preview.png").exists() else None
+                candidate = {
+                    "name": manifest.get("name"),
+                    "engine_stack_id": d.name,
+                    "accepted_count": len(accepted_rows),
+                    "received_count": len(subs),
+                    "total_exposure": exposure,
+                    "preview_url": preview,
+                    "status": "stacking" if accepted_rows else "waiting",
+                }
+                if best is None or candidate["accepted_count"] > best["accepted_count"]:
+                    best = candidate
                 continue
             if st.get("party_id") != party_id:
                 continue
@@ -848,18 +1070,46 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     rendered, quick, full_subs, preview_subs, before, updated_at = 0, False, None, None, None, None
                 has_preview = (d / "outputs" / "preview.png").exists() and (accepted > 0 or quick) and rendered > 0
                 calib = _calibration_counts(d)
+                display_look = None
+                display_url = None
+                try:
+                    from .engine.display_look import chip_text, read_look
+
+                    display_look = read_look(d)
+                    applied = int(display_look.get("applied_version") or 0)
+                    if applied > 0 and ((d / "outputs" / "display_preview.jpg").is_file() or (d / "outputs" / "display_preview.png").is_file()):
+                        display_url = f"/api/stacks/{st['id']}/live/display.jpg?v={applied}&t={live_preview_token(st['id'])}"
+                except Exception:
+                    display_look = None
+                    display_url = None
+                preview_url = display_url or (live_preview_url(st["id"], rendered) if has_preview else None)
                 best = {
                     "name": st["name"],
                     "engine_stack_id": st["id"],
                     "accepted_count": accepted,
                     "received_count": received,
                     "processing_count": processing,
-                    "rejected_count": counts.get("rejected", 0) + counts.get("failed", 0),
+                    "rejected_count": counts.get("rejected", 0) + counts.get("failed", 0) + counts.get("flagged", 0),
+                    "frame_notices": [
+                        {"member": c.get("name") or "A member", "file": item.get("file"), "reason": item.get("reason")}
+                        for c in (st.get("contributions") or [])
+                        for item in (c.get("rejections") or [])
+                        if item.get("reason")
+                    ][:12],
+                    "frame_warnings": [
+                        {"member": c.get("name") or "A member", "file": item.get("file"), "code": item.get("code")}
+                        for c in (st.get("contributions") or [])
+                        for item in (c.get("warnings") or [])
+                        if item.get("code")
+                    ][:12],
                     "calibration_frames": calib,
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
-                    "preview_url": live_preview_url(st["id"], rendered) if has_preview else None,
+                    "preview_url": preview_url,
+                    "display_preview_url": display_url,
+                    "display_look": display_look,
+                    "display_chip": chip_text(display_look) if display_look else None,
                     # fullscreen zoom: the full-resolution master, versioned by when the engine last integrated it
                     "full_url": (f"{live_full_url(st['id'])}&m={int((d / 'outputs' / 'master_linear.npy').stat().st_mtime)}"
                                  if has_preview and (d / "outputs" / "master_linear.npy").exists() else None),
@@ -1109,7 +1359,47 @@ def chat_unread(db: Session, party: Party, member) -> int:
 
 # ------------------------------------------------------------------ names, active/ended (Nov 22 2026)
 NAME_MAX = 60
-IDLE_END_HOURS = 12.0
+# No subs, joins, votes, or host actions for this long closes the party. PARTY_IDLE_HOURS overrides it.
+IDLE_END_HOURS = 24.0
+REOPEN_DAYS = 7.0
+INACTIVITY_NOTE = (
+    "This party was closed for inactivity. Stacks, frames, and member data are kept. "
+    "The host can reopen it within 7 days."
+)
+
+
+def idle_hours() -> float:
+    raw = os.environ.get("PARTY_IDLE_HOURS")
+    if raw:
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    return IDLE_END_HOURS
+
+
+def reopen_days() -> float:
+    raw = os.environ.get("PARTY_REOPEN_DAYS")
+    if raw:
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    return REOPEN_DAYS
+
+
+def _iso_utc(moment: datetime | None) -> str | None:
+    stamp = _as_utc(moment)
+    if stamp is None:
+        return None
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(timezone.utc)
+    return stamp.isoformat()
+
+
+def note_activity(party: Party, when: datetime | None = None) -> None:
+    """Remember a host action. Joins and votes keep their own timestamps."""
+    party.activity_at = when or utcnow()
 
 
 def clean_party_name(raw: str | None) -> str | None:
@@ -1199,33 +1489,203 @@ def stack_activity() -> dict[int, datetime]:
     return out
 
 
-def last_activity(party: Party, activity: dict[int, datetime] | None = None) -> datetime:
-    created = party.created_at or utcnow()
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
+def last_activity(party: Party, activity: dict[int, datetime] | None = None, db: Session | None = None) -> datetime:
+    """Newest of the start, a new sub, a join, a vote, or a host action. All compared in UTC."""
+    created = _as_utc(party.created_at) or utcnow()
+    stamps = [created]
     seen = (activity if activity is not None else stack_activity()).get(party.id)
-    return max(created, seen) if seen else created
+    if seen is not None:
+        stamps.append(_as_utc(seen) or created)
+    acted = _as_utc(getattr(party, "activity_at", None))
+    if acted is not None:
+        stamps.append(acted)
+    if db is not None:
+        joined = db.scalar(select(func.max(PartyMember.joined_at)).where(
+            PartyMember.party_id == party.id, PartyMember.user_id != party.host_user_id))
+        if joined is not None:
+            stamps.append(_as_utc(joined) or created)
+        voted = db.scalar(select(func.max(Vote.created_at)).where(Vote.party_id == party.id))
+        if voted is not None:
+            stamps.append(_as_utc(voted) or created)
+    return max(stamps)
 
 
 def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | None = None,
                      now: datetime | None = None) -> bool:
-    """An active party with no uploads for IDLE_END_HOURS ends (reversible: status 'closed', data kept)."""
+    """No subs, joins, votes, or host actions for idle_hours() closes the party. Rows stay; nothing is deleted."""
     if party.status == "closed":
         return False
-    now = now or utcnow()
-    if now - last_activity(party, activity) < timedelta(hours=IDLE_END_HOURS):
+    now = _as_utc(now) or utcnow()
+    if now - last_activity(party, activity, db) < timedelta(hours=idle_hours()):
         return False
     if party.status == "voting":
         close_voting(db, party)
         db.refresh(party)
+    remember_open_status(party)
     party.status = "closed"
     party.closed_at = now
-    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
-                        body=f"The party ended after {IDLE_END_HOURS:g} hours with no uploads. The master and chat stay."))
+    party.close_reason = "inactivity"
+    name = party_name(db, party)
+    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=INACTIVITY_NOTE))
+    db.add(Notification(
+        user_id=party.host_user_id,
+        title="Party closed for inactivity",
+        body=f"{name} was closed for inactivity. You can reopen it within {reopen_days():g} days. Stacks and frames are kept.",
+    ))
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    _publish_deferred_masters(party.id)
+    notify_party_closed(party.id)
     return True
+
+
+def sweep_idle_parties(db: Session, now: datetime | None = None) -> list[int]:
+    """Close every open party that has been quiet for longer than the idle window."""
+    now = now or utcnow()
+    activity = stack_activity()
+    closed: list[int] = []
+    rows = db.scalars(select(Party).where(Party.status.in_(OPEN))).all()
+    for party in rows:
+        if auto_end_if_idle(db, party, activity, now):
+            closed.append(party.id)
+    return closed
+
+
+_sweep_started = False
+
+
+def start_idle_sweep() -> None:
+    """Background close. Tests set PARTY_IDLE_SWEEP=0 and call sweep_idle_parties with a clock they choose."""
+    global _sweep_started
+    if _sweep_started or os.environ.get("PARTY_IDLE_SWEEP", "1") != "1":
+        return
+    _sweep_started = True
+    interval = 60.0
+    try:
+        interval = max(5.0, float(os.environ.get("PARTY_IDLE_SWEEP_S", "60")))
+    except ValueError:
+        interval = 60.0
+
+    def loop() -> None:
+        import time
+        while True:
+            time.sleep(interval)
+            try:
+                from .db import session
+                with session() as db:
+                    sweep_idle_parties(db)
+            except Exception:
+                continue
+
+    threading.Thread(target=loop, name="party-idle-sweep", daemon=True).start()
+
+
+def can_reopen(party: Party, now: datetime | None = None) -> bool:
+    if party.status != "closed" or getattr(party, "close_reason", None) != "inactivity":
+        return False
+    closed = _as_utc(party.closed_at)
+    if closed is None:
+        return False
+    now = _as_utc(now) or utcnow()
+    return now - closed <= timedelta(days=reopen_days())
+
+
+def reopen_party(db: Session, party: Party, now: datetime | None = None) -> Party:
+    """Bring an inactivity-closed party back. Host-closed parties stay closed. Data was never removed."""
+    now = _as_utc(now) or utcnow()
+    if party.status != "closed":
+        return party
+    if getattr(party, "close_reason", None) != "inactivity":
+        raise ValueError("Only a party closed for inactivity can be reopened.")
+    if not can_reopen(party, now):
+        raise ValueError("The reopen window has passed.")
+    party.status = restored_status(party)
+    party.status_before_close = None
+    party.closed_at = None
+    party.close_reason = None
+    party.ingest_selected = False
+    note_activity(party, now)
+    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body="The host reopened the party. Stacks and frames are still here."))
+    _claim_feed_if_clear(db, party)
+    db.commit()
+    party_end_cache.forget(party.id)
+    db.refresh(party)
+    notify_party_closed(party.id)
+    return party
+
+
+def _claim_feed_if_clear(db: Session, party: Party) -> None:
+    """The only open party with no closed feed tombstone becomes the ASIAIR feed. A second party does not steal it."""
+    others = db.scalars(select(Party).where(
+        Party.host_user_id == party.host_user_id,
+        Party.id != party.id,
+        Party.status.in_(OPEN),
+    )).all()
+    if others:
+        return
+    tomb = db.scalar(select(Party.id).where(
+        Party.host_user_id == party.host_user_id,
+        Party.ingest_selected.is_(True),
+        Party.status == "closed",
+    ))
+    if tomb is not None:
+        return
+    party.ingest_selected = True
+
+
+def resolve_ingest_party(db: Session, host_user_id: int) -> Party | None:
+    """Which open party this host's ASIAIR feeds.
+
+    An explicit choice wins. A choice whose party has been closed stops ingest.
+    It does not fall through to a newer party. With no choice and exactly one open
+    party, that party is the feed. Several open parties and no choice: nothing.
+    """
+    chosen = db.scalar(select(Party).where(
+        Party.host_user_id == host_user_id,
+        Party.ingest_selected.is_(True),
+    ).order_by(Party.id.desc()))
+    if chosen is not None:
+        if chosen.status in OPEN:
+            return chosen
+        return None
+    opens = list(db.scalars(select(Party).where(
+        Party.host_user_id == host_user_id,
+        Party.status.in_(OPEN),
+    ).order_by(Party.id)).all())
+    if len(opens) == 1:
+        opens[0].ingest_selected = True
+        db.commit()
+        return opens[0]
+    return None
+
+
+def set_ingest_party(db: Session, party: Party) -> Party:
+    if party.status not in OPEN:
+        raise ValueError("That party is closed. Pick an open party for the ASIAIR.")
+    rows = db.scalars(select(Party).where(
+        Party.host_user_id == party.host_user_id, Party.ingest_selected.is_(True))).all()
+    for row in rows:
+        if row.id != party.id:
+            row.ingest_selected = False
+    party.ingest_selected = True
+    note_activity(party)
+    db.commit()
+    db.refresh(party)
+    return party
+
+
+def ingest_choices(db: Session, host_user_id: int) -> list[dict]:
+    rows = db.scalars(select(Party).where(
+        Party.host_user_id == host_user_id, Party.status.in_(OPEN)).order_by(Party.id)).all()
+    return [{"id": row.id, "name": party_name(db, row), "selected": bool(row.ingest_selected)} for row in rows]
+
+
+def needs_ingest_choice(db: Session, host_user_id: int) -> bool:
+    choices = ingest_choices(db, host_user_id)
+    if not choices:
+        return False
+    return not any(item["selected"] for item in choices)
 
 
 def set_party_state(db: Session, party: Party, state: str) -> Party:
@@ -1235,9 +1695,12 @@ def set_party_state(db: Session, party: Party, state: str) -> Party:
         if party.status != "closed":
             party.status = "closed"
             party.closed_at = utcnow()
+            if not party.close_reason:
+                party.close_reason = "host"
     elif state == "active":
         party.status = "live" if party.target_id else "voting"
         party.closed_at = None
+        party.close_reason = None
         closes = _as_utc(party.vote_closes_at)
         if party.status == "voting" and closes is not None and closes < utcnow():
             party.vote_closes_at = utcnow() + timedelta(hours=3)

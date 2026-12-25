@@ -504,25 +504,20 @@ def _storage_from_payload(storage: dict | None, role: str) -> dict | None:
 
 
 def _age(stamp, now: datetime) -> int | None:
-    if not stamp:
+    from app.utc_time import as_utc, parse_utc
+
+    parsed = parse_utc(stamp)
+    now = as_utc(now)
+    if parsed is None or now is None:
         return None
-    try:
-        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
     return max(0, int((now - parsed).total_seconds()))
 
 
 def _clock(stamp) -> str:
-    if not stamp:
-        return ""
-    try:
-        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-    except ValueError:
+    from app.utc_time import parse_utc
+
+    parsed = parse_utc(stamp)
+    if parsed is None:
         return ""
     return parsed.strftime("%H:%M")
 

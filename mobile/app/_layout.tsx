@@ -14,6 +14,7 @@ import { diag } from "../src/diag";
 import { ReconnectChip } from "../src/ReconnectBanner";
 import { launchServerCheck } from "../src/serverConfig";
 import { isDesktopHostShell } from "../src/hosting";
+import { PhoneTabBar } from "../src/PhoneTabBar";
 import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
@@ -55,23 +56,16 @@ export default function RootLayout() {
           doc.documentElement.classList.toggle("night", saved === "1");
         };
         applyNight();
-        doc.addEventListener("keydown", (ev: KeyboardEvent) => {
-          const tag = (ev.target as HTMLElement | null)?.tagName || "";
-          if (ev.key !== "n" && ev.key !== "N") return;
-          if (/input|textarea/i.test(tag)) return;
-          const on = !doc.documentElement.classList.contains("night");
-          try { doc.defaultView.localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private */ }
-          applyNight();
-        });
+        // No global keyboard shortcuts: typing only ever types. Night mode is the Profile switch.
       } catch { /* no DOM */ }
     }
   }, []);
   if (!fontsLoaded && !fontError && !fontWaitOver) return null;
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-    <SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1, height: "100%", minHeight: 0 }}>
+    <SafeAreaProvider style={{ flex: 1, height: "100%", minHeight: 0 }}>
       {isDesktopHostShell() && <StarboardNav />}
-      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: colors.bg }}>
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({
@@ -97,7 +91,7 @@ export default function RootLayout() {
           <Stack.Screen name="login" options={{ title: "Sign in", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="fields" options={{ headerShown: false }} />
-          <Stack.Screen name="party/index" options={{ title: "Star Parties" }} />
+          <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/create" options={{ title: "Create a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/settings" options={{ title: "Party settings" }} />
@@ -107,9 +101,9 @@ export default function RootLayout() {
           <Stack.Screen name="asiair" options={{ headerShown: false }} />
           <Stack.Screen name="+not-found" options={{ title: "Not found" }} />
           <Stack.Screen name="master" options={{ title: "Master" }} />
-          <Stack.Screen name="sky" options={{ title: "Sky view" }} />
+          <Stack.Screen name="sky" options={{ title: "Sky view", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="sky-checker" options={{ title: "Sky Checker" }} />
-          <Stack.Screen name="library" options={{ title: "Library" }} />
+          <Stack.Screen name="library" options={{ title: "Library", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/join" options={{ title: "Join a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/masters" options={{ title: "Masters" }} />
           <Stack.Screen name="party/compare" options={{ title: "Compare masters" }} />
@@ -118,6 +112,7 @@ export default function RootLayout() {
         </Stack>
         </View>
         <UploadBanner />
+        <PhoneTabBar />
       </View>
     </SafeAreaProvider>
     </GestureHandlerRootView>

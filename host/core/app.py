@@ -9,6 +9,7 @@ import ipaddress
 import logging
 import os
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
@@ -16,12 +17,13 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from host import __version__
 from host.contracts import API_VERSION
 from host.core.disk import DiskMonitor, install_monitor
+from host.core.local_paths import local_path
 from host.core.limits import GuestBuckets
 from host.core.ports import resolve_metrics_port
 from host.core.factories import load_asiair, load_network, load_uploader
@@ -81,6 +83,10 @@ class TunnelBody(BaseModel):
 
 class AsiairBody(BaseModel):
     manual_host: Optional[str] = None
+
+
+class EquipmentAddress(BaseModel):
+    address: str = Field(default="", max_length=260)
 
 
 class AsiairImportBody(BaseModel):
@@ -269,7 +275,7 @@ def build_state(
     data_dir: Optional[Path] = None,
 ) -> HostState:
     root = Path(root)
-    data = Path(data_dir or config.get("data_dir") or (root / "data"))
+    data = local_path(data_dir or config.get("data_dir") or (root / "data"))
     for sub in ("db", "objects", "stacks", "spool/asiair", "cache"):
         (data / sub).mkdir(parents=True, exist_ok=True)
     (root / "uploader").mkdir(parents=True, exist_ok=True)
@@ -305,7 +311,9 @@ def build_state(
     if isinstance(origin, int) and not isinstance(origin, bool):
         state.tunnel_origin_port = origin
     if store is not None:
-        state.party = store.latest_open_party()
+        from host.core.invite_store import KEEP
+        resolved = store.resolve_feed(None)
+        state.party = None if resolved is KEEP else resolved
     _hydrate_import(state)
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     monitor.before_recheck = lambda: _reload(state)
@@ -847,11 +855,42 @@ def _fresh_backend_app() -> FastAPI:
     return fresh
 
 
+def _bind_party_hooks(state: HostState) -> None:
+    """A close updates the in-memory feed now. Held frames get a one-line notice."""
+    from app.party_logic import set_frames_held_reader, set_party_closed_hook
+    from host.core.ingest import FEED_HOLD_NOTICE
+
+    def closed(_party_id: int) -> None:
+        sink = getattr(state, "frame_sink", None)
+        refresh = getattr(sink, "refresh_feed", None)
+        if callable(refresh):
+            refresh()
+
+    def held() -> str | None:
+        sink = getattr(state, "frame_sink", None)
+        waiting = getattr(sink, "_waiting", None) if sink is not None else None
+        if not waiting:
+            return None
+        party = state.party if isinstance(getattr(state, "party", None), dict) else None
+        if party and party.get("status") not in (None, "closed") and party.get("stack_id"):
+            return None
+        return FEED_HOLD_NOTICE
+
+    set_party_closed_hook(closed)
+    set_frames_held_reader(held)
+
+
 def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
+    _bind_party_hooks(state)
     if mount_backend:
         from app.config import get_settings
         get_settings.cache_clear()
         app = _fresh_backend_app()
+        try:
+            from app.party_logic import start_idle_sweep
+            start_idle_sweep()
+        except Exception:
+            pass
     else:
         app = FastAPI(title="Star Party Host", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -1082,6 +1121,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _stamp_party_start(state)
         _save_party_config(state, body.name, body.target)
         _push_import(state)
+        sink = getattr(state, "frame_sink", None)
+        drain = getattr(sink, "_drain", None)
+        if callable(drain):
+            drain()
         return {"party": _party_view(state)}
 
     @app.post("/host/api/party/end")
@@ -1115,10 +1158,153 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         state.asiair.stop()
         return _asiair_body(state)
 
+    from host.core.smb_bridge import desktop_host_ok, register as _register_smb_bridge
+
+    def smb_bridge_gate(ws) -> bool:
+        # Only the installed Windows window: desktop listener, its own Host, the per-install secret,
+        # and no proxy headers (Caddy and cloudflared also arrive from loopback). Off with asiair.smb_bridge=false.
+        if (state.config.get("asiair") or {}).get("smb_bridge") is False:
+            return False
+        if not desktop_host_ok(ws.headers.get("host"), getattr(state, "desktop_port", None)):
+            return False
+        return _loopback_install_secret(state, ws)
+
+    _register_smb_bridge(app, smb_bridge_gate)
+
     @app.get("/host/api/asiair")
     def asiair_status(request: Request):
         _require_admin(state, request)
         return _asiair_body(state)
+
+    # Only the installed Windows window can run LAN probes or request UAC.
+    def require_windows_equipment(request: Request) -> None:
+        if (state.platform.name != "windows" or not _loopback_install_secret(state, request)
+                or request.headers.get("sec-fetch-site") not in {None, "same-origin"}):
+            raise HTTPException(status_code=404, detail="Not found")
+        _require_same_origin_json(state, request)
+
+    @app.get("/host/api/windows-equipment")
+    def windows_equipment_preferences(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import last_device
+
+        return {"device": last_device(state.root)}
+
+    @app.post("/host/api/windows-equipment/discover")
+    def windows_equipment_discover(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import last_device, request as probe
+
+        return probe("discover", saved=last_device(state.root))
+
+    @app.post("/host/api/windows-equipment/connect")
+    def windows_equipment_connect(body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import remember_device, request as probe
+
+        result = probe("connect", body.address)
+        if "host" in result:
+            remember_device(state.root, result)
+            from host.core.factories import point_puller_at
+
+            try:
+                result = {**result, "puller": point_puller_at(state, result["host"])}
+            except Exception:
+                state.log.exception("could not point the ASIAIR puller at the verified device")
+        return result
+
+    @app.get("/host/api/windows-equipment/status")
+    def windows_equipment_status(request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import ProbeGate, last_device, status_report
+
+        device = last_device(state.root)
+        puller = state.asiair.status()
+        gate = getattr(state, "equipment_probe", None)
+        if not isinstance(gate, ProbeGate):
+            gate = ProbeGate()
+            state.equipment_probe = gate
+
+        def start_probe(host: str) -> None:
+            def run() -> None:
+                from host.asiair.windows_equipment import request as probe
+
+                try:
+                    gate.body = probe("connect", host)
+                except Exception:
+                    gate.body = {"error": "not_found"}
+                finally:
+                    gate.running = False
+
+            threading.Thread(target=run, name="equipment-status", daemon=True).start()
+
+        # Connected: never open a second SMB session. Otherwise at most one probe every 30 s,
+        # and this response does not wait for it.
+        return status_report(puller, device, gate, time.monotonic(), start_probe)
+
+    @app.post("/host/api/windows-equipment/cancel")
+    def windows_equipment_cancel(_body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.asiair.windows_equipment import cancel_probe
+
+        return {"ok": cancel_probe()}
+
+    @app.get("/host/api/windows-equipment/firewall")
+    def windows_equipment_firewall(request: Request):
+        require_windows_equipment(request)
+        from host.platform.windows_firewall import status
+
+        return {"error": status()}
+
+    @app.post("/host/api/windows-equipment/firewall")
+    def windows_equipment_repair(_body: EquipmentAddress, request: Request):
+        require_windows_equipment(request)
+        from host.platform.windows_firewall import repair
+
+        return {"ok": repair()}
+
+    @app.get("/host/api/asiair/calibration")
+    def asiair_calibration(request: Request, kind: str, drive: str = ""):
+        _require_admin(state, request)
+        from host.asiair.manual_calibration import list_frames
+        try:
+            return {"frames": list_frames(state.asiair.calibration_share(drive), kind)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (OSError, RuntimeError, AttributeError) as exc:
+            raise HTTPException(409, "Connect to the ASIAIR to read its calibration folders.") from exc
+
+    @app.get("/host/api/asiair/calibration/frame")
+    def asiair_calibration_frame(request: Request, kind: str, root: str, folder: str, path: str, drive: str = ""):
+        _require_admin(state, request)
+        from host.asiair.manual_calibration import frame_reader, roots_for
+        from app.manual_calibration import require_under
+        try:
+            if root not in roots_for(kind):
+                raise ValueError("Choose a listed ASIAIR calibration folder.")
+            if folder != root:
+                require_under(folder, root)
+            require_under(path, folder)
+            if path.rpartition("/")[0] != folder:
+                raise ValueError("Choose a file directly inside the selected folder.")
+            stream, size = frame_reader(state.asiair.calibration_share(drive), kind, root, path)
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(422, "Choose a listed frame inside the selected calibration folder.") from exc
+        except (OSError, RuntimeError, AttributeError) as exc:
+            raise HTTPException(409, "Reconnect to the ASIAIR and try again.") from exc
+
+        def chunks():
+            with stream:
+                remaining = size
+                while remaining:
+                    data = stream.read(min(remaining, 1024 * 1024))
+                    if not data:
+                        break
+                    remaining -= len(data)
+                    yield data
+
+        return StreamingResponse(chunks(), media_type="application/octet-stream",
+                                 headers={"Content-Length": str(size), "Cache-Control": "no-store"})
 
     @app.put("/host/api/asiair")
     def asiair_import(body: AsiairImportBody, request: Request):
@@ -1338,6 +1524,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             if exc.reason:
                 body_out["reason"] = exc.reason
             return JSONResponse(body_out, status_code=exc.status)
+        except Exception:
+            # pythonw has no console, and uvicorn's traceback does not go to host.log.
+            logging.getLogger("starparty.host").exception("guest redeem failed")
+            raise
 
     # FastAPI's HTTPException detail is a string. Attach reason via a handler below.
     @app.exception_handler(InviteError)
@@ -1507,13 +1697,38 @@ def _pace_redeem(pace: _Pace, state: HostState, request: Request, invite: str) -
     return None
 
 
+def _party_is_open(party) -> bool:
+    """Host memory says "open". The database says "live" for the same party."""
+    return isinstance(party, dict) and party.get("status") in {"open", "live"}
+
+
+def _reload_party(state: HostState) -> None:
+    """Read the feed now. A reopen or a new party must not wait for the next frame."""
+    store = getattr(getattr(state, "invites", None), "store", None)
+    resolve = getattr(store, "resolve_feed", None)
+    if not callable(resolve):
+        return
+    try:
+        memory = state.party if isinstance(state.party, dict) else None
+        resolved = resolve(memory)
+    except Exception:
+        logging.getLogger("starparty.host").exception("could not read the party feed")
+        return
+    from host.core.invite_store import KEEP
+    if resolved is KEEP:
+        return
+    state.party = resolved if isinstance(resolved, dict) else None
+
+
 def _redeem(state: HostState, token: str, device_name: str, *, presented: str | None = None, client_id: str | None = None) -> dict:
-    if not state.party or state.party.get("status") != "open":
+    if not _party_is_open(state.party):
+        _reload_party(state)
+    if not _party_is_open(state.party):
         if state.invites._row_for(token) is None:
             raise InviteError(404, "Unknown invite")
         raise InviteError(410, GENERIC, "party_ended")
     redeemed = state.invites.redeem(
-        token, device_name, state.party["id"], state.party["stack_id"],
+        token, device_name, state.party["id"], state.party.get("stack_id"),
         presented=presented, client_id=client_id,
     )
     live = sum(1 for device in state.invites.devices.values() if not device["revoked"])
@@ -1522,17 +1737,10 @@ def _redeem(state: HostState, token: str, device_name: str, *, presented: str | 
 
 
 def _party_epoch(value) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    stamp = getattr(value, "timestamp", None)
-    if not callable(stamp):
-        return None
-    try:
-        return float(stamp())
-    except (TypeError, ValueError, OSError):
-        return None
+    """Party start as a UTC epoch. Naive database values are UTC, not local time."""
+    from app.utc_time import epoch
+
+    return epoch(value)
 
 
 def _stamp_party_start(state: HostState) -> None:

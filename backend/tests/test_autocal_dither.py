@@ -185,6 +185,20 @@ def test_toggle_defaults_on_without_real_calibration_and_off_does_not_activate(t
     assert back["toggle"] == "auto" and back["active"] is True
 
 
+def test_applied_rig_picks_count_as_real_calibration(tmp_path):
+    s = _session(tmp_path)
+    _plant(s, "1", "asiair", DITHERED)
+    with s._locked():
+        for rec in s.m["subs"].values():
+            if rec["member"] == "1" and rec["rig"] == "asiair":
+                rec["calibrated"] = ["bias", "flat"]
+                break
+    block = s.calibration_state()["autocal"]["1"]["asiair"]
+    assert block["has_real"] is True
+    assert block["reason"] == "real_calibration"
+    assert block["active"] is False
+
+
 def test_real_masters_win_even_when_the_toggle_is_forced_on(tmp_path):
     s = _session(tmp_path)
     _plant(s, "1", "asiair", DITHERED)

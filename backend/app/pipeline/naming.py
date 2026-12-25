@@ -17,9 +17,15 @@ def catalog_name(ra: float, dec: float, radius_deg: float = 0.45) -> tuple[str, 
         if distance < best_distance:
             best = (f"{name} · {common}", "bundled catalog", distance)
             best_distance = distance
-    if best is None:
+    if best is not None:
+        return best[0], best[1]
+    # The bright list is the nearby famous names. Everything else comes from the full catalog.
+    from . import targets
+
+    card = targets.nearest(ra, dec, radius_deg)
+    if card is None:
         return None
-    return best[0], best[1]
+    return card["name"], "bundled catalog"
 
 
 def simbad_name(ra: float, dec: float, timeout: float = 2.0) -> str | None:

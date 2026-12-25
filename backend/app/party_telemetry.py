@@ -45,7 +45,13 @@ _FILTER_KEYS = {
     "l extreme": "L-eXtreme", "lextreme": "L-eXtreme",
     "dual band": "L-eXtreme", "dualband": "L-eXtreme",
     "osc": "OSC",
+    "osc / no filter": "OSC / no filter",
+    "osc no filter": "OSC / no filter",
 }
+
+# A light with a Bayer pattern and no FILTER card. Not the generic "Other" bucket.
+OSC_UNTAGGED = "OSC / no filter"
+_ROLE_NAMES = {"host", "guest", "member"}
 
 
 def imaging_limit_s(exposure_s: float | None) -> float:
@@ -57,19 +63,39 @@ def imaging_limit_s(exposure_s: float | None) -> float:
     return max(base, 2.0 * exposure + UPLOAD_SLACK_S)
 
 
-def status_from_age(age_s: float | None, exposure_s: float | None = None) -> str:
+def status_from_age(age_s: float | None, exposure_s: float | None = None, *, queue_empty: bool = True) -> str:
+    """Imaging while the rig is still on cadence.
+
+    Once the last frame is older than its exposure plus the upload grace, an
+    empty queue is idle. Uploading stays only while something is still queued.
+    """
     if age_s is None:
         return "offline"
     imaging = imaging_limit_s(exposure_s)
+    exposure = _number(exposure_s)
+    past_frame = exposure is None or exposure <= 0 or age_s >= exposure + UPLOAD_SLACK_S
     uploading = max(float(UPLOADING_MAX_AGE_S), imaging + (UPLOADING_MAX_AGE_S - IMAGING_MAX_AGE_S))
     idle = max(float(IDLE_MAX_AGE_S), uploading + (IDLE_MAX_AGE_S - UPLOADING_MAX_AGE_S))
     if age_s < imaging:
         return "imaging"
+    if age_s >= idle:
+        return "offline"
+    if queue_empty and past_frame:
+        return "idle"
     if age_s < uploading:
         return "uploading"
-    if age_s < idle:
-        return "idle"
-    return "offline"
+    return "idle"
+
+
+def filter_bucket(header: dict | None) -> str:
+    """Dashboard name for one frame. Untagged color frames are OSC / no filter."""
+    header = header or {}
+    raw = _text(header.get("filter_name"))
+    if raw:
+        return canonical_filter(raw)
+    if _text(header.get("bayerpat")):
+        return OSC_UNTAGGED
+    return "Other"
 
 
 def canonical_filter(name: str | None) -> str:
@@ -129,18 +155,13 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
     for row in uploads:
         by_upload.setdefault(_upload_member(row), []).append(row)
 
-    ids = set(by_sub) | set(by_upload)
-    for mid, mem in members.items():
-        if mem.get("host"):
-            ids.add(str(mid))
+    ids = set(by_sub) | set(by_upload) | {str(mid) for mid in members}
 
     sheets = _rig_sheets(list(ids))
     rows = []
     for mid in ids:
         mem = members.get(mid) or {}
-        if not mem.get("host") and not by_sub.get(mid) and not by_upload.get(mid):
-            continue
-        rows.append(_member_row(mid, mem, by_sub.get(mid) or [], by_upload.get(mid) or [], now, target, sheets.get(str(mid))))
+        rows.extend(_member_rows(mid, mem, by_sub.get(mid) or [], by_upload.get(mid) or [], now, target, sheets.get(str(mid))))
     rows.sort(key=lambda row: (not row["host"], (row["name"] or "").casefold(), row["member_id"]))
     return {
         "preview": _preview(manifest, now),
@@ -186,6 +207,78 @@ def load_party_manifest(party_id: int) -> tuple[Path, dict] | None:
     return None
 
 
+def parse_filter_goals(raw: str | None) -> dict[str, float]:
+    """Stored JSON of filter name to planned hours. Empty or junk is no goal."""
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, float] = {}
+    for name, hours in data.items():
+        try:
+            value = float(hours)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            out[canonical_filter(str(name))] = value
+    return out
+
+
+def sum_filter_goals(rows: list[dict]) -> dict[str, float]:
+    """Party goal per filter: the sum of every rig's goal. Missing goals add nothing."""
+    totals: dict[str, float] = {}
+    for row in rows:
+        for name, hours in (row.get("goals") or {}).items():
+            try:
+                value = float(hours)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                totals[name] = totals.get(name, 0.0) + value
+    return totals
+
+
+def merge_filter_goals(existing: dict[str, float], updates: dict) -> dict[str, float]:
+    """Apply one save onto the rig's goals. Absent keys stay. Empty or 0 clears that filter."""
+    out = dict(existing)
+    for name, hours in updates.items():
+        key = canonical_filter(str(name))
+        if hours is None or hours == "" or hours == 0:
+            out.pop(key, None)
+            continue
+        try:
+            value = float(hours)
+        except (TypeError, ValueError):
+            raise ValueError("Goal hours must be between 0 and 48.")
+        if value < 0 or value > 48:
+            raise ValueError("Goal hours must be between 0 and 48.")
+        out[key] = round(value, 2)
+    return out
+
+
+def goal_percent(integrated_hours: float, goal_hours: float | None) -> float | None:
+    """Integrated hours over the summed goal. None when nobody set a goal."""
+    if goal_hours is None or goal_hours <= 0:
+        return None
+    return float(integrated_hours) / float(goal_hours)
+
+
+def apply_filter_goals(payload: dict, rows: list[dict]) -> dict:
+    """Stamp summed goal hours onto totals.by_filter. Filters with no goal are unchanged."""
+    totals = payload.setdefault("totals", {})
+    by_filter = totals.setdefault("by_filter", {})
+    summed = sum_filter_goals(rows)
+    for name, goal in summed.items():
+        bucket = by_filter.setdefault(name, {"integration_s": 0.0, "integration_hours": 0.0, "frames_accepted": 0})
+        bucket["goal_hours"] = goal
+    payload["filter_goals"] = rows
+    return payload
+
+
 def member_payload(party) -> dict:
     """Joiner view: the same session, with a rounded storage line and no byte counts."""
     now = datetime.now(timezone.utc)
@@ -212,6 +305,7 @@ def member_payload(party) -> dict:
             "stack_id": stack_id,
             "target": target,
             "status": status,
+            "created_at": _iso_created(getattr(party, "created_at", None)),
         },
         **session,
         "storage": joiner_storage(raw_storage),
@@ -228,6 +322,8 @@ def storage_bytes(root: Path) -> dict:
         from host.core.disk import dir_size
         used = dir_size(root)
     except Exception:
+        used = _walk_size(root)
+    if not used:
         used = _walk_size(root)
     return {"used_bytes": int(used), "free_bytes": free}
 
@@ -248,7 +344,50 @@ def joiner_storage(raw: dict | None) -> dict | None:
     }
 
 
-def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now: datetime, party_target: str | None, sheet: dict | None = None) -> dict:
+def _rig_identity(row: dict) -> str:
+    profile = row.get("rig_profile") if isinstance(row.get("rig_profile"), dict) else {}
+    if profile.get("rig_id") is not None:
+        return f"id:{profile['rig_id']}"
+    rig = row.get("rig")
+    return f"key:{rig}" if rig else ""
+
+
+def _member_rows(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now: datetime, party_target: str | None, sheet: dict | None) -> list[dict]:
+    """One contributor row per rig when a member is shooting with more than one.
+
+    An upload that does not name a rig stays with that member's only rig, so a
+    single-rig row still shows the in-flight percent.
+    """
+    buckets: dict[str, dict] = {}
+    for sub in subs:
+        buckets.setdefault(_rig_identity(sub) or "member", {"subs": [], "uploads": []})["subs"].append(sub)
+    loose: list[dict] = []
+    for row in uploads:
+        key = _rig_identity(row)
+        if key and key in buckets:
+            buckets[key]["uploads"].append(row)
+        elif key and len(buckets) != 1:
+            buckets.setdefault(key, {"subs": [], "uploads": []})["uploads"].append(row)
+        else:
+            loose.append(row)
+    named = [key for key in buckets if key != "member"]
+    if "member" in buckets and len(named) == 1:
+        home = named[0]
+        buckets[home]["subs"].extend(buckets["member"]["subs"])
+        buckets[home]["uploads"].extend(buckets["member"]["uploads"])
+        del buckets["member"]
+    if len(buckets) <= 1:
+        key = next(iter(buckets), "")
+        return [_member_row(mid, mem, subs, uploads, now, party_target, sheet, key, split=False)]
+    home = _rig_identity(_newest(subs) or {}) or next(iter(buckets))
+    buckets.setdefault(home, {"subs": [], "uploads": []})["uploads"].extend(loose)
+    return [
+        _member_row(mid, mem, bucket["subs"], bucket["uploads"], now, party_target, sheet, key, split=True)
+        for key, bucket in buckets.items()
+    ]
+
+
+def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now: datetime, party_target: str | None, sheet: dict | None = None, rig_key: str = "", split: bool = False) -> dict:
     latest_sub = _newest(subs)
     latest_upload = _newest(uploads)
     activity = latest_sub
@@ -259,8 +398,8 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
     when = _parse_ts((activity or {}).get("received_at")) if activity else None
     header_sub = latest_sub
     header = (header_sub or {}).get("header") or {}
-    raw_filter = _text(header.get("filter_name"))
-    filt = canonical_filter(raw_filter) if raw_filter else None
+    filt = filter_bucket(header) if header_sub else None
+    rig_id, rig_name = _rig_label(mem, subs, sheet, rig_key)
     exposure = _number(header.get("exptime")) if header_sub else None
     target = _text(header.get("object_name")) or party_target
     received = len(subs)
@@ -272,9 +411,11 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
     progress, queued = _upload_progress(uploads)
     return {
         "member_id": mid,
-        "name": str(mem.get("name") or mid),
+        "name": rig_name if split and rig_name else str(mem.get("name") or mid),
+        "rig_id": rig_id,
+        "rig_name": rig_name,
         "host": bool(mem.get("host")),
-        "status": status_from_age(_age(when, now), exposure),
+        "status": status_from_age(_age(when, now), exposure, queue_empty=_queue_empty(uploads)),
         "target": target,
         "filter": filt,
         "exposure_s": exposure,
@@ -310,6 +451,9 @@ def _live(row: dict) -> dict:
         "photo_url": row["photo_url"],
         "camera": row["camera"],
         "scope": row["scope"],
+        "rig_id": row.get("rig_id"),
+        "rig_name": row.get("rig_name"),
+        "hours_accepted": row.get("hours_accepted"),
     }
 
 
@@ -337,8 +481,7 @@ def _totals(rows: list[dict], subs: list[dict]) -> dict:
     for sub in accepted:
         seconds = _exptime(sub)
         integration_s += seconds
-        raw_filter = _text((sub.get("header") or {}).get("filter_name"))
-        key = canonical_filter(raw_filter) if raw_filter else "Other"
+        key = filter_bucket(sub.get("header") or {})
         bucket = by_filter.setdefault(key, {"integration_s": 0.0, "frames_accepted": 0})
         bucket["integration_s"] += seconds
         bucket["frames_accepted"] += 1
@@ -454,15 +597,9 @@ def _rate(accepted: int, received: int) -> float | None:
 
 
 def _parse_ts(value) -> datetime | None:
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
+    from app.utc_time import parse_utc
+
+    return parse_utc(value)
 
 
 def _stamp(when: datetime | None) -> str | None:
@@ -478,6 +615,14 @@ def _upload_state(row: dict) -> str:
     if kind in {"failed", "rejected", "accepted"}:
         return kind
     return "processing"
+
+
+def _queue_empty(uploads: list[dict]) -> bool:
+    for row in uploads:
+        kind = str(row.get("status") or "").lower()
+        if kind in _QUEUED or kind in {"processing", "uploading"}:
+            return False
+    return True
 
 
 def _upload_progress(uploads: list[dict]) -> tuple[int | None, int]:
@@ -499,6 +644,36 @@ def _percent(row: dict) -> int | None:
     if value is None:
         return None
     return int(max(0, min(100, round(value))))
+
+
+def _iso_created(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat()
+    text = str(value).strip()
+    return text or None
+
+
+def _rig_label(mem: dict, subs: list[dict], sheet: dict | None, rig_key: str) -> tuple[str | None, str | None]:
+    profile: dict = {}
+    for sub in reversed(subs):
+        snap = sub.get("rig_profile") if isinstance(sub.get("rig_profile"), dict) else None
+        if snap:
+            profile = snap
+            break
+    if not profile and isinstance(mem.get("rig"), dict):
+        profile = mem["rig"]
+    rig_id = rig_key[3:] if rig_key.startswith("id:") else None
+    if rig_id is None and profile.get("rig_id") is not None:
+        rig_id = str(profile["rig_id"])
+    name = _text(profile.get("name")) or _text((sheet or {}).get("name"))
+    member = _text(mem.get("name")) or ""
+    if name is None and member.casefold() not in _ROLE_NAMES:
+        name = member or None
+    return rig_id, name
 
 
 def _rig_fields(mem: dict, sheet: dict | None) -> tuple[str | None, str | None, str | None]:

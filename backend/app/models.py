@@ -217,6 +217,8 @@ class Party(Base):
     # A snapshot of the selected rig's optical field, so editing or deleting the rig doesn't change the match.
     reference_fov_width: Mapped[float | None] = mapped_column(Float, nullable=True)
     reference_fov_height: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Half the host rig's field-of-view diagonal, plus a margin. Lights centered farther away are not stacked.
+    target_match_radius_deg: Mapped[float | None] = mapped_column(Float, nullable=True)
     site_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Phase 2 access. visibility: public | invite | unlisted. Unlisted never appears in search or listing.
@@ -234,6 +236,17 @@ class Party(Base):
     waitlist_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     cohost_can_approve: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     remote_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Why a party left the live list: "host" (host or co-host closed it) or "inactivity".
+    # Null on parties closed before this column existed. Data is kept either way.
+    close_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Last host action (rename, access, target, framing, approve). Joins and votes are read from their own rows.
+    activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The party this host's ASIAIR feeds. A closed row that stays selected is a tombstone:
+    # ingest stops instead of falling through to whichever party was created last.
+    ingest_selected: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Status before the party was closed, so an inactivity reopen puts it back.
+    # Null on rows closed before this column existed.
+    status_before_close: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class Nomination(Base):
@@ -325,6 +338,24 @@ class PartyMember(Base):
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # active | pending | denied. Pending is waiting on the host for an invite-only party.
     join_status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    # Older per-member goals. New goals live on rig_filter_goals, one row per rig.
+    filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class RigFilterGoal(Base):
+    """Hours one rig plans to contribute to this party, per filter.
+
+    Keyed by rig, so one member with two rigs can set two goals. The party
+    total for a filter is the sum of these rows. JSON, e.g. {"L": 4, "Ha": 2}.
+    """
+
+    __tablename__ = "rig_filter_goals"
+    __table_args__ = (UniqueConstraint("party_id", "rig_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    rig_id: Mapped[int] = mapped_column(ForeignKey("rigs.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Rig(Base):

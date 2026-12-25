@@ -52,10 +52,11 @@ def clock_from_env() -> datetime:
     if os.environ.get("STARPARTY_TEST_MODE") == "1":
         raw = (os.environ.get("STARPARTY_TEST_NOW") or "").strip()
         if raw:
-            text = raw.replace("Z", "+00:00")
-            parsed = datetime.fromisoformat(text)
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
+            from app.utc_time import parse_utc
+
+            parsed = parse_utc(raw)
+            if parsed is None:
+                return datetime.now(timezone.utc)
             return parsed.astimezone(timezone.utc)
     return datetime.now(timezone.utc)
 
@@ -73,9 +74,12 @@ def token_hash(token: str) -> str:
 
 
 def _iso(dt: datetime) -> str:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    from app.utc_time import as_utc
+
+    moment = as_utc(dt)
+    if moment is None:
+        return ""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class InviteBook:

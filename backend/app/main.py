@@ -54,6 +54,10 @@ def _host_disabled(path: str) -> bool:
         return True
     if path == "/api/uploads" or path.startswith("/api/uploads/"):
         return True
+    # Legacy pipeline target pages stay hidden. Catalog search is how a party is named,
+    # including on the Windows host, so those routes stay available.
+    if path in {"/api/targets/search", "/api/targets/guess", "/api/targets/from-header"}:
+        return False
     if path == "/api/targets" or path.startswith("/api/targets/"):
         return True
     if path in {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}:
@@ -150,6 +154,9 @@ from .profile_routes import router as profile_router  # noqa: E402
 
 app.include_router(sky_router)
 app.include_router(profile_router)
+from .version_routes import router as version_router  # noqa: E402
+
+app.include_router(version_router)
 
 
 @app.on_event("startup")
@@ -181,6 +188,12 @@ async def startup() -> None:
 
         if os.environ.get("REFRESH_LIVE_LOOKS", "1") == "1":
             start_live_look_refresh()
+    except Exception:
+        pass
+    try:
+        from .party_logic import start_idle_sweep
+
+        start_idle_sweep()
     except Exception:
         pass
 
@@ -583,15 +596,9 @@ def unfollow(target_id: int, request: Request):
 
 
 def _sort_ts(value) -> float:
-    if not value:
-        return 0.0
-    try:
-        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.timestamp()
-    except ValueError:
-        return 0.0
+    from .utc_time import epoch
+
+    return epoch(value) or 0.0
 
 
 @app.get("/api/me/subs")

@@ -8,7 +8,7 @@
 // Secondary controls (upload status, watch, rigs, invite, rename, change target, leaderboard, master tabs, sky,
 // members, Join/Leave/Sign in) live in the ⋯ Tools sheet. Phase 2 features are not shown.
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -21,13 +21,18 @@ import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
 import { WatchCard } from "../../src/LivePreview";
-import { computeLiveStageLayout, desktopPhoneSize, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
+import { computeLiveStageLayout, desktopPhoneSize, FRAMES_FILL_LAYOUT, framesWindowSize, frameStageHeight, guestWatchLine, inviteTurnedOff, liveMetaParts, membersLabel, resolveIsLandscape, shortNightLabel } from "../../src/liveLayout";
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
-import { partyPhase } from "../../src/partyUtils";
+import { PartyLifecycle } from "../../src/PartyLifecycle";
+import { StackLookPanel } from "../../src/StackLookPanel";
+import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
 import { createReload, shouldPoll } from "../../src/livePoll";
 import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
+import { isDesktopHostShell } from "../../src/hosting";
+import { DesktopContentFrame } from "../../src/DesktopFrame";
+import { StarboardLive } from "../../src/StarboardLive";
 import { webProfileName } from "../../src/storage/webProfile";
 import { applyMembersEvent, applyPartyResponse, applyTargetEvent, beginFetch, initialRoom, viewerDropped, type RoomState } from "../../src/partySync";
 import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../src/ReconnectBanner";
@@ -39,11 +44,16 @@ import { colors, font, glassCard, glassPill, motion, type } from "../../src/them
 import { UploadStrip } from "../../src/UploadBanner";
 import { Icon, ListRow, LiveBadge, PrimaryButton, useBottomPad } from "../../src/v5/ui";
 import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
-import { dashboardState, type TelemetryPayload } from "../../src/dashboardModel";
+import { PhoneImmersive } from "../../src/PhoneImmersive";
+import { PhoneTimeline } from "../../src/PhoneTimeline";
+import type { TimelinePayload } from "../../src/starboard/ContributorTimeline";
+import { PhoneTabBar } from "../../src/PhoneTabBar";
+import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
-import { calibrationBadges, recalibrationOffer, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
+import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
+import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
@@ -62,6 +72,15 @@ function useKeyboard() {
 }
 
 export default function PartyRoom() {
+  const params = useLocalSearchParams<{ id: string }>();
+  // The desktop shell never mounts the phone room, so its cal bar cannot appear here.
+  if (isDesktopHostShell() && Platform.OS === "web") {
+    return <><Stack.Screen options={{ headerShown: false }} /><DesktopContentFrame><StarboardLive partyId={String(params.id || "")} /></DesktopContentFrame></>;
+  }
+  return <PhonePartyRoom />;
+}
+
+function PhonePartyRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const navigation = useNavigation();
@@ -82,6 +101,8 @@ export default function PartyRoom() {
   const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
   const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
+  const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
   const [changeBusy, setChangeBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [renaming, setRenaming] = useState("");
@@ -103,7 +124,7 @@ export default function PartyRoom() {
     if (data?.party?.viewer_signed_in === false) refreshMe();
   }, [data?.party?.viewer_signed_in, refreshMe]);
   const [boardOpen, setBoardOpen] = useState(false);
-  const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [chatCollapsed, setChatCollapsed] = useState(true);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const kbH = useKeyboard();
@@ -113,6 +134,7 @@ export default function PartyRoom() {
   const [myStack, setMyStack] = useState<any>(null);
   const [compareOn, setCompareOn] = useState(false);
   const [myBoard, setMyBoard] = useState<{ rank: number; points: number } | null>(null);
+  const [savedKinds, setSavedKinds] = useState<string[]>([]);
 
   const zoomScale = useSharedValue(1);
   const chromeSV = useSharedValue(1);
@@ -161,6 +183,19 @@ export default function PartyRoom() {
     const timer = setInterval(pull, 5000);
     return () => { stop = true; clearInterval(timer); };
   }, [id, isMember]);
+  useEffect(() => {
+    if (!id || liveTab !== "timeline") return undefined;
+    let stop = false;
+    setTimelineLoading(true);
+    const pull = () => {
+      api(`/api/parties/${id}/timeline`).then((body) => {
+        if (!stop) { setTimeline(body); setTimelineLoading(false); }
+      }).catch(() => { if (!stop) setTimelineLoading(false); });
+    };
+    pull();
+    const timer = setInterval(pull, 8000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [id, liveTab]);
   const reload = useRef(createReload(400)).current;
   useEffect(() => {
     void load();
@@ -280,7 +315,9 @@ export default function PartyRoom() {
   // sidebar and clip the chat, the menu, and the picture inside the phone column.
   const desktopShell = (globalThis as any).__STARPARTY_DESKTOP__ === true
     || (globalThis as any).window?.__STARPARTY_DESKTOP__ === true;
-  const frame = desktopPhoneSize(win.width, win.height, desktopShell);
+  const frame = liveTab === "frames" && desktopShell
+    ? framesWindowSize(win.width, win.height)
+    : desktopPhoneSize(win.width, win.height, desktopShell);
   const keyboardOpen = kbH > 0 || (Platform.OS === "web" && composerFocused);
   const orient = useRef<{ isLandscape: boolean; width: number } | null>(null);
   const isLandscape = resolveIsLandscape(frame.width, frame.height, keyboardOpen, orient.current);
@@ -295,7 +332,7 @@ export default function PartyRoom() {
     return () => clearInterval(timer);
   }, [phoneGuest, updatedAt]);
   const layoutBase = computeLiveStageLayout(frame.width, frame.height, ins, {
-    keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed: isLandscape && chatCollapsed,
+    keyboardOpen, keyboardHeight: Platform.OS === "ios" ? kbH : 0, isLandscape, chatCollapsed,
     watch: phoneGuest,
   });
   const topInset = phoneGuest && !layoutBase.isLandscape ? ins.top + 56 : 0;
@@ -307,6 +344,17 @@ export default function PartyRoom() {
   const stageH = useSharedValue(stageHeight);
   useEffect(() => { stageH.value = withTiming(stageHeight, { duration: motion.medium }); }, [stageHeight]);
   const stageStyle = useAnimatedStyle(() => ({ height: stageH.value }));
+  const activeRig = joinRig(rigs, rigId);
+  useEffect(() => {
+    if (!activeRig) { setSavedKinds([]); return; }
+    let live = true;
+    api(calibrationEndpoint(activeRig)).then((body) => {
+      if (!live) return;
+      const kinds = [...new Set((body?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))];
+      setSavedKinds(kinds);
+    }).catch(() => { if (live) setSavedKinds([]); });
+    return () => { live = false; };
+  }, [activeRig]);
 
   if (!data) {
     return (
@@ -341,9 +389,12 @@ export default function PartyRoom() {
   if (calEvents.length && progressEv?.phase === "restack") calEvents.unshift({ kind: "calib_progress", phase: "recalibrate", done: progressEv.total, total: progressEv.total });
   const calDone = !!stack?.before_url && (!calRun || progressEv?.phase === "done");
   const calUploaded = calRun ? Math.min(calRun.frames, job && progress ? progress.uploaded : (stack?.calibration_frames?.[calRun.kind] ?? calRun.frames)) : 0;
-  const skippedLines = skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null);
-  // CDS 75b2656 must-fix 7: badges from the frames actually applied (+ kinds the server skipped).
-  const myBadges = calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
+  const skippedLines = [...skippedCalibrationLines(myStack?.calibration_state, data.viewer_id ?? null),
+    ...new Set<string>(myStack?.calibration_warnings ?? [])];
+  // Saved picks win over the stack's applied flags, so a rig with picks is not Uncalibrated before the first light.
+  const myBadges = savedKinds.length
+    ? savedPickBadges(savedKinds)
+    : calibrationBadges(myCal, skippedKinds(myStack?.calibration_state, data.viewer_id ?? null));
   // CDS must-fix 6 (design 11): two lines, t1 the rig name (15/600 ink), t2 the badges (11.5 ink3).
   const calBarT1 = job && progress && !progress.done ? `Uploading · ${progress.uploaded} of ${progress.total}` : watchActive ? `Watching ASIAIR · ${asiairState.watch?.found ?? 0} subs sent` : (myRig?.name ?? "Your rig");
   const calBarT2 = myBadges.map((b) => b.label).join(" · ");
@@ -390,8 +441,9 @@ export default function PartyRoom() {
       <View style={styles.metaRow}><Text style={[styles.metaText, { color: colors.err }]} numberOfLines={1} testID="party-error">{error}</Text></View>
     ) : (
       <View style={styles.metaRow}>
-        {phase === "live" ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]}>{phase === "voting" ? "VOTING" : "ENDED"}</Text>}
+        {showLivePill(party) ? <LiveBadge /> : <Text style={[styles.metaText, { color: colors.ink3 }]} testID="party-phase">{phase === "voting" ? "VOTING" : "Closed"}</Text>}
         <Text style={styles.metaText} numberOfLines={1} testID="live-counts">{liveMetaParts({ accepted: stack?.accepted_count ?? 0, totalExposureSec: stack?.total_exposure ?? 0 }).join("  ·  ")}</Text>
+        {stack?.frame_notices?.length ? <Text style={[styles.metaText, { color: colors.err }]} numberOfLines={2} testID="frame-notices">{stack.frame_notices[0].reason}{stack.frame_notices.length > 1 ? ` (+${stack.frame_notices.length - 1})` : ""}</Text> : null}
       </View>
     )
   );
@@ -436,7 +488,7 @@ export default function PartyRoom() {
         emptyAction={emptyAction}
         statusLine={watchLine}
         hideVersion={phoneGuest}
-        fit={phoneGuest}
+        fit={true}
         topInset={topInset}
         onFrameAspect={setFrameAspect}
       />
@@ -495,6 +547,9 @@ export default function PartyRoom() {
             ) : (
               <>
                 {phoneGuest ? null : <UploadStrip partyId={String(id)} padLeft={14} padRight={layout.isLandscape ? layout.chatPadR : 12} onChevron={openTools} />}
+                {Array.isArray(stack?.frame_warnings) && stack.frame_warnings.some((item: { code?: string }) => item.code === "coordinates_missing") ? (
+                  <Text testID="coordinates-missing-warning" style={styles.calBarSub}>No coordinates - not checked against the target</Text>
+                ) : null}
                 {!phoneGuest && isMember && party.status === "live" && engineId ? (
                   <View style={styles.calBar} testID="live-cal-bar">
                     <View style={styles.calBarDot} />
@@ -520,12 +575,16 @@ export default function PartyRoom() {
 
   const sheetMaxH = win.height - ins.top - 12;
   const dash = liveTab !== "frames";
-  const dashView = dashboardState(telemetry, "joiner");
+  const dashRole = party.is_host ? "host" as const : "joiner" as const;
+  const dashView = dashboardState(telemetry, dashRole, new Date(), { members });
+  const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
+  const integrationLine = dashView.empty ? "—" : `${dashView.integrationHours.toFixed(1)} hr`;
   return (
-    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction }]} testID={dash ? "live-dashboard" : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait")}>
+    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
       {dash ? (
-        <ScrollView contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 28 }} testID="live-dashboard-scroll">
+        <>
+        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36 }} testID="live-dashboard-scroll">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <BackButton fallback="/party" variant="pill" />
             <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
@@ -533,24 +592,54 @@ export default function PartyRoom() {
             </Pressable>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
-          <Text style={styles.dashTitle}>{party.target?.name ? `${party.target.name}` : shortName}</Text>
-          <Text style={styles.sub}>{dashView.empty ? "Waiting for the first sub." : dashView.countsLabel}</Text>
-          <View style={{ marginTop: 12, marginBottom: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
-              {dashView.empty ? <Text style={styles.sub}>Waiting for the first sub.</Text> : dashView.rigs.map((rig) => (
-                <Text key={rig.id || rig.name} style={styles.sub}>{rig.name} · {rig.status} · last frame {rig.age}</Text>
-              ))}
+              <Text style={styles.sub}>Exposure bars use the frames this party has already received.</Text>
+              <PhoneTimeline data={timeline} loading={timelineLoading} />
             </View>
-          ) : <DashboardPanel payload={telemetry} role="joiner" viewerId={meId == null ? null : String(meId)} />}
+          ) : (
+            <>
+            <DashboardPanel
+              payload={telemetry}
+              role={dashRole}
+              viewerId={meId == null ? null : String(meId)}
+              partyId={String(id)}
+              imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+              liveTime={party.created_at || party.session_starts_at}
+              live={showLivePill(party)}
+              members={members}
+              subtitle={dashView.empty ? undefined : `Collaborative Session · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
+              onOpenFrames={() => setLiveTab("frames")}
+              onStartImaging={party.is_host ? openWizard : undefined}
+            />
+            <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
+            </>
+          )}
         </ScrollView>
-      ) : (
+        <View style={{ backgroundColor: "#07111B" }}>
+          <LiveTabs tab={liveTab} onChange={setLiveTab} />
+          <PhoneTabBar force />
+        </View>
+        </>
+      ) : desktopShell ? (
         <>
           {stage}
           {chat}
           {topBar}
           <View style={{ position: "absolute", top: ins.top + 48, left: 12, right: 12, zIndex: 12 }}><LiveTabs tab={liveTab} onChange={setLiveTab} /></View>
         </>
+      ) : (
+        <PhoneImmersive
+          imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+          target={party.target?.name || shortName}
+          liveTime={liveClock}
+          integration={integrationLine}
+          expanded={!chatCollapsed}
+          onExpandedChange={(open) => setChatCollapsed(!open)}
+          tab="frames"
+          onTabChange={setLiveTab}
+          chat={chat}
+        />
       )}
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
@@ -565,13 +654,13 @@ export default function PartyRoom() {
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.sheetTitle} numberOfLines={1}>{party.name || shortName}</Text>
                   <View style={[styles.metaRow, { marginTop: 4 }]}>
-                    {party.status === "live" ? <LiveBadge /> : null}
+                    {showLivePill(party) ? <LiveBadge /> : null}
                     <Text style={styles.sheetMeta} numberOfLines={1}>
                       {shortNightLabel(party.night_label)}{party.host?.display_name ? ` · Host ${party.host.display_name}` : ""} · {membersLabel(memberCount)}
                     </Text>
                   </View>
                 </View>
-                <Pressable onPress={() => setToolsOpen(false)} hitSlop={10} testID="party-tools-close" accessibilityRole="button">
+                <Pressable onPress={() => setToolsOpen(false)} hitSlop={10} testID="party-tools-close" accessibilityRole="button" style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}>
                   <Text style={styles.done}>Done</Text>
                 </Pressable>
               </View>
@@ -623,6 +712,13 @@ export default function PartyRoom() {
                     </View>
                   ) : null}
 
+                  {stack?.frame_notices?.length ? <View testID="frame-notice-list" style={{ gap: 8 }}>
+                    <Text style={styles.label}>FRAMES NOT STACKED</Text>
+                    {stack.frame_notices.map((notice: { member?: string; file?: string; reason: string }, index: number) => (
+                      <Text key={`${notice.file ?? ""}-${index}`} style={[styles.sub, { color: colors.err }]}>{notice.member ? `${notice.member}: ` : ""}{notice.reason}</Text>
+                    ))}
+                  </View> : null}
+
                   <WatchCard partyId={String(id)} />
 
                   {inviteOff || !meChecked ? null : !signedIn ? (
@@ -650,7 +746,7 @@ export default function PartyRoom() {
                           })}
                         </ScrollView>
                       ) : (
-                        <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }} style={styles.textBtn}><Text style={styles.link}>Add your rig (camera + scope) ›</Text></Pressable>
+                        <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }} style={[styles.textBtn, { minHeight: 44, justifyContent: "center" }]}><Text style={[styles.link, { color: "#9BE7C4" }]}>Add your rig (camera + scope) ›</Text></Pressable>
                       )}
                     </View>
                   ) : null}
@@ -729,6 +825,21 @@ export default function PartyRoom() {
                     </View>
                   ) : null}
 
+                  <StackLookPanel stackId={engineId} canEdit={!!party.is_host} initial={party.stack?.display_look} />
+                  <PartyLifecycle party={party} onChanged={(next) => {
+                    const updated = partyAfterLifecycle(roomRef.current.data?.party, next);
+                    if (updated && updated !== roomRef.current.data?.party && roomRef.current.data) {
+                      const tick = roomRef.current.clock + 1;
+                      roomRef.current = applyPartyResponse(
+                        { ...roomRef.current, clock: tick },
+                        tick,
+                        { ...roomRef.current.data, party: updated },
+                      );
+                      setRoom(roomRef.current);
+                    }
+                    void load();
+                  }} />
+
                   {isMember && !party.is_host && !closed ? (
                     <Pressable style={styles.leave} onPress={handleLeave} disabled={membershipBusy} testID="leave-party" accessibilityRole="button">
                       <Text style={styles.leaveText}>{membershipBusy ? "Leaving…" : "Leave party"}</Text>
@@ -751,16 +862,16 @@ const styles = StyleSheet.create({
   calBar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surf },
   calBarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.acc },
   calBarText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
-  calBarSub: { color: colors.ink3, fontFamily: font.r, fontSize: 11.5, marginTop: 1 },
-  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, height: 30, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(61,130,115,0.5)", backgroundColor: colors.accBg },
-  calBtnText: { color: colors.acc, fontFamily: font.b, fontSize: 13 },
+  calBarSub: { color: "#C5D0DE", fontFamily: font.r, fontSize: 12, marginTop: 1 },
+  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, minWidth: 44, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", backgroundColor: "#102330" },
+  calBtnText: { color: "#9BE7C4", fontFamily: font.b, fontSize: 13 },
   calIco: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" },
-  calBadge: { fontFamily: font.b, fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
+  calBadge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
   calOk: { color: colors.acc, backgroundColor: colors.accBg },
   calWarn: { color: colors.warn, backgroundColor: colors.warnBg },
   calMuted: { color: colors.ink3, backgroundColor: colors.surf2 },
   screen: { flex: 1, backgroundColor: colors.bg },
-  dashKicker: { color: colors.pri, fontFamily: font.b, fontSize: 11.5, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
+  dashKicker: { color: "#D5DEEA", fontFamily: font.b, fontSize: 12, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
   dashTitle: { color: colors.ink, fontFamily: font.xb, fontSize: 30, lineHeight: 36, marginTop: 2 },
   loadingBar: { flexDirection: "row", alignItems: "center", gap: 10, height: 44 },
   loadingText: { color: colors.ink2, fontSize: 14, fontFamily: font.m, flex: 1 },
@@ -768,15 +879,17 @@ const styles = StyleSheet.create({
   titlePill: { ...glassPill, borderRadius: 18, flex: 1, minWidth: 0, height: 36, paddingHorizontal: 12, justifyContent: "center" },
   title: { color: colors.ink, fontSize: 14, lineHeight: 17, fontFamily: font.b },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
-  metaText: { color: colors.ink2, fontSize: 11.5, lineHeight: 14, fontFamily: font.sb, flexShrink: 1 },
-  moreBtn: { ...glassPill, width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  metaText: { color: colors.ink2, fontSize: 12, lineHeight: 16, fontFamily: font.sb, flexShrink: 1 },
+  moreBtn: { ...glassPill, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  chatToggle: { alignSelf: "flex-end", minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: "rgba(7,17,27,0.82)", borderWidth: 1, borderColor: "#22D3D8", alignItems: "center", justifyContent: "center" },
+  chatToggleText: { color: "#F2F6FC", fontFamily: font.sb, fontSize: 15 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.line2, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8 },
   grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2, marginBottom: 10 },
   sheetHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   sheetTitle: { color: colors.ink, fontSize: 17, fontFamily: font.xb },
   sheetMeta: { color: colors.ink3, fontSize: 12.5, fontFamily: font.m, flexShrink: 1 },
-  done: { color: colors.acc, fontSize: 16, fontFamily: font.sb },
+  done: { color: "#9BE7C4", fontSize: 16, fontFamily: font.sb },
   label: { ...type.label, color: colors.ink3, marginBottom: 8 },
   card: { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
   cardRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -795,7 +908,7 @@ const styles = StyleSheet.create({
   lockedText: { color: colors.ink3, fontSize: 13, fontFamily: font.r, flex: 1 },
   tile: { flex: 1, height: 50, borderRadius: 14, backgroundColor: colors.surf2, borderWidth: 1, borderColor: colors.line, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12 },
   tileTitle: { color: colors.ink, fontSize: 14, fontFamily: font.sb },
-  tileSub: { color: colors.ink3, fontSize: 11.5, fontFamily: font.r },
+  tileSub: { color: "#C5D0DE", fontSize: 12, fontFamily: font.r },
   memberChips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   memberChip: { borderRadius: 999, borderWidth: 1, borderColor: colors.line2, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.surf },
   memberChipHost: { borderColor: colors.pri },

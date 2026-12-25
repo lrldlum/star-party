@@ -1,0 +1,644 @@
+import { Link, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
+import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
+import { dashboardState, goalFields, goalLabel, liveTimeLabel, type TelemetryPayload } from "./dashboardModel";
+import { savedPickBadges } from "./calibrationStatus";
+import { calibrationEndpoint } from "./calibrationSelection";
+import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
+import { formatPartyTime } from "./partyTime";
+import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
+import { LiveDashboard } from "./starboard/LiveDashboard";
+import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
+import { StarboardLook } from "./StarboardLook";
+import { frameKey, type SkyData, type SkyFrame } from "./sky";
+
+type Master = { rig: string; filter: string; channel: string; subs: number };
+type Member = { id: number | string; display_name?: string; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
+type ChatMessage = { id: number; body: string; display_name?: string; deleted?: boolean; created_at?: string };
+type MyRig = { id: number; name?: string; camera?: { color?: string }; filter?: { model?: string } | null };
+
+const TABS = ["dashboard", "frames", "timeline"] as const;
+
+export function StarboardLive({ partyId }: { partyId: string }) {
+  const router = useRouter();
+  const stage = useRef<HTMLDivElement>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [stackId, setStackId] = useState<string | null>(null);
+  const [tab, setTab] = useState<(typeof TABS)[number]>("dashboard");
+  const [stackView, setStackView] = useState<StackView>("global");
+  const [processed, setProcessed] = useState(false);
+  const [personal, setPersonal] = useState<PersonalPick>({ rig: "", filter: "", channel: "" });
+  const [masters, setMasters] = useState<Master[]>([]);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [banner, setBanner] = useState("");
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState<number | null>(null);
+  const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
+  const [showFrames, setShowFrames] = useState(false);
+  const [sky, setSky] = useState<SkyData | null>(null);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [chatOpen, setChatOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [box, setBox] = useState({ w: 1280, h: 800 });
+  const [invite, setInvite] = useState("");
+  const [savedKinds, setSavedKinds] = useState<string[]>([]);
+  const [warningCodes, setWarningCodes] = useState<string[]>([]);
+  const [party, setParty] = useState<any>(null);
+  const partyTicket = useRef(0);
+  const [lookPreview, setLookPreview] = useState<string | null>(null);
+  const [lookClose, setLookClose] = useState(0);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [natural, setNatural] = useState({ w: 1000, h: 1000 });
+  const [myRigs, setMyRigs] = useState<MyRig[]>([]);
+  const [diskUsed, setDiskUsed] = useState<number | null>(null);
+  const [diskFree, setDiskFree] = useState<number | null>(null);
+  const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const imageUrlRef = useRef<string | null>(null);
+  const revisionRef = useRef<number | null>(null);
+  const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
+  useEffect(() => {
+    const read = () => setBox({ w: window.innerWidth, h: window.innerHeight });
+    read();
+    if (window.innerWidth >= 800) setChatOpen(true);
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, []);
+
+  const loadTelemetry = useCallback(async () => {
+    try {
+      const body = await api(`/api/parties/${encodeURIComponent(partyId)}/telemetry`);
+      setTelemetry(body);
+      setStackId(body?.party?.stack_id || null);
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof ApiError && failure.status === 403 ? "Join this party to see the live session." : "Live numbers are unavailable.");
+    }
+  }, [partyId]);
+
+  useEffect(() => {
+    void loadTelemetry();
+    const timer = setInterval(() => void loadTelemetry(), 5000);
+    return () => clearInterval(timer);
+  }, [loadTelemetry]);
+
+  const loadParty = useCallback(async () => {
+    const ticket = ++partyTicket.current;
+    try {
+      const body = await api(`/api/parties/${encodeURIComponent(partyId)}`);
+      if (ticket !== partyTicket.current) return;
+      const next = body.party || body;
+      setParty(next);
+      setMembers(next.members || []);
+      const engine = next.stack?.engine_stack_id;
+      if (engine) setStackId(String(engine));
+      const codes = (next.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
+      setWarningCodes([...new Set(codes)]);
+    } catch { /* telemetry still paints the room */ }
+  }, [partyId]);
+
+  useEffect(() => {
+    void loadParty();
+    const timer = setInterval(() => void loadParty(), 10000);
+    return () => clearInterval(timer);
+  }, [loadParty]);
+
+  useEffect(() => {
+    if (tab !== "timeline") return undefined;
+    let stop = false;
+    async function loadTimeline() {
+      setTimelineLoading(true);
+      try {
+        const body = await api(`/api/parties/${encodeURIComponent(partyId)}/timeline`);
+        if (!stop) setTimeline(body);
+      } catch {
+        if (!stop) setTimeline({ empty: true, rigs: [], filters: [], frame_count: 0 });
+      } finally {
+        if (!stop) setTimelineLoading(false);
+      }
+    }
+    void loadTimeline();
+    const timer = setInterval(() => void loadTimeline(), 8000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [partyId, tab]);
+
+  useEffect(() => {
+    let live = true;
+    api("/api/me/rigs").then(async (body) => {
+      const rigs = body?.rigs || [];
+      if (live) setMyRigs(rigs);
+      const rig = rigs.find((row: { is_default?: boolean; id?: number }) => row.is_default) || rigs[0];
+      if (!rig?.id) { if (live) setSavedKinds([]); return; }
+      const saved = await api(calibrationEndpoint(rig.id));
+      if (!live) return;
+      const kinds = [...new Set((saved?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))];
+      setSavedKinds(kinds);
+    }).catch(() => { if (live) setSavedKinds([]); });
+    return () => { live = false; };
+  }, [partyId]);
+
+  useEffect(() => {
+    if (!host) return undefined;
+    let stop = false;
+    async function loadDisk() {
+      try {
+        const body = await api("/host/api/status");
+        if (stop) return;
+        if (typeof body?.storage?.used_bytes === "number") setDiskUsed(body.storage.used_bytes);
+        if (typeof body?.storage?.free_bytes === "number") setDiskFree(body.storage.free_bytes);
+      } catch { /* the party feed still paints the room */ }
+    }
+    void loadDisk();
+    const timer = setInterval(loadDisk, 15000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [host]);
+
+  useEffect(() => {
+    if (!showFrames || !partyId) return undefined;
+    let stop = false;
+    async function loadSky() {
+      try {
+        const body = await api(`/api/parties/${encodeURIComponent(partyId)}/sky`);
+        if (!stop) setSky(body);
+      } catch { if (!stop) setSky(null); }
+    }
+    void loadSky();
+    const timer = setInterval(loadSky, 8000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [showFrames, partyId]);
+
+  useEffect(() => {
+    if (!chatOpen) return undefined;
+    let stop = false;
+    async function loadChat() {
+      try {
+        const body = await api(`/api/parties/${encodeURIComponent(partyId)}/chat`);
+        if (!stop) setChat(body.messages || []);
+      } catch { /* chat stays as it was */ }
+    }
+    void loadChat();
+    const timer = setInterval(loadChat, 4000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [chatOpen, partyId]);
+
+  useEffect(() => {
+    if (!stackId) return undefined;
+    let stop = false;
+    const controller = new AbortController();
+    async function loadView() {
+      const displayUrl = lookPreview || party?.stack?.display_preview_url || null;
+      if (!processed && stackView === "global" && displayUrl) {
+        try {
+          const server = await getServer();
+          const token = await getToken();
+          const headers = new Headers();
+          if (token) headers.set("Authorization", `Bearer ${token}`);
+          const target = displayUrl.startsWith("blob:") || displayUrl.startsWith("data:") ? displayUrl : server + displayUrl;
+          const response = await fetch(target, { ...fetchCredentials(), headers, signal: controller.signal });
+          if (stop || !response.ok) return;
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          if (imageUrlRef.current && imageUrlRef.current !== lookPreview) URL.revokeObjectURL(imageUrlRef.current);
+          imageUrlRef.current = url;
+          setImageUrl(url);
+          setBanner("");
+          setError("");
+        } catch (failure) {
+          if (!stop && (failure as Error).name !== "AbortError") setError("The view could not be loaded.");
+        }
+        return;
+      }
+      let enhanceUrl: string | null = null;
+      if (processed) {
+        try {
+          const state = await api(`/api/stacks/${stackId}/enhance`);
+          enhanceUrl = state.preview?.url || null;
+        } catch { enhanceUrl = null; }
+      }
+      const request = viewRequest(stackId!, stackView, personal, processed, enhanceUrl);
+      if (!request.ready || !request.url) {
+        if (!stop) {
+          setBanner(request.reason === "not-processed" ? "Not processed yet." : "Select a rig, filter and channel.");
+          if (request.reason === "select-rig-filter-channel") {
+            try {
+              const catalog = await api(request.url!);
+              if (!stop) setMasters(catalog.masters || []);
+            } catch { /* the pickers stay empty */ }
+          }
+        }
+        return;
+      }
+      try {
+        const server = await getServer();
+        const token = await getToken();
+        const headers = new Headers();
+        if (token) headers.set("Authorization", `Bearer ${token}`);
+        const response = await fetch(server + request.url, { ...fetchCredentials(), headers, signal: controller.signal });
+        const fallback = response.headers.get("X-Party-View-Fallback");
+        const type = response.headers.get("content-type");
+        const detail = type?.includes("json") ? JSON.stringify(await response.clone().json()) : "";
+        const reading = interpretView(response.status, type, fallback, detail);
+        if (stop) return;
+        setBanner(reading.message || "");
+        if (!reading.ok) {
+          if (reading.catalog) return;
+          setError(reading.message || "");
+          return;
+        }
+        if (reading.catalog) {
+          const body = await response.json();
+          setMasters(body.masters || []);
+          return;
+        }
+        const nextRevision = Number(response.headers.get("X-Stack-Revision") || telemetry?.preview?.version || 0);
+        if (!keepRevision(revisionRef.current, Number.isFinite(nextRevision) ? nextRevision : 0)) return;
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+        imageUrlRef.current = url;
+        revisionRef.current = nextRevision;
+        setRevision(nextRevision);
+        setImageUrl(url);
+        setError("");
+      } catch (failure) {
+        if (!stop && (failure as Error).name !== "AbortError") setError("The view could not be loaded.");
+      }
+    }
+    void loadView();
+    const timer = setInterval(loadView, 5000);
+    return () => { stop = true; controller.abort(); clearInterval(timer); };
+  }, [stackId, stackView, processed, personal.rig, personal.filter, personal.channel, telemetry?.preview?.version, lookPreview, party?.stack?.display_preview_url]);
+
+  useEffect(() => () => { if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current); }, []);
+
+  useEffect(() => {
+    const node = stage.current;
+    if (!node) return undefined;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const factor = event.deltaY > 0 ? 0.9 : 1.1;
+      setZoom((current) => ({ ...current, scale: Math.min(8, Math.max(1, current.scale * factor)) }));
+    };
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => node.removeEventListener("wheel", onWheel);
+  }, []);
+
+  function onDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.buttons !== 1 || zoom.scale <= 1) return;
+    setZoom((current) => ({ ...current, x: current.x + event.movementX, y: current.y + event.movementY }));
+  }
+
+  async function sendChat(event: FormEvent) {
+    event.preventDefault();
+    const body = draft.trim();
+    if (!body) return;
+    try {
+      await api(`/api/parties/${encodeURIComponent(partyId)}/chat`, { method: "POST", body: JSON.stringify({ body }) });
+      setDraft("");
+      const next = await api(`/api/parties/${encodeURIComponent(partyId)}/chat`);
+      setChat(next.messages || []);
+    } catch {
+      setError("The message was not sent.");
+    }
+  }
+
+  async function saveGoals(rigId: number, form: HTMLFormElement) {
+    const goals: Record<string, number | null> = {};
+    for (const input of form.querySelectorAll("input")) {
+      if (!input.name) continue;
+      const hours = Number(input.value);
+      goals[input.name] = input.value === "" || !Number.isFinite(hours) ? null : hours;
+    }
+    try {
+      await api(`/api/parties/${encodeURIComponent(partyId)}/filter-goals`, { method: "PUT", body: JSON.stringify({ rig_id: rigId, goals }) });
+      void loadTelemetry();
+    } catch {
+      setError("Could not save filter goals.");
+    }
+  }
+
+  async function togglePause() {
+    const paused = !telemetry?.preview?.paused;
+    try {
+      await api("/host/api/party/preview", { method: "POST", body: JSON.stringify({ paused }) });
+      void loadTelemetry();
+    } catch {
+      setError("Pause preview is available on the host.");
+    }
+  }
+
+  async function chooseFeed(id: number) {
+    try {
+      await api(`/api/parties/${id}/ingest`, { method: "POST" });
+      void loadParty();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not choose the party.");
+    }
+  }
+
+  async function closeParty() {
+    setLifecycleBusy(true);
+    setError("");
+    try {
+      const body = await api(`/api/parties/${encodeURIComponent(partyId)}/end`, { method: "POST" });
+      partyTicket.current += 1;
+      setParty((current) => partyAfterLifecycle(current, body));
+      setConfirmClose(false);
+      void loadParty();
+      void loadTelemetry();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not close the party.");
+    } finally {
+      setLifecycleBusy(false);
+    }
+  }
+
+  async function reopenParty() {
+    setLifecycleBusy(true);
+    setError("");
+    try {
+      const body = await api(`/api/parties/${encodeURIComponent(partyId)}/reopen`, { method: "POST" });
+      partyTicket.current += 1;
+      setParty((current) => partyAfterLifecycle(current, body));
+      void loadParty();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not reopen the party.");
+    } finally {
+      setLifecycleBusy(false);
+    }
+  }
+
+  async function sendInvite() {
+    try {
+      const created = await api("/host/api/party/invite", { method: "POST", body: JSON.stringify({ label: "Guest", max_uses: 8 }) });
+      const link = created.links?.[0] || created.token || "";
+      setInvite(link ? `Invite ready` : "Invite created");
+    } catch {
+      setError("Invite is available on the host.");
+    }
+  }
+
+  const closed = party?.status === "closed" || party?.state === "ended";
+  const live = showLivePill(party);
+  const canClose = !!party && !closed && (party.is_host || party.my_role === "co-host" || !!party.rights?.end);
+  const machineHost = host && !!party?.is_host;
+  const feedLine = ingestPrompt(party);
+  const fill = framesFillLayout(box.w, box.h, { chat: chatOpen, list: tab === "frames" && listOpen });
+  const pickBadges = savedPickBadges(savedKinds);
+  const coordinateWarning = coordinateWarningLabel(warningCodes);
+  const telemetryForView = diskUsed == null || telemetry == null ? telemetry : {
+    ...telemetry,
+    storage: { ...(telemetry.storage || {}), used_bytes: diskUsed, free_bytes: diskFree ?? telemetry.storage?.free_bytes },
+  };
+  const view = dashboardState(telemetryForView, host ? "host" : "joiner", new Date(), { closed });
+  const stale = telemetryStale(telemetry?.preview);
+  const frames = [...(sky?.frames || []), ...(sky?.pending || [])].filter((frame) => frame.corners);
+  const colors = assignColors(frames.map(frameKey));
+  const field = fieldSize(frames);
+  const selectedFrame = frames.find((frame) => frameKey(frame) === selected) || null;
+  const selectedStats = view.rigs.find((rig) => selectedFrame && (rig.id === selectedFrame.member || rig.name === selectedFrame.name));
+  const rigOptions = unique(masters.map((row) => row.rig));
+  const filterOptions = unique(masters.filter((row) => !personal.rig || row.rig === personal.rig).map((row) => row.filter));
+  const channelOptions = unique(masters.filter((row) => (!personal.rig || row.rig === personal.rig) && (!personal.filter || row.filter === personal.filter)).map((row) => row.channel));
+
+  return (
+    <main className={tab === "frames" ? "sb-page sb-live sb-live-fill sb-frames-fill" : "sb-page sb-live sb-live-fill"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
+      {tab !== "dashboard" && <header className="sb-live-head sb-live-chrome">
+        <div className="sb-live-title">
+          <h1>{view.name} {closed ? <span className="sb-closed" data-testid="party-closed-label">Closed</span> : live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>
+          {closed ? (
+            <p data-testid="party-closed-state">
+              {party?.close_reason === "inactivity" ? "Closed for inactivity. " : "Closed. "}
+              {party?.closed_at ? `Ended ${formatPartyTime(party.closed_at)}. ` : ""}
+              Stacks, frames, and member data are kept.
+              {party?.can_reopen ? <button type="button" className="sb-button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
+            </p>
+          ) : <p>{view.title}{revision != null ? ` · v${revision}` : ""}{stale ? " · preview is stale" : ""}</p>}
+        </div>
+        <div className="sb-live-bar">
+          <div className="sb-live-tabs" role="tablist">
+            {TABS.map((item) => (
+              <button key={item} type="button" role="tab" aria-selected={tab === item} data-testid={`live-tab-${item}`} className="sb-button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
+            ))}
+          </div>
+          {tab === "frames" ? <div className="sb-live-tools">
+            {(["global", "personal", "coverage"] as const).map((item) => (
+              <button key={item} type="button" className="sb-button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
+            ))}
+            <button type="button" className="sb-button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
+            <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
+          </div> : null}
+          <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
+          <details className="sb-live-more">
+            <summary className="sb-button" data-testid="live-more">More</summary>
+            <div className="sb-live-more-panel">
+              <span className="sb-chip">{view.onlineLabel} online</span>
+              {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
+              {machineHost && <button type="button" className="sb-button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
+              {machineHost && <button type="button" className="sb-button sb-primary" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+              <Link className="sb-button" href="/asiair">Add subs</Link>
+              {machineHost && <button type="button" className="sb-button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
+              <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
+              <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+            </div>
+          </details>
+        </div>
+      </header>}
+      {invite && <p role="status">{invite}</p>}
+      {feedLine && (
+        <div className="sb-feed-choice" data-testid="ingest-selector">
+          <p>{feedLine}</p>
+          {(party?.ingest_choices || []).map((choice: { id: number; name: string; selected?: boolean }) => (
+            <button key={choice.id} type="button" className="sb-button" data-testid={`ingest-choice-${choice.id}`} aria-pressed={!!choice.selected} onClick={() => void chooseFeed(choice.id)}>
+              {choice.selected ? "Feeding · " : ""}{choice.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {party?.frames_held_notice ? <p className="sb-held-notice" data-testid="frames-held-notice">{party.frames_held_notice}</p> : null}
+      {confirmClose && (
+        <div className="sb-close-layer" data-testid="close-confirm">
+          <div className="sb-close-dialog" role="dialog" aria-labelledby="close-title">
+            <h2 id="close-title">Close this party?</h2>
+            <p>It leaves the live list and stops taking joins and subs. Stacks, frames, final images, and member data stay.</p>
+            <div className="sb-row">
+              <button type="button" className="sb-button" data-testid="close-cancel" onClick={() => setConfirmClose(false)}>Keep it open</button>
+              <button type="button" className="sb-button sb-primary" data-testid="close-confirm-yes" disabled={lifecycleBusy} onClick={() => void closeParty()}>{lifecycleBusy ? "Closing…" : "Close party"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {stackView === "personal" && (
+        <div className="sb-live-tools sb-live-picks">
+            <select aria-label="Rig" value={personal.rig} onChange={(event) => setPersonal({ ...personal, rig: event.target.value, filter: "", channel: "" })}>
+              <option value="">Rig</option>
+              {rigOptions.map((option) => <option key={option}>{option}</option>)}
+            </select>
+            <select aria-label="Filter" value={personal.filter} onChange={(event) => setPersonal({ ...personal, filter: event.target.value, channel: "" })}>
+              <option value="">Filter</option>
+              {filterOptions.map((option) => <option key={option}>{option}</option>)}
+            </select>
+            <select aria-label="Channel" value={personal.channel} onChange={(event) => setPersonal({ ...personal, channel: event.target.value })}>
+              <option value="">Channel</option>
+              {channelOptions.map((option) => <option key={option}>{option}</option>)}
+            </select>
+        </div>
+      )}
+      {tab !== "dashboard" && banner ? <p role="status">{banner}</p> : null}
+      {error && <p role="alert">{error}</p>}
+      {tab === "frames" && (
+        <div className="sb-cal-bar" data-testid={STARBOARD_SAVED_PICKS}>
+          <strong data-testid="live-cal-t1">Your rig</strong>
+          <span data-testid="saved-pick-badges">{pickBadges.map((badge) => badge.label).join(" · ")}</span>
+          {coordinateWarning && <span className="sb-warn-chip" data-testid={COORDINATES_MISSING_WARNING}>{coordinateWarning}</span>}
+        </div>
+      )}
+      {tab === "frames" && (
+        <StarboardLook
+          stackId={stackId}
+          canEdit={!!party?.is_host}
+          initial={party?.stack?.display_look}
+          onPreview={setLookPreview}
+          closeSignal={lookClose}
+        />
+      )}
+      {tab === "dashboard" && (
+        <LiveDashboard
+          view={view}
+          loading={telemetry == null && !error}
+          error={error}
+          imageUrl={imageUrl}
+          live={live && !closed}
+          closed={closed}
+          width={box.w}
+          processed={processed}
+          chatOpen={chatOpen}
+          setChatOpen={setChatOpen}
+          chat={chat}
+          draft={draft}
+          setDraft={setDraft}
+          send={sendChat}
+          onChatFocus={() => setLookClose((n) => n + 1)}
+          liveTime={liveTimeLabel(party?.created_at || telemetry?.party?.created_at, new Date(), live && !closed)}
+          participants={Math.max(telemetry?.members?.length || 0, members.length, view.rigCount)}
+          showStart={machineHost}
+          onStart={() => { if (telemetry?.preview?.paused) void togglePause(); else router.push("/asiair"); }}
+          onLive={() => setTab("dashboard")}
+          onTimeline={() => setTab("timeline")}
+          onReopen={() => void reopenParty()}
+          stackHint={banner}
+          gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
+          more={<>
+            <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
+            {myRigs.length ? myRigs.map((rig) => {
+              const saved = (telemetry?.filter_goals || []).find((row) => String(row.rig_id) === String(rig.id))?.goals || {};
+              const shooting = (telemetry?.array || []).find((row) => String(row.rig_id) === String(rig.id))?.filter;
+              const rigFilters = [rig.filter?.model, shooting, rig.camera?.color === "osc" ? "OSC / no filter" : ""].filter((name): name is string => !!name && name !== "—");
+              const fields = goalFields(rigFilters, Object.keys(saved));
+              return (
+                <form key={`${rig.id}:${fields.map((name) => saved[name] ?? "").join("|")}`} data-testid="filter-goals" onSubmit={(event) => { event.preventDefault(); void saveGoals(rig.id, event.currentTarget); }}>
+                  <p className="sb-goal-title">{rig.name || "Rig"} goals (hours)</p>
+                  {fields.map((name) => {
+                    const label = goalLabel(name);
+                    return (
+                      <label key={name} className="sb-goal-label" title={label.title}><span>{label.text}</span><input name={name} inputMode="decimal" defaultValue={saved[name] ?? ""} aria-label={`${rig.name || "Rig"} ${name} goal hours`} /></label>
+                    );
+                  })}
+                  <button type="submit">Save goals</button>
+                </form>
+              );
+            }) : <p>Add a rig to set a goal.</p>}
+            {(["global", "personal", "coverage"] as const).map((item) => (
+              <button key={item} type="button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
+            ))}
+            <button type="button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
+            <button type="button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
+            <button type="button" onClick={() => setChatOpen(true)}>Chat</button>
+            {canClose && <button type="button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
+            {machineHost && <button type="button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
+            {machineHost && <button type="button" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+            <Link href="/asiair">Add subs</Link>
+            {machineHost && <button type="button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
+            <button type="button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
+            <button type="button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+            {party?.can_reopen ? <button type="button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
+          </>}
+        />
+      )}
+      {tab !== "dashboard" && <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
+        <section className="sb-frames-main">
+          {tab === "timeline" && <p className="sb-party-card-meta">Exposure bars use the frames this party has already received.</p>}
+          {tab === "frames" && (
+            <div ref={stage} className="sb-live-stage sb-frames-picture" data-testid="live-stage" onPointerMove={onDrag}>
+              {imageUrl ? (
+                <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
+                  <img src={imageUrl} alt="Live stack" data-testid="live-image" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
+                  {showFrames && field && sky?.center && (
+                    <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!showFrames}>
+                      {frames.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
+                        const points = framePixels(frame.corners || [], sky.center!.ra, sky.center!.dec, natural.w, natural.h, field.w, field.h, 0);
+                        return (
+                          <polygon key={frameKey(frame)} points={points.map((point) => point.join(",")).join(" ")}
+                            fill="transparent" stroke={colors[frameKey(frame)]} strokeWidth={selected === frameKey(frame) ? 4 : 2}
+                            strokeDasharray={frame.source === "solved" ? undefined : "6 4"}
+                            onClick={() => setSelected(frameKey(frame))} />
+                        );
+                      })}
+                    </svg>
+                  )}
+                </div>
+              ) : <p>Waiting for the first preview.</p>}
+            </div>
+          )}
+          {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected</p>}
+          {showFrames && listOpen && (
+            <ul className="sb-live-legend" aria-label="Member frames">
+              {frames.map((frame) => {
+                const key = frameKey(frame);
+                return <li key={key}><label><input type="checkbox" checked={!hidden.includes(key)} onChange={() => setHidden(hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key])} /><span style={{ color: colors[key] }}>{frame.name || frame.member}</span></label></li>;
+              })}
+            </ul>
+          )}
+          {selectedFrame && (
+            <p data-testid="frame-detail">{selectedFrame.name || selectedFrame.member}: {selectedStats ? `${selectedStats.accepted} accepted · ${selectedStats.rejected} rejected · ${selectedStats.hoursAcc} h` : "No totals yet"}</p>
+          )}
+          {fill.mode === "bottom" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
+          {tab === "timeline" && <ContributorTimeline data={timeline} loading={timelineLoading} />}
+        </section>
+        {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
+      </div>}
+    </main>
+  );
+}
+
+function ChatPanel({ messages, draft, setDraft, send, onFocus }: { messages: ChatMessage[]; draft: string; setDraft(value: string): void; send(event: FormEvent): void; onFocus?: () => void }) {
+  return (
+    <aside className="sb-live-chat" data-testid="live-chat">
+      <h2>Chat</h2>
+      <ul>{messages.map((message) => <li key={message.id}><strong>{message.display_name || "Member"}</strong> {message.deleted ? "Removed" : message.body}</li>)}</ul>
+      <form onSubmit={send}>
+        <label htmlFor="sb-chat">Message</label>
+        <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} onFocus={onFocus} />
+        <button className="sb-button sb-primary" type="submit" data-testid="live-chat-send">Send</button>
+      </form>
+    </aside>
+  );
+}
+
+function unique(values: string[]) {
+  return [...new Set(values.filter(Boolean))];
+}
+
+function fieldSize(frames: SkyFrame[]): { w: number; h: number } | null {
+  const sized = frames.filter((frame) => frame.width_deg && frame.height_deg);
+  if (!sized.length) return null;
+  const host = sized[0];
+  return { w: host.width_deg || 1, h: host.height_deg || 1 };
+}

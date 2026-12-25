@@ -390,12 +390,14 @@ def _spawn(cmd: list[str]) -> subprocess.Popen[bytes]:
         "stderr": subprocess.PIPE,
         "stdin": subprocess.DEVNULL,
     }
-    if sys.platform == "win32":
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
+    if sys.platform != "win32":
         kwargs["start_new_session"] = True
         kwargs["preexec_fn"] = _posix_child_setup
-    proc = subprocess.Popen(cmd, **kwargs)
+    proc = subprocess.Popen(
+        cmd,
+        creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0,
+        **kwargs,
+    )
     if sys.platform == "win32":
         job = _assign_windows_job(proc)
         if job is not None:
@@ -626,6 +628,7 @@ def _arm_parent_death(proc: subprocess.Popen[bytes]) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
     )
     _WATCHERS[proc.pid] = watcher
 

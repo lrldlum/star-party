@@ -75,10 +75,11 @@ def disk_state(path: Path) -> dict:
 
 
 def purge_at(closed_at: datetime | None) -> datetime | None:
+    from app.utc_time import as_utc
+
+    closed_at = as_utc(closed_at)
     if closed_at is None:
         return None
-    if closed_at.tzinfo is None:
-        closed_at = closed_at.replace(tzinfo=timezone.utc)
     return closed_at + keep_after_end()
 
 
@@ -158,13 +159,9 @@ def purge_stack_raws(stack_dir: Path, now: datetime | None = None) -> dict:
 
 
 def _parse(ts) -> datetime | None:
-    if not ts:
-        return None
-    try:
-        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    from app.utc_time import parse_utc
+
+    return parse_utc(ts)
 
 
 def solo_end(m: dict) -> datetime | None:

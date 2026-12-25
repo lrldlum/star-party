@@ -11,6 +11,28 @@ export function partyPhase(p: { status?: string; state?: string } | null | undef
   return "ended";
 }
 
+/** The Live pill follows party status. A live party with no frames yet is still live. */
+export function showLivePill(p: { status?: string; state?: string } | null | undefined): boolean {
+  return partyPhase(p) === "live";
+}
+
+/** The Live page asks the host to pick a feed when none is selected, or when several parties are open. */
+export function ingestPrompt(party: { is_host?: boolean; needs_ingest_choice?: boolean; ingest_choices?: unknown[] } | null | undefined): string | null {
+  if (!party?.is_host) return null;
+  const choices = party.ingest_choices || [];
+  if (choices.length <= 1 && !party.needs_ingest_choice) return null;
+  return party.needs_ingest_choice
+    ? "Choose which open party receives subs. Nothing is sent until you pick."
+    : "Subs from the ASIAIR go to the party you pick.";
+}
+
+/** Apply a close or reopen reply immediately, before the next party poll. */
+export function partyAfterLifecycle<T extends { status?: string }>(current: T | null | undefined, response: any): T | null | undefined {
+  const next = response?.party || response;
+  if (!next || typeof next !== "object" || !next.status) return current;
+  return { ...(current || {}), ...next };
+}
+
 /** What a party is about, for list rows and headers. */
 export function partyTitle(p: Pick<PartySummary, "status" | "id" | "name"> & { target?: (Partial<NonNullable<PartySummary["target"]>> & { name: string }) | null }): string {
   if (p.name?.trim()) return p.name.trim();

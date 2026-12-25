@@ -279,6 +279,7 @@ class WindowsPlatform:
             out = subprocess.run(
                 ["route", "print", "-4"],
                 capture_output=True, text=True, timeout=10, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
             )
         except (OSError, subprocess.TimeoutExpired):
             return []
@@ -297,6 +298,7 @@ class WindowsPlatform:
             out = subprocess.run(
                 ["netsh", "wlan", "show", "interfaces"],
                 capture_output=True, text=True, timeout=10, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
             )
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -557,6 +559,7 @@ def _powershell_adapter_rows() -> list[tuple[str, str, str]]:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True, text=True, timeout=20, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []

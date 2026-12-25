@@ -172,22 +172,43 @@ export function StarboardJoin() {
           </div>}
         {!data.error && shown?.length === 0 && <p role="status">{tab !== "discover" || distance || visibility || matching || query || status
           ? "No parties match these filters." : "No open parties to discover."}</p>}
-        {shown?.map((party) => <article className="sb-discovery-row" key={party.id}>
-          <TargetIllustration name={party.target?.name || ""} />
-          <div><h2>{partyTitle(party)}</h2>
-            <p className="sb-meta">{party.target?.name && <>{party.target.name} · </>}
-              {data.error ? "Status unavailable" : party.status === "live" ? <span className="sb-good">● Live</span> : "Voting"}
-              {typeof party.member_count === "number" && <> · {party.member_count} {party.member_count === 1 ? "participant" : "participants"}</>}
-              {<> · {visibilityLabels[party.visibility]}</>}
-              {party.distance_band_miles !== null && <> · {party.distance_band_miles > 500 ? "Over 500 mi" : `Within ${party.distance_band_miles} mi`}</>}</p>
-          </div>
-          <p className={party.compatible === true ? "sb-meta sb-good" : "sb-meta"}>
-            {party.compatible === true ? "Compatible framing" : party.compatible === false ? "Different framing" : "Compatibility unknown"}
-          </p>
-          <button className="sb-button sb-primary" disabled={busy} onClick={() => void open(party.id)}>
-            {party.is_member ? "Joined" : party.my_join_status === "pending" ? "Request pending" : party.join_approval ? "View request options" : "View party"}
-          </button>
-        </article>)}
+        <div className="sb-party-grid">
+        {shown?.map((party) => {
+          const live = party.status === "live";
+          const exposure = Number((party as { stack?: { total_exposure?: number } }).stack?.total_exposure || 0);
+          const accepted = Number((party as { stack?: { accepted_count?: number } }).stack?.accepted_count || 0);
+          const host = (party as { host?: { display_name?: string } | null }).host?.display_name;
+          const hostText = host ? (/^host\b/i.test(host.trim()) ? host.trim() : `Host ${host}`) : "";
+          return <article className="sb-party-card" key={party.id} data-testid={`join-card-${party.id}`}>
+            <div className="sb-party-card-art">
+              <TargetIllustration name={party.target?.name || ""} />
+              <p className={`sb-status-pill ${live ? "sb-status-live" : "sb-status-voting"}`}><i aria-hidden="true" />{data.error ? "Status unavailable" : live ? "Live" : "Voting"}</p>
+            </div>
+            <div className="sb-party-card-body">
+              <h2>{partyTitle(party)}</h2>
+              <p className="sb-party-card-meta">{party.target?.name || "Target pending"}{hostText ? ` · ${hostText}` : ""}</p>
+              <p className="sb-party-card-meta">
+                {typeof party.member_count === "number" ? `${party.member_count} ${party.member_count === 1 ? "participant" : "participants"}` : "Participants unknown"}
+                {` · ${visibilityLabels[party.visibility]}`}
+                {party.distance_band_miles !== null ? ` · ${party.distance_band_miles > 500 ? "Over 500 mi" : `Within ${party.distance_band_miles} mi`}` : ""}
+              </p>
+              <p className={party.compatible === true ? "sb-party-card-meta sb-good" : "sb-party-card-meta"}>
+                {party.compatible === true ? "Compatible framing" : party.compatible === false ? "Different framing" : "Compatibility unknown"}
+              </p>
+              <div className="sb-party-progress">
+                <span>{exposure ? `${(exposure / 3600).toFixed(1)} hr` : "No integration yet"} · {accepted} accepted</span>
+                <i style={{ ["--share" as string]: `${exposure ? Math.min(100, Math.round(exposure / 144)) : 0}%` }} />
+              </div>
+              <div className="sb-party-card-actions">
+                <button className="sb-button sb-amber" disabled={busy} onClick={() => void open(party.id)}>
+                  {party.is_member ? "Resume" : party.my_join_status === "pending" ? "Request pending" : party.join_approval ? "View" : "Join"}
+                </button>
+                <button className="sb-button sb-secondary" disabled={busy} onClick={() => void open(party.id)}>View</button>
+              </div>
+            </div>
+          </article>;
+        })}
+        </div>
       </section>
     </div>
   </main>;

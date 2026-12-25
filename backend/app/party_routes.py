@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
@@ -259,6 +260,46 @@ def search_targets(q: str = "", limit: int = 20):
     return {"query": q, "results": targets.search(q, limit=limit), "credit": targets.CREDIT}
 
 
+@router.post("/api/targets/from-header")
+async def target_from_header(file: UploadFile = File(...)):
+    """Read RA/Dec from a plate-solved sub (CRVAL or OBJCTRA/OBJCTDEC) and name it from the catalog.
+
+    The file is not stored. Only the header is read.
+    """
+    from astropy.io import fits
+
+    from .engine.fitsio import describe
+    from .pipeline import targets
+
+    raw = await file.read(2_000_000)
+    if not raw.startswith(b"SIMPLE"):
+        raise HTTPException(status_code=400, detail="That file is not a FITS header.")
+    if len(raw) % 2880:
+        raw += b" " * (2880 - len(raw) % 2880)
+    try:
+        header = fits.Header.fromstring(raw)
+        info = describe(header)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Could not read a RA and Dec from that FITS header.") from exc
+    ra, dec = info.ra, info.dec
+    if ra is None or dec is None:
+        try:
+            ra, dec = float(header["CRVAL1"]), float(header["CRVAL2"])
+        except (KeyError, TypeError, ValueError):
+            ra = dec = None
+    if ra is None or dec is None or not (0 <= float(ra) < 360 and -90 <= float(dec) <= 90):
+        raise HTTPException(
+            status_code=422,
+            detail="This frame has no plate-solve or FITS coordinates (no CRVAL and no OBJCTRA/OBJCTDEC).",
+        )
+    card = targets.nearest(float(ra), float(dec), radius_deg=1.0)
+    label = card["name"] if card else (info.object_name or f"RA {float(ra):.3f} Dec {float(dec):+.3f}")
+    return {
+        "ra": float(ra), "dec": float(dec), "object_name": info.object_name,
+        "name": label, "catalog": card, "credit": targets.CREDIT,
+    }
+
+
 @router.get("/api/targets/guess")
 def guess_target(object: str | None = None, plan: str | None = None, folder: str | None = None,
                  filename: str | None = None):
@@ -307,9 +348,10 @@ def patch_party(party_id: int, body: PatchPartyBody, request: Request):
         if body.target is None and body.name is None:
             raise HTTPException(status_code=400, detail="Nothing to change.")
         if body.name is not None:
-            from .party_logic import clean_party_name, default_party_name
+            from .party_logic import clean_party_name, default_party_name, note_activity
 
             party.name = clean_party_name(body.name) or default_party_name(db, party)
+            note_activity(party)
             db.commit()
             db.refresh(party)
             try:
@@ -392,6 +434,18 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
         query = select(Party).order_by(Party.id.desc())
         if status == "open":
             query = query.where(Party.status.in_(("voting", "live")))
+        elif status == "history":
+            if viewer is None:
+                return {"parties": []}
+            rows = db.scalars(select(Party).where(
+                Party.host_user_id == viewer.id, Party.status == "closed").order_by(Party.id.desc())).all()
+            out = []
+            for row in rows:
+                payload = party_payload(db, row, viewer)
+                payload["is_member"] = True
+                payload["history_label"] = "Closed"
+                out.append(payload)
+            return {"parties": out}
         elif status == "closed":
             query = query.where(Party.status == "closed")
         from .party_access import listed
@@ -479,6 +533,79 @@ def get_party(party_id: int, request: Request):
         db.close()
 
 
+def _goal_rows(db, party_id: int) -> list[dict]:
+    from sqlalchemy import select
+
+    from .models import PartyMember, Rig, RigFilterGoal
+    from .party_telemetry import parse_filter_goals
+
+    stored = db.scalars(select(RigFilterGoal).where(RigFilterGoal.party_id == party_id)).all()
+    if not stored:
+        # 006 stored one map per member. Keep it by attaching it to that member's default rig.
+        for member in db.scalars(select(PartyMember).where(PartyMember.party_id == party_id)).all():
+            goals = parse_filter_goals(member.filter_goals)
+            if not goals:
+                continue
+            rig = db.scalars(
+                select(Rig).where(Rig.user_id == member.user_id, Rig.is_default.is_(True)).order_by(Rig.id)
+            ).first()
+            if rig is None:
+                rig = db.scalars(select(Rig).where(Rig.user_id == member.user_id).order_by(Rig.id)).first()
+            if rig is None:
+                continue
+            db.add(RigFilterGoal(party_id=party_id, rig_id=rig.id, user_id=member.user_id, filter_goals=json.dumps(goals)))
+        db.commit()
+        stored = db.scalars(select(RigFilterGoal).where(RigFilterGoal.party_id == party_id)).all()
+    return [
+        {"rig_id": str(row.rig_id), "member_id": str(row.user_id), "goals": parse_filter_goals(row.filter_goals)}
+        for row in stored
+    ]
+
+
+def _with_goals(db, party, payload: dict) -> dict:
+    from .party_telemetry import apply_filter_goals
+
+    return apply_filter_goals(payload, _goal_rows(db, party.id))
+
+
+class FilterGoalsBody(BaseModel):
+    rig_id: int
+    goals: dict[str, float | None] = Field(default_factory=dict)
+
+
+@router.put("/api/parties/{party_id}/filter-goals")
+def set_filter_goals(party_id: int, body: FilterGoalsBody, request: Request):
+    """This rig's planned hours per filter. Merges into the saved map. Not an ASIAIR write."""
+    from .models import Rig, RigFilterGoal
+    from .party_telemetry import merge_filter_goals, parse_filter_goals
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = party_member(db, party, viewer)
+        if member is None:
+            raise HTTPException(status_code=403, detail="Join the party to set filter goals.")
+        rig = db.get(Rig, body.rig_id)
+        if rig is None or rig.user_id != viewer.id:
+            raise HTTPException(status_code=404, detail="No such rig.")
+        row = db.scalars(
+            select(RigFilterGoal).where(RigFilterGoal.party_id == party.id, RigFilterGoal.rig_id == rig.id)
+        ).first()
+        try:
+            cleaned = merge_filter_goals(parse_filter_goals(row.filter_goals) if row else {}, body.goals)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if row is None:
+            row = RigFilterGoal(party_id=party.id, rig_id=rig.id, user_id=viewer.id)
+            db.add(row)
+        row.filter_goals = json.dumps(cleaned) if cleaned else None
+        db.commit()
+        return {"rig_id": rig.id, "goals": cleaned}
+    finally:
+        db.close()
+
+
 @router.get("/api/parties/{party_id}/telemetry")
 def party_live_telemetry(party_id: int, request: Request):
     """Read-only live session for a member. Host disk figures stay on the host route."""
@@ -490,7 +617,30 @@ def party_live_telemetry(party_id: int, request: Request):
         party = _party_or_404(db, party_id)
         if party_member(db, party, viewer) is None:
             raise HTTPException(status_code=403, detail="Join the party to see the live session.")
-        return member_payload(party)
+        payload = member_payload(party)
+        if party.host_user_id == viewer.id:
+            from .party_telemetry import load_party_manifest, storage_bytes
+            loaded = load_party_manifest(party.id)
+            if loaded is not None:
+                raw = storage_bytes(loaded[0])
+                payload["storage"] = {**(payload.get("storage") or {}), "used_bytes": raw["used_bytes"], "free_bytes": raw["free_bytes"]}
+        return _with_goals(db, party, payload)
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/timeline")
+def party_contributor_timeline(party_id: int, request: Request):
+    """Per-rig exposure timeline from frames the stacker already stored."""
+    from .party_timeline import party_timeline
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party to see the live session.")
+        return party_timeline(party)
     finally:
         db.close()
 
@@ -566,12 +716,63 @@ def end_now(party_id: int, request: Request):
     try:
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
-        if viewer.id != party.host_user_id:
-            raise HTTPException(status_code=403, detail="Only the host can end the party.")
+        if not _may_close(db, party, viewer):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can close the party.")
         was_closed = party.status == "closed"
         end_party(db, party)
         if not was_closed:
             _finalize_leaderboard(db, party)
+        return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+def _may_close(db, party: Party, viewer: User) -> bool:
+    """The host, including a host who is the only member, or an active co-host."""
+    from .party_access import allows, effective_role, is_active_member
+
+    if viewer.id == party.host_user_id:
+        return True
+    member = party_member(db, party, viewer)
+    if not is_active_member(member):
+        return False
+    return allows(effective_role(party, member, viewer.id), "end")
+
+
+@router.post("/api/parties/{party_id}/reopen")
+def reopen_now(party_id: int, request: Request):
+    from .party_logic import reopen_party
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if not _may_close(db, party, viewer):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can reopen the party.")
+        try:
+            reopen_party(db, party)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/ingest")
+def select_ingest(party_id: int, request: Request):
+    """The host picks which open party the ASIAIR feeds. Closing one does not switch to another."""
+    from .party_logic import set_ingest_party
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if viewer.id != party.host_user_id:
+            raise HTTPException(status_code=403, detail="Only the host can choose which party the ASIAIR feeds.")
+        try:
+            set_ingest_party(db, party)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return party_payload(db, party, viewer)
     finally:
         db.close()
@@ -644,6 +845,8 @@ def patch_access(party_id: int, body: AccessBody, request: Request):
         except ValueError as exc:
             code = 409 if "before anyone joins" in str(exc) else 400
             raise HTTPException(status_code=code, detail=str(exc)) from exc
+        from .party_logic import note_activity
+        note_activity(party)
         db.commit()
         db.refresh(party)
         return {**party_payload(db, party, viewer), "is_member": True}
@@ -682,6 +885,27 @@ def set_member_role(party_id: int, user_id: int, body: RoleBody, request: Reques
                             body=f"{viewer.display_name} set {user.display_name if user else 'a member'} to {role}."))
         db.commit()
         return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/join-requests/{user_id}/rig")
+def join_request_rig(party_id: int, user_id: int, request: Request):
+    """Host / co-host: the waiting person's active rig next to the host's, with the scale / field disparity.
+    Mixing wide and narrow rigs is always allowed; this only shows the gap."""
+    from .join_profile import rig_compare
+    from .models import PartyMember
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_right(db, party, viewer, "approve")
+        member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user_id))
+        if member is None or (member.join_status or "") != "pending":
+            raise HTTPException(status_code=404, detail="No one is waiting with that id.")
+        user = db.get(User, user_id)
+        return {**rig_compare(db, party, user_id), "display_name": user.display_name if user else None}
     finally:
         db.close()
 

@@ -3,34 +3,36 @@
 // Creating a party is the Windows host. A phone only joins.
 // Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec; optional name;
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
-import { Image as ExpoImage } from "expo-image";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, getToken } from "../../src/api";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
-import { RigSheet, type RigSheetData } from "../../src/RigSheet";
-import type { PartyMemberInfo } from "../../src/parties";
 import { useAsiair } from "../../src/asiair/rn/controller";
 import { isDesktopHostShell, partyActions } from "../../src/hosting";
+import { StarboardParties } from "../../src/StarboardPartyList";
 import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { formatPartyTime } from "../../src/partyTime";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
+import { PhonePartyCard } from "../../src/PhonePartyCard";
+import { phone, phoneType } from "../../src/phoneTokens";
 import { colors, font, type } from "../../src/theme";
-import { bg } from "../../src/v5/art";
-import { PartyCard } from "../../src/v5/PartyCard";
-import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useBottomPad, useScreenPadding } from "../../src/v5/ui";
+import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 
 export default function PartyList() {
+  if (isDesktopHostShell()) return <StarboardParties />;
+  return <PhonePartyList />;
+}
+
+function PhonePartyList() {
   const router = useRouter();
   const { create: createRequested } = useLocalSearchParams<{ create?: string }>();
   const s = useAsiair();
-  const ins = useSafeAreaInsets();
-  const bpad = useBottomPad();
   const pad = useScreenPadding({ bottom: false });
   const [parties, setParties] = useState<PartySummary[] | null>(null);
+  const [history, setHistory] = useState<PartySummary[]>([]);
   const [openParties, setOpenParties] = useState<PartySummary[]>([]);
   const [signedIn, setSignedIn] = useState(true);
   const [error, setError] = useState("");
@@ -41,13 +43,6 @@ export default function PartyList() {
   const [picked, setPicked] = useState<{ t: TargetPick; label: string } | null>(null);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
-  const [rigSheet, setRigSheet] = useState<RigSheetData | null>(null);
-
-  // 02: tap a member on a party card -> their rig sheet (party members only; others see the card row only)
-  async function openMember(p: PartySummary, m: PartyMemberInfo) {
-    setRigSheet({ ...m });
-    try { setRigSheet(await api(`/api/parties/${p.id}/members/${m.id}/rig`)); } catch { /* keep the card's data */ }
-  }
 
   const load = useCallback(async () => {
     const token = await getToken();
@@ -55,11 +50,17 @@ export default function PartyList() {
     try {
       if (!token) {
         setParties([]);
+        setHistory([]);
         setOpenParties(await listOpenParties());
       } else {
-        const [mine, joinable] = await Promise.all([listMyParties(), listJoinable().catch(() => [] as PartySummary[])]);
+        const [mine, joinable, past] = await Promise.all([
+          listMyParties(),
+          listJoinable().catch(() => [] as PartySummary[]),
+          api("/api/parties?status=history").then((body) => (body.parties || []) as PartySummary[]).catch(() => [] as PartySummary[]),
+        ]);
         setParties(mine);
         setOpenParties(joinable);
+        setHistory(past);
       }
       setError("");
     } catch (err) {
@@ -104,15 +105,14 @@ export default function PartyList() {
       void openCreate();
     }
   }, [createRequested, desktopHost]);
-  const empty = parties !== null && !parties.length && !openParties.length;
+  const empty = parties !== null && !parties.length && !openParties.length && !history.length;
   return (
-    <View style={styles.screen} testID="parties">
+    <View style={[styles.screen, { minHeight: 0 }]} testID="parties">
       {signedIn ? <Stack.Screen options={{ headerRight: () => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
       ) }} /> : null}
-      <ExpoImage source={bg.app} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />
       <ScrollView
-        style={{ flex: 1 }}
+        style={{ flex: 1, minHeight: 0 }}
         contentContainerStyle={[pad, { paddingTop: 12, paddingBottom: 24 }, styles.column]}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.ink2} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
@@ -141,14 +141,28 @@ export default function PartyList() {
           </GlassCard>
         ) : null}
 
+        <Text style={styles.heading} accessibilityRole="header">Star Parties</Text>
+        <Text style={styles.sub}>Resume a session you are in, or join an open party.</Text>
+        <View style={styles.headActions}>
+          <Pressable style={styles.discover} onPress={() => router.push("/party/join")} testID="discover-join" accessibilityRole="button">
+            <Text style={styles.discoverText}>Discover & Join</Text>
+          </Pressable>
+        </View>
+
         {error ? <ErrorRow text={error} /> : null}
         {parties === null && !error ? <Text style={styles.sub}>Loading parties…</Text> : null}
 
-        {(parties || []).length ? <Label style={{ marginTop: 8 }}>YOUR PARTIES</Label> : null}
+        {(parties || []).length ? <Text style={styles.section}>Your parties</Text> : null}
         {(parties || []).map((p) => (
           <View key={p.id}>
-            <PartyCard p={p} onPress={() => open(p)} onMember={(m) => openMember(p, m)} testID={`party-${p.id}`} />
-            {p.is_host ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", paddingVertical: 4 }}>
+            <PhonePartyCard
+              party={p}
+              mine
+              onPrimary={() => open(p)}
+              onView={() => open(p)}
+              testID={`party-${p.id}`}
+            />
+            {p.is_host || p.my_role === "co-host" ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}>
               <Text style={styles.link}>Party settings</Text>
             </Pressable> : null}
           </View>
@@ -156,15 +170,37 @@ export default function PartyList() {
 
         {openParties.length ? (
           <View testID="open-parties-section">
-            <Label>{signedIn ? "OPEN LIVE PARTIES · JOIN ONE" : "LIVE NOW"}</Label>
-            {openParties.map((p) => <PartyCard key={p.id} p={p} onPress={() => open(p)} onMember={p.is_member ? (m) => openMember(p, m) : undefined} testID={`open-party-${p.id}`} />)}
+            <Text style={styles.section}>{signedIn ? "Open live parties" : "Live now"}</Text>
+            {openParties.map((p) => (
+              <PhonePartyCard
+                key={p.id}
+                party={p}
+                mine={!!p.is_member}
+                onPrimary={() => open(p)}
+                onView={() => open(p)}
+                testID={`open-party-${p.id}`}
+              />
+            ))}
+          </View>
+        ) : null}
+
+        {history.length ? (
+          <View testID="party-history">
+            <Label>HISTORY</Label>
+            {history.map((p) => (
+              <Pressable key={p.id} onPress={() => open(p)} testID={`history-${p.id}`} style={styles.history} accessibilityRole="button">
+                <Text style={styles.historyTitle} numberOfLines={1}>{p.name || p.target?.name || `Party ${p.id}`}</Text>
+                <Text style={styles.closedBadge}>Closed</Text>
+                <Text style={styles.sub}>{p.closed_at ? formatPartyTime(p.closed_at) : "Closed"}{p.close_reason === "inactivity" ? " · closed for inactivity" : ""}</Text>
+              </Pressable>
+            ))}
           </View>
         ) : null}
 
         {empty ? (
           <View style={styles.empty} testID="parties-empty">
             <Icon name="star" size={40} color={colors.ink3} />
-            <Text style={styles.h2}>No active parties</Text>
+            <Text style={styles.section}>No active parties</Text>
             <Text style={styles.sub}>{actions.includes("create") ? "Create one, or join one." : "Join a party. Parties are started on the computer."}</Text>
           </View>
         ) : null}
@@ -177,19 +213,20 @@ export default function PartyList() {
         ) : null}
       </ScrollView>
 
-      <RigSheet data={rigSheet} onClose={() => setRigSheet(null)} testID="member-rig-sheet" />
-      <View style={[styles.dock, { paddingBottom: bpad, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
+      <View style={[styles.dock, { flexShrink: 0, paddingBottom: 12, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
         <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
-          <Icon name="layers" size={18} color={colors.acc} />
+          <Icon name="layers" size={18} color={phone.teal} />
           <Text style={styles.libText}>Masters & Library</Text>
-          <Icon name="chev" size={16} color={colors.ink3} />
+          <Icon name="chev" size={16} color={phone.muted} />
         </Pressable>
         {!creating ? (
           <View style={[styles.dockRow, styles.column]}>
             {actions.includes("create") ? (
               <PrimaryButton title="Create party" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
             ) : null}
-            <GhostButton title="Join" height={56} tone={colors.ink} onPress={() => router.push("/party/join")} style={{ flex: actions.includes("create") ? 1 : undefined }} testID="join-party" />
+            <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
+              <Text style={styles.joinText}>Join</Text>
+            </Pressable>
           </View>
         ) : null}
       </View>
@@ -198,16 +235,26 @@ export default function PartyList() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg },
+  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
   column: { width: "100%", maxWidth: 720, alignSelf: "center" },
-  h2: { ...type.h2, color: colors.ink },
-  sub: { color: colors.ink2, fontSize: 14, lineHeight: 19, fontFamily: font.r },
-  link: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
+  heading: { color: phone.ink, fontFamily: font.b, ...phoneType.heading, marginBottom: 4 },
+  section: { color: phone.ink, fontFamily: font.b, ...phoneType.section, marginTop: 8, marginBottom: 10 },
+  h2: { ...type.h2, color: phone.ink },
+  sub: { color: phone.body, ...phoneType.body, fontFamily: font.r },
+  link: { color: phone.teal, fontSize: 15, fontFamily: font.sb },
+  headActions: { flexDirection: "row", marginTop: 10, marginBottom: 8 },
+  discover: { minHeight: 48, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: phone.teal, alignItems: "center", justifyContent: "center" },
+  discoverText: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
   picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(61,130,115,0.4)", paddingHorizontal: 14, marginVertical: 10 },
   pickedText: { color: colors.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
   empty: { alignItems: "center", gap: 8, paddingVertical: 48 },
-  dock: { backgroundColor: colors.composer, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 10 },
+  dock: { backgroundColor: phone.canvas, borderTopWidth: 1, borderTopColor: phone.line, paddingTop: 10, gap: 10 },
   dockRow: { flexDirection: "row", gap: 10 },
-  libRow: { height: 48, borderRadius: 16, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, width: "100%", maxWidth: 720, alignSelf: "center" },
-  libText: { color: colors.ink, fontSize: 15, fontFamily: font.sb, flex: 1 },
+  libRow: { minHeight: 48, borderRadius: 16, backgroundColor: phone.surface, borderWidth: 1, borderColor: phone.line, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, width: "100%", maxWidth: 720, alignSelf: "center" },
+  libText: { color: phone.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
+  joinBtn: { flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
+  joinText: { color: phone.canvas, fontFamily: font.b, fontSize: 16 },
+  history: { borderWidth: 1, borderColor: phone.line, borderRadius: 16, padding: 14, marginBottom: 8, backgroundColor: phone.surface },
+  historyTitle: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
+  closedBadge: { color: phone.muted, fontFamily: font.b, fontSize: 13, letterSpacing: 0.6, marginTop: 4 },
 });

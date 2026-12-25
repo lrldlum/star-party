@@ -162,7 +162,8 @@ def test_waiting_frames_are_counted_once_and_stacked_survives(tmp_path, monkeypa
     sink.accept(frame)
     waiting = sink.status()
     assert waiting.queued == 1
-    assert "Open a party" in (waiting.last_error or "")
+    from host.core.ingest import FEED_HOLD_NOTICE
+    assert waiting.last_error == FEED_HOLD_NOTICE
     party = _open(client)
     deadline = time.monotonic() + 8
     drained = sink.status()
@@ -178,6 +179,38 @@ def test_waiting_frames_are_counted_once_and_stacked_survives(tmp_path, monkeypa
     client.host_state.frame_sink = fresh
     restarted = client.get("/host/api/status").json()
     assert restarted["stacks"][0]["subs"] >= 1
+
+
+def test_opening_a_party_drains_held_frames_once(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    from host.core.ingest import HostIngest
+    sink = HostIngest(client.host_state)
+    client.host_state.frame_sink = sink
+    body = _fits()
+    path = Path(tmp_path) / "waiting.fits"
+    path.write_bytes(body)
+    frame = PulledFrame(
+        local_path=path,
+        name="waiting.fits",
+        size=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+        frame_type="light",
+        remote_key="EMMC/waiting.fits",
+        mtime=0.0,
+    )
+    sink.accept(frame)
+    assert sink.status().queued == 1
+    party = _open(client)
+    deadline = time.monotonic() + 8
+    drained = sink.status()
+    while time.monotonic() < deadline and drained.uploaded < 1:
+        time.sleep(0.05)
+        drained = sink.status()
+    assert drained.uploaded == 1
+    again = client.put("/host/api/party", json={"name": "Cherry Springs", "target": party["target"]})
+    assert again.status_code == 200
+    time.sleep(0.3)
+    assert sink.status().uploaded == 1
 
 
 def test_preview_url_returns_a_jpeg(tmp_path, monkeypatch):
@@ -646,6 +679,158 @@ def test_disconnect_goes_idle_and_connect_pulls_again(tmp_path, monkeypatch):
     assert client.post("/host/api/asiair/connect", json={}).status_code == 202
     assert source.wait_until(lambda snap: snap.frames_pulled >= pulled + 1), "the second connect did not pull"
     source.stop()
+
+
+def _desktop_token(client) -> str:
+    signed = client.post(
+        "/api/auth/desktop",
+        json={"key": client.host_key},
+        headers={"X-StarParty-Desktop": "1"},
+    )
+    assert signed.status_code == 200, signed.text
+    return signed.json()["token"]
+
+
+def test_redeem_succeeds_after_the_host_database_gains_the_close_column(tmp_path, monkeypatch, caplog):
+    """Existing database, migration 005, a host-window party with no target id, then redeem.
+
+    A feed refresh used to leave the in-memory party without a stack id. Joining that
+    stack raised TypeError, FastAPI answered 500, and the traceback never reached host.log.
+    """
+    import logging
+    from datetime import timedelta
+
+    from sqlalchemy import text
+
+    import app.db as dbmod
+    from app.db import session
+    from app.models import Party
+    from app.party_logic import auto_end_if_idle, utcnow
+
+    client = _client(tmp_path, monkeypatch)
+    with dbmod._engine_obj.begin() as conn:
+        conn.execute(text("ALTER TABLE parties DROP COLUMN status_before_close"))
+    dbmod.init_db()
+    opened = _open(client)
+    token = _desktop_token(client)
+    now = utcnow()
+    db = session()
+    row = db.get(Party, opened["id"])
+    assert "status_before_close" in row.__table__.columns
+    row.target_id = None
+    row.created_at = now - timedelta(hours=25)
+    db.commit()
+    assert row.target_id is None
+    assert auto_end_if_idle(db, db.get(Party, opened["id"]), {}, now) is True
+    db.close()
+    client.host_state.frame_sink.refresh_feed()
+    reopened = client.post(
+        f"/api/parties/{opened['id']}/reopen",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["status"] == "live"
+    assert reopened.json()["target_id"] is None
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 2})
+    assert created.status_code == 201, created.text
+    # The crash: the host feed knew the party was open but had lost the stack id.
+    client.host_state.party["stack_id"] = None
+    with caplog.at_level(logging.ERROR, logger="starparty.host"):
+        redeemed = client.post(
+            "/host/api/public/redeem",
+            json={"token": created.json()["token"], "device_name": "Sam"},
+        )
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["user"]["display_name"] == "Sam"
+    assert "Traceback" not in caplog.text
+
+
+def test_a_failed_redeem_writes_a_traceback_to_the_host_log(tmp_path, monkeypatch, caplog):
+    import logging
+
+    client = _client(tmp_path, monkeypatch)
+    _open(client)
+    created = client.post("/host/api/invites", json={"label": "Sam", "max_uses": 2})
+    assert created.status_code == 201, created.text
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("redeem blew up")
+
+    monkeypatch.setattr(client.host_state.invites, "redeem", explode)
+    quiet = TestClient(client.app, base_url="http://127.0.0.1:32111", raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="starparty.host"):
+        failed = quiet.post(
+            "/host/api/public/redeem",
+            json={"token": created.json()["token"], "device_name": "Sam"},
+        )
+    assert failed.status_code == 500
+    assert "redeem blew up" in caplog.text
+    assert "Traceback" in caplog.text
+
+
+def test_closing_a_party_updates_the_host_feed_before_the_next_frame(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    opened = _open(client)
+    assert client.get("/host/api/party").json()["party"]["status"] == "open"
+    token = _desktop_token(client)
+    ended = client.post(
+        f"/api/parties/{opened['id']}/end",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert ended.status_code == 200, ended.text
+    party = client.get("/host/api/party").json()["party"]
+    assert party is None or party.get("status") == "closed"
+
+
+def test_starting_a_party_from_the_host_window_takes_an_idle_feed(tmp_path, monkeypatch):
+    from app.db import session
+    from app.models import Party
+
+    client = _client(tmp_path, monkeypatch)
+    opened = _open(client)
+    db = session()
+    row = db.get(Party, opened["id"])
+    row.ingest_selected = True
+    db.commit()
+    db.close()
+    token = _desktop_token(client)
+    assert client.post(
+        f"/api/parties/{opened['id']}/end",
+        headers={"Authorization": f"Bearer {token}"},
+    ).status_code == 200
+    started = client.put("/host/api/party", json={"name": "Next night", "target": "M45"})
+    assert started.status_code == 200, started.text
+    new_id = started.json()["party"]["id"]
+    assert new_id != opened["id"]
+    db = session()
+    try:
+        old = db.get(Party, opened["id"])
+        new = db.get(Party, new_id)
+        assert old.status == "closed" and old.ingest_selected is False
+        assert new.status == "live" and new.target_id is None
+        assert new.ingest_selected is True
+    finally:
+        db.close()
+
+
+def test_held_frames_name_the_missing_feed(tmp_path, monkeypatch):
+    from host.core.ingest import FEED_HOLD_NOTICE
+    from app.party_logic import frames_held_notice
+
+    client = _client(tmp_path, monkeypatch)
+    body = _fits()
+    path = tmp_path / "waiting.fits"
+    path.write_bytes(body)
+    client.host_state.frame_sink.accept(PulledFrame(
+        local_path=path,
+        name="waiting.fits",
+        size=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+        frame_type="light",
+        remote_key="EMMC/waiting.fits",
+        mtime=0.0,
+    ))
+    assert frames_held_notice() == FEED_HOLD_NOTICE
 
 
 def test_status_reports_when_asiair_pulling_is_off(tmp_path, monkeypatch):

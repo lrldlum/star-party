@@ -146,3 +146,29 @@ def test_unknown_browser_paths_get_the_app_but_api_keeps_json_404(tmp_path, monk
     assert c.get("/_expo/static/js/web/missing.js").status_code == 404
     assert c.get("/robots.txt").status_code == 404
     assert c.post("/no-such-page").status_code in (404, 405)
+
+
+def test_desktop_page_enables_the_local_smb_bridge_marker():
+    from app.webapp import DESKTOP_STYLE
+    assert '<meta name="starparty-smb-bridge" content="same-origin">' in DESKTOP_STYLE
+
+
+def test_starboard_brand_uses_app_icon():
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    icon = repo / "backend/app/static/starboard/app-icon.png"
+    assert icon.read_bytes() == (repo / "mobile/assets/icon.png").read_bytes()
+    source = (repo / "mobile/src/Starboard.tsx").read_text()
+    brand = source.split("function Brand()", 1)[1].split("\n}", 1)[0]
+    assert 'src={assetRoot + "app-icon.png"}' in brand
+
+
+def test_desktop_starboard_has_no_violet_secondary_accent():
+    """QA D1: the Join a Party card and icons use the Starboard cyan, not the STARLINKED violet."""
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parents[1] / "app/static/starboard/starboard.css").read_text()
+    day = css.split("--sb-secondary:", 1)[1].split(";", 1)[0].strip()
+    assert day.lower().startswith("#22d3d8")
+    assert "8b79f6" not in css.lower()
