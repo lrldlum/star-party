@@ -298,7 +298,7 @@ def member_payload(party) -> dict:
     status = getattr(party, "status", None) or "open"
     if status == "open":
         status = "live"
-    return apply_live_flag({
+    return attach_contributor_context(party, apply_live_flag({
         "party": {
             "id": party.id,
             "name": party.name,
@@ -309,7 +309,29 @@ def member_payload(party) -> dict:
         },
         **session,
         "storage": joiner_storage(raw_storage),
-    })
+    }))
+
+
+def attach_contributor_context(party, payload: dict) -> dict:
+    """Add each contributor's Bortle card and measured sky brightness to the live array."""
+    try:
+        from .db import session as db_session
+        from .party_logic import party_members
+        db = db_session()
+        try:
+            by_id = {str(m["id"]): m for m in party_members(db, party)}
+        finally:
+            db.close()
+    except Exception:
+        return payload
+    for row in payload.get("array") or []:
+        person = by_id.get(str(row.get("member_id")))
+        if not person:
+            continue
+        row["bortle"] = person.get("bortle")
+        if person.get("sky") and not row.get("sky"):
+            row["sky"] = person.get("sky")
+    return payload
 
 
 def storage_bytes(root: Path) -> dict:
@@ -409,6 +431,8 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
     accepted_s = sum(_exptime(sub) for sub in accepted)
     camera, scope, photo = _rig_fields(mem, sheet)
     progress, queued = _upload_progress(uploads)
+    from .engine.sky_background import contributor_sky
+    sky = contributor_sky(accepted)
     return {
         "member_id": mid,
         "name": rig_name if split and rig_name else str(mem.get("name") or mid),
@@ -432,6 +456,7 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
         "accept_rate": _rate(len(accepted), received),
         "hours_uploaded": _hours(uploaded_s),
         "hours_accepted": _hours(accepted_s),
+        "sky": sky,
     }
 
 
@@ -454,6 +479,8 @@ def _live(row: dict) -> dict:
         "rig_id": row.get("rig_id"),
         "rig_name": row.get("rig_name"),
         "hours_accepted": row.get("hours_accepted"),
+        "sky": row.get("sky"),
+        "bortle": row.get("bortle"),
     }
 
 

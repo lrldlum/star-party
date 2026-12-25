@@ -24,6 +24,7 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/stacks/{id}/views/{global|coverage}   Live PNG or full-grid array (?format=npy)
     GET    /api/stacks/{id}/views/personal     caller's rig/filter catalog; add format, rig, filter and channel for an image
     GET    /api/stacks/{id}/masters            per-filter master tabs: color, L, R, G, B, Ha, OIII, SII
+    GET    /api/stacks/{id}/masters/dark-sky/{kind}  fits | preview | live of the optional dark-sky-weighted master
     GET    /api/stacks/{id}/masters/{ch}/{kind}  fits | preview (JPEG) of one filter's master
     POST   /api/stacks/{id}/blend              {"source": "Ha"|"OIII"|"SII", "target": "R"|"G"|"B"|"L", "strength": 0..1, "mode": ...}
     GET    /api/stacks/{id}/blend/{source}_{target}/{kind}  fits | preview of the latest blend (R / L = Ha, v1)
@@ -2077,6 +2078,10 @@ def live_preview_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
 
 
+def dark_sky_live_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/dark-sky.png?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
 _FULL_LOCK = threading.Lock()
 
 
@@ -2173,6 +2178,24 @@ def _snapshot_file_response(path: Path, media_type: str, headers: dict[str, str]
     resp_headers = dict(headers)
     resp_headers["Content-Length"] = str(size)
     return StreamingResponse(_stream(), media_type=media_type, headers=resp_headers)
+
+
+@router.get("/{stack_id}/live/dark-sky.png")
+def live_dark_sky(stack_id: str, t: str = "", v: int = 0):
+    """Live preview of the optional dark-sky-weighted master. Same capability token as preview.jpg."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    s = _open(stack_id)
+    path = s.root / "outputs" / "dark_sky" / "preview.png"
+    if not path.exists():
+        try:
+            s._write_dark_sky_live_preview(s.accepted_ids(s.primary_channel()))
+        except Exception:
+            raise HTTPException(404, "no dark-sky preview yet")
+    if not path.exists():
+        raise HTTPException(404, "no dark-sky preview yet")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/{stack_id}/live/preview.jpg")
@@ -2377,7 +2400,33 @@ class CombineBody(BaseModel):
 def list_masters(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
     return {"primary": s.primary_channel(), "masters": s.masters(), "blend_modes": BLEND_MODES,
-            "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine")}
+            "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine"),
+            "dark_sky": s.dark_sky_status(), "contributions": s.contributions()}
+
+
+DARK_SKY_FILES = {
+    "fits": ("master.fits", "application/fits"),
+    "preview": ("preview.jpg", "image/jpeg"),
+    "live": ("preview.png", "image/png"),
+}
+
+
+@router.get("/{stack_id}/masters/dark-sky/{kind}")
+def get_dark_sky_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
+    if kind not in DARK_SKY_FILES:
+        raise HTTPException(404, "unknown master")
+    s = _open(stack_id)
+    name, media = DARK_SKY_FILES[kind]
+    path = s.root / "outputs" / "dark_sky" / name
+    if not path.exists():
+        try:
+            s._write_dark_sky_master()
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+        path = s.root / "outputs" / "dark_sky" / name
+    if not path.exists():
+        raise HTTPException(404, "no dark-sky master yet")
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_dark_sky_{name}")
 
 
 @router.get("/{stack_id}/masters/{channel}/{kind}")
@@ -3027,6 +3076,7 @@ def member_masters(stack_id: str, retry: bool = False, who: dict = Depends(curre
         c = contrib.get(mid) or {}
         rows.append({"member": mid, "name": mem.get("name"), "excluded": bool(c.get("excluded")),
                      "calibration": c.get("calibration") or {}, "subs": c.get("subs_in_stack", 0), "minutes": c.get("minutes", 0),
+                     "sky": c.get("sky"), "dark_sky_weight_pct": c.get("dark_sky_weight_pct"),
                      "channels": chans, "rig": mem.get("rig"), "state": state if chans else "ready",
                      **({"error": jobs["errors"][mid]} if mid in jobs["errors"] else {})})
     rows.sort(key=lambda r: -r["minutes"])

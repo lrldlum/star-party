@@ -801,12 +801,18 @@ def engine_member_activity(party_id: int) -> dict[str, dict]:
                 except Exception:
                     continue
                 per: dict[str, dict] = {}
+                accepted_by: dict[str, list] = {}
                 for sub in (m.get("subs") or {}).values():
                     mid = str(sub.get("member"))
                     t = _parse_ts(sub.get("received_at"))
                     e = per.setdefault(mid, {"last_sub_at": None, "calibration": {}})
                     if t and (e["last_sub_at"] is None or t > e["last_sub_at"]):
                         e["last_sub_at"] = t
+                    if sub.get("status") == "accepted":
+                        accepted_by.setdefault(mid, []).append(sub)
+                from .engine.sky_background import contributor_sky
+                for mid, rows in accepted_by.items():
+                    per.setdefault(mid, {"last_sub_at": None, "calibration": {}})["sky"] = contributor_sky(rows)
                 for mid, rigs in (m.get("calibration") or {}).items():
                     e = per.setdefault(str(mid), {"last_sub_at": None, "calibration": {}})
                     for rig, info in (rigs or {}).items():
@@ -826,6 +832,8 @@ def engine_member_activity(party_id: int) -> dict[str, dict]:
                 cur = out.setdefault(mid, {"last_sub_at": None, "calibration": {}})
                 if e["last_sub_at"] and (cur["last_sub_at"] is None or e["last_sub_at"] > cur["last_sub_at"]):
                     cur["last_sub_at"] = e["last_sub_at"]
+                if e.get("sky"):
+                    cur["sky"] = e["sky"]
                 for k, v in e["calibration"].items():
                     cur["calibration"][k] = bool(cur["calibration"].get(k) or v)
                 incoming = e.get("autocal")
@@ -858,6 +866,7 @@ def _decorate_members(db: Session, party: Party, members: list[dict], now: datet
         m["autocal"] = a.get("autocal") or {"active": False, "dither": "unknown", "warning": None}
         m["last_sub_at"] = last.isoformat() if last else None
         m["shooting"] = bool(last and now - last <= timedelta(minutes=SHOOTING_WINDOW_MIN))
+        m["sky"] = a.get("sky")
     host = [m for m in members if m.get("is_host")]
     rest = [m for m in members if not m.get("is_host")]
     order = {id(m): i for i, m in enumerate(rest)}

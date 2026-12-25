@@ -3,6 +3,7 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BortleChip } from "./BortleChip";
+import { skyBrightnessDetail } from "./skyBrightness";
 import { opticsLine, scopeDetail, type AvatarMember } from "./avatar";
 import { calibrationBadges } from "./calibrationStatus";
 import { RigAvatar } from "./RigAvatar";
@@ -40,6 +41,7 @@ export function RigSheet({ data, onClose, onEdit, testID = "rig-sheet" }: { data
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <Text style={st.name} numberOfLines={1}>{data.display_name}</Text>
                 <BortleChip bortle={data.bortle?.bortle} source={data.bortle?.source} size="md" testID={`${testID}-bortle`} />
+                {skyBrightnessDetail(data.sky) ? <Text style={st.sky} testID={`${testID}-sky`}>{skyBrightnessDetail(data.sky)}</Text> : null}
                 {data.is_host ? <Text style={[st.tag, st.tagHost]}>HOST</Text> : null}
                 {you ? <Text style={[st.tag, st.tagYou]}>YOU</Text> : null}
               </View>
@@ -106,6 +108,7 @@ const st = StyleSheet.create({
   tagHost: { color: colors.pri, borderColor: "rgba(100,77,196,0.6)" },
   tagYou: { color: colors.acc, borderColor: "rgba(61,130,115,0.6)" },
   cam: { color: colors.ink, fontFamily: font.sb, fontSize: 16 },
+  sky: { color: colors.ink2, fontFamily: font.m, fontSize: 13 },
   scope: { color: colors.ink2, fontFamily: font.r, fontSize: 14 },
   badges: { flexDirection: "row", gap: 6, marginTop: 4, flexWrap: "wrap" },
   badge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, overflow: "hidden" },

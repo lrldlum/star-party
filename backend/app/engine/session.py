@@ -64,6 +64,7 @@ from .integrate import (IntegrationParams, RunningStack, compute_normalization, 
                         robust_stats_banded)
 from .outputs import (ensure_master_npy, load_master_npy, master_npy_readable, publish_tmp, sweep_stale_tmp, write_jpeg,
                        write_master_fits, write_npy_atomic, write_png16, write_preview_png, write_tiff16)
+from .sky_background import contributor_sky, dark_sky_weights, measure_sky_background
 from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
@@ -1217,6 +1218,7 @@ class StackSession:
             else:
                 rgb = data.astype(np.float32)
             rgb = _bin(rgb, int(self.m["live"].get("bin_factor", 1)))
+            rec["sky"] = measure_sky_background(rgb, info.exptime)
             lum = luminance(rgb)
             stars = detect_stars(lum)
             q = assess(stars)
@@ -2073,7 +2075,10 @@ class StackSession:
             write_npy_atomic(self.root / "outputs" / "master_linear.npy", images[primary])
             if self.m["live"].get("write_outputs", True):
                 outputs = self._write_outputs(images[primary])
-        return {**self.m["last_integration"], "outputs": outputs}
+        dark = self._write_dark_sky_master(params)
+        if dark:
+            outputs = {**outputs, "dark_sky": dark}
+        return {**self.m["last_integration"], "outputs": outputs, "dark_sky": self.dark_sky_status()}
 
     def _small_cache(self, sid: str) -> np.ndarray:
         """A sub's registered frame block-averaged to preview size (cached next to the full one, redone if that
@@ -2188,6 +2193,10 @@ class StackSession:
                 if i in self.m["subs"]:
                     self.m["subs"][i]["integrated"] = True
         self.write_preview(image)
+        try:
+            self._write_dark_sky_live_preview(ids)
+        except Exception:
+            log.exception("dark-sky live preview failed")
         with self._locked():
             if self.m.get("live_preview"):
                 self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
@@ -2886,6 +2895,92 @@ class StackSession:
             raise SessionError("no master for this member and filter yet", 404)
         return arr
 
+    def _dark_sky_dir(self) -> Path:
+        return self.root / "outputs" / "dark_sky"
+
+    def _sub_dark_sky_weights(self, ids: list[str] | None = None) -> dict[str, float]:
+        ids = ids if ids is not None else self.accepted_ids()
+        return dark_sky_weights(self.m["subs"], ids)
+
+    def _dark_sky_weight_pct(self, member_id: str, acc: list[dict]) -> float:
+        ids = self.accepted_ids()
+        if not ids or not acc:
+            return 0.0
+        weights = self._sub_dark_sky_weights(ids)
+        total = sum(weights.values()) or 1.0
+        mine = sum(weights.get(s["id"], 0.0) for s in acc)
+        return round(100.0 * mine / total, 2)
+
+    def dark_sky_status(self) -> dict:
+        folder = self._dark_sky_dir()
+        ids = self.accepted_ids(self.primary_channel())
+        weights = self._sub_dark_sky_weights(ids) if ids else {}
+        return {
+            "available": ensure_master_npy(folder / "master_linear.npy"),
+            "subs": len(ids),
+            "weights": {sid: round(float(w), 6) for sid, w in weights.items()},
+            "outputs": {k: f for k, f in (("fits", "master.fits"), ("preview", "preview.jpg"),
+                                          ("live", "preview.png")) if (folder / f).exists()},
+            "label": "Dark-sky weighted",
+        }
+
+    def dark_sky_master_image(self) -> np.ndarray:
+        arr = load_master_npy(self._dark_sky_dir() / "master_linear.npy", mmap_mode=None)
+        if arr is None:
+            self._write_dark_sky_master()
+            arr = load_master_npy(self._dark_sky_dir() / "master_linear.npy", mmap_mode=None)
+        if arr is None:
+            raise SessionError("no dark-sky master yet", 404)
+        return arr
+
+    def _write_dark_sky_master(self, params: IntegrationParams | None = None) -> dict | None:
+        """Optional master: same frames as the standard stack, inverse-sky / SNR weights.
+
+        Writes ``outputs/dark_sky/`` and never touches ``outputs/master_linear.npy``
+        or the per-filter standard masters.
+        """
+        primary = self.primary_channel()
+        ids = self.accepted_ids(primary) if primary else []
+        folder = self._dark_sky_dir()
+        if not ids:
+            shutil.rmtree(folder, ignore_errors=True)
+            return None
+        params = params or IntegrationParams.from_dict(self.m["integration"])
+        weights = [self._sub_dark_sky_weights(ids)[sid] for sid in ids]
+        if not any(w > 0 for w in weights):
+            weights = [self.m["subs"][sid]["weight"] for sid in ids]
+        res = integrate(self._frames(ids), weights, params)
+        image = res.image
+        folder.mkdir(parents=True, exist_ok=True)
+        write_npy_atomic(folder / "master_linear.npy", image)
+        meta = self._meta(primary)
+        meta["history"] = list(meta.get("history") or []) + [
+            "Dark-sky weighted master: standard weights times inverse sky background and SNR.",
+        ]
+        paths = {"fits": str(write_master_fits(folder / "master.fits", image, meta=meta))}
+        display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+        paths["preview"] = str(write_jpeg(folder / "preview.jpg", display, max_edge=1600))
+        live, _ = live_autostretch(preview_source(image))
+        paths["live"] = str(write_preview_png(folder / "preview.png", live))
+        with self._locked():
+            self.m["dark_sky"] = {
+                "at": _now(), "subs": len(ids), "version": self.m["version"],
+                "weights": {sid: float(w) for sid, w in zip(ids, weights)},
+            }
+        return paths
+
+    def _write_dark_sky_live_preview(self, ids: list[str]) -> None:
+        """Preview-size dark-sky stack for the live compare toggle. Standard preview.png is unchanged."""
+        if not ids:
+            return
+        weights = self._sub_dark_sky_weights(ids)
+        params = IntegrationParams.from_dict(self.m["integration"])
+        image = integrate([self._small_cache(i) for i in ids], [weights[i] for i in ids], params).image
+        live, _ = live_autostretch(preview_source(image))
+        folder = self._dark_sky_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        write_preview_png(folder / "preview.png", live)
+
     def contributions(self) -> list[dict]:
         subs = self.m["subs"]
         total_w = sum(s["weight"] for s in subs.values() if s["status"] == "accepted") or 1.0
@@ -2906,6 +3001,8 @@ class StackSession:
                 "submitted": len(mine), "subs_in_stack": len(acc), "rejected": len(rej), "withdrawn": len(wd),
                 "exposure_s": float(exp), "minutes": round(exp / 60.0, 2),
                 "weight_pct": round(100.0 * sum(s["weight"] for s in acc) / total_w, 2) if acc else 0.0,
+                "sky": contributor_sky(acc),
+                "dark_sky_weight_pct": self._dark_sky_weight_pct(mid, acc),
                 "mean_pixel_rejection": round(float(np.mean(fracs)), 5) if fracs else None,
                 "rejections": [{"sub": s["id"], "file": s["filename"], "reason": s["reason"]} for s in rej],
                 "warnings": [
@@ -2943,6 +3040,7 @@ class StackSession:
             "last_integration": self.m["last_integration"], "last_render": self.m.get("last_render"),
             "members": list(self.m["members"].values()), "contributions": self.contributions(),
             "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
+            "dark_sky": self.dark_sky_status(),
             "calib_progress": self._last_calib_progress(), "exclude_members": self.m.get("exclude_members") or [],
             "blends": self.m.get("blends") or {}, "combine": self.m.get("combine"),
             "auto": {k: v for k, v in (self.m.get("auto") or {}).items() if k != "candidates"} or None,

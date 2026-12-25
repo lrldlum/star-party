@@ -119,6 +119,8 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
         "rig_id": None,
         "rig_name": "Alex",
         "hours_accepted": 0.166667,
+        "sky": None,
+        "bortle": {"bortle": None, "source": None},
     }
     assert sam["status"] == "offline"
     assert sam["filter"] == "L"

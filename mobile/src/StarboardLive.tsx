@@ -9,6 +9,7 @@ import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLay
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { LiveDashboard } from "./starboard/LiveDashboard";
+import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
@@ -515,6 +516,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           loading={telemetry == null && !error}
           error={error}
           imageUrl={imageUrl}
+          darkSkyUrl={darkSkyLiveUrl("", stackId, telemetry?.preview?.version, party?.stack?.preview_url)}
           live={live && !closed}
           closed={closed}
           width={box.w}
