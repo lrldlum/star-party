@@ -6,6 +6,7 @@ import { applyCatalogSelection, targetPickFromForm } from "../src/targetSelectio
 
 test("visual catalog search matches name, catalog ID and common aliases", () => {
   assert.equal(searchImagingCatalog("Orion")[0]?.id, "M42");
+  assert.ok(searchImagingCatalog("Orion").some((row) => row.id === "IC434"));
   assert.equal(searchImagingCatalog("M42")[0]?.designation, "M42");
   assert.equal(searchImagingCatalog("NGC 7000")[0]?.id, "NGC7000");
   assert.equal(searchImagingCatalog("Andromeda")[0]?.id, "M31");
@@ -50,4 +51,5 @@ test("Create a Star Party Step 2 wires the visual catalog into the existing form
   assert.match(picker, /Tonight's Best/);
   assert.match(picker, /catalog-search/);
   assert.match(picker, /onPick\(target\)/);
+  assert.match(picker, /filter === "tonight" && !tonight.ok \? null/);
 });

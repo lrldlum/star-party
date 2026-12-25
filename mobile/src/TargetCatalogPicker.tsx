@@ -87,7 +87,7 @@ export function TargetCatalogPicker({
     {filter !== "tonight" && !locationReady && <p className="sb-meta">
       Save an observing location to rank Tonight's Best. You can still browse the catalog.
     </p>}
-    {rows.length === 0 ? <p role="status">No catalog targets matched that search.</p> :
+    {filter === "tonight" && !tonight.ok ? null : rows.length === 0 ? <p role="status">{query.trim() ? "No catalog targets matched that search." : "No catalog targets in this view."}</p> :
       <div className="sb-target-grid" data-testid="catalog-grid">
         {rows.map((target) => {
           const selected = selectedId === target.id;
