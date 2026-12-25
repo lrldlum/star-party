@@ -1095,6 +1095,8 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-party-progress i::before { content: ""; display: block; height: 100%; width: var(--share, 0%); background: #22D3D8; }
 .sb-party-card-actions { justify-content: flex-start; }
 .sb-empty-card { margin-top: 16px; }
+.sb-final-masters { overflow: visible; display: grid; gap: 8px; margin: 0 0 16px; }
+.sb-final-masters .sb-button { justify-self: start; }
 .sb-library-card { display: grid; gap: 8px; }
 .sb-library-thumb { min-height: 160px; border-radius: 12px; }
 .sb-rig-health { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr) auto; gap: 16px; align-items: center; margin: 16px 0; }
