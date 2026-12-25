@@ -8,6 +8,7 @@ import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
+import { SPECTATOR_COPY, SPECTATOR_REVOKE, spectatorWatchUrl, type SpectatorLinkStatus } from "./spectatorLink";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
@@ -47,6 +48,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [statusOpen, setStatusOpen] = useState(false);
   const [box, setBox] = useState({ w: 1280, h: 800 });
   const [invite, setInvite] = useState("");
+  const [spectatorOn, setSpectatorOn] = useState(false);
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [party, setParty] = useState<any>(null);
@@ -97,6 +99,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       const next = body.party || body;
       setParty(next);
       setMembers(next.members || []);
+      setSpectatorOn(!!next?.spectator_link?.enabled);
       const engine = next.stack?.engine_stack_id;
       if (engine) setStackId(String(engine));
       const codes = (next.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
@@ -385,6 +388,35 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }
   }
 
+  async function copySpectatorLink() {
+    try {
+      let status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`) as SpectatorLinkStatus;
+      if (!status?.enabled) {
+        status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`, { method: "POST" }) as SpectatorLinkStatus;
+      }
+      const token = status.token || "";
+      const url = status.url || (token ? spectatorWatchUrl(await getServer(), token) : "");
+      if (!url) throw new Error("Spectator link is unavailable.");
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
+      setSpectatorOn(true);
+      setInvite("Spectator link copied");
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not copy the spectator link.");
+    }
+  }
+
+  async function revokeSpectatorLink() {
+    try {
+      await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`, { method: "DELETE" });
+      setSpectatorOn(false);
+      setInvite("Spectator link revoked");
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not revoke the spectator link.");
+    }
+  }
+
   const closed = party?.status === "closed" || party?.state === "ended";
   const live = showLivePill(party);
   const canClose = !!party && !closed && (party.is_host || party.my_role === "co-host" || !!party.rights?.end);
@@ -443,6 +475,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
               {machineHost && <button type="button" className="sb-button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
               {machineHost && <button type="button" className="sb-button sb-primary" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+              {party?.is_host && <button type="button" className="sb-button" data-testid="spectator-copy" onClick={() => void copySpectatorLink()}>{SPECTATOR_COPY}</button>}
+              {party?.is_host && spectatorOn && <button type="button" className="sb-button" data-testid="spectator-revoke" onClick={() => void revokeSpectatorLink()}>{SPECTATOR_REVOKE}</button>}
               <Link className="sb-button" href="/asiair">Add subs</Link>
               {machineHost && <button type="button" className="sb-button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
               <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
@@ -564,6 +598,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             {canClose && <button type="button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
             {machineHost && <button type="button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
             {machineHost && <button type="button" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+            {party?.is_host && <button type="button" data-testid="spectator-copy" onClick={() => void copySpectatorLink()}>{SPECTATOR_COPY}</button>}
+            {party?.is_host && spectatorOn && <button type="button" data-testid="spectator-revoke" onClick={() => void revokeSpectatorLink()}>{SPECTATOR_REVOKE}</button>}
             <Link href="/asiair">Add subs</Link>
             {machineHost && <button type="button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
             <button type="button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>

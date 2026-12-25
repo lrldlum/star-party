@@ -86,7 +86,7 @@ SPA_ROUTES = [
 ]
 
 # Never answered with the app: the API, sockets, static files and the engine keep their JSON / plain 404s.
-NON_SPA_PREFIXES = ("/api/", "/ws/", "/_expo/", "/assets/", "/static/", "/guide-media/", "/engine/", "/smb-bridge")
+NON_SPA_PREFIXES = ("/api/", "/ws/", "/_expo/", "/assets/", "/static/", "/guide-media/", "/engine/", "/smb-bridge", "/watch", "/spectate")
 
 _cache: dict[str, tuple[float, str]] = {}
 

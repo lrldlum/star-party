@@ -13,6 +13,9 @@ once, a user can be in several, and the host can change a party's target. Voting
 | GET | `/api/targets/search?q=` | Messier, NGC, IC, common names ("Pleiades"), "NGC7000", "messier 31", or "RA Dec" (decimal degrees or `05h35m17s -05d23m28s`). Offline. |
 | GET | `/api/targets/guess?object=&plan=&folder=&filename=` | Suggests a target from a FITS `OBJECT` header, an ASIAIR plan name, a folder or a file name. |
 | GET | `/api/parties/current` | Kept for old builds: the caller's most recently joined open party, else one they host, else the newest open party (and, as before, a new vote if none is open). |
+| GET/POST/DELETE | `/api/parties/{id}/spectator-link` | Host only. POST creates or returns the unguessable watch token. DELETE revokes it. |
+| GET | `/api/spectate/{token}` | Public, read-only live stack status: target, integration, frames, contributor names and rigs. No account. |
+| GET | `/watch/{token}` | Public live web view of that stack. `/spectate/{token}` is the same page. |
 
 Nominations also accept any catalog name now, not only the 26 bundled objects.
 

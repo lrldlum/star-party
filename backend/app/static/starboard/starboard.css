@@ -1018,7 +1018,9 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-pop > div { position: absolute; right: 0; bottom: 52px; z-index: 5; width: 292px; max-width: min(292px, calc(100vw - 24px)); max-height: none; overflow: visible; padding: 6px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #102330; border: 1px solid #22d3d8; border-radius: 12px; }
 .sb-concept-pop > div > [data-testid="filter-goals"],
 .sb-concept-pop > div > p,
-.sb-concept-pop > div > a { grid-column: 1 / -1; }
+.sb-concept-pop > div > a,
+.sb-concept-pop > div > [data-testid="spectator-copy"],
+.sb-concept-pop > div > [data-testid="spectator-revoke"] { grid-column: 1 / -1; }
 .sb-concept-pop > div > button,
 .sb-concept-pop > div > a { min-height: 28px; padding: 2px 8px; font-size: 12px; white-space: nowrap; }
 [data-testid="filter-goals"] { display: grid; gap: 3px; font-size: 12px; }

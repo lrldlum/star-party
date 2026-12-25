@@ -1,0 +1,219 @@
+"""Host-controlled spectator links: auth, revoke, read-only, and no private leakage."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from io import BytesIO
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app import party_routes, spectator_routes
+from app.db import Base
+from app.models import Party, PartyMember, User, utcnow
+from app.security import user_token
+from app.spectator import PRIVATE_KEYS, looks_like_token, public_payload
+
+FAKE_LAT, FAKE_LON = 12.34, -56.78  # invented test site, never a real home
+
+
+@pytest.fixture()
+def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("STACKS_DIR", str(tmp_path / "stacks"))
+    engine = create_engine("sqlite://", future=True, connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+    monkeypatch.setattr(party_routes, "session", Session)
+    monkeypatch.setattr(spectator_routes, "session", Session)
+    monkeypatch.setattr(party_routes, "maybe_close_voting", lambda db, party: party)
+    db = Session()
+    users = [
+        User(email=f"{n.lower()}@example.com", password_hash="x", display_name=n, latitude=FAKE_LAT, longitude=FAKE_LON)
+        for n in ("Justin", "Amy", "Eve")
+    ]
+    db.add_all(users)
+    db.commit()
+    party = Party(
+        host_user_id=users[0].id, status="open", night_label="Spectator night",
+        vote_closes_at=utcnow() + timedelta(hours=2), name="Ridge Night",
+        target_label="M42 · Orion Nebula", latitude=FAKE_LAT, longitude=FAKE_LON,
+        site_name="Secret backyard",
+    )
+    db.add(party)
+    db.commit()
+    db.add(PartyMember(party_id=party.id, user_id=users[0].id, role="host"))
+    db.add(PartyMember(party_id=party.id, user_id=users[1].id, role="contributor"))
+    db.commit()
+    app = FastAPI()
+    app.include_router(party_routes.router)
+    app.include_router(spectator_routes.router)
+    client = TestClient(app)
+    auth = {u.display_name: {"Authorization": f"Bearer {user_token(u.id)}"} for u in users}
+    yield client, party.id, auth, Session, tmp_path / "stacks"
+    db.close()
+
+
+def _walk(node, keys, strings):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            keys.add(str(key).lower())
+            _walk(value, keys, strings)
+    elif isinstance(node, list):
+        for item in node:
+            _walk(item, keys, strings)
+    elif isinstance(node, str):
+        strings.append(node)
+
+
+def _assert_private_clean(payload, extra_forbidden=()):
+    keys, strings = set(), []
+    _walk(payload, keys, strings)
+    leaked = keys & {key.lower() for key in PRIVATE_KEYS}
+    assert not leaked, leaked
+    blob = json.dumps(payload)
+    for needle in extra_forbidden:
+        assert needle not in blob, needle
+    assert "example.com" not in blob
+    assert "Secret backyard" not in blob
+    assert str(FAKE_LAT) not in blob
+    assert str(FAKE_LON) not in blob
+
+
+def _enable(client, pid, auth):
+    created = client.post(f"/api/parties/{pid}/spectator-link", headers=auth["Justin"])
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["enabled"] is True
+    assert looks_like_token(body["token"])
+    assert body["path"] == f"/watch/{body['token']}"
+    return body
+
+
+def test_only_the_host_can_create_or_revoke_a_spectator_link(env):
+    client, pid, auth, _Session, _stacks = env
+    assert client.post(f"/api/parties/{pid}/spectator-link").status_code == 401
+    assert client.get(f"/api/parties/{pid}/spectator-link").status_code == 401
+    assert client.delete(f"/api/parties/{pid}/spectator-link").status_code == 401
+    assert client.post(f"/api/parties/{pid}/spectator-link", headers=auth["Amy"]).status_code == 403
+    assert client.post(f"/api/parties/{pid}/spectator-link", headers=auth["Eve"]).status_code == 403
+    assert client.delete(f"/api/parties/{pid}/spectator-link", headers=auth["Amy"]).status_code == 403
+    body = _enable(client, pid, auth)
+    again = client.post(f"/api/parties/{pid}/spectator-link", headers=auth["Justin"])
+    assert again.status_code == 200 and again.json()["token"] == body["token"]
+    host = client.get(f"/api/parties/{pid}", headers=auth["Justin"]).json()["party"]
+    assert host["spectator_link"] == {"enabled": True}
+    member = client.get(f"/api/parties/{pid}", headers=auth["Amy"]).json()["party"]
+    assert member.get("spectator_link") in (None, {})
+    assert "token" not in json.dumps(member.get("spectator_link"))
+
+
+def test_invalid_and_revoked_tokens_are_404(env):
+    client, pid, auth, _Session, _stacks = env
+    body = _enable(client, pid, auth)
+    token = body["token"]
+    assert client.get("/api/spectate/not-a-token").status_code == 404
+    assert client.get("/api/spectate/sps_short").status_code == 404
+    assert client.get("/watch/sps_thisisnotavalidtokenvalue12").status_code == 404
+    assert client.get(f"/api/spectate/{token}").status_code == 200
+    revoked = client.delete(f"/api/parties/{pid}/spectator-link", headers=auth["Justin"])
+    assert revoked.status_code == 200 and revoked.json()["enabled"] is False
+    assert client.get(f"/api/spectate/{token}").status_code == 404
+    assert client.get(f"/watch/{token}").status_code == 404
+    assert client.get(f"/spectate/{token}").status_code == 404
+    assert client.get(f"/api/spectate/{token}/preview.jpg").status_code == 404
+
+
+def test_public_spectator_api_is_read_only_and_hides_private_fields(env):
+    client, pid, auth, Session, stacks = env
+    body = _enable(client, pid, auth)
+    token = body["token"]
+    live = client.get(f"/api/spectate/{token}")
+    assert live.status_code == 200, live.text
+    payload = live.json()
+    assert payload["read_only"] is True
+    assert payload["target_name"] == "M42 · Orion Nebula"
+    assert payload["party_name"] == "Ridge Night"
+    assert "integration_label" in payload and "frame_count" in payload
+    names = {row["name"] for row in payload["contributors"]}
+    assert "Justin" in names and "Amy" in names
+    _assert_private_clean(payload, extra_forbidden=(token, "sps_"))
+    page = client.get(f"/watch/{token}")
+    assert page.status_code == 200
+    assert "Read-only live view" in page.text
+    assert "chat" not in page.text.lower() or "cannot chat" in page.text.lower()
+    assert "Upload" not in page.text
+    assert "Secret backyard" not in page.text
+    assert str(FAKE_LAT) not in page.text
+    alias = client.get(f"/spectate/{token}")
+    assert alias.status_code == 200 and "Spectator" in alias.text
+
+    for method in ("post", "put", "patch", "delete"):
+        blocked = getattr(client, method)(f"/api/spectate/{token}")
+        assert blocked.status_code == 405, (method, blocked.status_code, blocked.text)
+        blocked_page = getattr(client, method)(f"/watch/{token}")
+        assert blocked_page.status_code == 405
+    stolen = {"Authorization": f"Bearer {token}"}
+    peeked = client.get(f"/api/parties/{pid}", headers=stolen)
+    assert peeked.status_code in (200, 401, 403)
+    if peeked.status_code == 200:
+        party = peeked.json().get("party") or peeked.json()
+        assert party.get("is_member") is not True
+        assert party.get("is_host") is not True
+        site = party.get("site") or {}
+        location = party.get("location") or {}
+        assert site.get("latitude") in (None, False) and location.get("latitude") in (None, False)
+        assert "Secret backyard" not in peeked.text
+    assert client.get(f"/api/parties/{pid}/chat", headers=stolen).status_code in (401, 403)
+    assert client.post(f"/api/parties/{pid}/chat", json={"body": "hi"}, headers=stolen).status_code in (401, 403)
+    assert client.post(f"/api/parties/{pid}/join", headers=stolen).status_code in (401, 403)
+    assert client.post(f"/api/parties/{pid}/spectator-link", headers=stolen).status_code in (401, 403)
+    assert client.get(f"/api/parties/{pid}/telemetry", headers=stolen).status_code in (401, 403)
+
+    stack_id = "abc123def456"
+    root = stacks / stack_id
+    (root / "outputs").mkdir(parents=True)
+    (root / "manifest.json").write_text(json.dumps({
+        "id": stack_id, "party_id": pid, "name": "M42",
+        "subs": {"1": {"status": "accepted", "header": {"exptime": 120}, "member": "1"}},
+        "last_render": {"version": 2},
+    }))
+    Image.new("RGB", (12, 8), (20, 40, 80)).save(root / "outputs" / "preview.png")
+    preview = client.get(f"/api/spectate/{token}/preview.jpg")
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-type"].startswith("image/")
+    Image.open(BytesIO(preview.content)).load()
+    refreshed = client.get(f"/api/spectate/{token}").json()
+    assert refreshed["has_preview"] is True
+    assert refreshed["frame_count"] >= 1
+    _assert_private_clean(refreshed, extra_forbidden=(token, stack_id, "sps_"))
+    assert client.post(f"/api/spectate/{token}/preview.jpg").status_code == 405
+
+    db = Session()
+    try:
+        party = db.get(Party, pid)
+        clean = public_payload(db, party, token)
+        _assert_private_clean(clean, extra_forbidden=(token,))
+    finally:
+        db.close()
+
+
+def test_spectator_token_is_unguessable_and_unique_per_party(env):
+    client, pid, auth, Session, _stacks = env
+    first = _enable(client, pid, auth)["token"]
+    client.delete(f"/api/parties/{pid}/spectator-link", headers=auth["Justin"])
+    second = _enable(client, pid, auth)["token"]
+    assert first != second
+    assert looks_like_token(first) and looks_like_token(second)
+    db = Session()
+    try:
+        party = db.get(Party, pid)
+        assert party.spectator_token == second
+        assert party.spectator_token_hash and party.spectator_token_hash != second
+    finally:
+        db.close()

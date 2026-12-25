@@ -14,6 +14,9 @@ def test_redact_query_token_and_bearer():
     bearer = redact("Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aaa.bbb")
     assert "Bearer [redacted]" in bearer
     assert "eyJ" not in bearer
+    watch = redact("GET /watch/sps_abcdefghijklmnopqrstuvwxyz123456 HTTP/1.1")
+    assert "sps_abcdefghijklmnopqrstuvwxyz123456" not in watch
+    assert "/watch/[redacted]" in watch
 
 
 def test_access_filter_redacts_logger_args():
