@@ -59,7 +59,10 @@ def verify_local_copy(path: Path, source_size: int | None) -> str | None:
     try:
         with path.open("rb") as handle:
             head = handle.read(HEADER_PEEK)
-        promised = expected_fits_size(parse_fits_header(head))
+        if head.startswith(b"XISF0100") or head[:4] in (b"II*\x00", b"MM\x00*"):
+            promised = None
+        else:
+            promised = expected_fits_size(parse_fits_header(head))
     except OSError:
         raise
     except Exception:

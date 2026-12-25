@@ -44,6 +44,11 @@ def test_bad_names_and_magic_and_size():
         enforce_fits_header(b"not fits")
     assert magic.value.status_code == 415
     enforce_fits_header(b"SIMPLE  =                    T")
+    enforce_fits_header(b"XISF0100" + b"\x00" * 8)
+    enforce_fits_header(b"II*\x00" + b"\x00" * 8)
+    assert enforce_host_upload("light.xisf", 10, "member") == "light.xisf"
+    assert enforce_host_upload("light.tif", 10, "member") == "light.tif"
+    assert enforce_host_upload("light.tiff", 10, "member") == "light.tiff"
 
 
 def test_symlink_and_dotdot_stay_inside(tmp_path):

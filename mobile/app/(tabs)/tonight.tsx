@@ -88,7 +88,7 @@ function Tonight() {
         </Link>
       ))}
       <Text style={styles.h2}>Recent subs</Text>
-      {subs.length === 0 ? <Text style={styles.muted}>Nothing uploaded yet. Open Capture and connect the ASIAIR, or import a calibrated FITS.</Text> : subs.map((sub) => (
+      {subs.length === 0 ? <Text style={styles.muted}>Nothing uploaded yet. Open Capture and connect the ASIAIR, or import a calibrated light (.fit, .fits, .xisf, or 16-bit .tif/.tiff).</Text> : subs.map((sub) => (
         <View key={sub.id} style={styles.card}>
           <Text style={styles.cardTitle}>{sub.filename}</Text>
           <Text style={styles.muted}>{sub.status}{sub.fwhm_arcsec ? ` · ${sub.fwhm_arcsec.toFixed(2)}″ FWHM` : ""}{sub.star_count != null ? ` · ${sub.star_count} stars` : ""}{sub.eccentricity ? ` · ecc ${sub.eccentricity.toFixed(2)}` : ""}</Text>

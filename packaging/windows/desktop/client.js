@@ -12,7 +12,7 @@ const PERMANENT_SERVER = "https://app.polaroystarparty.com";
 const NAME_FALLBACKS = ["asiair.local", "asiair.lan"];
 const HOST_LATER = "This install signs in to the Star Party server. Host on this PC is a later switch and is not included.";
 const CLOCK_GRACE_MS = 10 * 60 * 1000;
-const FITS = /\.(fit|fits|fts)$/i;
+const FITS = /\.(fit|fits|fts|xisf|tif|tiff)$/i;
 const SKIP_SEG = new Set(["dark", "darks", "flat", "flats", "bias", "biases", "preview", "previews", "master", "masters", "stack", "stacked", "darkflat", "darkflats", "flatdark", "flatdarks"]);
 const SKIP_PREFIX = /^(dark|flat|bias|preview|stacked|stack_|master|darkflat|flatdark)/i;
 
