@@ -257,6 +257,9 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
         from .party_access import apply_access
 
         apply_access(party, access, locked=False)
+    from .host_hardware import clamp_max_rigs
+
+    party.max_rigs = clamp_max_rigs(getattr(party, "max_rigs", None))
     if target and not voting:
         record = target_for_field(db, target["name"], target["ra"], target["dec"])
         party.status = "live"

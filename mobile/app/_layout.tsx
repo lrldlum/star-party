@@ -93,6 +93,7 @@ export default function RootLayout() {
           <Stack.Screen name="fields" options={{ headerShown: false }} />
           <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/create" options={{ title: "Create a party", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="party/host" options={{ title: "I want to be a host", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/settings" options={{ title: "Party settings" }} />
           <Stack.Screen name="party/[id]" options={{ headerShown: false }} />

@@ -111,6 +111,27 @@
           <div id="storage-meter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Storage used"></div>
           <p id="storage-reason" hidden></p>
         </section>
+
+        <section id="host-ready-section" aria-labelledby="host-ready-heading">
+          <h2 id="host-ready-heading">I want to be a host</h2>
+          <p id="host-ready-lead">Check this computer before you invite a party. Star Party reads the GPU, memory, processor, and free disk, then sets a party-size cap.</p>
+          <p id="gpu-fallback-alert" class="warn" role="alert" hidden></p>
+          <dl class="facts" id="host-ready-requirements">
+            <div><dt>Minimum</dt><dd id="req-minimum">—</dd></div>
+            <div><dt>Recommended</dt><dd id="req-recommended">—</dd></div>
+          </dl>
+          <dl class="facts" id="host-ready-hardware">
+            <div><dt>GPU</dt><dd id="hw-gpu">—</dd></div>
+            <div><dt>VRAM / unified</dt><dd id="hw-vram">—</dd></div>
+            <div><dt>System RAM</dt><dd id="hw-ram">—</dd></div>
+            <div><dt>CPU cores</dt><dd id="hw-cpu">—</dd></div>
+            <div><dt>Free disk</dt><dd id="hw-disk">—</dd></div>
+            <div><dt>Stack backend</dt><dd id="hw-backend">—</dd></div>
+            <div><dt>Host tier</dt><dd id="hw-tier">—</dd></div>
+            <div><dt>Max party size</dt><dd id="hw-cap">—</dd></div>
+          </dl>
+          <p id="host-ready-note" class="note">Each 26 MP frame is about 313 MB as float32 RGB. Each member and filter accumulator is about 626 MB of RAM.</p>
+        </section>
         </div>
 
         <div id="side-rail">

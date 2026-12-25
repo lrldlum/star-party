@@ -240,7 +240,13 @@ def capacity_of(party: Party) -> int:
         value = int(raw) if raw is not None else DEFAULT_MAX_RIGS
     except (TypeError, ValueError):
         value = DEFAULT_MAX_RIGS
-    return max(1, min(value, 500))
+    party_cap = max(1, min(value, 500))
+    try:
+        from .host_hardware import hardware_party_cap
+
+        return max(1, min(party_cap, hardware_party_cap()))
+    except Exception:
+        return party_cap
 
 
 def spectator_capacity(party: Party) -> int:
@@ -307,7 +313,9 @@ def apply_access(party: Party, fields: dict, *, locked: bool) -> None:
     if "join_approval" in fields and fields["join_approval"] is not None:
         party.join_approval = bool(fields["join_approval"])
     if "max_rigs" in fields and fields["max_rigs"] is not None:
-        party.max_rigs = max(1, min(int(fields["max_rigs"]), 500))
+        from .host_hardware import clamp_max_rigs
+
+        party.max_rigs = clamp_max_rigs(int(fields["max_rigs"]))
     if "max_spectators" in fields and fields["max_spectators"] is not None:
         party.max_spectators = max(0, min(int(fields["max_spectators"]), 500))
     if "waitlist_enabled" in fields and fields["waitlist_enabled"] is not None:
