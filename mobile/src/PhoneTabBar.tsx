@@ -7,6 +7,7 @@ import { isDesktopHostShell } from "./hosting";
 import { font } from "./theme";
 import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
+import { NightModeToggle } from "./NightMode";
 
 const T = { canvas: "#07111B", teal: "#22D3D8", ink: "#F2F6FC", muted: "#A8B7CA", surface: "#102330" };
 
@@ -64,6 +65,9 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
               <Text style={styles.moreText}>{item.label}</Text>
             </Pressable>
           ))}
+          <View style={styles.moreItem} testID="phone-more-night">
+            <NightModeToggle />
+          </View>
         </View>
       ) : null}
       <View style={styles.row}>

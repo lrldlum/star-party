@@ -39,6 +39,23 @@ html.night {
 html, body { background: var(--sb-bg); }
 #root:has(.sb-nav) { box-sizing: border-box; padding-inline-start: var(--sb-sidebar); }
 html.night body { filter: url("red-channel.svg#red-channel"); }
+html.night.canvas-color body { filter: none; }
+html.night.canvas-color::after { display: none; }
+html.night .sb-brand svg { stroke: #ff0000; }
+html.night .sb-brand svg path { fill: #ff0000; }
+html.night .sb-night-toggle { margin-top: auto; }
+html.night.canvas-color [data-testid="live-image"],
+html.night.canvas-color [data-testid="live-preview"],
+html.night.canvas-color [data-testid="live-stage-image"],
+html.night.canvas-color [data-testid="fullscreen-live"] {
+  position: relative;
+  z-index: 2147483646;
+  isolation: isolate;
+  filter: none !important;
+}
+html.night .sb-topnav { background: #100000; border-bottom-color: #780000; color: #ff0000; }
+html.night .sb-topnav-items a[aria-current="page"] { color: #ff0000; box-shadow: inset 0 -2px 0 #ff0000; }
+html.night .sb-avatar { border-color: #ff0000; }
 @media (min-width: 701px) {
   html.native-caption:has(.sb-active-surface)::before {
     position: fixed;

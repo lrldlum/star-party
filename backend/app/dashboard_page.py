@@ -94,6 +94,8 @@ _SHARED = """
 .red .hostt{color:#FF0000 !important;border-color:#FF0000 !important}
 html.red,body.red{background:#000 !important}
 body.red{filter:url("/static/starboard/red-channel.svg#red-channel")}
+body.red.canvas-color{filter:none}
+body.red.canvas-color .stage .img{filter:none !important;position:relative;z-index:6}
 .red .win,.red .stage{background:#000 !important}
 .red .live,.red .livechip,.red .chip.live{color:#000 !important;background:#FF0000 !important}
 .red .live i,.red .livechip i,.red .chip.live i{background:#000 !important}
@@ -116,6 +118,11 @@ _PAGE_JS = """
   function apply(next){
     document.documentElement.classList.toggle("red", next);
     document.body.classList.toggle("red", next);
+    var inspect=false;try{inspect=localStorage.getItem("sp-night-canvas")==="color";}catch(e){}
+    document.documentElement.classList.toggle("canvas-color", next && inspect);
+    document.body.classList.toggle("canvas-color", next && inspect);
+    var canvasBtn=document.getElementById("canvas-color-toggle");
+    if(canvasBtn){canvasBtn.hidden=!next;canvasBtn.setAttribute("aria-pressed", inspect?"true":"false");canvasBtn.textContent=inspect?"Red canvas":"Inspect color";}
     var nv=document.getElementById("night-toggle");
     if(nv) nv.setAttribute("aria-pressed", next ? "true" : "false");
     var sky=document.querySelector("[data-href*='sky.html']");
@@ -133,6 +140,11 @@ _PAGE_JS = """
   document.querySelectorAll("[data-win]").forEach(function(btn){btn.addEventListener("click",function(){var act=btn.getAttribute("data-win");try{if(window.starparty&&window.starparty.windowControl)window.starparty.windowControl(act);}catch(e){}});});
   var nv=document.getElementById("night-toggle");
   if(nv) nv.addEventListener("click", function(){apply(!document.body.classList.contains("red"));});
+  var canvasBtn=document.getElementById("canvas-color-toggle");
+  if(canvasBtn) canvasBtn.addEventListener("click", function(){
+    var next=true;try{next=localStorage.getItem("sp-night-canvas")!=="color";localStorage.setItem("sp-night-canvas", next?"color":"red");}catch(e){}
+    apply(document.body.classList.contains("red"));
+  });
   function post(url, body){
     return fetch(url,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","X-StarParty-Desktop":"1"},body:JSON.stringify(body)});
   }
@@ -697,6 +709,7 @@ html.native-caption .home-link{{display:inline-flex;align-items:center;height:32
   <div class="stage" style="height:226px"><div class="img" style="background-image:url({_e(preview)});background-position:42% 50%;background-size:cover"></div><div class="dim" style="background:rgba(3,6,11,.18)"></div>
    <div class="ov" style="left:12px;top:12px"><span class="livechip"><i style="width:7px;height:7px;border-radius:50%;background:#fff"></i>{_e(ver)}</span></div>
    <div class="ov" style="right:12px;top:12px"><span class="gchip">Combined</span></div>
+   <div class="ov" style="left:12px;bottom:12px"><button type="button" class="gchip" id="canvas-color-toggle" data-testid="canvas-color-toggle" hidden>Inspect color</button></div>
    <div class="ov" style="left:12px;bottom:12px"><span class="gchip" data-testid="preview-age">{_ic("refresh", 2)}{_e(_preview_chip(view))}</span></div>
    <div class="ov" style="right:12px;bottom:12px"><span class="gchip">Asinh · auto</span></div></div>
   <div class="glass fcard"><div class="ch" style="padding-bottom:6px"><div class="lbl">Integration by filter</div><div class="r"><b style="font-size:15px;color:var(--ink)">{integ if not view["empty"] else "—"}</b>total</div></div>{frows}<div class="t3" style="padding:6px 14px 8px">Accepted frames only · rejected frames excluded</div></div>
@@ -795,7 +808,8 @@ html,body{{width:390px;height:auto!important;overflow:visible!important}}
  <div class="ov" style="left:12px;top:12px"><span class="chip live" style="height:28px;font-weight:800"><i style="width:7px;height:7px;border-radius:50%"></i>{_e(live)}</span></div>
  <div class="ov" style="right:12px;top:12px"><span class="gchip">{_ic("zoom")}Tap to zoom</span></div>
  <div class="ov" style="left:12px;bottom:12px"><span class="gchip" data-testid="preview-age">{_ic("refresh", 2)}{_e(_preview_chip(view))}</span></div>
- <div class="ov" style="right:12px;bottom:12px"><span class="gchip">Asinh · auto</span></div></div>
+ <div class="ov" style="right:12px;bottom:12px"><span class="gchip">Asinh · auto</span></div>
+ <div class="ov" style="left:12px;top:48px"><button type="button" class="gchip" id="canvas-color-toggle" data-testid="canvas-color-toggle" hidden>Inspect color</button></div></div>
 <div style="margin-top:12px">{kv}</div>
 {storage_line}
 <div class="lbl" style="margin-top:18px">Integration by filter</div>

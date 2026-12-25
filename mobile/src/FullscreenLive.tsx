@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Image, Modal, PanResponder, PixelRatio, Pressable, Text, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, font } from "./theme";
+import { CanvasTintToggle, useNightMode } from "./NightMode";
 import { Icon } from "./v5/ui";
 import { clampPan, doubleTap, fitSize, pinch, shouldClose, shouldLoadFull, wantsFullRes, zoomLabel, type View2D } from "./zoom";
 
@@ -20,6 +21,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
   const [shown, setShown] = useState<string | null>(uri);
   const [fullShown, setFullShown] = useState<string | null>(null);
   const ins = useSafeAreaInsets();
+  const { night, inspectColor, canvasTinted } = useNightMode();
   const drag = useRef(new Animated.Value(0)).current; // swipe-down offset at fit
   const fit = fitSize(win.width, win.height, aspect);
   const ref = useRef({ view, fit, win });
@@ -76,7 +78,8 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
   const fullSrc = shouldLoadFull(view.scale, fit.w, PREVIEW_PX, PixelRatio.get()) && fullUri && fullCurrent ? fullUri : null;
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
-      <View style={{ flex: 1, backgroundColor: "#000" }} {...responder.panHandlers} testID="fullscreen-live">
+      <View style={{ flex: 1, backgroundColor: night ? "#000" : "#000", zIndex: night && inspectColor ? 2147483646 : undefined }} {...responder.panHandlers} testID="fullscreen-live">
+        <View style={{ position: "absolute", top: ins.top + 8, right: 12, zIndex: 4 }}><CanvasTintToggle /></View>
         <Animated.View style={{ position: "absolute", left: (win.width - fit.w) / 2, top: (win.height - fit.h) / 2, width: fit.w, height: fit.h,
           transform: [{ translateX: view.x }, { translateY: Animated.add(drag, view.y) as any }, { scale: view.scale }] }}>
           {shown ? img(shown) : null}
@@ -84,6 +87,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
           {fullShown && fullCurrent ? img(fullShown) : null}
           {fullSrc && fullSrc !== fullShown ? img(fullSrc, () => setFullShown(fullSrc), true) : null}
         </Animated.View>
+        {canvasTinted ? <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "#FF0000", mixBlendMode: "multiply", zIndex: 2 }} testID="live-canvas-tint" /> : null}
         <Pressable onPress={onClose} style={{ position: "absolute", top: ins.top + 4, left: Math.max(12, ins.left), width: 48, height: 48, borderRadius: 24, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center" }}
           accessibilityRole="button" accessibilityLabel="Close fullscreen" testID="fullscreen-close" hitSlop={8}>
           <Icon name="x" size={22} color={colors.ink} />

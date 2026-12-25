@@ -19,6 +19,8 @@ import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
 import { HEADER_RIGHT_INSET } from "../src/safeArea";
+import { NightModeProvider, NightModeToggle, useNightMode } from "../src/NightMode";
+import { NIGHT_CSS, applyNightClass, readNightPref, webStore } from "../src/nightTheme";
 
 const INTER_FONTS = {
   "Inter-Regular": require("../assets/fonts/Inter-Regular.ttf"),
@@ -47,16 +49,11 @@ export default function RootLayout() {
         if (!doc.getElementById("sp-night-style")) {
           const style = doc.createElement("style");
           style.id = "sp-night-style";
-          style.textContent = "html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}html.night [data-testid=live-badge]{background:transparent!important;border:1px solid #ff2414!important}html.night [data-testid=live-badge] *{color:#ff2414!important;background:transparent!important}html.night [data-testid=live-badge] > :first-child{background:#ff2414!important}";
+          style.textContent = NIGHT_CSS;
           doc.head.appendChild(style);
         }
-        const applyNight = () => {
-          let saved: string | null = null;
-          try { saved = doc.defaultView.localStorage.getItem("sp-night"); } catch { /* private */ }
-          doc.documentElement.classList.toggle("night", saved === "1");
-        };
-        applyNight();
-        // No global keyboard shortcuts: typing only ever types. Night mode is the Profile switch.
+        applyNightClass(doc.documentElement, readNightPref(webStore()));
+        // No global keyboard shortcuts: typing only ever types. Night mode is the one-tap header switch.
       } catch { /* no DOM */ }
     }
   }, []);
@@ -64,8 +61,20 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, height: "100%", minHeight: 0 }}>
     <SafeAreaProvider style={{ flex: 1, height: "100%", minHeight: 0 }}>
+    <NightModeProvider>
+      <ThemedApp />
+    </NightModeProvider>
+    </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+function ThemedApp() {
+  const { night } = useNightMode();
+  return (
+    <>
       {isDesktopHostShell() && <StarboardNav />}
-      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: colors.bg }}>
+      <View key={night ? "theme-night" : "theme-starboard"} style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: night ? "#000000" : colors.bg }}>
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({
@@ -79,7 +88,12 @@ export default function RootLayout() {
             headerBackVisible: false,
             headerLeft: ROOT_ROUTES.has(route.name) ? () => null : () => <BackButton fallback={backFallback(route.name, route.params as Record<string, unknown> | undefined)} />,
             // "Reconnecting…" sits on the right of the header: it can never touch Back (QA: it used to collide).
-            headerRight: () => <ReconnectChip />,
+            headerRight: () => (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <NightModeToggle compact />
+                <ReconnectChip />
+              </View>
+            ),
             // CDS 75b2656 must-fix 2: 12 pt right inset, so the 36 pt avatar ends at x = 378 on 390 (SPEC header avatar).
             headerRightContainerStyle: { paddingRight: HEADER_RIGHT_INSET },
           })}
@@ -114,7 +128,6 @@ export default function RootLayout() {
         <UploadBanner />
         <PhoneTabBar />
       </View>
-    </SafeAreaProvider>
-    </GestureHandlerRootView>
+    </>
   );
 }

@@ -294,6 +294,11 @@ html.night::after {
   pointer-events: none;
   z-index: 45;
 }
+html.night.canvas-color::after { display: none; }
+html.night.canvas-color #stack-hero img,
+html.night.canvas-color .viewer {
+  filter: none;
+}
 
 fieldset#main { border: 0; margin: 0; padding: 0; min-width: 0; }
 fieldset#main:disabled { opacity: 0.72; }

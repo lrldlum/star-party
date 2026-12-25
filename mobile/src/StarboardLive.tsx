@@ -12,6 +12,7 @@ import { LiveDashboard } from "./starboard/LiveDashboard";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
+import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeCanvasColorPref } from "./nightTheme";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
@@ -56,6 +57,18 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [confirmClose, setConfirmClose] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
+  const [nightOn, setNightOn] = useState(() => readNightPref(webStore()));
+  const [inspectColor, setInspectColor] = useState(() => readCanvasColorPref(webStore()));
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => {
+      setNightOn(root.classList.contains("night"));
+      setInspectColor(root.classList.contains("canvas-color"));
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
   const [myRigs, setMyRigs] = useState<MyRig[]>([]);
   const [diskUsed, setDiskUsed] = useState<number | null>(null);
   const [diskFree, setDiskFree] = useState<number | null>(null);
@@ -428,6 +441,12 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               <button key={item} type="button" role="tab" aria-selected={tab === item} data-testid={`live-tab-${item}`} className="sb-button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
             ))}
           </div>
+          {nightOn ? <button type="button" className="sb-button" data-testid="canvas-color-toggle" aria-pressed={inspectColor} onClick={() => {
+              const next = !inspectColor;
+              writeCanvasColorPref(webStore(), next);
+              applyNightClass(document.documentElement, true, next);
+              setInspectColor(next);
+            }}>{inspectColor ? "Red canvas" : "Inspect color"}</button> : null}
           {tab === "frames" ? <div className="sb-live-tools">
             {(["global", "personal", "coverage"] as const).map((item) => (
               <button key={item} type="button" className="sb-button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
