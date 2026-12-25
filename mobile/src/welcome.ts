@@ -10,7 +10,7 @@ export const WELCOME_DESKTOP_HOME_HREF = "/" as const;
 
 export const welcomeCopy = {
   kicker: "STAR PARTY · LIVE COLLABORATIVE STACKING",
-  title: "Everyone’s subs.\nOne deeper master.",
+  title: "One sky. Many telescopes.",
   lede: "Star Party stacks telescope frames together, live. Join a star party, watch the shared master deepen, and contribute lights from your own rig.",
   features: [
     {

@@ -1162,6 +1162,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   .sb-rig-health { grid-template-columns: 1fr; }
   .sb-timeline-axis { margin-left: 0; }
   .sb-timeline-row { grid-template-columns: 1fr; }
+}
 
 .sb-target-picker { display: grid; gap: 12px; margin: 8px 0 16px; }
 .sb-catalog-toolbar { display: grid; gap: 10px; }
@@ -1203,3 +1204,23 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 @media (max-width: 700px) {
   .sb-target-grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
 }
+
+/* #104 contribute readiness on the Windows desktop live view (matches the phone/web banner). */
+.sb-contribute-warning {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(246, 203, 98, .55);
+  background: rgba(246, 203, 98, .10);
+  color: #f2f6fc;
+}
+.sb-contribute-warning strong { color: #f6cb62; font-size: 15px; }
+.sb-contribute-warning p { margin: 0; font-size: 13.5px; line-height: 1.4; }
+.sb-contribute-warning .sb-contribute-howto { color: #c5d0de; font-size: 12.5px; }
+.sb-contribute-warning .sb-button { justify-self: start; min-height: 44px; }
+.sb-contribute-cta { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 10px; }
+.sb-contribute-cta .sb-contribute-howto { color: #c5d0de; font-size: 12.5px; }
+.sb-frames-fill .sb-contribute-warning, .sb-frames-fill .sb-contribute-cta { margin: 0; }

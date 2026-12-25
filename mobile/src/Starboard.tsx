@@ -168,7 +168,7 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
         <button className="sb-browse sb-login-back" type="button" data-testid="login-back" onClick={() => (router.canGoBack() ? router.back() : router.replace("/"))}>Back</button>
         <Brand />
         <p>Collaborative astrophotography</p>
-        <h1>One sky. Many telescopes.</h1>
+        <h1>{welcomeCopy.title}</h1>
         <form onSubmit={onSubmit}>
           <label htmlFor="sb-email">Email</label>
           <input id="sb-email" data-testid="login-email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -213,7 +213,7 @@ export function StarboardWelcome() {
       <div className="sb-login-copy">
         <Brand />
         <p>{welcomeCopy.kicker}</p>
-        <h1>One sky. Many telescopes.</h1>
+        <h1>{welcomeCopy.title}</h1>
         <p className="sb-welcome-lede">{welcomeCopy.lede}</p>
         <ul className="sb-welcome-features" data-testid="welcome-features">
           {welcomeCopy.features.map((feature) => (

@@ -33,21 +33,34 @@ test("no-subs and rig-not-connected warning covers both missing, one missing, an
   assert.equal(subsOnly.show, true);
   assert.equal(subsOnly.missingSubs, true);
   assert.equal(subsOnly.missingRig, false);
-  assert.equal(subsOnly.title, "No subs loaded under your profile");
+  assert.equal(subsOnly.title, "No subs loaded in this Star Party yet");
 
-  const rigOnly = contributeWarning({ ...base, profileSubCount: 4 });
+  const rigOnly = contributeWarning({ ...base, partyHasMySubs: true });
   assert.equal(rigOnly.show, true);
   assert.equal(rigOnly.missingSubs, false);
   assert.equal(rigOnly.missingRig, true);
   assert.equal(rigOnly.title, "Not connected to your rig");
 
-  const ready = contributeWarning({ ...base, profileSubCount: 2, rigConnected: true });
+  const ready = contributeWarning({ ...base, partyHasMySubs: true, rigConnected: true });
   assert.equal(ready.show, false);
   assert.equal(ready.missingSubs, false);
   assert.equal(ready.missingRig, false);
 
   const partySubsClearProfileGap = contributeWarning({ ...base, partyHasMySubs: true, rigConnected: true });
   assert.equal(partySubsClearProfileGap.show, false);
+});
+
+test("no-subs warning follows this party's subs, not the lifetime profile total (F-5)", () => {
+  // A returning contributor with lifetime subs who has sent nothing to this party still gets the warning.
+  const returning = contributeWarning({ ...base, profileSubCount: 40, partyHasMySubs: false, rigConnected: true });
+  assert.equal(returning.show, true);
+  assert.equal(returning.missingSubs, true);
+  assert.equal(returning.title, "No subs loaded in this Star Party yet");
+  assert.doesNotMatch(returning.title + returning.body, /under your profile/);
+  // Lifetime total of zero does not matter once this party has the member's subs.
+  assert.equal(contributeWarning({ ...base, profileSubCount: 0, partyHasMySubs: true, rigConnected: true }).show, false);
+  // Profile stats still loading (null) no longer hides a missing-subs warning.
+  assert.equal(contributeWarning({ ...base, profileSubCount: null, rigConnected: true }).missingSubs, true);
 });
 
 test("contribute warning stays hidden for guests, spectators, and ended parties", () => {
@@ -79,6 +92,15 @@ test("Collect images from rig label and how-to guidance replace Start imaging se
   assert.doesNotMatch(room, /Upload from ASIAIR/);
   assert.match(banner, /COLLECT_IMAGES_HOWTO/);
   assert.match(banner, /collect-images-howto/);
+});
+
+test("dashboard banner keeps the Collect images from rig CTA on same-origin phone/web views (F-2)", () => {
+  const room = readFileSync(new URL("../app/party/[id].tsx", import.meta.url), "utf8");
+  assert.match(room, /showCollect=\{isMember && party\.my_role !== "spectator" && !closed\}/);
+  assert.doesNotMatch(room, /showCollect=\{[^}]*!phoneGuest/);
+  const dash = room.split('testID="live-dashboard-scroll"', 2)[1].split("<DashboardPanel", 1)[0];
+  assert.match(dash, /<PrimaryButton title=\{COLLECT_IMAGES_LABEL\}/);
+  assert.doesNotMatch(dash, /!phoneGuest/);
 });
 
 test("host readiness classifies GPU ready, CPU-only warning, and incapable host", () => {

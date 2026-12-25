@@ -9,7 +9,6 @@ import {
   type ImagingTarget,
 } from "./imagingCatalog";
 import { tonightBest } from "./tonightTargets";
-import { SaveObservingLocation } from "./starboardParties";
 
 function CatalogPhoto({ target }: { target: ImagingTarget }) {
   const [src, setSrc] = useState(catalogPhotoUrl(target));
@@ -35,7 +34,8 @@ export function TargetCatalogPicker({
   locationReady: boolean;
   selectedId?: string | null;
   onPick(target: ImagingTarget): void;
-  onLocationSaved(): void;
+  /** Kept for callers; the location form lives once, in the Create page aside. */
+  onLocationSaved?(): void;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CatalogFilter>(locationReady ? "tonight" : "all");
@@ -56,7 +56,7 @@ export function TargetCatalogPicker({
 
   return <div className="sb-target-picker" data-testid="target-catalog-picker">
     <div className="sb-catalog-toolbar">
-      <label className="sb-catalog-search">Search targets
+      <label className="sb-catalog-search">Search the target catalog
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -79,7 +79,7 @@ export function TargetCatalogPicker({
     </div>
     {filter === "tonight" && !tonight.ok && <div className="sb-location-prompt" data-testid="tonight-location-prompt">
       <p>Save an observing location to rank tonight's best targets from your latitude and longitude.</p>
-      <SaveObservingLocation onSaved={onLocationSaved} startOpen />
+      <p className="sb-meta">Use the observing location form in the panel on the right.</p>
     </div>}
     {filter === "tonight" && tonight.ok && <p className="sb-meta" data-testid="tonight-best-status">
       Top {tonight.targets.length} imaging targets for tonight from your saved observing location.

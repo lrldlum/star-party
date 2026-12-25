@@ -611,9 +611,9 @@ function PhonePartyRoom() {
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
           {warning.show ? (
             <View style={{ marginTop: 12 }}>
-              <ContributeBanner warning={warning} onCollect={openWizard} showCollect={isMember && party.my_role !== "spectator" && !closed && !phoneGuest} />
+              <ContributeBanner warning={warning} onCollect={openWizard} showCollect={isMember && party.my_role !== "spectator" && !closed} />
             </View>
-          ) : isMember && party.my_role !== "spectator" && !closed && !phoneGuest ? (
+          ) : isMember && party.my_role !== "spectator" && !closed ? (
             <View style={{ marginTop: 12, gap: 6 }}>
               <PrimaryButton title={COLLECT_IMAGES_LABEL} height={50} onPress={openWizard} testID="collect-images" />
               <CollectImagesHowto />

@@ -20,7 +20,8 @@ test("party room warns when subs or the rig are missing and uses Collect images 
   const copy = read("mobile/src/partyContribute.ts");
   assert.match(copy, /Collect images from rig/);
   assert.match(copy, /Start imaging on your rig first, then collect images from your rig/);
-  assert.match(copy, /No subs loaded under your profile/);
+  assert.match(copy, /No subs loaded in this Star Party yet/);
+  assert.doesNotMatch(copy, /No subs loaded under your profile/);
   assert.match(copy, /Not connected to your rig/);
   assert.match(room, /ContributeBanner/);
   assert.match(room, /COLLECT_IMAGES_LABEL/);

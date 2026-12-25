@@ -18,7 +18,8 @@ export function contributeWarning(input: {
   isMember: boolean;
   spectator?: boolean;
   closed?: boolean;
-  profileSubCount: number | null;
+  /** Lifetime profile total. Kept for callers; the warning uses this party's subs (partyHasMySubs). */
+  profileSubCount?: number | null;
   partyHasMySubs: boolean;
   rigConnected: boolean;
 }): ContributeWarning {
@@ -26,12 +27,9 @@ export function contributeWarning(input: {
     show: false, missingSubs: false, missingRig: false, title: "", body: "",
   };
   if (!input.signedIn || !input.isMember || input.spectator || input.closed) return idle;
-  if (input.profileSubCount == null && !input.partyHasMySubs) {
-    // Still loading profile stats: only warn about the rig until the count arrives.
-    if (input.rigConnected) return idle;
-  }
-  const hasSubs = (input.profileSubCount ?? 0) > 0 || input.partyHasMySubs;
-  const missingSubs = !hasSubs && input.profileSubCount != null;
+  // "No subs" is about this Star Party: the member's own subs in this party (member last_sub_at or
+  // this party's leaderboard), not the lifetime profile total across every party.
+  const missingSubs = !input.partyHasMySubs;
   const missingRig = !input.rigConnected;
   if (!missingSubs && !missingRig) return idle;
 
@@ -40,8 +38,8 @@ export function contributeWarning(input: {
       show: true,
       missingSubs: true,
       missingRig: true,
-      title: "No subs loaded and rig not connected",
-      body: "No subs are loaded under your profile, and this device is not connected to your rig. Connect to your rig, start imaging there, then collect images from your rig.",
+      title: "No subs loaded in this Star Party and rig not connected",
+      body: "No subs from you are loaded in this Star Party yet, and this device is not connected to your rig. Connect to your rig, start imaging there, then collect images from your rig.",
     };
   }
   if (missingSubs) {
@@ -49,7 +47,7 @@ export function contributeWarning(input: {
       show: true,
       missingSubs: true,
       missingRig: false,
-      title: "No subs loaded under your profile",
+      title: "No subs loaded in this Star Party yet",
       body: "Start imaging on your rig first, then collect images from your rig so your frames can join this Star Party.",
     };
   }

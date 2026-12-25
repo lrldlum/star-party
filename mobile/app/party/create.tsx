@@ -1,13 +1,12 @@
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
 import { Text } from "react-native";
 import { api } from "../../src/api";
 import { browserFileForm } from "../../src/asiair/uploadQueue";
 import { parseRaDec } from "../../src/coords";
 import { isDesktopHostShell } from "../../src/hosting";
 import { cleanName, NAME_MAX } from "../../src/partyName";
-import { createParty, searchTargets } from "../../src/parties";
+import { createParty } from "../../src/parties";
 import type { PartyVisibility, TargetCard, TargetPick } from "../../src/parties";
 import { locationSectionState, observingLocationFromUser, radiusSliderState } from "../../src/createPartyLocation";
 import { TargetCatalogPicker } from "../../src/TargetCatalogPicker";
@@ -48,7 +47,6 @@ function CreateParty() {
   const [rigId, setRigId] = useState("");
   const [visibility, setVisibility] = useState<PartyVisibility>("public");
   const [approval, setApproval] = useState(false);
-  const [query, setQuery] = useState("");
   const [results, setResults] = useState<TargetCard[] | null>(null);
   const [picked, setPicked] = useState<TargetCard | null>(null);
   const [manual, setManual] = useState("");
@@ -112,16 +110,6 @@ function CreateParty() {
     setError("");
   }
 
-  async function search(event: FormEvent) {
-    event.preventDefault();
-    setResults(null);
-    setError("");
-    setSearching(true);
-    try { setResults(await searchTargets(query)); }
-    catch (err) { setError(message(err, "Could not search the catalog.")); }
-    finally { setSearching(false); }
-  }
-
   function useTarget() {
     if (picked) {
       setTarget({ name: picked.name, ra: picked.ra, dec: picked.dec });
@@ -176,7 +164,7 @@ function CreateParty() {
           <label className="sb-check"><input type="checkbox" disabled={visibility === "invite"} checked={visibility === "invite" || approval} onChange={(event) => setApproval(event.target.checked)} /> Require host approval</label>
         </>}
         {step === 1 && <>
-          <p>Pick a target visually, search the catalog, or type a custom name and coordinates.</p>
+          <p>Pick a target visually, search the target catalog, or type a custom name and coordinates.</p>
           <TargetCatalogPicker
             latitude={setup.data?.location?.latitude}
             longitude={setup.data?.location?.longitude}
@@ -185,13 +173,8 @@ function CreateParty() {
             onPick={pickCatalogTarget}
             onLocationSaved={setup.refresh}
           />
-          <form onSubmit={search} className="sb-inline-form">
-            <label>Search the target catalog<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="IC 1396, Elephant's Trunk, Sh2-131" /></label>
-            <button className="sb-button" disabled={searching || !query.trim()}>Search</button>
-          </form>
-          {searching && <p role="status">Searching targets…</p>}
-          {results?.length === 0 && <p role="status">Nothing in the catalog under that name. Enter a name with RA and Dec below, or use a plate-solved sub.</p>}
-          {results && results.length > 0 && <fieldset><legend>Catalog results</legend>
+          {searching && <p role="status">Reading the plate-solved sub…</p>}
+          {results && results.length > 0 && <fieldset><legend>Target from plate-solved sub</legend>
             {results.map((item) => <label className="sb-radio-card sb-catalog-result" key={`${item.designation ?? item.name}-${item.ra}`}>
               <input type="radio" name="target" checked={picked === item} onChange={() => setPicked(item)} />
               <TargetIllustration name={item.designation || item.name} />
@@ -250,7 +233,7 @@ function CreateParty() {
               aria-disabled={!slider.enabled} aria-describedby={slider.disabledReason ? "sb-radius-reason" : undefined}
               onInput={(event) => setRadius(Number(event.currentTarget.value))}
               onChange={(event) => setRadius(Number(event.currentTarget.value))} />
-            <div className="sb-radius-ticks" aria-hidden="true">{radiusChoices.map((miles) => <span key={miles}>{miles || "Any"}</span>)}</div>
+            <div className="sb-radius-ticks" aria-hidden="true">{radiusChoices.map((miles) => <span key={miles}>{miles ? miles + " mi" : "Any"}</span>)}</div>
           </div>
           {slider.disabledReason && <p id="sb-radius-reason" className="sb-radius-reason" role="status">{slider.disabledReason}</p>}
           <div className="sb-observing-location" data-testid="create-observing-location">
