@@ -703,6 +703,15 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     # Match the forecast endpoint: the observing site is available to active members.
     show_site = member is not None
     ballots = sum(card["votes"] for card in cards)
+    # Host and members see which calibration the party actually has. Guests get none of it.
+    party_cal = None
+    if viewer is not None and member is not None:
+        try:
+            from .party_calibration import party_calibration
+
+            party_cal = party_calibration(db, party)
+        except Exception:
+            party_cal = None
     return {
         "id": party.id,
         "name": party_name(db, party),
@@ -741,6 +750,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         ),
         "site": _party_site(db, party) if show_site else None,
         "stack": party_stack_summary(target, party.id),
+        "party_calibration": party_cal,
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
         "member_count": member_count(db, party),

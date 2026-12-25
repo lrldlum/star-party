@@ -52,6 +52,7 @@ import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "..
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
+import { PartyCalibrationCard } from "../../src/PartyCalibration";
 import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
 import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
@@ -612,6 +613,7 @@ function PhonePartyRoom() {
               onOpenFrames={() => setLiveTab("frames")}
               onStartImaging={party.is_host ? openWizard : undefined}
             />
+            <PartyCalibrationCard calibration={party.party_calibration} />
             <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
             </>
           )}
@@ -752,6 +754,8 @@ function PhonePartyRoom() {
                   ) : null}
 
                   {isMember && party.my_role !== "spectator" && !closed ? <PrimaryButton title="Upload from ASIAIR" height={50} onPress={openWizard} testID="sheet-upload" /> : null}
+
+                  {isMember ? <PartyCalibrationCard calibration={party.party_calibration} /> : null}
 
                   {isMember && engineId ? (
                     <View testID="sheet-calibration">

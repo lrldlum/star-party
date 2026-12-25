@@ -5,6 +5,7 @@ import { api, ApiError, fetchCredentials, getServer, getToken } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, type TelemetryPayload } from "./dashboardModel";
 import { savedPickBadges } from "./calibrationStatus";
 import { calibrationEndpoint } from "./calibrationSelection";
+import { PartyCalibrationStarboard } from "./PartyCalibrationStarboard";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
@@ -447,6 +448,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {machineHost && <button type="button" className="sb-button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
               <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
               <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+              <PartyCalibrationStarboard calibration={party?.party_calibration} />
             </div>
           </details>
         </div>
@@ -534,6 +536,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           onTimeline={() => setTab("timeline")}
           onReopen={() => void reopenParty()}
           stackHint={banner}
+          calibration={party?.party_calibration ? <PartyCalibrationStarboard calibration={party.party_calibration} /> : null}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
