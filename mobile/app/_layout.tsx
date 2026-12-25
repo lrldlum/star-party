@@ -84,7 +84,7 @@ export default function RootLayout() {
             headerRightContainerStyle: { paddingRight: HEADER_RIGHT_INSET },
           })}
         >
-          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="index" options={{ headerShown: false, title: "Welcome" }} />
           <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight" }} />
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
           <Stack.Screen name="signup" options={{ title: "Create account" }} />

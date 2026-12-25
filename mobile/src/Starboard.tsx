@@ -6,6 +6,14 @@ import { listMyParties, listOpenParties } from "./parties";
 import type { PartySummary } from "./parties";
 import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
 import { webStorageKey } from "./storage/webProfile";
+import {
+  isWelcomeVisible,
+  setWelcomeVisible,
+  signupEnabled,
+  subscribeWelcomeVisible,
+  welcomeCopy,
+  welcomeCtas,
+} from "./welcome";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
@@ -47,7 +55,9 @@ function Brand() {
 
 export function StarboardNav() {
   const path = usePathname();
-  const standalone = path === "/login" || path === "/signup";
+  const [welcome, setWelcome] = useState(isWelcomeVisible);
+  useEffect(() => subscribeWelcomeVisible(() => setWelcome(isWelcomeVisible())), []);
+  const standalone = path === "/login" || path === "/signup" || (path === "/" && welcome);
   const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
   const partyLive = /^\/party\/(?!create|join|vote|settings|masters|compare|leaderboard|score)[^/]+$/.test(path);
@@ -132,7 +142,8 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
   busy: boolean; error: string; submit(): Promise<boolean>;
 }) {
   const [visible, setVisible] = useState(false);
-  const canSignUp = !document.querySelector('meta[name="starparty-local-host"]');
+  const canSignUp = signupEnabled({ localHost: Boolean(document.querySelector('meta[name="starparty-local-host"]')) });
+  const router = useRouter();
   const [remember, setRemember] = useState(false);
   const [recovery, setRecovery] = useState(false);
   const rememberKey = webStorageKey("starboard-remembered-email");
@@ -154,6 +165,7 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
     <main className="sb-page sb-login" data-testid="login">
       <LoginMedia />
       <div className="sb-login-copy">
+        <button className="sb-browse sb-login-back" type="button" data-testid="login-back" onClick={() => (router.canGoBack() ? router.back() : router.replace("/"))}>Back</button>
         <Brand />
         <p>Collaborative astrophotography</p>
         <h1>One sky. Many telescopes.</h1>
@@ -184,7 +196,73 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
 
 type HomeData = { name: string; parties: PartySummary[]; resume?: PartySummary; updatedAt: Date };
 
-export function StarboardHome() {
+function localHostWindow(): boolean {
+  try { return Boolean(document.querySelector('meta[name="starparty-local-host"]')); } catch { return false; }
+}
+
+export function StarboardWelcome() {
+  const canSignUp = signupEnabled({ localHost: localHostWindow() });
+  const ctas = welcomeCtas(canSignUp);
+  useEffect(() => {
+    setWelcomeVisible(true);
+    return () => setWelcomeVisible(false);
+  }, []);
+  return (
+    <main className="sb-page sb-login sb-welcome" data-testid="welcome">
+      <LoginMedia />
+      <div className="sb-login-copy">
+        <Brand />
+        <p>{welcomeCopy.kicker}</p>
+        <h1>One sky. Many telescopes.</h1>
+        <p className="sb-welcome-lede">{welcomeCopy.lede}</p>
+        <ul className="sb-welcome-features" data-testid="welcome-features">
+          {welcomeCopy.features.map((feature) => (
+            <li key={feature.id} data-testid={`welcome-feature-${feature.id}`}>
+              <strong>{feature.title}</strong>
+              <span>{feature.body}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="sb-welcome-actions">
+          <Link href={ctas.signIn.href as "/login"} asChild>
+            <a className="sb-button sb-primary" data-testid={ctas.signIn.testID}>{ctas.signIn.title}</a>
+          </Link>
+          {ctas.createAccount ? (
+            <Link href={ctas.createAccount.href as "/signup"} asChild>
+              <a className="sb-button" data-testid={ctas.createAccount.testID}>{ctas.createAccount.title}</a>
+            </Link>
+          ) : null}
+          <Link href={ctas.browse.href as "/party"} asChild>
+            <a className="sb-browse" data-testid={ctas.browse.testID}>{ctas.browse.title}</a>
+          </Link>
+        </div>
+      </div>
+      <p className="sb-media-label">M51 · Simulated stacking illustration</p>
+    </main>
+  );
+}
+
+export function StarboardEntry() {
+  const [ready, setReady] = useState(false);
+  const [authed, setAuthed] = useState(false);
+  const onSignedOut = useCallback(() => setAuthed(false), []);
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/me")
+      .then(() => { if (!cancelled) { setAuthed(true); setReady(true); } })
+      .catch((failure) => {
+        if (cancelled) return;
+        setAuthed(!(failure instanceof ApiError && failure.status === 401));
+        setReady(true);
+      });
+    return () => { cancelled = true; };
+  }, []);
+  if (!ready) return <main className="sb-page sb-login" data-testid="welcome-loading" />;
+  if (!authed) return <StarboardWelcome />;
+  return <StarboardHome onSignedOut={onSignedOut} />;
+}
+
+export function StarboardHome({ onSignedOut }: { onSignedOut?: () => void } = {}) {
   const router = useRouter();
   const [data, setData] = useState<HomeData | null>(null);
   const [error, setError] = useState("");
@@ -204,7 +282,8 @@ export function StarboardHome() {
         if (cancelled) return;
         if (failure instanceof ApiError && failure.status === 401) {
           setData(null);
-          router.replace("/login");
+          if (onSignedOut) onSignedOut();
+          else router.replace("/");
           return;
         }
         setError("Could not load live parties. Check your connection.");
@@ -213,7 +292,7 @@ export function StarboardHome() {
     }
     void load();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [router, refresh]));
+  }, [router, refresh, onSignedOut]));
 
   return (
     <main className="sb-page sb-home" data-testid="starboard-home">
