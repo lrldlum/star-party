@@ -25,6 +25,7 @@ def test_migration_numbers_are_unique_and_linear():
     assert "003_target_match_radius.sql" in files
     assert "004_party_lifecycle.sql" in files
     assert "005_party_status_before_close.sql" in files
+    assert "008_mobile_2p_host.sql" in files
     assert "003_party_reference_snapshot.sql" not in files
     assert "003_mosaic.sql" not in files
 

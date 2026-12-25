@@ -1,6 +1,6 @@
 // v5 Parties: my ACTIVE parties as 176 pt art cards, then every other open live party, a plain
 // "No active parties" empty state, a Masters & Library row and a sticky Join dock.
-// Creating a party is the Windows host. A phone only joins.
+// A phone can start Mobile Host (2-Person). Larger parties stay on the Windows/GPU host.
 // Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec; optional name;
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -10,7 +10,8 @@ import { api, getToken } from "../../src/api";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
 import { useAsiair } from "../../src/asiair/rn/controller";
-import { isDesktopHostShell, partyActions } from "../../src/hosting";
+import { HOST_MODE_MOBILE_2P, isDesktopHostShell, partyActions } from "../../src/hosting";
+import { MobileHostGuide } from "../../src/MobileHostGuide";
 import { StarboardParties } from "../../src/StarboardPartyList";
 import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { formatPartyTime } from "../../src/partyTime";
@@ -87,7 +88,7 @@ function PhonePartyList() {
     setBusy(true);
     setError("");
     try {
-      const p = await createParty(target, voting, voting ? undefined : cleanName(name) || undefined);
+      const p = await createParty(target, voting, voting ? undefined : cleanName(name) || undefined, { host_mode: HOST_MODE_MOBILE_2P });
       setCreating(false);
       open(p);
     } catch (err) {
@@ -119,8 +120,9 @@ function PhonePartyList() {
       >
         {creating && actions.includes("create") ? (
           <GlassCard testID="create-panel" style={{ gap: 4 }}>
-            <Text style={styles.h2}>New party</Text>
-            <Text style={styles.sub}>Pick the target everyone will shoot.</Text>
+            <Text style={styles.h2}>Mobile Host (2-Person)</Text>
+            <Text style={styles.sub}>Pick the target you and one friend will shoot. No Windows PC required.</Text>
+            <MobileHostGuide />
             {picked ? (
               <>
                 <View style={styles.picked} testID="picked-target">
@@ -201,7 +203,7 @@ function PhonePartyList() {
           <View style={styles.empty} testID="parties-empty">
             <Icon name="star" size={40} color={colors.ink3} />
             <Text style={styles.section}>No active parties</Text>
-            <Text style={styles.sub}>{actions.includes("create") ? "Create one, or join one." : "Join a party. Parties are started on the computer."}</Text>
+            <Text style={styles.sub}>{actions.includes("create") ? "Create a 2-person mobile party, or join one." : "Join a party. Parties are started on the computer."}</Text>
           </View>
         ) : null}
 
@@ -222,7 +224,7 @@ function PhonePartyList() {
         {!creating ? (
           <View style={[styles.dockRow, styles.column]}>
             {actions.includes("create") ? (
-              <PrimaryButton title="Create party" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
+              <PrimaryButton title="Mobile Host (2-Person)" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
             ) : null}
             <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
               <Text style={styles.joinText}>Join</Text>

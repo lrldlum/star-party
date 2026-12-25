@@ -247,6 +247,11 @@ class Party(Base):
     # Status before the party was closed, so an inactivity reopen puts it back.
     # Null on rows closed before this column existed.
     status_before_close: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # pc: Windows/GPU host, larger parties, full-resolution raw stacking.
+    # mobile_2p: phone-hosted 2-person session, preview-resolution stacking.
+    host_mode: Mapped[str] = mapped_column(String(16), default="pc", server_default="pc")
+    # Hard member cap. Null on PC parties (capacity is max_rigs). 2 on mobile_2p.
+    max_members: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Nomination(Base):

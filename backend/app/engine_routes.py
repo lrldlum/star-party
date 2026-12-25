@@ -250,12 +250,28 @@ def create_stack(body: CreateBody, who: dict = Depends(current_member)):
     stack_id = uuid.uuid4().hex[:12]
     try:
         live = dict(body.live or {})
+        host_mode = None
         if body.party_id is not None and "defer_full_outputs" not in live:
             # A party stack publishes the preview as each sub lands. The full master waits.
             live["defer_full_outputs"] = True
+        if body.party_id is not None:
+            try:
+                from .db import session as db_session
+                from .mobile_host import host_mode_of, live_params_for_party
+                from .models import Party
+
+                with db_session() as db:
+                    party = db.get(Party, int(body.party_id))
+                    extra = live_params_for_party(party)
+                    host_mode = host_mode_of(party) if party is not None else None
+                if extra:
+                    # Mobile Host constraints win: preview resolution, binned frames, no full-res live fold.
+                    live.update(extra)
+            except Exception:
+                pass
         s = StackSession.create(stacks_root() / stack_id, name=body.name, session_id=stack_id,
                                 integration=body.integration, stretch=body.stretch, live=live,
-                                party_id=body.party_id)
+                                party_id=body.party_id, host_mode=host_mode)
     except SessionError as exc:
         raise HTTPException(exc.code, str(exc))
     except ValueError as exc:

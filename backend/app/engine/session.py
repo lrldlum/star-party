@@ -282,6 +282,9 @@ class LiveParams:
     # preview. master.fits, the 16-bit PNG and the TIFF wait for the end of the night
     # or an explicit integrate.
     defer_full_outputs: bool = False
+    # Mobile Host (2-Person): live view only, smaller preview, no full-resolution accumulator fold.
+    preview_only: bool = False
+    preview_edge: int = 1200
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "LiveParams":
@@ -463,7 +466,7 @@ class StackSession:
     @classmethod
     def create(cls, root, name: str = "Star Party stack", session_id: str | None = None,
                integration: dict | None = None, stretch: dict | None = None, live: dict | None = None,
-               party_id: int | None = None) -> "StackSession":
+               party_id: int | None = None, host_mode: str | None = None) -> "StackSession":
         if party_id is not None:
             from app.party_logic import party_blocks_new_stack
 
@@ -488,6 +491,7 @@ class StackSession:
             "integration": IntegrationParams.from_dict(integration).to_dict(),
             "stretch": StretchParams.from_dict(stretch).to_dict(),
             "live": asdict(LiveParams.from_dict(live)),
+            "host_mode": host_mode,
             "calibration": {},
             "last_integration": None,
             "events": [],
@@ -1340,7 +1344,7 @@ class StackSession:
         if stored.get("duplicate"):
             for extra in (
                 self.root / "cache" / f"{sid}.npy",
-                self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy",
+                self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy",
             ):
                 extra.unlink(missing_ok=True)
             return stored
@@ -1357,9 +1361,11 @@ class StackSession:
         if integrate_now is None:
             integrate_now = self.m["live"].get("write_outputs", True)
         if (self._defer_full_products() and not integrate_now
-                and self.m["subs"][sid]["status"] == "accepted"):
+                and self.m["subs"][sid]["status"] == "accepted"
+                and not self._preview_only()):
             # The background live worker publishes the preview. Fold the full-resolution
             # accumulator here so the later full master is not a from-scratch restack.
+            # Mobile Host preview-only stacks skip the fold to keep RAM down.
             self._fold_accumulator(sid)
         if integrate_now:
             self.integrate_after(sid)
@@ -1866,6 +1872,17 @@ class StackSession:
         """Live party: preview per sub, full master files only on request or at the end."""
         return bool((self.m.get("live") or {}).get("defer_full_outputs"))
 
+    def _preview_only(self) -> bool:
+        return bool((self.m.get("live") or {}).get("preview_only"))
+
+    def _preview_edge(self) -> int:
+        raw = (self.m.get("live") or {}).get("preview_edge", LIVE_PREVIEW_EDGE)
+        try:
+            edge = int(raw)
+        except (TypeError, ValueError):
+            edge = LIVE_PREVIEW_EDGE
+        return max(400, min(edge, 2400))
+
     def _fold_accumulator(self, sid: str) -> None:
         sub = self.m["subs"].get(sid) or {}
         if sub.get("status") != "accepted":
@@ -1935,7 +1952,7 @@ class StackSession:
                 return frame[..., 0]
             return frame
 
-        resolution = f"preview{LIVE_PREVIEW_EDGE}" if preview else "full"
+        resolution = f"preview{self._preview_edge()}" if preview else "full"
         party = PartyStack(cache, channel, resolution + group)
         return party, members, load, lambda sid: subs[sid].get("rig") or "default"
 
@@ -1981,7 +1998,7 @@ class StackSession:
         party_enabled = party_accumulator_enabled()
         if party_enabled:
             cache = self.root / "cache"
-            PartyStack(cache, channel, f"preview{LIVE_PREVIEW_EDGE}").prune(
+            PartyStack(cache, channel, f"preview{self._preview_edge()}").prune(
                 {self.m["subs"][sid]["member"] for sid in ids})
         if not ids:
             if party_enabled:
@@ -2023,7 +2040,7 @@ class StackSession:
         if not ids:
             if party_enabled:
                 for ch in CHANNELS + (OTHER,):
-                    for resolution in ("full", f"preview{LIVE_PREVIEW_EDGE}"):
+                    for resolution in ("full", f"preview{self._preview_edge()}"):
                         PartyStack(self.root / "cache", ch, resolution).prune(set())
                 self._clear_outputs(keep_thumbnails=True)
                 with self._locked():
@@ -2079,19 +2096,19 @@ class StackSession:
         """A sub's registered frame block-averaged to preview size (cached next to the full one, redone if that
         changed, e.g. after recalibration)."""
         big = self.root / "cache" / f"{sid}.npy"
-        small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"  # size in the name: never mix sizes
+        small = self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy"  # size in the name: never mix sizes
         try:
             if small.stat().st_mtime_ns >= big.stat().st_mtime_ns:
                 return np.load(small, mmap_mode="r")
         except FileNotFoundError:
             pass
-        a = preview_source(np.load(big, mmap_mode="r"), LIVE_PREVIEW_EDGE)
+        a = preview_source(np.load(big, mmap_mode="r"), self._preview_edge())
         write_npy_atomic(small, np.ascontiguousarray(a, dtype=np.float32))
         return np.load(small, mmap_mode="r")
 
     def _write_small(self, sid: str, frame: np.ndarray) -> None:
-        small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"
-        write_npy_atomic(small, np.ascontiguousarray(preview_source(frame, LIVE_PREVIEW_EDGE), dtype=np.float32))
+        small = self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy"
+        write_npy_atomic(small, np.ascontiguousarray(preview_source(frame, self._preview_edge()), dtype=np.float32))
 
     def _live_state_path(self) -> Path:
         return self.root / "cache" / "live_running.npz"
@@ -2108,7 +2125,7 @@ class StackSession:
                 meta = json.loads(str(z["meta"]))
                 have = meta["ids"]
                 if meta.get("running_version") == LIVE_RUNNING_VERSION and meta["channel"] == primary and \
-                        meta["edge"] == LIVE_PREVIEW_EDGE and set(have) <= set(ids) and \
+                        meta["edge"] == self._preview_edge() and set(have) <= set(ids) and \
                         all(meta["sig"].get(i) == sig[i] for i in have):
                     st = RunningStack(tuple(z["sum_w"].shape))
                     st.sum_w = np.asarray(z["sum_w"]).copy()
@@ -2130,14 +2147,14 @@ class StackSession:
             with open(tmp, "wb") as fh:
                 np.savez(fh, sum_w=st.sum_w, sum_wx=st.sum_wx, sum_wxx=st.sum_wxx,
                          meta=json.dumps({"ids": have, "sig": {i: sig[i] for i in have}, "count": st.count,
-                                          "channel": primary, "edge": LIVE_PREVIEW_EDGE,
+                                          "channel": primary, "edge": self._preview_edge(),
                                           "running_version": LIVE_RUNNING_VERSION}))
             _replace(tmp, self._live_state_path())
         return st, have, mode
 
     def _small_sig(self, sid: str) -> int:
         self._small_cache(sid)  # (re)made if missing or older than the full frame
-        return (self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy").stat().st_mtime_ns
+        return (self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy").stat().st_mtime_ns
 
     def live_preview(self, *, publish: bool = True) -> dict | None:
         """Fast Live view after a light (one new version per call): the primary channel's subs at preview size,
@@ -2598,7 +2615,7 @@ class StackSession:
         arr = load_master_npy(src)
         if arr is None:
             return None
-        image = preview_source(arr, LIVE_PREVIEW_EDGE)
+        image = preview_source(arr, self._preview_edge())
         with self._locked():
             self.m["version"] += 1
             self.m["live_look_refreshed"] = {"at": _now(), "version": self.m["version"], "stretch_version": LIVE_STRETCH_VERSION}

@@ -1,4 +1,4 @@
-import { isDesktopHostShell } from "../../src/hosting";
+import { isDesktopHostShell, isMobile2pParty, MOBILE_2P_CAP_MESSAGE } from "../../src/hosting";
 import { StarboardJoin } from "../../src/StarboardJoin";
 // Join: open parties you're not in yet (by name), or type a party number from an invite. Opening one shows
 // the party with its Join button.
@@ -44,6 +44,11 @@ function JoinParty() {
   }
   async function joinDirect(id: number | string) {
     setError("");
+    const listed = (list || []).find((party) => String(party.id) === String(id));
+    if (listed && isMobile2pParty(listed) && (listed.member_count || 0) >= 2) {
+      setError(MOBILE_2P_CAP_MESSAGE);
+      return;
+    }
     try {
       const result = await api(`/api/parties/${encodeURIComponent(String(id))}/join`, { method: "POST", body: JSON.stringify({ accept_terms: true, role: "contributor" }) });
       if (result.status === "pending") return setError("Request sent. The host still has to approve you.");
