@@ -10,6 +10,9 @@ import { cleanName, NAME_MAX } from "../../src/partyName";
 import { createParty, searchTargets } from "../../src/parties";
 import type { PartyVisibility, TargetCard, TargetPick } from "../../src/parties";
 import { locationSectionState, observingLocationFromUser, radiusSliderState } from "../../src/createPartyLocation";
+import { TargetCatalogPicker } from "../../src/TargetCatalogPicker";
+import { applyCatalogSelection } from "../../src/targetSelection";
+import type { ImagingTarget } from "../../src/imagingCatalog";
 import { distanceBands, message, SaveObservingLocation, TargetIllustration, usePartyResource } from "../../src/starboardParties";
 
 const visibilityOptions = [
@@ -62,6 +65,7 @@ function CreateParty() {
   const selectedRadius = slider.enabled ? slider.miles : 0;
   const rigName = setup.data?.rigs.find((rig) => String(rig.id) === rigId)?.name;
   const radiusLabel = slider.label;
+  const selectedCatalogId = picked?.designation?.replace(/\s+/g, "") ?? null;
 
   function go(next: number) {
     setError("");
@@ -89,6 +93,13 @@ function CreateParty() {
     } finally {
       setSearching(false);
     }
+  function pickCatalogTarget(item: ImagingTarget) {
+    const next = applyCatalogSelection(item);
+    setPicked(next.picked);
+    setManual(next.manual);
+    setRa(next.ra);
+    setDec(next.dec);
+    setError("");
   }
 
   async function search(event: FormEvent) {
@@ -154,6 +165,15 @@ function CreateParty() {
           <label className="sb-check"><input type="checkbox" disabled={visibility === "invite"} checked={visibility === "invite" || approval} onChange={(event) => setApproval(event.target.checked)} /> Require host approval</label>
         </>}
         {step === 1 && <>
+          <p>Pick a target visually, search the catalog, or type a custom name and coordinates.</p>
+          <TargetCatalogPicker
+            latitude={setup.data?.location?.latitude}
+            longitude={setup.data?.location?.longitude}
+            locationReady={!!setup.data?.location}
+            selectedId={selectedCatalogId}
+            onPick={pickCatalogTarget}
+            onLocationSaved={setup.refresh}
+          />
           <form onSubmit={search} className="sb-inline-form">
             <label>Search the target catalog<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="IC 1396, Elephant's Trunk, Sh2-131" /></label>
             <button className="sb-button" disabled={searching || !query.trim()}>Search</button>
@@ -175,6 +195,7 @@ function CreateParty() {
             <label>Right ascension<input value={ra} onChange={(event) => { setPicked(null); setRa(event.target.value); }} placeholder="83.82 or 05h35m17s" /></label>
             <label>Declination<input value={dec} onChange={(event) => { setPicked(null); setDec(event.target.value); }} placeholder="−5.39" /></label>
           </div>
+          {picked && <p role="status" data-testid="selected-target">Selected {picked.name} · RA {picked.ra.toFixed(2)}° · Dec {picked.dec.toFixed(2)}°</p>}
           <p>Leave the target blank to start with an open ballot.</p>
         </>}
         {step === 2 && <>
@@ -241,7 +262,7 @@ function CreateParty() {
           <h2>Setup summary</h2>
           <dl className="sb-summary">
             <dt>Participants</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
-            <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? "Manual coordinates" : "To be selected")}</dd>
+            <dt>Target</dt><dd>{target.name || picked?.name || (target.ra !== undefined ? "Manual coordinates" : "To be selected")}</dd>
             <dt>Equipment</dt><dd>{rigName || "Active rig when available"}</dd>
             <dt>Observing location</dt><dd>{locationUi.kind === "saved" ? locationUi.detail : locationUi.kind === "missing" ? "Not saved" : locationUi.detail}</dd>
           </dl>

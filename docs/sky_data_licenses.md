@@ -101,3 +101,11 @@ Moon phase, illumination, altitude, rise and set, astronomical twilight, and
 target altitude are computed in-process with astropy's built-in ERFA sun and
 moon. Nothing is downloaded at runtime, and there is no data license beyond
 astropy's own BSD license.
+
+## Catalog thumbnails
+
+Create a Star Party Step 2 shows local DSS2 color cutouts generated once with
+CDS hips2fits and stored under `backend/app/static/starboard/photos`. The
+Digitized Sky Survey was produced at STScI from Palomar and UK Schmidt plates.
+The picker credits that source. A local star-field fallback is used if a
+thumbnail cannot be loaded. Nothing is fetched from the network at runtime.
