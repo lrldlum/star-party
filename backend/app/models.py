@@ -247,6 +247,15 @@ class Party(Base):
     # Status before the party was closed, so an inactivity reopen puts it back.
     # Null on rows closed before this column existed.
     status_before_close: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Co-host failover (Dec 2026). Heartbeat is stamped by the acting operator.
+    # acting_host_user_id is set only while a co-host is running the party.
+    host_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_timeout_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    acting_host_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    failover_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failover_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    replica_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    replica_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Nomination(Base):
@@ -340,6 +349,8 @@ class PartyMember(Base):
     join_status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
     # Older per-member goals. New goals live on rig_filter_goals, one row per rig.
     filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Co-host presence. Used to pick who can take over when the primary host is offline.
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RigFilterGoal(Base):

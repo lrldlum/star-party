@@ -196,6 +196,12 @@ async def startup() -> None:
         start_idle_sweep()
     except Exception:
         pass
+    try:
+        from .party_failover import start_failover_sweep
+
+        start_failover_sweep()
+    except Exception:
+        pass
 
 
 def db_session():

@@ -8,13 +8,14 @@ import { calibrationEndpoint } from "./calibrationSelection";
 import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLayout, framePixels, interpretView, keepRevision, STARBOARD_SAVED_PICKS, COORDINATES_MISSING_WARNING, telemetryStale, viewRequest, type PersonalPick, type StackView } from "./liveView";
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
+import { demoteBody, failoverBanner, promoteBody } from "./cohost";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
-type Member = { id: number | string; display_name?: string; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
+type Member = { id: number | string; display_name?: string; is_host?: boolean; role?: string | null; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
 type ChatMessage = { id: number; body: string; display_name?: string; deleted?: boolean; created_at?: string };
 type MyRig = { id: number; name?: string; camera?: { color?: string }; filter?: { model?: string } | null };
 
@@ -109,6 +110,23 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     const timer = setInterval(() => void loadParty(), 10000);
     return () => clearInterval(timer);
   }, [loadParty]);
+
+  useEffect(() => {
+    let stop = false;
+    async function beat() {
+      try {
+        await api(`/api/parties/${encodeURIComponent(partyId)}/heartbeat`, { method: "POST", body: JSON.stringify({}) });
+        await api(`/api/parties/${encodeURIComponent(partyId)}/failover`);
+        if (!stop) await loadParty();
+        if (party?.my_role === "co-host" || party?.is_host) {
+          await api(`/api/parties/${encodeURIComponent(partyId)}/replica`);
+        }
+      } catch { /* the live poll still paints the room */ }
+    }
+    void beat();
+    const timer = setInterval(() => { if (!stop) void beat(); }, 8000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [partyId, party?.my_role, party?.is_host]);
 
   useEffect(() => {
     if (tab !== "timeline") return undefined;
@@ -397,7 +415,19 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     ...telemetry,
     storage: { ...(telemetry.storage || {}), used_bytes: diskUsed, free_bytes: diskFree ?? telemetry.storage?.free_bytes },
   };
-  const view = dashboardState(telemetryForView, host ? "host" : "joiner", new Date(), { closed });
+  const view = dashboardState(telemetryForView, host || party?.is_acting_host ? "host" : "joiner", new Date(), { closed, members });
+  const bannerText = failoverBanner(party);
+  async function setMemberRole(memberId: string, role: "co-host" | "contributor") {
+    try {
+      await api(`/api/parties/${encodeURIComponent(partyId)}/members/${encodeURIComponent(memberId)}/role`, {
+        method: "POST",
+        body: JSON.stringify(role === "co-host" ? promoteBody() : demoteBody()),
+      });
+      await loadParty();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not change that role.");
+    }
+  }
   const stale = telemetryStale(telemetry?.preview);
   const frames = [...(sky?.frames || []), ...(sky?.pending || [])].filter((frame) => frame.corners);
   const colors = assignColors(frames.map(frameKey));
@@ -463,6 +493,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </div>
       )}
       {party?.frames_held_notice ? <p className="sb-held-notice" data-testid="frames-held-notice">{party.frames_held_notice}</p> : null}
+      {bannerText && tab !== "dashboard" ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{bannerText}</p> : null}
+      {party?.failover?.you_can_handback ? <p className="sb-failover-banner" data-testid="handback-banner"><button type="button" className="sb-button" data-testid="handback-host" onClick={() => void api(`/api/parties/${encodeURIComponent(partyId)}/handback`, { method: "POST" }).then(() => loadParty())}>Primary host is back — reclaim the party</button></p> : null}
+      {party?.failover?.you_can_take_over ? <p className="sb-failover-banner"><button type="button" className="sb-button" data-testid="takeover-party" onClick={() => void api(`/api/parties/${encodeURIComponent(partyId)}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => loadParty())}>Take over as co-host</button></p> : null}
       {confirmClose && (
         <div className="sb-close-layer" data-testid="close-confirm">
           <div className="sb-close-dialog" role="dialog" aria-labelledby="close-title">
@@ -534,6 +567,10 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           onTimeline={() => setTab("timeline")}
           onReopen={() => void reopenParty()}
           stackHint={banner}
+          failoverBanner={bannerText}
+          canManageCohost={!!party?.is_host}
+          onPromote={(memberId) => void setMemberRole(memberId, "co-host")}
+          onDemote={(memberId) => void setMemberRole(memberId, "contributor")}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>

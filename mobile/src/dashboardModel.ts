@@ -11,6 +11,7 @@ export type TelemetryRig = {
   rig_name?: string | null;
   name?: string;
   host?: boolean;
+  role?: string | null;
   status?: string;
   filter?: string | null;
   exposure_s?: number | null;
@@ -62,6 +63,8 @@ export type DashRig = {
   id: string;
   name: string;
   host: boolean;
+  cohost: boolean;
+  memberId: string;
   status: RigStatus;
   opacity: number;
   filter: string;
@@ -198,15 +201,20 @@ export function mergeContributorRows(rows: TelemetryRig[]): TelemetryRig[] {
   return [...named.values()];
 }
 
-export function withJoinedMembers(rows: TelemetryRig[], members: Array<{ id?: number | string; display_name?: string; is_host?: boolean }> | undefined): TelemetryRig[] {
+export function withJoinedMembers(rows: TelemetryRig[], members: Array<{ id?: number | string; display_name?: string; is_host?: boolean; role?: string | null }> | undefined): TelemetryRig[] {
   const seen = new Set(rows.map((row) => String(row.member_id || "")));
   const extra = (members || []).flatMap((member) => {
     const id = String(member.id ?? "");
     if (!id || seen.has(id)) return [];
     seen.add(id);
-    return [{ member_id: id, name: member.display_name || "Member", host: !!member.is_host, status: "idle", hours_accepted: 0 }];
+    return [{ member_id: id, name: member.display_name || "Member", host: !!member.is_host, role: member.role || null, status: "idle", hours_accepted: 0 }];
   });
-  return [...rows, ...extra];
+  const byId = new Map((members || []).map((member) => [String(member.id ?? ""), member]));
+  return [...rows, ...extra].map((row) => {
+    const member = byId.get(String(row.member_id || ""));
+    if (!member) return row;
+    return { ...row, host: row.host || !!member.is_host, role: member.role || row.role || null };
+  });
 }
 
 export function formatChatTime(iso: string | undefined, timeZone?: string): string {
@@ -298,7 +306,7 @@ function ageSeconds(stamp: string | null | undefined, now: Date): number | null 
   return Math.max(0, Math.round((now.getTime() - parsed) / 1000));
 }
 
-export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date(), options: { closed?: boolean; members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean }> } = {}): DashboardView {
+export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date(), options: { closed?: boolean; members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean; role?: string | null }> } = {}): DashboardView {
   const body = payload || {};
   const array = withJoinedMembers(mergeContributorRows(Array.isArray(body.array) ? body.array : []), options.members);
   const members = new Map((body.members || []).map((row) => [String(row.member_id), row]));
@@ -325,6 +333,8 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
       id: String(row.rig_id || row.member_id || row.name || ""),
       name: rigTitle(row),
       host: !!row.host,
+      cohost: !row.host && String(row.role || "").toLowerCase().replace("_", "-") === "co-host",
+      memberId: String(row.member_id || ""),
       status,
       opacity: rigOpacity(status),
       filter: row.filter || "OSC / no filter",

@@ -25,6 +25,7 @@ def test_migration_numbers_are_unique_and_linear():
     assert "003_target_match_radius.sql" in files
     assert "004_party_lifecycle.sql" in files
     assert "005_party_status_before_close.sql" in files
+    assert "008_cohost_failover.sql" in files
     assert "003_party_reference_snapshot.sql" not in files
     assert "003_mosaic.sql" not in files
 
@@ -40,6 +41,7 @@ def test_fresh_database_has_the_target_match_column():
     assert "target_match_radius_deg" in cols
     assert "close_reason" in cols and "activity_at" in cols and "ingest_selected" in cols
     assert "status_before_close" in cols
+    assert "host_heartbeat_at" in cols and "acting_host_user_id" in cols and "replica_revision" in cols
     assert "target_match_radius_deg" in Party.__table__.columns
     assert "close_reason" in Party.__table__.columns
     assert "status_before_close" in Party.__table__.columns
