@@ -77,11 +77,11 @@ def walk_files(share: ReadOnlyShare, root: str, max_depth: int = 8) -> list[Remo
     return found
 
 
-def list_candidates(share: ReadOnlyShare) -> list[RemoteFile]:
+def list_candidates(share: ReadOnlyShare, roots: list[str] | None = None) -> list[RemoteFile]:
     """Lights roots first (Autorun/Light, Plan/Light, Plan), then calibration siblings."""
     seen: set[str] = set()
     ordered: list[RemoteFile] = []
-    roots = list(LIGHT_ROOTS)
+    roots = list(roots) if roots else list(LIGHT_ROOTS)
     for root in CALIBRATION_ROOTS:
         if root not in roots and not root.startswith("Plan/"):
             # Plan/* is already covered by the Plan walk.

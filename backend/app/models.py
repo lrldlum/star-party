@@ -33,6 +33,8 @@ class User(Base):
     sqm_device: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
     bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Imaging ecosystem chosen during onboarding (asiair, seestar, nina, ...). Null until setup.
+    ecosystem_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -5,6 +5,7 @@ import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, isSameOriginWeb, setServer, setToken } from "../src/api";
+import { afterAuthPath } from "../src/onboarding";
 import { isDesktopHostShell } from "../src/hosting";
 import { StarboardLogin } from "../src/Starboard";
 import { colors, font, type } from "../src/theme";
@@ -34,7 +35,8 @@ export default function Login() {
       const payload = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ email: email.trim(), password }) });
       // The server said yes: storage trouble must never turn that into an error on screen.
       try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
-      router.replace((safeNext(next) ?? (isDesktopHostShell() ? "/" : "/(tabs)/tonight")) as any);
+      const fallback = safeNext(next) ?? (isDesktopHostShell() ? "/" : "/(tabs)/tonight");
+      router.replace(afterAuthPath(payload, fallback) as any);
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in.");

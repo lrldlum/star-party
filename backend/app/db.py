@@ -146,6 +146,7 @@ _SQLITE_COLUMNS = (
     ("users", "sqm_device", "VARCHAR(80)"),
     ("users", "bortle_latitude", "FLOAT"),
     ("users", "bortle_longitude", "FLOAT"),
+    ("users", "ecosystem_id", "VARCHAR(32)"),
     ("parties", "latitude", "FLOAT"),
     ("parties", "longitude", "FLOAT"),
     ("parties", "discovery_radius_miles", "INTEGER"),
@@ -202,6 +203,7 @@ POSTGRES_MIGRATIONS = (
     "005_party_status_before_close.sql",
     "006_filter_goals.sql",
     "007_rig_filter_goals.sql",
+    "008_ecosystem_onboarding.sql",
 )
 
 
@@ -231,6 +233,7 @@ def _patch_schema(conn, database_url: str) -> None:
     conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS sqm_device VARCHAR(80)"))
     conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_latitude DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS bortle_longitude DOUBLE PRECISION"))
+    conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS ecosystem_id VARCHAR(32)"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION"))
     conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS discovery_radius_miles INTEGER"))

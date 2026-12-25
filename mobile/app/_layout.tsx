@@ -89,6 +89,7 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
           <Stack.Screen name="signup" options={{ title: "Create account" }} />
           <Stack.Screen name="login" options={{ title: "Sign in", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="onboarding" options={{ title: "Set up your rig", headerShown: false }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="fields" options={{ headerShown: false }} />
           <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: !isDesktopHostShell() }} />

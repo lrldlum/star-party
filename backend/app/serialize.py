@@ -31,6 +31,7 @@ def user_public(user: User) -> dict:
         "class_name": sky["class_name"],
         "nelm": sky["nelm"],
         "sqm_range": sky["sqm_range"],
+        "ecosystem_id": getattr(user, "ecosystem_id", None),
     }
 
 
