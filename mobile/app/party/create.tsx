@@ -9,6 +9,7 @@ import { isDesktopHostShell } from "../../src/hosting";
 import { cleanName, NAME_MAX } from "../../src/partyName";
 import { createParty, searchTargets } from "../../src/parties";
 import type { PartyVisibility, TargetCard, TargetPick } from "../../src/parties";
+import { locationSectionState, observingLocationFromUser, radiusSliderState } from "../../src/createPartyLocation";
 import { distanceBands, message, SaveObservingLocation, TargetIllustration, usePartyResource } from "../../src/starboardParties";
 
 const visibilityOptions = [
@@ -23,7 +24,7 @@ const radiusChoices = [0, ...distanceBands];
 type SavedRig = { id: number; name: string; is_default: boolean; computed: { label: string } };
 const loadSetup = async () => {
   const [{ user }, { rigs }] = await Promise.all([api("/api/me"), api("/api/me/rigs")]);
-  return { hasLocation: user.latitude != null && user.longitude != null, rigs: rigs as SavedRig[] };
+  return { location: observingLocationFromUser(user), rigs: rigs as SavedRig[] };
 };
 
 function CreateParty() {
@@ -56,10 +57,11 @@ function CreateParty() {
     setPicked({ name: presetName, designation: presetName, aliases: [], common_name: null, ra: presetRa, dec: presetDec, type: null, size_arcmin: null, source: "catalog" });
   }, [preset.name, preset.ra, preset.dec]);
 
-  const canSetRadius = visibility === "public" && setup.data?.hasLocation;
-  const selectedRadius = canSetRadius ? radiusChoices[radius] : 0;
+  const locationUi = locationSectionState(setup);
+  const slider = radiusSliderState({ visibility, setup, radiusIndex: radius, radiusChoices });
+  const selectedRadius = slider.enabled ? slider.miles : 0;
   const rigName = setup.data?.rigs.find((rig) => String(rig.id) === rigId)?.name;
-  const radiusLabel = selectedRadius ? `${selectedRadius} mi` : "Any distance";
+  const radiusLabel = slider.label;
 
   function go(next: number) {
     setError("");
@@ -200,6 +202,7 @@ function CreateParty() {
           <dt>Wrong-target check</dt><dd>Lights must be centered within about half the reference rig’s field of view, plus a small margin. A frame of a different object is rejected and not stacked. A mosaic panel is flagged. A light with no coordinates is stacked and marked with a warning.</dd>
           <dt>Voting</dt><dd>{voting ? "Open a ballot" : "Start imaging"}</dd>
           <dt>Discovery radius</dt><dd>{visibility === "public" ? radiusLabel : "Invite access"}</dd>
+          <dt>Observing location</dt><dd>{locationUi.kind === "saved" ? locationUi.detail : locationUi.kind === "missing" ? "Not saved" : locationUi.detail}</dd>
           <dt>Reference rig</dt><dd>{rigName || "Active rig when available"}</dd>
         </dl>}
         {error && <p role="alert">{error}</p>}
@@ -208,14 +211,31 @@ function CreateParty() {
         <section className="sb-party-panel">
           <h2>Geographic radius</h2>
           <p>Set the maximum distance for public discovery. Invite access follows party visibility.</p>
-          <label className="sb-radius-label" htmlFor="sb-radius">Discovery radius <output htmlFor="sb-radius">{radiusLabel}</output></label>
-          <input id="sb-radius" type="range" min={0} max={radiusChoices.length - 1} step={1}
-            value={canSetRadius ? radius : 0} disabled={!canSetRadius} aria-valuetext={radiusLabel}
-            onChange={(event) => setRadius(Number(event.target.value))} />
-          <div className="sb-radius-ticks" aria-hidden="true">{radiusChoices.map((miles) => <span key={miles}>{miles || "Any"}</span>)}</div>
-          {visibility === "public" && (setup.error ? <><p role="alert">{setup.error}</p><button className="sb-button" onClick={setup.refresh}>Retry</button></> :
-            !setup.data ? <p role="status">Checking saved observing location…</p> :
-              !setup.data.hasLocation && <SaveObservingLocation onSaved={setup.refresh} />)}
+          <div className={slider.enabled ? "sb-radius-block" : "sb-radius-block is-disabled"}>
+            <label className="sb-radius-label" htmlFor="sb-radius">Discovery radius <output htmlFor="sb-radius">{radiusLabel}</output></label>
+            <input id="sb-radius" type="range" min={0} max={radiusChoices.length - 1} step={1}
+              value={slider.value} disabled={!slider.enabled} aria-valuetext={radiusLabel}
+              aria-disabled={!slider.enabled} aria-describedby={slider.disabledReason ? "sb-radius-reason" : undefined}
+              onInput={(event) => setRadius(Number(event.currentTarget.value))}
+              onChange={(event) => setRadius(Number(event.currentTarget.value))} />
+            <div className="sb-radius-ticks" aria-hidden="true">{radiusChoices.map((miles) => <span key={miles}>{miles || "Any"}</span>)}</div>
+          </div>
+          {slider.disabledReason && <p id="sb-radius-reason" className="sb-radius-reason" role="status">{slider.disabledReason}</p>}
+          <div className="sb-observing-location" data-testid="create-observing-location">
+            <h3>{locationUi.heading}</h3>
+            {locationUi.kind === "error" ? <>
+              <p role="alert">{locationUi.detail}</p>
+              <button className="sb-button" type="button" onClick={setup.refresh}>Retry</button>
+            </> : locationUi.kind === "loading" ? <p role="status">{locationUi.detail}</p> : locationUi.kind === "saved" ? <>
+              <p>{locationUi.detail}</p>
+              <SaveObservingLocation key={`${setup.data?.location?.latitude},${setup.data?.location?.longitude}`}
+                onSaved={setup.refresh} initialLatitude={setup.data?.location?.latitude}
+                initialLongitude={setup.data?.location?.longitude} summary={locationUi.changeLabel} submitLabel="Update location" />
+            </> : <>
+              <p>{locationUi.detail}</p>
+              <SaveObservingLocation onSaved={setup.refresh} startOpen />
+            </>}
+          </div>
         </section>
         <section className="sb-party-panel">
           <h2>Setup summary</h2>
@@ -223,6 +243,7 @@ function CreateParty() {
             <dt>Participants</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
             <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? "Manual coordinates" : "To be selected")}</dd>
             <dt>Equipment</dt><dd>{rigName || "Active rig when available"}</dd>
+            <dt>Observing location</dt><dd>{locationUi.kind === "saved" ? locationUi.detail : locationUi.kind === "missing" ? "Not saved" : locationUi.detail}</dd>
           </dl>
         </section>
       </aside>
