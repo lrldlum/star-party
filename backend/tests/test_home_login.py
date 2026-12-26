@@ -207,3 +207,218 @@ def test_browser_renders_epic_home_login_and_completes_auth_cycle(tmp_path):
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
+
+
+def _login(client: TestClient, ident: str, password: str = "correct-horse", remember: bool = True):
+    return client.post("/api/auth/login", json={"email": ident, "password": password, "remember": remember})
+
+
+def test_signup_rejects_duplicate_display_name_ignoring_case():
+    client = _client()
+    first = _signup(client, "delta-one@example.test", name="DeltaScope")
+    assert first.status_code == 200, first.text
+    for name in ("DeltaScope", "deltascope", "DELTASCOPE", "  deltascope  "):
+        dup = _signup(client, f"delta-{abs(hash(name))}@example.test", name=name)
+        assert dup.status_code == 409, (name, dup.status_code, dup.text)
+        assert dup.json()["detail"] == "That username is already taken."
+    other = _signup(client, "delta-other@example.test", name="DeltaScope2")
+    assert other.status_code == 200, other.text
+
+
+def test_username_login_is_case_insensitive():
+    client = _client()
+    created = _signup(client, "case-delta@example.test", name="CaseDeltaScope")
+    assert created.status_code == 200, created.text
+    client.post("/api/auth/logout")
+    for ident in ("CaseDeltaScope", "casedeltascope", "CASEDELTASCOPE", " casedeltascope "):
+        ok = _login(client, ident)
+        assert ok.status_code == 200, (ident, ok.text)
+        assert ok.json()["user"]["display_name"] == "CaseDeltaScope"
+        client.post("/api/auth/logout")
+    bad = _login(client, "casedeltascope", password="wrong-password")
+    assert bad.status_code == 401
+    assert bad.json()["detail"] == "Email or password does not match."
+
+
+def test_legacy_duplicate_display_names_ask_for_email():
+    client = _client()
+    from sqlalchemy import select
+
+    from app.db import session
+    from app.models import User
+    from app.security import hash_password
+
+    db = session()
+    try:
+        for email, name, password in (
+            ("legacy-a@example.test", "LegacyTwin", "alpha-password"),
+            ("legacy-b@example.test", "legacytwin", "beta-password"),
+        ):
+            if db.scalar(select(User).where(User.email == email)) is None:
+                db.add(User(email=email, password_hash=hash_password(password), display_name=name, share_consent=True))
+        db.commit()
+    finally:
+        db.close()
+
+    for password in ("alpha-password", "beta-password", "wrong-password"):
+        res = _login(client, "LEGACYTWIN", password=password)
+        assert res.status_code == 409, (password, res.status_code, res.text)
+        assert res.json()["detail"] == "Several accounts use that name. Sign in with your email."
+    a = _login(client, "legacy-a@example.test", password="alpha-password")
+    assert a.status_code == 200, a.text
+    assert a.json()["user"]["email"] == "legacy-a@example.test"
+    b = _login(client, "legacy-b@example.test", password="beta-password")
+    assert b.status_code == 200, b.text
+    assert b.json()["user"]["email"] == "legacy-b@example.test"
+
+
+def _token_storage(page):
+    return page.evaluate(
+        "() => ({local: localStorage.getItem('st_token'), session: sessionStorage.getItem('st_token')})"
+    )
+
+
+def _me_status(page):
+    return page.evaluate(
+        "async () => { const t = sessionStorage.getItem('st_token') || localStorage.getItem('st_token');"
+        " const r = await fetch('/api/me', {credentials: 'include', headers: t ? {Authorization: 'Bearer ' + t} : {}});"
+        " return r.status; }"
+    )
+
+
+def _sign_in_ui(page, origin, ident, password, remember):
+    page.goto(origin + "/login", wait_until="networkidle")
+    page.wait_for_selector("[data-testid=login-email]", timeout=20000)
+    page.fill("[data-testid=login-email]", ident)
+    page.fill("[data-testid=login-password]", password)
+    box = page.locator("[data-testid=login-remember]")
+    if remember:
+        box.check()
+    else:
+        box.uncheck()
+    assert box.is_checked() == remember
+    page.click("[data-testid=login-submit]")
+    page.wait_for_url(lambda url: "/login" not in url and "/signup" not in url, timeout=20000)
+    page.wait_for_load_state("networkidle")
+
+
+def _sign_out_ui(page, origin):
+    page.evaluate(
+        "async () => { await fetch('/api/auth/logout', {method: 'POST', credentials: 'include'});"
+        " localStorage.removeItem('st_token'); sessionStorage.removeItem('st_token');"
+        " sessionStorage.removeItem('st_token_session_only'); }"
+    )
+
+
+@pytest.mark.skipif(os.environ.get("STARPARTY_SKIP_BROWSER") == "1", reason="browser checks skipped")
+def test_browser_remember_me_controls_persistence_across_browser_restart(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    import socket
+    import subprocess
+    import sys
+    import time
+    import urllib.request
+
+    _prepare_env()
+    client = _client()
+    email = "remember-me@example.test"
+    created = _signup(client, email, name="RememberMeUser")
+    assert created.status_code in (200, 409), created.text
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH", "")]
+    ).rstrip(os.pathsep)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
+        cwd=str(Path(__file__).resolve().parents[1]),
+        env=env,
+    )
+    origin = f"http://127.0.0.1:{port}"
+    deadline = time.time() + 25
+    started = False
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            break
+        try:
+            urllib.request.urlopen(origin + "/api/health", timeout=1)
+            started = True
+            break
+        except Exception:
+            time.sleep(0.1)
+    assert started, "login test server did not start"
+
+    exe = os.environ.get("STARPARTY_CHROME") or None
+    try:
+        with playwright.sync_playwright() as pw:
+            launch = {"headless": True}
+            if exe:
+                launch["executable_path"] = exe
+
+            # 1-3: Remember me unchecked -> session ends when the browser closes.
+            profile = str(tmp_path / "profile-no-remember")
+            ctx = pw.chromium.launch_persistent_context(profile, viewport={"width": 1280, "height": 800}, **launch)
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                _sign_in_ui(page, origin, email, "correct-horse", remember=False)
+                assert _me_status(page) == 200
+                stored = _token_storage(page)
+                assert not stored["local"], f"session token must not be in localStorage: {stored}"
+                assert stored["session"], "session token should be kept for this browser session"
+                # Reload keeps the same browser session signed in.
+                page.goto(origin + "/", wait_until="networkidle")
+                assert _me_status(page) == 200
+            finally:
+                ctx.close()
+
+            ctx = pw.chromium.launch_persistent_context(profile, viewport={"width": 1280, "height": 800}, **launch)
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page.goto(origin + "/", wait_until="networkidle")
+                page.wait_for_selector("[data-testid=auth-card]", timeout=20000)
+                assert page.locator("[data-testid=login-email]").count() == 1
+                stored = _token_storage(page)
+                assert not stored["local"] and not stored["session"], stored
+                assert page.evaluate("async () => (await fetch('/api/me', {credentials: 'include'})).status") == 401
+            finally:
+                ctx.close()
+
+            # 4: Remember me checked -> stays signed in across close/reopen.
+            profile = str(tmp_path / "profile-remember")
+            ctx = pw.chromium.launch_persistent_context(profile, viewport={"width": 1280, "height": 800}, **launch)
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                _sign_in_ui(page, origin, email, "correct-horse", remember=True)
+                assert _me_status(page) == 200
+                stored = _token_storage(page)
+                assert stored["local"], f"remembered session token should be in localStorage: {stored}"
+            finally:
+                ctx.close()
+
+            ctx = pw.chromium.launch_persistent_context(profile, viewport={"width": 1280, "height": 800}, **launch)
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page.goto(origin + "/", wait_until="networkidle")
+                page.wait_for_function(
+                    "() => !document.querySelector('[data-testid=auth-card]')",
+                    timeout=20000,
+                )
+                assert _me_status(page) == 200
+                # Sign out clears both storages.
+                _sign_out_ui(page, origin)
+                page.goto(origin + "/login", wait_until="networkidle")
+                page.wait_for_selector("[data-testid=auth-card]", timeout=20000)
+                stored = _token_storage(page)
+                assert not stored["local"] and not stored["session"], stored
+            finally:
+                ctx.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()

@@ -17,7 +17,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { api, getServer, isSameOriginWeb, setServer, setToken } from "./api";
+import { api, getServer, isSameOriginWeb, setServer, setToken, setTokenPersistence } from "./api";
 import {
   loginIdentityError,
   loginPasswordError,
@@ -163,6 +163,8 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
           method: "POST",
           body: JSON.stringify({ email: email.trim(), password, display_name: name.trim(), share_consent: consent }),
         });
+      // Remember me unchecked: keep the token for this browser session only (never in localStorage).
+      setTokenPersistence(mode === "signin" ? remember : true);
       try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
       if (mode === "signin") await persistRemember();
       router.replace(afterAuthPath(next));
@@ -178,6 +180,7 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
     setBusy(true);
     try {
       const payload = await api("/api/auth/desktop", { method: "POST", body: JSON.stringify({}) });
+      setTokenPersistence(true);
       try { await setToken(payload.token); } catch { /* kept in memory */ }
       router.replace(afterAuthPath(next));
     } catch (err) {

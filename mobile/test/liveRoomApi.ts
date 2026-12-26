@@ -300,3 +300,7 @@ export async function uploadFits() { return {}; }
 export function isSameOriginWeb() {
   return true;
 }
+
+// Home + Login sign-out clears web session storage through these; the harness has no browser storage.
+export function clearTokenPersistence() {}
+export function setTokenPersistence(_remember: boolean) {}

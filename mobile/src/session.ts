@@ -1,4 +1,4 @@
-import { api, ApiError, getToken, setToken } from "./api";
+import { api, ApiError, clearTokenPersistence, getToken, setToken } from "./api";
 
 function clearBrowserSession() {
   try {
@@ -8,6 +8,8 @@ function clearBrowserSession() {
     doc.cookie = "st_session=; Max-Age=0; path=/";
     const storage = doc.defaultView?.localStorage;
     storage?.removeItem("st_token");
+    try { doc.defaultView?.sessionStorage?.removeItem("st_token"); } catch { /* private mode */ }
+    clearTokenPersistence();
   } catch {
     /* private mode */
   }

@@ -270,10 +270,17 @@ def signup(body: SignupBody, response: Response):
         existing = db.scalar(select(User).where(User.email == email))
         if existing:
             raise HTTPException(status_code=409, detail="That email already has an account.")
+        # Display names double as sign-in usernames, so they must be unique ignoring case and surrounding spaces.
+        name = body.display_name.strip()
+        name_taken = db.scalar(
+            select(func.count()).select_from(User).where(func.lower(func.trim(User.display_name)) == name.lower())
+        )
+        if name_taken:
+            raise HTTPException(status_code=409, detail="That username is already taken.")
         user = User(
             email=email,
             password_hash=hash_password(body.password),
-            display_name=body.display_name.strip(),
+            display_name=name,
             share_consent=True,
         )
         db.add(user)
@@ -293,8 +300,13 @@ def login(body: LoginBody, response: Response):
         ident = (body.email or body.username or "").strip()
         user = db.scalar(select(User).where(User.email == ident.lower())) if ident else None
         if user is None and ident:
-            matches = db.scalars(select(User).where(User.display_name == ident)).all()
-            if len(matches) == 1:
+            matches = db.scalars(
+                select(User).where(func.lower(func.trim(User.display_name)) == ident.lower())
+            ).all()
+            if len(matches) > 1:
+                # Legacy rows from before display names were unique: say so instead of blaming the password.
+                raise HTTPException(status_code=409, detail="Several accounts use that name. Sign in with your email.")
+            elif len(matches) == 1:
                 user = matches[0]
         if not user or not verify_password(body.password, user.password_hash):
             raise HTTPException(status_code=401, detail="Email or password does not match.")
