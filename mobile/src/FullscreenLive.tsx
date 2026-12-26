@@ -8,13 +8,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, font } from "./theme";
 import { CanvasTintToggle, useNightMode } from "./NightMode";
 import { Icon } from "./v5/ui";
-import { clampPan, doubleTap, fitSize, pinch, shouldClose, shouldLoadFull, wantsFullRes, zoomLabel, type View2D } from "./zoom";
+import { clampPan, doubleTap, fitSize, pinch, shouldClose, shouldLoadFull, wantsFullRes, zoomLabel, viewportRect, type View2D } from "./zoom";
+import { ProgressiveTileLayer } from "./ProgressiveTileLayer";
+import { shouldLoadTiles, type TileMeta } from "./progressiveTiles";
+import { useProgressivePreview } from "./useProgressivePreview";
 
-type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number; fullCurrent?: boolean };
+type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number; fullCurrent?: boolean; tileMeta?: TileMeta | null; server?: string };
 
 const PREVIEW_PX = 1200; // LIVE_PREVIEW_EDGE on the server
 
-export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fullCurrent = true }: Props) {
+export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fullCurrent = true, tileMeta = null, server = "" }: Props) {
   const win = useWindowDimensions();
   const [aspect, setAspect] = useState(1.5);
   const [view, setView] = useState<View2D>({ scale: 1, x: 0, y: 0 });
@@ -75,7 +78,16 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
       style={{ position: "absolute", width: fit.w, height: fit.h, opacity: hidden ? 0 : 1 }} />
   );
   // QA P3(a): only while zoomed (> 1.5x) past the preview's pixels, never latched.
-  const fullSrc = shouldLoadFull(view.scale, fit.w, PREVIEW_PX, PixelRatio.get()) && fullUri && fullCurrent ? fullUri : null;
+  const wantTiles = shouldLoadTiles(view.scale) && !!tileMeta?.url_template;
+  const fullSrc = !wantTiles && shouldLoadFull(view.scale, fit.w, PREVIEW_PX, PixelRatio.get()) && fullUri && fullCurrent ? fullUri : null;
+  const progressive = useProgressivePreview({
+    stack: { tiles: tileMeta, progressive_preview_url: uri, preview_url: uri },
+    server,
+    scale: view.scale,
+    viewport: viewportRect(view, win.width, win.height, fit.w, fit.h),
+    fitW: fit.w,
+    pixelRatio: PixelRatio.get(),
+  });
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <View style={{ flex: 1, backgroundColor: night ? "#000" : "#000", zIndex: night && inspectColor ? 2147483646 : undefined }} {...responder.panHandlers} testID="fullscreen-live">
@@ -86,6 +98,10 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
           {uri && uri !== shown ? img(uri, () => setShown(uri), true) : null}
           {fullShown && fullCurrent ? img(fullShown) : null}
           {fullSrc && fullSrc !== fullShown ? img(fullSrc, () => setFullShown(fullSrc), true) : null}
+          {wantTiles ? (
+            <ProgressiveTileLayer meta={progressive.meta} wanted={progressive.wanted} tiles={progressive.tiles}
+              revision={progressive.revision} width={fit.w} height={fit.h} />
+          ) : null}
         </Animated.View>
         {canvasTinted ? <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "#FF0000", mixBlendMode: "multiply", zIndex: 2 }} testID="live-canvas-tint" /> : null}
         <Pressable onPress={onClose} style={{ position: "absolute", top: ins.top + 4, left: Math.max(12, ins.left), width: 48, height: 48, borderRadius: 24, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center" }}

@@ -12,13 +12,14 @@ import { diag } from "./diag";
 import { colors, font, glassCard } from "./theme";
 import { CanvasTintToggle } from "./NightMode";
 import { recalibrationOffer, skippedCalibrationLines } from "./calibrationStatus";
+import { livePreviewUri } from "./progressiveTiles";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
 
 export function LivePreview({ stack, server, partyId, width, title = "" }: { stack: any; server: string; partyId: string; width: number; title?: string }) {
   const [full, setFull] = useState(false);
   const s = useAsiair();
-  const uri = stack?.preview_url ? server + stack.preview_url : null;
+  const uri = livePreviewUri(stack, server);
   const [shown, setShown] = useState<string | null>(null);
   const [shownAt, setShownAt] = useState<number | null>(null);
   const job = s.job && s.job.partyId === String(partyId) ? s.job : null;
@@ -52,7 +53,8 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
       </View>
       </Pressable>
       <FullscreenLive visible={full} onClose={() => setFull(false)} uri={uri ?? shown} title={title} subs={accepted}
-        fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)} />
+        fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)}
+        tileMeta={stack?.tiles ?? null} server={server} />
       <CanvasTintToggle />
       <Text style={{ fontFamily: font.r, color: colors.muted, marginTop: 8 }} testID="live-counts">
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
