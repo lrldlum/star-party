@@ -1965,6 +1965,9 @@ class StackSession:
         # reference metadata remains available independently of its pixels.
         reference = self._party_metrics(ref_sub, reference=True)
         ref_scale, _ = pixel_scale_arcsec(ref_sub)
+        # pixel_scale_arcsec already backfills from the rig profile. Each pair
+        # then uses one unit: arcseconds when both scales exist, pixels when
+        # neither does, and neutral sharpness when only one side has a scale.
         out = {}
         for sid in ids:
             sub = subs[sid]
@@ -1983,31 +1986,42 @@ class StackSession:
     def refresh_stack_weights(self) -> dict[str, dict]:
         """Persist each accepted sub's stack weight, breakdown, and share of the stack."""
         accepted = [sid for sid, sub in self.m["subs"].items() if sub.get("status") == "accepted"]
+        group_ids = set(self.accepted_ids())
         by_channel: dict[str, list[str]] = {}
         for sid in accepted:
             by_channel.setdefault(self._channel(self.m["subs"][sid]), []).append(sid)
         persisted: dict[str, dict] = {}
+        channel_rows: dict[str, dict] = {}
         for channel, ids in by_channel.items():
-            rows = self._party_weight_breakdowns(channel, ids)
-            total = sum(float(row["weight"]) for row in rows.values()) or 1.0
-            for sid, row in rows.items():
-                share = 100.0 * float(row["weight"]) / total
-                payload = {
-                    "stack_weight": float(row["weight"]),
-                    "stack_weight_pct": round(share, 4),
-                    "weight_breakdown": {
-                        "noise": row["noise"],
-                        "sharpness": row["sharpness"],
-                        "overlap": row["overlap"],
-                        "roundness": row["roundness"],
-                        "transparency": row["transparency"],
-                        "fwhm_unit": row["fwhm_unit"],
-                        "fwhm": row["fwhm"],
-                        "pixel_scale": row["pixel_scale"],
-                    },
-                }
-                self.m["subs"][sid].update(payload)
-                persisted[sid] = payload
+            # Score every accepted sub, but share is only over the group master.
+            group_channel = [sid for sid in ids if sid in group_ids]
+            scored_ids = group_channel or ids
+            rows = self._party_weight_breakdowns(channel, scored_ids)
+            if set(ids) - set(scored_ids):
+                rows.update(self._party_weight_breakdowns(channel, ids))
+            channel_rows.update(rows)
+        total = sum(float(channel_rows[sid]["weight"]) for sid in group_ids if sid in channel_rows) or 1.0
+        for sid in accepted:
+            row = channel_rows.get(sid)
+            if not row:
+                continue
+            share = 0.0 if sid not in group_ids else 100.0 * float(row["weight"]) / total
+            payload = {
+                "stack_weight": float(row["weight"]),
+                "stack_weight_pct": round(share, 4),
+                "weight_breakdown": {
+                    "noise": row["noise"],
+                    "sharpness": row["sharpness"],
+                    "overlap": row["overlap"],
+                    "roundness": row["roundness"],
+                    "transparency": row["transparency"],
+                    "fwhm_unit": row["fwhm_unit"],
+                    "fwhm": row["fwhm"],
+                    "pixel_scale": row["pixel_scale"],
+                },
+            }
+            self.m["subs"][sid].update(payload)
+            persisted[sid] = payload
         for sid, sub in self.m["subs"].items():
             if sub.get("status") != "accepted":
                 for key in ("stack_weight", "stack_weight_pct", "weight_breakdown"):
@@ -3009,7 +3023,9 @@ class StackSession:
         self.refresh_stack_weights()
         subs = self.m["subs"]
         accepted = [s for s in subs.values() if s["status"] == "accepted"]
-        total_w = sum(float(s.get("stack_weight") or s.get("weight") or 0.0) for s in accepted) or 1.0
+        excluded = set(self.m.get("exclude_members") or [])
+        group = [s for s in accepted if s.get("member") not in excluded]
+        total_w = sum(float(s.get("stack_weight") or s.get("weight") or 0.0) for s in group) or 1.0
         rows = []
         for mid, mem in self.m["members"].items():
             mine = [s for s in subs.values() if s["member"] == mid]
@@ -3020,17 +3036,19 @@ class StackSession:
             fracs = [s["rejected_pixel_fraction"] for s in acc if s.get("rejected_pixel_fraction") is not None]
             weight_sum = sum(float(s.get("stack_weight") or s.get("weight") or 0.0) for s in acc)
             breakdown = _aggregate_breakdown(acc)
+            in_group = mid not in excluded
+            share = round(100.0 * weight_sum / total_w, 2) if acc and in_group else 0.0
             rows.append({
-                "excluded": mid in (self.m.get("exclude_members") or []),
+                "excluded": mid in excluded,
                 "calibration": {**{k: True for s in acc for k in s.get("calibrated", [])},
                                 **{k: True for v in (self.m["calibration"].get(mid) or {}).values()
                                    for k in ("flat", "dark", "bias", "darkflat") if v.get(k)}},
                 "member": mid, "name": mem["name"], "status": mem["status"], "subs_on_leave": mem["subs_on_leave"],
                 "submitted": len(mine), "subs_in_stack": len(acc), "rejected": len(rej), "withdrawn": len(wd),
                 "exposure_s": float(exp), "minutes": round(exp / 60.0, 2),
-                "weight_pct": round(100.0 * weight_sum / total_w, 2) if acc else 0.0,
+                "weight_pct": share,
                 "stack_weight": round(weight_sum, 6) if acc else 0.0,
-                "stack_weight_pct": round(100.0 * weight_sum / total_w, 2) if acc else 0.0,
+                "stack_weight_pct": share,
                 "weight_breakdown": breakdown,
                 "subs": [
                     {
