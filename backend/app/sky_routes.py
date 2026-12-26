@@ -98,6 +98,9 @@ def party_sky_forecast(
         if source == "host":
             out["location"]["latitude"] = None
             out["location"]["longitude"] = None
+            if viewer.id != party.host_user_id:
+                out["location"]["rounded_latitude"] = None
+                out["location"]["rounded_longitude"] = None
             out["site"] = {
                 "name": party.site_name,
                 "latitude": None,
