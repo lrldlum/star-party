@@ -194,6 +194,10 @@ def load_party_manifest(party_id: int) -> tuple[Path, dict] | None:
     root = stacks_root()
     if not root.is_dir():
         return None
+    # Go Live now creates the party's engine stack (#126), so a party can own more than one stack
+    # directory (for example an older stack kept beside it). Prefer the one with the most accepted
+    # lights, the same choice find_party_stack_id makes, instead of whichever sorts first.
+    matches: list[tuple[Path, dict]] = []
     for child in sorted(root.iterdir()):
         manifest_path = child / "manifest.json"
         if not manifest_path.is_file():
@@ -202,9 +206,20 @@ def load_party_manifest(party_id: int) -> tuple[Path, dict] | None:
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if data.get("party_id") == party_id:
-            return child, data
-    return None
+        if isinstance(data, dict) and data.get("party_id") == party_id:
+            matches.append((child, data))
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+
+    def accepted(data: dict) -> int:
+        subs = data.get("subs")
+        if not isinstance(subs, dict):
+            return 0
+        return sum(1 for row in subs.values() if isinstance(row, dict) and row.get("status") == "accepted")
+
+    return max(matches, key=lambda item: accepted(item[1]))
 
 
 def parse_filter_goals(raw: str | None) -> dict[str, float]:
