@@ -103,6 +103,27 @@ def test_login_source_has_epic_home_copy_and_auth_tabs():
     assert "rgba(13, 24, 35, 0.78)" in css
 
 
+def _shot_dir(tmp_path: Path) -> Path:
+    """Screenshot folder: STARPARTY_TEST_ARTIFACTS, else /opt/cursor/artifacts when writable, else tmp_path."""
+    candidates = []
+    override = os.environ.get("STARPARTY_TEST_ARTIFACTS", "").strip()
+    if override:
+        candidates.append(Path(override))
+    candidates.append(Path("/opt/cursor/artifacts"))
+    for candidate in candidates:
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            probe = candidate / ".write-probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+            return candidate
+        except OSError:
+            continue
+    fallback = tmp_path / "shots"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
 @pytest.mark.skipif(os.environ.get("STARPARTY_SKIP_BROWSER") == "1", reason="browser checks skipped")
 def test_browser_renders_epic_home_login_and_completes_auth_cycle(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -139,8 +160,7 @@ def test_browser_renders_epic_home_login_and_completes_auth_cycle(tmp_path):
         except Exception:
             time.sleep(0.1)
     assert started, "login test server did not start"
-    shots = Path("/opt/cursor/artifacts")
-    shots.mkdir(parents=True, exist_ok=True)
+    shots = _shot_dir(tmp_path)
     try:
         with playwright.sync_playwright() as pw:
             browser = pw.chromium.launch()

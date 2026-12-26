@@ -31,8 +31,10 @@ import { isDesktopHostShell } from "./hosting";
 import { hasValidSession } from "./session";
 import { webStorageKey } from "./storage/webProfile";
 import { ServerRow, useServerField } from "./v5/ServerRow";
-import { bg } from "./v5/art";
 import { loginHeroUrl } from "./loginHero";
+
+const HERO_DESKTOP = require("../assets/login/login_hero_desktop.webp");
+const HERO_MOBILE = require("../assets/login/login_hero_mobile.webp");
 
 const ICON = require("../assets/icon.png");
 const HEADLINE = "One sky. Many telescopes.";
@@ -226,20 +228,18 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
   return (
     <View style={styles.screen} testID={mode === "signup" ? "signup" : "login"}>
       <View style={styles.starfield} pointerEvents="none" />
-      {heroBase ? (
-        <ExpoImage
-          source={{ uri: loginHeroUrl(heroBase, portrait || phone) }}
-          contentFit="cover"
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-          onLoad={() => setHeroOk(true)}
-          onError={() => setHeroOk(false)}
-        />
-      ) : null}
-      {!heroOk ? <ExpoImage source={bg.signin} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" /> : null}
+      {/* Designer hero art is bundled, so native phones show it even before a server is reachable. */}
+      <ExpoImage
+        source={portrait || phone ? HERO_MOBILE : HERO_DESKTOP}
+        contentFit="cover"
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
       <View style={styles.nebula} pointerEvents="none" />
+      <View style={styles.heroScrim} pointerEvents="none" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView contentContainerStyle={[styles.nativeScroll, compact && { paddingTop: 16 }]} keyboardShouldPersistTaps="handled">
+          <View style={styles.heroCopy}>
           <View style={styles.brandRow}>
             <Image source={ICON} style={styles.icon} />
             <Text style={styles.wordmark}>Polaroy Star Party</Text>
@@ -255,6 +255,7 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
           ) : (
             <Text style={styles.headline}>{HEADLINE}</Text>
           )}
+          </View>
           <View style={styles.card} testID="auth-card">
             {canSignUp ? (
               <View style={styles.tabs}>
@@ -436,14 +437,33 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#07111B" },
   starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#04080E" },
   nebula: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(7,17,27,0.22)" },
+  heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(4,8,14,0.18)" },
+  heroCopy: {
+    gap: 12,
+    marginHorizontal: -10,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    borderRadius: 20,
+    backgroundColor: "rgba(4, 8, 14, 0.42)",
+  },
   nativeScroll: { paddingHorizontal: 20, paddingTop: 28, paddingBottom: 32, gap: 12 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   icon: { width: 44, height: 44, borderRadius: 12 },
   wordmark: { color: "#F2F6FC", fontSize: 20, fontWeight: "700" },
   headline: { color: "#F2F6FC", fontSize: 28, lineHeight: 34, fontWeight: "800", marginTop: 8 },
-  pitch: { color: "#C5D0DE", fontSize: 15, lineHeight: 21 },
+  pitch: { color: "#E2EEF8", fontSize: 15, lineHeight: 21 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { color: "#62D6BE", borderColor: "rgba(98,214,190,0.45)", borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, overflow: "hidden", fontSize: 12 },
+  chip: {
+    color: "#E2EEF8",
+    borderColor: "rgba(98,214,190,0.6)",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    overflow: "hidden",
+    fontSize: 12,
+    backgroundColor: "rgba(7, 13, 22, 0.76)",
+  },
   card: { marginTop: 8, padding: 16, borderRadius: 18, backgroundColor: "rgba(13,24,35,0.78)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", gap: 8 },
   tabs: { flexDirection: "row", backgroundColor: "rgba(7,17,27,0.7)", borderRadius: 12, padding: 4, marginBottom: 8 },
   tab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10 },

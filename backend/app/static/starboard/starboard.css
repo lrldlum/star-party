@@ -1175,21 +1175,35 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-sky-hero { opacity: 1; }
 .sb-home-login.sb-has-hero .sb-sky-nebula { opacity: 0.18; }
 .sb-home-login.sb-has-hero .sb-sky-stars { opacity: 0.22; }
-.sb-home-hero { max-width: 640px; }
+.sb-home-hero { position: relative; max-width: 640px; isolation: isolate; }
+/* Gentle dark scrim behind the left-column copy so it reads over the bright nebula without hiding the art. */
+.sb-home-hero::before {
+  content: "";
+  position: absolute;
+  inset: -36px -72px -36px -56px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 48px;
+  background: radial-gradient(ellipse at 38% 50%, rgba(4, 8, 14, 0.66) 0%, rgba(4, 8, 14, 0.46) 48%, rgba(4, 8, 14, 0.18) 72%, rgba(4, 8, 14, 0) 100%);
+}
 .sb-home-brand { font-size: clamp(22px, 2.4vw, 30px); margin-bottom: 18px; }
 .sb-home-brand img { width: 52px; height: 52px; border-radius: 14px; }
 .sb-home-kicker { color: var(--sb-primary); letter-spacing: 0.12em; text-transform: uppercase; font-size: 12px; font-weight: 700; }
 .sb-home-login h1 { font-size: clamp(32px, 4.4vw, 56px); line-height: 1.05; margin: 10px 0 14px; }
 .sb-home-login h1::after { display: none; }
-.sb-home-pitch { max-width: 46ch; font-size: 16px; line-height: 1.5; }
+.sb-home-pitch { max-width: 46ch; font-size: 16px; line-height: 1.5; color: #E2EEF8; text-shadow: 0 1px 10px rgba(4, 8, 14, 0.7); }
+.sb-home-login h1 { text-shadow: 0 2px 18px rgba(4, 8, 14, 0.75); }
+.sb-home-brand { text-shadow: 0 1px 10px rgba(4, 8, 14, 0.7); }
 .sb-home-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 18px 0 0; padding: 0; }
 .sb-home-chips li {
-  border: 1px solid color-mix(in srgb, var(--sb-primary) 45%, transparent);
-  color: var(--sb-primary);
+  border: 1px solid rgba(98, 214, 190, 0.6);
+  color: #E2EEF8;
   border-radius: 999px;
   padding: 6px 10px;
   font-size: 12px;
-  background: rgba(7, 17, 27, 0.45);
+  background: rgba(7, 13, 22, 0.76);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 .sb-auth-card {
   width: min(100%, 440px);
