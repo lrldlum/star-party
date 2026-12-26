@@ -13,7 +13,7 @@ import { ErrorRow, Field, GlassCard, PrimaryButton, useScreenPadding } from "../
 import { safeNext } from "./login";
 
 const GROUPS: { title: string; ids: string[] }[] = [
-  { title: "Network pull (SMB)", ids: ["asiair", "seestar", "stellavita", "stellarmate"] },
+  { title: "Network pull (SMB)", ids: ["asiair", "stellavita", "stellarmate"] },
   { title: "Capture folder watch", ids: ["nina", "apt", "eagle", "kstars", "indigo", "sharpcap"] },
 ];
 

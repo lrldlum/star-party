@@ -82,7 +82,7 @@ def ensure_ingest_source(state) -> None:
     is_folder = isinstance(state.asiair, FolderWatchSource)
     if wants_folder == is_folder:
         if not wants_folder and eco_id:
-            # SMB ecosystem may have changed (ASIAIR -> Seestar). Rebuild with the new hints.
+            # SMB ecosystem may have changed (ASIAIR -> StellaVita). Rebuild with the new hints.
             current_eco = getattr(state.asiair, "_cfg", {}).get("ecosystem")
             if (current_eco or "asiair") == eco_id or (eco_id == "asiair" and not current_eco):
                 return

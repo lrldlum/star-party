@@ -50,6 +50,10 @@ def validate(spec: dict) -> dict:
     name = _text(spec, "name", "Rig name", 80, required=True)
     cam_in = spec.get("camera") or {}
     tel_in = spec.get("telescope") or {}
+    if not isinstance(cam_in, dict):
+        raise RigError("camera must be an object")
+    if not isinstance(tel_in, dict):
+        raise RigError("telescope must be an object")
     color = str(cam_in.get("color") or "osc").lower()
     if color not in COLORS:
         raise RigError("camera type must be OSC (color) or mono")

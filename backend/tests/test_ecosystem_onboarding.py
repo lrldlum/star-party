@@ -34,7 +34,7 @@ RIG = {
 }
 
 EXPECTED = {
-    "asiair", "seestar", "stellavita", "stellarmate",
+    "asiair", "stellavita", "stellarmate",
     "nina", "apt", "eagle", "kstars", "indigo", "sharpcap",
 }
 
@@ -43,27 +43,27 @@ def test_registry_lists_every_supported_ecosystem():
     ids = {item["id"] for item in list_ecosystems()}
     assert ids == EXPECTED
     assert adapter_for("asiair") == "smb"
-    assert adapter_for("seestar") == "smb"
     assert adapter_for("stellavita") == "smb"
     assert adapter_for("stellarmate") == "smb"
     assert adapter_for("nina") == "folder"
     assert adapter_for("apt") == "folder"
     assert adapter_for("eagle") == "folder"
     assert adapter_for("nina", "smb") == "smb"
-    assert labels_for("seestar")["connect_short"] == "Connect Seestar"
     assert labels_for("nina")["connect_short"] == "Watch N.I.N.A. Folder"
     assert labels_for("stellavita")["connect_short"] == "Connect StellaVita"
     assert labels_for(None)["connect"] == "Connect to ASIAIR"
     assert smb_hints("asiair")["share_names"] == ["EMMC Images", "Udisk Images", "Images", "Samba"]
-    assert "Seestar" in smb_hints("seestar")["share_names"]
     untouched = apply_smb_config({"scan_interval_s": 12}, None)
     assert "share_names" not in untouched
     asiair = apply_smb_config({"scan_interval_s": 12}, "asiair")
     assert "share_names" not in asiair
-    seestar = apply_smb_config({}, "seestar")
-    assert seestar["share_names"] == smb_hints("seestar")["share_names"]
+    stellavita = apply_smb_config({}, "stellavita")
+    assert stellavita["share_names"] == smb_hints("stellavita")["share_names"]
     with pytest.raises(Exception):
         require_ecosystem("not-a-rig")
+    with pytest.raises(Exception):
+        require_ecosystem("seestar")
+    assert get_ecosystem("seestar") is None
     assert get_ecosystem("NINA")["id"] == "nina"
 
 
@@ -94,7 +94,7 @@ def test_onboarding_is_required_until_ecosystem_and_rig_are_saved(client):
     assert first.json()["required"] is True
     assert first.json()["reason"] == "ecosystem"
 
-    missing_rig = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "seestar"})
+    missing_rig = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "stellarmate"})
     assert missing_rig.status_code == 422
 
     saved = client.put(
@@ -115,6 +115,18 @@ def test_onboarding_is_required_until_ecosystem_and_rig_are_saved(client):
 
     bad = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "hubble", "rig": RIG})
     assert bad.status_code == 422
+    dropped = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "seestar", "rig": RIG})
+    assert dropped.status_code == 422
+
+
+def test_onboarding_rejects_camera_string_with_422(client):
+    bad = client.put(
+        "/api/me/onboarding",
+        headers=client.headers_user,
+        json={"ecosystem_id": "asiair", "rig": {**RIG, "camera": "ZWO ASI2600MC Pro"}},
+    )
+    assert bad.status_code == 422, bad.text
+    assert "camera must be an object" in bad.json()["detail"]
 
 
 def test_status_for_needs_both_ecosystem_and_rig(client):
