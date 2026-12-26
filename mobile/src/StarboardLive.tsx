@@ -643,7 +643,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </div>
       )}
       {party?.frames_held_notice ? <p className="sb-held-notice" data-testid="frames-held-notice">{party.frames_held_notice}</p> : null}
-      {contributeBlock}
+      {tab !== "dashboard" ? contributeBlock : null}
       {bannerText && tab !== "dashboard" ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{bannerText}</p> : null}
       {party?.failover?.you_can_handback ? <p className="sb-failover-banner" data-testid="handback-banner"><button type="button" className="sb-button" data-testid="handback-host" onClick={() => void api(`/api/parties/${encodeURIComponent(partyId)}/handback`, { method: "POST" }).then(() => loadParty())}>Primary host is back — reclaim the party</button></p> : null}
       {party?.failover?.you_can_take_over ? <p className="sb-failover-banner"><button type="button" className="sb-button" data-testid="takeover-party" onClick={() => void api(`/api/parties/${encodeURIComponent(partyId)}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => loadParty())}>Take over as co-host</button></p> : null}
@@ -676,7 +676,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </div>
       )}
       {tab !== "dashboard" && banner ? <p role="status">{banner}</p> : null}
-      {error && <p role="alert">{error}</p>}
+      {error && tab !== "dashboard" ? <p role="alert">{error}</p> : null}
       {tab === "frames" && (
         <div className="sb-cal-bar" data-testid={STARBOARD_SAVED_PICKS}>
           <strong data-testid="live-cal-t1">Your rig</strong>
@@ -706,6 +706,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           error={error}
           imageUrl={imageUrl}
           darkSkyUrl={darkSkyLiveUrl("", stackId, telemetry?.preview?.version, party?.stack?.preview_url)}
+          emptyState={contributeBlock}
           live={live && !closed}
           closed={closed}
           width={box.w}

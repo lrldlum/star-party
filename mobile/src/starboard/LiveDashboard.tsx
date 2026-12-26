@@ -55,7 +55,7 @@ export function LiveDashboard({
   view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
-  gear, more, stackHint, calibration, darkSkyUrl,
+  gear, more, stackHint, calibration, darkSkyUrl, emptyState,
   failoverBanner, canManageCohost, onPromote, onDemote,
   plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
   targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER, scores, onTheater,
@@ -91,6 +91,7 @@ export function LiveDashboard({
   onPromote?: (memberId: string) => void;
   onDemote?: (memberId: string) => void;
   darkSkyUrl?: string | null;
+  emptyState?: ReactNode;
   plainLanguage?: boolean;
   showPlainToggle?: boolean;
   onTogglePlainLanguage?: (on: boolean) => void;
@@ -117,11 +118,14 @@ export function LiveDashboard({
     <div className="sb-concept og-live" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat} data-template="observatory-glass" data-narrow={narrow ? "1" : "0"} data-insp={inspOpen ? "open" : "closed"} data-seg={inspSeg}>
       <section className="sb-concept-image" data-testid="dash-zone-image">
         <div className={`sb-concept-viewport sb-concept-viewport-${mode}`} data-testid="live-stage">
-          {error && !shownUrl ? <p role="alert">{error}</p> : shownUrl ? (
+          {shownUrl ? (
             <img src={shownUrl} alt={masterKind === "dark-sky" ? "Dark-sky weighted master" : "Live stack"} data-testid="live-image" style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
-          ) : <p>Waiting for the first preview.</p>}
+          ) : emptyState ? (
+            <div className="sb-empty-prompt">{emptyState}</div>
+          ) : error ? <p role="alert">{error}</p> : <p>Waiting for the first preview.</p>}
         </div>
-        {darkSkyUrl ? (
+        {shownUrl && emptyState ? <div className="sb-empty-float">{emptyState}</div> : null}
+        {darkSkyUrl && !narrow ? (
           <div className="sb-master-variant-toggle" data-testid="master-variant-toggle">
             <button type="button" aria-pressed={masterKind === "standard"} data-testid="master-standard" onClick={() => setMasterKind("standard")}>Standard</button>
             <button type="button" aria-pressed={masterKind === "dark-sky"} data-testid="master-dark-sky" onClick={() => setMasterKind("dark-sky")}>Dark-sky weighted</button>
@@ -160,7 +164,7 @@ export function LiveDashboard({
         <button type="button" className="ib" aria-label={inspOpen ? "Hide inspector" : "Show inspector"} aria-pressed={inspOpen} onClick={() => setInspOpen(!inspOpen)} data-testid="insp-toggle">☰</button>
         <button type="button" className="ib" aria-label="Chat" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>💬</button>
         <details className="sb-concept-pop">
-          <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
+          <summary className="ib" aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
           <div data-testid="live-more-menu">
             <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
             {more}
@@ -187,6 +191,12 @@ export function LiveDashboard({
 
       <aside className="insp" data-testid="live-inspector" data-collapsed={inspOpen ? "0" : "1"} data-sheet={narrow ? "1" : "0"} data-seg={inspSeg}>
         <div className="insp-grab" aria-hidden="true" />
+        {darkSkyUrl && narrow ? (
+          <div className="sb-master-seg" data-testid="master-variant-toggle" role="group" aria-label="Master variant">
+            <button type="button" aria-pressed={masterKind === "standard"} data-testid="master-standard" onClick={() => setMasterKind("standard")}>Standard</button>
+            <button type="button" aria-pressed={masterKind === "dark-sky"} data-testid="master-dark-sky" onClick={() => setMasterKind("dark-sky")}>Dark-sky weighted</button>
+          </div>
+        ) : null}
         <div className="seg" role="tablist" aria-label="Inspector">
           <button type="button" role="tab" aria-selected={inspSeg === "rigs"} onClick={() => setInspSeg("rigs")}>Rigs</button>
           <button type="button" role="tab" aria-selected={inspSeg === "cal"} onClick={() => setInspSeg("cal")}>Calibration</button>
@@ -219,17 +229,30 @@ export function LiveDashboard({
         <section className="sb-concept-contrib insp-section insp-pane insp-pane-rigs" data-testid="dash-zone-rigs">
           {failoverBanner ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{failoverBanner}</p> : null}
           <h3>{uiLabel("contributors", plainLanguage)} ({loading ? "…" : view.activeCount} Active)</h3>
-          {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
-            <>
-              <table>
-                <thead><tr><th>{uiLabel("rigLocation", plainLanguage)}</th><th>Sky</th><th>Status</th><th>{uiLabel("currentExposure", plainLanguage)}</th><th>{uiLabel("integration", plainLanguage)}</th><th>Stack weight</th></tr></thead>
-                <tbody>
-                  {view.rigs.map((rig) => (
-                    <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} plainLanguage={plainLanguage} score={scoreForMember(scores, rig.memberId)} canManageCohost={canManageCohost} onPromote={onPromote} onDemote={onDemote} />
-                  ))}
-                </tbody>
-              </table>
-            </>
+          {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : narrow ? (
+            <div className="og-rig-list">
+              {view.rigs.map((rig) => (
+                <div className="og-rig-line" key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
+                  <div className="og-rig-copy">
+                    <strong>{rig.name}</strong>
+                    <span>{[rig.host ? "Host" : rig.cohost ? "Co-Host" : null, plainLanguage ? plainExposure(rig.exposureLine) : rig.exposureLine, labelFor(rig.status)].filter(Boolean).join(" · ")}</span>
+                  </div>
+                  <div className="og-rig-meta">
+                    <i className={`og-dot og-dot-${rig.status === "uploading" ? "uploading" : rig.health === "slow" || rig.status === "idle" || rig.status === "clouds" ? "idle" : "imaging"}`} />
+                    <span>{rig.accepted} {rig.accepted === 1 ? "sub" : "subs"} / {plainLanguage ? hoursText(Number(rig.hoursAcc) || 0, true) : rig.integrationText}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <table>
+              <thead><tr><th>{uiLabel("rigLocation", plainLanguage)}</th><th>Sky</th><th>Status</th><th>{uiLabel("currentExposure", plainLanguage)}</th><th>{uiLabel("integration", plainLanguage)}</th><th>Stack weight</th></tr></thead>
+              <tbody>
+                {view.rigs.map((rig) => (
+                  <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} plainLanguage={plainLanguage} score={scoreForMember(scores, rig.memberId)} canManageCohost={canManageCohost} onPromote={onPromote} onDemote={onDemote} />
+                ))}
+              </tbody>
+            </table>
           )}
         </section>
         <div className="insp-pane insp-pane-chat">

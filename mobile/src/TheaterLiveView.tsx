@@ -200,7 +200,10 @@ export function TheaterLiveView({
               <Text style={{ color: ink, fontSize: 14 }}>☰</Text>
             </Pressable>
             <Pressable onPress={onTogglePin} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }} accessibilityRole="button" accessibilityLabel={hudPinned ? "Unpin HUD" : "Pin HUD"} testID="theater-hud-pin">
-              <Text style={{ color: ink, fontSize: 11, fontWeight: "600" }}>{hudPinned ? "●" : "○"}</Text>
+              <View style={{ width: 16, height: 16, alignItems: "center" }}>
+                <View style={{ width: 8, height: 8, borderRadius: 8, borderWidth: 1.5, borderColor: ink, backgroundColor: hudPinned ? ink : "transparent" }} />
+                <View style={{ width: 1.5, height: 6, backgroundColor: ink, marginTop: -1 }} />
+              </View>
             </Pressable>
             <Pressable onPress={onClose} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }} accessibilityRole="button" accessibilityLabel="Exit Theater Mode" testID="theater-exit">
               <Text style={{ color: ink, fontSize: 16, fontWeight: "700" }}>×</Text>

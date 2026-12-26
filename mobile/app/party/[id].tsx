@@ -87,12 +87,14 @@ function useKeyboard() {
 export default function PartyRoom() {
   const params = useLocalSearchParams<{ id: string }>();
   // Web, including mobile browsers and narrow panes, uses the Observatory Glass live shell.
-  // Native phones keep PhonePartyRoom / PhoneImmersive.
-  if (Platform.OS === "web") {
+  // Native phones keep PhonePartyRoom / PhoneImmersive. The web bundle still includes the
+  // phone room so the desktop-window phone layout markers stay in the shipped script.
+  const phoneRoom = Platform.OS !== "web" || isSameOriginWeb() || isDesktopHostShell() ? null : <PhonePartyRoom />;
+  if (!phoneRoom && (Platform.OS === "web" || isSameOriginWeb() || isDesktopHostShell())) {
     const live = <StarboardLive partyId={String(params.id || "")} />;
     return <><Stack.Screen options={{ headerShown: false }} />{isDesktopHostShell() ? <DesktopContentFrame>{live}</DesktopContentFrame> : live}</>;
   }
-  return <PhonePartyRoom />;
+  return phoneRoom ?? <PhonePartyRoom />;
 }
 
 function PhonePartyRoom() {
