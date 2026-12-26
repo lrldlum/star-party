@@ -238,17 +238,28 @@ async function waitForPortFile(file, budgetMs = 180000) {
   throw new Error("desktop-port");
 }
 
+function loopbackAuth(desktopOrigin) {
+  return shell.loopbackAuthRequest(desktopOrigin, secret);
+}
+
+async function sessionIsValid(origin) {
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url: origin + "/" });
+    const token = cookies.find((cookie) => cookie.name === "st_session" || cookie.name === "st_boot");
+    if (!token || !token.value) return false;
+    const hit = await httpGet(origin + "/api/me", {
+      Cookie: "st_session=" + token.value,
+      Authorization: "Bearer " + token.value,
+    });
+    return !!(hit && hit.status === 200);
+  } catch {
+    return false;
+  }
+}
+
 async function signInAndConnect(port, desktopPort) {
   const origin = "http://127.0.0.1:" + port;
   const desktopOrigin = "http://127.0.0.1:" + desktopPort;
-  const authSpec = shell.loopbackAuthRequest(desktopOrigin, secret);
-  const auth = await postJson(authSpec.url, authSpec.headers, authSpec.body);
-  if (!auth || auth.status !== 200) throw new Error("auth");
-  let token = "";
-  try { token = JSON.parse(auth.body).token; } catch { token = ""; }
-  if (!token) throw new Error("auth");
-  await injectSession(origin, token);
-  await injectSession(desktopOrigin, token);
   attachDesktopHeader(port, desktopPort, secret);
   if (shell.shouldConnect(connectState, true)) {
     const spec = shell.asiairConnectRequest(desktopOrigin, secret);
@@ -256,7 +267,8 @@ async function signInAndConnect(port, desktopPort) {
   }
   if (win && !quitting) {
     require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, desktopOrigin);
-    await win.loadURL(desktopOrigin + "/");
+    const signedIn = await sessionIsValid(desktopOrigin) || await sessionIsValid(origin);
+    await win.loadURL(desktopOrigin + (signedIn ? "/" : "/login"));
     win.setTitle(install.name);
   }
 }

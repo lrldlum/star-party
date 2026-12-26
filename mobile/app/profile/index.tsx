@@ -4,6 +4,7 @@ import { router, Stack, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../../src/api";
+import { signOut } from "../../src/session";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
 import { RigAvatar } from "../../src/RigAvatar";
@@ -143,6 +144,9 @@ function Profile() {
         {a.pairedHost ? <Pressable onPress={() => asiair.forgetPairedAsiair()}><Text style={s.link}>Forget this ASIAIR</Text></Pressable> : null}
       </View>
       {error ? <Text style={s.err}>{error}</Text> : null}
+      <Pressable onPress={async () => { await signOut(); router.replace("/login"); }} testID="sign-out" style={{ marginTop: 18 }}>
+        <Text style={s.link}>Sign Out</Text>
+      </Pressable>
     </ScrollView>
   );
 }

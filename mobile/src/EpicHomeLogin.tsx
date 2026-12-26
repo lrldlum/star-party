@@ -1,0 +1,469 @@
+// Epic Home + Login: dark-sky hero, brand pitch, and a glass Sign In / Create Account card.
+// Used by unauthenticated /, /login and /signup on web, desktop Starboard, and native phones.
+import { Image as ExpoImage } from "expo-image";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import { api, getServer, isSameOriginWeb, setServer, setToken } from "./api";
+import {
+  loginIdentityError,
+  loginPasswordError,
+  passwordHint,
+  signupConfirmError,
+  signupEmailError,
+  signupNameError,
+  signupPasswordError,
+} from "./authForm";
+import { isDesktopHostShell } from "./hosting";
+import { hasValidSession } from "./session";
+import { webStorageKey } from "./storage/webProfile";
+import { ServerRow, useServerField } from "./v5/ServerRow";
+import { bg } from "./v5/art";
+import { loginHeroUrl } from "./loginHero";
+
+const ICON = require("../assets/icon.png");
+const HEADLINE = "One sky. Many telescopes.";
+const PITCH =
+  "Collaborative live deep-sky stacking across multiple rigs in real time, with live preview, automatic calibration and frame quality, on Windows, macOS, iPhone, Android, and the web.";
+const FEATURES = [
+  "Live multi-rig stacking",
+  "Live preview",
+  "Auto calibration",
+  "Frame quality checks",
+  "Windows · macOS · iPhone · Android · Web",
+];
+export function safeNext(next: unknown): string | null {
+  return typeof next === "string" && /^\/(?!\/)[\w\-/?=&.%]*$/.test(next) ? next : null;
+}
+
+function afterAuthPath(next: unknown) {
+  return (safeNext(next) ?? (isDesktopHostShell() ? "/" : "/(tabs)/tonight")) as "/";
+}
+
+function localHostOnly() {
+  try {
+    return !!document.querySelector('meta[name="starparty-local-host"]');
+  } catch {
+    return false;
+  }
+}
+
+function ensureStarboardCss() {
+  if (Platform.OS !== "web") return;
+  try {
+    const doc = document;
+    if (doc.getElementById("starparty-desktop") || doc.getElementById("starparty-home-login-css")) return;
+    const link = doc.createElement("link");
+    link.id = "starparty-home-login-css";
+    link.rel = "stylesheet";
+    link.href = "/static/starboard/starboard.css";
+    doc.head.appendChild(link);
+  } catch {
+    /* native */
+  }
+}
+
+type Mode = "signin" | "signup";
+
+export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }) {
+  const router = useRouter();
+  const { next } = useLocalSearchParams<{ next?: string }>();
+  const srv = useServerField();
+  const { width, height } = useWindowDimensions();
+  const compact = width < 760 || height < 700;
+  const phone = width < 760;
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const [identity, setIdentity] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const [visible, setVisible] = useState(false);
+  const [recovery, setRecovery] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [heroOk, setHeroOk] = useState(false);
+  const [heroBase, setHeroBase] = useState("");
+  const portrait = height >= width;
+  const canSignUp = Platform.OS !== "web" || !localHostOnly();
+  const rememberKey = webStorageKey("starboard-remembered-email");
+
+  useEffect(() => { ensureStarboardCss(); }, []);
+  useEffect(() => {
+    void getServer().then((server) => setHeroBase(server)).catch(() => setHeroBase(""));
+  }, []);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(rememberKey);
+      if (saved) { setIdentity(saved); setRemember(true); }
+    } catch { /* optional */ }
+  }, [rememberKey]);
+  useEffect(() => {
+    let cancelled = false;
+    void hasValidSession().then((ok) => {
+      if (!cancelled && ok) router.replace(afterAuthPath(next));
+    });
+    return () => { cancelled = true; };
+  }, [next, router]);
+
+  const fieldErrors = useMemo(() => {
+    if (mode === "signin") {
+      return { identity: loginIdentityError(identity), password: loginPasswordError(password) };
+    }
+    return {
+      name: signupNameError(name),
+      email: signupEmailError(email),
+      password: signupPasswordError(password),
+      confirm: signupConfirmError(password, confirm),
+    };
+  }, [mode, identity, password, name, email, confirm]);
+
+  async function persistRemember() {
+    try {
+      if (remember) localStorage.setItem(rememberKey, identity.trim());
+      else localStorage.removeItem(rememberKey);
+    } catch { /* optional */ }
+  }
+
+  async function submit() {
+    setError("");
+    if (mode === "signin") {
+      const idErr = loginIdentityError(identity);
+      const pwErr = loginPasswordError(password);
+      if (idErr || pwErr) { setError(idErr || pwErr); return; }
+    } else {
+      const errs = [signupNameError(name), signupEmailError(email), signupPasswordError(password), signupConfirmError(password, confirm)];
+      const first = errs.find(Boolean);
+      if (first) { setError(first); return; }
+      if (!consent) { setError("Tick the box to share the combined master. That is the point of the project."); return; }
+    }
+    setBusy(true);
+    try {
+      if (srv.server.trim() && !isSameOriginWeb()) await setServer(srv.server.trim());
+      const payload = mode === "signin"
+        ? await api("/api/auth/login", { method: "POST", body: JSON.stringify({ email: identity.trim(), password, remember }) })
+        : await api("/api/auth/signup", {
+          method: "POST",
+          body: JSON.stringify({ email: email.trim(), password, display_name: name.trim(), share_consent: consent }),
+        });
+      try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
+      if (mode === "signin") await persistRemember();
+      router.replace(afterAuthPath(next));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : mode === "signin" ? "Could not sign in." : "Could not create the account.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function continueOnThisComputer() {
+    setError("");
+    setBusy(true);
+    try {
+      const payload = await api("/api/auth/desktop", { method: "POST", body: JSON.stringify({}) });
+      try { await setToken(payload.token); } catch { /* kept in memory */ }
+      router.replace(afterAuthPath(next));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not continue on this computer.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (Platform.OS === "web") {
+    return (
+      <WebEpic
+        mode={mode}
+        setMode={setMode}
+        identity={identity}
+        setIdentity={setIdentity}
+        password={password}
+        setPassword={setPassword}
+        name={name}
+        setName={setName}
+        email={email}
+        setEmail={setEmail}
+        confirm={confirm}
+        setConfirm={setConfirm}
+        consent={consent}
+        setConsent={setConsent}
+        remember={remember}
+        setRemember={setRemember}
+        visible={visible}
+        setVisible={setVisible}
+        recovery={recovery}
+        setRecovery={setRecovery}
+        error={error}
+        busy={busy}
+        canSignUp={canSignUp}
+        localHost={localHostOnly()}
+        heroOk={heroOk}
+        setHeroOk={setHeroOk}
+        heroBase={heroBase}
+        portrait={portrait}
+        submit={submit}
+        continueOnThisComputer={continueOnThisComputer}
+        srv={srv}
+      />
+    );
+  }
+
+  return (
+    <View style={styles.screen} testID={mode === "signup" ? "signup" : "login"}>
+      <View style={styles.starfield} pointerEvents="none" />
+      {heroBase ? (
+        <ExpoImage
+          source={{ uri: loginHeroUrl(heroBase, portrait || phone) }}
+          contentFit="cover"
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+          onLoad={() => setHeroOk(true)}
+          onError={() => setHeroOk(false)}
+        />
+      ) : null}
+      {!heroOk ? <ExpoImage source={bg.signin} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" /> : null}
+      <View style={styles.nebula} pointerEvents="none" />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView contentContainerStyle={[styles.nativeScroll, compact && { paddingTop: 16 }]} keyboardShouldPersistTaps="handled">
+          <View style={styles.brandRow}>
+            <Image source={ICON} style={styles.icon} />
+            <Text style={styles.wordmark}>Polaroy Star Party</Text>
+          </View>
+          {!phone || height > 700 ? (
+            <>
+              <Text style={styles.headline}>{HEADLINE}</Text>
+              <Text style={styles.pitch}>{PITCH}</Text>
+              <View style={styles.chips}>
+                {FEATURES.map((item) => <Text key={item} style={styles.chip}>{item}</Text>)}
+              </View>
+            </>
+          ) : (
+            <Text style={styles.headline}>{HEADLINE}</Text>
+          )}
+          <View style={styles.card} testID="auth-card">
+            {canSignUp ? (
+              <View style={styles.tabs}>
+                <Pressable onPress={() => { setMode("signin"); setError(""); }} style={[styles.tab, mode === "signin" && styles.tabOn]} testID="auth-tab-signin">
+                  <Text style={[styles.tabText, mode === "signin" && styles.tabTextOn]}>Sign In</Text>
+                </Pressable>
+                <Pressable onPress={() => { setMode("signup"); setError(""); }} style={[styles.tab, mode === "signup" && styles.tabOn]} testID="auth-tab-signup">
+                  <Text style={[styles.tabText, mode === "signup" && styles.tabTextOn]}>Create Account</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {mode === "signin" ? (
+              <>
+                <Text style={styles.label}>Email or username</Text>
+                <TextInput value={identity} onChangeText={setIdentity} autoCapitalize="none" autoCorrect={false} placeholder="you@example.com" placeholderTextColor="#7F8EA6" style={styles.input} testID="login-email" />
+                <Text style={styles.label}>Password</Text>
+                <View style={styles.passwordRow}>
+                  <TextInput value={password} onChangeText={setPassword} secureTextEntry={!visible} placeholder="Password" placeholderTextColor="#7F8EA6" style={[styles.input, { flex: 1, marginBottom: 0 }]} testID="login-password" onSubmitEditing={submit} />
+                  <Pressable onPress={() => setVisible(!visible)} style={styles.showBtn} testID="login-toggle-password"><Text style={styles.showText}>{visible ? "Hide" : "Show"}</Text></Pressable>
+                </View>
+                <View style={styles.options}>
+                  <Pressable onPress={() => setRemember(!remember)} style={styles.remember} testID="login-remember">
+                    <View style={[styles.check, remember && styles.checkOn]} />
+                    <Text style={styles.optionText}>Remember me</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setRecovery(!recovery)} testID="login-forgot"><Text style={styles.link}>Forgot password?</Text></Pressable>
+                </View>
+                {recovery ? <Text style={styles.help} testID="login-recovery">Star Party does not send reset email yet. Ask the person who invited you, or sign in on the computer that hosts the party.</Text> : null}
+              </>
+            ) : (
+              <>
+                <Text style={styles.label}>Display name</Text>
+                <TextInput value={name} onChangeText={setName} placeholder="Alex at the pier" placeholderTextColor="#7F8EA6" style={styles.input} testID="signup-name" />
+                <Text style={styles.label}>Email</Text>
+                <TextInput value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="you@example.com" placeholderTextColor="#7F8EA6" style={styles.input} testID="signup-email" />
+                <Text style={styles.label}>Password</Text>
+                <View style={styles.passwordRow}>
+                  <TextInput value={password} onChangeText={setPassword} secureTextEntry={!visible} placeholder="Password" placeholderTextColor="#7F8EA6" style={[styles.input, { flex: 1, marginBottom: 0 }]} testID="signup-password" />
+                  <Pressable onPress={() => setVisible(!visible)} style={styles.showBtn}><Text style={styles.showText}>{visible ? "Hide" : "Show"}</Text></Pressable>
+                </View>
+                <Text style={styles.help}>{passwordHint()}</Text>
+                <Text style={styles.label}>Confirm password</Text>
+                <TextInput value={confirm} onChangeText={setConfirm} secureTextEntry={!visible} placeholder="Confirm password" placeholderTextColor="#7F8EA6" style={styles.input} testID="signup-confirm" onSubmitEditing={submit} />
+                <View style={styles.consentRow}>
+                  <Switch value={consent} onValueChange={setConsent} trackColor={{ true: "#22D3D8", false: "#1E2A3D" }} testID="signup-consent" />
+                  <Text style={styles.help}>I agree that masters built from my subs can be shared with the other contributors and shown publicly.</Text>
+                </View>
+              </>
+            )}
+            {error ? <Text style={styles.error} testID={mode === "signup" ? "signup-error" : "login-error"}>{error}</Text> : null}
+            <Pressable onPress={submit} disabled={busy} style={[styles.primary, busy && { opacity: 0.6 }]} testID={mode === "signup" ? "signup-submit" : "login-submit"}>
+              {busy ? <ActivityIndicator color="#07111B" /> : <Text style={styles.primaryText}>{mode === "signup" ? "Create account" : "Sign in"}</Text>}
+            </Pressable>
+            <ServerRow {...srv} />
+          </View>
+          {Object.values(fieldErrors).some(Boolean) ? null : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+function WebEpic(props: {
+  mode: Mode; setMode(mode: Mode): void;
+  identity: string; setIdentity(v: string): void;
+  password: string; setPassword(v: string): void;
+  name: string; setName(v: string): void;
+  email: string; setEmail(v: string): void;
+  confirm: string; setConfirm(v: string): void;
+  consent: boolean; setConsent(v: boolean): void;
+  remember: boolean; setRemember(v: boolean): void;
+  visible: boolean; setVisible(v: boolean): void;
+  recovery: boolean; setRecovery(v: boolean): void;
+  error: string; busy: boolean; canSignUp: boolean; localHost: boolean;
+  heroOk: boolean; setHeroOk(v: boolean): void;
+  heroBase: string; portrait: boolean;
+  submit(): Promise<void>; continueOnThisComputer(): Promise<void>;
+  srv: ReturnType<typeof useServerField>;
+}) {
+  const {
+    mode, setMode, identity, setIdentity, password, setPassword, name, setName, email, setEmail,
+    confirm, setConfirm, consent, setConsent, remember, setRemember, visible, setVisible,
+    recovery, setRecovery, error, busy, canSignUp, localHost, heroOk, setHeroOk, submit,
+    continueOnThisComputer, srv, heroBase, portrait,
+  } = props;
+  const desktopHero = loginHeroUrl(heroBase || "", false);
+  const mobileHero = loginHeroUrl(heroBase || "", true);
+  return (
+    <main className={`sb-page sb-login sb-home-login${heroOk ? " sb-has-hero" : ""}`} data-testid={mode === "signup" ? "signup" : "login"}>
+      <div className="sb-sky" aria-hidden="true">
+        <div className="sb-sky-stars" />
+        <div className="sb-sky-nebula" />
+        <picture className="sb-sky-hero">
+          <source media="(max-width: 760px), (orientation: portrait)" srcSet={mobileHero} />
+          <img
+            src={portrait ? mobileHero : desktopHero}
+            alt=""
+            data-testid="login-hero"
+            onLoad={() => setHeroOk(true)}
+            onError={(e) => {
+              const img = e.currentTarget;
+              const fallback = portrait ? desktopHero : mobileHero;
+              if (img.dataset.fallback !== "1") {
+                img.dataset.fallback = "1";
+                img.src = fallback;
+                return;
+              }
+              setHeroOk(false);
+              img.remove();
+            }}
+          />
+        </picture>
+      </div>
+      <section className="sb-home-hero">
+        <div className="sb-brand sb-home-brand">
+          <img src="/static/starboard/app-icon.png" alt="" />
+          <strong>Polaroy Star Party</strong>
+        </div>
+        <p className="sb-home-kicker">Collaborative live stacking</p>
+        <h1>{HEADLINE}</h1>
+        <p className="sb-home-pitch">{PITCH}</p>
+        <ul className="sb-home-chips">
+          {FEATURES.map((item) => <li key={item}>{item}</li>)}
+        </ul>
+      </section>
+      <section className="sb-auth-card" data-testid="auth-card">
+        {canSignUp ? (
+          <div className="sb-auth-tabs" role="tablist" aria-label="Account">
+            <button type="button" role="tab" aria-selected={mode === "signin"} className={mode === "signin" ? "is-on" : undefined} data-testid="auth-tab-signin" onClick={() => setMode("signin")}>Sign In</button>
+            <button type="button" role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "is-on" : undefined} data-testid="auth-tab-signup" onClick={() => setMode("signup")}>Create Account</button>
+          </div>
+        ) : <h2>Sign in to this host</h2>}
+        <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+          {mode === "signin" ? (
+            <>
+              <label htmlFor="sb-email">Email or username</label>
+              <input id="sb-email" data-testid="login-email" autoComplete="username" value={identity} onChange={(e) => setIdentity(e.target.value)} />
+              <label htmlFor="sb-password">Password</label>
+              <div className="sb-password">
+                <input id="sb-password" data-testid="login-password" type={visible ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <button type="button" data-testid="login-toggle-password" onClick={() => setVisible(!visible)} aria-controls="sb-password">{visible ? "Hide" : "Show"}</button>
+              </div>
+              <div className="sb-login-options">
+                <label title="Keep this session on this device"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} data-testid="login-remember" /> Remember me</label>
+                <button className="sb-browse" type="button" data-testid="login-forgot" aria-expanded={recovery} onClick={() => setRecovery(!recovery)}>Forgot password?</button>
+              </div>
+              {recovery ? <p id="sb-recovery" data-testid="login-recovery">Star Party does not send reset email yet. Ask the person who invited you, or sign in on the computer that hosts the party.</p> : null}
+            </>
+          ) : (
+            <>
+              <label htmlFor="sb-name">Display name / username</label>
+              <input id="sb-name" data-testid="signup-name" autoComplete="nickname" value={name} onChange={(e) => setName(e.target.value)} />
+              <label htmlFor="sb-signup-email">Email</label>
+              <input id="sb-signup-email" data-testid="signup-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <label htmlFor="sb-signup-password">Password</label>
+              <div className="sb-password">
+                <input id="sb-signup-password" data-testid="signup-password" type={visible ? "text" : "password"} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <button type="button" onClick={() => setVisible(!visible)}>{visible ? "Hide" : "Show"}</button>
+              </div>
+              <p className="sb-hint">{passwordHint()}</p>
+              <label htmlFor="sb-confirm">Confirm password</label>
+              <input id="sb-confirm" data-testid="signup-confirm" type={visible ? "text" : "password"} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+              <label className="sb-consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-testid="signup-consent" /> I agree that masters built from my subs can be shared with the other contributors and shown publicly.</label>
+            </>
+          )}
+          {error ? <p role="alert" data-testid={mode === "signup" ? "signup-error" : "login-error"}>{error}</p> : null}
+          <button className="sb-button sb-primary" data-testid={mode === "signup" ? "signup-submit" : "login-submit"} disabled={busy}>
+            {busy ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}
+          </button>
+          {localHost ? <button className="sb-button" type="button" data-testid="login-continue-host" disabled={busy} onClick={() => void continueOnThisComputer()}>Continue on this computer</button> : null}
+        </form>
+        {!isSameOriginWeb() ? <p className="sb-hint">Server: {srv.server || "auto"}</p> : null}
+      </section>
+    </main>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: "#07111B" },
+  starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#04080E" },
+  nebula: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(7,17,27,0.22)" },
+  nativeScroll: { paddingHorizontal: 20, paddingTop: 28, paddingBottom: 32, gap: 12 },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  icon: { width: 44, height: 44, borderRadius: 12 },
+  wordmark: { color: "#F2F6FC", fontSize: 20, fontWeight: "700" },
+  headline: { color: "#F2F6FC", fontSize: 28, lineHeight: 34, fontWeight: "800", marginTop: 8 },
+  pitch: { color: "#C5D0DE", fontSize: 15, lineHeight: 21 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { color: "#62D6BE", borderColor: "rgba(98,214,190,0.45)", borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, overflow: "hidden", fontSize: 12 },
+  card: { marginTop: 8, padding: 16, borderRadius: 18, backgroundColor: "rgba(13,24,35,0.78)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", gap: 8 },
+  tabs: { flexDirection: "row", backgroundColor: "rgba(7,17,27,0.7)", borderRadius: 12, padding: 4, marginBottom: 8 },
+  tab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10 },
+  tabOn: { backgroundColor: "#62D6BE" },
+  tabText: { color: "#C5D0DE", fontWeight: "700" },
+  tabTextOn: { color: "#07111B" },
+  label: { color: "#F2F6FC", fontWeight: "600", marginTop: 4 },
+  input: { minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#687F98", backgroundColor: "#102330", color: "#F2F6FC", paddingHorizontal: 12, marginBottom: 4 },
+  passwordRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  showBtn: { minHeight: 44, minWidth: 56, alignItems: "center", justifyContent: "center" },
+  showText: { color: "#62D6BE", fontWeight: "700" },
+  options: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 },
+  remember: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
+  check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: "#687F98" },
+  checkOn: { backgroundColor: "#62D6BE", borderColor: "#62D6BE" },
+  optionText: { color: "#F2F6FC" },
+  link: { color: "#F2A65E", fontWeight: "700" },
+  help: { color: "#C5D0DE", fontSize: 13, lineHeight: 18, flex: 1 },
+  consentRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 6 },
+  error: { color: "#FF9DA7", marginTop: 4 },
+  primary: { minHeight: 52, borderRadius: 14, backgroundColor: "#62D6BE", alignItems: "center", justifyContent: "center", marginTop: 8 },
+  primaryText: { color: "#07111B", fontWeight: "800", fontSize: 17 },
+});

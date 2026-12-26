@@ -1,11 +1,10 @@
 import { Link, useFocusEffect, usePathname, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { listMyParties, listOpenParties } from "./parties";
 import type { PartySummary } from "./parties";
+import { hasValidSession, signOut } from "./session";
 import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
-import { webStorageKey } from "./storage/webProfile";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
@@ -36,10 +35,7 @@ function Symbol({ name }: { name: keyof typeof icons }) {
 function Brand() {
   return (
     <div className="sb-brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true">
-        <circle cx="16" cy="16" r="13" />
-        <path d="M16 5.5 18.2 12h6.8l-5.5 4 2.1 6.5L16 18.6l-5.6 3.9 2.1-6.5-5.5-4h6.8z" />
-      </svg>
+      <img src={assetRoot + "app-icon.png"} alt="" />
       <strong>Star Party</strong>
     </div>
   );
@@ -47,7 +43,14 @@ function Brand() {
 
 export function StarboardNav() {
   const path = usePathname();
-  const standalone = path === "/login" || path === "/signup";
+  const [authed, setAuthed] = useState(path !== "/" && path !== "/login" && path !== "/signup");
+  useEffect(() => {
+    if (path !== "/" && path !== "/login" && path !== "/signup") { setAuthed(true); return; }
+    let cancelled = false;
+    void hasValidSession().then((ok) => { if (!cancelled) setAuthed(ok); });
+    return () => { cancelled = true; };
+  }, [path]);
+  const standalone = path === "/login" || path === "/signup" || (path === "/" && !authed);
   const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
   const partyLive = /^\/party\/(?!create|join|vote|settings|masters|compare|leaderboard|score)[^/]+$/.test(path);
@@ -102,84 +105,6 @@ function useNightMode() {
     return () => observer.disconnect();
   }, []);
   return night;
-}
-
-function LoginMedia() {
-  const night = useNightMode();
-  const video = useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = useState(false);
-  useEffect(() => {
-    const media = matchMedia("(prefers-reduced-motion: reduce), (max-width: 540px)");
-    const update = () => {
-      const player = video.current;
-      if (!player) return;
-      if (night || media.matches) player.pause();
-      else void player.play().catch(() => {});
-    };
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, [night]);
-  return <div className="sb-login-media" aria-hidden="true">
-    <img src={assetRoot + "M51_wide.jpg"} alt="" />
-    <video ref={video} src={assetRoot + "login.mp4"} muted loop playsInline preload="none"
-      className={playing ? "sb-playing" : undefined} onPlaying={() => setPlaying(true)} onError={() => setPlaying(false)} />
-  </div>;
-}
-
-export function StarboardLogin({ email, password, setEmail, setPassword, busy, error, submit }: {
-  email: string; password: string; setEmail(value: string): void; setPassword(value: string): void;
-  busy: boolean; error: string; submit(): Promise<boolean>;
-}) {
-  const [visible, setVisible] = useState(false);
-  const canSignUp = !document.querySelector('meta[name="starparty-local-host"]');
-  const [remember, setRemember] = useState(false);
-  const [recovery, setRecovery] = useState(false);
-  const rememberKey = webStorageKey("starboard-remembered-email");
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(rememberKey);
-      if (saved) { setEmail(saved); setRemember(true); }
-    } catch { /* preferences are optional */ }
-  }, [rememberKey, setEmail]);
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !await submit()) return;
-    try {
-      if (remember) localStorage.setItem(rememberKey, email.trim());
-      else localStorage.removeItem(rememberKey);
-    } catch { /* preferences are optional */ }
-  }
-  return (
-    <main className="sb-page sb-login" data-testid="login">
-      <LoginMedia />
-      <div className="sb-login-copy">
-        <Brand />
-        <p>Collaborative astrophotography</p>
-        <h1>One sky. Many telescopes.</h1>
-        <form onSubmit={onSubmit}>
-          <label htmlFor="sb-email">Email</label>
-          <input id="sb-email" data-testid="login-email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          <label htmlFor="sb-password">Password</label>
-          <div className="sb-password">
-            <input id="sb-password" data-testid="login-password" type={visible ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-            <button type="button" onClick={() => setVisible(!visible)} aria-controls="sb-password">{visible ? "Hide" : "Show"}</button>
-          </div>
-          <div className="sb-login-options">
-            <label title="Remember your email on this device"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} aria-describedby="sb-remember-help" /> Remember me</label>
-            <span id="sb-remember-help" hidden>Remember your email on this device.</span>
-            <button className="sb-browse" type="button" aria-expanded={recovery} aria-controls="sb-recovery" onClick={() => setRecovery(!recovery)}>Forgot password?</button>
-          </div>
-          <p id="sb-recovery" hidden={!recovery}>Contact your Star Party administrator for account recovery.</p>
-          {error && <p role="alert" data-testid="login-error">{error}</p>}
-          <button className="sb-button sb-primary" data-testid="login-submit" disabled={busy}>{busy ? "Signing in…" : "Log In"}</button>
-          {canSignUp && <Link href="/signup" asChild><a className="sb-button">Create an Account</a></Link>}
-          <Link href="/party" asChild><a className="sb-browse">Browse Star Parties</a></Link>
-        </form>
-      </div>
-      <p className="sb-media-label">M51 · Simulated stacking illustration</p>
-    </main>
-  );
 }
 
 type HomeData = { name: string; parties: PartySummary[]; resume?: PartySummary; updatedAt: Date };
@@ -298,5 +223,8 @@ export function StarboardSettings() {
     <Link href="/sky" asChild><a className="sb-button">Sky</a></Link>
     <a className="sb-button" href={night ? "/static/host/bortle_red.html?embed=1" : "/static/host/bortle.html?embed=1"}>Bortle</a>
     <Link href="/fields" asChild><a className="sb-button">Fields</a></Link>
+    <button className="sb-button" type="button" data-testid="settings-sign-out" onClick={() => {
+      void signOut().then(() => { window.location.assign("/login"); });
+    }}>Sign Out</button>
   </main>;
 }

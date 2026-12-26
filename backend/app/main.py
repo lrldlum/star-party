@@ -214,8 +214,10 @@ class SignupBody(BaseModel):
 
 
 class LoginBody(BaseModel):
-    email: str
+    email: str = ""
+    username: str = ""
     password: str
+    remember: bool = True
 
 
 class PairBody(BaseModel):
@@ -234,8 +236,11 @@ class PushBody(BaseModel):
     platform: str = "unknown"
 
 
-def _cookie(response: Response, token: str) -> None:
-    response.set_cookie("st_session", token, httponly=True, samesite="lax", max_age=30 * 86400, path="/")
+def _cookie(response: Response, token: str, remember: bool = True) -> None:
+    kwargs = {"httponly": True, "samesite": "lax", "path": "/"}
+    if remember:
+        kwargs["max_age"] = 30 * 86400
+    response.set_cookie("st_session", token, **kwargs)
 
 
 def _require_consent(user: User) -> None:
@@ -285,11 +290,16 @@ def signup(body: SignupBody, response: Response):
 def login(body: LoginBody, response: Response):
     db = session()
     try:
-        user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+        ident = (body.email or body.username or "").strip()
+        user = db.scalar(select(User).where(User.email == ident.lower())) if ident else None
+        if user is None and ident:
+            matches = db.scalars(select(User).where(User.display_name == ident)).all()
+            if len(matches) == 1:
+                user = matches[0]
         if not user or not verify_password(body.password, user.password_hash):
             raise HTTPException(status_code=401, detail="Email or password does not match.")
         token = user_token(user.id)
-        _cookie(response, token)
+        _cookie(response, token, remember=body.remember)
         return {"token": token, "user": user_public(user)}
     finally:
         db.close()
@@ -298,6 +308,7 @@ def login(body: LoginBody, response: Response):
 @app.post("/api/auth/logout")
 def logout(response: Response):
     response.delete_cookie("st_session", path="/")
+    response.delete_cookie("st_boot", path="/")
     return {"ok": True}
 
 
