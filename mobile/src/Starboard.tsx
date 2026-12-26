@@ -19,6 +19,8 @@ import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeNig
 import { WELCOME_WORKS_WITH } from "./welcomeCopy";
 import { NotificationPrefs } from "./NotificationPrefs";
 
+export { StarboardSettings } from "./StarboardSettings";
+
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
   { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|tonight|capture)(\/|$)/ },
@@ -391,21 +393,3 @@ export function StarboardHome({ onSignedOut }: { onSignedOut?: () => void } = {}
   );
 }
 
-export function StarboardSettings() {
-  const night = useNightMode();
-  function toggle() {
-    const next = !night;
-    writeNightPref(webStore(), next);
-    applyNightClass(document.documentElement, next, readCanvasColorPref(webStore()));
-  }
-  return <main className="sb-page sb-home sb-settings">
-    <h1>Settings</h1>
-    <button className="sb-button" type="button" data-testid="night-mode-toggle" aria-pressed={night} onClick={toggle}>Red-Light Night Mode</button>
-    <a className="sb-button" href={night ? "/host/dashboard?night=1" : "/host/dashboard"}>Host dashboard</a>
-    <Link href="/tonight" asChild><a className="sb-button">Tonight</a></Link>
-    <Link href="/sky" asChild><a className="sb-button">Sky</a></Link>
-    <a className="sb-button" href={night ? "/static/host/bortle_red.html?embed=1" : "/static/host/bortle.html?embed=1"}>Bortle</a>
-    <Link href="/fields" asChild><a className="sb-button">Fields</a></Link>
-    <NotificationPrefs web />
-  </main>;
-}
