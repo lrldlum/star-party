@@ -101,7 +101,7 @@ function paint(canvas: HTMLCanvasElement, world: World) {
     ctx.globalAlpha = 1;
   }
   const ink = night ? "#ff5a5a" : "#d5e4f2";
-  const accent = night ? "#ff2a2a" : "#21dce8";
+  const accent = night ? "#ff2a2a" : "#F2A65E";
   ctx.lineWidth = 1;
   if (world.milky && world.figures) {
     ctx.strokeStyle = night ? "rgba(255,40,40,.35)" : "rgba(186, 206, 230, .28)";

@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_starboard_day_tokens_are_unchanged_when_night_rules_are_scoped() -> None:
     css = (ROOT / "backend" / "app" / "static" / "starboard" / "starboard.css").read_text(encoding="utf-8")
     root = css.split("html.night", 1)[0]
-    assert "--sb-bg: #07111B;" in root
-    assert "--sb-primary: #22D3D8;" in root
-    assert "--sb-text: #f2f6fc;" in root
+    assert "--sb-bg: #101216;" in root
+    assert "--sb-primary: #F2A65E;" in root
+    assert "--sb-text: #F5F5F7;" in root
     night = css.split("html.night {", 1)[1].split("}", 1)[0]
     assert "--sb-bg: #100000;" in night
     assert "--sb-primary: #ff0000;" in night

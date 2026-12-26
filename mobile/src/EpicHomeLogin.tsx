@@ -316,14 +316,14 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
                 <Text style={styles.label}>Confirm password</Text>
                 <TextInput value={confirm} onChangeText={setConfirm} secureTextEntry={!visible} placeholder="Confirm password" placeholderTextColor="#7F8EA6" style={styles.input} testID="signup-confirm" onSubmitEditing={submit} />
                 <View style={styles.consentRow}>
-                  <Switch value={consent} onValueChange={setConsent} trackColor={{ true: "#22D3D8", false: "#1E2A3D" }} testID="signup-consent" />
+                  <Switch value={consent} onValueChange={setConsent} trackColor={{ true: "#F2A65E", false: "#1E2A3D" }} testID="signup-consent" />
                   <Text style={styles.help}>I agree that masters built from my subs can be shared with the other contributors and shown publicly.</Text>
                 </View>
               </>
             )}
             {error ? <Text style={styles.error} testID={mode === "signup" ? "signup-error" : "login-error"}>{error}</Text> : null}
             <Pressable onPress={submit} disabled={busy} style={[styles.primary, busy && { opacity: 0.6 }]} testID={mode === "signup" ? "signup-submit" : "login-submit"}>
-              {busy ? <ActivityIndicator color="#07111B" /> : <Text style={styles.primaryText}>{mode === "signup" ? "Create account" : "Sign in"}</Text>}
+              {busy ? <ActivityIndicator color="#1a1208" /> : <Text style={styles.primaryText}>{mode === "signup" ? "Create account" : "Sign in"}</Text>}
             </Pressable>
             <ServerRow {...srv} />
           </View>
@@ -450,7 +450,7 @@ function WebEpic(props: {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#07111B" },
+  screen: { flex: 1, backgroundColor: "#101216" },
   starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#04080E" },
   nebula: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(7,17,27,0.22)" },
   heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(4,8,14,0.18)" },
@@ -480,26 +480,26 @@ const styles = StyleSheet.create({
     fontSize: 12,
     backgroundColor: "rgba(7, 13, 22, 0.76)",
   },
-  card: { marginTop: 8, padding: 16, borderRadius: 18, backgroundColor: "rgba(13,24,35,0.78)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", gap: 8 },
-  tabs: { flexDirection: "row", backgroundColor: "rgba(7,17,27,0.7)", borderRadius: 12, padding: 4, marginBottom: 8 },
-  tab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10 },
-  tabOn: { backgroundColor: "#62D6BE" },
-  tabText: { color: "#C5D0DE", fontWeight: "700" },
-  tabTextOn: { color: "#07111B" },
-  label: { color: "#F2F6FC", fontWeight: "600", marginTop: 4 },
-  input: { minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#687F98", backgroundColor: "#102330", color: "#F2F6FC", paddingHorizontal: 12, marginBottom: 4 },
+  card: { marginTop: 8, padding: 16, borderRadius: 18, backgroundColor: "rgba(20,22,28,0.72)", borderWidth: 1, borderColor: "rgba(255,255,255,0.09)", gap: 8 },
+  tabs: { flexDirection: "row", backgroundColor: "rgba(255,255,255,0.08)", borderRadius: 9, padding: 2, marginBottom: 8 },
+  tab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 7 },
+  tabOn: { backgroundColor: "#F2A65E" },
+  tabText: { color: "#A1A1A6", fontWeight: "700" },
+  tabTextOn: { color: "#1a1208" },
+  label: { color: "#F5F5F7", fontWeight: "600", marginTop: 4 },
+  input: { minHeight: 28, height: 28, borderRadius: 7, borderWidth: 0, backgroundColor: "rgba(255,255,255,0.08)", color: "#F5F5F7", paddingHorizontal: 12, marginBottom: 4 },
   passwordRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   showBtn: { minHeight: 44, minWidth: 56, alignItems: "center", justifyContent: "center" },
   showText: { color: "#62D6BE", fontWeight: "700" },
   options: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 },
   remember: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
   check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: "#687F98" },
-  checkOn: { backgroundColor: "#62D6BE", borderColor: "#62D6BE" },
+  checkOn: { backgroundColor: "#F2A65E", borderColor: "#F2A65E" },
   optionText: { color: "#F2F6FC" },
   link: { color: "#F2A65E", fontWeight: "700" },
   help: { color: "#C5D0DE", fontSize: 13, lineHeight: 18, flex: 1 },
   consentRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 6 },
   error: { color: "#FF9DA7", marginTop: 4 },
-  primary: { minHeight: 52, borderRadius: 14, backgroundColor: "#62D6BE", alignItems: "center", justifyContent: "center", marginTop: 8 },
-  primaryText: { color: "#07111B", fontWeight: "800", fontSize: 17 },
+  primary: { minHeight: 28, height: 28, borderRadius: 14, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center", marginTop: 8 },
+  primaryText: { color: "#1a1208", fontWeight: "800", fontSize: 14 },
 });

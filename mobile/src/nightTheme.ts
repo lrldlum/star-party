@@ -45,13 +45,13 @@ export const DAY_TOKENS = {
 } as const;
 
 export const STARBOARD_DAY = {
-  bg: "#07111B",
-  panel: "#102330",
-  raised: "#1A3440",
-  border: "#304257",
-  primary: "#22D3D8",
-  text: "#f2f6fc",
-  muted: "#c5d0de",
+  bg: "#101216",
+  panel: "rgba(255,255,255,.06)",
+  raised: "rgba(255,255,255,.10)",
+  border: "rgba(255,255,255,.09)",
+  primary: "#F2A65E",
+  text: "#F5F5F7",
+  muted: "#A1A1A6",
 } as const;
 
 /** Pure red/black. Every chromatic token has G = 0 and B = 0. */

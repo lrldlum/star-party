@@ -100,15 +100,21 @@ export function StarboardNav() {
     <>
       {surface && <span className="sb-active-surface" hidden />}
       {!standalone && (
-        <nav className="sb-nav" data-testid="desktop-sidebar" aria-label="Star Party">
-          <Brand />
-          {nav.map((item) => (
-            <Link key={item.path} href={item.path} asChild>
-              <a aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
-            </Link>
-          ))}
-          <NightHeaderToggle />
-        </nav>
+        <>
+          <header className="sb-toolbar" data-testid="desktop-toolbar">
+            <strong>{nav.find((item) => item.path === current)?.label || "Star Party"}</strong>
+            <NightHeaderToggle />
+          </header>
+          <nav className="sb-nav" data-testid="desktop-sidebar" aria-label="Star Party">
+            <Brand />
+            {nav.map((item) => (
+              <Link key={item.path} href={item.path} asChild>
+                <a data-nav={item.path} aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
+              </Link>
+            ))}
+            <NightHeaderToggle />
+          </nav>
+        </>
       )}
     </>
   );
@@ -327,6 +333,7 @@ export function StarboardHome({ onSignedOut }: { onSignedOut?: () => void } = {}
 
   return (
     <main className="sb-page sb-home" data-testid="starboard-home">
+      <div className="sb-home-hero" aria-hidden="true" />
       <header className="sb-home-header">
         <div>
           <h1>{data?.name ? `Welcome back, ${data.name}` : "Welcome to Star Party"}</h1>

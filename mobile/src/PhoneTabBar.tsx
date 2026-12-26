@@ -1,5 +1,5 @@
-// Five phone destinations. Library, Fields, Profile, and Settings stay under More.
-// Icon paths match the Windows top navigation in Starboard.tsx.
+// Five mobile-web destinations: Home, Parties, Live, Sky, Gear.
+// Library, Fields, Profile, and Settings stay reachable from Gear / More.
 import { usePathname, useRouter } from "expo-router";
 import { useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
@@ -9,11 +9,12 @@ import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
 import { NightModeToggle } from "./NightMode";
 
-const T = { canvas: "#07111B", teal: "#22D3D8", ink: "#F2F6FC", muted: "#A8B7CA", surface: "#102330" };
+const T = { canvas: "rgba(20,22,28,.82)", teal: "#F2A65E", ink: "#F5F5F7", muted: "#A1A1A6", surface: "rgba(24,26,31,.92)" };
 
 const ICONS = {
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
   users: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4m-2-12a4 4 0 0 1 0 8M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  live: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 12h2M18 12h2M12 4v2M12 18v2",
   sky: "M12 3v2M12 19v2M3 12H5M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
   scope: "m3 11 15-7 2 4-15 7zm9 2v3m0 0-4 5m4-5 4 5m2-18 2-1 3 6-2 1",
   library: "M4 4h5v16H4zm7 0h4v16h-4zm6 2 3-1 3 14-3 1z",
@@ -24,7 +25,7 @@ const ICONS = {
 } as const;
 
 const NATIVE: Record<keyof typeof ICONS, IconName> = {
-  home: "star", users: "users", sky: "sky", scope: "telescope", library: "layers", fields: "tabs", profile: "users", settings: "more", more: "more",
+  home: "star", users: "users", live: "star", sky: "sky", scope: "telescope", library: "layers", fields: "tabs", profile: "users", settings: "more", more: "more",
 };
 
 function NavIcon({ name, color }: { name: keyof typeof ICONS; color: string }) {
@@ -39,8 +40,9 @@ function NavIcon({ name, color }: { name: keyof typeof ICONS; color: string }) {
 const MAIN = [
   { href: "/(tabs)/tonight", label: "Home", testID: "tab-home", icon: "home" },
   { href: "/party", label: "Parties", testID: "tab-parties", icon: "users" },
+  { href: "/party", label: "Live", testID: "tab-live", icon: "live" },
   { href: "/sky", label: "Sky", testID: "tab-sky", icon: "sky" },
-  { href: "/asiair", label: "Equipment", testID: "tab-equipment", icon: "scope" },
+  { href: "/asiair", label: "Gear", testID: "tab-equipment", icon: "scope" },
 ] as const;
 
 const MORE = [
@@ -58,7 +60,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
   if (!force && /^\/party\/\d+$/.test(path)) return null;
   return (
-    <View style={[styles.bar, { paddingBottom: Platform.OS === "web" ? 10 : 28 }]} testID="phone-tab-bar">
+    <View style={[styles.bar, { paddingBottom: Platform.OS === "web" ? 0 : 28 }]} testID="phone-tab-bar">
       {more ? (
         <View style={styles.more} testID="phone-more">
           {MORE.map((item) => (
@@ -74,27 +76,40 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
       ) : null}
       <View style={styles.row}>
         {MAIN.map((item) => (
-          <Pressable key={item.href} testID={item.testID} style={styles.item} onPress={() => { setMore(false); router.push(item.href as never); }} accessibilityRole="button">
+          <Pressable
+            key={item.testID}
+            testID={item.testID}
+            style={styles.item}
+            onPress={() => {
+              if (item.testID === "tab-equipment" && path.startsWith("/asiair")) { setMore((open) => !open); return; }
+              setMore(false);
+              router.push(item.href as never);
+            }}
+            onLongPress={item.testID === "tab-equipment" ? () => setMore((open) => !open) : undefined}
+            accessibilityRole="button"
+            accessibilityLabel={item.label}
+          >
             <NavIcon name={item.icon} color={T.ink} />
             <Text style={styles.label}>{item.label}</Text>
           </Pressable>
         ))}
-        <Pressable testID="tab-more" style={styles.item} onPress={() => setMore((open) => !open)} accessibilityRole="button" accessibilityLabel="More">
-          <NavIcon name="more" color={T.ink} />
-          <Text style={styles.label}>More</Text>
-        </Pressable>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { backgroundColor: T.canvas, borderTopWidth: 1, borderTopColor: T.teal },
-  row: { flexDirection: "row" },
-  item: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  label: { color: T.ink, fontFamily: font.sb, fontSize: 13 },
-
-  more: { backgroundColor: T.surface, borderTopWidth: 1, borderTopColor: T.teal },
+  bar: {
+    backgroundColor: T.canvas,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,.09)",
+    minHeight: 49,
+    ...(Platform.OS === "web" ? { backdropFilter: "blur(32px) saturate(170%)" } as object : null),
+  },
+  row: { flexDirection: "row", minHeight: 49 },
+  item: { flex: 1, minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" },
+  label: { color: T.ink, fontFamily: font.sb, fontSize: 10, letterSpacing: -0.1 },
+  more: { backgroundColor: T.surface, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.09)" },
   moreItem: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 },
   moreText: { color: T.muted, fontFamily: font.m, fontSize: 16 },
 });

@@ -78,20 +78,25 @@ function Ballot({ id }: { id: string }) {
         <section className="sb-party-list" aria-labelledby="sb-candidates">
           <h2 id="sb-candidates">Candidate targets</h2>
           {party.nominations.length === 0 && <p role="status">No targets have been nominated.</p>}
-          {party.nominations.map((candidate) => <article className="sb-discovery-row" key={candidate.id}>
+          {party.nominations.map((candidate) => {
+            const total = Math.max(1, party.nominations.reduce((sum, row) => sum + (row.votes || 0), 0));
+            const share = Math.round(((candidate.votes || 0) / total) * 100);
+            return <article className="sb-discovery-row sb-vote-row" key={candidate.id}>
             <TargetIllustration name={candidate.name} />
             <div><h2>{candidate.name}</h2>
               <p>{candidate.votes} {candidate.votes === 1 ? "vote" : "votes"}
                 {candidate.vetoed ? " · Vetoed" : party.winning_nomination_id === candidate.id ? " · Winner" :
                   voting && candidate.id === party.leading_id && candidate.votes > 0 ? " · Leading" : ""}
                 {candidate.mine && " · Your vote"}</p>
+              <span className="sb-vote-tally" style={{ ["--share" as string]: `${share}%` }} aria-hidden="true" />;
               {candidate.vetoed && party.vetoes?.filter((veto) => veto.nomination_id === candidate.id).map((veto, index) => <p key={index}>{veto.reason}</p>)}
               {candidate.visibility && <p className="sb-meta">{candidate.visibility.hours_above_30} h above 30° from your location</p>}
             </div>
             {party.rights?.vote && voting && !candidate.vetoed && <button className="sb-button sb-primary" disabled={!canAct || candidate.mine}
               aria-label={`${candidate.mine ? "Your vote" : hasVoted ? "Change vote to" : "Vote for"} ${candidate.name}`}
               onClick={() => void submit("votes", { nomination_id: candidate.id }, `Vote recorded for ${candidate.name}.`)}>{candidate.mine ? "Your vote" : hasVoted ? "Change vote" : "Vote"}</button>}
-          </article>)}
+          </article>;
+          })}
           {voting && !party.rights?.vote && <p>Your current access allows you to view the ballot.</p>}
         </section>
         <aside className="sb-party-aside">
