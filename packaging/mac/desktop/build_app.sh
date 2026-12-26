@@ -64,7 +64,16 @@ BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 rm -rf "$STAGE" "$RUNTIME"
 mkdir -p "$OUT" "$STAGE" "$RUNTIME"
 
-python3 "$HERE/make_icns.py" "$HERE/starparty.png" "$HERE/starparty.icns"
+APP_ICNS="$HERE/starparty_app.icns"
+INSTALLER_ICNS="$HERE/starparty_installer.icns"
+if [ ! -f "$APP_ICNS" ]; then
+  python3 "$HERE/make_icns.py" "$HERE/starparty_app_icon.png" "$APP_ICNS"
+fi
+if [ ! -f "$INSTALLER_ICNS" ]; then
+  python3 "$HERE/make_icns.py" "$HERE/starparty_installer_icon.png" "$INSTALLER_ICNS"
+fi
+test -f "$APP_ICNS"
+test -f "$INSTALLER_ICNS"
 python3 "$HERE/fetch_runtime.py" --arch "$ARCH" --dest "$RUNTIME"
 rm -f "$RUNTIME/python.tgz" "$RUNTIME/cloudflared.tgz"
 
@@ -111,7 +120,7 @@ PACK_ARCH="$ARCH"
   --out="$STAGE" \
   --overwrite \
   --asar=false \
-  --icon="$HERE/starparty.icns" \
+  --icon="$APP_ICNS" \
   --app-bundle-id=com.polaroytech.starparty.desktop \
   --app-version="$VERSION" \
   --build-version="$BUILD" \
@@ -132,7 +141,7 @@ mkdir -p "$APP/Contents/Resources"
 rm -rf "$APP/Contents/Resources/runtime"
 cp -R "$RUNTIME" "$APP/Contents/Resources/runtime"
 rm -f "$APP/Contents/Resources/runtime/python.tgz" "$APP/Contents/Resources/runtime/cloudflared.tgz"
-cp "$HERE/starparty.icns" "$APP/Contents/Resources/starparty.icns"
+cp "$APP_ICNS" "$APP/Contents/Resources/starparty_app.icns"
 cp "$HERE/entitlements.plist" "$APP/Contents/Resources/entitlements.plist"
 
 # Ad-hoc sign after bytecode is written, so codesign --verify stays valid on launch.
@@ -146,7 +155,18 @@ rm -rf "$STAGE_DMG"
 mkdir -p "$STAGE_DMG"
 cp -R "$APP" "$STAGE_DMG/Star Party.app"
 ln -s /Applications "$STAGE_DMG/Applications"
-hdiutil create -volname "Star Party" -srcfolder "$STAGE_DMG" -ov -format UDZO "$DMG"
+RW_DMG="$STAGE/StarParty-mac-$ARCH-rw.dmg"
+rm -f "$RW_DMG"
+hdiutil create -volname "Star Party" -srcfolder "$STAGE_DMG" -ov -format UDRW "$RW_DMG"
+ATTACH_OUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")"
+MOUNT="$(printf '%s\n' "$ATTACH_OUT" | awk -F'\t' '/\/Volumes\//{print $NF; exit}')"
+test -n "$MOUNT"
+test -d "$MOUNT"
+cp "$INSTALLER_ICNS" "$MOUNT/.VolumeIcon.icns"
+SetFile -a C "$MOUNT"
+hdiutil detach "$MOUNT"
+hdiutil convert "$RW_DMG" -format UDZO -ov -o "$DMG"
+rm -f "$RW_DMG"
 
 echo "app=$APP"
 echo "dmg=$DMG"

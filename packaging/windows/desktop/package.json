@@ -7,6 +7,7 @@
   "devDependencies": {
     "electron": "33.4.11",
     "electron-packager": "17.1.2",
-    "jsdom": "^31.0.1"
+    "jsdom": "^31.0.1",
+    "resedit": "^3.1.1"
   }
 }

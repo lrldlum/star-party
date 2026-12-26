@@ -29,7 +29,7 @@ def info_plist(version: str, build: str) -> dict[str, object]:
         "CFBundleShortVersionString": version,
         "CFBundlePackageType": "APPL",
         "CFBundleExecutable": EXECUTABLE,
-        "CFBundleIconFile": "starparty.icns",
+        "CFBundleIconFile": "starparty_app.icns",
         "CFBundleInfoDictionaryVersion": "6.0",
         "LSMinimumSystemVersion": MIN_SYSTEM,
         "LSUIElement": False,

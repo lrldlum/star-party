@@ -45,6 +45,9 @@ python3 -m PyInstaller \
 
 APP="$WORK/dist/Star Party Host.app"
 test -x "$APP/Contents/MacOS/StarPartyHost"
+test -f packaging/mac/starparty_app.icns
+mkdir -p "$APP/Contents/Resources"
+cp packaging/mac/starparty_app.icns "$APP/Contents/Resources/starparty_app.icns"
 # PyInstaller puts data files in Frameworks. The contract path is Resources/bin.
 CF_SRC=$(find "$APP" -type f -name cloudflared -print -quit)
 if [ -z "$CF_SRC" ]; then

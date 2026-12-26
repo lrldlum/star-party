@@ -5,10 +5,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$HERE"
 
-if [ ! -f starparty.ico ]; then
-  echo "starparty.ico is missing" >&2
-  exit 1
-fi
+for icon in starparty_app.ico starparty_app_icon.png starparty_installer.ico starparty_installer_icon.png; do
+  if [ ! -f "$icon" ]; then
+    echo "$icon is missing" >&2
+    exit 1
+  fi
+done
 
 # Stage the host overlay from this checkout. Do not commit packaging/windows/desktop/overlay.
 OVERLAY="$HERE/overlay"
@@ -27,7 +29,7 @@ if [ ! -d node_modules/electron ]; then
   npm install --no-audit --no-fund
 fi
 rm -rf win-unpacked-stage win-unpacked
-# No --icon / win32metadata: those need Wine. The window and the shortcuts use starparty.ico directly.
+# Do not pass --icon: electron-packager's rcedit needs Wine on Linux.
 npx electron-packager . StarParty \
   --platform=win32 \
   --arch=x64 \
@@ -49,11 +51,14 @@ npx electron-packager . StarParty \
   --ignore=\\.test\\.js$ \
   --ignore=shot_fixture \
   --ignore=installer-client\\.nsi \
+  --ignore=set_exe_icon\\.js \
+  --ignore=starparty_installer \
   --ignore=\\.gitignore$ \
   --ignore=SHA256SUMS \
   --ignore=runtime\\.test\\.js
 mv win-unpacked-stage/StarParty-win32-x64 win-unpacked
-cp -f starparty.ico starparty.png win-unpacked/
+node set_exe_icon.js win-unpacked/StarParty.exe starparty_app.ico
+cp -f starparty_app.ico starparty_app_icon.png starparty.ico starparty.png win-unpacked/
 python3 - << PY
 import hashlib
 from pathlib import Path

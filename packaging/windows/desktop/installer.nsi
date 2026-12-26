@@ -66,8 +66,10 @@ Function un.onInit
   !insertmacro GuardTestDirectory
 FunctionEnd
 BrandingText "Star Party"
-Icon "starparty.ico"
-UninstallIcon "starparty.ico"
+Icon "starparty_installer.ico"
+UninstallIcon "starparty_installer.ico"
+!define MUI_ICON "starparty_installer.ico"
+!define MUI_UNICON "starparty_installer.ico"
 
 !include "MUI2.nsh"
 !insertmacro MUI_PAGE_INSTFILES
@@ -103,15 +105,15 @@ Section "Install"
   Delete "$SMPROGRAMS\Star Party\Star Party Host (GPU).lnk"
   !endif
   CreateDirectory "$SMPROGRAMS\${LINKNAME}"
-  CreateShortCut "$DESKTOP\${LINKNAME}.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
-  CreateShortCut "$SMPROGRAMS\${LINKNAME}\${LINKNAME}.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty.ico" 0
-  CreateShortCut "$SMPROGRAMS\${LINKNAME}\Uninstall ${LINKNAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\starparty.ico" 0
+  CreateShortCut "$DESKTOP\${LINKNAME}.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty_app.ico" 0
+  CreateShortCut "$SMPROGRAMS\${LINKNAME}\${LINKNAME}.lnk" "$INSTDIR\StarParty.exe" "" "$INSTDIR\starparty_app.ico" 0
+  CreateShortCut "$SMPROGRAMS\${LINKNAME}\Uninstall ${LINKNAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\starparty_app.ico" 0
   WriteRegStr HKCU "${REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${REGKEY}" "AppUserModelID" "${APPID}"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${APPVERSION}"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
-  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\starparty.ico"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\starparty_app.ico"
   WriteRegStr HKCU "${UNKEY}" "Publisher" "Star Party"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
