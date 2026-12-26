@@ -324,6 +324,7 @@ a.sb-card:hover { border-color: var(--sb-primary); }
   background: #2a1218;
 }
 .sb-host-ok { color: var(--sb-success); }
+.sb-host-cpu { color: var(--sb-muted); }
 .sb-host-ready { margin-bottom: 16px; }
 .sb-party-panel > p, .sb-party-panel > button, .sb-party-panel form > button { margin-top: 8px; }
 .sb-party-panel .sb-button + .sb-button { margin-inline-start: 8px; }

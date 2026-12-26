@@ -1,4 +1,5 @@
 import { formatGb, requirementLine, type HostReadiness } from "./hostReadiness";
+import { hostGpuStatusCopy } from "./hostGpuStatus";
 
 export function HostReadinessPanel({ ready, error }: { ready: HostReadiness | null; error?: string }) {
   if (error) return <p role="alert">{error}</p>;
@@ -11,8 +12,11 @@ export function HostReadinessPanel({ ready, error }: { ready: HostReadiness | nu
         <p className="sb-host-alert" role="alert" data-testid="gpu-fallback-alert">
           <strong>{fallback.title || "GPU stacking is not active"}.</strong> {fallback.body}
         </p>
+      ) : null}
+      {hw.gpu_stacking_active ? (
+        <p className="sb-host-ok" role="status" data-testid="gpu-stacking-status">{hostGpuStatusCopy(true)}</p>
       ) : (
-        <p className="sb-host-ok" role="status">GPU stacking is active on this computer.</p>
+        <p className="sb-host-cpu" role="status" data-testid="gpu-stacking-status">{hostGpuStatusCopy(false)}</p>
       )}
       <dl className="sb-summary">
         <dt>Minimum</dt>
