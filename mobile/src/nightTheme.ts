@@ -24,24 +24,24 @@ export type ThemeRoot = {
   dataset?: { theme?: string };
 };
 
-/** Wave 2 dark-teal Starboard / STARLINKED day tokens. Night mode never writes these while off. */
+/** Apple Music observatory day tokens for iPhone / Android. Night mode never writes these while off. */
 export const DAY_TOKENS = {
-  bg: "#080C16", bg2: "#121A2A", surf: "#101827", surf2: "#121A2A", surf3: "#302752",
-  line: "#1E2A3D", line2: "#2A3A52",
-  ink: "#F4F6FB", ink2: "#A3B2C8", ink3: "#7F8EA6",
-  pri: "#644DC4", pri2: "#A997FF", priInk: "#FFFFFF",
-  acc: "#3D8273", accBg: "#203946",
-  err: "#FF8A7A", errBg: "rgba(255,92,92,0.10)", errLine: "rgba(255,138,122,0.55)",
-  warn: "#F6CB62", warnBg: "rgba(246,203,98,0.10)",
-  live: "#FF5D6C", track: "#1E2A3D",
-  glass: "rgba(16,24,39,0.78)",
-  glass2: "rgba(18,26,42,0.82)",
-  hair: "rgba(255,255,255,0.08)",
-  hud: "rgba(8,12,22,0.62)",
-  composer: "rgba(8,12,22,0.86)",
-  sheet: "#121A2A", backdrop: "rgba(0,0,0,0.55)",
-  field: "rgba(8,16,26,0.62)", fieldLine: "rgba(255,255,255,0.11)",
-  card: "#101827", muted: "#A3B2C8", amber: "#644DC4", amberInk: "#FFFFFF", teal: "#3D8273", rose: "#FF8A7A",
+  bg: "#101216", bg2: "#181A1F", surf: "#181A1F", surf2: "#1C1F26", surf3: "#242830",
+  line: "rgba(255,255,255,0.09)", line2: "rgba(255,255,255,0.14)",
+  ink: "#F5F5F7", ink2: "#D2D2D7", ink3: "#A1A1A6",
+  pri: "#F2A65E", pri2: "#FFC184", priInk: "#1a1208",
+  acc: "#62D6BE", accBg: "rgba(98,214,190,0.12)",
+  err: "#FF6961", errBg: "rgba(255,105,97,0.10)", errLine: "rgba(255,105,97,0.55)",
+  warn: "#F2A65E", warnBg: "rgba(242,166,94,0.10)",
+  live: "#FF6961", track: "#242830",
+  glass: "rgba(24,26,31,0.72)",
+  glass2: "rgba(24,26,31,0.86)",
+  hair: "rgba(255,255,255,0.09)",
+  hud: "rgba(10,12,16,0.62)",
+  composer: "rgba(16,18,22,0.86)",
+  sheet: "#181A1F", backdrop: "rgba(0,0,0,0.55)",
+  field: "rgba(24,26,31,0.72)", fieldLine: "rgba(255,255,255,0.11)",
+  card: "#181A1F", muted: "#A1A1A6", amber: "#F2A65E", amberInk: "#1a1208", teal: "#62D6BE", rose: "#FF6961",
 } as const;
 
 export const STARBOARD_DAY = {

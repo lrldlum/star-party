@@ -11,8 +11,8 @@ const TONE: Record<string, string> = {
   B: "#7FA8FF",
   Ha: "#F7A8C8",
   HA: "#F7A8C8",
-  OIII: "#22D3D8",
-  SII: "#FFB66E",
+  OIII: "#62D6BE",
+  SII: "#F2A65E",
   OSC: "#C9B6FF",
 };
 

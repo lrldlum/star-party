@@ -89,7 +89,7 @@ const st = StyleSheet.create({
   sky: { color: colors.ink2, fontFamily: font.m, fontSize: 11, flexShrink: 0 },
   tag: { fontFamily: font.b, fontSize: 12, letterSpacing: 0.8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, borderWidth: 1, overflow: "hidden", flexShrink: 0 },
   host: { color: "#F2F6FC", borderColor: "rgba(34,211,216,0.7)" },
-  cohost: { color: "#FFB66E", borderColor: "rgba(255,182,110,0.8)" },
+  cohost: { color: "#F2A65E", borderColor: "rgba(242,166,94,0.8)" },
   you: { color: "#9BE7C4", borderColor: "rgba(155,231,196,0.7)" },
   roleBtn: { color: colors.acc, fontFamily: font.b, fontSize: 12 },
   roleHit: { minHeight: 32, justifyContent: "center", paddingLeft: 44, paddingTop: 4 },

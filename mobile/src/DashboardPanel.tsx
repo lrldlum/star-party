@@ -12,19 +12,19 @@ import type { TargetFacts } from "./targetBlurb";
 import { font } from "./theme";
 
 const T = {
-  canvas: "#07111B",
-  surface: "#102330",
-  raised: "#1A3440",
-  teal: "#22D3D8",
-  amber: "#FFB66E",
-  live: "#EF4444",
-  ink: "#F2F6FC",
-  muted: "#A8B7CA",
+  canvas: "#101216",
+  surface: "rgba(255,255,255,0.04)",
+  raised: "#1C1F26",
+  teal: "#62D6BE",
+  amber: "#F2A65E",
+  live: "#FF6961",
+  ink: "#F5F5F7",
+  muted: "#A1A1A6",
 };
 
 const FILTER_COLOR: Record<string, string> = {
-  L: "#F2F6FC", R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#F7A8C8", OIII: "#22D3D8", OSC: "#C9B6FF",
-  SII: "#FFB66E", "UV/IR-cut": "#9DB8FF", "L-eXtreme": "#F7A8C8", Other: "#A8B7CA",
+  L: "#F5F5F7", R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#F7A8C8", OIII: "#62D6BE", OSC: "#C9B6FF",
+  SII: "#F2A65E", "UV/IR-cut": "#9DB8FF", "L-eXtreme": "#F7A8C8", Other: "#A1A1A6",
 };
 
 type RigRecord = { id: number; name?: string; camera?: { color?: string }; filter?: { model?: string } | null };
@@ -295,19 +295,19 @@ function RigRow({ rig, plain, isHost, onPromote, onDemote }: { rig: DashboardVie
 
 function healthTone(health: DashboardView["rigs"][number]["health"]) {
   if (health === "active") return { color: "#3DD68C", borderColor: "rgba(61,214,140,0.7)" };
-  if (health === "slow") return { color: T.amber, borderColor: "rgba(255,182,110,0.7)" };
+  if (health === "slow") return { color: T.amber, borderColor: "rgba(242,166,94,0.7)" };
   if (health === "stale") return { color: "#F7A8C8", borderColor: "rgba(247,168,200,0.7)" };
   return { color: T.muted, borderColor: "rgba(168,183,202,0.45)" };
 }
 
 const styles = StyleSheet.create({
-  tabs: { flexDirection: "row", gap: 6, padding: 6, backgroundColor: T.surface, borderTopWidth: 1, borderTopColor: T.teal },
-  tab: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: T.teal },
+  tabs: { flexDirection: "row", gap: 6, padding: 6, backgroundColor: T.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.09)" },
+  tab: { flex: 1, minHeight: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   tabOn: { backgroundColor: T.raised },
-  tabText: { color: T.muted, fontFamily: font.sb, fontSize: 15 },
+  tabText: { color: T.muted, fontFamily: font.sb, fontSize: 13 },
   tabTextOn: { color: T.ink },
   head: { flexDirection: "row", gap: 10, alignItems: "center" },
-  live: { backgroundColor: "#B91C1C", color: "#FFFFFF", fontFamily: font.b, fontSize: 13, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, overflow: "hidden", flexShrink: 0 },
+  live: { backgroundColor: T.live, color: "#FFFFFF", fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 11, overflow: "hidden", flexShrink: 0 },
   failover: { color: T.amber, fontFamily: font.b, fontSize: 15, paddingVertical: 8 },
   cohostBadge: { color: T.amber, fontFamily: font.b, fontSize: 12, letterSpacing: 0.6 },
   roleBtn: { color: T.teal, fontFamily: font.sb, fontSize: 13, marginTop: 4 },
@@ -315,15 +315,14 @@ const styles = StyleSheet.create({
   title: { color: T.ink, fontFamily: font.b, fontSize: 24, lineHeight: 28 },
   sub: { color: T.muted, fontFamily: font.r, fontSize: 15, lineHeight: 20 },
   statRow: { flexDirection: "row", gap: 8 },
-  statBox: { flex: 1, backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: T.teal, padding: 12, alignItems: "center" },
-  statValue: { color: T.ink, fontFamily: font.b, fontSize: 22 },
+  statBox: { flex: 1, backgroundColor: T.surface, borderRadius: 12, padding: 12, alignItems: "center" },
+  statValue: { color: T.ink, fontFamily: font.b, fontSize: 22, fontVariant: ["tabular-nums"] },
   statLabel: { color: T.muted, fontFamily: font.m, fontSize: 13, marginTop: 2 },
-  imageCard: { width: "100%", aspectRatio: 6248 / 4176, maxHeight: 200, borderRadius: 12, overflow: "hidden", backgroundColor: T.canvas, borderWidth: 1, borderColor: T.teal, alignItems: "center", justifyContent: "center" },
+  imageCard: { width: "100%", aspectRatio: 6248 / 4176, maxHeight: 200, borderRadius: 12, overflow: "hidden", backgroundColor: "#03060a", alignItems: "center", justifyContent: "center" },
   image: { width: "100%", height: "100%", objectFit: "contain" } as never,
   label: { color: T.ink, fontFamily: font.b, fontSize: 17 },
   card: {
-    backgroundColor: T.surface, borderRadius: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", padding: 12, gap: 8,
-    shadowColor: T.teal, shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 0 },
+    backgroundColor: T.surface, borderRadius: 12, padding: 12, gap: 8,
   },
   filterRow: { gap: 4 },
   filterName: { color: T.ink, fontFamily: font.b, fontSize: 16, minWidth: 36 },
@@ -336,7 +335,7 @@ const styles = StyleSheet.create({
   goalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   goalBtnText: { color: T.teal, fontFamily: font.sb, fontSize: 15 },
   rig: { flexDirection: "row", gap: 10, paddingVertical: 8 },
-  weightPill: { minHeight: 28, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: T.teal, justifyContent: "center" },
+  weightPill: { minHeight: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.08)", justifyContent: "center" },
   weightPillText: { color: T.teal, fontFamily: font.sb, fontSize: 12 },
   weightDetail: { paddingLeft: 4, gap: 4 },
   weightSub: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
@@ -349,7 +348,7 @@ const styles = StyleSheet.create({
   sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
   sheet: { backgroundColor: T.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 12, maxHeight: "80%" },
   goalRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  goalInput: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: T.teal, borderRadius: 8, color: T.ink, fontSize: 16, paddingHorizontal: 10, backgroundColor: T.canvas },
-  save: { minHeight: 48, borderRadius: 10, backgroundColor: T.amber, alignItems: "center", justifyContent: "center" },
-  saveText: { color: T.canvas, fontFamily: font.b, fontSize: 16 },
+  goalInput: { flex: 1, minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.09)", borderRadius: 8, color: T.ink, fontSize: 16, paddingHorizontal: 10, backgroundColor: T.canvas },
+  save: { height: 32, borderRadius: 16, backgroundColor: T.amber, alignItems: "center", justifyContent: "center" },
+  saveText: { color: "#1a1208", fontFamily: font.b, fontSize: 14 },
 });
