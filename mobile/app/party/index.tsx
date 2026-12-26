@@ -20,6 +20,8 @@ import { PhonePartyCard } from "../../src/PhonePartyCard";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { colors, font, type } from "../../src/theme";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
+import { HostReadinessBanner } from "../../src/HostReadinessBanner";
+import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 
 export default function PartyList() {
   if (isDesktopHostShell()) return <StarboardParties />;
@@ -43,6 +45,7 @@ function PhonePartyList() {
   const [picked, setPicked] = useState<{ t: TargetPick; label: string } | null>(null);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
+  const [readiness, setReadiness] = useState<HostReadiness | null>(null);
 
   const load = useCallback(async () => {
     const token = await getToken();
@@ -100,6 +103,12 @@ function PhonePartyList() {
   const desktopHost = isDesktopHostShell();
   const actions = partyActions(desktopHost);
   useEffect(() => {
+    if (!desktopHost || !signedIn) { setReadiness(null); return; }
+    api("/api/host/stacking").then((body) => {
+      setReadiness(body?.applicable ? classifyHostReadiness(body) : null);
+    }).catch(() => setReadiness(null));
+  }, [desktopHost, signedIn]);
+  useEffect(() => {
     if (desktopHost && createRequested === "1") {
       router.setParams({ create: "" });
       void openCreate();
@@ -117,6 +126,8 @@ function PhonePartyList() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.ink2} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
+        {desktopHost ? <HostReadinessBanner readiness={readiness} /> : null}
+
         {creating && actions.includes("create") ? (
           <GlassCard testID="create-panel" style={{ gap: 4 }}>
             <Text style={styles.h2}>New party</Text>

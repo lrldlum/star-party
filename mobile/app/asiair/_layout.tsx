@@ -23,7 +23,7 @@ export default function AsiairLayout() {
         headerLeft: () => <BackButton fallback={backFallback(route.name, route.params as Record<string, unknown> | undefined)} />,
       })}
     >
-      <Stack.Screen name="index" options={{ title: "Upload from ASIAIR", headerShown: !isDesktopHostShell() }} />
+      <Stack.Screen name="index" options={{ title: "Collect images from rig", headerShown: !isDesktopHostShell() }} />
       <Stack.Screen name="subs" options={{ title: "Subs" }} />
       <Stack.Screen name="transfer" options={{ title: "Upload progress" }} />
     </Stack>

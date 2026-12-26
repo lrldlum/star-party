@@ -9,9 +9,12 @@ import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLay
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { LiveDashboard } from "./starboard/LiveDashboard";
+import { chatAfterResize, chatDefaultOpen } from "./dashboardLayout";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
+import { useAsiair } from "./asiair/rn/controller";
+import { COLLECT_IMAGES_HOWTO, COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "./partyContribute";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
@@ -43,6 +46,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
+  const chatOpenRef = useRef(chatOpen);
+  chatOpenRef.current = chatOpen;
   const [listOpen, setListOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [box, setBox] = useState({ w: 1280, h: 800 });
@@ -50,6 +55,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [party, setParty] = useState<any>(null);
+  const [viewerId, setViewerId] = useState<number | string | null>(null);
+  const [partyBoard, setPartyBoard] = useState<{ display_name?: string; sub_count?: number }[]>([]);
+  const asiairState = useAsiair();
   const partyTicket = useRef(0);
   const [lookPreview, setLookPreview] = useState<string | null>(null);
   const [lookClose, setLookClose] = useState(0);
@@ -65,9 +73,18 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const revisionRef = useRef<number | null>(null);
   const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
   useEffect(() => {
-    const read = () => setBox({ w: window.innerWidth, h: window.innerHeight });
+    let lastWidth = window.innerWidth;
+    let autoClosedChat = false;
+    const read = () => {
+      setBox({ w: window.innerWidth, h: window.innerHeight });
+      if (window.innerWidth === lastWidth) return;
+      const next = chatAfterResize(lastWidth, window.innerWidth, chatOpenRef.current, autoClosedChat);
+      lastWidth = window.innerWidth;
+      autoClosedChat = next.autoClosed;
+      if (next.chatOpen !== chatOpenRef.current) setChatOpen(next.chatOpen);
+    };
     read();
-    if (window.innerWidth >= 800) setChatOpen(true);
+    if (chatDefaultOpen(window.innerWidth)) setChatOpen(true);
     window.addEventListener("resize", read);
     return () => window.removeEventListener("resize", read);
   }, []);
@@ -97,6 +114,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       const next = body.party || body;
       setParty(next);
       setMembers(next.members || []);
+      setViewerId(body?.viewer_id ?? next?.viewer_id ?? null);
+      setPartyBoard(Array.isArray(body?.leaderboard) ? body.leaderboard : []);
       const engine = next.stack?.engine_stack_id;
       if (engine) setStackId(String(engine));
       const codes = (next.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
@@ -386,6 +405,34 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   }
 
   const closed = party?.status === "closed" || party?.state === "ended";
+  const me = viewerId == null ? undefined : members.find((m: any) => String(m.id) === String(viewerId));
+  const myBoardCount = partyBoard.find((row) => row.display_name && me?.display_name && row.display_name === me.display_name)?.sub_count ?? null;
+  const isMember = !!party?.is_member;
+  const spectator = party?.my_role === "spectator";
+  const watchActive = asiairState.watch?.status === "watching" && asiairState.watch.partyId === String(partyId);
+  const warning = contributeWarning({
+    signedIn: !!party && party.viewer_signed_in !== false,
+    isMember,
+    spectator,
+    closed,
+    partyHasMySubs: partyHasMemberSubs(me as { last_sub_at?: string | null } | undefined, myBoardCount),
+    rigConnected: rigIsConnected(asiairState.phase, watchActive),
+  });
+  const canCollect = !!party && isMember && !spectator && !closed;
+  const collectHref = { pathname: "/asiair", params: { party: String(partyId), name: party?.stack?.name || party?.name || "Star Party stack" } } as const;
+  const contributeBlock = warning.show ? (
+    <div className="sb-contribute-warning" role="alert" data-testid="contribute-warning" aria-label={warning.title + ". " + warning.body}>
+      <strong data-testid="contribute-warning-title">{warning.title}</strong>
+      <p data-testid="contribute-warning-body">{warning.body}</p>
+      {canCollect && <Link className="sb-button sb-primary" href={collectHref} data-testid="collect-images">{COLLECT_IMAGES_LABEL}</Link>}
+      {canCollect && <p className="sb-contribute-howto" data-testid="collect-images-howto">{COLLECT_IMAGES_HOWTO}</p>}
+    </div>
+  ) : canCollect ? (
+    <div className="sb-contribute-cta">
+      <Link className="sb-button sb-primary" href={collectHref} data-testid="collect-images">{COLLECT_IMAGES_LABEL}</Link>
+      <span className="sb-contribute-howto" data-testid="collect-images-howto">{COLLECT_IMAGES_HOWTO}</span>
+    </div>
+  ) : null;
   const live = showLivePill(party);
   const canClose = !!party && !closed && (party.is_host || party.my_role === "co-host" || !!party.rights?.end);
   const machineHost = host && !!party?.is_host;
@@ -463,6 +510,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </div>
       )}
       {party?.frames_held_notice ? <p className="sb-held-notice" data-testid="frames-held-notice">{party.frames_held_notice}</p> : null}
+      {contributeBlock}
       {confirmClose && (
         <div className="sb-close-layer" data-testid="close-confirm">
           <div className="sb-close-dialog" role="dialog" aria-labelledby="close-title">

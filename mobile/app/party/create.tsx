@@ -1,15 +1,20 @@
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
 import { Text } from "react-native";
 import { api } from "../../src/api";
 import { browserFileForm } from "../../src/asiair/uploadQueue";
 import { parseRaDec } from "../../src/coords";
 import { isDesktopHostShell } from "../../src/hosting";
 import { cleanName, NAME_MAX } from "../../src/partyName";
-import { createParty, searchTargets } from "../../src/parties";
+import { createParty } from "../../src/parties";
 import type { PartyVisibility, TargetCard, TargetPick } from "../../src/parties";
+import { locationSectionState, observingLocationFromUser, radiusSliderState } from "../../src/createPartyLocation";
+import { TargetCatalogPicker } from "../../src/TargetCatalogPicker";
+import { applyCatalogSelection } from "../../src/targetSelection";
+import type { ImagingTarget } from "../../src/imagingCatalog";
 import { distanceBands, message, SaveObservingLocation, TargetIllustration, usePartyResource } from "../../src/starboardParties";
+import { HostReadinessCallout } from "../../src/HostReadinessBanner";
+import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 
 const visibilityOptions = [
   { value: "public", title: "Public", detail: "Discoverable by any user" },
@@ -23,7 +28,12 @@ const radiusChoices = [0, ...distanceBands];
 type SavedRig = { id: number; name: string; is_default: boolean; computed: { label: string } };
 const loadSetup = async () => {
   const [{ user }, { rigs }] = await Promise.all([api("/api/me"), api("/api/me/rigs")]);
-  return { hasLocation: user.latitude != null && user.longitude != null, rigs: rigs as SavedRig[] };
+  return { location: observingLocationFromUser(user), rigs: rigs as SavedRig[] };
+};
+const loadReadiness = async () => {
+  const body = await api("/api/host/stacking");
+  if (!body?.applicable) return null;
+  return classifyHostReadiness(body) as HostReadiness;
 };
 
 function CreateParty() {
@@ -37,7 +47,6 @@ function CreateParty() {
   const [rigId, setRigId] = useState("");
   const [visibility, setVisibility] = useState<PartyVisibility>("public");
   const [approval, setApproval] = useState(false);
-  const [query, setQuery] = useState("");
   const [results, setResults] = useState<TargetCard[] | null>(null);
   const [picked, setPicked] = useState<TargetCard | null>(null);
   const [manual, setManual] = useState("");
@@ -55,11 +64,14 @@ function CreateParty() {
     if (!presetName || !Number.isFinite(presetRa) || !Number.isFinite(presetDec)) return;
     setPicked({ name: presetName, designation: presetName, aliases: [], common_name: null, ra: presetRa, dec: presetDec, type: null, size_arcmin: null, source: "catalog" });
   }, [preset.name, preset.ra, preset.dec]);
+  const readiness = usePartyResource(loadReadiness);
 
-  const canSetRadius = visibility === "public" && setup.data?.hasLocation;
-  const selectedRadius = canSetRadius ? radiusChoices[radius] : 0;
+  const locationUi = locationSectionState(setup);
+  const slider = radiusSliderState({ visibility, setup, radiusIndex: radius, radiusChoices });
+  const selectedRadius = slider.enabled ? slider.miles : 0;
   const rigName = setup.data?.rigs.find((rig) => String(rig.id) === rigId)?.name;
-  const radiusLabel = selectedRadius ? `${selectedRadius} mi` : "Any distance";
+  const radiusLabel = slider.label;
+  const selectedCatalogId = picked?.designation?.replace(/\s+/g, "") ?? null;
 
   function go(next: number) {
     setError("");
@@ -89,14 +101,13 @@ function CreateParty() {
     }
   }
 
-  async function search(event: FormEvent) {
-    event.preventDefault();
-    setResults(null);
+  function pickCatalogTarget(item: ImagingTarget) {
+    const next = applyCatalogSelection(item);
+    setPicked(next.picked);
+    setManual(next.manual);
+    setRa(next.ra);
+    setDec(next.dec);
     setError("");
-    setSearching(true);
-    try { setResults(await searchTargets(query)); }
-    catch (err) { setError(message(err, "Could not search the catalog.")); }
-    finally { setSearching(false); }
   }
 
   function useTarget() {
@@ -135,6 +146,7 @@ function CreateParty() {
 
   return <main className="sb-page sb-party-page" data-testid="starboard-create">
     <header><h1>Create a Star Party</h1><p>Set up a collaborative imaging session.</p></header>
+    <HostReadinessCallout readiness={readiness.data ?? null} />
     <ol className="sb-steps" aria-label="Setup progress">{steps.map((label, index) =>
       <li key={label} aria-current={step === index ? "step" : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
     <div className="sb-create-grid">
@@ -152,13 +164,17 @@ function CreateParty() {
           <label className="sb-check"><input type="checkbox" disabled={visibility === "invite"} checked={visibility === "invite" || approval} onChange={(event) => setApproval(event.target.checked)} /> Require host approval</label>
         </>}
         {step === 1 && <>
-          <form onSubmit={search} className="sb-inline-form">
-            <label>Search the target catalog<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="IC 1396, Elephant's Trunk, Sh2-131" /></label>
-            <button className="sb-button" disabled={searching || !query.trim()}>Search</button>
-          </form>
-          {searching && <p role="status">Searching targets…</p>}
-          {results?.length === 0 && <p role="status">Nothing in the catalog under that name. Enter a name with RA and Dec below, or use a plate-solved sub.</p>}
-          {results && results.length > 0 && <fieldset><legend>Catalog results</legend>
+          <p>Pick a target visually, search the target catalog, or type a custom name and coordinates.</p>
+          <TargetCatalogPicker
+            latitude={setup.data?.location?.latitude}
+            longitude={setup.data?.location?.longitude}
+            locationReady={!!setup.data?.location}
+            selectedId={selectedCatalogId}
+            onPick={pickCatalogTarget}
+            onLocationSaved={setup.refresh}
+          />
+          {searching && <p role="status">Reading the plate-solved sub…</p>}
+          {results && results.length > 0 && <fieldset><legend>Target from plate-solved sub</legend>
             {results.map((item) => <label className="sb-radio-card sb-catalog-result" key={`${item.designation ?? item.name}-${item.ra}`}>
               <input type="radio" name="target" checked={picked === item} onChange={() => setPicked(item)} />
               <TargetIllustration name={item.designation || item.name} />
@@ -173,6 +189,7 @@ function CreateParty() {
             <label>Right ascension<input value={ra} onChange={(event) => { setPicked(null); setRa(event.target.value); }} placeholder="83.82 or 05h35m17s" /></label>
             <label>Declination<input value={dec} onChange={(event) => { setPicked(null); setDec(event.target.value); }} placeholder="−5.39" /></label>
           </div>
+          {picked && <p role="status" data-testid="selected-target">Selected {picked.name} · RA {picked.ra.toFixed(2)}° · Dec {picked.dec.toFixed(2)}°</p>}
           <p>Leave the target blank to start with an open ballot.</p>
         </>}
         {step === 2 && <>
@@ -200,6 +217,7 @@ function CreateParty() {
           <dt>Wrong-target check</dt><dd>Lights must be centered within about half the reference rig’s field of view, plus a small margin. A frame of a different object is rejected and not stacked. A mosaic panel is flagged. A light with no coordinates is stacked and marked with a warning.</dd>
           <dt>Voting</dt><dd>{voting ? "Open a ballot" : "Start imaging"}</dd>
           <dt>Discovery radius</dt><dd>{visibility === "public" ? radiusLabel : "Invite access"}</dd>
+          <dt>Observing location</dt><dd>{locationUi.kind === "saved" ? locationUi.detail : locationUi.kind === "missing" ? "Not saved" : locationUi.detail}</dd>
           <dt>Reference rig</dt><dd>{rigName || "Active rig when available"}</dd>
         </dl>}
         {error && <p role="alert">{error}</p>}
@@ -208,21 +226,39 @@ function CreateParty() {
         <section className="sb-party-panel">
           <h2>Geographic radius</h2>
           <p>Set the maximum distance for public discovery. Invite access follows party visibility.</p>
-          <label className="sb-radius-label" htmlFor="sb-radius">Discovery radius <output htmlFor="sb-radius">{radiusLabel}</output></label>
-          <input id="sb-radius" type="range" min={0} max={radiusChoices.length - 1} step={1}
-            value={canSetRadius ? radius : 0} disabled={!canSetRadius} aria-valuetext={radiusLabel}
-            onChange={(event) => setRadius(Number(event.target.value))} />
-          <div className="sb-radius-ticks" aria-hidden="true">{radiusChoices.map((miles) => <span key={miles}>{miles || "Any"}</span>)}</div>
-          {visibility === "public" && (setup.error ? <><p role="alert">{setup.error}</p><button className="sb-button" onClick={setup.refresh}>Retry</button></> :
-            !setup.data ? <p role="status">Checking saved observing location…</p> :
-              !setup.data.hasLocation && <SaveObservingLocation onSaved={setup.refresh} />)}
+          <div className={slider.enabled ? "sb-radius-block" : "sb-radius-block is-disabled"}>
+            <label className="sb-radius-label" htmlFor="sb-radius">Discovery radius <output htmlFor="sb-radius">{radiusLabel}</output></label>
+            <input id="sb-radius" type="range" min={0} max={radiusChoices.length - 1} step={1}
+              value={slider.value} disabled={!slider.enabled} aria-valuetext={radiusLabel}
+              aria-disabled={!slider.enabled} aria-describedby={slider.disabledReason ? "sb-radius-reason" : undefined}
+              onInput={(event) => setRadius(Number(event.currentTarget.value))}
+              onChange={(event) => setRadius(Number(event.currentTarget.value))} />
+            <div className="sb-radius-ticks" aria-hidden="true">{radiusChoices.map((miles) => <span key={miles}>{miles ? miles + " mi" : "Any"}</span>)}</div>
+          </div>
+          {slider.disabledReason && <p id="sb-radius-reason" className="sb-radius-reason" role="status">{slider.disabledReason}</p>}
+          <div className="sb-observing-location" data-testid="create-observing-location">
+            <h3>{locationUi.heading}</h3>
+            {locationUi.kind === "error" ? <>
+              <p role="alert">{locationUi.detail}</p>
+              <button className="sb-button" type="button" onClick={setup.refresh}>Retry</button>
+            </> : locationUi.kind === "loading" ? <p role="status">{locationUi.detail}</p> : locationUi.kind === "saved" ? <>
+              <p>{locationUi.detail}</p>
+              <SaveObservingLocation key={`${setup.data?.location?.latitude},${setup.data?.location?.longitude}`}
+                onSaved={setup.refresh} initialLatitude={setup.data?.location?.latitude}
+                initialLongitude={setup.data?.location?.longitude} summary={locationUi.changeLabel} submitLabel="Update location" />
+            </> : <>
+              <p>{locationUi.detail}</p>
+              <SaveObservingLocation onSaved={setup.refresh} startOpen />
+            </>}
+          </div>
         </section>
         <section className="sb-party-panel">
           <h2>Setup summary</h2>
           <dl className="sb-summary">
             <dt>Participants</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
-            <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? "Manual coordinates" : "To be selected")}</dd>
+            <dt>Target</dt><dd>{target.name || picked?.name || (target.ra !== undefined ? "Manual coordinates" : "To be selected")}</dd>
             <dt>Equipment</dt><dd>{rigName || "Active rig when available"}</dd>
+            <dt>Observing location</dt><dd>{locationUi.kind === "saved" ? locationUi.detail : locationUi.kind === "missing" ? "Not saved" : locationUi.detail}</dd>
           </dl>
         </section>
       </aside>

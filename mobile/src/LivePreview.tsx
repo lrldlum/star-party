@@ -28,7 +28,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
   const skipped = skippedCalibrationLines(stack?.calibration_state, stack?.me ?? null);
   const cleared = stack?.calibration_state?.frames_cleared ? recalibrationOffer(stack.calibration_state, stack?.me ?? null).text : null;
 
-  let empty = "Waiting for the first sub. Use Upload from ASIAIR to start the live stack.";
+  let empty = "Waiting for the first sub. Start imaging on your rig first, then collect images from your rig.";
   if (received > 0) empty = `Stacking first subs… (${received} received)`;
   else if (job && s.progress && !s.progress.done) {
     const now = activityLines(s.transfer, s.upload);

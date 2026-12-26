@@ -1,5 +1,8 @@
 import { Link, useRouter } from "expo-router";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "./api";
+import { HostReadinessCallout } from "./HostReadinessBanner";
+import { classifyHostReadiness, type HostReadiness } from "./hostReadiness";
 import { listJoinable, listMyParties, listOpenParties, type PartySummary } from "./parties";
 import { partyTitle } from "./partyUtils";
 import { assetRoot, targetArtwork } from "./starboardCatalog";
@@ -91,6 +94,15 @@ export function StarboardParties() {
   const mine = data.data?.mine || [];
   const open = data.data?.open || [];
   const empty = !!data.data && !mine.length && !open.length;
+  // #104 host GPU readiness, moved here because the desktop shell renders this list instead of /party/index.
+  const [readiness, setReadiness] = useState<HostReadiness | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/host/stacking").then((body) => {
+      if (!cancelled) setReadiness(body?.applicable ? classifyHostReadiness(body) : null);
+    }).catch(() => { if (!cancelled) setReadiness(null); });
+    return () => { cancelled = true; };
+  }, []);
 
   return (
     <main className="sb-page sb-party-page sb-wave2" data-testid="starboard-parties">
@@ -104,6 +116,7 @@ export function StarboardParties() {
           <Link href="/party/join" asChild><a className="sb-button sb-secondary">Discover & Join</a></Link>
         </div>
       </header>
+      <HostReadinessCallout readiness={readiness} />
       {data.error ? <p role="alert">{data.error}</p> : null}
       {!data.data && !data.error ? <p role="status">Loading parties…</p> : null}
       {mine.length ? <section>

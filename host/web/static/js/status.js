@@ -31,6 +31,18 @@ export function renderHeader(status) {
     show(reason, false);
   }
 
+  const ready = status.readiness || {};
+  const warn = byId("host-readiness-warning");
+  if (warn) {
+    if (ready.show_warning) {
+      warn.textContent = [ready.title || "Host readiness", ready.body || ""].filter(Boolean).join(" — ");
+      show(warn, true);
+    } else {
+      warn.textContent = "";
+      show(warn, false);
+    }
+  }
+
   const storage = status.storage || {};
   const cap = Number(storage.cap_bytes) || 0;
   const used = Number(storage.used_bytes) || 0;

@@ -253,6 +253,23 @@ def health():
         db.close()
 
 
+@app.get("/api/host/stacking")
+def host_stacking(request: Request):
+    """CUDA/CuPy/Metal stacking readiness for the desktop host create/start flow."""
+    db = session()
+    try:
+        resolve_user(db, request)
+    finally:
+        db.close()
+    from .stacking_readiness import probe_stacking_readiness
+
+    body = probe_stacking_readiness()
+    host_mode = os.environ.get("HOST_MODE") == "1"
+    body["host_mode"] = host_mode
+    body["applicable"] = host_mode
+    return body
+
+
 @app.post("/api/auth/signup")
 def signup(body: SignupBody, response: Response):
     if not body.share_consent:
