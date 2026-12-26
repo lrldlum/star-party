@@ -9,6 +9,7 @@ import { scrollChatList, visibleChatBody } from "../chatDisplay";
 import { lastRejectLine } from "../rejectReasons";
 import { filterDisplayName, formatExposureHours, uiLabel } from "../plainLanguage";
 import { LIVE_STACK_EXPLAINER } from "../targetBlurb";
+import { scoreForMember, sessionScoreLine, type SessionScore } from "../lifetime";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
@@ -56,6 +57,7 @@ export function LiveDashboard({
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
   gear, more, stackHint, plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
   targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER,
+  gear, more, stackHint, scores,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -87,6 +89,7 @@ export function LiveDashboard({
   onTogglePlainLanguage?: (on: boolean) => void;
   targetBlurb?: string | null;
   liveExplainer?: string;
+  scores?: SessionScore[] | null;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -95,6 +98,7 @@ export function LiveDashboard({
   const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
   const sessionData = sessionDataLabel(view.storage.usedGb, view.storage.line, live);
   const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
+  const myScore = scores?.find((row) => row.is_you) || null;
 
   return (
     <div className="sb-concept" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat}>
@@ -174,13 +178,16 @@ export function LiveDashboard({
           <table>
             <thead><tr><th>{uiLabel("rigLocation", plainLanguage)}</th><th>Status</th><th>{uiLabel("currentExposure", plainLanguage)}</th><th>{uiLabel("integration", plainLanguage)}</th></tr></thead>
             <tbody>
-              {view.rigs.map((rig) => (
+              {view.rigs.map((rig) => {
+                const score = scoreForMember(scores, rig.memberId);
+                return (
                 <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
                   <td>
                     <span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span>
                     <span className="sb-rig-copy">
                       <strong>{rig.name}</strong>
                       {rig.host ? <small>Host</small> : null}
+                      {score ? <small data-testid={`rig-score-${rig.name}`}>{sessionScoreLine(score)}</small> : null}
                       <span className="sb-contrib-health">
                         <span data-testid={`frames-${rig.name}`}>{rig.framesText}</span>
                         <span aria-hidden="true">·</span>
@@ -195,7 +202,8 @@ export function LiveDashboard({
                   <td>{plainLanguage ? plainExposure(rig.exposureLine) : rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
                   <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{plainLanguage ? hoursText(Number(rig.hoursAcc) || 0, true) : rig.integrationText}</span></span></td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -219,7 +227,10 @@ export function LiveDashboard({
         </details>
         <details className="sb-concept-pop">
           <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
-          <div data-testid="live-more-menu">{more}</div>
+          <div data-testid="live-more-menu">
+            <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
+            {more}
+          </div>
         </details>
       </footer>
     </div>

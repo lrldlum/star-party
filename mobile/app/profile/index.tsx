@@ -12,6 +12,8 @@ import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { presentDrives } from "../../src/asiair/sessionPick";
 import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
 import { BortleEditor } from "../../src/BortleEditor";
+import { LifetimeCard } from "../../src/LifetimeCard";
+import { asLifetime, type LifetimeStats } from "../../src/lifetime";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 import { NightModeToggle } from "../../src/NightMode";
@@ -19,13 +21,18 @@ import { NightModeToggle } from "../../src/NightMode";
 function Profile() {
   const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
   const [me, setMe] = useState<any>(null);
+  const [lifetime, setLifetime] = useState<LifetimeStats | null>(null);
   const [error, setError] = useState("");
   const a = useAsiair();
 
   const load = useCallback(async () => {
     try {
       setRigs((await api("/api/me/rigs")).rigs || []);
-      api("/api/me").then((m) => setMe(m?.user ? { ...m.user, name: m.user.display_name || "You" } : null)).catch(() => {});
+      api("/api/me").then((m) => {
+        setMe(m?.user ? { ...m.user, name: m.user.display_name || "You" } : null);
+        if (m?.lifetime) setLifetime(asLifetime(m.lifetime));
+      }).catch(() => {});
+      api("/api/me/lifetime").then((body) => setLifetime(asLifetime(body))).catch(() => {});
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load your rigs.");
@@ -88,6 +95,7 @@ function Profile() {
           </View>
         </View>
       ) : null}
+      {me ? <LifetimeCard stats={lifetime} /> : null}
       {me ? <BortleEditor user={me} onChange={(u) => setMe({ ...u, name: u.display_name || me.name })} /> : null}
       <View style={s.head}>
         <Text style={s.section}>Rigs{rigs.length ? ` · ${rigs.length}` : ""}</Text>

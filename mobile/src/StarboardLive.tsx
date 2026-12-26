@@ -9,6 +9,7 @@ import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLay
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { SPECTATOR_COPY, SPECTATOR_REVOKE, spectatorWatchUrl, type SpectatorLinkStatus } from "./spectatorLink";
+import type { SessionScore } from "./lifetime";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { usePlainLanguage } from "./usePlainLanguage";
 import { targetBlurb } from "./targetBlurb";
@@ -84,6 +85,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [diskFree, setDiskFree] = useState<number | null>(null);
   const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [scores, setScores] = useState<SessionScore[]>([]);
   const imageUrlRef = useRef<string | null>(null);
   const revisionRef = useRef<number | null>(null);
   const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
@@ -133,6 +135,16 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     const timer = setInterval(() => void loadParty(), 10000);
     return () => clearInterval(timer);
   }, [loadParty]);
+
+  useEffect(() => {
+    let stop = false;
+    const loadScores = () => api(`/api/parties/${encodeURIComponent(partyId)}/leaderboard`).then((body) => {
+      if (!stop) setScores(Array.isArray(body?.rows) ? body.rows : []);
+    }).catch(() => { if (!stop) setScores([]); });
+    void loadScores();
+    const timer = setInterval(() => void loadScores(), 15000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [partyId]);
 
   useEffect(() => {
     if (tab !== "timeline") return undefined;
@@ -614,8 +626,10 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           onTogglePlainLanguage={plain.setEnabled}
           targetBlurb={showSpectatorGuide ? guide.blurb : null}
           liveExplainer={guide.explainer}
+          scores={scores}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
+            <Link href={`/party/leaderboard?party=${encodeURIComponent(partyId)}`}>Leaderboard</Link>
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
             {myRigs.length ? myRigs.map((rig) => {
               const saved = (telemetry?.filter_goals || []).find((row) => String(row.rig_id) === String(rig.id))?.goals || {};

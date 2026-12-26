@@ -97,6 +97,7 @@ export type TelemetryPayload = {
 
 export type DashRig = {
   id: string;
+  memberId: string;
   name: string;
   host: boolean;
   status: RigStatus;
@@ -454,6 +455,7 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
       : `${hours.toFixed(1)} hr`;
     return {
       id: String(row.rig_id || row.member_id || row.name || ""),
+      memberId: String(row.member_id || ""),
       name: rigTitle(row),
       host: !!row.host,
       status,
