@@ -220,10 +220,10 @@ POSTGRES_MIGRATIONS = (
     "006_filter_goals.sql",
     "007_rig_filter_goals.sql",
     "008_cohost_failover.sql",
-    "008_mobile_2p_host.sql",
-    "009_ecosystem_onboarding.sql",
-    "008_spectator_link.sql",
-    "009_club_nights_rsvp_push.sql",
+    "009_mobile_2p_host.sql",
+    "010_ecosystem_onboarding.sql",
+    "011_spectator_link.sql",
+    "012_club_nights_rsvp_push.sql",
 )
 
 

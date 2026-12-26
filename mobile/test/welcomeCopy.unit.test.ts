@@ -9,9 +9,9 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 test("Welcome copy lists supported gear instead of ASIAIR-only wording", () => {
   assert.equal(
     WELCOME_WORKS_WITH,
-    "Works with: ASIAIR, Seestar, N.I.N.A., APT, StellarMate, StellaVita, EAGLE/PLAY, and FITS/XISF/TIFF subs",
+    "Works with: ASIAIR, N.I.N.A., APT, StellarMate, StellaVita, EAGLE/PLAY, and FITS/XISF/TIFF subs",
   );
-  assert.match(WELCOME_WORKS_WITH, /Seestar/);
+  assert.doesNotMatch(WELCOME_WORKS_WITH, /seestar/i);
   assert.match(WELCOME_WORKS_WITH, /N\.I\.N\.A\./);
   assert.match(WELCOME_WORKS_WITH, /FITS\/XISF\/TIFF/);
   assert.doesNotMatch(WELCOME_LEDE, /ASIAIR/);

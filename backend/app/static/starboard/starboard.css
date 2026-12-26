@@ -1534,6 +1534,8 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   }
   .sb-topnav-items a { position: relative; }
   .sb-topnav-items svg { width: 1.6em; height: 1.6em; }
+}
+
 /* Epic Home + Login: full-bleed dark sky, brand hero, glass auth card. */
 .sb-home-login {
   --sb-primary: #62D6BE;
