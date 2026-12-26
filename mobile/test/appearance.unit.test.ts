@@ -83,6 +83,13 @@ test("Live canvas stays #03060a in Light Mode", () => {
   assert.match(css, /data-theme="light"/);
   assert.match(css, /prefers-color-scheme: light/);
   assert.match(css, /html\.night/);
+  assert.match(css, /\.sb-party-card/);
+  assert.match(css, /\.sb-concept-chat/);
+  assert.doesNotMatch(css, /\[data-testid="starboard-live"\]/);
+  assert.doesNotMatch(css, /\[data-testid="live-dashboard"\]/);
+  const dash = fs.readFileSync(path.join(HERE, "../src/DashboardPanel.tsx"), "utf8");
+  assert.match(dash, /LIVE_CANVAS/);
+  assert.doesNotMatch(dash, /#07111B/);
   const preview = fs.readFileSync(path.join(HERE, "../src/LivePreview.tsx"), "utf8");
   assert.match(preview, /#03060a/);
   const zoom = fs.readFileSync(path.join(HERE, "../src/ZoomableLiveImage.tsx"), "utf8");

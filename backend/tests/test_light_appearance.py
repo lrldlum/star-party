@@ -19,6 +19,12 @@ def test_light_overrides_css_braces_are_balanced() -> None:
     assert "#C86A12" in text
     assert "#03060a" in text
     assert "html.night" in text
+    assert ".sb-party-card" in text
+    assert ".sb-concept-chat" in text
+    assert '[data-testid="live-stage"]' in text
+    # The live page chrome must not be forced to the canvas black.
+    assert '[data-testid="starboard-live"]' not in text
+    assert '[data-testid="live-dashboard"]' not in text
 
 
 def test_desktop_shell_loads_light_overrides() -> None:

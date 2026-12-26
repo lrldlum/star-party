@@ -156,21 +156,22 @@ html.light-mode:not(.night) .sb-settings-card {
   background: #FFFFFF;
 }
 
-/* Live Star Party + Gallery / Masters canvases stay pure dark in Light Mode. */
-html[data-theme="light"]:not(.night) .sb-live,
-html[data-theme="light"]:not(.night) .sb-live-fill,
-html[data-theme="light"]:not(.night) [data-testid="starboard-live"],
-html[data-theme="light"]:not(.night) [data-testid="live-dashboard"],
+/* Live Star Party + Gallery / Masters canvases stay pure dark in Light Mode.
+   Surrounding chrome, HUD, and inspector switch to light frosted glass. */
 html[data-theme="light"]:not(.night) [data-testid="live-stage"],
 html[data-theme="light"]:not(.night) [data-testid="live-preview"],
 html[data-theme="light"]:not(.night) [data-testid="live-image"],
 html[data-theme="light"]:not(.night) [data-testid="fullscreen-live"],
 html[data-theme="light"]:not(.night) [data-testid="live-open-fullscreen"],
-html.light-mode:not(.night) .sb-live,
-html.light-mode:not(.night) [data-testid="starboard-live"],
+html[data-theme="light"]:not(.night) .sb-concept-viewport,
+html[data-theme="light"]:not(.night) .sb-concept-image,
+html[data-theme="light"]:not(.night) .sb-live-stage,
 html.light-mode:not(.night) [data-testid="live-stage"],
 html.light-mode:not(.night) [data-testid="live-preview"],
-html.light-mode:not(.night) [data-testid="fullscreen-live"] {
+html.light-mode:not(.night) [data-testid="fullscreen-live"],
+html.light-mode:not(.night) .sb-concept-viewport,
+html.light-mode:not(.night) .sb-concept-image,
+html.light-mode:not(.night) .sb-live-stage {
   background: #03060a !important;
   color: #F5F5F7;
 }
@@ -440,4 +441,224 @@ html[data-theme="light"]:not(.night) #stack-hero,
 html[data-theme="light"]:not(.night) .viewer,
 html[data-theme="light"]:not(.red) .stage {
   background: #03060a;
+}
+
+/* Browse / Equipment / Library cards stay light with dark ink. Artwork stays photographic. */
+html[data-theme="light"]:not(.night) .sb-wave2,
+html.light-mode:not(.night) .sb-wave2 {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-wave2 h1,
+html[data-theme="light"]:not(.night) .sb-wave2 h2,
+html.light-mode:not(.night) .sb-wave2 h1,
+html.light-mode:not(.night) .sb-wave2 h2 {
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-wave2 p,
+html[data-theme="light"]:not(.night) .sb-party-card-meta,
+html.light-mode:not(.night) .sb-wave2 p,
+html.light-mode:not(.night) .sb-party-card-meta {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.night) .sb-party-card,
+html[data-theme="light"]:not(.night) .sb-library-card,
+html[data-theme="light"]:not(.night) .sb-cal-card,
+html[data-theme="light"]:not(.night) .sb-rig-health,
+html[data-theme="light"]:not(.night) .sb-empty-card,
+html[data-theme="light"]:not(.night) .sb-equipment-connect,
+html.light-mode:not(.night) .sb-party-card,
+html.light-mode:not(.night) .sb-library-card,
+html.light-mode:not(.night) .sb-cal-card,
+html.light-mode:not(.night) .sb-rig-health,
+html.light-mode:not(.night) .sb-empty-card,
+html.light-mode:not(.night) .sb-equipment-connect {
+  background: #FFFFFF;
+  border-color: rgba(60, 60, 67, .14);
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-party-card h2,
+html[data-theme="light"]:not(.night) .sb-cal-card,
+html[data-theme="light"]:not(.night) .sb-cal-card dd,
+html[data-theme="light"]:not(.night) .sb-rig-health h2,
+html[data-theme="light"]:not(.night) .sb-ready-list,
+html.light-mode:not(.night) .sb-party-card h2,
+html.light-mode:not(.night) .sb-cal-card dd {
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-cal-card dt,
+html.light-mode:not(.night) .sb-cal-card dt {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.night) .sb-party-progress i,
+html.light-mode:not(.night) .sb-party-progress i {
+  background: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .sb-party-progress i::before,
+html.light-mode:not(.night) .sb-party-progress i::before {
+  background: #0F766E;
+}
+
+html[data-theme="light"]:not(.night) .sb-equipment input,
+html.light-mode:not(.night) .sb-equipment input {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(60, 60, 67, .14);
+}
+
+html[data-theme="light"]:not(.night) .sb-equipment .sb-cal-saved,
+html[data-theme="light"]:not(.night) .sb-equipment [data-testid="calibration-saved-status"],
+html.light-mode:not(.night) .sb-equipment .sb-cal-saved {
+  color: #1F9D4D;
+}
+
+html[data-theme="light"]:not(.night) .sb-status-offline,
+html[data-theme="light"]:not(.night) .sb-status-idle,
+html.light-mode:not(.night) .sb-status-offline {
+  color: #1D1D1F;
+  background: rgba(15, 18, 24, .08);
+}
+
+/* Observatory Glass: light frosted HUD around a true-black stack canvas. */
+html[data-theme="light"]:not(.night) .sb-page.sb-live-fill:not(.sb-frames-fill),
+html.light-mode:not(.night) .sb-page.sb-live-fill:not(.sb-frames-fill) {
+  background: #F2F2F7 !important;
+  background-image: none !important;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-concept,
+html.light-mode:not(.night) .sb-concept {
+  --teal: #0F766E;
+  --amber: #C86A12;
+  --canvas: #F2F2F7;
+  --surface: rgba(248, 248, 250, .88);
+  --raised: #FFFFFF;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-title p,
+html[data-theme="light"]:not(.night) .sb-concept-statbox span,
+html[data-theme="light"]:not(.night) .sb-concept-contrib th,
+html[data-theme="light"]:not(.night) .sb-concept-session em,
+html[data-theme="light"]:not(.night) .sb-contrib-health,
+html.light-mode:not(.night) .sb-concept-title p {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.night) .sb-concept h3,
+html[data-theme="light"]:not(.night) .sb-concept-title h2,
+html.light-mode:not(.night) .sb-concept h3 {
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-statbox,
+html[data-theme="light"]:not(.night) .sb-concept-filters,
+html[data-theme="light"]:not(.night) .sb-concept-session,
+html[data-theme="light"]:not(.night) .sb-concept-contrib,
+html[data-theme="light"]:not(.night) .sb-concept-chat,
+html.light-mode:not(.night) .sb-concept-statbox,
+html.light-mode:not(.night) .sb-concept-filters,
+html.light-mode:not(.night) .sb-concept-session,
+html.light-mode:not(.night) .sb-concept-contrib,
+html.light-mode:not(.night) .sb-concept-chat {
+  background: rgba(248, 248, 250, .88);
+  border-color: rgba(0, 0, 0, .08);
+  box-shadow: none;
+  color: #1D1D1F;
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(32px) saturate(180%);
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-image,
+html.light-mode:not(.night) .sb-concept-image {
+  border-color: rgba(0, 0, 0, .08);
+  box-shadow: none;
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-viewport img,
+html.light-mode:not(.night) .sb-concept-viewport img {
+  background: #03060a;
+}
+
+html[data-theme="light"]:not(.night) .sb-rig-thumb,
+html.light-mode:not(.night) .sb-rig-thumb {
+  background: #F2F2F7;
+  border-color: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-contrib small,
+html.light-mode:not(.night) .sb-concept-contrib small {
+  color: #0F766E;
+}
+
+html[data-theme="light"]:not(.night) .sb-live-more-panel,
+html.light-mode:not(.night) .sb-live-more-panel {
+  background: rgba(248, 248, 250, .92);
+  color: #1D1D1F;
+  border: 1px solid rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .sb-settings-row,
+html.light-mode:not(.night) .sb-settings-row {
+  flex-wrap: wrap;
+}
+
+html[data-theme="light"]:not(.night) .sb-appearance-seg,
+html.light-mode:not(.night) .sb-appearance-seg {
+  max-width: 100%;
+  flex: none;
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-bar > button:not(.sb-concept-start),
+html[data-theme="light"]:not(.night) .sb-concept-bar button,
+html[data-theme="light"]:not(.night) .sb-concept-bar summary,
+html[data-theme="light"]:not(.night) .sb-concept-link,
+html[data-theme="light"]:not(.night) .sb-concept-pop > div,
+html.light-mode:not(.night) .sb-concept-bar > button:not(.sb-concept-start),
+html.light-mode:not(.night) .sb-concept-bar button,
+html.light-mode:not(.night) .sb-concept-bar summary,
+html.light-mode:not(.night) .sb-concept-link,
+html.light-mode:not(.night) .sb-concept-pop > div {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border: 1px solid rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-start,
+html[data-theme="light"]:not(.night) .sb-concept-bar > .sb-concept-start,
+html.light-mode:not(.night) .sb-concept-start {
+  background: #E8923F;
+  color: #1a1208;
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-chat input,
+html.light-mode:not(.night) .sb-concept-chat input {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(60, 60, 67, .14);
+}
+
+html[data-theme="light"]:not(.night) .sb-concept-chat time,
+html.light-mode:not(.night) .sb-concept-chat time {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.night) .sb-party-cal,
+html.light-mode:not(.night) .sb-party-cal {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(60, 60, 67, .14);
+}
+
+html[data-theme="light"]:not(.night) [data-testid="contribute-warning-title"],
+html.light-mode:not(.night) [data-testid="contribute-warning-title"] {
+  color: #C86A12 !important;
 }

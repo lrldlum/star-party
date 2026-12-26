@@ -70,6 +70,7 @@ import { COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConne
 import { UncalibratedBadge, UncalibratedHelp } from "../../src/UncalibratedHelp";
 import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
 import { themedSheet } from "../../src/themedStyles";
+import { useAppearance } from "../../src/Appearance";
 
 const POLL_MS = 3000;
 
@@ -102,6 +103,8 @@ function PhonePartyRoom() {
   const bpad = useBottomPad();
   const asiairState = useAsiair();
   const reconnecting = useReconnecting();
+  const { resolved } = useAppearance();
+  const statusBar = resolved === "light" ? "dark" : "light";
 
   const roomRef = useRef<RoomState>(initialRoom());
   const [room, setRoom] = useState<RoomState>(roomRef.current);
@@ -432,7 +435,7 @@ function PhonePartyRoom() {
   if (!data) {
     return (
       <View style={[styles.screen, { paddingTop: ins.top + 4, paddingLeft: Math.max(12, ins.left), paddingRight: Math.max(12, ins.right) }]}>
-        <StatusBar style="light" />
+        <StatusBar style={statusBar} />
         <View style={styles.loadingBar}>
           <BackButton fallback="/party" variant="pill" />
           <Text style={styles.loadingText} numberOfLines={2}>{reconnecting ? RECONNECTING_TEXT : error || "Opening the room…"}</Text>
@@ -680,7 +683,7 @@ function PhonePartyRoom() {
   const integrationLine = dashView.empty ? "—" : formatExposureHours(dashView.integrationHours, plain.enabled);
   return (
     <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
-      <StatusBar style="light" />
+      <StatusBar style={dash && resolved === "light" ? "dark" : "light"} />
       {dash ? (
         <>
         <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36 }} testID="live-dashboard-scroll">
@@ -747,7 +750,7 @@ function PhonePartyRoom() {
             </>
           )}
         </ScrollView>
-        <View style={{ backgroundColor: "#07111B" }}>
+        <View style={{ backgroundColor: colors.bg }}>
           <LiveTabs tab={liveTab} onChange={setLiveTab} />
           <PhoneTabBar force />
         </View>
@@ -1030,7 +1033,7 @@ const styles = themedSheet(() => ({
   calWarn: { color: colors.warn, backgroundColor: colors.warnBg },
   calMuted: { color: colors.ink3, backgroundColor: colors.surf2 },
   screen: { flex: 1, backgroundColor: colors.bg },
-  dashKicker: { color: "#D5DEEA", fontFamily: font.b, fontSize: 12, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
+  dashKicker: { color: colors.ink2, fontFamily: font.b, fontSize: 12, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
   dashTitle: { color: colors.ink, fontFamily: font.xb, fontSize: 30, lineHeight: 36, marginTop: 2 },
   loadingBar: { flexDirection: "row", alignItems: "center", gap: 10, height: 44 },
   loadingText: { color: colors.ink2, fontSize: 14, fontFamily: font.m, flex: 1 },

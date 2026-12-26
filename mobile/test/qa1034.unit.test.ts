@@ -70,7 +70,7 @@ test("FI-6 and FI-7 phone type and contrast tokens", () => {
   const look = fs.readFileSync(path.join(HERE, "../src/StackLookPanel.tsx"), "utf8");
   const badge = fs.readFileSync(path.join(HERE, "../src/v5/ui.tsx"), "utf8");
   const styles = fs.readFileSync(path.join(HERE, "../src/asiair/rn/styles.ts"), "utf8");
-  assert.match(room, /dashKicker: \{ color: "#D5DEEA".*fontSize: 12/);
+  assert.match(room, /dashKicker: \{ color: colors\.ink2.*fontSize: 12/);
   assert.match(room, /calBtnText: \{ color: "#9BE7C4"/);
   assert.match(room, /done: \{ color: "#9BE7C4"/);
   assert.match(chat, /LIVE CHAT/);
