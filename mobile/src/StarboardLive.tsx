@@ -9,6 +9,7 @@ import { assignColors, coordinateWarningLabel, FRAMES_FILL_LAYOUT, framesFillLay
 import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { LiveDashboard } from "./starboard/LiveDashboard";
+import { chatAfterResize, chatDefaultOpen } from "./dashboardLayout";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
@@ -45,6 +46,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
+  const chatOpenRef = useRef(chatOpen);
+  chatOpenRef.current = chatOpen;
   const [listOpen, setListOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [box, setBox] = useState({ w: 1280, h: 800 });
@@ -70,9 +73,18 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const revisionRef = useRef<number | null>(null);
   const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
   useEffect(() => {
-    const read = () => setBox({ w: window.innerWidth, h: window.innerHeight });
+    let lastWidth = window.innerWidth;
+    let autoClosedChat = false;
+    const read = () => {
+      setBox({ w: window.innerWidth, h: window.innerHeight });
+      if (window.innerWidth === lastWidth) return;
+      const next = chatAfterResize(lastWidth, window.innerWidth, chatOpenRef.current, autoClosedChat);
+      lastWidth = window.innerWidth;
+      autoClosedChat = next.autoClosed;
+      if (next.chatOpen !== chatOpenRef.current) setChatOpen(next.chatOpen);
+    };
     read();
-    if (window.innerWidth >= 800) setChatOpen(true);
+    if (chatDefaultOpen(window.innerWidth)) setChatOpen(true);
     window.addEventListener("resize", read);
     return () => window.removeEventListener("resize", read);
   }, []);
