@@ -23,6 +23,7 @@ await esbuild.build({
     "react-native": "react-native-web",
     "expo-router": path.join(here, "expoRouterMock.tsx"),
   },
+  resolveExtensions: [".web.tsx", ".web.ts", ".web.jsx", ".web.js", ".tsx", ".ts", ".jsx", ".js", ".css", ".json"],
   plugins: [
     {
       name: "live-room-api",

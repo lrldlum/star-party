@@ -499,6 +499,26 @@ a.sb-card:hover { border-color: var(--sb-primary); }
   border-radius: var(--sb-radius);
   background: var(--sb-panel);
 }
+.sb-recap {
+  display: grid;
+  gap: 8px;
+  margin: 12px 16px;
+  padding: 12px;
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+  background: var(--sb-panel);
+  color: var(--sb-text);
+}
+.sb-recap h2 { margin: 0; font-size: 16px; color: var(--sb-primary); }
+.sb-recap p { margin: 0; color: var(--sb-muted); }
+.sb-recap img {
+  display: block;
+  width: min(540px, 100%);
+  height: auto;
+  border-radius: 8px;
+  background: var(--sb-bg);
+}
+.sb-recap .sb-button { justify-self: start; min-height: var(--sb-hit); }
 
 /* Keep calibration selections legible through the desktop's red-channel filter. */
 html.night [data-testid="calibration-selected-choice"] {

@@ -742,6 +742,74 @@ def end_now(party_id: int, request: Request):
         db.close()
 
 
+def _require_recap_access(db, party: Party, viewer: User) -> None:
+    from .party_recap import may_fetch_recap
+
+    if may_fetch_recap(db, party, viewer):
+        return
+    raise HTTPException(status_code=403, detail="Join the party to open its recap card.")
+
+
+@router.get("/api/parties/{party_id}/recap")
+def get_recap(party_id: int, request: Request):
+    from .party_recap import load_or_generate, public_recap_payload
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_recap_access(db, party, viewer)
+        if party.status != "closed":
+            raise HTTPException(status_code=409, detail="Close the party to open its recap card.")
+        load_or_generate(db, party)
+        return public_recap_payload(db, party)
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/recap.png")
+def get_recap_png(party_id: int, request: Request):
+    from .party_recap import load_or_generate
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_recap_access(db, party, viewer)
+        if party.status != "closed":
+            raise HTTPException(status_code=409, detail="Close the party to open its recap card.")
+        png = load_or_generate(db, party)
+        filename = f"star-party-{party.id}-recap.png"
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={
+                "Content-Disposition": f'inline; filename="{filename}"',
+                "Cache-Control": "private, max-age=60",
+            },
+        )
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/recap")
+def rebuild_recap(party_id: int, request: Request):
+    from .party_recap import generate_and_store, public_recap_payload
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if not _may_close(db, party, viewer):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can rebuild the recap card.")
+        if party.status != "closed":
+            raise HTTPException(status_code=409, detail="Close the party to open its recap card.")
+        generate_and_store(db, party)
+        return public_recap_payload(db, party)
+    finally:
+        db.close()
+
+
 def _may_close(db, party: Party, viewer: User) -> bool:
     """The host, including a host who is the only member, or an active co-host."""
     from .party_access import allows, effective_role, is_active_member
