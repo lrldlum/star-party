@@ -16,9 +16,18 @@ import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { StarboardFinalMasters } from "./StarboardFinalMasters";
-import { frameKey, type SkyData, type SkyFrame } from "./sky";
 import { useAsiair } from "./asiair/rn/controller";
 import { COLLECT_IMAGES_HOWTO, COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "./partyContribute";
+import { SPECTATOR_COPY, SPECTATOR_REVOKE, spectatorWatchUrl, type SpectatorLinkStatus } from "./spectatorLink";
+import type { SessionScore } from "./lifetime";
+import { usePlainLanguage } from "./usePlainLanguage";
+import { targetBlurb } from "./targetBlurb";
+import { StarboardRecap } from "./StarboardRecap";
+import { fovFootprints, frameFootprints, frameKey, overlapIntersection, type SkyData, type SkyFrame } from "./sky";
+import { scrollChatList, visibleChatBody } from "./chatDisplay";
+import { lastRejectLine, rejectionLabel, rejectionsByMember, type RejectionNotice } from "./rejectReasons";
+import { ADD_CALIBRATION_FRAMES, UNCALIBRATED_BADGE, UNCALIBRATED_EXPLAIN, showsUncalibratedBadge } from "./uncalibratedCopy";
+import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeCanvasColorPref } from "./nightTheme";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; is_host?: boolean; role?: string | null; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
@@ -44,6 +53,12 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [revision, setRevision] = useState<number | null>(null);
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
   const [showFrames, setShowFrames] = useState(false);
+  const [showFov, setShowFov] = useState(false);
+  function openOverlay(kind: "fov" | "frames") {
+    setTab("frames");
+    if (kind === "fov") setShowFov(true);
+    else setShowFrames(true);
+  }
   const [sky, setSky] = useState<SkyData | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -56,7 +71,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [statusOpen, setStatusOpen] = useState(false);
   const [box, setBox] = useState({ w: 1280, h: 800 });
   const [invite, setInvite] = useState("");
+  const [spectatorOn, setSpectatorOn] = useState(false);
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
+  const [uncalOpen, setUncalOpen] = useState(false);
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [party, setParty] = useState<any>(null);
   const [viewerId, setViewerId] = useState<number | string | null>(null);
@@ -68,11 +85,24 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [confirmClose, setConfirmClose] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
+  const [nightOn, setNightOn] = useState(() => readNightPref(webStore()));
+  const [inspectColor, setInspectColor] = useState(() => readCanvasColorPref(webStore()));
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => {
+      setNightOn(root.classList.contains("night"));
+      setInspectColor(root.classList.contains("canvas-color"));
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
   const [myRigs, setMyRigs] = useState<MyRig[]>([]);
   const [diskUsed, setDiskUsed] = useState<number | null>(null);
   const [diskFree, setDiskFree] = useState<number | null>(null);
   const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [scores, setScores] = useState<SessionScore[]>([]);
   const imageUrlRef = useRef<string | null>(null);
   const revisionRef = useRef<number | null>(null);
   const host = typeof document !== "undefined" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
@@ -120,6 +150,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       setMembers(next.members || []);
       setViewerId(body?.viewer_id ?? next?.viewer_id ?? null);
       setPartyBoard(Array.isArray(body?.leaderboard) ? body.leaderboard : []);
+      setSpectatorOn(!!next?.spectator_link?.enabled);
       const engine = next.stack?.engine_stack_id;
       if (engine) setStackId(String(engine));
       const codes = (next.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
@@ -149,6 +180,16 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     const timer = setInterval(() => { if (!stop) void beat(); }, 8000);
     return () => { stop = true; clearInterval(timer); };
   }, [partyId, party?.my_role, party?.is_host]);
+
+  useEffect(() => {
+    let stop = false;
+    const loadScores = () => api(`/api/parties/${encodeURIComponent(partyId)}/leaderboard`).then((body) => {
+      if (!stop) setScores(Array.isArray(body?.rows) ? body.rows : []);
+    }).catch(() => { if (!stop) setScores([]); });
+    void loadScores();
+    const timer = setInterval(() => void loadScores(), 15000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [partyId]);
 
   useEffect(() => {
     if (tab !== "timeline") return undefined;
@@ -201,7 +242,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   }, [host]);
 
   useEffect(() => {
-    if (!showFrames || !partyId) return undefined;
+    if ((!showFrames && !showFov) || !partyId) return undefined;
     let stop = false;
     async function loadSky() {
       try {
@@ -212,7 +253,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     void loadSky();
     const timer = setInterval(loadSky, 8000);
     return () => { stop = true; clearInterval(timer); };
-  }, [showFrames, partyId]);
+  }, [showFrames, showFov, partyId]);
 
   useEffect(() => {
     if (!chatOpen) return undefined;
@@ -391,6 +432,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       partyTicket.current += 1;
       setParty((current) => partyAfterLifecycle(current, body));
       setConfirmClose(false);
+      document.querySelector("details.sb-live-more")?.removeAttribute("open");
       void loadParty();
       void loadTelemetry();
     } catch (failure) {
@@ -425,6 +467,35 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }
   }
 
+  async function copySpectatorLink() {
+    try {
+      let status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`) as SpectatorLinkStatus;
+      if (!status?.enabled) {
+        status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`, { method: "POST" }) as SpectatorLinkStatus;
+      }
+      const token = status.token || "";
+      const url = status.url || (token ? spectatorWatchUrl(await getServer(), token) : "");
+      if (!url) throw new Error("Spectator link is unavailable.");
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
+      setSpectatorOn(true);
+      setInvite("Spectator link copied");
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not copy the spectator link.");
+    }
+  }
+
+  async function revokeSpectatorLink() {
+    try {
+      await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`, { method: "DELETE" });
+      setSpectatorOn(false);
+      setInvite("Spectator link revoked");
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not revoke the spectator link.");
+    }
+  }
+
   const closed = party?.status === "closed" || party?.state === "ended";
   const me = viewerId == null ? undefined : members.find((m: any) => String(m.id) === String(viewerId));
   const myBoardCount = partyBoard.find((row) => row.display_name && me?.display_name && row.display_name === me.display_name)?.sub_count ?? null;
@@ -455,6 +526,10 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     </div>
   ) : null;
   const live = showLivePill(party);
+  const spectatorRole = party?.my_role || (party?.is_host ? "host" : null);
+  const plain = usePlainLanguage(spectatorRole);
+  const guide = targetBlurb(party?.target?.name || telemetry?.party?.target);
+  const showSpectatorGuide = spectatorRole === "spectator" || plain.enabled;
   const canClose = !!party && !closed && (party.is_host || party.my_role === "co-host" || !!party.rights?.end);
   const machineHost = host && !!party?.is_host;
   const feedLine = ingestPrompt(party);
@@ -479,9 +554,12 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     }
   }
   const stale = telemetryStale(telemetry?.preview);
-  const frames = [...(sky?.frames || []), ...(sky?.pending || [])].filter((frame) => frame.corners);
-  const colors = assignColors(frames.map(frameKey));
-  const field = fieldSize(frames);
+  const frames = sky ? frameFootprints(sky) : [];
+  const fovFrames = sky ? fovFootprints(sky) : [];
+  const overlay = [...(showFov ? fovFrames : []), ...(showFrames ? frames : [])];
+  const colors = assignColors(overlay.map(frameKey));
+  const field = fieldSize(overlay.length ? overlay : frames);
+  const overlap = sky?.center && overlay.length >= 2 ? overlapIntersection(overlay.filter((frame) => !hidden.includes(frameKey(frame))), sky.center.ra, sky.center.dec) : null;
   const selectedFrame = frames.find((frame) => frameKey(frame) === selected) || null;
   const selectedStats = view.rigs.find((rig) => selectedFrame && (rig.id === selectedFrame.member || rig.name === selectedFrame.name));
   const rigOptions = unique(masters.map((row) => row.rig));
@@ -509,6 +587,12 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               <button key={item} type="button" role="tab" aria-selected={tab === item} data-testid={`live-tab-${item}`} className="sb-button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
             ))}
           </div>
+          {nightOn ? <button type="button" className="sb-button" data-testid="canvas-color-toggle" aria-pressed={inspectColor} onClick={() => {
+              const next = !inspectColor;
+              writeCanvasColorPref(webStore(), next);
+              applyNightClass(document.documentElement, true, next);
+              setInspectColor(next);
+            }}>{inspectColor ? "Red canvas" : "Inspect color"}</button> : null}
           {tab === "frames" ? <div className="sb-live-tools">
             {(["global", "personal", "coverage"] as const).map((item) => (
               <button key={item} type="button" className="sb-button" aria-pressed={stackView === item} onClick={() => setStackView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
@@ -524,10 +608,13 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
               {machineHost && <button type="button" className="sb-button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
               {machineHost && <button type="button" className="sb-button sb-primary" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+              {party?.is_host && <button type="button" className="sb-button" data-testid="spectator-copy" onClick={() => void copySpectatorLink()}>{SPECTATOR_COPY}</button>}
+              {party?.is_host && spectatorOn && <button type="button" className="sb-button" data-testid="spectator-revoke" onClick={() => void revokeSpectatorLink()}>{SPECTATOR_REVOKE}</button>}
               <Link className="sb-button" href="/asiair">Add subs</Link>
               {machineHost && <button type="button" className="sb-button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
               <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
-              <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+              <button type="button" className="sb-button" aria-pressed={showFov} onClick={() => setShowFov(!showFov)} data-testid="live-toggle-fov">FOV</button>
+              <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)} data-testid="live-toggle-frames">Frames</button>
               <PartyCalibrationStarboard calibration={party?.party_calibration} />
             </div>
           </details>
@@ -582,7 +669,11 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       {tab === "frames" && (
         <div className="sb-cal-bar" data-testid={STARBOARD_SAVED_PICKS}>
           <strong data-testid="live-cal-t1">Your rig</strong>
-          <span data-testid="saved-pick-badges">{pickBadges.map((badge) => badge.label).join(" · ")}</span>
+          <span data-testid="saved-pick-badges">
+            {showsUncalibratedBadge(pickBadges.map((badge) => badge.label)) ? (
+              <button type="button" className="sb-uncal-badge" data-testid="uncalibrated-badge" onClick={() => setUncalOpen(true)}>{UNCALIBRATED_BADGE}</button>
+            ) : pickBadges.map((badge) => badge.label).join(" · ")}
+          </span>
           {coordinateWarning && <span className="sb-warn-chip" data-testid={COORDINATES_MISSING_WARNING}>{coordinateWarning}</span>}
         </div>
       )}
@@ -596,6 +687,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         />
       )}
       {tab === "dashboard" && closed ? <StarboardFinalMasters party={party} /> : null}
+      {closed ? <StarboardRecap partyId={String(partyId)} closed={closed} targetName={party?.target?.name || party?.name} /> : null}
       {tab === "dashboard" && (
         <LiveDashboard
           view={view}
@@ -627,8 +719,15 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           canManageCohost={!!party?.is_host}
           onPromote={(memberId) => void setMemberRole(memberId, "co-host")}
           onDemote={(memberId) => void setMemberRole(memberId, "contributor")}
+          plainLanguage={plain.enabled}
+          showPlainToggle={plain.showToggle}
+          onTogglePlainLanguage={plain.setEnabled}
+          targetBlurb={showSpectatorGuide ? guide.blurb : null}
+          liveExplainer={guide.explainer}
+          scores={scores}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
+            <Link href={`/party/leaderboard?party=${encodeURIComponent(partyId)}`}>Leaderboard</Link>
             <button type="button" data-testid="live-tab-frames" onClick={() => setTab("frames")}>Frames</button>
             {myRigs.length ? myRigs.map((rig) => {
               const saved = (telemetry?.filter_goals || []).find((row) => String(row.rig_id) === String(rig.id))?.goals || {};
@@ -657,13 +756,28 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             {canClose && <button type="button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
             {machineHost && <button type="button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
             {machineHost && <button type="button" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+            {party?.is_host && <button type="button" data-testid="spectator-copy" onClick={() => void copySpectatorLink()}>{SPECTATOR_COPY}</button>}
+            {party?.is_host && spectatorOn && <button type="button" data-testid="spectator-revoke" onClick={() => void revokeSpectatorLink()}>{SPECTATOR_REVOKE}</button>}
             <Link href="/asiair">Add subs</Link>
             {machineHost && <button type="button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
             <button type="button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
-            <button type="button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+            <button type="button" aria-pressed={showFov} onClick={() => openOverlay("fov")} data-testid="live-toggle-fov">FOV</button>
+            <button type="button" aria-pressed={showFrames} onClick={() => openOverlay("frames")} data-testid="live-toggle-frames">Frames</button>
             {party?.can_reopen ? <button type="button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
           </>}
         />
+      )}
+      {uncalOpen && (
+        <div className="sb-close-layer" data-testid="uncalibrated-help">
+          <div className="sb-close-dialog" role="dialog" aria-labelledby="uncal-title">
+            <h2 id="uncal-title">{UNCALIBRATED_BADGE}</h2>
+            <p data-testid="uncalibrated-explain">{UNCALIBRATED_EXPLAIN}</p>
+            <div className="sb-row">
+              <button type="button" className="sb-button" onClick={() => setUncalOpen(false)}>Close</button>
+              <button type="button" className="sb-button sb-primary" data-testid="uncalibrated-add-calibration" onClick={() => { setUncalOpen(false); router.push("/asiair"); }}>{ADD_CALIBRATION_FRAMES}</button>
+            </div>
+          </div>
+        </div>
       )}
       {tab !== "dashboard" && <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
         <section className="sb-frames-main">
@@ -673,15 +787,25 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
                   <img src={imageUrl} alt="Live stack" data-testid="live-image" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
-                  {showFrames && field && sky?.center && (
-                    <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!showFrames}>
-                      {frames.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
+                  {(showFrames || showFov) && field && sky?.center && (
+                    <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!(showFrames || showFov)}>
+                      {overlap?.corners?.length ? (
+                        <polygon
+                          data-testid="live-overlap"
+                          points={framePixels(overlap.corners, sky.center.ra, sky.center.dec, natural.w, natural.h, field.w, field.h, 0).map((point) => point.join(",")).join(" ")}
+                          fill="rgba(255,255,255,0.22)" stroke="rgba(255,255,255,0.7)" strokeWidth={1} />
+                      ) : null}
+                      {overlay.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
                         const points = framePixels(frame.corners || [], sky.center!.ra, sky.center!.dec, natural.w, natural.h, field.w, field.h, 0);
+                        const tag = points[0];
                         return (
-                          <polygon key={frameKey(frame)} points={points.map((point) => point.join(",")).join(" ")}
-                            fill="transparent" stroke={colors[frameKey(frame)]} strokeWidth={selected === frameKey(frame) ? 4 : 2}
-                            strokeDasharray={frame.source === "solved" ? undefined : "6 4"}
-                            onClick={() => setSelected(frameKey(frame))} />
+                          <g key={`${frame.source}-${frameKey(frame)}`}>
+                            <polygon points={points.map((point) => point.join(",")).join(" ")}
+                              fill="transparent" stroke={colors[frameKey(frame)]} strokeWidth={selected === frameKey(frame) ? 4 : 2}
+                              strokeDasharray={frame.source === "solved" ? undefined : "6 4"}
+                              onClick={() => setSelected(frameKey(frame))} />
+                            {tag ? <text x={tag[0] + 6} y={tag[1] - 6} fill={colors[frameKey(frame)]} fontSize={14}>{frame.name || frame.member}{frame.source === "fov" ? " · FOV" : ""}</text> : null}
+                          </g>
                         );
                       })}
                     </svg>
@@ -690,12 +814,14 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               ) : <p>Waiting for the first preview.</p>}
             </div>
           )}
-          {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected</p>}
-          {showFrames && listOpen && (
+          {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected{view.lastRejectReason ? ` · ${view.lastRejectReason}` : ""}</p>}
+          {tab === "frames" && <RejectedPanel rows={view.rejections.length ? view.rejections : ((party?.stack?.frame_notices || []) as RejectionNotice[])} />}
+          {(showFrames || showFov) && listOpen && (
             <ul className="sb-live-legend" aria-label="Member frames">
-              {frames.map((frame) => {
+              {overlay.map((frame) => {
                 const key = frameKey(frame);
-                return <li key={key}><label><input type="checkbox" checked={!hidden.includes(key)} onChange={() => setHidden(hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key])} /><span style={{ color: colors[key] }}>{frame.name || frame.member}</span></label></li>;
+                const row = `${frame.source}-${key}`;
+                return <li key={row}><label><input type="checkbox" checked={!hidden.includes(key)} onChange={() => setHidden(hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key])} /><span style={{ color: colors[key] }}>{overlayLegendLabel(frame)}</span></label></li>;
               })}
             </ul>
           )}
@@ -711,11 +837,38 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   );
 }
 
+function RejectedPanel({ rows }: { rows: RejectionNotice[] }) {
+  const groups = rejectionsByMember(rows);
+  const last = lastRejectLine(rows);
+  if (!groups.length) return null;
+  return (
+    <section className="sb-rejected-panel" data-testid="rejected-frames">
+      <h2>Rejected frames</h2>
+      {last ? <p data-testid="last-reject-reason">{last}</p> : null}
+      {groups.map((group) => (
+        <div key={group.name} data-testid={`rejected-member-${group.name}`}>
+          <strong>{group.name}</strong>
+          <ul>{group.items.map((item, index) => <li key={`${item.file || "frame"}-${index}`}>{item.file ? `${item.file}: ` : ""}{rejectionLabel(item)}</li>)}</ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function ChatPanel({ messages, draft, setDraft, send, onFocus }: { messages: ChatMessage[]; draft: string; setDraft(value: string): void; send(event: FormEvent): void; onFocus?: () => void }) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const node = list.current;
+    const last = node?.lastElementChild as HTMLElement | null;
+    scrollChatList(node, last);
+  }, [messages]);
   return (
     <aside className="sb-live-chat" data-testid="live-chat">
       <h2>Chat</h2>
-      <ul>{messages.map((message) => <li key={message.id}><strong>{message.display_name || "Member"}</strong> {message.deleted ? "Removed" : message.body}</li>)}</ul>
+      <ul ref={list}>{messages.map((message) => {
+        const body = message.deleted ? "Removed" : visibleChatBody(message.body);
+        return <li key={message.id} data-testid={body.startsWith("Framing lock") ? "framing-lock-chat" : undefined}><strong>{message.display_name || "Member"}</strong> {body}</li>;
+      })}</ul>
       <form onSubmit={send}>
         <label htmlFor="sb-chat">Message</label>
         <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} onFocus={onFocus} />
@@ -727,6 +880,11 @@ function ChatPanel({ messages, draft, setDraft, send, onFocus }: { messages: Cha
 
 function unique(values: string[]) {
   return [...new Set(values.filter(Boolean))];
+}
+
+function overlayLegendLabel(frame: SkyFrame): string {
+  const name = frame.name || frame.member;
+  return frame.source === "fov" ? `${name} · FOV` : `${name} · frame`;
 }
 
 function fieldSize(frames: SkyFrame[]): { w: number; h: number } | null {

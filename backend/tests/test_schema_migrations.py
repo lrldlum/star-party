@@ -28,6 +28,8 @@ def test_migration_numbers_are_unique_and_linear():
     assert "008_cohost_failover.sql" in files
     assert "008_mobile_2p_host.sql" in files
     assert "009_ecosystem_onboarding.sql" in files
+    assert "008_spectator_link.sql" in files
+    assert "009_club_nights_rsvp_push.sql" in files
     assert "003_party_reference_snapshot.sql" not in files
     assert "003_mosaic.sql" not in files
 
@@ -44,6 +46,7 @@ def test_fresh_database_has_the_target_match_column():
     assert "close_reason" in cols and "activity_at" in cols and "ingest_selected" in cols
     assert "status_before_close" in cols
     assert "host_heartbeat_at" in cols and "acting_host_user_id" in cols and "replica_revision" in cols
+    assert "spectator_token_hash" in cols and "spectator_token" in cols
     assert "target_match_radius_deg" in Party.__table__.columns
     assert "close_reason" in Party.__table__.columns
     assert "status_before_close" in Party.__table__.columns

@@ -13,13 +13,14 @@ import { useAsiair } from "../../src/asiair/rn/controller";
 import { HOST_MODE_MOBILE_2P, isDesktopHostShell, partyActions } from "../../src/hosting";
 import { MobileHostGuide } from "../../src/MobileHostGuide";
 import { StarboardParties } from "../../src/StarboardPartyList";
-import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { createParty, listJoinable, listMyParties, listOpenParties, rsvpParty, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { formatPartyTime } from "../../src/partyTime";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { PhonePartyCard } from "../../src/PhonePartyCard";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { colors, font, type } from "../../src/theme";
+import { NightModeToggle } from "../../src/NightMode";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
@@ -119,7 +120,7 @@ function PhonePartyList() {
   return (
     <View style={[styles.screen, { minHeight: 0 }]} testID="parties">
       {signedIn ? <Stack.Screen options={{ headerRight: () => (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
       ) }} /> : null}
       <ScrollView
         style={{ flex: 1, minHeight: 0 }}
@@ -173,6 +174,7 @@ function PhonePartyList() {
               mine
               onPrimary={() => open(p)}
               onView={() => open(p)}
+              onRsvp={() => { void rsvpParty(p.id).then(() => load()).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP.")); }}
               testID={`party-${p.id}`}
             />
             {p.is_host || p.my_role === "co-host" ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}>
@@ -191,6 +193,7 @@ function PhonePartyList() {
                 mine={!!p.is_member}
                 onPrimary={() => open(p)}
                 onView={() => open(p)}
+                onRsvp={() => { void rsvpParty(p.id).then(() => load()).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP.")); }}
                 testID={`open-party-${p.id}`}
               />
             ))}

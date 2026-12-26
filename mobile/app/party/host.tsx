@@ -3,11 +3,11 @@ import { useEffect, useState } from "react";
 import { Text } from "react-native";
 import { HostReadinessPanel } from "../../src/HostReadinessPanel";
 import { isDesktopHostShell } from "../../src/hosting";
-import { loadHostReadiness, type HostReadiness } from "../../src/hostReadiness";
+import { loadHostReadiness, type HostHardwareReadiness } from "../../src/hostReadiness";
 
 function HostCheck() {
   const router = useRouter();
-  const [ready, setReady] = useState<HostReadiness | null>(null);
+  const [ready, setReady] = useState<HostHardwareReadiness | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {

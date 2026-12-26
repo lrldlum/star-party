@@ -56,6 +56,8 @@ test("system rows: Master updated lead with layers icon; joins/leaves get users"
   assert.deepEqual(systemRow("Master updated · 97 subs · 388 min integration"), { icon: "layers", lead: "Master updated", rest: " · 97 subs · 388 min integration" });
   assert.equal(systemRow("Guest left the party").icon, "users");
   assert.equal(systemRow("Party started").icon, "star");
+  const framing = "Framing lock v2 (suggested settings, not a command): M42 · RA 83.800° Dec -5.400° · rotation 1.0°. The ASIAIR stays read-only.";
+  assert.equal(systemRow(framing).rest, framing);
 });
 
 // ---- QA P2-M2 scroll rules

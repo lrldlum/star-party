@@ -31,7 +31,12 @@ export type JoinPartySummary = PartyIdentity & {
     voting_policy: string | null;
     acquisition_policy: string | null;
     export_policy: string | null;
+    session?: { starts_at?: string | null; ends_at?: string | null } | null;
   };
+  session_starts_at?: string | null;
+  session_ends_at?: string | null;
+  rsvp_count?: number;
+  my_rsvp?: boolean;
 };
 
 export type StarboardParty = Omit<PartySummary, "nominations"> & Omit<JoinPartySummary, "target"> & {

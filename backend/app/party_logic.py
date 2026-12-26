@@ -715,6 +715,8 @@ def end_party(db: Session, party: Party) -> Party:
     db.refresh(party)
     _publish_deferred_masters(party.id)
     notify_party_closed(party.id)
+    from .party_recap import try_generate_recap
+    try_generate_recap(db, party)
     return party
 
 
@@ -868,6 +870,10 @@ def _failover_fields(db: Session, party: Party, viewer: User | None) -> dict:
         "heartbeat_timeout_s": payload["timeout_s"],
         "replica_revision": payload["replica_revision"],
     }
+def _rsvp_fields(db: Session, party: Party, viewer: User | None) -> dict:
+    from .party_rsvp import rsvp_payload
+
+    return rsvp_payload(db, party, viewer)
 
 
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
@@ -923,6 +929,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "vote_closes_at": party.vote_closes_at.isoformat(),
         "closed_at": _iso_utc(party.closed_at),
         "close_reason": getattr(party, "close_reason", None),
+        "recap_url": f"/api/parties/{party.id}/recap.png" if party.status == "closed" else None,
         "can_reopen": can_reopen(party),
         "ingest_selected": bool(getattr(party, "ingest_selected", False)) and party.status in OPEN,
         "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and (viewer.id == party.host_user_id or operate == "host") else False,
@@ -959,7 +966,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "discovery_radius_miles": party.discovery_radius_miles,
         "tie_break": terms["tie_break"],
         "session": terms["session"],
+        "session_starts_at": terms["session"]["starts_at"],
+        "session_ends_at": terms["session"]["ends_at"],
         "terms": terms,
+        **_rsvp_fields(db, party, viewer),
         "access": access_summary(db, party, with_profiles=_can_approve(party, operate)),
         "remote_control": False,
         "asiair": "read-only",
@@ -970,6 +980,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "framing": framing_state(db, party.id),
         "vetoes": veto_payload(db, party.id),
         "tally": {"ballots": ballots, "candidates": len(cards), "deadline": party.vote_closes_at.isoformat() if party.vote_closes_at else None},
+        "spectator_link": (
+            {"enabled": bool(getattr(party, "spectator_token_hash", None))}
+            if viewer and viewer.id == party.host_user_id else None
+        ),
     }
 
 
@@ -1764,6 +1778,8 @@ def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | 
     db.refresh(party)
     _publish_deferred_masters(party.id)
     notify_party_closed(party.id)
+    from .party_recap import try_generate_recap
+    try_generate_recap(db, party)
     return True
 
 
@@ -1842,6 +1858,8 @@ def reopen_party(db: Session, party: Party, now: datetime | None = None) -> Part
     if party.status in _LIVE_STACK_STATUSES:
         ensure_live_party_stack(db, party)
         notify_party_live(party.id)
+    from .party_recap import forget_recap
+    forget_recap(party.id)
     return party
 
 
@@ -1942,4 +1960,9 @@ def set_party_state(db: Session, party: Party, state: str) -> Party:
     if party.status in _LIVE_STACK_STATUSES:
         ensure_live_party_stack(db, party)
         notify_party_live(party.id)
+    from .party_recap import forget_recap, try_generate_recap
+    if party.status == "closed":
+        try_generate_recap(db, party)
+    else:
+        forget_recap(party.id)
     return party

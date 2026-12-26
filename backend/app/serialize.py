@@ -32,6 +32,11 @@ def user_public(user: User) -> dict:
         "nelm": sky["nelm"],
         "sqm_range": sky["sqm_range"],
         "ecosystem_id": getattr(user, "ecosystem_id", None),
+        "notification_prefs": {
+            "join_requests": True if getattr(user, "notify_join_requests", True) is None else bool(getattr(user, "notify_join_requests", True)),
+            "party_reminders": True if getattr(user, "notify_party_reminders", True) is None else bool(getattr(user, "notify_party_reminders", True)),
+            "stalled_rigs": True if getattr(user, "notify_stalled_rigs", True) is None else bool(getattr(user, "notify_stalled_rigs", True)),
+        },
     }
 
 

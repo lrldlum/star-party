@@ -1,7 +1,7 @@
-import { formatGb, requirementLine, type HostReadiness } from "./hostReadiness";
+import { formatGb, requirementLine, type HostHardwareReadiness } from "./hostReadiness";
 import { hostGpuStatusCopy } from "./hostGpuStatus";
 
-export function HostReadinessPanel({ ready, error }: { ready: HostReadiness | null; error?: string }) {
+export function HostReadinessPanel({ ready, error }: { ready: HostHardwareReadiness | null; error?: string }) {
   if (error) return <p role="alert">{error}</p>;
   if (!ready) return <p role="status">Checking this computer…</p>;
   const hw = ready.hardware;

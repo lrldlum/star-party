@@ -1,10 +1,15 @@
 // Windows live dashboard, laid out like the concept crop. Values come from telemetry.
 import type { FormEvent, ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "expo-router";
 import type { DashboardView } from "../dashboardModel";
 import { formatChatTime, goalLabel, sessionDataLabel } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
+import { scrollChatList, visibleChatBody } from "../chatDisplay";
+import { lastRejectLine } from "../rejectReasons";
+import { filterDisplayName, formatExposureHours, uiLabel } from "../plainLanguage";
+import { LIVE_STACK_EXPLAINER } from "../targetBlurb";
+import { scoreForMember, sessionScoreLine, type SessionScore } from "../lifetime";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
@@ -12,9 +17,12 @@ const FILTER_TONE: Record<string, string> = {
   L: "l", R: "r", G: "g", B: "b", Ha: "ha", OIII: "oiii", SII: "sii", OSC: "osc",
 };
 
-function hoursText(hours: number): string {
-  if (!Number.isFinite(hours)) return "—";
-  return `${hours.toFixed(1)} hr`;
+function hoursText(hours: number, plain = false): string {
+  return formatExposureHours(hours, plain);
+}
+
+function plainExposure(line: string): string {
+  return line.replace(/^OSC(?: \/ no filter)?\b/, "Color camera");
 }
 
 function Icon({ d }: { d: string }) {
@@ -47,9 +55,10 @@ export function LiveDashboard({
   view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
-  gear, more, stackHint, calibration,
+  gear, more, stackHint, calibration, darkSkyUrl,
   failoverBanner, canManageCohost, onPromote, onDemote,
-  gear, more, stackHint, darkSkyUrl,
+  plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
+  targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER, scores,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -82,6 +91,12 @@ export function LiveDashboard({
   onPromote?: (memberId: string) => void;
   onDemote?: (memberId: string) => void;
   darkSkyUrl?: string | null;
+  plainLanguage?: boolean;
+  showPlainToggle?: boolean;
+  onTogglePlainLanguage?: (on: boolean) => void;
+  targetBlurb?: string | null;
+  liveExplainer?: string;
+  scores?: SessionScore[] | null;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -92,6 +107,7 @@ export function LiveDashboard({
   const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
   const sessionData = sessionDataLabel(view.storage.usedGb, view.storage.line, live);
   const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
+  const myScore = scores?.find((row) => row.is_you) || null;
 
   return (
     <div className="sb-concept" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat}>
@@ -102,12 +118,27 @@ export function LiveDashboard({
           ) : null}
           <div>
             <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
-            <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
+            <p>{loading ? "Loading session stats." : `${plainLanguage ? uiLabel("collaborativeSession", true) : "Collaborative Session"} · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
             {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold"><summary>Party calibration</summary>{calibration}</details> : null}
+            {targetBlurb ? (
+              <div className="sb-spectator-guide" data-testid="spectator-guide">
+                {showPlainToggle ? (
+                  <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
+                    {plainLanguage ? "Plain language: on" : "Plain language: off"}
+                  </button>
+                ) : null}
+                <p data-testid="target-blurb">{targetBlurb}</p>
+                <p data-testid="live-stack-explainer">{liveExplainer}</p>
+              </div>
+            ) : showPlainToggle ? (
+              <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
+                {plainLanguage ? "Plain language: on" : "Plain language: off"}
+              </button>
+            ) : null}
           </div>
         </div>
-        <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>Live Time</span></article>
-        <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours)}</strong><span>Total Integration</span></article>
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>{uiLabel("liveTime", plainLanguage)}</span></article>
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours, plainLanguage)}</strong><span>{uiLabel("totalIntegration", plainLanguage)}</span></article>
       </header>
 
       <section className="sb-concept-image" data-testid="dash-zone-image">
@@ -127,7 +158,7 @@ export function LiveDashboard({
             else if (node) void (node as HTMLElement).requestFullscreen();
           }}><Icon d={I.full} /></button>
         </div>
-        <span className="sb-concept-feed" title={stackHint || undefined}>Live Stack ({processed ? "Processed" : "Raw"})</span>
+        <span className="sb-concept-feed" title={stackHint || undefined}>{uiLabel("liveStack", plainLanguage)} ({processed ? "Processed" : "Raw"})</span>
         {darkSkyUrl ? (
           <div className="sb-concept-zoom" data-testid="master-variant-toggle">
             <button type="button" aria-pressed={masterKind === "standard"} data-testid="master-standard" onClick={() => setMasterKind("standard")}>Standard</button>
@@ -137,11 +168,11 @@ export function LiveDashboard({
       </section>
 
       <section className="sb-concept-filters" data-testid="dash-zone-filters">
-        <h3>Integration by Filter</h3>
+        <h3>{uiLabel("integrationByFilter", plainLanguage)}</h3>
         {loading ? <p>Loading session stats.</p> : view.filters.length ? view.filters.map((row) => (
           <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
-            <b title={goalLabel(row.name).title}>{goalLabel(row.name).text}</b>
-            <span>{row.goalHours ? `${hoursText(row.hoursNumber)} / ${hoursText(row.goalHours)}` : hoursText(row.hoursNumber)}</span>
+            <b title={goalLabel(row.name).title}>{plainLanguage ? filterDisplayName(row.name, true) : goalLabel(row.name).text}</b>
+            <span>{row.goalHours ? `${hoursText(row.hoursNumber, plainLanguage)} / ${hoursText(row.goalHours, plainLanguage)}` : hoursText(row.hoursNumber, plainLanguage)}</span>
             <em>{row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : ""}</em>
             <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />
           </div>
@@ -149,23 +180,23 @@ export function LiveDashboard({
       </section>
 
       <section className="sb-concept-session" data-testid="dash-zone-stats">
-        <h3>Session Stats</h3>
-        <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours)} label="Integration" />
-        <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label="Accepted Frames" />
-        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" />
-        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={view.rigCount === 1 ? "Active Rig" : "Active Rigs"} />
-        <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" storage />
+        <h3>{uiLabel("sessionStats", plainLanguage)}</h3>
+        <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours, plainLanguage)} label={uiLabel("integration", plainLanguage)} />
+        <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label={uiLabel("acceptedFrames", plainLanguage)} />
+        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label={uiLabel("rejected", plainLanguage)} detail={loading ? null : (view.lastRejectReason || lastRejectLine(view.rejections))} />
+        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={uiLabel(view.rigCount === 1 ? "activeRig" : "activeRigs", plainLanguage)} />
+        <Stat icon={I.disk} value={loading ? "…" : sessionData} label={uiLabel("sessionData", plainLanguage)} storage />
       </section>
 
       <section className="sb-concept-contrib" data-testid="dash-zone-rigs">
         {failoverBanner ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{failoverBanner}</p> : null}
-        <h3>Contributors ({loading ? "…" : view.activeCount} Active)</h3>
+        <h3>{uiLabel("contributors", plainLanguage)} ({loading ? "…" : view.activeCount} Active)</h3>
         {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
           <table>
-            <thead><tr><th>Rig / Location</th><th>Sky</th><th>Status</th><th>Current Exposure</th><th>Integration</th><th>Stack weight</th></tr></thead>
+            <thead><tr><th>{uiLabel("rigLocation", plainLanguage)}</th><th>Sky</th><th>Status</th><th>{uiLabel("currentExposure", plainLanguage)}</th><th>{uiLabel("integration", plainLanguage)}</th><th>Stack weight</th></tr></thead>
             <tbody>
               {view.rigs.map((rig) => (
-                <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} canManageCohost={canManageCohost} onPromote={onPromote} onDemote={onDemote} />
+                <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} plainLanguage={plainLanguage} score={scoreForMember(scores, rig.memberId)} canManageCohost={canManageCohost} onPromote={onPromote} onDemote={onDemote} />
               ))}
             </tbody>
           </table>
@@ -190,23 +221,26 @@ export function LiveDashboard({
         </details>
         <details className="sb-concept-pop">
           <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
-          <div data-testid="live-more-menu">{more}</div>
+          <div data-testid="live-more-menu">
+            <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
+            {more}
+          </div>
         </details>
       </footer>
     </div>
   );
 }
 
-function ContributorRows({ rig, maxHours, canManageCohost, onPromote, onDemote }: { rig: DashboardView["rigs"][number]; maxHours: number; canManageCohost?: boolean; onPromote?: (memberId: string) => void; onDemote?: (memberId: string) => void }) {
+function ContributorRows({ rig, maxHours, plainLanguage = false, score, canManageCohost, onPromote, onDemote }: { rig: DashboardView["rigs"][number]; maxHours: number; plainLanguage?: boolean; score?: SessionScore | null; canManageCohost?: boolean; onPromote?: (memberId: string) => void; onDemote?: (memberId: string) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <tr data-testid={`rig-${rig.name}`}>
-        <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span className="sb-contrib-who"><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : rig.cohost ? <small data-testid={`cohost-badge-${rig.memberId || rig.name}`}>Co-Host</small> : null}{canManageCohost && !rig.host && rig.memberId ? (rig.cohost ? <button type="button" className="sb-cohost-action" data-testid={`demote-${rig.memberId}`} onClick={() => onDemote?.(rig.memberId)}>Remove co-host</button> : <button type="button" className="sb-cohost-action" data-testid={`promote-${rig.memberId}`} onClick={() => onPromote?.(rig.memberId)}>Make co-host</button>) : null}</span></td>
+        <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span className="sb-contrib-who"><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : rig.cohost ? <small data-testid={`cohost-badge-${rig.memberId || rig.name}`}>Co-Host</small> : null}{canManageCohost && !rig.host && rig.memberId ? (rig.cohost ? <button type="button" className="sb-cohost-action" data-testid={`demote-${rig.memberId}`} onClick={() => onDemote?.(rig.memberId)}>Remove co-host</button> : <button type="button" className="sb-cohost-action" data-testid={`promote-${rig.memberId}`} onClick={() => onPromote?.(rig.memberId)}>Make co-host</button>) : null}{score ? <small data-testid={`rig-score-${rig.name}`}>{sessionScoreLine(score)}</small> : null}<span className="sb-contrib-health"><span data-testid={`frames-${rig.name}`}>{rig.framesText}</span><span aria-hidden="true">·</span><span data-testid={`hfr-${rig.name}`}>HFR {rig.hfrText}</span><span aria-hidden="true">·</span><span data-testid={`last-frame-${rig.name}`}>{rig.lastFrameText}</span><span className={`sb-health-badge sb-health-${rig.health}`} data-testid={`health-${rig.health}`}>{rig.healthLabel}</span></span></span></td>
         <td data-testid={`sky-${rig.name}`}>{rig.bortle != null ? `B${rig.bortle}` : "—"}{rig.skyLabel ? ` · ${rig.skyLabel}` : ""}</td>
         <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
-        <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
-        <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
+        <td>{plainLanguage ? plainExposure(rig.exposureLine) : rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
+        <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{plainLanguage ? hoursText(Number(rig.hoursAcc) || 0, true) : rig.integrationText}</span></span></td>
         <td>
           <button type="button" className="sb-stack-weight" data-testid={`stack-weight-${rig.name}`} title={rig.stackWeightDetail} aria-expanded={open} onClick={() => setOpen(!open)}>
             {rig.stackWeightText}
@@ -242,11 +276,12 @@ function labelFor(status: string): string {
   return "Offline";
 }
 
-function Stat({ icon, value, label, storage }: { icon: string; value: string; label: string; storage?: boolean }) {
+function Stat({ icon, value, label, storage, detail }: { icon: string; value: string; label: string; storage?: boolean; detail?: string | null }) {
   return (
     <p className={storage ? "sb-concept-stat-row sb-concept-stat-storage" : "sb-concept-stat-row"} data-testid={`session-stat-${label.toLowerCase().replace(/\s+/g, "-")}`}>
       <span className="sb-concept-stat-label"><Icon d={icon} /><em>{label}</em></span>
       <strong title={value}>{value}</strong>
+      {detail ? <small className="sb-reject-reason" data-testid="last-reject-reason">{detail}</small> : null}
     </p>
   );
 }
@@ -259,17 +294,24 @@ function ChatPanel({ messages, draft, setDraft, send, onFocus, onClose }: {
   onFocus?: () => void;
   onClose: () => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const node = list.current;
+    const last = node?.lastElementChild as HTMLElement | null;
+    scrollChatList(node, last);
+  }, [messages]);
   return (
     <aside className="sb-concept-chat" data-testid="live-chat">
       <header>
         <span>Chat <i /> Live</span>
         <button type="button" aria-label="Close chat" data-testid="live-chat-toggle" aria-expanded="true" onClick={onClose}><Icon d={I.close} /></button>
       </header>
-      <ul>
+      <ul ref={list}>
         {messages.map((message) => {
           const name = message.display_name || "Member";
           const stamp = formatChatTime(message.created_at);
-          return <li key={message.id}><b aria-hidden="true">{name.slice(0, 1).toUpperCase()}</b><div><strong>{name}</strong> {stamp ? <time>{stamp}</time> : null}<p>{message.deleted ? "Removed" : message.body}</p></div></li>;
+          const body = message.deleted ? "Removed" : visibleChatBody(message.body);
+          return <li key={message.id}><b aria-hidden="true">{name.slice(0, 1).toUpperCase()}</b><div><strong>{name}</strong> {stamp ? <time>{stamp}</time> : null}<p data-testid={body.startsWith("Framing lock") ? "framing-lock-chat" : undefined}>{body}</p></div></li>;
         })}
       </ul>
       <form onSubmit={send}>

@@ -195,8 +195,8 @@ def terms_payload(party: Party) -> dict:
         "tie_break": getattr(party, "tie_break", None) or DEFAULT_TIE_BREAK,
         "win_order": list(VOTE_WIN_ORDER),
         "session": {
-            "starts_at": start.isoformat() if start else None,
-            "ends_at": end.isoformat() if end else None,
+            "starts_at": _aware(start).isoformat() if start else None,
+            "ends_at": _aware(end).isoformat() if end else None,
         },
         "max_rigs": int(getattr(party, "max_rigs", None) or 12),
         "join_approval": needs_approval(party),
@@ -293,6 +293,14 @@ def _aware(moment: datetime | None) -> datetime | None:
     return moment.replace(tzinfo=timezone.utc)
 
 
+def validate_session_window(start: datetime | None, end: datetime | None) -> None:
+    """End time, when set, must be after the start time."""
+    start = _aware(start)
+    end = _aware(end)
+    if start is not None and end is not None and end <= start:
+        raise ValueError("End time must be after the start time.")
+
+
 def others_have_joined(db: Session, party: Party) -> bool:
     rows = db.scalars(select(PartyMember).where(
         PartyMember.party_id == party.id,
@@ -337,9 +345,11 @@ def apply_access(party: Party, fields: dict, *, locked: bool) -> None:
     if "cohost_can_approve" in fields and fields["cohost_can_approve"] is not None:
         party.cohost_can_approve = bool(fields["cohost_can_approve"])
     if "session_starts_at" in fields:
-        party.session_starts_at = fields["session_starts_at"]
+        party.session_starts_at = _aware(fields["session_starts_at"])
     if "session_ends_at" in fields:
-        party.session_ends_at = fields["session_ends_at"]
+        party.session_ends_at = _aware(fields["session_ends_at"])
+    if "session_starts_at" in fields or "session_ends_at" in fields:
+        validate_session_window(party.session_starts_at, party.session_ends_at)
     party.remote_control = False
     if (party.visibility or "public") == "invite":
         party.join_approval = True
@@ -574,11 +584,26 @@ def write_framing(db: Session, party: Party, user: User | None, spec: dict, *, a
         tile_bit = f" Mosaic {tile_text}." if tile_text else ""
         db.add(PartyMessage(
             party_id=party.id, user_id=None, kind="system",
-            body=(f"Framing lock v{version} (suggested settings, not a command): {field} · "
-                  f"RA {ra:.3f}° Dec {dec:+.3f}° · rotation {rotation:.1f}°.{tile_bit}{filters_bit} "
-                  "The ASIAIR stays read-only."),
+            body=framing_lock_chat_body(version, field, ra, dec, rotation, tile_bit, filters_bit),
         ))
     return row
+
+
+def framing_lock_chat_body(
+    version: int,
+    field: str,
+    ra: float,
+    dec: float,
+    rotation: float,
+    tile_bit: str = "",
+    filters_bit: str = "",
+) -> str:
+    """Full Live Chat announcement. The start must stay visible on Windows and phones."""
+    return (
+        f"Framing lock v{version} (suggested settings, not a command): {field} · "
+        f"RA {ra:.3f}° Dec {dec:+.3f}° · rotation {rotation:.1f}°.{tile_bit}{filters_bit} "
+        "The ASIAIR stays read-only."
+    )
 
 
 def shared_sites(db: Session, party: Party) -> list[tuple[float, float]]:

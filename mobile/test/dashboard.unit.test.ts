@@ -16,7 +16,7 @@ function payload(rows: TelemetryPayload["array"], extra: Partial<TelemetryPayloa
     party: { name: "Orion", target: "M42", live: true, status: "open" },
     preview: { version: 4, age_s: 12, paused: false },
     array: rows,
-    members: rows.map((row) => ({ member_id: row.member_id, frames_accepted: 4, frames_rejected: 1, accept_rate: 0.8, hours_uploaded: 1, hours_accepted: 0.8 })),
+    members: rows.map((row) => ({ member_id: row.member_id, frames_accepted: 4, frames_received: 5, frames_rejected: 1, accept_rate: 0.8, hours_uploaded: 1, hours_accepted: 0.8 })),
     totals: { online: rows.filter((row) => row.status !== "offline").length, array_size: rows.length, integration_hours: 1.5, accept_rate: 0.8, frames_accepted: 4, frames_rejected: 1, frames_received: 5, by_filter: { L: { integration_s: 3600, frames_accepted: 4 } } },
     storage: { used_bytes: 100, free_bytes: 300, free_pct: 75, free_gb: 0.3, total_gb: 0.4 },
     ...extra,

@@ -6,7 +6,8 @@ import { altaz, corners, deproject, lstDeg, offsetSphere, radecFromAltaz, screen
 import { assignColors, insidePolygon, mosaicPanels } from "./liveView";
 import { listOpenParties } from "./parties";
 import type { PartySummary } from "./parties";
-import { frameKey, type SkyFrame } from "./sky";
+import { fovFootprints, frameFootprints, frameKey, overlapIntersection, type SkyData, type SkyFrame } from "./sky";
+import { fetchSurveyDataUrl } from "./skySurvey";
 
 type Star = { ra: number; dec: number; magnitude: number; name?: string };
 type Deep = { name: string; type?: string; ra: number; dec: number; size_arcmin?: number | null };
@@ -22,16 +23,19 @@ type World = {
   hours: number;
   site: { latitude: number; longitude: number } | null;
   stars: Star[]; deep: Deep[]; figures: Figure | null; bodies: Body[]; track: Track | null;
-  rigs: Rig[]; frames: SkyFrame[]; framing: { ra?: number; dec?: number; rotation_deg?: number; mosaic_tile?: string | null } | null;
-  showFrames: boolean; hidden: Set<string>; grid: boolean; names: boolean; milky: boolean;
+  rigs: Rig[]; frames: SkyFrame[]; fovFrames: SkyFrame[]; sky: SkyData | null;
+  framing: { ra?: number; dec?: number; rotation_deg?: number; mosaic_tile?: string | null } | null;
+  showFrames: boolean; showFov: boolean; hidden: Set<string>; grid: boolean; names: boolean; milky: boolean;
+  survey: HTMLImageElement | null; surveyKey: string;
   parties: PartySummary[];
   night: boolean; reduced: boolean; dirty: boolean; magLimit: number; slow: number;
 };
 
 const EMPTY: World = {
   mode: "altaz", alt: 45, az: 180, ra: 0, dec: 20, fov: 80, hours: 0, site: null,
-  stars: [], deep: [], figures: null, bodies: [], track: null, rigs: [], frames: [], framing: null,
-  showFrames: false, hidden: new Set(), grid: true, names: true, milky: true, parties: [],
+  stars: [], deep: [], figures: null, bodies: [], track: null, rigs: [], frames: [], fovFrames: [], sky: null, framing: null,
+  showFrames: false, showFov: false, hidden: new Set(), grid: true, names: true, milky: true, parties: [],
+  survey: null, surveyKey: "",
   night: false, reduced: false, dirty: true, magLimit: 6.2, slow: 0,
 };
 
@@ -91,6 +95,11 @@ function paint(canvas: HTMLCanvasElement, world: World) {
   const sky = night ? "#140000" : band === "day" ? "#7ea4c4" : band === "civil" ? "#3d5f86" : band === "nautical" ? "#1b3354" : "#070c16";
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
+  if (world.survey && world.mode === "equatorial" && world.fov <= 16) {
+    ctx.globalAlpha = night ? 0.55 : 0.92;
+    ctx.drawImage(world.survey, 0, 0, width, height);
+    ctx.globalAlpha = 1;
+  }
   const ink = night ? "#ff5a5a" : "#d5e4f2";
   const accent = night ? "#ff2a2a" : "#21dce8";
   ctx.lineWidth = 1;
@@ -182,13 +191,33 @@ function paint(canvas: HTMLCanvasElement, world: World) {
     ctx.globalAlpha = 1;
     if (world.names && world.fov < 50) ctx.fillText(object.name, point.x + size / 2 + 2, point.y);
   }
-  const colors = assignColors(world.frames.map(frameKey));
-  if (world.showFrames) {
-    for (const frame of world.frames) {
+  const overlay = [
+    ...(world.showFov ? world.fovFrames : []),
+    ...(world.showFrames ? world.frames : []),
+  ];
+  const colors = assignColors(overlay.map(frameKey));
+  if (overlay.length >= 2 && world.sky?.center) {
+    const hit = overlapIntersection(overlay.filter((frame) => !world.hidden.has(frameKey(frame))), world.sky.center.ra, world.sky.center.dec);
+    if (hit.corners.length >= 3) {
+      ctx.fillStyle = night ? "rgba(255,80,80,.22)" : "rgba(255,255,255,.22)";
+      ctx.beginPath();
+      hit.corners.forEach(([ra, dec], index) => {
+        const point = projectObject(world, ra, dec, when, width, height);
+        if (!point) return;
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  if (world.showFov || world.showFrames) {
+    for (const frame of overlay) {
       const key = frameKey(frame);
       if (world.hidden.has(key) || !frame.corners) continue;
       ctx.strokeStyle = colors[key] || accent;
       ctx.setLineDash(frame.source === "solved" ? [] : [4, 4]);
+      ctx.lineWidth = frame.source === "fov" ? 1.5 : 2;
       ctx.beginPath();
       frame.corners.forEach(([ra, dec], index) => {
         const point = projectObject(world, ra, dec, when, width, height);
@@ -199,6 +228,11 @@ function paint(canvas: HTMLCanvasElement, world: World) {
       ctx.closePath();
       ctx.stroke();
       ctx.setLineDash([]);
+      const labelAt = projectObject(world, frame.corners[0][0], frame.corners[0][1], when, width, height);
+      if (labelAt) {
+        ctx.fillStyle = colors[key] || accent;
+        ctx.fillText(`${frame.name || frame.member}${frame.source === "fov" ? " · FOV" : ""}`, labelAt.x + 4, labelAt.y - 4);
+      }
     }
   }
   const center = world.mode === "equatorial"
@@ -306,6 +340,7 @@ export function StarboardSky({ partyId }: { partyId?: string }) {
   const [hours, setHours] = useState(0);
   const [mode, setMode] = useState<"altaz" | "equatorial">("altaz");
   const [showFrames, setShowFrames] = useState(false);
+  const [showFov, setShowFov] = useState(Boolean(partyId));
   const [grid, setGrid] = useState(true);
   const [names, setNames] = useState(true);
   const [milky, setMilky] = useState(true);
@@ -369,12 +404,21 @@ export function StarboardSky({ partyId }: { partyId?: string }) {
           api(`/api/parties/${encodeURIComponent(partyId!)}/framing`).catch(() => ({ framing: null })),
         ]);
         if (stop) return;
-        const frames = [...(sky.frames || []), ...(sky.pending || [])];
+        const frames = frameFootprints(sky);
         world.current.frames = frames;
+        world.current.fovFrames = fovFootprints(sky);
+        world.current.sky = sky;
         world.current.framing = framing.framing || null;
-        if (sky.center) { world.current.ra = sky.center.ra; world.current.dec = sky.center.dec; }
+        if (sky.center) {
+          world.current.ra = sky.center.ra;
+          world.current.dec = sky.center.dec;
+          world.current.mode = "equatorial";
+          world.current.fov = Math.min(world.current.fov, 8);
+        }
         world.current.dirty = true;
         setFrameList(frames);
+        if (sky.center) setMode("equatorial");
+        setShowFov(true);
       } catch { /* a party sky is optional */ }
     }
     void loadParty();
@@ -386,12 +430,47 @@ export function StarboardSky({ partyId }: { partyId?: string }) {
     world.current.mode = mode;
     world.current.hours = hours;
     world.current.showFrames = showFrames;
+    world.current.showFov = showFov;
     world.current.grid = grid;
     world.current.names = names;
     world.current.milky = milky;
     world.current.hidden = new Set(hidden);
     world.current.dirty = true;
-  }, [mode, hours, showFrames, grid, names, milky, hidden]);
+  }, [mode, hours, showFrames, showFov, grid, names, milky, hidden]);
+
+  useEffect(() => {
+    const node = canvas.current;
+    if (!node) return undefined;
+    let stop = false;
+    const tick = () => {
+      const current = world.current;
+      if (current.mode !== "equatorial" || current.fov > 16) {
+        if (current.survey) { current.survey = null; current.surveyKey = ""; current.dirty = true; }
+        return;
+      }
+      const width = Math.max(32, Math.round(node.clientWidth));
+      const height = Math.max(32, Math.round(node.clientHeight));
+      const hipsFov = current.fov * Math.max(width, height) / Math.max(1, Math.min(width, height));
+      const key = `${current.ra.toFixed(4)}:${current.dec.toFixed(4)}:${hipsFov.toFixed(3)}:${width}x${height}`;
+      if (key === current.surveyKey) return;
+      current.surveyKey = key;
+      void fetchSurveyDataUrl(current.ra, current.dec, hipsFov, width, height).then((uri) => {
+        if (stop || world.current.surveyKey !== key) return;
+        if (!uri) { world.current.survey = null; world.current.dirty = true; return; }
+        const image = new Image();
+        image.onload = () => {
+          if (stop || world.current.surveyKey !== key) return;
+          world.current.survey = image;
+          world.current.dirty = true;
+        };
+        image.onerror = () => { world.current.survey = null; world.current.dirty = true; };
+        image.src = uri;
+      });
+    };
+    tick();
+    const timer = setInterval(tick, 800);
+    return () => { stop = true; clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     const node = canvas.current;
@@ -525,7 +604,8 @@ export function StarboardSky({ partyId }: { partyId?: string }) {
         <button type="button" className="sb-button" aria-pressed={grid} onClick={() => setGrid(!grid)}>Grid</button>
         <button type="button" className="sb-button" aria-pressed={names} onClick={() => setNames(!names)}>Names</button>
         <button type="button" className="sb-button" aria-pressed={milky} onClick={() => setMilky(!milky)}>Milky Way</button>
-        <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+        <button type="button" className="sb-button" aria-pressed={showFov} onClick={() => setShowFov(!showFov)} data-testid="sky-toggle-fov">FOV</button>
+        <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)} data-testid="sky-toggle-frames">Frames</button>
         <label className="sb-sky-time">Time <input type="range" min={-12} max={12} step={0.25} value={hours} aria-valuetext={`${hours} hours from now`} onChange={(event) => setHours(Number(event.target.value))} /> <span>{hours === 0 ? "Now" : `${hours > 0 ? "+" : ""}${hours} h`}</span></label>
       </div>
       {notice && <p role="status">{notice}</p>}
@@ -552,7 +632,7 @@ export function StarboardSky({ partyId }: { partyId?: string }) {
               <ul>{(matches.length ? matches : []).map((party) => <li key={party.id}><Link href={`/party/${party.id}`}>{party.name || party.target?.name}</Link></li>)}</ul>
             </article>
           )}
-          {showFrames && frameList.length > 0 && (
+          {(showFrames || showFov) && frameList.length > 0 && (
             <ul className="sb-sky-legend" aria-label="Member frames">
               {frameList.map((frame) => {
                 const key = frameKey(frame);
@@ -564,7 +644,7 @@ export function StarboardSky({ partyId }: { partyId?: string }) {
               })}
             </ul>
           )}
-          <p className="sb-credit">Stars: Yale Bright Star Catalogue. Deep-sky positions: CDS/SIMBAD.</p>
+          <p className="sb-credit">Stars: Yale Bright Star Catalogue. Deep-sky positions: CDS/SIMBAD. Background: DSS2 via CDS HiPS2FITS when the survey loads; otherwise the starfield.</p>
         </aside>
       </div>
     </main>
@@ -580,10 +660,10 @@ function stamp(value?: string | null) {
 
 function hitTest(world: World, x: number, y: number, width: number, height: number): { name: string; ra: number; dec: number; kind?: string } | null {
   const when = whenFrom(world.hours);
-  if (world.showFrames) {
+  if (world.showFrames || world.showFov) {
     let best: SkyFrame | null = null;
     let area = Infinity;
-    for (const frame of world.frames) {
+    for (const frame of [...(world.showFov ? world.fovFrames : []), ...(world.showFrames ? world.frames : [])]) {
       if (!frame.corners || world.hidden.has(frameKey(frame))) continue;
       const poly = frame.corners.map(([ra, dec]) => {
         const point = projectObject(world, ra, dec, when, width, height);

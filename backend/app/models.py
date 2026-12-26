@@ -35,6 +35,10 @@ class User(Base):
     bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Imaging ecosystem chosen during onboarding (asiair, nina, ...). Null until setup.
     ecosystem_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Push preference toggles. Null on older rows means on.
+    notify_join_requests: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notify_party_reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notify_stalled_rigs: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -196,6 +200,18 @@ class PushToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PushDispatch(Base):
+    """One sent club-night alert. The unique key stops a reminder or stall from firing twice."""
+
+    __tablename__ = "push_dispatches"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "dedupe_key"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Party(Base):
     __tablename__ = "parties"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -263,6 +279,9 @@ class Party(Base):
     host_mode: Mapped[str] = mapped_column(String(16), default="pc", server_default="pc")
     # Hard member cap. Null on PC parties (capacity is max_rigs). 2 on mobile_2p.
     max_members: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Host-controlled public watch link. Hash is for lookup; the token is kept so the host can copy it again.
+    spectator_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    spectator_token: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class Nomination(Base):
@@ -358,6 +377,17 @@ class PartyMember(Base):
     filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Co-host presence. Used to pick who can take over when the primary host is offline.
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PartyRsvp(Base):
+    """A signed-in person saying they plan to attend a scheduled club night."""
+
+    __tablename__ = "party_rsvps"
+    __table_args__ = (UniqueConstraint("party_id", "user_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class RigFilterGoal(Base):

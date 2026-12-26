@@ -3,9 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
 import { partyNumber } from "./partyName";
-import { sortParties, partyTitle } from "./parties";
+import { rsvpParty, sortParties, partyTitle } from "./parties";
+import { formatStartsAt, sessionStartIso } from "./partySchedule";
 import { distanceBands, message, PartyLink, partyPath, PartyResourceStatus, postParty, SaveObservingLocation, TargetIllustration, usePartyResource, visibilityLabels } from "./starboardParties";
 import type { JoinPartySummary } from "./starboardParties";
+import { framingLabel } from "./plainLanguage";
+import { currentPlainLanguage } from "./plainLanguageStore";
 
 function inviteNumber(value: string) {
   return partyNumber(value) ?? value.trim().match(/^P(\d{1,7})$/i)?.[1] ?? null;
@@ -187,13 +190,15 @@ export function StarboardJoin() {
             <div className="sb-party-card-body">
               <h2>{partyTitle(party)}</h2>
               <p className="sb-party-card-meta">{party.target?.name || "Target pending"}{hostText ? ` · ${hostText}` : ""}</p>
+              {formatStartsAt(sessionStartIso(party)) ? <p className="sb-party-card-meta" data-testid={`join-starts-${party.id}`}>{formatStartsAt(sessionStartIso(party))}</p> : null}
               <p className="sb-party-card-meta">
                 {typeof party.member_count === "number" ? `${party.member_count} ${party.member_count === 1 ? "participant" : "participants"}` : "Participants unknown"}
+                {` · ${party.rsvp_count ?? 0} RSVP${(party.rsvp_count ?? 0) === 1 ? "" : "s"}`}
                 {` · ${visibilityLabels[party.visibility]}`}
                 {party.distance_band_miles !== null ? ` · ${party.distance_band_miles > 500 ? "Over 500 mi" : `Within ${party.distance_band_miles} mi`}` : ""}
               </p>
               <p className={party.compatible === true ? "sb-party-card-meta sb-good" : "sb-party-card-meta"}>
-                {party.compatible === true ? "Compatible framing" : party.compatible === false ? "Different framing" : "Compatibility unknown"}
+                {framingLabel(party.compatible, currentPlainLanguage(party.my_role))}
               </p>
               <div className="sb-party-progress">
                 <span>{exposure ? `${(exposure / 3600).toFixed(1)} hr` : "No integration yet"} · {accepted} accepted</span>
@@ -204,6 +209,9 @@ export function StarboardJoin() {
                   {party.is_member ? "Resume" : party.my_join_status === "pending" ? "Request pending" : party.join_approval ? "View" : "Join"}
                 </button>
                 <button className="sb-button sb-secondary" disabled={busy} onClick={() => void open(party.id)}>View</button>
+                <button className="sb-button" disabled={busy} data-testid={`join-rsvp-${party.id}`} onClick={() => { void rsvpParty(party.id).then(() => data.refresh()).catch((err) => setError(message(err, "Could not RSVP."))); }}>
+                  {party.my_rsvp ? "Cancel RSVP" : "RSVP"}
+                </button>
               </div>
             </div>
           </article>;

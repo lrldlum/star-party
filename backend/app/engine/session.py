@@ -1863,19 +1863,45 @@ class StackSession:
                     frames.append({**base, **f, "corners": sky.corners(f["ra"], f["dec"], f["pa_deg"], f["width_deg"], f["height_deg"])})
                     continue
                 entry = {**base, "source": "pending", "reason": "waiting for the first sub to plate-solve"}
-                if rig and rig.get("fov_deg") and center:
-                    fw, fh = rig["fov_deg"]
+                size = sky.rig_fov(rig) if rig else None
+                if size and center:
+                    fw, fh = size
                     entry.update(ra=center[0], dec=center[1], pa_deg=0.0, width_deg=fw, height_deg=fh,
                                  corners=sky.corners(center[0], center[1], 0.0, fw, fh), via="rig size at the target")
                 pending.append(entry)
+        fov_frames = []
+        if center:
+            by_key = {f["key"]: f for f in frames}
+            for mid, mem in self.m["members"].items():
+                rigs = self._member_rigs(mid)
+                for i, rig in enumerate(rigs):
+                    key = mid if len(rigs) == 1 else self._frame_key(mid, rig)
+                    size = sky.rig_fov(rig) if rig else None
+                    if not size:
+                        continue
+                    pointed = by_key.get(key) or by_key.get(mid if i == 0 else key)
+                    ra = pointed["ra"] if pointed and pointed.get("ra") is not None else center[0]
+                    dec = pointed["dec"] if pointed and pointed.get("dec") is not None else center[1]
+                    pa = float(pointed["pa_deg"]) if pointed and pointed.get("pa_deg") is not None else 0.0
+                    fw, fh = size
+                    fov_frames.append({
+                        "member": mid, "key": key, "name": mem["name"], "rig": rig, "rig_count": len(rigs),
+                        "source": "fov", "via": "rig focal length and sensor",
+                        "ra": ra, "dec": dec, "pa_deg": pa, "width_deg": fw, "height_deg": fh,
+                        "corners": sky.corners(ra, dec, pa, fw, fh),
+                    })
         out = {"target": self.m["name"], "center": {"ra": center[0], "dec": center[1]} if center else None,
-               "frames": frames, "pending": pending, "version": self.m["version"]}
+               "frames": frames, "pending": pending, "fov": fov_frames, "version": self.m["version"]}
         if center and frames:
             out["analysis"] = sky.analyse(frames, center[0], center[1])
+        if center and fov_frames:
+            out["fov_analysis"] = sky.analyse(fov_frames, center[0], center[1])
         if center:
-            widest = max([max(f.get("width_deg") or 0, f.get("height_deg") or 0) for f in frames + pending] + [1.0])
+            widest = max([max(f.get("width_deg") or 0, f.get("height_deg") or 0) for f in frames + pending + fov_frames] + [1.0])
             out["stars"] = sky.stars_near(center[0], center[1], min(15.0, widest * 2.0))
             out["catalog"] = sky.CATALOG_CREDIT
+            from ..sky.survey import survey_meta
+            out["survey"] = survey_meta()
         out["hints"] = {f["key"]: {"ra": f.get("ra"), "dec": f.get("dec"), "radius_deg": 2.0,
                                       "scale_low": round(f["rig"]["image_scale_arcsec_px"] * 0.9, 3),
                                       "scale_high": round(f["rig"]["image_scale_arcsec_px"] * 1.1, 3)}

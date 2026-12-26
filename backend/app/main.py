@@ -147,6 +147,9 @@ def guide_media_dir() -> Path:
 _GUIDE_MEDIA = guide_media_dir()
 app.mount("/guide-media", StaticFiles(directory=str(_GUIDE_MEDIA)), name="guide-media")
 app.include_router(party_router)
+from .spectator_routes import router as spectator_router  # noqa: E402
+
+app.include_router(spectator_router)
 from .engine_routes import party_router as engine_party_router  # noqa: E402
 from .engine_routes import router as engine_router  # noqa: E402
 from .rigs_routes import router as rigs_router  # noqa: E402
@@ -261,6 +264,12 @@ class PushBody(BaseModel):
     platform: str = "unknown"
 
 
+class NotificationPrefsBody(BaseModel):
+    join_requests: bool | None = None
+    party_reminders: bool | None = None
+    stalled_rigs: bool | None = None
+
+
 def _cookie(response: Response, token: str) -> None:
     response.set_cookie("st_session", token, httponly=True, samesite="lax", max_age=30 * 86400, path="/")
 
@@ -355,6 +364,12 @@ def logout(response: Response):
     return {"ok": True}
 
 
+def _lifetime(db, user_id: int) -> dict:
+    from .lifetime import lifetime_stats
+
+    return lifetime_stats(db, user_id)
+
+
 def _my_avatar(db, user_id: int) -> dict | None:
     """Header avatar (rig-avatars SPEC 1.2/1.5): the active rig's photo + gear, or None (the app draws the badge)."""
     from .rigs_routes import active_rigs, public_rig
@@ -389,6 +404,7 @@ def me(request: Request):
             },
             "devices": [{"id": device.id, "name": device.name, "last_seen": device.last_seen.isoformat() if device.last_seen else None} for device in devices],
             "avatar": _my_avatar(db, user.id),
+            "lifetime": _lifetime(db, user.id),
         }
         return attach_user(db, user, payload)
     finally:
@@ -744,14 +760,44 @@ def register_push(body: PushBody, request: Request):
     db = session()
     try:
         user = resolve_user(db, request)
-        existing = db.scalar(select(PushToken).where(PushToken.token == body.token))
+        token = (body.token or "").strip()
+        if not token:
+            raise HTTPException(status_code=400, detail="Push token is required.")
+        existing = db.scalar(select(PushToken).where(PushToken.token == token[:255]))
         if existing is None:
-            db.add(PushToken(user_id=user.id, token=body.token[:255], platform=body.platform[:20]))
+            db.add(PushToken(user_id=user.id, token=token[:255], platform=(body.platform or "unknown")[:20]))
         else:
             existing.user_id = user.id
-            existing.platform = body.platform[:20]
+            existing.platform = (body.platform or "unknown")[:20]
         db.commit()
         return {"ok": True}
+    finally:
+        db.close()
+
+
+@app.get("/api/me/notification-prefs")
+def get_notification_prefs(request: Request):
+    from .push import notification_prefs
+
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        return {"prefs": notification_prefs(user)}
+    finally:
+        db.close()
+
+
+@app.patch("/api/me/notification-prefs")
+def patch_notification_prefs(body: NotificationPrefsBody, request: Request):
+    from .push import apply_notification_prefs, notification_prefs
+
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        apply_notification_prefs(user, body.model_dump())
+        db.commit()
+        db.refresh(user)
+        return {"prefs": notification_prefs(user)}
     finally:
         db.close()
 

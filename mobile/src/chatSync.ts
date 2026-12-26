@@ -92,6 +92,7 @@ export type SystemRow = { icon: "layers" | "star" | "users"; lead: string | null
 /** System row: ic_layers + "Master updated" highlighted, ic_star for party starts, ic_users for joins/leaves. */
 export function systemRow(body: string): SystemRow {
   if (body.startsWith("Master updated")) return { icon: "layers", lead: "Master updated", rest: body.slice("Master updated".length) };
+  if (body.startsWith("Framing lock")) return { icon: "star", lead: null, rest: body };
   if (/\b(left|joined|was muted)\b/.test(body)) return { icon: "users", lead: null, rest: body };
   return { icon: "star", lead: null, rest: body };
 }

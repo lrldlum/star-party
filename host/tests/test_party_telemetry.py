@@ -125,6 +125,15 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
 
         "sky": None,
         "bortle": {"bortle": None, "source": None},
+        "frames_received": 3,
+        "frames_accepted": 2,
+        "frames_rejected": 1,
+        "health": "active",
+        "last_frame_received_at": _iso(seeded["now"] - timedelta(seconds=5)),
+        "hfr_latest_px": None,
+        "hfr_latest_as": None,
+        "hfr_median_px": None,
+        "hfr_median_as": None,
     }
     assert alex["stack_weight_pct"] == 50.0
     assert {row["id"] for row in body["subs"]} == {"h-ha1", "h-ha2", "s-l", "s-sii"}
@@ -141,24 +150,46 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
         "member_id": seeded["host_id"],
         "name": "Alex",
         "host": True,
+        "rig_id": None,
         "frames_received": 3,
         "frames_accepted": 2,
         "frames_rejected": 1,
         "accept_rate": 0.6667,
         "hours_uploaded": 0.333333,
         "hours_accepted": 0.166667,
+        "health": "active",
+        "last_frame_at": _iso(seeded["now"] - timedelta(seconds=5)),
+        "last_frame_received_at": _iso(seeded["now"] - timedelta(seconds=5)),
+        "hfr_latest_px": None,
+        "hfr_latest_as": None,
+        "hfr_median_px": None,
+        "hfr_median_as": None,
     }
     assert by_id["sam"] == {
         "member_id": "sam",
         "name": "Sam",
         "host": False,
+        "rig_id": None,
         "frames_received": 3,
         "frames_accepted": 2,
         "frames_rejected": 1,
         "accept_rate": 0.6667,
         "hours_uploaded": 0.116667,
         "hours_accepted": 0.083333,
+        "health": "idle",
+        "last_frame_at": _iso(seeded["now"] - timedelta(minutes=45)),
+        "last_frame_received_at": _iso(seeded["now"] - timedelta(minutes=45)),
+        "hfr_latest_px": None,
+        "hfr_latest_as": None,
+        "hfr_median_px": None,
+        "hfr_median_as": None,
     }
+    health = {row["name"]: row for row in body["rig_health"]}
+    assert health["Alex"]["health"] == "active"
+    assert health["Alex"]["frames_accepted"] == 2
+    assert health["Alex"]["frames_received"] == 3
+    assert health["Pat"]["health"] == "idle"
+    assert health["Pat"]["frames_received"] == 0
 
     totals = body["totals"]
     assert totals["integration_s"] == 900.0
@@ -172,6 +203,9 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     assert totals["frames_accepted"] == 4
     assert totals["frames_rejected"] == 2
     assert totals["accept_rate"] == 0.6667
+    assert body["last_rejection"]["label"] == "too few stars"
+    assert {row["label"] for row in body["rejections"]} == {"too few stars"}
+    assert len(body["rejections"]) == 2
     assert totals["online"] == 1
     assert totals["array_size"] == len(body["array"])
     assert totals["online_label"] == f"1/{len(body['array'])}"

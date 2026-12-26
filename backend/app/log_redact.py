@@ -8,11 +8,13 @@ import re
 _TOKEN_QS = re.compile(r"([?&]token=)[^&\s\"'\\]+", re.IGNORECASE)
 _BEARER = re.compile(r"(Bearer\s+)\S+", re.IGNORECASE)
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+_SPECTATOR = re.compile(r"(/(?:watch|spectate|api/spectate)/)[A-Za-z0-9_-]+", re.IGNORECASE)
 
 
 def redact(text: str) -> str:
     text = _TOKEN_QS.sub(r"\1[redacted]", text)
     text = _BEARER.sub(r"\1[redacted]", text)
+    text = _SPECTATOR.sub(r"\1[redacted]", text)
     return _JWT.sub("[redacted]", text)
 
 

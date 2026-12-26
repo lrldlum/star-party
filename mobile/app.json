@@ -74,6 +74,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-notifications",
       "expo-status-bar",
       "expo-secure-store",
       "expo-sharing",

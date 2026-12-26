@@ -11,6 +11,7 @@ import { isDesktopHostShell } from "../src/hosting";
 import { ReconnectBanner } from "../src/ReconnectBanner";
 import { StarboardEntry } from "../src/Starboard";
 import { colors, font, type } from "../src/theme";
+import { WELCOME_KICKER, WELCOME_LEDE, WELCOME_WORKS_WITH } from "../src/welcomeCopy";
 import { bg } from "../src/v5/art";
 import { GhostButton, GlassCard, Icon, PrimaryButton, useScreenPadding } from "../src/v5/ui";
 import {
@@ -75,6 +76,7 @@ function OriginalWelcome() {
         <Text style={styles.kicker}>{welcomeCopy.kicker}</Text>
         <Text style={[type.h1, styles.title]}>{welcomeCopy.title}</Text>
         <Text style={styles.lede}>{welcomeCopy.lede}</Text>
+        <Text style={styles.worksWith} testID="welcome-works-with">{WELCOME_WORKS_WITH}</Text>
         <View style={styles.features} testID="welcome-features">
           {welcomeCopy.features.map((feature) => (
             <View key={feature.id} style={styles.feature} testID={`welcome-feature-${feature.id}`}>
@@ -127,6 +129,7 @@ const styles = StyleSheet.create({
   featureTitle: { color: colors.ink, fontSize: 15, fontFamily: font.sb },
   featureBody: { color: colors.ink2, fontSize: 13, lineHeight: 18, fontFamily: font.r, marginTop: 2 },
   card: { gap: 12, marginTop: 22 },
+  worksWith: { color: colors.ink2, fontSize: 13, lineHeight: 18, fontFamily: font.r, marginTop: 10 },
   browse: { alignItems: "center", paddingVertical: 6 },
   browseText: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
 });

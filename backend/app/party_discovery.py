@@ -90,7 +90,17 @@ def join_summary(db, party: Party, viewer, membership: PartyMember | None) -> di
         "viewer_signed_in": viewer is not None,
         "discovery_radius_miles": party.discovery_radius_miles,
         **party_mode_fields(party),
+        "session": terms["session"],
+        "session_starts_at": terms["session"]["starts_at"],
+        "session_ends_at": terms["session"]["ends_at"],
+        **_rsvp_fields(db, party, viewer),
     }
+
+
+def _rsvp_fields(db, party, viewer):
+    from .party_rsvp import rsvp_payload
+
+    return rsvp_payload(db, party, viewer)
 
 
 def discover_parties(db, viewer, view: str, within: int | None, visibility: str | None, matching: bool) -> dict:

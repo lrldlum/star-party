@@ -25,6 +25,7 @@ import { activityLines } from "./asiair/job";
 import { useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
 import { colors, font, motion, SPRING } from "./theme";
+import { CanvasTintToggle, useNightMode } from "./NightMode";
 import { Icon } from "./v5/ui";
 import {
   clampPan, clampScale, coverSize, doubleTap, fitSize, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
@@ -65,6 +66,7 @@ export function ZoomableLiveImage({
   chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false, onFrameAspect, topInset = 0,
 }: Props) {
   const s = useAsiair();
+  const { night, inspectColor, canvasTinted } = useNightMode();
   const uri = stack?.preview_url ? server + stack.preview_url : null;
   const fullUri = stack?.full_url ? server + stack.full_url : null;
   const fullCurrent = fullIsCurrent(stack?.full_subs, stack?.preview_subs);
@@ -260,12 +262,13 @@ export function ZoomableLiveImage({
   const imageBox = fit ? { width: "100%" as const, height: "100%" as const } : layer;
 
   return (
-    <View ref={stageRef} style={[styles.stage, { width: W, height: H }]} testID="live-stage-image">
+    <View ref={stageRef} style={[styles.stage, { width: W, height: H }, night && inspectColor ? { zIndex: 2147483646 } : null]} testID="live-stage-image">
       {shown || uri ? (
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} testID="live-gesture-area">
             <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: inset + (stageH - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
               {shown ? <Image source={{ uri: shown }} style={imageBox} resizeMode={resize} testID="live-preview" /> : null}
+              {canvasTinted && Platform.OS !== "web" ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#FF0000", mixBlendMode: "multiply" }]} testID="live-canvas-tint" /> : null}
               {uri && uri !== shown ? (
                 <Image
                   key={uri}
@@ -320,6 +323,7 @@ export function ZoomableLiveImage({
             </Pressable>
           ) : null}
           {statusLine ? <Text style={styles.pillText} testID="watching-live">{statusLine}</Text> : <View style={{ flex: 1 }} pointerEvents="none" />}
+          <CanvasTintToggle />
           <View>
             <Animated.View pointerEvents={zoomed ? "none" : "auto"} style={fitOnly}>
               <Pressable onPress={() => setFullscreen(true)} style={styles.circle} accessibilityRole="button" accessibilityLabel="Open fullscreen live view" testID="live-open-fullscreen" hitSlop={10}>

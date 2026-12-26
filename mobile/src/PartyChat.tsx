@@ -18,6 +18,7 @@ import {
   addedSince, applyDelete, isNearBottom, lastId, mergeMessages, nameColor, newMessagesLabel, onNewMessages,
   reconcileTail, showCounter, systemRow, type ChatMessage,
 } from "./chatSync";
+import { stickChatAlign, visibleChatBody } from "./chatDisplay";
 import { membersLabel } from "./liveLayout";
 import { shouldPoll } from "./livePoll";
 import { isRoomOpen, subscribeParty } from "./partySocket";
@@ -77,6 +78,15 @@ export function PartyChat({
   const [unseen, setUnseen] = useState(0);
   const [sheetFor, setSheetFor] = useState<ChatMessage | null>(null);
   const listRef = useRef<FlatList<ChatMessage> | null>(null);
+  const lastRowH = useRef(0);
+  const feedH = useRef(0);
+  const stickLatest = (animated: boolean) => {
+    if (stickChatAlign(lastRowH.current, feedH.current) === "last-start" && msgsRef.current.length) {
+      listRef.current?.scrollToIndex({ index: msgsRef.current.length - 1, viewPosition: 0, animated });
+      return;
+    }
+    listRef.current?.scrollToEnd({ animated });
+  };
   const msgsRef = useRef<ChatMessage[]>([]);
   const nearBottom = useRef(true);
   const justSent = useRef(false);
@@ -96,7 +106,7 @@ export function PartyChat({
       initial.current = false;
       wantScroll.current = true;
       // rows measure after the first content-size event on web: settle at the newest message once laid out
-      setTimeout(() => { if (nearBottom.current) listRef.current?.scrollToEnd({ animated: false }); }, 120);
+      setTimeout(() => { if (nearBottom.current) stickLatest(false); }, 120);
       return;
     }
     const d = onNewMessages({ nearBottom: nearBottom.current, justSent: justSent.current, unseen: unseenRef.current }, added, myUserId);
@@ -197,7 +207,7 @@ export function PartyChat({
       else void catchUp();
       // Even when the echo was already in the list, your own send always brings you to the bottom.
       wantScroll.current = true;
-      listRef.current?.scrollToEnd({ animated: true });
+      stickLatest(true);
       unseenRef.current = 0;
       setUnseen(0);
     } catch (e) {
@@ -251,7 +261,7 @@ export function PartyChat({
     if (nearBottom.current && unseenRef.current) { unseenRef.current = 0; setUnseen(0); void markRead(); }
   };
   const jumpToBottom = () => {
-    listRef.current?.scrollToEnd({ animated: true });
+    stickLatest(true);
     nearBottom.current = true;
     unseenRef.current = 0;
     setUnseen(0);
@@ -305,7 +315,10 @@ export function PartyChat({
       {header}
       {/* CDS 75b2656 must-fix 9: the feed is clipped to its own box 8 pt below the header, and a row scrolled past
           the top fades out over 16 pt instead of sitting half-cut under LIVE CHAT. */}
-      <View style={[s.feedBox, Platform.OS === "web" ? ({ WebkitMaskImage: FEED_MASK, maskImage: FEED_MASK } as any) : null]}>
+      <View
+        style={[s.feedBox, Platform.OS === "web" ? ({ WebkitMaskImage: FEED_MASK, maskImage: FEED_MASK } as any) : null]}
+        onLayout={(event) => { feedH.current = event.nativeEvent.layout.height; }}
+      >
         <FlatList
           ref={listRef}
           data={messages}
@@ -317,18 +330,23 @@ export function PartyChat({
           scrollEventThrottle={32}
           maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           initialNumToRender={40}
-          onLayout={() => { if (nearBottom.current) listRef.current?.scrollToEnd({ animated: false }); }}
+          onLayout={() => { if (nearBottom.current) stickLatest(false); }}
           onContentSizeChange={() => {
             // Stick to the newest message while the reader is at the bottom (the list also grows in render batches
             // and as rows measure), or right after a send / the first load. Scrolled up: keep the position (P2-M2).
             if (wantScroll.current || nearBottom.current) {
               const animated = !wantScroll.current && !initial.current;
               wantScroll.current = false;
-              listRef.current?.scrollToEnd({ animated });
+              stickLatest(animated);
             }
           }}
+          onScrollToIndexFailed={() => { listRef.current?.scrollToEnd({ animated: false }); }}
           ListEmptyComponent={<Text style={s.emptyText}>Live chat · say hello.</Text>}
-          renderItem={({ item: m }) => <Row m={m} hostUserId={hostUserId} onLongPress={() => openActions(m)} />}
+          renderItem={({ item: m, index }) => (
+            <View onLayout={index === messages.length - 1 ? (event) => { lastRowH.current = event.nativeEvent.layout.height; } : undefined}>
+              <Row m={m} hostUserId={hostUserId} onLongPress={() => openActions(m)} />
+            </View>
+          )}
           testID="chat-list"
         />
         {Platform.OS !== "web" ? <View pointerEvents="none" style={s.feedFade}>{[0.9, 0.6, 0.3].map((o) => <View key={o} style={{ flex: 1, backgroundColor: colors.bg, opacity: o }} />)}</View> : null}
@@ -403,9 +421,9 @@ function Row({ m, hostUserId, onLongPress }: { m: ChatMessage; hostUserId: numbe
     return (
       <View style={s.sysRow} testID="chat-system-row">
         <Icon name={r.icon} size={14} color={colors.acc} style={{ marginTop: 1.5 }} />
-        <Text style={s.sysText}>
+        <Text style={s.sysText} testID="chat-system-body">
           {r.lead ? <Text style={s.sysLead}>{r.lead}</Text> : null}
-          {r.rest}
+          {visibleChatBody(r.rest)}
         </Text>
       </View>
     );
@@ -422,7 +440,7 @@ function Row({ m, hostUserId, onLongPress }: { m: ChatMessage; hostUserId: numbe
         {host ? <View style={s.hostBadge} testID="chat-host-badge"><Text style={s.hostBadgeText}>HOST</Text></View> : null}
         <Text style={s.line}>
           <Text style={[s.name, { color: nameColor(m.user_id, host) }]}>{m.display_name} </Text>
-          <Text style={m.deleted ? s.deleted : undefined}>{m.deleted ? "Removed by the host." : m.body}</Text>
+          <Text style={m.deleted ? s.deleted : undefined}>{m.deleted ? "Removed by the host." : visibleChatBody(m.body)}</Text>
         </Text>
       </View>
     </Pressable>
@@ -450,7 +468,7 @@ const s = StyleSheet.create({
   hostBadgeText: { color: "#F2F6FC", fontSize: 12, lineHeight: 16, fontFamily: font.xb, letterSpacing: 0.4 },
   deleted: { fontStyle: "italic", color: colors.ink3 },
   sysRow: { flexDirection: "row", gap: 6, alignItems: "flex-start" },
-  sysText: { flex: 1, fontSize: 12.5, lineHeight: 17, fontFamily: font.m, color: colors.ink3 },
+  sysText: { flex: 1, flexShrink: 1, fontSize: 12.5, lineHeight: 17, fontFamily: font.m, color: colors.ink3 },
   sysLead: { color: colors.acc, fontFamily: font.sb },
   newChip: { position: "absolute", bottom: 8, alignSelf: "center", height: 28, borderRadius: 14, backgroundColor: colors.acc, paddingHorizontal: 14, justifyContent: "center",
     shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },

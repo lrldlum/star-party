@@ -201,6 +201,11 @@ _SQLITE_COLUMNS = (
     ("party_members", "last_heartbeat_at", "DATETIME"),
     ("parties", "host_mode", "VARCHAR(16) NOT NULL DEFAULT 'pc'"),
     ("parties", "max_members", "INTEGER"),
+    ("parties", "spectator_token_hash", "VARCHAR(64)"),
+    ("parties", "spectator_token", "VARCHAR(80)"),
+    ("users", "notify_join_requests", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "notify_party_reminders", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "notify_stalled_rigs", "INTEGER NOT NULL DEFAULT 1"),
 )
 
 
@@ -217,6 +222,8 @@ POSTGRES_MIGRATIONS = (
     "008_cohost_failover.sql",
     "008_mobile_2p_host.sql",
     "009_ecosystem_onboarding.sql",
+    "008_spectator_link.sql",
+    "009_club_nights_rsvp_push.sql",
 )
 
 
@@ -273,6 +280,12 @@ def _patch_schema(conn, database_url: str) -> None:
         conn.execute(text(f"ALTER TABLE rigs ADD COLUMN IF NOT EXISTS {col} {typ}"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS invite_id VARCHAR(32)"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS spectator_token_hash VARCHAR(64)"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS spectator_token VARCHAR(80)"))
+    conn.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_parties_spectator_token_hash "
+        "ON parties (spectator_token_hash) WHERE spectator_token_hash IS NOT NULL"
+    ))
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
     # Numbered scripts run in order. SQLite uses the matching column list above.
     for name in POSTGRES_MIGRATIONS:
@@ -328,6 +341,26 @@ def _sqlite_patch(conn) -> None:
         "UNIQUE (party_id, version))"
     ))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_framing_locks_party ON framing_locks (party_id)"))
+    try:
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_parties_spectator_token_hash "
+            "ON parties (spectator_token_hash) WHERE spectator_token_hash IS NOT NULL"
+        ))
+    except Exception:
+        pass
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS party_rsvps ("
+        "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+        "created_at DATETIME, UNIQUE (party_id, user_id))"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_party_rsvps_party ON party_rsvps (party_id)"))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS push_dispatches ("
+        "id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind VARCHAR(32) NOT NULL, "
+        "dedupe_key VARCHAR(160) NOT NULL, created_at DATETIME, "
+        "UNIQUE (user_id, kind, dedupe_key))"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_push_dispatches_user ON push_dispatches (user_id)"))
 
 
 def session():

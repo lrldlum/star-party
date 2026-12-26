@@ -7,17 +7,20 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, isSameOriginWeb, setServer, setToken } from "../src/api";
 import { afterAuthPath } from "../src/onboarding";
 import { isDesktopHostShell } from "../src/hosting";
+import { registerPushNotifications } from "../src/pushNotifications";
 import { StarboardLogin } from "../src/Starboard";
 import { colors, font, type } from "../src/theme";
 import { bg } from "../src/v5/art";
 import { ServerRow, useServerField } from "../src/v5/ServerRow";
 import { ErrorRow, Field, GlassCard, PrimaryButton, useScreenPadding } from "../src/v5/ui";
+import { useNightMode } from "../src/NightMode";
 
 export function safeNext(next: unknown): string | null {
   return typeof next === "string" && /^\/(?!\/)[\w\-/?=&.%]*$/.test(next) ? next : null;
 }
 
 export default function Login() {
+  useNightMode();
   const router = useRouter();
   const { next } = useLocalSearchParams<{ next?: string }>();
   const srv = useServerField();
@@ -35,6 +38,7 @@ export default function Login() {
       const payload = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ email: email.trim(), password }) });
       // The server said yes: storage trouble must never turn that into an error on screen.
       try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
+      void registerPushNotifications();
       const fallback = safeNext(next) ?? (isDesktopHostShell() ? "/" : "/(tabs)/tonight");
       router.replace(afterAuthPath(payload, fallback) as any);
       return true;

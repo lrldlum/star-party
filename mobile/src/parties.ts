@@ -62,6 +62,11 @@ export type PartySummary = {
   host_mode?: HostMode | string | null;
   max_members?: number | null;
   stacking?: { mode?: string; preview_edge?: number; bin_factor?: number; full_res_raw?: boolean; note?: string } | null;
+  session_starts_at?: string | null;
+  session_ends_at?: string | null;
+  session?: { starts_at?: string | null; ends_at?: string | null } | null;
+  rsvp_count?: number;
+  my_rsvp?: boolean;
 };
 
 export type PartyVisibility = "public" | "unlisted" | "invite";
@@ -119,11 +124,15 @@ export async function searchTargets(q: string, limit = 12): Promise<TargetCard[]
   return r.results || [];
 }
 
-export async function createParty(target: TargetPick | null, voting = false, name?: string, access?: { visibility?: PartyVisibility; join_approval?: boolean; discovery_radius_miles?: number; reference_rig_id?: number; max_rigs?: number; host_mode?: HostMode }): Promise<PartySummary> {
+export async function createParty(target: TargetPick | null, voting = false, name?: string, access?: { visibility?: PartyVisibility; join_approval?: boolean; discovery_radius_miles?: number; reference_rig_id?: number; max_rigs?: number; host_mode?: HostMode; session_starts_at?: string | null; session_ends_at?: string | null }): Promise<PartySummary> {
   const desktop = isDesktopHostShell();
   const hostMode = access?.host_mode ?? defaultHostMode(desktop);
   assertPhoneMayHost(desktop, hostMode);
   return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, ...access, host_mode: hostMode, tz_offset_min: new Date().getTimezoneOffset(), ...(name !== undefined ? { name } : {}) }) });
+}
+
+export async function rsvpParty(id: number | string, going?: boolean): Promise<{ going: boolean; rsvp_count: number; my_rsvp: boolean }> {
+  return api(`/api/parties/${encodeURIComponent(String(id))}/rsvp`, { method: "POST", body: JSON.stringify(going === undefined ? {} : { going }) });
 }
 
 export async function changePartyTarget(id: number | string, target: TargetPick): Promise<PartySummary & { change?: { message: string } }> {

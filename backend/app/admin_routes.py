@@ -53,7 +53,7 @@ def require_admin(request: Request) -> str:
 def delete_user(user_id: int, request: Request, confirm_email: str = "", allow_real: int = 0):
     actor = require_admin(request)
     from .models import (Device, Follow, Nomination, Notification, PairCode, Party, PartyMember, PartyMessage, PartyMute,
-                         PartyReport, PushToken, Rig, Sub, Upload, User, Vote)
+                         PartyReport, PartyRsvp, PushDispatch, PushToken, Rig, Sub, Upload, User, Vote)
     from .storage import delete_key
 
     db = session()
@@ -88,8 +88,9 @@ def delete_user(user_id: int, request: Request, confirm_email: str = "", allow_r
         except Exception:
             pass
         counts = {}
-        for model in (Sub, Upload, Device, PairCode, Follow, PushToken, Vote, PartyMute, PartyReport, Notification,
+        for model in (Sub, Upload, Device, PairCode, Follow, PushToken, PushDispatch, PartyRsvp, Vote, PartyMute, PartyReport, Notification,
                       PartyMember, Rig):
+
             counts[model.__tablename__] = db.execute(delete(model).where(model.user_id == user_id)).rowcount
         for model in (PartyMessage, Nomination):  # keep the room history readable, unattributed
             counts[f"{model.__tablename__}_unlinked"] = db.execute(update(model).where(model.user_id == user_id).values(user_id=None)).rowcount

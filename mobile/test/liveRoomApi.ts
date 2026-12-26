@@ -19,6 +19,7 @@ function phoneParties() {
 const chatMessages = () => [
   { id: 1, kind: "chat", body: "First light is in.", display_name: "North pier", user_id: 2, created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(), deleted: false },
   { id: 2, kind: "chat", body: "Ha frame is uploading.", display_name: "East pier", user_id: 3, created_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(), deleted: false },
+  { id: 3, kind: "system", body: "Framing lock v1 (suggested settings, not a command): NGC 2244 · RA 97.900° Dec +4.900° · rotation 0.0°. The ASIAIR stays read-only.", display_name: "Star Party", user_id: null, created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), deleted: false },
 ];
 
 const party = () => ({
@@ -43,6 +44,11 @@ const party = () => ({
     stack: {
       engine_stack_id: "abc123",
       frame_warnings: [{ code: "coordinates_missing" }],
+      frame_notices: dashFixture() ? [
+        { member: "North pier", file: "Light_trail.fits", reason: "trailed or elongated stars (eccentricity 0.72)" },
+        { member: "South pier", file: "Light_few.fits", reason: "too few stars (4)" },
+        { member: "South pier", file: "Light_other.fits", reason: "this frame is of a different target" },
+      ] : [],
       display_look: null,
       preview_url: picture(),
       accepted_count: dashFixture() ? 22 : 1,
@@ -92,17 +98,17 @@ const telemetry = () => qaFixture() ? {
   party: { name: "Orion", target: "NGC 2244", live: true, status: "live", stack_id: "abc123" },
   live: true,
   array: [
-    { member_id: "1", rig_id: "11", rig_name: "North pier", name: "Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 1.1, last_frame_at: new Date(Date.now() - 72 * 1000).toISOString(), upload_state: "synced", stack_weight_pct: 38.2, weight_breakdown: { noise: 1.02, sharpness: 0.97, overlap: 1 } },
-    { member_id: "1", rig_id: "12", rig_name: "Deck OSC", name: "Host", host: true, status: "imaging", filter: "OSC / no filter", exposure_s: 240, hours_accepted: 0.8, last_frame_at: new Date(Date.now() - 100 * 1000).toISOString(), upload_state: "synced", stack_weight_pct: 22.4, weight_breakdown: { noise: 0.91, sharpness: 1.04, overlap: 0.88 } },
-    { member_id: "2", rig_id: "21", name: "East pier", host: false, status: "uploading", filter: "Ha", exposure_s: 300, hours_accepted: 0.33, last_frame_at: new Date(Date.now() - 40 * 1000).toISOString(), upload_state: "uploading", upload_progress: 40, queued_count: 1, stack_weight_pct: 18.6, weight_breakdown: { noise: 0.84, sharpness: 0.79, overlap: 0.95 } },
-    { member_id: "3", rig_id: "31", name: "South pier", host: false, status: "idle", filter: "L", exposure_s: 180, hours_accepted: 0.5, last_frame_at: new Date(Date.now() - 40 * 60 * 1000).toISOString(), upload_state: "queued", queued_count: 2, stack_weight_pct: 20.8, weight_breakdown: { noise: 1.0, sharpness: 0.93, overlap: 1 } },
-    { member_id: "4", rig_id: "41", name: "West pier", host: false, status: "offline", filter: "OIII", exposure_s: null, hours_accepted: 0, upload_state: "failed" },
+    { member_id: "1", rig_id: "11", rig_name: "North pier", name: "Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 1.1, last_frame_at: new Date(Date.now() - 72 * 1000).toISOString(), upload_state: "synced", stack_weight_pct: 38.2, weight_breakdown: { noise: 1.02, sharpness: 0.97, overlap: 1 }, last_frame_received_at: new Date(Date.now() - 72 * 1000).toISOString(), frames_accepted: 8, frames_received: 9, health: "active", hfr_latest_px: 1.8, hfr_median_px: 1.9, hfr_latest_as: 2.4, hfr_median_as: 2.5 },
+    { member_id: "1", rig_id: "12", rig_name: "Deck OSC", name: "Host", host: true, status: "imaging", filter: "OSC / no filter", exposure_s: 240, hours_accepted: 0.8, last_frame_at: new Date(Date.now() - 100 * 1000).toISOString(), upload_state: "synced", stack_weight_pct: 22.4, weight_breakdown: { noise: 0.91, sharpness: 1.04, overlap: 0.88 }, last_frame_received_at: new Date(Date.now() - 100 * 1000).toISOString(), frames_accepted: 4, frames_received: 4, health: "active", hfr_latest_px: 2.1, hfr_median_px: 2.0 },
+    { member_id: "2", rig_id: "21", name: "East pier", host: false, status: "uploading", filter: "Ha", exposure_s: 300, hours_accepted: 0.33, last_frame_at: new Date(Date.now() - 40 * 1000).toISOString(), upload_state: "uploading", upload_progress: 40, queued_count: 1, stack_weight_pct: 18.6, weight_breakdown: { noise: 0.84, sharpness: 0.79, overlap: 0.95 }, last_frame_received_at: new Date(Date.now() - 40 * 1000).toISOString(), frames_accepted: 4, frames_received: 4, health: "active", hfr_latest_px: 1.6, hfr_median_px: 1.7 },
+    { member_id: "3", rig_id: "31", name: "South pier", host: false, status: "idle", filter: "L", exposure_s: 180, hours_accepted: 0.5, last_frame_at: new Date(Date.now() - 40 * 60 * 1000).toISOString(), upload_state: "queued", queued_count: 2, stack_weight_pct: 20.8, weight_breakdown: { noise: 1.0, sharpness: 0.93, overlap: 1 }, last_frame_received_at: new Date(Date.now() - 40 * 60 * 1000).toISOString(), frames_accepted: 6, frames_received: 8, health: "idle", hfr_latest_px: 2.4, hfr_median_px: 2.2 },
+    { member_id: "4", rig_id: "41", name: "West pier", host: false, status: "offline", filter: "OIII", exposure_s: null, hours_accepted: 0, upload_state: "failed", frames_accepted: 0, frames_received: 0, health: "idle" },
   ],
   members: [
-    { member_id: "1", frames_accepted: 12, frames_rejected: 1, accept_rate: 0.92, hours_uploaded: 1.2, hours_accepted: 1.1 },
-    { member_id: "2", frames_accepted: 4, frames_rejected: 0, accept_rate: 1, hours_uploaded: 0.4, hours_accepted: 0.33 },
-    { member_id: "3", frames_accepted: 6, frames_rejected: 2, accept_rate: 0.75, hours_uploaded: 0.6, hours_accepted: 0.5 },
-    { member_id: "4", frames_accepted: 0, frames_rejected: 0, accept_rate: null, hours_uploaded: 0, hours_accepted: 0 },
+    { member_id: "1", frames_accepted: 12, frames_received: 13, frames_rejected: 1, accept_rate: 0.92, hours_uploaded: 1.2, hours_accepted: 1.1 },
+    { member_id: "2", frames_accepted: 4, frames_received: 4, frames_rejected: 0, accept_rate: 1, hours_uploaded: 0.4, hours_accepted: 0.33 },
+    { member_id: "3", frames_accepted: 6, frames_received: 8, frames_rejected: 2, accept_rate: 0.75, hours_uploaded: 0.6, hours_accepted: 0.5 },
+    { member_id: "4", frames_accepted: 0, frames_received: 0, frames_rejected: 0, accept_rate: null, hours_uploaded: 0, hours_accepted: 0 },
   ],
   totals: {
     online: 4,
@@ -130,6 +136,12 @@ const telemetry = () => qaFixture() ? {
     { rig_id: "21", member_id: "2", goals: { L: 2 } },
   ],
   storage: { used_bytes: 8 * 1024 ** 3, free_bytes: 40 * 1024 ** 3, free_pct: 83, free_gb: 40, total_gb: 48 },
+  rejections: [
+    { member_id: "1", name: "North pier", file: "Light_trail.fits", reason: "trailed or elongated stars (eccentricity 0.72)", label: "trailed stars" },
+    { member_id: "3", name: "South pier", file: "Light_few.fits", reason: "too few stars (4)", label: "too few stars" },
+    { member_id: "3", name: "South pier", file: "Light_other.fits", reason: "this frame is of a different target", label: "different target" },
+  ],
+  last_rejection: { member_id: "3", name: "South pier", file: "Light_other.fits", reason: "this frame is of a different target", label: "different target" },
 } : {
   party: { name: "Orion", target: "", live: true, status: "live", stack_id: "abc123" },
   live: true,
@@ -229,6 +241,9 @@ export async function api(path: string, options: { method?: string } = {}) {
   if (path.startsWith("/api/me/subs")) return { subs: [] };
   if (path.startsWith("/api/me/notifications")) return { notifications: [] };
   if (path.includes("/calibration")) {
+    if ((globalThis as { __STARPARTY_UNCALIBRATED?: string }).__STARPARTY_UNCALIBRATED === "1") {
+      return { selections: [] };
+    }
     return {
       selections: [
         { kind: "flat", filter: "", source: "auto", master: false, files: ["flat-1.fit", "flat-2.fit"], warnings: [], metadata: [{ exptime: 2, gain: 100, temp: -10 }] },

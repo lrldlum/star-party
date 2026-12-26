@@ -1,7 +1,9 @@
 import { HEADER_RIGHT_INSET } from "../../src/safeArea";
 import { Stack } from "expo-router";
+import { View } from "react-native";
 import { BackButton, backFallback } from "../../src/BackButton";
 import { ReconnectChip } from "../../src/ReconnectBanner";
+import { NightModeToggle } from "../../src/NightMode";
 import { colors, font } from "../../src/theme";
 import { isDesktopHostShell } from "../../src/hosting";
 
@@ -14,7 +16,12 @@ export default function AsiairLayout() {
         headerStyle: { backgroundColor: colors.bg },
         headerTintColor: colors.ink,
         headerTitleStyle: { fontFamily: font.b, fontSize: 17 },
-        headerRight: () => <ReconnectChip />,
+        headerRight: () => (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <NightModeToggle compact />
+            <ReconnectChip />
+          </View>
+        ),
         headerRightContainerStyle: { paddingRight: HEADER_RIGHT_INSET },
         headerShadowVisible: false,
         contentStyle: { backgroundColor: colors.bg },

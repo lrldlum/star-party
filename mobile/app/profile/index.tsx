@@ -12,19 +12,28 @@ import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { presentDrives } from "../../src/asiair/sessionPick";
 import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
 import { BortleEditor } from "../../src/BortleEditor";
+import { LifetimeCard } from "../../src/LifetimeCard";
+import { asLifetime, type LifetimeStats } from "../../src/lifetime";
+import { NotificationPrefs } from "../../src/NotificationPrefs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
+import { NightModeToggle } from "../../src/NightMode";
 
 function Profile() {
   const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
   const [me, setMe] = useState<any>(null);
+  const [lifetime, setLifetime] = useState<LifetimeStats | null>(null);
   const [error, setError] = useState("");
   const a = useAsiair();
 
   const load = useCallback(async () => {
     try {
       setRigs((await api("/api/me/rigs")).rigs || []);
-      api("/api/me").then((m) => setMe(m?.user ? { ...m.user, name: m.user.display_name || "You" } : null)).catch(() => {});
+      api("/api/me").then((m) => {
+        setMe(m?.user ? { ...m.user, name: m.user.display_name || "You" } : null);
+        if (m?.lifetime) setLifetime(asLifetime(m.lifetime));
+      }).catch(() => {});
+      api("/api/me/lifetime").then((body) => setLifetime(asLifetime(body))).catch(() => {});
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load your rigs.");
@@ -62,8 +71,9 @@ function Profile() {
   const active = rigs.find((r) => r.is_default) ?? null;
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><ReconnectChip /><HeaderAvatar /></View> }} />
+      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
       <Text style={s.title}>Profile</Text>
+      <NightModeToggle />
       {me ? (
         <View style={[s.card, s.meCard]} testID="profile-avatar-card">
           <View>
@@ -86,7 +96,9 @@ function Profile() {
           </View>
         </View>
       ) : null}
+      {me ? <LifetimeCard stats={lifetime} /> : null}
       {me ? <BortleEditor user={me} onChange={(u) => setMe({ ...u, name: u.display_name || me.name })} /> : null}
+      {me ? <NotificationPrefs /> : null}
       <View style={s.head}>
         <Text style={s.section}>Rigs{rigs.length ? ` · ${rigs.length}` : ""}</Text>
         <Pressable style={[s.add, rigs.length > 0 && s.addGhost]} onPress={() => router.push("/profile/rig")} accessibilityRole="button" testID="profile-new-rig">

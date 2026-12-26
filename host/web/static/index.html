@@ -12,6 +12,9 @@
       var night = localStorage.getItem("sp-night");
       if (night === "1") {
         document.documentElement.classList.add("night");
+        if (localStorage.getItem("sp-night-canvas") === "color") {
+          document.documentElement.classList.add("canvas-color");
+        }
       }
       var dim = localStorage.getItem("sp-dim");
       if (dim) document.documentElement.classList.add("dim-" + dim);
@@ -48,6 +51,7 @@
           <input id="dimmer" type="range" min="40" max="100" step="10" value="100" aria-describedby="dimmer-value">
           <span id="dimmer-value">100%</span>
         </div>
+        <button id="night-toggle" type="button" class="secondary" data-testid="night-mode-toggle" aria-pressed="false">Red-light</button>
         <button id="logout" type="button" class="secondary">Log out</button>
       </header>
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { api } from "./api";
 import { FinalMastersPanel } from "./FinalMastersPanel";
+import { PartyRecapCard } from "./PartyRecapCard";
 import { formatPartyTime } from "./partyTime";
 import { colors, font, isDesktopStarboard } from "./theme";
 
@@ -119,6 +120,7 @@ export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChang
             </Pressable>
           ) : null}
           {party.is_host ? <FinalMastersPanel party={party} /> : null}
+          <PartyRecapCard partyId={party.id} closed={closed} targetName={party.name} night={night} />
         </View>
       ) : null}
       {showFeed ? (

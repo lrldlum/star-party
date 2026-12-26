@@ -158,7 +158,16 @@ def _access_fields(body) -> dict:
         "export_policy", "tie_break", "session_starts_at", "session_ends_at", "remote_control",
         "max_spectators", "waitlist_enabled", "cohost_can_approve",
     )
-    return {key: getattr(body, key) for key in keys if getattr(body, key, None) is not None}
+    fields = {key: getattr(body, key) for key in keys if getattr(body, key, None) is not None}
+    # Explicit null clears a scheduled start or end. Omitting the key leaves it alone.
+    for key in ("session_starts_at", "session_ends_at"):
+        if key in body.model_fields_set:
+            fields[key] = getattr(body, key)
+    return fields
+
+
+class RsvpBody(BaseModel):
+    going: bool | None = None
 
 
 class LocationBody(BaseModel):
@@ -209,8 +218,14 @@ def _members_event(db, party: Party) -> dict:
     members = party_members(db, party)
     from .party_logic import rigs_shooting
 
+    from .party_telemetry import rig_health_for_party
+
+    try:
+        rig_health = rig_health_for_party(party)
+    except Exception:
+        rig_health = []
     return {"type": "members", "party_id": party.id, "members": members, "member_count": len(members),
-            "rigs_shooting": rigs_shooting(members)}
+            "rigs_shooting": rigs_shooting(members), "rig_health": rig_health}
 
 
 def _publish_since(db, party: Party, since_id: int) -> None:
@@ -440,6 +455,8 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
     db = session()
     try:
         viewer = _viewer(db, request, required=False)
+        from .club_alerts import maybe_dispatch_club_alerts
+        maybe_dispatch_club_alerts(db)
         if status == "active":
             if viewer is None:
                 return {"parties": []}
@@ -510,6 +527,8 @@ def discover(request: Request, response: Response, view: Literal["discover", "re
         raise HTTPException(status_code=422, detail="Select a supported distance band.")
     response.headers["Cache-Control"] = "private, no-store"
     with session() as db:
+        from .club_alerts import maybe_dispatch_club_alerts
+        maybe_dispatch_club_alerts(db)
         return discover_parties(db, _viewer(db, request), view, within, visibility, matching)
 
 
@@ -538,6 +557,13 @@ def get_party(party_id: int, request: Request):
         messages = db.scalars(
             select(PartyMessage).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id)
         ).all() if member is not None else []
+        rig_health = []
+        if member is not None:
+            from .party_telemetry import rig_health_for_party
+            try:
+                rig_health = rig_health_for_party(party)
+            except Exception:
+                rig_health = []
         return {
             "viewer_id": viewer.id if viewer is not None else None,
             "sync": {"last_message_id": _last_message_id(db, party.id), "member_count": len(members)},
@@ -548,8 +574,10 @@ def get_party(party_id: int, request: Request):
                 "members": members,
                 "member_count": len(members),
                 "rigs_shooting": sum(1 for m in members if m.get("shooting")),
+                "rig_health": rig_health,
             },
             "members": members,
+            "rig_health": rig_health,
             "leaderboard": leaderboard(db, party),
             # Chat is members-only; everyone else sees the room without the conversation.
             "messages": [message_payload(db, message) for message in messages],
@@ -758,6 +786,74 @@ def end_now(party_id: int, request: Request):
         db.close()
 
 
+def _require_recap_access(db, party: Party, viewer: User) -> None:
+    from .party_recap import may_fetch_recap
+
+    if may_fetch_recap(db, party, viewer):
+        return
+    raise HTTPException(status_code=403, detail="Join the party to open its recap card.")
+
+
+@router.get("/api/parties/{party_id}/recap")
+def get_recap(party_id: int, request: Request):
+    from .party_recap import load_or_generate, public_recap_payload
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_recap_access(db, party, viewer)
+        if party.status != "closed":
+            raise HTTPException(status_code=409, detail="Close the party to open its recap card.")
+        load_or_generate(db, party)
+        return public_recap_payload(db, party)
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/recap.png")
+def get_recap_png(party_id: int, request: Request):
+    from .party_recap import load_or_generate
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        _require_recap_access(db, party, viewer)
+        if party.status != "closed":
+            raise HTTPException(status_code=409, detail="Close the party to open its recap card.")
+        png = load_or_generate(db, party)
+        filename = f"star-party-{party.id}-recap.png"
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={
+                "Content-Disposition": f'inline; filename="{filename}"',
+                "Cache-Control": "private, max-age=60",
+            },
+        )
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/recap")
+def rebuild_recap(party_id: int, request: Request):
+    from .party_recap import generate_and_store, public_recap_payload
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if not _may_close(db, party, viewer):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can rebuild the recap card.")
+        if party.status != "closed":
+            raise HTTPException(status_code=409, detail="Close the party to open its recap card.")
+        generate_and_store(db, party)
+        return public_recap_payload(db, party)
+    finally:
+        db.close()
+
+
 def _may_close(db, party: Party, viewer: User) -> bool:
     """The host, including a host who is the only member, or an active co-host."""
     from .party_access import allows, effective_role, is_active_member
@@ -848,6 +944,9 @@ def join_now(party_id: int, request: Request, body: JoinAccessBody | None = None
         if before is None and not pending and viewer.id != party.host_user_id:
             db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=f"{viewer.display_name} joined the party."))
             db.commit()
+        if pending and (before is None or (before.join_status or "") != "pending"):
+            from .club_alerts import notify_join_request
+            notify_join_request(db, party, viewer)
         out = {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat(),
                "status": member.join_status or "active", "role": member.role or "contributor"}
         event = _members_event(db, party)
@@ -856,6 +955,25 @@ def join_now(party_id: int, request: Request, body: JoinAccessBody | None = None
         _publish_since(db, party, since)
     hub.publish(party_id, event)
     return out
+
+
+@router.post("/api/parties/{party_id}/rsvp")
+def rsvp_party(party_id: int, request: Request, body: RsvpBody | None = None):
+    from .party_rsvp import set_rsvp
+
+    body = body or RsvpBody()
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        try:
+            return set_rsvp(db, party, viewer, going=body.going)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        db.close()
 
 
 @router.patch("/api/parties/{party_id}/access")

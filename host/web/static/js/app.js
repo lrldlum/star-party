@@ -20,6 +20,7 @@ function boot() {
   byId("disconnect").addEventListener("click", onDisconnect);
   byId("logout").addEventListener("click", onLogout);
   byId("dimmer").addEventListener("input", () => applyDim(byId("dimmer").value, true));
+  byId("night-toggle").addEventListener("click", toggleNight);
   restoreDim();
   window.addEventListener("hashchange", () => {
     const next = takeFragmentKey();
@@ -357,6 +358,11 @@ function restoreDim() {
   applyDim(byId("dimmer").value, false);
   const on = night === "1";
   document.documentElement.classList.toggle("night", on);
+  const toggle = byId("night-toggle");
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", on ? "true" : "false");
+    toggle.textContent = on ? "Red-light on" : "Red-light";
+  }
 }
 
 function toggleNight() {
@@ -364,6 +370,11 @@ function toggleNight() {
   const on = !root.classList.contains("night");
   root.classList.toggle("night", on);
   try { localStorage.setItem("sp-night", on ? "1" : "0"); } catch { /* private mode */ }
+  const toggle = byId("night-toggle");
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", on ? "true" : "false");
+    toggle.textContent = on ? "Red-light on" : "Red-light";
+  }
 }
 
 function applyDim(value, persist) {

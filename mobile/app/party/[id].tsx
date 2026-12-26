@@ -25,6 +25,7 @@ import { computeLiveStageLayout, desktopPhoneSize, FRAMES_FILL_LAYOUT, framesWin
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
+import { SPECTATOR_REVOKE, SPECTATOR_SHARE, spectatorShareMessage, spectatorWatchUrl, type SpectatorLinkStatus } from "../../src/spectatorLink";
 import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { StackLookPanel } from "../../src/StackLookPanel";
 import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
@@ -51,7 +52,10 @@ import { PhoneImmersive } from "../../src/PhoneImmersive";
 import { PhoneTimeline } from "../../src/PhoneTimeline";
 import type { TimelinePayload } from "../../src/starboard/ContributorTimeline";
 import { PhoneTabBar } from "../../src/PhoneTabBar";
+import { CanvasTintToggle, NightModeToggle } from "../../src/NightMode";
 import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "../../src/dashboardModel";
+import { formatExposureHours } from "../../src/plainLanguage";
+import { usePlainLanguage } from "../../src/usePlainLanguage";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
@@ -63,6 +67,8 @@ import { CompareSlider } from "../../src/CompareSlider";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
 import { ContributeBanner, CollectImagesHowto } from "../../src/ContributeBanner";
 import { COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "../../src/partyContribute";
+import { UncalibratedBadge, UncalibratedHelp } from "../../src/UncalibratedHelp";
+import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
 
 const POLL_MS = 3000;
 
@@ -104,6 +110,7 @@ function PhonePartyRoom() {
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [spectatorOn, setSpectatorOn] = useState(false);
   const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
   const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
@@ -143,6 +150,9 @@ function PhonePartyRoom() {
   const [compareOn, setCompareOn] = useState(false);
   const [myBoard, setMyBoard] = useState<{ rank: number; points: number } | null>(null);
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
+  const [uncalOpen, setUncalOpen] = useState(false);
+  const spectatorRole = data?.party?.my_role || (data?.party?.is_host ? "host" : null);
+  const plain = usePlainLanguage(spectatorRole);
 
   const zoomScale = useSharedValue(1);
   const chromeSV = useSharedValue(1);
@@ -182,6 +192,7 @@ function PhonePartyRoom() {
       const payload = await api(`/api/parties/${id}`);
       roomRef.current = applyPartyResponse(roomRef.current, tick, payload);
       setRoom(roomRef.current);
+      setSpectatorOn(!!payload?.party?.spectator_link?.enabled);
       if (!rigs.length && payload?.party?.viewer_signed_in !== false) api("/api/me/rigs").then((r) => setRigs(r.rigs || [])).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open the room.");
@@ -313,6 +324,30 @@ function PhonePartyRoom() {
       setError(err instanceof Error ? err.message : "Could not rename the party.");
     } finally {
       setChangeBusy(false);
+    }
+  }
+
+  async function shareSpectatorLink() {
+    try {
+      let status = await api(`/api/parties/${id}/spectator-link`) as SpectatorLinkStatus;
+      if (!status?.enabled) status = await api(`/api/parties/${id}/spectator-link`, { method: "POST" }) as SpectatorLinkStatus;
+      const token = status.token || "";
+      const url = status.url || (token ? spectatorWatchUrl(server || await getServer(), token) : "");
+      if (!url) throw new Error("Spectator link is unavailable.");
+      setSpectatorOn(true);
+      await Share.share({ message: spectatorShareMessage(displayName(data?.party || { id }), url), url });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not share the spectator link.");
+    }
+  }
+
+  async function revokeSpectatorLink() {
+    try {
+      await api(`/api/parties/${id}/spectator-link`, { method: "DELETE" });
+      setSpectatorOn(false);
+      setNotice("Spectator link revoked");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke the spectator link.");
     }
   }
 
@@ -507,6 +542,8 @@ function PhonePartyRoom() {
         <Text style={styles.title} numberOfLines={1} testID="party-name">{shortName}</Text>
         {meta}
       </Pressable>
+      <NightModeToggle compact />
+      <CanvasTintToggle />
       {showMoreInBar ? (
         <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
           <Icon name="more" size={19} color={colors.ink} />
@@ -602,7 +639,11 @@ function PhonePartyRoom() {
                     <View style={styles.calBarDot} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.calBarText} numberOfLines={1} testID="live-cal-t1">{calBarT1}</Text>
-                      <Text style={styles.calBarSub} numberOfLines={1} testID="live-cal-t2">{calBarT2}</Text>
+                      {showsUncalibratedBadge(myBadges.map((b) => b.label)) ? (
+                        <UncalibratedBadge onPress={() => setUncalOpen(true)} />
+                      ) : (
+                        <Text style={styles.calBarSub} numberOfLines={1} testID="live-cal-t2">{calBarT2}</Text>
+                      )}
                     </View>
                     <Pressable style={styles.calBtn} onPress={() => setCalOpen(true)} testID="live-cal-btn" accessibilityRole="button" accessibilityLabel="Add calibration frames">
                       <Icon name="plus" size={13} color={colors.acc} /><Text style={styles.calBtnText}>Calibration</Text>
@@ -635,7 +676,7 @@ function PhonePartyRoom() {
     } catch { /* the room stays as it was */ }
   }
   const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
-  const integrationLine = dashView.empty ? "—" : `${dashView.integrationHours.toFixed(1)} hr`;
+  const integrationLine = dashView.empty ? "—" : formatExposureHours(dashView.integrationHours, plain.enabled);
   return (
     <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
@@ -687,13 +728,18 @@ function PhonePartyRoom() {
               liveTime={party.created_at || party.session_starts_at}
               live={showLivePill(party)}
               members={members}
-              subtitle={dashView.empty ? undefined : `Collaborative Session · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
+              subtitle={dashView.empty ? undefined : `${plain.enabled ? "Live star party" : "Collaborative Session"} · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
               onOpenFrames={() => setLiveTab("frames")}
               onStartImaging={party.is_host || party.is_acting_host ? openWizard : undefined}
               failoverBanner={hostBanner}
               isHost={!!party.is_host}
               onPromote={(memberId) => void setMemberRole(memberId, "co-host")}
               onDemote={(memberId) => void setMemberRole(memberId, "contributor")}
+              plainLanguage={plain.enabled}
+              showPlainToggle={plain.showToggle}
+              onTogglePlainLanguage={plain.setEnabled}
+              targetName={party.target?.name || shortName}
+              showSpectatorGuide={party.my_role === "spectator" || plain.enabled}
             />
             <PartyCalibrationCard calibration={party.party_calibration} />
             <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
@@ -728,8 +774,10 @@ function PhonePartyRoom() {
           tab="frames"
           onTabChange={setLiveTab}
           chat={chat}
+          rejected={stack?.frame_notices || telemetry?.rejections || []}
         />
       )}
+      <UncalibratedHelp visible={uncalOpen} onClose={() => setUncalOpen(false)} onAdd={() => { setUncalOpen(false); setCalOpen(true); }} />
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
 
@@ -739,6 +787,8 @@ function PhonePartyRoom() {
           <View style={[styles.sheet, { maxHeight: sheetMaxH }, layout.isLandscape && { maxWidth: 520, alignSelf: "center", width: "100%" }]} testID="party-tools-sheet">
             <View style={styles.grabber} />
             <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: bpad }} keyboardShouldPersistTaps="handled">
+              <NightModeToggle />
+              <CanvasTintToggle />
               <View style={styles.sheetHeader}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.sheetTitle} numberOfLines={1}>{party.name || shortName}</Text>
@@ -860,7 +910,11 @@ function PhonePartyRoom() {
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={styles.cardTitle}>Add calibration frames</Text>
                             <View style={{ flexDirection: "row", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
-                              {myBadges.map((b) => <Text key={b.label} style={[styles.calBadge, b.tone === "ok" ? styles.calOk : b.tone === "warn" ? styles.calWarn : styles.calMuted]}>{b.tone === "warn" ? "⚠ " : ""}{b.label}</Text>)}
+                              {myBadges.map((b) => b.label === "Uncalibrated" ? (
+                                <UncalibratedBadge key={b.label} onPress={() => { setToolsOpen(false); setUncalOpen(true); }} />
+                              ) : (
+                                <Text key={b.label} style={[styles.calBadge, b.tone === "ok" ? styles.calOk : b.tone === "warn" ? styles.calWarn : styles.calMuted]}>{b.tone === "warn" ? "⚠ " : ""}{b.label}</Text>
+                              ))}
                             </View>
                           </View>
                           <Icon name="chev" size={16} color={colors.ink3} />
@@ -873,6 +927,12 @@ function PhonePartyRoom() {
 
                   <View style={[glassCard, { borderRadius: 16, padding: 0, overflow: "hidden" }]}>
                     <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
+                    {party.is_host ? (
+                      <>
+                        <ListRow icon="share" label={SPECTATOR_SHARE} testID="spectator-share" onPress={() => { void shareSpectatorLink(); }} />
+                        {spectatorOn ? <ListRow icon="share" label={SPECTATOR_REVOKE} testID="spectator-revoke" onPress={() => { void revokeSpectatorLink(); }} /> : null}
+                      </>
+                    ) : null}
                     {(desktopShell || mobileHostSession) && party.is_host ? (
                       <>
                         <ListRow icon="pencil" label="Rename party" testID="rename-party" onPress={() => { setRenaming(shortName); setPanel("rename"); }} />
