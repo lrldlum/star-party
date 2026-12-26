@@ -127,7 +127,7 @@ Terms, limits and what is not used are in [docs/sky_data_licenses.md](docs/sky_d
 
 This is an alpha built by one person for a small group of imagers. Known limits: the Windows host is tested on a single machine; one-shot colour is the path that was built, and mono is stacked as luminance; auto-calibration and post-processing are not merged yet. This repository does not publish store listings for the apps.
 
-There is no `LICENSE` file yet, so all rights are reserved until one is added.
+`LICENSE` records that Star Party is copyright © 2026 Polaroy Technologies LLC. All rights reserved. Website: [polaroytech.com](https://polaroytech.com). Support: `info@polaroytech.com`.
 
 ## Built with
 

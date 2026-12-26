@@ -23,6 +23,7 @@ ALLOWED_NS_KEYS = frozenset(
         "NSLocalNetworkUsageDescription",
         "NSBonjourServices",
         "NSHighResolutionCapable",
+        "NSHumanReadableCopyright",
     }
 )
 
@@ -45,6 +46,7 @@ def info_plist(version: str, build: str) -> dict[str, object]:
         "NSHighResolutionCapable": True,
         "NSLocalNetworkUsageDescription": LOCAL_NETWORK_HINT,
         "NSBonjourServices": ["_smb._tcp"],
+        "NSHumanReadableCopyright": "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.",
     }
 
 
@@ -63,6 +65,10 @@ def assert_plist(plist: dict[str, object]) -> None:
     services = plist.get("NSBonjourServices")
     if services != ["_smb._tcp"]:
         raise SystemExit("NSBonjourServices must be [_smb._tcp]")
+    if plist.get("NSHumanReadableCopyright") != "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.":
+        raise SystemExit("NSHumanReadableCopyright must name Polaroy Technologies LLC")
+    if plist.get("CFBundleIdentifier") != BUNDLE_ID:
+        raise SystemExit("bundle id must be com.polaroy.starparty.host")
 
 
 def write_info_plist(path: Path, version: str, build: str) -> dict[str, object]:

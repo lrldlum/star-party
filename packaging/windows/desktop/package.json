@@ -3,6 +3,8 @@
   "productName": "Star Party",
   "private": true,
   "description": "Star Party desktop window",
+  "author": "Polaroy Technologies LLC",
+  "homepage": "https://polaroytech.com",
   "main": "client-main.js",
   "devDependencies": {
     "electron": "33.4.11",

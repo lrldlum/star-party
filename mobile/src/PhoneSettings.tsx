@@ -2,6 +2,7 @@ import { Link, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, ApiError, getServer, isSameOriginWeb, setServer, setToken } from "./api";
+import { COPYRIGHT_SHORT, PUBLISHER, SUPPORT_EMAIL, WEBSITE_HOST } from "./branding";
 import { parseCoord } from "./settingsCoords";
 import { colors, font } from "./theme";
 import { withV5 } from "./v5/withV5";
@@ -175,6 +176,14 @@ function PhoneSettings() {
         <Pressable style={s.button} onPress={() => void signOut()} testID="settings-sign-out">
           <Text style={s.buttonText}>Sign Out</Text>
         </Pressable>
+      </View>
+
+      <View style={s.card} testID="settings-legal">
+        <Text style={s.kicker}>ABOUT & LEGAL</Text>
+        <Text style={s.name}>{PUBLISHER}</Text>
+        <Text style={s.muted}>{COPYRIGHT_SHORT}</Text>
+        <Text style={s.muted}>{WEBSITE_HOST}</Text>
+        <Text style={s.muted}>{SUPPORT_EMAIL}</Text>
       </View>
 
       <Pressable style={s.advanced} onPress={() => setAdvanced((open) => !open)} testID="settings-advanced">

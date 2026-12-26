@@ -34,6 +34,7 @@ def test_info_plist_is_a_gui_app_with_privacy_keys() -> None:
     assert "ASIAIR" in str(plist["NSLocalNetworkUsageDescription"])
     assert "USB" in str(plist["NSRemovableVolumesUsageDescription"])
     assert plist["CFBundleIconFile"] == "starparty.icns"
+    assert plist["NSHumanReadableCopyright"] == "Copyright © 2026 Polaroy Technologies LLC. All rights reserved."
 
 
 def test_build_script_covers_both_architectures() -> None:

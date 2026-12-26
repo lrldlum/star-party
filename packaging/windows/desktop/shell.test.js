@@ -197,6 +197,10 @@ test("the installer is one Star Party shortcut and drops a Host (GPU) shortcut",
   assert.match(nsi, /!define LINKNAME "Star Party"/);
   assert.match(nsi, /!define REGKEY "Software\\Star Party"/);
   assert.match(nsi, /!define APPID "com\.polaroytech\.starparty"/);
+  assert.match(nsi, /VIAddVersionKey "CompanyName" "Polaroy Technologies LLC"/);
+  assert.match(nsi, /VIAddVersionKey "LegalCopyright" "Copyright © 2026 Polaroy Technologies LLC\. All rights reserved\."/);
+  assert.match(nsi, /"Publisher" "Polaroy Technologies LLC"/);
+  assert.match(nsi, /"URLInfoAbout" "https:\/\/polaroytech\.com"/);
   assert.equal(/CreateShortCut[^\n]*Host \(GPU\)/.test(nsi), false);
   assert.match(nsi, /Delete "\$DESKTOP\\Host \(GPU\)\.lnk"/);
   assert.match(nsi, /Delete "\$SMPROGRAMS\\Star Party\\Host \(GPU\)\.lnk"/);

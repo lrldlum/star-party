@@ -113,6 +113,7 @@ PACK_ARCH="$ARCH"
   --asar=false \
   --icon="$HERE/starparty.icns" \
   --app-bundle-id=com.polaroytech.starparty.desktop \
+  --app-copyright="Copyright © 2026 Polaroy Technologies LLC. All rights reserved." \
   --app-version="$VERSION" \
   --build-version="$BUILD" \
   --extend-info="$HERE/extend-info.plist" \

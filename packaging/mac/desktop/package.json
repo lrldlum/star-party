@@ -3,6 +3,8 @@
   "productName": "Star Party",
   "private": true,
   "description": "Star Party desktop window for macOS",
+  "author": "Polaroy Technologies LLC",
+  "homepage": "https://polaroytech.com",
   "main": "main.js",
   "devDependencies": {
     "electron": "33.4.11",

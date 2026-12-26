@@ -1,6 +1,8 @@
 {
   "name": "mobile",
   "version": "1.0.0",
+  "author": "Polaroy Technologies LLC",
+  "homepage": "https://polaroytech.com",
   "main": "expo-router/entry",
   "dependencies": {
     "@react-native-community/netinfo": "^12.0.1",

@@ -25,6 +25,8 @@ cat > "$STAGE/package.json" << 'EOF'
 {
   "name": "starparty",
   "productName": "Star Party",
+  "author": "Polaroy Technologies LLC",
+  "homepage": "https://polaroytech.com",
   "main": "client-main.js"
 }
 EOF
@@ -34,7 +36,8 @@ npx electron-packager "$STAGE" StarParty \
   --out="$HERE/client-unpacked" \
   --overwrite \
   --asar=false \
-  --executable-name=StarParty
+  --executable-name=StarParty \
+  --app-copyright="Copyright © 2026 Polaroy Technologies LLC. All rights reserved."
 cp -f starparty.ico starparty.png "$HERE/client-unpacked/StarParty-win32-x64/"
 python3 - << 'PY'
 import os, pathlib
