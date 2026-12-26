@@ -9,12 +9,13 @@ import { colors, font } from "./theme";
 import { CanvasTintToggle, useNightMode } from "./NightMode";
 import { Icon } from "./v5/ui";
 import { clampPan, doubleTap, fitSize, pinch, shouldClose, shouldLoadFull, wantsFullRes, zoomLabel, type View2D } from "./zoom";
+import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
 
-type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number; fullCurrent?: boolean };
+type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number; fullCurrent?: boolean; stackId?: string | null };
 
 const PREVIEW_PX = 1200; // LIVE_PREVIEW_EDGE on the server
 
-export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fullCurrent = true }: Props) {
+export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fullCurrent = true, stackId = null }: Props) {
   const win = useWindowDimensions();
   const [aspect, setAspect] = useState(1.5);
   const [view, setView] = useState<View2D>({ scale: 1, x: 0, y: 0 });
@@ -22,6 +23,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
   const [fullShown, setFullShown] = useState<string | null>(null);
   const ins = useSafeAreaInsets();
   const { night, inspectColor, canvasTinted } = useNightMode();
+  const [showLabels, toggleLabels] = useLiveLabels(false);
   const drag = useRef(new Animated.Value(0)).current; // swipe-down offset at fit
   const fit = fitSize(win.width, win.height, aspect);
   const ref = useRef({ view, fit, win });
@@ -79,13 +81,17 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <View style={{ flex: 1, backgroundColor: night ? "#000" : "#000", zIndex: night && inspectColor ? 2147483646 : undefined }} {...responder.panHandlers} testID="fullscreen-live">
-        <View style={{ position: "absolute", top: ins.top + 8, right: 12, zIndex: 4 }}><CanvasTintToggle /></View>
+        <View style={{ position: "absolute", top: ins.top + 8, right: 12, zIndex: 4, flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={night} compact />
+          <CanvasTintToggle />
+        </View>
         <Animated.View style={{ position: "absolute", left: (win.width - fit.w) / 2, top: (win.height - fit.h) / 2, width: fit.w, height: fit.h,
           transform: [{ translateX: view.x }, { translateY: Animated.add(drag, view.y) as any }, { scale: view.scale }] }}>
           {shown ? img(shown) : null}
           {uri && uri !== shown ? img(uri, () => setShown(uri), true) : null}
           {fullShown && fullCurrent ? img(fullShown) : null}
           {fullSrc && fullSrc !== fullShown ? img(fullSrc, () => setFullShown(fullSrc), true) : null}
+          <LiveAnnotationsOverlay stackId={stackId} enabled={showLabels} night={night} width={fit.w} height={fit.h} />
         </Animated.View>
         {canvasTinted ? <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "#FF0000", mixBlendMode: "multiply", zIndex: 2 }} testID="live-canvas-tint" /> : null}
         <Pressable onPress={onClose} style={{ position: "absolute", top: ins.top + 4, left: Math.max(12, ins.left), width: 48, height: 48, borderRadius: 24, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center" }}

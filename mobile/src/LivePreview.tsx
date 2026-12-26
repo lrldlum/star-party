@@ -10,7 +10,9 @@ import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
 import { colors, font, glassCard } from "./theme";
-import { CanvasTintToggle } from "./NightMode";
+import { CanvasTintToggle, useNightMode } from "./NightMode";
+import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
+import { stackIdFrom } from "./liveAnnotations";
 import { recalibrationOffer, skippedCalibrationLines } from "./calibrationStatus";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
@@ -18,6 +20,9 @@ const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { 
 export function LivePreview({ stack, server, partyId, width, title = "" }: { stack: any; server: string; partyId: string; width: number; title?: string }) {
   const [full, setFull] = useState(false);
   const s = useAsiair();
+  const { night } = useNightMode();
+  const [showLabels, toggleLabels] = useLiveLabels(false);
+  const annotationStackId = stackIdFrom(stack);
   const uri = stack?.preview_url ? server + stack.preview_url : null;
   const [shown, setShown] = useState<string | null>(null);
   const [shownAt, setShownAt] = useState<number | null>(null);
@@ -49,11 +54,15 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
             }} />
         ) : null}
         {!uri && !shown ? <Text style={{ fontFamily: font.r, color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
+        {shown ? <LiveAnnotationsOverlay stackId={annotationStackId} enabled={showLabels} night={night} width={width} height={Math.round(width * 0.66)} /> : null}
       </View>
       </Pressable>
       <FullscreenLive visible={full} onClose={() => setFull(false)} uri={uri ?? shown} title={title} subs={accepted}
-        fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)} />
-      <CanvasTintToggle />
+        fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)} stackId={annotationStackId} />
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginTop: 8 }}>
+        <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={night} compact />
+        <CanvasTintToggle />
+      </View>
       <Text style={{ fontFamily: font.r, color: colors.muted, marginTop: 8 }} testID="live-counts">
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
         {shown ? ` · v${(shown.match(/[?&]v=(\d+)/) || [])[1] ?? "?"} at ${time(shownAt)}` : ""}

@@ -21,6 +21,8 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { FullscreenLive } from "./FullscreenLive";
+import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
+import { stackIdFrom } from "./liveAnnotations";
 import { activityLines } from "./asiair/job";
 import { useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
@@ -67,6 +69,8 @@ export function ZoomableLiveImage({
 }: Props) {
   const s = useAsiair();
   const { night, inspectColor, canvasTinted } = useNightMode();
+  const [showLabels, toggleLabels] = useLiveLabels(false);
+  const annotationStackId = stackIdFrom(stack);
   const uri = stack?.preview_url ? server + stack.preview_url : null;
   const fullUri = stack?.full_url ? server + stack.full_url : null;
   const fullCurrent = fullIsCurrent(stack?.full_subs, stack?.preview_subs);
@@ -287,6 +291,7 @@ export function ZoomableLiveImage({
               {fullSrc && fullSrc !== fullShown ? (
                 <Image key={fullSrc} source={{ uri: fullSrc }} style={[layer, { opacity: 0 }]} resizeMode="cover" onLoad={() => setFullShown(fullSrc)} />
               ) : null}
+              <LiveAnnotationsOverlay stackId={annotationStackId} enabled={showLabels} night={night} width={cover.w} height={cover.h} version={version} />
             </Animated.View>
           </View>
         </GestureDetector>
@@ -323,6 +328,7 @@ export function ZoomableLiveImage({
             </Pressable>
           ) : null}
           {statusLine ? <Text style={styles.pillText} testID="watching-live">{statusLine}</Text> : <View style={{ flex: 1 }} pointerEvents="none" />}
+          <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={night} compact />
           <CanvasTintToggle />
           <View>
             <Animated.View pointerEvents={zoomed ? "none" : "auto"} style={fitOnly}>
@@ -338,7 +344,7 @@ export function ZoomableLiveImage({
         </View>
       ) : null}
 
-      <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent} />
+      <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent} stackId={annotationStackId} />
     </View>
   );
 }
