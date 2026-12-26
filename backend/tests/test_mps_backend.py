@@ -93,19 +93,27 @@ def test_cpu_mode_never_uses_mps(backend):
     assert gpu.stats()["gpu_calls"] == 0
 
 
-def test_auto_uses_mps_when_cuda_is_missing(backend):
+def test_auto_prefers_mlx_when_mlx_is_available(backend):
     backend("auto", mps=True, metal=True)
+    assert gpu.backend_name() == "metal"
+    assert gpu.startup_check() == "metal"
+    assert gpu.get_mps() is None
+    assert gpu.get_metal() is not None
+
+
+def test_auto_uses_mps_when_mlx_is_missing(backend):
+    backend("auto", mps=True, metal=False)
     assert gpu.backend_name() == "mps"
     assert gpu.startup_check() == "mps"
     assert gpu.get_metal() is None
 
 
-def test_auto_falls_back_to_metal_when_mps_has_no_device(backend, monkeypatch):
+def test_auto_falls_back_to_mps_when_mlx_has_no_device(backend, monkeypatch):
     backend("auto", mps=True, metal=True)
-    monkeypatch.setenv("FAKE_MPS_DEVICES", "0")
+    monkeypatch.setenv("FAKE_METAL_DEVICES", "0")
     gpu.reset()
-    assert gpu.backend_name() == "metal"
-    assert gpu.get_mps() is None
+    assert gpu.backend_name() == "mps"
+    assert gpu.get_metal() is None
 
 
 def test_auto_without_cuda_mps_or_metal_keeps_the_cuda_reason(backend):

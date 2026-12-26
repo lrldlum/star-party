@@ -338,7 +338,7 @@ class MacOSPlatform:
         return 1
 
     def gpu_backends(self) -> list[str]:
-        return ["mps", "metal", "cpu"]
+        return ["metal", "mps", "cpu"]
 
     def _run_text(self, args: list[str], timeout: float) -> Optional[str]:
         try:

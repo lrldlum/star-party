@@ -1,7 +1,7 @@
 """Start the bundled host with no browser and no Terminal window.
 
-STACK_BACKEND=auto uses Apple MPS when PyTorch can run a Metal kernel, then MLX
-Metal, then the CPU. CUDA is never required. SIGTERM stops the host cleanly.
+STACK_BACKEND=auto uses MLX Metal when that device answers, then PyTorch MPS,
+then the CPU. CUDA is never required. SIGTERM stops the host cleanly.
 """
 
 from __future__ import annotations
@@ -27,19 +27,19 @@ def choose_backend() -> str:
     if requested == "cpu":
         return "cpu"
     try:
-        from app.engine.gpu_mps import probe as mps_probe
-
-        runtime, _reason = mps_probe()
-        if runtime is not None and requested in {"auto", "mps"}:
-            return "mps" if requested == "mps" else "auto"
-    except Exception:
-        pass
-    try:
         from app.engine.gpu_metal import probe as metal_probe
 
         mx, _reason = metal_probe()
         if mx is not None and requested in {"auto", "metal"}:
             return requested
+    except Exception:
+        pass
+    try:
+        from app.engine.gpu_mps import probe as mps_probe
+
+        runtime, _reason = mps_probe()
+        if runtime is not None and requested in {"auto", "mps"}:
+            return "mps" if requested == "mps" else "auto"
     except Exception:
         pass
     if requested in {"mps", "metal", "cuda"}:
@@ -51,6 +51,7 @@ def main() -> int:
     _prepare_path()
     os.environ.setdefault("STARPARTY_APP", str(ROOT))
     os.environ.setdefault("PYTHONNOUSERSITE", "1")
+    os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     os.environ.setdefault("STARPARTY_PLATFORM", "macos")
     os.environ.setdefault("HOST_MODE", "1")
     backend = choose_backend()

@@ -61,17 +61,17 @@ function isolationPlan(env, home) {
     };
   }
   const nextHome = String(source.STARPARTY_HOME || "").trim() || path.posix.join(userData, "home");
-  const runtimeDir = String(source.STARPARTY_RUNTIME || "").trim() || path.posix.join(userData, "runtime");
   const logs = String(source.STARPARTY_LOGS || "").trim() || path.posix.join(userData, "logs");
   const next = {
     ...source,
     STARPARTY_USER_DATA: userData,
     STARPARTY_HOME: nextHome,
-    STARPARTY_RUNTIME: runtimeDir,
     STARPARTY_LOGS: logs,
   };
+  const runtimeDir = String(source.STARPARTY_RUNTIME || "").trim();
+  if (runtimeDir) next.STARPARTY_RUNTIME = runtimeDir;
   if (!String(source.STARPARTY_PORT || "").trim()) next.STARPARTY_PORT = "0";
-  return { isolated: true, ok: true, userData, home: nextHome, runtime: runtimeDir, logs, env: next };
+  return { isolated: true, ok: true, userData, home: nextHome, runtime: runtimeDir || null, logs, env: next };
 }
 
 module.exports = {

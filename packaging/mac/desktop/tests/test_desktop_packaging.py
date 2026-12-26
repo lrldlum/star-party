@@ -42,6 +42,12 @@ def test_build_script_covers_both_architectures() -> None:
     assert "StarParty-mac-$ARCH.dmg" in text
     assert "hdiutil create" in text
     assert "electron-packager" in text
+    assert "PYTHONDONTWRITEBYTECODE" in text or "compileall" in text
+    assert "compileall" in text
+    assert "import_shims" in text
+    assert "python.tgz" in text
+    assert '${RUN[@]+"${RUN[@]}"}' in text
+    assert "--exclude tests" in text
     mode = (HERE / "build_app.sh").stat().st_mode
     assert mode & stat.S_IXUSR
 

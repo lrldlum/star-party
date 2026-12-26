@@ -93,10 +93,12 @@ def main(argv: list[str] | None = None) -> int:
         archive.unlink(missing_ok=True)
         raise SystemExit(f"Python sha256 mismatch: {got}")
     extract_python(archive, args.dest)
+    archive.unlink(missing_ok=True)
     cf_spec = CLOUDFLARED[args.arch]
     cf_archive = args.dest / "cloudflared.tgz"
     download(cf_spec["url"], cf_archive)
     extract_cloudflared(cf_archive, args.dest / "bin" / "cloudflared", cf_spec["sha256"])
+    cf_archive.unlink(missing_ok=True)
     return 0
 
 

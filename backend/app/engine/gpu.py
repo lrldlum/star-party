@@ -4,9 +4,9 @@ Selection: ``STACK_BACKEND=cpu|cuda|mps|metal|auto`` (default ``cpu``; QA 90334e
 real hardware yet, so no server switches to them just because a GPU library and a device happen to be present).
 
 - ``cpu`` (default, also for an unknown value): never import CuPy, PyTorch or MLX; the numpy/scipy code runs exactly as before.
-- ``auto``: probe CUDA, then Apple MPS, then MLX Metal, then CPU. CUDA wins when CuPy imports and a
-  CUDA device answers a tiny test kernel. Otherwise MPS wins when PyTorch imports and ``torch.backends.mps.is_available()``.
-  Otherwise Metal wins when MLX imports and ``mx.metal.is_available()``.
+- ``auto``: probe CUDA, then MLX Metal, then Apple MPS, then CPU. CUDA wins when CuPy imports and a
+  CUDA device answers a tiny test kernel. Otherwise MLX wins when it imports and ``mx.metal.is_available()``.
+  Otherwise MPS wins when PyTorch imports and ``torch.backends.mps.is_available()``.
   The probe lives here; it does not import ``host``.
 - ``cuda``: CUDA is required. ``startup_check()`` (API and worker startup) and the first heavy step raise
   ``GpuUnavailable`` when it is not usable (QA P3-3), instead of quietly stacking on the CPU.
@@ -145,6 +145,8 @@ def get_mps():
         return None
     if mode == "auto" and get_cupy() is not None:
         return None
+    if mode == "auto" and get_metal() is not None:
+        return None
     mods, why = _resolve_mps()
     if mods is None and mode == "mps":
         raise GpuUnavailable(f"STACK_BACKEND=mps but {why}")
@@ -163,8 +165,6 @@ def get_metal():
         return None
     if mode == "auto" and get_cupy() is not None:
         return None
-    if mode == "auto" and get_mps() is not None:
-        return None
     mods, why = _resolve_metal()
     if mods is None and mode == "metal":
         raise GpuUnavailable(f"STACK_BACKEND=metal but {why}")
@@ -176,7 +176,7 @@ def accelerator() -> tuple[str, tuple | None]:
 
     CUDA modules are ``(cupy, cupyx.scipy.ndimage)``. MPS modules are ``(torch, None)``.
     Metal modules are ``(mlx.core, None)``.
-    ``auto`` tries cuda, then mps, then metal, then cpu. Raises GpuUnavailable when cuda, mps
+    ``auto`` tries cuda, then metal (MLX), then mps, then cpu. Raises GpuUnavailable when cuda, mps
     or metal was requested and that device is not usable.
     """
     mode = requested_mode()
@@ -191,12 +191,12 @@ def accelerator() -> tuple[str, tuple | None]:
     mods = get_cupy()
     if mods is not None:
         return "cuda", mods
-    mps = get_mps()
-    if mps is not None:
-        return "mps", mps
     metal = get_metal()
     if metal is not None:
         return "metal", metal
+    mps = get_mps()
+    if mps is not None:
+        return "mps", mps
     return "cpu", None
 
 
@@ -204,7 +204,7 @@ def startup_check() -> str:
     """Call at process start: returns the backend name.
 
     Raises GpuUnavailable for cuda/mps/metal mode without a usable device. ``cpu`` and ``auto``
-    do not raise; ``auto`` returns whichever of cuda, mps, metal, cpu the probe selected.
+    do not raise; ``auto`` returns whichever of cuda, metal, mps, cpu the probe selected.
     """
     kind, _mods = accelerator()
     return "cpu" if kind == "cpu" else kind
@@ -223,10 +223,10 @@ def backend_name() -> str:
         return "cpu" if _resolve_metal()[0] is None else "metal"
     if _resolve("auto")[0] is not None:
         return "cuda"
-    if _resolve_mps()[0] is not None:
-        return "mps"
     if _resolve_metal()[0] is not None:
         return "metal"
+    if _resolve_mps()[0] is not None:
+        return "mps"
     return "cpu"
 
 
@@ -249,12 +249,12 @@ def reason() -> str:
     mods, why = _resolve("auto")
     if mods is not None:
         return why
-    mps_mods, mps_why = _resolve_mps()
-    if mps_mods is not None:
-        return mps_why
     metal_mods, metal_why = _resolve_metal()
     if metal_mods is not None:
         return metal_why
+    mps_mods, mps_why = _resolve_mps()
+    if mps_mods is not None:
+        return mps_why
     if metal_why.startswith("MLX not available") and (
         mps_why.startswith("PyTorch not available") or mps_why.startswith("no MPS device")
         or mps_why.startswith("PyTorch was built without MPS")
@@ -264,7 +264,7 @@ def reason() -> str:
         return why
     extra = metal_why
     if not mps_why.startswith("PyTorch not available"):
-        extra = f"{mps_why}; {metal_why}"
+        extra = f"{metal_why}; {mps_why}"
     return f"{why}; {extra}"
 
 

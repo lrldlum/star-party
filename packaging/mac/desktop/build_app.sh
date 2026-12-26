@@ -2,6 +2,7 @@
 # Build Star Party.app and StarParty-mac-<arch>.dmg.
 # Run on a Mac. Apple Silicon builds arm64 natively. An Intel .app needs an
 # Intel Mac, or an Apple Silicon Mac with Rosetta for the x64 Python runtime.
+# Stock macOS /bin/bash is 3.2, so empty arrays are expanded with the + guard.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -46,6 +47,14 @@ if [ "$HOST_ARCH" != "$ARCH" ]; then
   fi
 fi
 
+run_py() {
+  if [ "${#RUN[@]}" -gt 0 ]; then
+    "${RUN[@]+"${RUN[@]}"}" "$PY" "$@"
+  else
+    "$PY" "$@"
+  fi
+}
+
 OUT="$HERE/out"
 STAGE="$HERE/dist/$ARCH"
 RUNTIME="$HERE/runtime-stage/$ARCH"
@@ -57,24 +66,40 @@ mkdir -p "$OUT" "$STAGE" "$RUNTIME"
 
 python3 "$HERE/make_icns.py" "$HERE/starparty.png" "$HERE/starparty.icns"
 python3 "$HERE/fetch_runtime.py" --arch "$ARCH" --dest "$RUNTIME"
+rm -f "$RUNTIME/python.tgz" "$RUNTIME/cloudflared.tgz"
 
 PY="$RUNTIME/python/bin/python3"
-"${RUN[@]}" "$PY" -m pip install --upgrade pip
-"${RUN[@]}" "$PY" -m pip install -r "$HERE/requirements-desktop-mac.txt"
+run_py -m pip install --upgrade pip
+run_py -m pip install -r "$HERE/requirements-desktop-mac.txt"
+
+SITE="$RUNTIME/python/lib/python3.12/site-packages"
+mkdir -p "$SITE"
+# Host mode uses local files. The Windows boto3 stand-ins let storage.py import
+# even before the lazy S3 path runs.
+cp -R "$ROOT/packaging/windows/import_shims/." "$SITE/"
 
 mkdir -p "$RUNTIME/app/backend"
-cp -R "$ROOT/backend/app" "$RUNTIME/app/backend/app"
-cp -R "$ROOT/host" "$RUNTIME/app/host"
+# Ship the host and the backend package only. Tests stay out of the .app.
+rsync -a --delete \
+  --exclude tests --exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' \
+  "$ROOT/backend/app/" "$RUNTIME/app/backend/app/"
+rsync -a --delete \
+  --exclude tests --exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' \
+  "$ROOT/host/" "$RUNTIME/app/host/"
 cp "$HERE/launch_host.py" "$RUNTIME/launch_host.py"
-find "$RUNTIME/app" -depth -type d -name '__pycache__' -exec rm -rf {} +
-find "$RUNTIME/app" -name '*.pyc' -delete
+find "$RUNTIME" -name 'python.tgz' -delete
+find "$RUNTIME" -name 'cloudflared.tgz' -delete
+find "$RUNTIME" -depth -type d -name '__pycache__' -exec rm -rf {} +
+find "$RUNTIME" -name '*.pyc' -delete
+
+# Precompile before codesign so the first launch does not write .pyc into the signed bundle.
+PYTHONDONTWRITEBYTECODE=0 run_py -m compileall -q "$RUNTIME/app" "$RUNTIME/launch_host.py" "$SITE" || true
 
 if [ ! -d "$HERE/node_modules/electron" ]; then
   (cd "$HERE" && npm install --no-audit --no-fund)
 fi
 
 PACK_ARCH="$ARCH"
-if [ "$ARCH" = "x64" ]; then PACK_ARCH="x64"; fi
 
 (cd "$HERE" && npx electron-packager . "Star Party" \
   --platform=darwin \
@@ -102,11 +127,13 @@ python3 "$HERE/info_plist.py" "$APP/Contents/Info.plist" "$VERSION" "$BUILD"
 mkdir -p "$APP/Contents/Resources"
 rm -rf "$APP/Contents/Resources/runtime"
 cp -R "$RUNTIME" "$APP/Contents/Resources/runtime"
+rm -f "$APP/Contents/Resources/runtime/python.tgz" "$APP/Contents/Resources/runtime/cloudflared.tgz"
 cp "$HERE/starparty.icns" "$APP/Contents/Resources/starparty.icns"
 cp "$HERE/entitlements.plist" "$APP/Contents/Resources/entitlements.plist"
 
-# Ad-hoc sign so Gatekeeper can open the unsigned alpha on the QA Mac.
-codesign --force --deep --sign - "$APP" || true
+# Ad-hoc sign after bytecode is written, so codesign --verify stays valid on launch.
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
 DMG="$OUT/StarParty-mac-$ARCH.dmg"
 rm -f "$DMG"

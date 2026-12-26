@@ -21,13 +21,17 @@ test("STARPARTY_HOME and STARPARTY_LOGS override the defaults", () => {
   assert.equal(paths.hostLogs({ STARPARTY_LOGS: "/tmp/logs" }, home), "/tmp/logs");
 });
 
-test("a test copy isolates home, runtime, logs and uses an ephemeral port", () => {
+test("a test copy isolates home and logs and still finds the bundled runtime", () => {
   const plan = paths.isolationPlan({ STARPARTY_USER_DATA: "/tmp/StarPartyTest" }, "/Users/alex");
   assert.equal(plan.isolated, true);
   assert.equal(plan.home, "/tmp/StarPartyTest/home");
-  assert.equal(plan.runtime, "/tmp/StarPartyTest/runtime");
+  assert.equal(plan.runtime, null);
   assert.equal(plan.logs, "/tmp/StarPartyTest/logs");
   assert.equal(plan.env.STARPARTY_PORT, "0");
+  assert.equal(plan.env.STARPARTY_RUNTIME, undefined);
+  const bundled = "/Applications/Star Party.app/Contents/Resources/runtime";
+  const folders = runtime.runtimeCandidates({ envRuntime: plan.env.STARPARTY_RUNTIME, bundled });
+  assert.deepEqual(folders, [bundled]);
 });
 
 test("the host child is the bundled python, hidden, with no host key", () => {
@@ -47,6 +51,7 @@ test("the host child is the bundled python, hidden, with no host key", () => {
   assert.equal(spec.options.detached, true);
   assert.equal(spec.options.env.STARPARTY_DESKTOP, "1");
   assert.equal(spec.options.env.STARPARTY_PLATFORM, "macos");
+  assert.equal(spec.options.env.PYTHONDONTWRITEBYTECODE, "1");
   const packed = JSON.stringify({ command: spec.command, args: spec.args });
   assert.equal(packed.includes("install-secret-0123456789abcdef"), false);
   assert.equal(packed.includes("host_key"), false);
