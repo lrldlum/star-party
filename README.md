@@ -28,7 +28,7 @@ The Windows window app (Electron) runs the same app UI in its own window and sta
 
 ### 2. iPhone client
 
-`mobile/` is an Expo (React Native) app that covers iOS and Android with one project. It handles accounts, joining a party, uploading frames, live view, chat and the leaderboard. See [docs/MOBILE.md](docs/MOBILE.md).
+`mobile/` is an Expo (React Native) app that covers iOS and Android with one project. It handles accounts, joining a party, uploading frames, live view, chat and the leaderboard. A phone can also start **Mobile Host (2-Person)** for two friends with no Windows PC: the backend keeps the live preview stack, the party stays capped at two members, and PC/GPU hosting is still used for larger parties and full-resolution raw stacking. See [docs/MOBILE.md](docs/MOBILE.md).
 
 ### 3. ASIAIR import
 

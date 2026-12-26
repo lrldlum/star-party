@@ -30,7 +30,8 @@ import { StackLookPanel } from "../../src/StackLookPanel";
 import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
 import { createReload, shouldPoll } from "../../src/livePoll";
 import { isRoomOpen, reconnectNow, subscribeParty } from "../../src/partySocket";
-import { isDesktopHostShell } from "../../src/hosting";
+import { isDesktopHostShell, isMobile2pParty } from "../../src/hosting";
+import { MobileHostGuide } from "../../src/MobileHostGuide";
 import { DesktopContentFrame } from "../../src/DesktopFrame";
 import { StarboardLive } from "../../src/StarboardLive";
 import { webProfileName } from "../../src/storage/webProfile";
@@ -150,6 +151,14 @@ function PhonePartyRoom() {
     try { activateKeepAwakeAsync("star-party-watch").catch(() => {}); } catch { /* unavailable */ }
     return () => { try { deactivateKeepAwake("star-party-watch").catch?.(() => {}); } catch { /* unavailable */ } };
   }, [watchActive]);
+
+  const mobileHostSession = isMobile2pParty(data?.party);
+  // Mobile Host (2-Person): keep the phone awake for the whole session so ingest and preview stay in sync.
+  useEffect(() => {
+    if (!mobileHostSession) return;
+    try { activateKeepAwakeAsync("star-party-mobile-host").catch(() => {}); } catch { /* unavailable */ }
+    return () => { try { deactivateKeepAwake("star-party-mobile-host").catch?.(() => {}); } catch { /* unavailable */ } };
+  }, [mobileHostSession]);
 
   // Inline error: a toast line in the title pill for 6 s, never a row that pushes the stage.
   useEffect(() => {
@@ -592,6 +601,7 @@ function PhonePartyRoom() {
             </Pressable>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
+          {mobileHostSession ? <View style={{ marginBottom: 10 }}><MobileHostGuide compact /></View> : null}
           {liveTab === "timeline" ? (
             <View testID="live-timeline" style={{ gap: 8 }}>
               <Text style={styles.sub}>Exposure bars use the frames this party has already received.</Text>
@@ -775,7 +785,7 @@ function PhonePartyRoom() {
 
                   <View style={[glassCard, { borderRadius: 16, padding: 0, overflow: "hidden" }]}>
                     <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
-                    {desktopShell && party.is_host ? (
+                    {(desktopShell || mobileHostSession) && party.is_host ? (
                       <>
                         <ListRow icon="pencil" label="Rename party" testID="rename-party" onPress={() => { setRenaming(shortName); setPanel("rename"); }} />
                         {!closed ? <ListRow icon="target" label="Change target" value={party.target?.name ?? ""} testID="change-target" onPress={() => { setNotice(""); setPanel("target"); }} /> : null}
@@ -783,9 +793,9 @@ function PhonePartyRoom() {
                     ) : (
                       <View style={styles.locked} testID="host-only-notice">
                         <Icon name="target" size={16} color={colors.ink3} />
-                        <Text style={styles.lockedText}>{desktopShell
+                        <Text style={styles.lockedText}>{desktopShell || mobileHostSession
                           ? `Only the host can rename the party or change the target${party.target?.name ? ` (${party.target.name})` : ""}.`
-                          : "This phone joins a party. Rename and target changes stay on the computer that is hosting."}</Text>
+                          : "This phone joins a party. Rename and target changes stay with the host."}</Text>
                       </View>
                     )}
                     <ListRow icon="layers" label="Histogram" testID="open-histogram" onPress={() => setPanel("histogram")} />

@@ -2,6 +2,10 @@
 
 The app in `mobile/` is the primary Star Party client. It is Expo SDK 58, so one project covers iOS and Android. Plate solving and stacking stay on the server.
 
+## Mobile Host (2-Person)
+
+A phone can start a lightweight **Mobile Host (2-Person)** party (`host_mode: mobile_2p`, `max_members: 2`) without a Windows PC. The Star Party backend coordinates create, invite/join, ASIAIR or camera-roll/file upload, and a preview-resolution live stack. A third join is refused. PC or GPU hosting remains the path for larger parties and full-resolution raw stacking. Keep the phone awake (`expo-keep-awake`), plugged in if you can, and pause if it gets hot.
+
 ## Run it tonight (no store account)
 
 ```bash

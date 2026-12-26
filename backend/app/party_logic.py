@@ -234,7 +234,7 @@ def stamp_party_stacks(party_id: int) -> None:
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
                  vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None,
                  access: dict | None = None, discovery_radius_miles: int | None = None,
-                 reference_fov: tuple[float, float] | None = None) -> Party:
+                 reference_fov: tuple[float, float] | None = None, host_mode: str | None = None) -> Party:
     """A new party, alongside any others. With a target and no vote it goes live on that field at once;
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
@@ -257,6 +257,12 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
         from .party_access import apply_access
 
         apply_access(party, access, locked=False)
+    from .mobile_host import HOST_MODE_MOBILE_2P, apply_mobile_2p, normalize_host_mode
+
+    mode = normalize_host_mode(host_mode)
+    party.host_mode = mode
+    if mode == HOST_MODE_MOBILE_2P:
+        apply_mobile_2p(party)
     if target and not voting:
         record = target_for_field(db, target["name"], target["ra"], target["dec"])
         party.status = "live"
@@ -678,6 +684,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
         needs_approval, rights_for, shared_sites, terms_payload, veto_payload, vetoed_ids,
     )
+    from .mobile_host import party_mode_fields
 
     blocked = vetoed_ids(db, party.id)
     array = {"sites": shared_sites(db, party), "fovs": member_fovs(db, party)}
@@ -748,6 +755,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "visibility": terms["visibility"],
         "max_rigs": capacity_of(party),
         "imaging_rigs": imaging_count(db, party),
+        **party_mode_fields(party),
         "join_approval": needs_approval(party),
         "discovery_radius_miles": party.discovery_radius_miles,
         "tie_break": terms["tie_break"],
@@ -1224,6 +1232,10 @@ def join_party(db: Session, party: Party, user: User, *, accept_terms: bool = Fa
     already = is_active_member(member)
     already_imaging = bool(already and effective_role(party, member, user.id) in IMAGING_ROLES)
     hold = False
+    from .mobile_host import assert_member_slot
+
+    if not already:
+        assert_member_slot(db, party, already_active=False)
     if chosen == "spectator" and not (already and effective_role(party, member, user.id) == "spectator"):
         if role_count(db, party, "spectator") >= spectator_capacity(party):
             if already or not waitlist_on(party):

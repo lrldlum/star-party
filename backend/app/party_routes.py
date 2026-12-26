@@ -79,6 +79,7 @@ class CreatePartyBody(BaseModel):
     max_spectators: int | None = Field(default=None, ge=0, le=500)
     waitlist_enabled: bool | None = None
     cohost_can_approve: bool | None = None
+    host_mode: str | None = None  # pc | mobile_2p
 
 
 class PatchPartyBody(BaseModel):
@@ -329,7 +330,8 @@ def create_new_party(body: CreatePartyBody, request: Request):
         try:
             party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name,
                                  tz_offset_min=body.tz_offset_min, access=_access_fields(body) or None,
-                                 discovery_radius_miles=body.discovery_radius_miles, reference_fov=field)
+                                 discovery_radius_miles=body.discovery_radius_miles, reference_fov=field,
+                                 host_mode=body.host_mode)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {**party_payload(db, party, viewer), "is_member": True}
@@ -945,6 +947,12 @@ def review_join(party_id: int, user_id: int, body: ReviewBody, request: Request)
         # A pending contributor is not imaging yet, so capacity counts the people already in.
         if role in IMAGING_ROLES and imaging_count(db, party) >= capacity_of(party):
             raise HTTPException(status_code=409, detail=f"This party is at capacity ({capacity_of(party)} imaging rigs).")
+        from .mobile_host import assert_member_slot
+
+        try:
+            assert_member_slot(db, party, already_active=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         member.role = role
         member.join_status = "active"
         member.left_at = None

@@ -189,6 +189,8 @@ _SQLITE_COLUMNS = (
     ("parties", "ingest_selected", "INTEGER NOT NULL DEFAULT 0"),
     ("parties", "status_before_close", "VARCHAR(16)"),
     ("party_members", "filter_goals", "TEXT"),
+    ("parties", "host_mode", "VARCHAR(16) NOT NULL DEFAULT 'pc'"),
+    ("parties", "max_members", "INTEGER"),
 )
 
 
@@ -202,6 +204,7 @@ POSTGRES_MIGRATIONS = (
     "005_party_status_before_close.sql",
     "006_filter_goals.sql",
     "007_rig_filter_goals.sql",
+    "008_mobile_2p_host.sql",
 )
 
 

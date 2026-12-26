@@ -8,7 +8,7 @@ once, a user can be in several, and the host can change a party's target. Voting
 | Method | Path | What |
 | --- | --- | --- |
 | GET | `/api/parties?status=open\|closed\|all` | Parties with `target` {name, ra, dec, visibility}, `host`, `member_count`, `is_member`, `stack`. Default `all` (unchanged for old callers). |
-| POST | `/api/parties` | `{"target": {"name": "NGC 7000"}}` or `{"target": {"name": "My field", "ra": 312.75, "dec": 30.68}}` goes live at once. `{"voting": true, "target"?: ...}` opens a vote with the pick plus the usual suggestions (M42, M45, M31, M1). The creator is host and member. |
+| POST | `/api/parties` | `{"target": {"name": "NGC 7000"}}` or `{"target": {"name": "My field", "ra": 312.75, "dec": 30.68}}` goes live at once. `{"voting": true, "target"?: ...}` opens a vote with the pick plus the usual suggestions (M42, M45, M31, M1). The creator is host and member. `{"host_mode": "mobile_2p"}` starts a Mobile Host (2-Person) party: `max_members` is 2, a third join is 409, and the live stack uses preview-resolution, memory-safe settings. PC/GPU hosting stays the default for larger parties and full-resolution raw stacking. |
 | PATCH | `/api/parties/{id}` | Host only. `{"target": {...}}` as above. Posts a system message. 403 for others, 409 on a closed party. |
 | GET | `/api/targets/search?q=` | Messier, NGC, IC, common names ("Pleiades"), "NGC7000", "messier 31", or "RA Dec" (decimal degrees or `05h35m17s -05d23m28s`). Offline. |
 | GET | `/api/targets/guess?object=&plan=&folder=&filename=` | Suggests a target from a FITS `OBJECT` header, an ASIAIR plan name, a folder or a file name. |
