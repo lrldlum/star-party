@@ -310,6 +310,19 @@ def guess_target(object: str | None = None, plan: str | None = None, folder: str
     return {"suggestion": card}
 
 
+@router.get("/api/host/readiness")
+def host_readiness(request: Request):
+    """Hardware probe, GPU fallback alert, and the hardware-tiered party size cap."""
+    db = session()
+    try:
+        _viewer(db, request, required=True)
+    finally:
+        db.close()
+    from .host_hardware import host_readiness as probe
+
+    return probe()
+
+
 @router.post("/api/parties")
 def create_new_party(body: CreatePartyBody, request: Request):
     db = session()
@@ -618,12 +631,17 @@ def party_live_telemetry(party_id: int, request: Request):
         if party_member(db, party, viewer) is None:
             raise HTTPException(status_code=403, detail="Join the party to see the live session.")
         payload = member_payload(party)
-        if party.host_user_id == viewer.id:
+        from .party_failover import is_acting_host
+
+        if party.host_user_id == viewer.id or is_acting_host(party, viewer.id):
             from .party_telemetry import load_party_manifest, storage_bytes
             loaded = load_party_manifest(party.id)
             if loaded is not None:
                 raw = storage_bytes(loaded[0])
                 payload["storage"] = {**(payload.get("storage") or {}), "used_bytes": raw["used_bytes"], "free_bytes": raw["free_bytes"]}
+        from .party_failover import failover_payload
+
+        payload["failover"] = failover_payload(db, party, viewer)
         return _with_goals(db, party, payload)
     finally:
         db.close()
@@ -767,7 +785,9 @@ def select_ingest(party_id: int, request: Request):
     try:
         viewer = _viewer(db, request, required=True)
         party = _party_or_404(db, party_id)
-        if viewer.id != party.host_user_id:
+        from .party_failover import is_acting_host
+
+        if viewer.id != party.host_user_id and not is_acting_host(party, viewer.id):
             raise HTTPException(status_code=403, detail="Only the host can choose which party the ASIAIR feeds.")
         try:
             set_ingest_party(db, party)
@@ -784,7 +804,9 @@ def _require_right(db, party: Party, viewer: User, right: str) -> None:
     member = party_member(db, party, viewer)
     if member is None:
         raise HTTPException(status_code=403, detail="Join the party first.")
-    role = effective_role(party, member, viewer.id)
+    from .party_access import operating_role
+
+    role = operating_role(party, member, viewer.id)
     if right == "approve" and role == "co-host" and getattr(party, "cohost_can_approve", True) is False:
         raise HTTPException(status_code=403, detail="The host has not let co-hosts approve joiners.")
     if not allows(role, right):
@@ -868,8 +890,13 @@ def set_member_role(party_id: int, user_id: int, body: RoleBody, request: Reques
         if role not in {"co-host", "contributor", "spectator"}:
             raise HTTPException(status_code=400, detail="Role is co-host, contributor, or spectator.")
         actor = effective_role(party, party_member(db, party, viewer), viewer.id)
-        if role == "co-host" and not allows(actor, "settings"):
-            raise HTTPException(status_code=403, detail="Only the host can name a co-host.")
+        previous_guess = None
+        target_member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user_id,
+                                                           PartyMember.left_at.is_(None)))
+        if target_member is not None:
+            previous_guess = effective_role(party, target_member, user_id)
+        if (role == "co-host" or previous_guess == "co-host") and not allows(actor, "settings"):
+            raise HTTPException(status_code=403, detail="Only the host can name or remove a co-host.")
         if user_id == party.host_user_id:
             raise HTTPException(status_code=403, detail="The host keeps the host role.")
         member = db.scalar(select(PartyMember).where(PartyMember.party_id == party.id, PartyMember.user_id == user_id,
@@ -884,7 +911,153 @@ def set_member_role(party_id: int, user_id: int, body: RoleBody, request: Reques
         db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
                             body=f"{viewer.display_name} set {user.display_name if user else 'a member'} to {role}."))
         db.commit()
+        try:
+            from .party_replica import write_replica
+
+            write_replica(db, party)
+            db.commit()
+        except Exception:
+            pass
         return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+class HeartbeatBody(BaseModel):
+    timeout_s: int | None = Field(default=None, ge=5, le=3600)
+
+
+class FailoverBody(BaseModel):
+    user_id: int | None = None
+
+
+@router.post("/api/parties/{party_id}/heartbeat")
+def party_heartbeat(party_id: int, request: Request, body: HeartbeatBody | None = None):
+    from .party_failover import stamp_heartbeat
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if body is not None and body.timeout_s is not None:
+            if viewer.id != party.host_user_id:
+                raise HTTPException(status_code=403, detail="Only the host can set the heartbeat timeout.")
+            party.heartbeat_timeout_s = int(body.timeout_s)
+        try:
+            state = stamp_heartbeat(db, party, viewer)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"ok": True, "failover": state, "party": party_payload(db, party, viewer)}
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/failover")
+def party_failover_state(party_id: int, request: Request):
+    from .party_failover import failover_payload, maybe_failover
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party to see host status.")
+        try:
+            maybe_failover(db, party)
+            db.refresh(party)
+        except Exception:
+            db.rollback()
+            party = _party_or_404(db, party_id)
+        return failover_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/failover")
+def party_failover_takeover(party_id: int, request: Request, body: FailoverBody | None = None):
+    from .party_failover import promote_takeover
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        if party_member(db, party, viewer) is None:
+            raise HTTPException(status_code=403, detail="Join the party first.")
+        try:
+            state = promote_takeover(
+                db, party, viewer, reason="manual",
+                cohost_id=body.user_id if body is not None else None,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True, "failover": state, "party": party_payload(db, party, viewer)}
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/handback")
+def party_handback(party_id: int, request: Request):
+    from .party_failover import handback
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        try:
+            state = handback(db, party, viewer)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"ok": True, "failover": state, "party": party_payload(db, party, viewer)}
+    finally:
+        db.close()
+
+
+@router.get("/api/parties/{party_id}/replica")
+def party_replica(party_id: int, request: Request):
+    from .party_access import effective_role
+    from .party_failover import is_acting_host
+    from .party_replica import resume_plan, write_replica
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = party_member(db, party, viewer)
+        if member is None:
+            raise HTTPException(status_code=403, detail="Join the party to sync the stack.")
+        role = effective_role(party, member, viewer.id)
+        if role not in {"host", "co-host"} and not is_acting_host(party, viewer.id):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can sync the stack.")
+        snapshot = write_replica(db, party)
+        db.commit()
+        return {"replica": snapshot, "resume": resume_plan(snapshot)}
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/replica/resume")
+def party_replica_resume(party_id: int, request: Request):
+    """Idempotent resume plan: already-stacked hashes stay stacked; members stay joined."""
+    from .party_access import effective_role
+    from .party_failover import is_acting_host
+    from .party_replica import resume_plan, write_replica
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = party_member(db, party, viewer)
+        if member is None:
+            raise HTTPException(status_code=403, detail="Join the party to resume the stack.")
+        role = effective_role(party, member, viewer.id)
+        if role not in {"host", "co-host"} and not is_acting_host(party, viewer.id):
+            raise HTTPException(status_code=403, detail="Only the host or a co-host can resume the stack.")
+        snapshot = write_replica(db, party)
+        db.commit()
+        plan = resume_plan(snapshot)
+        return {"ok": True, "resume": plan, "replica_revision": snapshot.get("revision"), "rejoin_required": False}
     finally:
         db.close()
 

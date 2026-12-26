@@ -431,6 +431,8 @@ class MockApp:
             return json_response(200, {"ok": True}, clear_cookie=True)
         if method == "GET" and path == "/host/api/status":
             return json_response(200, self.status())
+        if method == "GET" and path == "/host/api/readiness":
+            return json_response(200, self._readiness_dict())
         if method == "GET" and path == "/host/api/party":
             return json_response(200, {"party": self.get_party()})
         if method == "PUT" and path == "/host/api/party":
@@ -951,6 +953,53 @@ class MockApp:
             "body": "A stacking-capable computer with a GPU is recommended for fast live stacking. This host can still stack frames on the CPU.",
         }
 
+    def _readiness_dict(self) -> dict[str, Any]:
+        active = str(self.backend.get("active") or "cpu")
+        requested = str(self.backend.get("requested") or "auto")
+        fallback = requested in {"auto", "cuda", "metal"} and active == "cpu"
+        gpu_name = self.backend.get("gpu_name")
+        return {
+            "requirements": {
+                "minimum": {
+                    "ram_gb": 8,
+                    "cpu_cores": 4,
+                    "free_disk_gb": 20,
+                    "vram_gb": 0,
+                    "gpu": "Optional. CPU stacking works, but live updates are slower.",
+                },
+                "recommended": {
+                    "ram_gb": 16,
+                    "cpu_cores": 6,
+                    "free_disk_gb": 80,
+                    "vram_gb": 6,
+                    "gpu": "NVIDIA GPU with 6 GB VRAM or more (RTX 2060 class), with CUDA/CuPy installed.",
+                },
+            },
+            "hardware": {
+                "gpu_model": gpu_name,
+                "vram_bytes": 8 * 2**30 if gpu_name else None,
+                "ram_bytes": 16 * 2**30,
+                "cpu_cores": 8,
+                "free_disk_bytes": 400 * 2**30,
+                "stack_backend_requested": requested,
+                "stack_backend_active": active,
+                "gpu_stacking_active": active in {"cuda", "metal"},
+            },
+            "gpu_fallback": {
+                "show": fallback,
+                "title": "GPU stacking is not active" if fallback else None,
+                "body": (
+                    "STACK_BACKEND=auto fell back to the CPU. This host is not using the GPU, "
+                    "so live stacking will be slower than a CUDA or Metal machine."
+                ) if fallback else None,
+            },
+            "tier": "medium" if fallback else "large",
+            "tier_label": "Medium" if fallback else "Large",
+            "max_party_size": 8 if fallback else 12,
+            "meets_minimum": True,
+            "meets_recommended": not fallback,
+        }
+
     def _status_dict(self) -> dict[str, Any]:
         party = dict(self.party) if self.party else None
         return {
@@ -960,7 +1009,7 @@ class MockApp:
             "mode": "host",
             "party": party,
             "backend": dict(self.backend),
-            "readiness": self._readiness(),
+            "readiness": {**self._readiness_dict(), **self._readiness()},
             "storage": dict(self.storage),
             "network": {
                 "port": ADVERTISED_PORT,

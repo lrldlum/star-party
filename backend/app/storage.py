@@ -4,13 +4,22 @@ import os
 import time
 from pathlib import Path
 
-import boto3
-from botocore.client import Config
-from botocore.exceptions import ClientError
-
 from .config import get_settings, require_s3_credentials
 
 _client = None
+
+
+def _s3_modules():
+    """Import boto3 only when object storage is actually configured.
+
+    Host mode on the desktop uses local files. Importing boto3 at module load
+    crashed the Mac app when the runtime did not ship that package.
+    """
+    import boto3
+    from botocore.client import Config
+    from botocore.exceptions import ClientError
+
+    return boto3, Config, ClientError
 
 
 def client():
@@ -18,6 +27,7 @@ def client():
     if _client is None:
         settings = get_settings()
         require_s3_credentials(settings)
+        boto3, Config, _ClientError = _s3_modules()
         _client = boto3.client(
             "s3",
             endpoint_url=settings.s3_endpoint,
@@ -71,6 +81,7 @@ def ensure_bucket() -> None:
         (get_settings().data_dir / "objects").mkdir(parents=True, exist_ok=True)
         return
     settings = get_settings()
+    _boto3, _Config, ClientError = _s3_modules()
     last_error = None
     for _ in range(40):
         try:

@@ -58,9 +58,9 @@ export function StarboardNav() {
   const [welcome, setWelcome] = useState(isWelcomeVisible);
   useEffect(() => subscribeWelcomeVisible(() => setWelcome(isWelcomeVisible())), []);
   const standalone = path === "/login" || path === "/signup" || (path === "/" && welcome);
-  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|join|vote)$/.test(path);
+  const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|host|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
-  const partyLive = /^\/party\/(?!create|join|vote|settings|masters|compare|leaderboard|score)[^/]+$/.test(path);
+  const partyLive = /^\/party\/(?!create|host|join|vote|settings|masters|compare|leaderboard|score)[^/]+$/.test(path);
   if (partyLive && !standalone) {
     const top = [
       { path: "/", label: "Home", icon: "home" as const },
@@ -304,6 +304,9 @@ export function StarboardHome({ onSignedOut }: { onSignedOut?: () => void } = {}
         <Link href="/profile" asChild><a className="sb-button sb-profile" aria-label="Profile"><Symbol name="profile" /> <span className="sb-profile-name">{data?.name || "Profile"}</span></a></Link>
       </header>
       <div className="sb-actions">
+        <Link href="/party/host" asChild>
+          <a className="sb-action"><Symbol name="scope" /><strong>I want to be a host</strong><span>Check GPU, memory, and party-size cap</span></a>
+        </Link>
         <Link href="/party/create" asChild>
           <a className="sb-action"><Symbol name="scope" /><strong>Create a Party</strong><span>Host a collaborative imaging session</span></a>
         </Link>

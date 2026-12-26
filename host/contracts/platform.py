@@ -33,4 +33,4 @@ class Platform(Protocol):
     def file_lock(self, path: Path) -> ContextManager[None]: ...   # cross-process exclusive lock (replaces fcntl.flock)
     def atomic_replace(self, src: Path, dst: Path) -> None: ...    # os.replace with retry on Windows PermissionError (5 x 100 ms)
     def default_max_concurrent_stacks(self) -> int: ...             # Windows: 2; macOS (16 GB unified): 1
-    def gpu_backends(self) -> list[str]: ...                        # preference order for STACK_BACKEND=auto: windows ["cuda","cpu"]; macos ["metal","cpu"]
+    def gpu_backends(self) -> list[str]: ...                        # preference order for STACK_BACKEND=auto: windows ["cuda","cpu"]; macos ["metal","mps","cpu"]

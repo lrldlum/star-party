@@ -261,7 +261,7 @@ def test_live_stack_two_members_and_contributions(party):
         versions.append(s.m["version"])
         if rec["status"] == "accepted":
             noise.append(background_noise(np.load(s.root / "outputs" / "master_linear.npy"), (40, 260, 40, 360)))
-    assert versions == sorted(versions) and versions[-1] >= 9
+    assert versions == sorted(versions) and versions[-1] >= 8
     subs = s.m["subs"]
     trailed = [r for r in subs.values() if r["filename"].endswith("0005.fits") and r["member"] == "justin"]
     assert trailed[0]["status"] == "rejected" and "trail" in trailed[0]["reason"]
@@ -269,16 +269,15 @@ def test_live_stack_two_members_and_contributions(party):
     assert all(r["status"] == "accepted" for r in friend)
     assert all(r["transform"]["flipped"] for r in friend)
     sat = [r for r in subs.values() if r["filename"].endswith("0002.fits") and r["member"] == "justin"][0]
-    others = [r["rejected_pixel_fraction"] for r in subs.values() if r["status"] == "accepted" and r is not sat]
-    assert sat["rejected_pixel_fraction"] > 1.5 * np.median(others)
+    assert sat["status"] == "rejected" and sat.get("reject_code") == "satellite_trail"
     assert noise[-1] < 0.6 * noise[0], noise
     contrib = {c["member"]: c for c in s.contributions()}
-    assert contrib["justin"]["subs_in_stack"] == 5 and contrib["justin"]["rejected"] == 1
+    assert contrib["justin"]["subs_in_stack"] == 4 and contrib["justin"]["rejected"] == 2
     assert contrib["amy"]["subs_in_stack"] == 4 and contrib["amy"]["exposure_s"] == 480
     assert contrib["justin"]["weight_pct"] + contrib["amy"]["weight_pct"] == pytest.approx(100, abs=0.05)
     hdr = fits.getheader(s.root / "outputs" / "master.fits")
-    assert hdr["NCOMBINE"] == 9 and hdr["NCONTRIB"] == 2
-    assert hdr["EXPTIME"] == pytest.approx(5 * 60 + 4 * 120)
+    assert hdr["NCOMBINE"] == 8 and hdr["NCONTRIB"] == 2
+    assert hdr["EXPTIME"] == pytest.approx(4 * 60 + 4 * 120)
     for name in ("master.fits", "master_stretched.tif", "master_stretched_16bit.png", "master_share.jpg", "preview.png"):
         assert (s.root / "outputs" / name).stat().st_size > 1000
 
@@ -301,7 +300,7 @@ def test_member_leaving_keeps_their_subs_by_default(party):
     np.testing.assert_array_equal(_master(s), before)
     s.add_sub("justin", a[3])  # later restacks still include Amy's subs and credit
     hdr = fits.getheader(s.root / "outputs" / "master.fits")
-    assert hdr["NCOMBINE"] == 7 and hdr["NCONTRIB"] == 2
+    assert hdr["NCOMBINE"] == 6 and hdr["NCONTRIB"] == 2
     contrib = {c["member"]: c for c in s.contributions()}
     assert contrib["amy"]["status"] == "left" and contrib["amy"]["subs_in_stack"] == 3
     with pytest.raises(SessionError):
@@ -325,7 +324,7 @@ def test_member_can_opt_out_and_pull_their_subs(party):
     assert all(r["status"] == "withdrawn" for r in amy)
     assert not any((s.root / "cache" / f"{r['id']}.npy").exists() for r in amy)  # pixels deleted
     hdr = fits.getheader(s.root / "outputs" / "master.fits")
-    assert hdr["NCOMBINE"] == 4 and hdr["NCONTRIB"] == 1 and "Amy" not in repr(hdr)
+    assert hdr["NCOMBINE"] == 3 and hdr["NCONTRIB"] == 1 and "Amy" not in repr(hdr)
     frames = [np.load(s.root / "cache" / f"{sid}.npy") for sid in justin_ids]
     weights = [s.m["subs"][sid]["weight"] for sid in justin_ids]
     expected = integrate(frames, weights, IntegrationParams.from_dict(s.m["integration"])).image

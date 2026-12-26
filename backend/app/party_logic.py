@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
+import uuid
 
 from datetime import datetime, timedelta, timezone
 
@@ -61,6 +63,130 @@ def party_blocks_new_stack(party_id) -> str | None:
     return None
 
 
+_ensure_locks_guard = threading.Lock()
+_ensure_locks: dict[int, threading.Lock] = {}
+_LIVE_STACK_STATUSES = ("live", "open")
+
+
+def _party_ensure_lock(party_id: int) -> threading.Lock:
+    with _ensure_locks_guard:
+        lock = _ensure_locks.get(party_id)
+        if lock is None:
+            lock = threading.Lock()
+            _ensure_locks[party_id] = lock
+        return lock
+
+
+def find_party_stack_id(party_id: int) -> str | None:
+    """The active engine stack for this party, preferring the one with the most accepted lights."""
+    try:
+        pid = int(party_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        from .engine.session import StackSession
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.is_dir():
+            return None
+        best_id = None
+        best_accepted = -1
+        for directory in sorted(root.iterdir()):
+            if not directory.is_dir() or not _ID.match(directory.name):
+                continue
+            manifest = directory / "manifest.json"
+            if not manifest.is_file():
+                continue
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            try:
+                same = int(data.get("party_id")) == pid
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                continue
+            accepted = 0
+            try:
+                accepted = len(StackSession(directory).accepted_ids())
+            except Exception:
+                subs = data.get("subs") or {}
+                accepted = sum(1 for row in subs.values() if isinstance(row, dict) and row.get("status") == "accepted")
+            stack_id = str(data.get("id") or directory.name)
+            if accepted > best_accepted:
+                best_id = stack_id
+                best_accepted = accepted
+        return best_id
+    except Exception:
+        return None
+
+
+def _join_host_on_stack(db: Session, party: Party, stack_id: str) -> None:
+    from .engine.session import StackSession
+    from .engine_routes import stacks_root
+
+    host_id = getattr(party, "host_user_id", None)
+    host = db.get(User, host_id) if host_id is not None else None
+    if host is None:
+        return
+    root = stacks_root() / str(stack_id)
+    if not (root / "manifest.json").is_file():
+        return
+    StackSession(root).join(str(host.id), host.display_name, host=True)
+
+
+def ensure_live_party_stack(db: Session, party: Party) -> str | None:
+    """Create the party's engine stack when it goes live. Repeated calls reuse the same stack.
+
+    Voting parties wait until a target is chosen. Closed parties keep the stack they already have
+    and do not get a new one. Safe across restarts, reconnects, and a second Go Live.
+    """
+    if party is None:
+        return None
+    try:
+        party_id = int(party.id)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    status = getattr(party, "status", None)
+    if status == "closed":
+        return find_party_stack_id(party_id)
+    if status not in _LIVE_STACK_STATUSES:
+        return None
+    with _party_ensure_lock(party_id):
+        existing = find_party_stack_id(party_id)
+        if existing:
+            try:
+                _join_host_on_stack(db, party, existing)
+            except Exception:
+                pass
+            return existing
+        from .engine.session import SessionError, StackSession
+        from .engine_routes import stacks_root
+
+        root = stacks_root()
+        root.mkdir(parents=True, exist_ok=True)
+        stack_id = uuid.uuid4().hex[:12]
+        name = (getattr(party, "name", None) or getattr(party, "target_label", None) or "Star Party stack")[:80]
+        try:
+            session = StackSession.create(
+                root / stack_id,
+                name=name,
+                session_id=stack_id,
+                party_id=party_id,
+                live={"defer_full_outputs": True},
+            )
+        except SessionError:
+            return find_party_stack_id(party_id)
+        host_id = getattr(party, "host_user_id", None)
+        host = db.get(User, host_id) if host_id is not None else None
+        if host is not None:
+            session.join(str(host.id), host.display_name, host=True)
+        stamp_party_stacks(party_id)
+        return stack_id
+
+
 def allow_chat(user_id: int, now: float | None = None) -> bool:
     stamp = now if now is not None else datetime.now(timezone.utc).timestamp()
     bucket = _recent.setdefault(user_id, [])
@@ -113,8 +239,6 @@ def ensure_party(db: Session, host: User) -> Party:
         status="voting",
         night_label=_night_label(),
         vote_closes_at=utcnow() + timedelta(hours=3),
-        latitude=host.latitude,
-        longitude=host.longitude,
     )
     db.add(party)
     db.flush()
@@ -246,7 +370,6 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     match_radius, _default_radius = radius_for_fov(fov_w, fov_h)
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
                   vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
-                  latitude=host.latitude, longitude=host.longitude,
                   discovery_radius_miles=discovery_radius_miles,
                   reference_fov_width=fov_w, reference_fov_height=fov_h,
                   target_match_radius_deg=match_radius)
@@ -257,6 +380,9 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
         from .party_access import apply_access
 
         apply_access(party, access, locked=False)
+    from .host_hardware import clamp_max_rigs
+
+    party.max_rigs = clamp_max_rigs(getattr(party, "max_rigs", None))
     if target and not voting:
         record = target_for_field(db, target["name"], target["ra"], target["dec"])
         party.status = "live"
@@ -281,6 +407,9 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     db.commit()
     db.refresh(party)
     stamp_party_stacks(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party
 
 
@@ -290,7 +419,7 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
     Safest handling of subs already in (documented in docs/STAR_PARTY.md): nothing is moved or deleted. The
     party's existing engine stack(s) were aligned on the old field, so they are retired from the party
     (``party_id`` → ``retired_party_id``) with their subs, master and credits intact and still downloadable by
-    party members; the next upload starts a fresh stack on the new field. Legacy plate-solved subs stay on
+    party members; a fresh stack is opened on the new field. Legacy plate-solved subs stay on
     their old Target row.
     """
     if party.status == "closed":
@@ -329,6 +458,9 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
     db.commit()
     db.refresh(party)
     stamp_party_stacks(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return {"retired_stacks": retired, "message": note}
 
 
@@ -475,6 +607,9 @@ def close_voting(db: Session, party: Party) -> Party:
     db.commit()
     db.refresh(party)
     stamp_party_stacks(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party
 
 
@@ -502,6 +637,7 @@ def restored_status(party: Party) -> str:
 
 
 _party_closed_hook = None
+_party_live_hook = None
 _frames_held_reader = None
 
 
@@ -509,6 +645,12 @@ def set_party_closed_hook(fn) -> None:
     """The host process registers this so a close updates its feed before the next frame."""
     global _party_closed_hook
     _party_closed_hook = fn
+
+
+def set_party_live_hook(fn) -> None:
+    """The host process registers this so Go Live binds the new stack before the next frame."""
+    global _party_live_hook
+    _party_live_hook = fn
 
 
 def set_frames_held_reader(fn) -> None:
@@ -519,6 +661,16 @@ def set_frames_held_reader(fn) -> None:
 
 def notify_party_closed(party_id: int) -> None:
     hook = _party_closed_hook
+    if hook is None:
+        return
+    try:
+        hook(party_id)
+    except Exception:
+        return
+
+
+def notify_party_live(party_id: int) -> None:
+    hook = _party_live_hook
     if hook is None:
         return
     try:
@@ -645,23 +797,41 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
     }
 
 
+def _home_copied_onto_party(db: Session, party: Party) -> bool:
+    """True when stored party coordinates are exactly the host's home, not an explicit site."""
+    if party.latitude is None or party.longitude is None:
+        return False
+    if (party.site_name or "").strip():
+        return False
+    host = db.get(User, party.host_user_id)
+    if host is None or host.latitude is None or host.longitude is None:
+        return False
+    return float(party.latitude) == float(host.latitude) and float(party.longitude) == float(host.longitude)
+
+
+def party_site_coords(db: Session, party: Party) -> tuple[float, float] | None:
+    """Explicit party site only. Never a member's home coordinates."""
+    if party.latitude is None or party.longitude is None:
+        return None
+    if _home_copied_onto_party(db, party):
+        return None
+    return float(party.latitude), float(party.longitude)
+
+
 def _party_site(db: Session, party: Party) -> dict | None:
     """The party's own site. Home coordinates of members are not part of this."""
     from .bortle import party_site_bortle
 
-    lat, lon = party.latitude, party.longitude
-    if lat is None or lon is None:
-        host = db.get(User, party.host_user_id)
-        if host is not None and host.latitude is not None and host.longitude is not None:
-            lat, lon = host.latitude, host.longitude
-    if lat is None or lon is None:
+    coords = party_site_coords(db, party)
+    if coords is None:
         return None
+    lat, lon = coords
     return {
         "name": party.site_name,
-        "latitude": float(lat),
-        "longitude": float(lon),
+        "latitude": lat,
+        "longitude": lon,
         "elevation_m": party.elevation_m,
-        "bortle": party_site_bortle(float(lat), float(lon)),
+        "bortle": party_site_bortle(lat, lon),
     }
 
 
@@ -670,6 +840,28 @@ def _can_approve(party: Party, role: str | None) -> bool:
     if role == "host":
         return True
     return role == "co-host" and getattr(party, "cohost_can_approve", True) is not False
+
+
+def _operating_role(party: Party, member, user_id: int | None) -> str | None:
+    from .party_access import operating_role
+
+    if user_id is None:
+        return None
+    return operating_role(party, member, user_id)
+
+
+def _failover_fields(db: Session, party: Party, viewer: User | None) -> dict:
+    from .party_failover import failover_active, failover_payload, is_acting_host
+
+    payload = failover_payload(db, party, viewer)
+    acting = bool(viewer is not None and failover_active(party) and is_acting_host(party, viewer.id))
+    return {
+        "is_acting_host": acting,
+        "host_online": payload["host_online"],
+        "failover": payload,
+        "heartbeat_timeout_s": payload["timeout_s"],
+        "replica_revision": payload["replica_revision"],
+    }
 
 
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
@@ -689,6 +881,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     target = db.get(Target, party.target_id) if party.target_id else None
     member = party_member(db, party, viewer) if viewer is not None else None
     role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
+    operate = _operating_role(party, member, viewer.id) if viewer is not None and role else role
     # Site coordinates and site name are for people in the party (host, co-host, members, spectators). Anonymous callers,
     # outsiders and pending requesters get none of them (QA, Dec 8 2026).
     terms = terms_payload(party)
@@ -703,6 +896,15 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     # Match the forecast endpoint: the observing site is available to active members.
     show_site = member is not None
     ballots = sum(card["votes"] for card in cards)
+    # Host and members see which calibration the party actually has. Guests get none of it.
+    party_cal = None
+    if viewer is not None and member is not None:
+        try:
+            from .party_calibration import party_calibration
+
+            party_cal = party_calibration(db, party)
+        except Exception:
+            party_cal = None
     return {
         "id": party.id,
         "name": party_name(db, party),
@@ -716,9 +918,9 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "close_reason": getattr(party, "close_reason", None),
         "can_reopen": can_reopen(party),
         "ingest_selected": bool(getattr(party, "ingest_selected", False)) and party.status in OPEN,
-        "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else False,
-        "ingest_choices": ingest_choices(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else [],
-        "frames_held_notice": frames_held_notice() if viewer and viewer.id == party.host_user_id else None,
+        "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and (viewer.id == party.host_user_id or operate == "host") else False,
+        "ingest_choices": ingest_choices(db, party.host_user_id) if viewer and (viewer.id == party.host_user_id or operate == "host") else [],
+        "frames_held_notice": frames_held_notice() if viewer and (viewer.id == party.host_user_id or operate == "host") else None,
         "host": {"id": host.id, "display_name": host.display_name} if host else None,
         "is_host": bool(viewer and viewer.id == party.host_user_id),
         "nominations": cards,
@@ -729,18 +931,15 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             "nomination_id": leading if party.status == "voting" else (party.winning_nomination_id or leading),
         },
         "target_id": party.target_id,
-        "viewer_location": (
-            {"latitude": viewer.latitude, "longitude": viewer.longitude}
-            if viewer and viewer.latitude is not None
-            else None
-        ),
+        "viewer_location": None,
         "location": (
-            {"latitude": party.latitude, "longitude": party.longitude}
-            if show_site and party.latitude is not None and party.longitude is not None
+            {"latitude": coords[0], "longitude": coords[1]}
+            if show_site and (coords := party_site_coords(db, party)) is not None
             else None
         ),
         "site": _party_site(db, party) if show_site else None,
         "stack": party_stack_summary(target, party.id),
+        "party_calibration": party_cal,
         # Added Nov 21 2026 (old builds ignore these).
         "target": _target_card(db, party, target, viewer),
         "member_count": member_count(db, party),
@@ -753,12 +952,13 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "tie_break": terms["tie_break"],
         "session": terms["session"],
         "terms": terms,
-        "access": access_summary(db, party, with_profiles=_can_approve(party, role)),
+        "access": access_summary(db, party, with_profiles=_can_approve(party, operate)),
         "remote_control": False,
         "asiair": "read-only",
         "my_role": role,
         "my_join_status": join_status,
-        "rights": rights_for(role) if role else None,
+        "rights": rights_for(operate) if role and operate else None,
+        **_failover_fields(db, party, viewer),
         "framing": framing_state(db, party.id),
         "vetoes": veto_payload(db, party.id),
         "tally": {"ballots": ballots, "candidates": len(cards), "deadline": party.vote_closes_at.isoformat() if party.vote_closes_at else None},
@@ -1612,6 +1812,9 @@ def reopen_party(db: Session, party: Party, now: datetime | None = None) -> Part
     party_end_cache.forget(party.id)
     db.refresh(party)
     notify_party_closed(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party
 
 
@@ -1709,4 +1912,7 @@ def set_party_state(db: Session, party: Party, state: str) -> Party:
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party

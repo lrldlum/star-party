@@ -342,6 +342,17 @@ a.sb-card:hover { border-color: var(--sb-primary); }
   background: var(--sb-panel);
   min-width: 0;
 }
+.sb-host-alert {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--sb-danger);
+  border-radius: var(--sb-radius);
+  color: var(--sb-danger);
+  background: #2a1218;
+}
+.sb-host-ok { color: var(--sb-success); }
+.sb-host-cpu { color: var(--sb-muted); }
+.sb-host-ready { margin-bottom: 16px; }
 .sb-party-panel > p, .sb-party-panel > button, .sb-party-panel form > button { margin-top: 8px; }
 .sb-party-panel .sb-button + .sb-button { margin-inline-start: 8px; }
 .sb-steps {
@@ -1016,11 +1027,14 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-contrib { grid-area: contrib; padding: 0.75em 0.9em; overflow: auto; }
 .sb-concept-contrib table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
 .sb-concept-contrib th { text-align: left; color: #a8b7ca; font-weight: 600; font-size: 0.78em; padding-bottom: 0.45em; white-space: nowrap; }
-.sb-concept-contrib td { height: 2.4em; padding: 0.3em 0.5em 0.3em 0; vertical-align: middle; white-space: nowrap; }
+.sb-concept-contrib td { min-height: 2.4em; height: auto; padding: 0.45em 0.5em 0.45em 0; vertical-align: middle; white-space: nowrap; }
 .sb-rig-thumb { width: 2em; height: 2em; border-radius: 0.35em; background: #1a3440; border: 1px solid rgba(34, 211, 216, .4); display: grid; place-items: center; flex: none; overflow: hidden; }
 .sb-rig-thumb svg, .sb-rig-thumb img { width: 1.25em; height: 1.25em; object-fit: cover; }
-.sb-concept-contrib td:first-child { display: flex; gap: 0.45em; align-items: center; }
+.sb-concept-contrib td:first-child { display: flex; gap: 0.45em; align-items: flex-start; }
+.sb-contrib-who { min-width: 0; display: flex; flex-direction: column; gap: 0.1em; }
 .sb-concept-contrib small { display: block; color: #22d3d8; font-size: 12px; }
+.sb-failover-banner { margin: 0.4em 0.9em; padding: 0.55em 0.8em; border-radius: 0.5em; border: 1px solid rgba(255, 182, 110, 0.7); background: rgba(255, 182, 110, 0.12); color: #ffb66e; font-weight: 600; }
+.sb-cohost-action { display: block; margin-top: 0.25em; padding: 0; border: 0; background: none; color: #22d3d8; font: inherit; font-size: 12px; cursor: pointer; }
 .sb-concept-status { display: inline-flex; align-items: center; gap: 6px; }
 .sb-concept-status i, .sb-concept-chat header i { width: 0.55em; height: 0.55em; border-radius: 99px; background: #8ea0b5; display: inline-block; }
 .sb-status-imaging i { background: #3dd68c; } .sb-status-uploading { color: #22d3d8; }
@@ -1143,6 +1157,20 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-equipment .sb-cal-saved, .sb-equipment [data-testid="calibration-saved-status"] { color: #9BE7C4; }
 .sb-device-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 8px 0; }
 .sb-equipment input { min-height: 44px; width: min(100%, 360px); margin-top: 6px; border-radius: 8px; border: 1px solid #22D3D8; background: #07111B; color: #f2f6fc; padding: 8px 12px; }
+.sb-party-cal { display: grid; gap: 8px; margin: 4px 0 8px; padding: 10px 12px; border: 1px solid rgba(34, 211, 216, .35); border-radius: 12px; background: #102330; color: #f2f6fc; text-align: left; }
+.sb-party-cal h3 { margin: 0; font-size: 14px; }
+.sb-party-cal-banner { margin: 0; padding: 8px 10px; border-radius: 10px; background: rgba(246, 203, 98, .12); color: #F6CB62; font-size: 12px; line-height: 1.35; }
+.sb-party-cal-camera { display: grid; gap: 4px; }
+.sb-party-cal-camera p, .sb-party-cal-empty, .sb-party-cal-line { margin: 0; color: #c5d0de; font-size: 12px; line-height: 1.35; }
+.sb-party-cal-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.sb-party-cal-kind { border: 1px solid #2A3A52; border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
+.sb-party-cal-ok { color: #f2f6fc; background: #203946; border-color: #3D8273; }
+.sb-party-cal-bad { color: #F6CB62; background: rgba(246, 203, 98, .10); border-color: #F6CB62; }
+.sb-party-cal-muted { color: #8ea0b5; background: transparent; }
+.sb-concept-pop .sb-party-cal, .sb-live-more-panel .sb-party-cal { min-width: min(360px, 80vw); }
+.sb-party-cal-fold { margin-top: 6px; }
+.sb-party-cal-fold summary { cursor: pointer; color: #22D3D8; font-size: 0.72em; font-weight: 700; }
+.sb-party-cal-fold .sb-party-cal { margin-top: 8px; max-height: 340px; overflow: auto; }
 .sb-timeline { margin-top: 12px; padding: 16px; background: #102330; border: 1px solid rgba(34, 211, 216, .35); border-radius: 16px; }
 .sb-timeline header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .sb-timeline-legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; font-size: 13px; }
@@ -1224,3 +1252,116 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-contribute-cta { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 10px; }
 .sb-contribute-cta .sb-contribute-howto { color: #c5d0de; font-size: 12.5px; }
 .sb-frames-fill .sb-contribute-warning, .sb-frames-fill .sb-contribute-cta { margin: 0; }
+/* Batch 1 QA M-5: Session Stats storage row. The value ("Host PC · N GB free of M GB")
+   is long, so the label sits on its own line and the value gets the full card
+   width below it, wrapping instead of colliding with the label or clipping. */
+.sb-concept-session .sb-concept-stat-row { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
+.sb-concept-session .sb-concept-stat-row > strong { min-width: 0; }
+.sb-concept-session .sb-concept-stat-storage {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0.1em;
+  align-items: start;
+}
+.sb-concept-session .sb-concept-stat-storage > strong {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-start: 1.4em;
+  text-align: left;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.sb-concept-session:has(.sb-concept-stat-storage) { overflow: visible; }
+
+/* Batch 1 QA M-5: narrow desktop windows (<= 768px, e.g. 393x852). Stack the
+   live dashboard into one column, keep the top nav from colliding with the
+   brand, and let the page scroll instead of overlapping panels. */
+@media (max-width: 768px) {
+  .sb-topnav {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    height: auto;
+    min-height: 56px;
+    gap: 6px;
+    padding: 4px 8px;
+  }
+  .sb-topnav .sb-brand { font-size: 1em; gap: 6px; }
+  .sb-topnav .sb-brand svg { width: 1.5em; height: 1.5em; }
+  .sb-topnav-items {
+    justify-content: flex-end;
+    gap: 0;
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .sb-topnav-items a {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 2px 1px;
+    font-size: 10px;
+    line-height: 1.1;
+  }
+  .sb-topnav-items a span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sb-topnav svg { width: 1.35em; height: 1.35em; }
+
+  #root:has(.sb-topnav) { overflow: hidden; }
+  #root:has(.sb-topnav) [data-testid="desktop-shell"] {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .sb-concept {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-auto-rows: min-content;
+    grid-template-areas: "head" "image" "filters" "stats" "contrib" "chat" "bar";
+    font-size: 15px;
+  }
+  .sb-concept-head {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .sb-concept-title { grid-column: 1 / -1; align-items: flex-start; flex-wrap: wrap; }
+  .sb-concept-title > div { min-width: 0; flex: 1 1 12em; }
+  .sb-concept-title h2 { font-size: 1.6em; overflow-wrap: anywhere; }
+  .sb-concept-statbox { min-width: 0; }
+  .sb-concept-image { min-height: 220px; height: 240px; aspect-ratio: auto; }
+  .sb-concept-filters,
+  .sb-concept-session,
+  .sb-concept-contrib,
+  .sb-concept-chat {
+    min-width: 0;
+    min-height: min-content;
+    height: auto;
+    overflow: visible;
+  }
+  .sb-concept-contrib { overflow-x: auto; }
+  .sb-concept-chat { min-height: 12em; }
+  .sb-concept-bar { flex-wrap: wrap; }
+  .sb-concept-bar > button:not(.sb-concept-start),
+  .sb-concept-link { flex: 1 1 8em; }
+}
+
+/* Batch 1 QA M-5: on phone-width desktop windows the top nav labels do not fit
+   beside the brand, so show the icons only (labels stay as accessible names). */
+@media (max-width: 520px) {
+  .sb-topnav-items a span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .sb-topnav-items a { position: relative; }
+  .sb-topnav-items svg { width: 1.6em; height: 1.6em; }
+}

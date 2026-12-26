@@ -30,18 +30,34 @@ def rig_fov(rig: Rig | None) -> tuple[float, float] | None:
     return None
 
 
-def distance_band(viewer, party: Party) -> int | None:
+def _party_distance_coords(party: Party, host: User | None) -> tuple[float, float] | None:
+    """Site used only for server-side distance bands. Home coordinates stay off payloads."""
+    if party.latitude is not None and party.longitude is not None:
+        if host is not None and not (party.site_name or "").strip() \
+                and host.latitude is not None and host.longitude is not None \
+                and float(party.latitude) == float(host.latitude) \
+                and float(party.longitude) == float(host.longitude):
+            return float(host.latitude), float(host.longitude)
+        return float(party.latitude), float(party.longitude)
+    if host is not None and host.latitude is not None and host.longitude is not None:
+        return float(host.latitude), float(host.longitude)
+    return None
+
+
+def distance_band(viewer, party: Party, host: User | None = None) -> int | None:
     # Nonpublic parties are never a source for location inference, even for members.
     if (party.visibility or "public") != "public" or viewer is None:
         return None
-    if None in (viewer.latitude, viewer.longitude, party.latitude, party.longitude):
+    coords = _party_distance_coords(party, host)
+    if coords is None or None in (viewer.latitude, viewer.longitude):
         return None
+    party_lat, party_lon = coords
     # Fixed cells keep repeated distance queries from exposing the precise site.
     def cell(value: float) -> float:
         return round(value * 4) / 4
 
-    start, end = map(math.radians, (cell(viewer.latitude), cell(party.latitude)))
-    lon_delta = math.radians(cell(viewer.longitude) - cell(party.longitude))
+    start, end = map(math.radians, (cell(viewer.latitude), cell(party_lat)))
+    lon_delta = math.radians(cell(viewer.longitude) - cell(party_lon))
     haversine = math.sin((end - start) / 2) ** 2 + math.cos(start) * math.cos(end) * math.sin(lon_delta / 2) ** 2
     miles = 3958.76 * 2 * math.asin(math.sqrt(min(1, max(0, haversine))))
     return next((limit for limit in DISTANCE_BANDS if miles <= limit), 501)
@@ -97,7 +113,8 @@ def discover_parties(db, viewer, view: str, within: int | None, visibility: str 
     limit = within or (250 if view == "region" else None)
     result = []
     for party in parties:
-        band = distance_band(viewer, party)
+        host = db.get(User, party.host_user_id)
+        band = distance_band(viewer, party, host)
         if limit and (band is None or band > limit):
             continue
         radius = party.discovery_radius_miles
@@ -115,7 +132,6 @@ def discover_parties(db, viewer, view: str, within: int | None, visibility: str 
             compatible = fov_overlap([viewer_fov, reference])["overlap"] >= MIN_FRAMING_OVERLAP
         if (matching or view == "matches") and compatible is not True:
             continue
-        host = db.get(User, party.host_user_id)
         target = db.get(Target, party.target_id) if party.target_id else None
         stack = party_stack_summary(target, party.id) or {}
         result.append({

@@ -1,6 +1,7 @@
 // What the host sees under each pending join request: rating, Bortle, calibration. Real values only; "No data yet" when unknown.
 // Same fields and wording on iPhone, web and Windows (docs: /api/parties/{id} -> party.access.join_requests[]).
 import { StyleSheet, Text, View } from "react-native";
+import { joinDarksWarning } from "./partyCalibrationModel";
 import { colors, font } from "./theme";
 
 export const NO_DATA = "No data yet";
@@ -10,6 +11,8 @@ export type JoinRequestInfo = {
   bortle?: number | null;
   bortle_source?: string | null;
   calibration?: { known: boolean; flats: boolean | null; darks: boolean | null; bias: boolean | null } | null;
+  camera?: string | null;
+  darks_warning?: string | null;
 };
 
 const SOURCE: Record<string, string> = { estimated: "estimated", manual: "set by them", sqm: "SQM reading" };
@@ -29,6 +32,7 @@ export function bortleText(p: JoinRequestInfo): string {
 export function JoinRequestFacts({ person }: { person: JoinRequestInfo }) {
   const cal = person.calibration;
   const known = !!cal && cal.known;
+  const darksWarning = joinDarksWarning(person);
   return (
     <View style={styles.wrap} testID="join-request-facts">
       <View style={styles.row}>
@@ -53,6 +57,7 @@ export function JoinRequestFacts({ person }: { person: JoinRequestInfo }) {
           <Text style={[styles.v, styles.none]} testID="jr-calibration">{NO_DATA}</Text>
         )}
       </View>
+      {darksWarning ? <Text style={styles.warn} testID="jr-darks-warning">{darksWarning}</Text> : null}
     </View>
   );
 }
@@ -70,4 +75,5 @@ const styles = StyleSheet.create({
   badgeText: { fontFamily: font.b, fontSize: 12 },
   onText: { color: colors.ink },
   offText: { color: colors.ink3 },
+  warn: { color: colors.warn, fontFamily: font.r, fontSize: 12, lineHeight: 16 },
 });

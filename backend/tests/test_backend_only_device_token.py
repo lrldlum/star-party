@@ -20,7 +20,7 @@ def test_a_device_token_resolves_without_the_host_package(tmp_path: Path):
         from datetime import datetime, timedelta, timezone
         os.environ["DATABASE_URL"] = "sqlite:///" + sys.argv[1]
         os.environ["DATA_DIR"] = sys.argv[2]
-        os.environ["JWT_SECRET"] = "unit-test-secret"
+        os.environ["JWT_SECRET"] = "unit-test-secret-0123456789abcdef"
         os.environ.pop("HOST_MODE", None)
         sys.path = [p for p in sys.path if os.path.basename(p) != "host" and "/host/" not in p.replace("\\\\", "/")]
         from fastapi import FastAPI

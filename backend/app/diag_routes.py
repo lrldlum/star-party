@@ -2,8 +2,9 @@
 
 POST /api/diag/events  batch of events. Auth optional (a valid token ties events to the user); always carries a
                        random per-install id. Rate-limited, size-capped. Stored as JSONL under the data volume.
-GET  /api/diag/events  box only: refused for anything that came through Cloudflare (cf-* headers) or from a
-                       non-private address, unless DIAG_ADMIN_KEY is set and sent as X-Diag-Key.
+GET  /api/diag/events  loopback only: refused for anything that came through Cloudflare (cf-* headers) or from a
+                       non-loopback address, unless DIAG_ADMIN_KEY is set and sent as X-Diag-Key.
+                       Private, RFC1918, and Docker-bridge addresses are not trusted.
 Never stores token values: secret-looking keys are dropped and JWT/Bearer strings are redacted.
 """
 from __future__ import annotations
@@ -169,7 +170,8 @@ def _box_only(request: Request) -> None:
         if _client(request) == "testclient":
             return
         raise HTTPException(403, "box only")
-    if not (addr.is_loopback or addr.is_private):
+    mapped = addr.ipv4_mapped if getattr(addr, "ipv4_mapped", None) is not None else addr
+    if not mapped.is_loopback:
         raise HTTPException(403, "box only")
 
 

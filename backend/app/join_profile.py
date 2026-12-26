@@ -118,6 +118,9 @@ def join_request_extras(user, member, stats: dict, fit: dict | None = None) -> d
     klass = card.get("bortle")
     rating = stats.get("rating")
     cal = stats.get("calibration")
+    theirs = (fit or {}).get("theirs") if isinstance(fit, dict) else None
+    camera = (theirs or {}).get("camera") if isinstance(theirs, dict) else None
+    from .party_calibration import requester_darks_warning
     return {
         "bortle": klass,
         "bortle_source": card.get("source"),
@@ -129,6 +132,8 @@ def join_request_extras(user, member, stats: dict, fit: dict | None = None) -> d
         "rig_fit": (fit or {}).get("disparity"),
         "calibration_label": NO_DATA if not cal else ", ".join(
             [n for n, _ in CAL_KEYS if cal.get(n)]) or "No calibration frames",
+        "camera": camera,
+        "darks_warning": requester_darks_warning(camera, cal),
     }
 
 

@@ -39,6 +39,7 @@ import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../sr
 import { joinRig, type Rig } from "../../src/rigs";
 import { TargetSearch } from "../../src/TargetSearch";
 import { RoomList } from "../../src/RoomList";
+import { demoteBody, failoverBanner, promoteBody } from "../../src/cohost";
 import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font, glassCard, glassPill, motion, type } from "../../src/theme";
 import { UploadStrip } from "../../src/UploadBanner";
@@ -52,6 +53,7 @@ import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "..
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
+import { PartyCalibrationCard } from "../../src/PartyCalibration";
 import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
 import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
@@ -214,6 +216,24 @@ function PhonePartyRoom() {
     });
     return () => { clearInterval(timer); sub.remove(); };
   }, [id, load, refreshMe]);
+
+  useEffect(() => {
+    if (!id || !isMember) return undefined;
+    let stop = false;
+    async function beat() {
+      try {
+        await api(`/api/parties/${encodeURIComponent(String(id))}/heartbeat`, { method: "POST", body: JSON.stringify({}) });
+        await api(`/api/parties/${encodeURIComponent(String(id))}/failover`);
+        if (!stop) await load();
+        if (!stop && (data?.party?.is_host || data?.party?.my_role === "co-host")) {
+          await api(`/api/parties/${encodeURIComponent(String(id))}/replica`);
+        }
+      } catch { /* the room poll still runs */ }
+    }
+    void beat();
+    const timer = setInterval(() => { if (!stop) void beat(); }, 8000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [id, isMember, data?.party?.is_host, data?.party?.my_role, load]);
 
   // Room events (members / stack / party / chat): the socket is members-only, so subscribe once a member.
   useEffect(() => {
@@ -592,8 +612,18 @@ function PhonePartyRoom() {
 
   const sheetMaxH = win.height - ins.top - 12;
   const dash = liveTab !== "frames";
-  const dashRole = party.is_host ? "host" as const : "joiner" as const;
+  const dashRole = party.is_host || party.is_acting_host ? "host" as const : "joiner" as const;
   const dashView = dashboardState(telemetry, dashRole, new Date(), { members });
+  const hostBanner = failoverBanner(party);
+  async function setMemberRole(memberId: number | string, role: "co-host" | "contributor") {
+    try {
+      await api(`/api/parties/${encodeURIComponent(String(id))}/members/${encodeURIComponent(String(memberId))}/role`, {
+        method: "POST",
+        body: JSON.stringify(role === "co-host" ? promoteBody() : demoteBody()),
+      });
+      await load();
+    } catch { /* the room stays as it was */ }
+  }
   const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
   const integrationLine = dashView.empty ? "—" : `${dashView.integrationHours.toFixed(1)} hr`;
   return (
@@ -609,6 +639,16 @@ function PhonePartyRoom() {
             </Pressable>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
+          {party.failover?.you_can_handback ? (
+            <Pressable testID="handback-host" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/handback`, { method: "POST" }).then(() => load())} style={{ marginBottom: 8 }}>
+              <Text style={{ color: "#FFB66E", fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
+            </Pressable>
+          ) : null}
+          {party.failover?.you_can_take_over ? (
+            <Pressable testID="takeover-party" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => load())} style={{ marginBottom: 8 }}>
+              <Text style={{ color: "#FFB66E", fontFamily: font.b }}>Take over as co-host</Text>
+            </Pressable>
+          ) : null}
           {warning.show ? (
             <View style={{ marginTop: 12 }}>
               <ContributeBanner warning={warning} onCollect={openWizard} showCollect={isMember && party.my_role !== "spectator" && !closed} />
@@ -637,8 +677,13 @@ function PhonePartyRoom() {
               members={members}
               subtitle={dashView.empty ? undefined : `Collaborative Session · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
               onOpenFrames={() => setLiveTab("frames")}
-              onStartImaging={party.is_host ? openWizard : undefined}
+              onStartImaging={party.is_host || party.is_acting_host ? openWizard : undefined}
+              failoverBanner={hostBanner}
+              isHost={!!party.is_host}
+              onPromote={(memberId) => void setMemberRole(memberId, "co-host")}
+              onDemote={(memberId) => void setMemberRole(memberId, "contributor")}
             />
+            <PartyCalibrationCard calibration={party.party_calibration} />
             <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
             </>
           )}
@@ -792,6 +837,8 @@ function PhonePartyRoom() {
                     </View>
                   ) : null}
 
+                  {isMember ? <PartyCalibrationCard calibration={party.party_calibration} /> : null}
+
                   {isMember && engineId ? (
                     <View testID="sheet-calibration">
                       <Text style={styles.label}>CALIBRATION · YOUR RIG</Text>
@@ -860,7 +907,7 @@ function PhonePartyRoom() {
 
                   {members.length ? (
                     <View testID="party-members">
-                      <RoomList members={members} partyId={String(id)} meId={meId} />
+                      <RoomList members={members} partyId={String(id)} meId={meId} isHost={!!party.is_host} onRoleChanged={() => void load()} />
                     </View>
                   ) : null}
 

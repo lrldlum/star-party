@@ -11,6 +11,12 @@ mobile/android/
 mobile/ios/
 mobile/apk-out/
 packaging/mac/out/
+packaging/mac/desktop/node_modules/
+packaging/mac/desktop/out/
+packaging/mac/desktop/dist/
+packaging/mac/desktop/runtime-stage/
+packaging/mac/desktop/*.dmg
+packaging/mac/desktop/*.icns
 packaging/windows/desktop/node_modules/
 packaging/windows/desktop/overlay/
 packaging/windows/desktop/win-unpacked/

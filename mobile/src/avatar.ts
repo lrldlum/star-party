@@ -7,7 +7,7 @@ export type PublicRig = {
   image_scale?: number | null; fov_deg?: number[] | null; photo?: RigPhoto; blurhash?: string | null;
 } | null | undefined;
 export type AvatarMember = {
-  id: number; display_name: string; is_host?: boolean; rig?: PublicRig; shooting?: boolean; last_sub_at?: string | null;
+  id: number; display_name: string; is_host?: boolean; role?: string | null; rig?: PublicRig; shooting?: boolean; last_sub_at?: string | null;
   calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean } | null;
   bortle?: { bortle?: number | null; source?: string | null } | null;
 };

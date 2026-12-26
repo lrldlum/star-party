@@ -71,7 +71,7 @@ _RECOVER = textwrap.dedent(
     os.environ["BACKGROUND_INTEGRATE"] = "1"
     os.environ["DATABASE_URL"] = "sqlite:///" + str((root / "data" / "db" / "host.sqlite").resolve())
     os.environ["DATA_DIR"] = str((root / "data").resolve())
-    os.environ["JWT_SECRET"] = "recover-quit-test"
+    os.environ["JWT_SECRET"] = "recover-quit-test-0123456789abcdef"
     sys.path[:0] = ["/workspace", "/workspace/backend"]
     from host.core.app import build_state
     from host.core.config import load_config

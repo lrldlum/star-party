@@ -230,6 +230,10 @@ def warp(image: np.ndarray, transform: Transform, out_shape: tuple[int, int], or
             return gpu.run("warp", lambda cp, cnd: _warp_gpu(cp, cnd, planes, matrix_rc, band_offset, h, w, oh, ow,
                                                              nplanes, order, out3, out),
                            cpu_fn)
+        if kind == "mps":
+            from . import gpu_mps
+            return gpu.run("warp", lambda torch, _nd: gpu_mps.warp_device(
+                torch, planes, matrix_rc, band_offset, h, w, oh, ow, nplanes, order, out3, out), cpu_fn)
         if kind == "metal":
             from . import gpu_metal
             return gpu.run("warp", lambda mx, _nd: gpu_metal.warp_device(

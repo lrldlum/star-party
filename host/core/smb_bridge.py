@@ -73,9 +73,22 @@ def desktop_host_ok(host_header: str | None, desktop_port: int | None) -> bool:
 
 def _is_loopback(client: str) -> bool:
     try:
-        return ipaddress.ip_address(client).is_loopback
+        addr = ipaddress.ip_address(client)
     except ValueError:
         return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return bool(addr.is_loopback)
+
+
+def server_is_loopback(ws: WebSocket) -> bool:
+    """The accept socket itself must be loopback. A LAN bind must never relay SMB."""
+    server = (ws.scope or {}).get("server") or (None, None)
+    host = server[0] if server else None
+    if host in {None, "", "localhost", "testserver"}:
+        # TestClient uses "testserver"; production uvicorn always sets the bind address.
+        return host in {"localhost", "testserver"} or host in {None, ""}
+    return _is_loopback(str(host))
 
 
 def register(app: FastAPI, gate: Callable[[WebSocket], bool] | None = None) -> None:
@@ -83,6 +96,8 @@ def register(app: FastAPI, gate: Callable[[WebSocket], bool] | None = None) -> N
 
     def allowed(ws: WebSocket) -> bool:
         if gate is None or proxied(ws.headers):
+            return False
+        if not server_is_loopback(ws):
             return False
         if not _is_loopback(ws.client.host if ws.client else ""):
             return False

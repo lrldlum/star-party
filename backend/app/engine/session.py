@@ -65,6 +65,7 @@ from .integrate import (IntegrationParams, RunningStack, compute_normalization, 
 from .outputs import (ensure_master_npy, load_master_npy, master_npy_readable, publish_tmp, sweep_stale_tmp, write_jpeg,
                        write_master_fits, write_npy_atomic, write_png16, write_preview_png, write_tiff16)
 from .stars import assess, detect_stars, luminance
+from .frame_gate import GATE_CODES, GateConfig, evaluate as evaluate_gate, measure_hfr, rig_baseline
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
 log = logging.getLogger(__name__)
@@ -282,6 +283,15 @@ class LiveParams:
     # preview. master.fits, the 16-bit PNG and the TIFF wait for the end of the night
     # or an explicit integrate.
     defer_full_outputs: bool = False
+    # Pre-stack quality gate (defocus, clouds, satellite trails). Host-toggleable.
+    quality_gate: bool = True
+    quality_gate_hfr: bool = True
+    quality_gate_stars: bool = True
+    quality_gate_satellite: str = "reject"  # reject | flag | off
+    quality_gate_hfr_rel: float = 1.6
+    quality_gate_hfr_cap_px: float = 8.0
+    quality_gate_star_rel: float = 0.50
+    quality_gate_min_baseline: int = 3
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "LiveParams":
@@ -289,6 +299,8 @@ class LiveParams:
         for k, v in (d or {}).items():
             if hasattr(base, k):
                 setattr(base, k, type(getattr(base, k))(v))
+        sat = str(base.quality_gate_satellite or "reject").strip().lower()
+        base.quality_gate_satellite = sat if sat in ("reject", "flag", "off") else "reject"
         return base
 
 
@@ -1134,7 +1146,8 @@ class StackSession:
 
     def add_sub(self, member_id: str, path: str | Path, rig: str = "default", filename: str | None = None,
                 integrate_now: bool | None = None, rig_profile: dict | None = None, upload_id: str | None = None,
-                content_sha: str | None = None, frame_type: str | None = None) -> dict:
+                content_sha: str | None = None, frame_type: str | None = None,
+                quality_override: bool = False) -> dict:
         member_id = self._path_id(str(member_id), "member")
         rig = self._path_id((rig or "default").strip() or "default", "rig")
         path = Path(path)
@@ -1221,6 +1234,9 @@ class StackSession:
             stars = detect_stars(lum)
             q = assess(stars)
             rec["quality"] = q.to_dict()
+            hfr = measure_hfr(lum, stars)
+            if hfr is not None:
+                rec["quality"]["hfr_px"] = round(float(hfr), 3)
             few_stars = q.status != "accepted" and "few_stars" in q.flags
             live = LiveParams.from_dict(self.m["live"])
             if q.status != "accepted" and not (few_stars and live.phase_fallback):
@@ -1228,6 +1244,31 @@ class StackSession:
                 return self._store_sub(rec)
             if few_stars:
                 rec["flags"] = ["low_stars"]
+            gate_cfg = GateConfig.from_live(live)
+            if gate_cfg.enabled and not quality_override:
+                baseline = rig_baseline(self.m["subs"], member_id, rig, window=gate_cfg.baseline_window,
+                                        channel=channel)
+                decision = evaluate_gate(lum, stars, baseline=baseline, config=gate_cfg, hfr_px=hfr)
+                rec["quality"]["gate"] = decision.to_dict()
+                if decision.code:
+                    rec["quality"].setdefault("flags", [])
+                    if decision.code not in rec["quality"]["flags"]:
+                        rec["quality"]["flags"].append(decision.code)
+                if not decision.accept:
+                    rec["reject_code"] = decision.code
+                    rec["status"], rec["reason"] = "rejected", decision.reason
+                    rec["raw"] = "kept"
+                    self._keep_raw(sid, path)
+                    return self._store_sub(rec)
+                if decision.flag:
+                    rec.setdefault("flags", [])
+                    if decision.code not in rec["flags"]:
+                        rec["flags"].append(decision.code)
+                    rec.setdefault("warnings", [])
+                    if decision.reason and decision.reason not in rec["warnings"]:
+                        rec["warnings"].append(decision.reason)
+            elif quality_override:
+                rec["quality_override"] = True
             ref = self.m["reference"]
             if ref is None:
                 transform = Transform.identity()
@@ -2673,6 +2714,51 @@ class StackSession:
                                      "balance": channel_balance(display)}
         return paths
 
+    def set_quality_gate(self, **changes) -> dict:
+        """Host: turn the pre-stack gate or one of its checks on or off, or retune thresholds."""
+        allowed = {
+            "quality_gate", "quality_gate_hfr", "quality_gate_stars", "quality_gate_satellite",
+            "quality_gate_hfr_rel", "quality_gate_hfr_cap_px", "quality_gate_star_rel",
+            "quality_gate_min_baseline",
+        }
+        unknown = set(changes) - allowed
+        if unknown:
+            raise SessionError(f"unknown quality-gate setting: {sorted(unknown)[0]}", 422)
+        merged = {**(self.m.get("live") or {}), **changes}
+        params = LiveParams.from_dict(merged)
+        if params.quality_gate_hfr_rel <= 1.0:
+            raise SessionError("quality_gate_hfr_rel must be greater than 1", 422)
+        if params.quality_gate_hfr_cap_px <= 0:
+            raise SessionError("quality_gate_hfr_cap_px must be positive", 422)
+        if not (0.05 <= params.quality_gate_star_rel <= 0.95):
+            raise SessionError("quality_gate_star_rel must be between 0.05 and 0.95", 422)
+        if params.quality_gate_min_baseline < 1:
+            raise SessionError("quality_gate_min_baseline must be at least 1", 422)
+        live = asdict(params)
+        with self._locked():
+            self.m["live"] = live
+            self._event("quality_gate", changes=changes)
+        return {"live": live, "quality_gate": GateConfig.from_live(params).__dict__}
+
+    def override_quality_reject(self, sid: str, integrate_now: bool | None = None) -> dict:
+        """Host: stack a frame the quality gate rejected, using the retained raw copy."""
+        rec = self.m["subs"].get(sid)
+        if rec is None:
+            raise SessionError("no such sub", 404)
+        if rec.get("status") != "rejected" or rec.get("reject_code") not in GATE_CODES:
+            raise SessionError("only a quality-gate rejection can be overridden", 409)
+        raw = self._raw_path(sid)
+        if not raw.exists():
+            raise SessionError("raw frame no longer available", 409)
+        member, rig = rec["member"], rec.get("rig") or "default"
+        filename, digest = rec.get("filename"), rec.get("sha256")
+        profile = rec.get("rig_profile")
+        with self._locked():
+            self.m["subs"].pop(sid, None)
+            self._event("quality_override", sub=sid, member=member)
+        return self.add_sub(member, raw, rig=rig, filename=filename, integrate_now=integrate_now,
+                            rig_profile=profile, content_sha=digest, quality_override=True)
+
     def set_stretch(self, **changes) -> dict:
         merged = {**self.m["stretch"], **changes}
         params = StretchParams.from_dict(merged)  # validates
@@ -2907,7 +2993,8 @@ class StackSession:
                 "exposure_s": float(exp), "minutes": round(exp / 60.0, 2),
                 "weight_pct": round(100.0 * sum(s["weight"] for s in acc) / total_w, 2) if acc else 0.0,
                 "mean_pixel_rejection": round(float(np.mean(fracs)), 5) if fracs else None,
-                "rejections": [{"sub": s["id"], "file": s["filename"], "reason": s["reason"]} for s in rej],
+                "rejections": [{"sub": s["id"], "file": s["filename"], "reason": s["reason"],
+                                "code": s.get("reject_code")} for s in rej],
                 "warnings": [
                     {"sub": s["id"], "file": s["filename"], "code": code}
                     for s in acc for code in (s.get("warnings") or [])

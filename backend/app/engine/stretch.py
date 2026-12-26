@@ -304,6 +304,15 @@ def _solve_monotone(fn, target: float, lo: float, hi: float, iters: int = 60) ->
     return 0.5 * (lo + hi)
 
 
+def _maybe_mps_curve(xr, mode, midtone, beta, cpu_fn):
+    from . import gpu
+    kind, mods = gpu.accelerator()
+    if kind != "mps" or not mods:
+        return cpu_fn()
+    from . import gpu_mps
+    return gpu.run("stretch", lambda torch, _nd: gpu_mps.stretch_plane(torch, xr, mode, midtone, beta), cpu_fn)
+
+
 def _stretch_plane(x: np.ndarray, med: float, madn: float, p: StretchParams) -> tuple[np.ndarray, float, float]:
     c0, m = stf_params((med, madn), p.shadows_clip, p.target_background)
     if p.black_point is not None:
@@ -315,14 +324,15 @@ def _stretch_plane(x: np.ndarray, med: float, madn: float, p: StretchParams) -> 
     if p.mode == "stf":
         if p.midtones is not None:
             m = float(p.midtones)
-        return mtf(m, xr), c0, m
+        return _maybe_mps_curve(xr, "stf", m, 0.0, lambda: mtf(m, xr)), c0, m
     if p.mode == "linear":
-        return xr, c0, 0.5
+        return _maybe_mps_curve(xr, "linear", 0.5, 0.0, lambda: xr), c0, 0.5
     if p.mode == "arcsinh":
         beta = p.arcsinh_factor
         if beta is None:
             beta = _solve_monotone(lambda q: np.arcsinh(q * bg) / np.arcsinh(q), p.target_background, 1e-3, 1e6) if bg > 0 else 50.0
-        return np.arcsinh(beta * xr) / np.arcsinh(beta), c0, float(beta)
+        curve = lambda: np.arcsinh(beta * xr) / np.arcsinh(beta)
+        return _maybe_mps_curve(xr, "arcsinh", 0.0, float(beta), curve), c0, float(beta)
     if p.mode == "ghs":
         sp = bg if p.ghs_SP is None else float(p.ghs_SP)
         D = p.ghs_D
@@ -677,7 +687,8 @@ def live_autostretch(image: np.ndarray, target: float = LIVE_TARGET_BACKGROUND,
         bg = (med - c0) / max(1 - c0, 1e-9)
         m = float(mtf(target, bg)) if 0 < bg < 1 else 0.5
         m = float(np.clip(m if np.isfinite(m) else 0.5, 1e-6, 1 - 1e-6))
-        out[..., c] = mtf(m, np.clip((x - c0) / max(1 - c0, 1e-9), 0, 1))
+        xr = np.clip((x - c0) / max(1 - c0, 1e-9), 0, 1)
+        out[..., c] = _maybe_mps_curve(xr, "stf", m, 0.0, lambda xr=xr, m=m: mtf(m, xr))
         report["black"].append(c0)
         report["midtones"].append(m)
         report["sky"].append(med)

@@ -9,6 +9,8 @@ if os.environ.get("STACK_FAKE_CUPY") == "1":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_cupy"))
 if os.environ.get("STACK_FAKE_METAL") == "1":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_metal"))
+if os.environ.get("STACK_FAKE_MPS") == "1":
+    os.environ.setdefault("FAKE_MPS_DEVICES", "1")
 
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef0123456789abcdef")  # tests only; real deploys must set their own
 os.environ.setdefault("BACKGROUND_INTEGRATE", "0")
@@ -17,6 +19,15 @@ os.environ.setdefault("REFRESH_LIVE_LOOKS", "0")  # the startup Live-look refres
 # Recalibration tests need retained lights even on small test volumes. Disk guard tests set their own threshold.
 os.environ.setdefault("RAW_DISK_MIN_FREE_GB", "0")
 os.environ.setdefault("PARTY_IDLE_SWEEP", "0")  # tests call sweep_idle_parties with their own clock
+# Shared TestClient addresses would otherwise share login/signup/pair buckets across unrelated tests.
+os.environ.setdefault("STARPARTY_AUTH_RATE_LIMIT", "0")
+# Keep party join tests independent of the runner's RAM/GPU. Hardware-tier tests override this.
+os.environ.setdefault(
+    "STARPARTY_HARDWARE_JSON",
+    '{"gpu_model":"Test GPU 12GB","vram_bytes":12884901888,"ram_bytes":68719476736,'
+    '"cpu_cores":16,"free_disk_bytes":536870912000,"stack_backend_requested":"cuda",'
+    '"stack_backend_active":"cuda"}',
+)
 
 # ---- automatic end-of-run cleanup (Justin, Nov 23 2026): no test run leaves data behind, pass or fail.
 # Everything a test writes goes under ONE session directory (DATA_DIR, STACKS_DIR unset -> DATA_DIR/stacks, TMPDIR,
@@ -102,3 +113,15 @@ def _fresh_party_end_cache():
     if er is not None and hasattr(er, "_party_end_cache"):
         er._party_end_cache.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _clear_host_party_hooks():
+    """Host tests register Go Live / close hooks on a process-wide slot. Backend tests must not inherit them."""
+    from app.party_logic import set_party_closed_hook, set_party_live_hook
+
+    set_party_closed_hook(None)
+    set_party_live_hook(None)
+    yield
+    set_party_closed_hook(None)
+    set_party_live_hook(None)

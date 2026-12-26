@@ -314,6 +314,13 @@ def build_state(
         from host.core.invite_store import KEEP
         resolved = store.resolve_feed(None)
         state.party = None if resolved is KEEP else resolved
+        party = state.party if isinstance(state.party, dict) else None
+        if party and not party.get("stack_id") and party.get("status") != "closed":
+            from host.core.ingest import _ensure_party_stack
+
+            stack_id = _ensure_party_stack(party)
+            if stack_id:
+                party["stack_id"] = stack_id
     _hydrate_import(state)
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     monitor.before_recheck = lambda: _reload(state)
@@ -521,13 +528,17 @@ def _active_backend() -> tuple[str, object]:
             mods = gpu_mod.get_cupy()
             if mods:
                 return "cuda", gpu_mod.device_name(mods[0])
+        if active == "mps":
+            mods = gpu_mod.get_mps()
+            if mods:
+                from app.engine.gpu_mps import device_name as mps_name
+                return "mps", mps_name(mods[0])
         if active == "metal":
-            from app.engine import gpu_metal
-
             mods = gpu_mod.get_metal()
             if mods:
-                return "metal", gpu_metal.device_name(mods[0])
-        return active if active in {"cpu", "cuda", "metal"} else "cpu", None
+                from app.engine.gpu_metal import device_name as metal_name
+                return "metal", metal_name(mods[0])
+        return active if active in {"cpu", "cuda", "mps", "metal"} else "cpu", None
     except Exception:
         return "cpu", None
 
@@ -573,6 +584,40 @@ def _ingest_status(asiair: dict, sink, sink_obj) -> dict:
         "paused_reason": paused,
         "last_error": asiair.get("last_error") or sink.last_error,
     }
+
+
+def _readiness_payload(state: HostState) -> dict:
+    try:
+        from app.host_hardware import host_readiness
+
+        payload = host_readiness(disk_path=str(state.data_dir) if getattr(state, "data_dir", None) else None)
+    except Exception:
+        payload = {
+            "tier": "small",
+            "max_party_size": 4,
+            "gpu_fallback": {"show": False},
+            "hardware": {},
+            "requirements": {},
+        }
+    requested = state.config.get("stack_backend") or "auto"
+    active, _gpu_name = _active_backend()
+    fallback = payload.get("gpu_fallback") or {}
+    if (
+        not os.environ.get("STARPARTY_HARDWARE_JSON")
+        and requested in {"auto", "cuda", "metal"}
+        and active == "cpu"
+    ):
+        fallback = {
+            **fallback,
+            "show": True,
+            "requested": requested,
+            "active": active,
+            "title": fallback.get("title") or "GPU stacking is not active",
+            "body": fallback.get("body")
+            or "STACK_BACKEND=auto fell back to the CPU. This host is not using the GPU, so live stacking will be slower than a CUDA or Metal machine.",
+        }
+        payload["gpu_fallback"] = fallback
+    return payload
 
 
 def _status(state: HostState) -> dict:
@@ -627,7 +672,9 @@ def _status(state: HostState) -> dict:
             "reason": reason,
             "max_concurrent_stacks": int(slots),
         },
-        "readiness": _stacking_readiness(active, gpu_name, reason, disk),
+        # #104 stacking warning (kind/show_warning/title/body) and #120 hardware tier
+        # probe share the "readiness" object; their keys do not overlap.
+        "readiness": {**_readiness_payload(state), **_stacking_readiness(active, gpu_name, reason, disk)},
         "storage": disk,
         "network": {
             "port": state.port,
@@ -894,7 +941,7 @@ def _fresh_backend_app() -> FastAPI:
 
 def _bind_party_hooks(state: HostState) -> None:
     """A close updates the in-memory feed now. Held frames get a one-line notice."""
-    from app.party_logic import set_frames_held_reader, set_party_closed_hook
+    from app.party_logic import set_frames_held_reader, set_party_closed_hook, set_party_live_hook
     from host.core.ingest import FEED_HOLD_NOTICE
 
     def closed(_party_id: int) -> None:
@@ -902,6 +949,15 @@ def _bind_party_hooks(state: HostState) -> None:
         refresh = getattr(sink, "refresh_feed", None)
         if callable(refresh):
             refresh()
+
+    def live(_party_id: int) -> None:
+        _reload_party(state)
+        _stamp_party_start(state)
+        _push_import(state)
+        sink = getattr(state, "frame_sink", None)
+        drain = getattr(sink, "_drain", None)
+        if callable(drain):
+            drain()
 
     def held() -> str | None:
         sink = getattr(state, "frame_sink", None)
@@ -914,6 +970,7 @@ def _bind_party_hooks(state: HostState) -> None:
         return FEED_HOLD_NOTICE
 
     set_party_closed_hook(closed)
+    set_party_live_hook(live)
     set_frames_held_reader(held)
 
 
@@ -1051,6 +1108,11 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def status(request: Request):
         _require_admin(state, request)
         return _status(state)
+
+    @app.get("/host/api/readiness")
+    def readiness(request: Request):
+        _require_admin(state, request)
+        return _readiness_payload(state)
 
     @app.get("/host/api/party")
     def get_party(request: Request):
@@ -1204,6 +1266,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             return False
         if not desktop_host_ok(ws.headers.get("host"), getattr(state, "desktop_port", None)):
             return False
+        # Host header is not the boundary: require the TCP accept to be the desktop listener.
+        if not _on_desktop_listener(state, ws):
+            return False
         return _loopback_install_secret(state, ws)
 
     _register_smb_bridge(app, smb_bridge_gate)
@@ -1213,12 +1278,24 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _require_admin(state, request)
         return _asiair_body(state)
 
-    # Only the installed Windows window can run LAN probes or request UAC.
+    # The desktop window uses these routes on Windows and on macOS. Other
+    # platforms still 404 so a browser or the tunnel cannot probe the LAN.
     def require_windows_equipment(request: Request) -> None:
-        if (state.platform.name != "windows" or not _loopback_install_secret(state, request)
+        if (state.platform.name not in {"windows", "macos"} or not _loopback_install_secret(state, request)
                 or request.headers.get("sec-fetch-site") not in {None, "same-origin"}):
             raise HTTPException(status_code=404, detail="Not found")
         _require_same_origin_json(state, request)
+
+    def equipment_probe(action: str, address: str | None = None, saved=None):
+        if state.platform.name == "macos":
+            from host.asiair.macos_equipment import request as mac_probe
+
+            return mac_probe(action, address, saved=saved)
+        from host.asiair.windows_equipment import request as probe
+
+        if action == "discover":
+            return probe("discover", saved=saved)
+        return probe(action, address)
 
     @app.get("/host/api/windows-equipment")
     def windows_equipment_preferences(request: Request):
@@ -1230,16 +1307,16 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.post("/host/api/windows-equipment/discover")
     def windows_equipment_discover(request: Request):
         require_windows_equipment(request)
-        from host.asiair.windows_equipment import last_device, request as probe
+        from host.asiair.windows_equipment import last_device
 
-        return probe("discover", saved=last_device(state.root))
+        return equipment_probe("discover", saved=last_device(state.root))
 
     @app.post("/host/api/windows-equipment/connect")
     def windows_equipment_connect(body: EquipmentAddress, request: Request):
         require_windows_equipment(request)
-        from host.asiair.windows_equipment import remember_device, request as probe
+        from host.asiair.windows_equipment import remember_device
 
-        result = probe("connect", body.address)
+        result = equipment_probe("connect", body.address)
         if "host" in result:
             remember_device(state.root, result)
             from host.core.factories import point_puller_at
@@ -1264,10 +1341,8 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
 
         def start_probe(host: str) -> None:
             def run() -> None:
-                from host.asiair.windows_equipment import request as probe
-
                 try:
-                    gate.body = probe("connect", host)
+                    gate.body = equipment_probe("connect", host)
                 except Exception:
                     gate.body = {"error": "not_found"}
                 finally:
@@ -1289,6 +1364,8 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.get("/host/api/windows-equipment/firewall")
     def windows_equipment_firewall(request: Request):
         require_windows_equipment(request)
+        if state.platform.name != "windows":
+            return {"error": None}
         from host.platform.windows_firewall import status
 
         return {"error": status()}
@@ -1296,6 +1373,8 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     @app.post("/host/api/windows-equipment/firewall")
     def windows_equipment_repair(_body: EquipmentAddress, request: Request):
         require_windows_equipment(request)
+        if state.platform.name != "windows":
+            return {"ok": False}
         from host.platform.windows_firewall import repair
 
         return {"ok": repair()}

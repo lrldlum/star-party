@@ -8,7 +8,7 @@ once, a user can be in several, and the host can change a party's target. Voting
 | Method | Path | What |
 | --- | --- | --- |
 | GET | `/api/parties?status=open\|closed\|all` | Parties with `target` {name, ra, dec, visibility}, `host`, `member_count`, `is_member`, `stack`. Default `all` (unchanged for old callers). |
-| POST | `/api/parties` | `{"target": {"name": "NGC 7000"}}` or `{"target": {"name": "My field", "ra": 312.75, "dec": 30.68}}` goes live at once. `{"voting": true, "target"?: ...}` opens a vote with the pick plus the usual suggestions (M42, M45, M31, M1). The creator is host and member. |
+| POST | `/api/parties` | `{"target": {"name": "NGC 7000"}}` or `{"target": {"name": "My field", "ra": 312.75, "dec": 30.68}}` goes live at once and opens that party's engine stack. `{"voting": true, "target"?: ...}` opens a vote with the pick plus the usual suggestions (M42, M45, M31, M1). The creator is host and member. Closing the vote also opens the stack. |
 | PATCH | `/api/parties/{id}` | Host only. `{"target": {...}}` as above. Posts a system message. 403 for others, 409 on a closed party. |
 | GET | `/api/targets/search?q=` | Messier, NGC, IC, common names ("Pleiades"), "NGC7000", "messier 31", or "RA Dec" (decimal degrees or `05h35m17s -05d23m28s`). Offline. |
 | GET | `/api/targets/guess?object=&plan=&folder=&filename=` | Suggests a target from a FITS `OBJECT` header, an ASIAIR plan name, a folder or a file name. |
@@ -57,6 +57,8 @@ Migration: `backend/migrations/002_phase2_party_access.sql` (applied from `app.d
 Visibility is `public`, `invite`, or `unlisted`. Unlisted parties are left out of `GET /api/parties` search and listings. Invite-only joiners wait for the host or a co-host. Terms (voting, acquisition, export) are set before anyone else joins and the joiner accepts them.
 
 Roles are host, co-host, contributor, and spectator. Spectators can view and chat. They cannot upload, download, or publish. Remote control stays off. The ASIAIR stays read-only.
+
+The host can name one or more joined members as co-host (`POST /api/parties/{id}/members/{user_id}/role` with `{"role":"co-host"}`) and demote them the same way. The host stamps `POST /api/parties/{id}/heartbeat`. If that heartbeat is older than `HOST_HEARTBEAT_TIMEOUT_S` (default 45, or the party's `heartbeat_timeout_s`), a co-host can take over automatically or with `POST /api/parties/{id}/failover`. Takeover is idempotent. Co-hosts stay synced through `GET /api/parties/{id}/replica` (party state, target, calibration, stack progress, incoming frames). `POST /api/parties/{id}/replica/resume` keeps already-stacked hashes and does not ask members to rejoin. When the primary host reconnects, `POST /api/parties/{id}/handback` returns control.
 
 A vote is one row per member. Most votes win. A tie uses the scorer's guide score, then the host's pick (`VOTE_WIN_ORDER`). A vetoed candidate cannot win. Before the deadline the leader is labeled leading. After it, the same rule names the winner. The host may veto only with a reason, which is stored and posted in chat.
 

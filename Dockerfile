@@ -14,6 +14,7 @@ COPY docs /srv/docs
 COPY host /srv/host
 ENV PYTHONPATH=/srv/backend:/srv \
     DATA_DIR=/data \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    FORWARDED_ALLOW_IPS=""
 EXPOSE 8741
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8741"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8741", "--no-proxy-headers"]

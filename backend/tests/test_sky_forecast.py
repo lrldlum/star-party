@@ -318,6 +318,20 @@ def test_forecast_routes_use_the_party_location(tmp_path, monkeypatch):
     fell = client.get(f"/api/parties/{bare.id}/sky/forecast", params={"nights": 1}, headers=host_h)
     assert fell.status_code == 200, fell.text
     assert fell.json()["location"]["source"] == "host"
+    assert fell.json()["location"]["latitude"] is None and fell.json()["location"]["longitude"] is None
+    assert fell.json()["site"]["latitude"] is None and fell.json()["site"]["longitude"] is None
+    db.add(PartyMember(party_id=bare.id, user_id=guest.id))
+    db.commit()
+    guest_fell = client.get(f"/api/parties/{bare.id}/sky/forecast", params={"nights": 1}, headers=guest_h)
+    assert guest_fell.status_code == 200, guest_fell.text
+    guest_loc = guest_fell.json()["location"]
+    guest_site = guest_fell.json()["site"]
+    assert guest_loc["source"] == "host"
+    assert guest_loc["latitude"] is None and guest_loc["longitude"] is None
+    assert guest_loc.get("rounded_latitude") is None and guest_loc.get("rounded_longitude") is None
+    assert guest_site["latitude"] is None and guest_site["longitude"] is None
+    blob = guest_fell.text
+    assert "51.5" not in blob and "-0.1" not in blob
     host.latitude = host.longitude = None
     bare.latitude = bare.longitude = None
     db.commit()

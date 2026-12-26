@@ -517,7 +517,7 @@ def test_a_long_body_keeps_one_status_across_thirty_runs(tmp_path, monkeypatch):
     from fastapi import FastAPI
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     from app.config import get_settings
     get_settings.cache_clear()
     from app.diag_routes import router
@@ -686,7 +686,7 @@ def test_a_slow_diag_body_is_not_cut_off_before_the_declared_length(tmp_path, mo
     from fastapi import FastAPI
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     from app.config import get_settings
     get_settings.cache_clear()
     from app.diag_routes import router
@@ -839,7 +839,7 @@ def _read_for(client, seconds: float) -> bytes:
 def test_a_diag_stall_with_no_body_closes(monkeypatch, tmp_path):
     """Content-Length and no bytes must be answered from the first read, not left open."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "0.3")
     from app.config import get_settings
     get_settings.cache_clear()
@@ -872,7 +872,7 @@ def test_a_diag_stall_with_no_body_closes(monkeypatch, tmp_path):
 def test_a_partial_redeem_body_closes(monkeypatch, tmp_path):
     """A JSON body that stops halfway is closed by the same idle timer."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "0.3")
     from app.config import get_settings
     get_settings.cache_clear()
@@ -905,7 +905,7 @@ def test_a_partial_redeem_body_closes(monkeypatch, tmp_path):
 def test_the_ninth_stall_from_one_ip_is_503_and_me_stays_fast(monkeypatch, tmp_path):
     """Eight stalls fill the per-IP cap. The next one is 503, and /api/me is still quick."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "5")
     monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.2")
     from app.config import get_settings
@@ -1200,7 +1200,7 @@ def test_tunnel_stalls_do_not_block_the_host_or_a_lan_upload(monkeypatch, tmp_pa
     from fastapi import FastAPI, Request
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     monkeypatch.setenv("STARPARTY_BODY_IDLE_S", "5")
     monkeypatch.setenv("STARPARTY_BODY_SLOT_AFTER_S", "0.2")
     monkeypatch.setenv("STARPARTY_TUNNEL_SLOTS", "2")

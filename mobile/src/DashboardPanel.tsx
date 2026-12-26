@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, plural, sessionDataLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
+import { canDemote, canPromote } from "./cohost";
 import { font } from "./theme";
 
 const T = {
@@ -42,6 +43,7 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
 
 export function DashboardPanel({
   payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
+  failoverBanner, isHost, onPromote, onDemote,
 }: {
   payload: TelemetryPayload | null;
   role: DashboardRole;
@@ -51,9 +53,13 @@ export function DashboardPanel({
   liveTime?: string | null;
   live?: boolean;
   subtitle?: string;
-  members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean }>;
+  members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean; role?: string | null }>;
   onOpenFrames?: () => void;
   onStartImaging?: () => void;
+  failoverBanner?: string | null;
+  isHost?: boolean;
+  onPromote?: (memberId: string) => void;
+  onDemote?: (memberId: string) => void;
 }) {
   const view = dashboardState(payload, role, new Date(), { members });
   const [goalsOpen, setGoalsOpen] = useState(false);
@@ -69,6 +75,7 @@ export function DashboardPanel({
   void viewerId;
   return (
     <View testID="live-dashboard-panel" style={{ gap: 12 }}>
+      {failoverBanner ? <Text style={styles.failover} testID="failover-banner">{failoverBanner}</Text> : null}
       <View style={styles.head}>
         {live ? <Text style={styles.live} testID="live-badge">LIVE</Text> : <Text style={styles.closed}>Closed</Text>}
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -112,7 +119,7 @@ export function DashboardPanel({
           <Text style={styles.label}>Contributors ({plural(view.activeCount, "Active Rig", "Active Rigs")})</Text>
           {partyId ? <Pressable onPress={() => setGoalsOpen(true)} style={styles.goalBtn} testID="open-filter-goals" accessibilityRole="button"><Text style={styles.goalBtnText}>Goals</Text></Pressable> : null}
         </View>
-        {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} />)}
+        {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} isHost={!!isHost} onPromote={onPromote} onDemote={onDemote} />)}
       </View>
       {role === "host" && onStartImaging ? (
         <Pressable onPress={onStartImaging} style={styles.save} testID="start-imaging" accessibilityRole="button">
@@ -206,12 +213,20 @@ function StatLine({ icon, k, v, testID }: { icon: string; k: string; v: string; 
   );
 }
 
-function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
+function RigRow({ rig, isHost, onPromote, onDemote }: { rig: DashboardView["rigs"][number]; isHost?: boolean; onPromote?: (memberId: string) => void; onDemote?: (memberId: string) => void }) {
+  const member = { id: rig.memberId, is_host: rig.host, role: rig.cohost ? "co-host" : "contributor" };
   return (
     <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={styles.rig}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
+        {rig.cohost ? <Text style={styles.cohostBadge} testID={`cohost-badge-${rig.memberId || rig.name}`}>CO-HOST</Text> : null}
         <Text style={styles.muted}>{rig.exposureLine}</Text>
+        {canPromote({ is_host: isHost }, member) && rig.memberId ? (
+          <Text onPress={() => onPromote?.(rig.memberId)} style={styles.roleBtn} testID={`promote-${rig.memberId}`}>Make co-host</Text>
+        ) : null}
+        {canDemote({ is_host: isHost }, member) && rig.memberId ? (
+          <Text onPress={() => onDemote?.(rig.memberId)} style={styles.roleBtn} testID={`demote-${rig.memberId}`}>Remove co-host</Text>
+        ) : null}
       </View>
       <View style={{ alignItems: "flex-end", gap: 4 }}>
         <Text style={styles.status}>{rig.status}</Text>
@@ -229,6 +244,9 @@ const styles = StyleSheet.create({
   tabTextOn: { color: T.ink },
   head: { flexDirection: "row", gap: 10, alignItems: "center" },
   live: { backgroundColor: "#B91C1C", color: "#FFFFFF", fontFamily: font.b, fontSize: 13, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, overflow: "hidden", flexShrink: 0 },
+  failover: { color: T.amber, fontFamily: font.b, fontSize: 15, paddingVertical: 8 },
+  cohostBadge: { color: T.amber, fontFamily: font.b, fontSize: 12, letterSpacing: 0.6 },
+  roleBtn: { color: T.teal, fontFamily: font.sb, fontSize: 13, marginTop: 4 },
   closed: { color: T.amber, fontFamily: font.b, fontSize: 15 },
   title: { color: T.ink, fontFamily: font.b, fontSize: 24, lineHeight: 28 },
   sub: { color: T.muted, fontFamily: font.r, fontSize: 15, lineHeight: 20 },

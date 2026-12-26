@@ -269,6 +269,13 @@ def integrate(frames, weights, params: IntegrationParams | None = None) -> Integ
             o, cv, rj, cvd = _integrate_gpu(cp, frames, wv, params, shape, rows)
             return IntegrationResult(o, cv, w.tolist(), (rj / np.maximum(cvd, 1)).tolist(), params.to_dict())
         return gpu.run("integrate", gpu_fn, cpu_fn)
+    if kind == "mps":
+        from . import gpu_mps
+
+        def mps_fn(torch, _nd):
+            o, cv, rj, cvd = gpu_mps.integrate_device(torch, frames, wv, params, shape, rows)
+            return IntegrationResult(o, cv, w.tolist(), (rj / np.maximum(cvd, 1)).tolist(), params.to_dict())
+        return gpu.run("integrate", mps_fn, cpu_fn)
     if kind == "metal":
         from . import gpu_metal
 

@@ -47,7 +47,8 @@ export function LiveDashboard({
   view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
-  gear, more, stackHint,
+  gear, more, stackHint, calibration,
+  failoverBanner, canManageCohost, onPromote, onDemote,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -74,6 +75,11 @@ export function LiveDashboard({
   gear: ReactNode;
   more: ReactNode;
   stackHint?: string;
+  calibration?: ReactNode;
+  failoverBanner?: string | null;
+  canManageCohost?: boolean;
+  onPromote?: (memberId: string) => void;
+  onDemote?: (memberId: string) => void;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -93,6 +99,7 @@ export function LiveDashboard({
           <div>
             <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
             <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
+            {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold"><summary>Party calibration</summary>{calibration}</details> : null}
           </div>
         </div>
         <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>Live Time</span></article>
@@ -137,10 +144,11 @@ export function LiveDashboard({
         <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label="Accepted Frames" />
         <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" />
         <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={view.rigCount === 1 ? "Active Rig" : "Active Rigs"} />
-        <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" />
+        <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" storage />
       </section>
 
       <section className="sb-concept-contrib" data-testid="dash-zone-rigs">
+        {failoverBanner ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{failoverBanner}</p> : null}
         <h3>Contributors ({loading ? "…" : view.activeCount} Active)</h3>
         {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
           <table>
@@ -148,7 +156,7 @@ export function LiveDashboard({
             <tbody>
               {view.rigs.map((rig) => (
                 <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
-                  <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
+                  <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span className="sb-contrib-who"><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : rig.cohost ? <small data-testid={`cohost-badge-${rig.memberId || rig.name}`}>Co-Host</small> : null}{canManageCohost && !rig.host && rig.memberId ? (rig.cohost ? <button type="button" className="sb-cohost-action" data-testid={`demote-${rig.memberId}`} onClick={() => onDemote?.(rig.memberId)}>Remove co-host</button> : <button type="button" className="sb-cohost-action" data-testid={`promote-${rig.memberId}`} onClick={() => onPromote?.(rig.memberId)}>Make co-host</button>) : null}</span></td>
                   <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
                   <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
                   <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
@@ -192,11 +200,11 @@ function labelFor(status: string): string {
   return "Offline";
 }
 
-function Stat({ icon, value, label }: { icon: string; value: string; label: string }) {
+function Stat({ icon, value, label, storage }: { icon: string; value: string; label: string; storage?: boolean }) {
   return (
-    <p className="sb-concept-stat-row" data-testid={`session-stat-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+    <p className={storage ? "sb-concept-stat-row sb-concept-stat-storage" : "sb-concept-stat-row"} data-testid={`session-stat-${label.toLowerCase().replace(/\s+/g, "-")}`}>
       <span className="sb-concept-stat-label"><Icon d={icon} /><em>{label}</em></span>
-      <strong>{value}</strong>
+      <strong title={value}>{value}</strong>
     </p>
   );
 }

@@ -724,12 +724,40 @@ class HostIngest:
             return None
         stack_id = party.get("stack_id")
         if not stack_id:
+            stack_id = _ensure_party_stack(party)
+            if stack_id:
+                party["stack_id"] = stack_id
+                self._state.party = party
+        if not stack_id:
             return None
         if self._inner is not None and self._inner.stack_id == stack_id:
             return self._inner
         self._inner = LocalIngest(str(stack_id), _host_member())
         self._inner.start()
         return self._inner
+
+
+def _ensure_party_stack(party: dict) -> str | None:
+    """A live party with no stack yet gets one now, so pulled frames do not sit in the spool."""
+    try:
+        party_id = int(party.get("id"))
+    except (TypeError, ValueError):
+        return None
+    try:
+        from app.db import session
+        from app.models import Party
+        from app.party_logic import ensure_live_party_stack
+
+        db = session()
+        try:
+            row = db.get(Party, party_id)
+            if row is None:
+                return None
+            return ensure_live_party_stack(db, row)
+        finally:
+            db.close()
+    except Exception:
+        return None
 
 
 def _same_party(left, right) -> bool:
