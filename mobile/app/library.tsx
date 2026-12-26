@@ -3,7 +3,7 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { getServer, getToken } from "../src/api";
 import { getLibrary, type LibraryMaster, type LibraryStack, type TargetMasterRow } from "../src/parties";
 import { dedupeRigNames, duration } from "../src/libraryUtils";
@@ -14,6 +14,7 @@ import { isDesktopHostShell } from "../src/hosting";
 import { StarboardLibrary } from "../src/StarboardLibrary";
 import { phone, phoneType } from "../src/phoneTokens";
 import { cardArt, cardArtKey } from "../src/v5/art";
+import { themedSheet } from "../src/themedStyles";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
 
@@ -180,7 +181,7 @@ function LibraryCard({
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
   title: { color: phone.ink, ...phoneType.heading, fontFamily: font.b, marginBottom: 6 },
   section: { color: phone.ink, ...phoneType.section, fontFamily: font.b },
@@ -202,7 +203,7 @@ const st = StyleSheet.create({
   secondary: { minHeight: 48, minWidth: 88, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: phone.teal, alignItems: "center", justifyContent: "center" },
   secondaryText: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
   err: { fontFamily: font.r, color: "#FF8A7A", marginTop: 8, fontSize: 15 },
-});
+}));
 
 export default function LibraryScreen() {
   return isDesktopHostShell() ? <StarboardLibrary /> : <PhoneLibrary />;

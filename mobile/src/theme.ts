@@ -1,5 +1,6 @@
-// Star Party STARLINKED palette (sampled from the design PDF p-08, Dec 7 2026): navy surfaces, violet primary. Dark only; red exists only in night mode (html.night).
-// Legacy keys (card, muted, amber, amberInk, teal, rose) stay as aliases so every screen re-skins at once.
+// Star Party STARLINKED palette (sampled from the design PDF p-08, Dec 7 2026): navy surfaces, violet primary.
+// Light Mode tokens live in lightTokens.ts and apply through applyResolvedPalette. Red exists only in night mode.
+import { LIGHT_TOKENS } from "./lightTokens";
 export const colors = {
   bg: "#080C16", bg2: "#121A2A", surf: "#101827", surf2: "#121A2A", surf3: "#302752",
   line: "#1E2A3D", line2: "#2A3A52",
@@ -31,6 +32,9 @@ if (isDesktopStarboard()) {
   Object.assign(colors, { pri: STARBOARD_CYAN, pri2: "#8BEFF5", priInk: "#080F1C", surf3: "#123A44", amber: STARBOARD_CYAN, amberInk: "#080F1C" });
 }
 const DAY_SNAPSHOT = { ...colors };
+let currentResolved: "light" | "dark" | "night" = "dark";
+export let themeRevision = 0;
+export function appearanceRevision(): number { return themeRevision; }
 export const radii = { chip: 13, field: 14, card: 16, cardLg: 18, partyCard: 22, sheet: 22, pill: 999, btn56: 28, btn50: 25, btn34: 17, hud: 14, thumb: 12 };
 export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 20, xxl: 24, screen: 16, dock: 56 };
 export const font = { r: "Inter-Regular", m: "Inter-Medium", sb: "Inter-SemiBold", b: "Inter-Bold", xb: "Inter-ExtraBold" };
@@ -52,27 +56,7 @@ export const glassPill = { backgroundColor: colors.glass, borderWidth: 1, border
 export const primaryButton = { backgroundColor: colors.pri, borderRadius: radii.btn56, height: 56, alignItems: "center" as const, justifyContent: "center" as const,
   shadowColor: colors.pri, shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 8 } };
 export const primaryText = { color: colors.priInk, fontSize: 17, fontFamily: font.b };
-/** Swap the live palette. Off restores the Wave 2 / STARLINKED day tokens 100%. */
-export function applyNightPalette(night: boolean): void {
-  if (night) {
-    Object.assign(colors, {
-      bg: "#000000", bg2: "#0A0000", surf: "#120000", surf2: "#140000", surf3: "#2A0000",
-      line: "#5A0000", line2: "#7A0000",
-      ink: "#FF0000", ink2: "#F00000", ink3: "#C40000",
-      pri: "#FF0000", pri2: "#FF0000", priInk: "#140000",
-      acc: "#E00000", accBg: "#1A0000",
-      err: "#FF0000", errBg: "rgba(255,0,0,0.12)", errLine: "rgba(255,0,0,0.55)",
-      warn: "#FF0000", warnBg: "rgba(255,0,0,0.10)",
-      live: "#FF0000", track: "#3A0000",
-      glass: "rgba(18,0,0,0.88)", glass2: "rgba(20,0,0,0.90)", hair: "rgba(255,0,0,0.22)",
-      hud: "rgba(0,0,0,0.72)", composer: "rgba(8,0,0,0.92)",
-      sheet: "#120000", backdrop: "rgba(0,0,0,0.72)",
-      field: "rgba(10,0,0,0.78)", fieldLine: "rgba(255,0,0,0.28)",
-      card: "#120000", muted: "#F00000", amber: "#FF0000", amberInk: "#140000", teal: "#E00000", rose: "#FF0000",
-    });
-  } else {
-    Object.assign(colors, DAY_SNAPSHOT);
-  }
+function paintChrome(): void {
   glassCard.backgroundColor = colors.glass2;
   glassCard.borderColor = colors.hair;
   glassPill.backgroundColor = colors.glass;
@@ -80,6 +64,48 @@ export function applyNightPalette(night: boolean): void {
   primaryButton.backgroundColor = colors.pri;
   primaryButton.shadowColor = colors.pri;
   primaryText.color = colors.priInk;
+  themeRevision += 1;
+}
+
+const NIGHT_LIVE = {
+  bg: "#000000", bg2: "#0A0000", surf: "#120000", surf2: "#140000", surf3: "#2A0000",
+  line: "#5A0000", line2: "#7A0000",
+  ink: "#FF0000", ink2: "#F00000", ink3: "#C40000",
+  pri: "#FF0000", pri2: "#FF0000", priInk: "#140000",
+  acc: "#E00000", accBg: "#1A0000",
+  err: "#FF0000", errBg: "rgba(255,0,0,0.12)", errLine: "rgba(255,0,0,0.55)",
+  warn: "#FF0000", warnBg: "rgba(255,0,0,0.10)",
+  live: "#FF0000", track: "#3A0000",
+  glass: "rgba(18,0,0,0.88)", glass2: "rgba(20,0,0,0.90)", hair: "rgba(255,0,0,0.22)",
+  hud: "rgba(0,0,0,0.72)", composer: "rgba(8,0,0,0.92)",
+  sheet: "#120000", backdrop: "rgba(0,0,0,0.72)",
+  field: "rgba(10,0,0,0.78)", fieldLine: "rgba(255,0,0,0.28)",
+  card: "#120000", muted: "#F00000", amber: "#FF0000", amberInk: "#140000", teal: "#E00000", rose: "#FF0000",
+};
+
+/** Swap the live palette. Off restores the Wave 2 / STARLINKED day tokens 100%. */
+export function applyNightPalette(night: boolean): void {
+  if (night) {
+    currentResolved = "night";
+    Object.assign(colors, NIGHT_LIVE);
+  } else {
+    currentResolved = "dark";
+    Object.assign(colors, DAY_SNAPSHOT);
+  }
+  paintChrome();
+}
+
+/** Light / Dark / Night tokens. Night always wins; Light uses Section 8 values. */
+export function applyResolvedPalette(resolved: "light" | "dark" | "night"): void {
+  currentResolved = resolved;
+  if (resolved === "night") Object.assign(colors, NIGHT_LIVE);
+  else if (resolved === "light") Object.assign(colors, LIGHT_TOKENS);
+  else Object.assign(colors, DAY_SNAPSHOT);
+  paintChrome();
+}
+
+export function currentAppearance(): "light" | "dark" | "night" {
+  return currentResolved;
 }
 /** MOTION tokens (ms). */
 export const motion = { micro: 120, short: 200, medium: 320, long: 450, exit: 180 };

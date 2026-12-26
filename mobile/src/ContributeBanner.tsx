@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { COLLECT_IMAGES_HOWTO, COLLECT_IMAGES_LABEL, type ContributeWarning } from "./partyContribute";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export function ContributeBanner({
   warning, onCollect, showCollect,
@@ -30,7 +31,7 @@ export function CollectImagesHowto() {
   return <Text style={styles.howto} testID="collect-images-howto">{COLLECT_IMAGES_HOWTO}</Text>;
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   banner: {
     borderRadius: 14,
     borderWidth: 1,
@@ -53,4 +54,4 @@ const styles = StyleSheet.create({
   },
   ctaText: { color: colors.priInk, fontFamily: font.b, fontSize: 16 },
   howto: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, lineHeight: 17 },
-});
+}));

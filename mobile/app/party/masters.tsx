@@ -20,6 +20,7 @@ import { skyBrightnessLabel } from "../../src/skyBrightness";
 import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
+import { themedSheet } from "../../src/themedStyles";
 
 type Payload = { group: GroupInfo; members: MemberRow[]; exclude_members: string[] };
 const time = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
@@ -292,10 +293,10 @@ export default function PartyMasters() {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg },
-  hero: { borderRadius: 18, overflow: "hidden", backgroundColor: "#080C16", borderWidth: 1, borderColor: colors.hair },
-  heroTag: { position: "absolute", left: 10, bottom: 10, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.hud, borderRadius: 13, paddingHorizontal: 9, paddingVertical: 4, maxWidth: "80%" },
+  hero: { borderRadius: 18, overflow: "hidden", backgroundColor: "#03060a", borderWidth: 1, borderColor: colors.hair },
+  heroTag: { position: "absolute", left: 10, bottom: 10, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(15,18,24,.68)", borderRadius: 13, paddingHorizontal: 9, paddingVertical: 4, maxWidth: "80%" },
   heroTagText: { color: colors.ink, fontFamily: font.b, fontSize: 11.5 },
   expand: { position: "absolute", right: 10, bottom: 10, width: 28, height: 28, borderRadius: 14, backgroundColor: colors.hud, alignItems: "center", justifyContent: "center" },
   switcher: { gap: 10, paddingVertical: 12, alignItems: "flex-start" },
@@ -349,4 +350,4 @@ const st = StyleSheet.create({
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: colors.sheet, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderColor: colors.hair, paddingTop: 8, paddingHorizontal: 16 },
   grab: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2 },
   sheetTitle: { color: colors.ink, fontFamily: font.b, fontSize: 18, flex: 1 },
-});
+}));

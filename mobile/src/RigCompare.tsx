@@ -1,9 +1,10 @@
 // Host's "…" menu on a join request: the requester's rig next to the host's, with the scale / field gap.
 // Mixing wide and narrow rigs is always allowed, so there is no block here, only the disparity. Missing = "Not set".
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { api } from "./api";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export const NOT_SET = "Not set";
 
@@ -72,7 +73,7 @@ export function RigCompare({ partyId, userId, name }: { partyId: number; userId:
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   panel: { marginTop: 10, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 4 },
   head: { color: colors.ink, fontFamily: font.b, fontSize: 14 },
   head2: { color: colors.ink3, fontFamily: font.b, fontSize: 11, letterSpacing: 0.6, marginTop: 10, textTransform: "uppercase" },
@@ -88,4 +89,4 @@ const styles = StyleSheet.create({
   muted: { color: colors.ink3, fontFamily: font.r, fontSize: 12 },
   ok: { color: colors.acc, fontFamily: font.b, fontSize: 12, marginTop: 4 },
   err: { color: colors.err, fontFamily: font.r, fontSize: 12 },
-});
+}));

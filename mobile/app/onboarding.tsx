@@ -12,6 +12,7 @@ import { colors, font, type } from "../src/theme";
 import { bg } from "../src/v5/art";
 import { ErrorRow, Field, GlassCard, PrimaryButton, useScreenPadding } from "../src/v5/ui";
 import { safeNext } from "./login";
+import { themedSheet } from "../src/themedStyles";
 
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: "Network pull (SMB)", ids: ["asiair", "stellavita", "stellarmate"] },
@@ -149,7 +150,7 @@ export default function Onboarding() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   lede: { color: colors.ink2, fontSize: 15, fontFamily: font.r, marginTop: 6, marginBottom: 8 },
   card: { marginTop: 14, padding: 16, gap: 8, maxWidth: 560, width: "100%", alignSelf: "center" },
@@ -161,4 +162,4 @@ const styles = StyleSheet.create({
   choiceMeta: { color: colors.muted, fontFamily: font.r, fontSize: 13 },
   prompt: { color: colors.ink2, fontFamily: font.r, fontSize: 14, marginTop: 12, maxWidth: 560, alignSelf: "center" },
   muted: { color: colors.muted, fontFamily: font.r, fontSize: 13, marginTop: 8, maxWidth: 560, alignSelf: "center" },
-});
+}));

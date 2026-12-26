@@ -1,9 +1,10 @@
 // Screen 14: the live view's calibration card (4 steps, the bar, Cancel). Steps come from the stack's
 // calib_progress events (engine recalibrate / restack) plus the phone's own upload count.
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { progressSteps, type ApplyTo, type CalEvent, type CalKind } from "./partyFeatures";
 import { colors, font } from "./theme";
 import { Icon } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 export function CalibrationProgress({ kind, uploaded, total, mb, filter, events, version, applyTo, count, onCancel, testID = "cal-progress" }: {
   kind: CalKind; uploaded: number; total: number; mb?: number; filter?: string | null; events: CalEvent[]; version?: number | null; applyTo: ApplyTo; count?: number;
@@ -50,7 +51,7 @@ export function CalibrationProgress({ kind, uploaded, total, mb, filter, events,
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   card: { backgroundColor: colors.surf, borderBottomWidth: 1, borderBottomColor: colors.line, paddingBottom: 10 },
   top: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 8 },
   ico: { width: 30, height: 30, borderRadius: 9, backgroundColor: "rgba(100,77,196,0.14)", alignItems: "center", justifyContent: "center" },
@@ -70,4 +71,4 @@ const st = StyleSheet.create({
   footText: { color: colors.ink3, fontFamily: font.r, fontSize: 12, flex: 1 },
   cancel: { flexDirection: "row", alignItems: "center", gap: 5, height: 30, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: colors.line2 },
   cancelText: { color: colors.ink2, fontFamily: font.sb, fontSize: 13 },
-});
+}));

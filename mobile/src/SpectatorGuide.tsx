@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { LIVE_STACK_EXPLAINER, targetBlurb, type TargetFacts } from "./targetBlurb";
-import { font } from "./theme";
+import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export function SpectatorGuide({
   targetName, facts, plain, showToggle, onToggle,
@@ -32,12 +33,12 @@ export function SpectatorGuide({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   card: {
-    backgroundColor: "#102330",
+    backgroundColor: colors.surf,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(34,211,216,0.55)",
+    borderColor: colors.line,
     padding: 12,
     gap: 8,
   },
@@ -47,10 +48,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#22D3D8",
+    borderColor: colors.acc,
     justifyContent: "center",
   },
-  toggleText: { color: "#22D3D8", fontFamily: font.sb, fontSize: 15 },
-  blurb: { color: "#F2F6FC", fontFamily: font.r, fontSize: 15, lineHeight: 21 },
-  explainer: { color: "#A8B7CA", fontFamily: font.r, fontSize: 14, lineHeight: 20 },
-});
+  toggleText: { color: colors.acc, fontFamily: font.sb, fontSize: 15 },
+  blurb: { color: colors.ink, fontFamily: font.r, fontSize: 15, lineHeight: 21 },
+  explainer: { color: colors.ink2, fontFamily: font.r, fontSize: 14, lineHeight: 20 },
+}));

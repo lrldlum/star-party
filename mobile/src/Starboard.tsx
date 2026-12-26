@@ -17,6 +17,7 @@ import {
   welcomeCtas,
 } from "./welcome";
 import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeNightPref } from "./nightTheme";
+import { AppearanceHeaderToggle } from "./Appearance";
 import { WELCOME_WORKS_WITH } from "./welcomeCopy";
 import { NotificationPrefs } from "./NotificationPrefs";
 
@@ -89,6 +90,7 @@ export function StarboardNav() {
             </Link>
           ))}
         </nav>
+        <AppearanceHeaderToggle />
         <NightHeaderToggle />
         <Link href="/profile" asChild>
           <a className="sb-avatar" aria-label="Profile"><Symbol name="profile" /></a>
@@ -107,6 +109,7 @@ export function StarboardNav() {
               <a aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
             </Link>
           ))}
+          <AppearanceHeaderToggle />
           <NightHeaderToggle />
         </nav>
       )}

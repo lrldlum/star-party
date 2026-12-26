@@ -24,6 +24,7 @@ import { colors, font, glassCard, primaryButton, primaryText, radii, type } from
 import { bottomPad } from "../safeArea";
 import { bg as bgArt } from "./art";
 import { icons, type IconName } from "./icons";
+import { themedSheet } from "../themedStyles";
 
 export function Icon({ name, size = 20, color = colors.ink2, style }: { name: IconName; size?: number; color?: string; style?: StyleProp<ImageStyle> }) {
   return <Image source={icons[name]} style={[{ width: size, height: size, tintColor: color }, style]} resizeMode="contain" accessibilityIgnoresInvertColors />;
@@ -172,7 +173,7 @@ export function ListRow({ icon, label, value, onPress, testID, last }: { icon: I
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
   ghost: { borderWidth: 1, borderColor: colors.line2, backgroundColor: colors.glass, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
@@ -196,7 +197,7 @@ const s = StyleSheet.create({
   listLabel: { color: colors.ink, fontSize: 15, fontFamily: font.sb, flexShrink: 1 },
   listLabelFill: { flex: 1 },
   listValue: { color: colors.ink3, fontSize: 13, fontFamily: font.r, flex: 1, textAlign: "right" },
-});
+}));
 
 /** CDS 75b2656 must-fix 1: docks and sheets pad 16 + insets.bottom (src/safeArea.ts). */
 export function useBottomPad(base = 16): any {

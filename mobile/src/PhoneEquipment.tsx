@@ -1,7 +1,7 @@
 // My Equipment for iPhone: rig health, four calibration cards, source picker, Save Rig.
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { api } from "./api";
 import { useEcosystemLabels } from "./useEcosystem";
 import { asiair, useAsiair } from "./asiair/rn/controller";
@@ -9,6 +9,7 @@ import { CalibrationPicker } from "./CalibrationPicker";
 import { calibrationEndpoint, type Selection } from "./calibrationSelection";
 import { font } from "./theme";
 import { phone, phoneType } from "./phoneTokens";
+import { themedSheet } from "./themedStyles";
 
 type Rig = {
   id: number;
@@ -158,7 +159,7 @@ export function PhoneEquipment() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
   content: { padding: 16, paddingBottom: 24, gap: 14 },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
@@ -195,4 +196,4 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: phone.line,
   },
-});
+}));

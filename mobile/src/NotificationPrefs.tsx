@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { api } from "./api";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 type Prefs = { join_requests: boolean; party_reminders: boolean; stalled_rigs: boolean };
 
@@ -72,11 +73,11 @@ export function NotificationPrefs({ web = false }: { web?: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   section: { color: colors.ink, fontFamily: font.b, fontSize: 18, marginBottom: 6 },
   muted: { color: colors.ink3, fontFamily: font.r, fontSize: 13 },
   label: { color: colors.ink, fontFamily: font.b, fontSize: 15 },
   value: { color: colors.acc, fontFamily: font.b, fontSize: 14 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, borderBottomWidth: 1, borderBottomColor: colors.line, paddingVertical: 8 },
   err: { color: colors.err, marginTop: 8, fontFamily: font.r },
-});
+}));

@@ -7,7 +7,7 @@ import { useLocalSearchParams } from "expo-router";
 import { isDesktopHostShell } from "../src/hosting";
 import { StarboardSky } from "../src/StarboardSky";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Dimensions, Image, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Dimensions, Image, type GestureResponderEvent, Pressable, ScrollView, Text, View } from "react-native";
 import { api } from "../src/api";
 import {
   coverageText, edges, fitView, fovFootprints, fovLabel, frameAt, frameFootprints, frameKey, frameTag, frameTitle,
@@ -17,6 +17,7 @@ import {
 import { fetchSurveyDataUrl } from "../src/skySurvey";
 import { colors, font } from "../src/theme";
 import { withV5 } from "../src/v5/withV5";
+import { themedSheet } from "../src/themedStyles";
 
 const W = Dimensions.get("window").width - 32;
 const H = Math.round(W * 0.92);
@@ -179,7 +180,7 @@ function PhoneSky({ party }: { party?: string }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
   title: { color: colors.ink, fontSize: 26, fontFamily: font.b },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
@@ -205,6 +206,6 @@ const s = StyleSheet.create({
   swatch: { width: 14, height: 14, borderRadius: 3 },
   credit: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 18 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 10 },
-});
+}));
 
 export default withV5(SkyScreen, { art: "app" });

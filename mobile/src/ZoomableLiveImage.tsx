@@ -31,6 +31,7 @@ import {
   clampPan, clampScale, coverSize, doubleTap, fitSize, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
   viewportRect, wheelZoom, zoomLabel,
 } from "./zoom";
+import { themedSheet } from "./themedStyles";
 
 const PREVIEW_PX = 1200;
 const MINI_H = 52;
@@ -343,8 +344,8 @@ export function ZoomableLiveImage({
   );
 }
 
-const styles = StyleSheet.create({
-  stage: { backgroundColor: "#02050A", overflow: "hidden", alignItems: "center", justifyContent: "center" },
+const styles = themedSheet(() => ({
+  stage: { backgroundColor: "#03060a", overflow: "hidden", alignItems: "center", justifyContent: "center" },
   emptyWrap: { alignItems: "center", gap: 16, paddingHorizontal: 24, paddingTop: 40 },
   empty: { color: colors.ink2, textAlign: "center", fontSize: 14, lineHeight: 19, fontFamily: font.r },
   emptyBtn: { height: 50, borderRadius: 25, backgroundColor: colors.pri, paddingHorizontal: 24, alignItems: "center", justifyContent: "center",
@@ -357,4 +358,4 @@ const styles = StyleSheet.create({
   circle: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center" },
   mini: { position: "absolute", right: 0, bottom: 0, borderRadius: 8, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", backgroundColor: "#000" },
   miniRect: { position: "absolute", borderWidth: 1.5, borderColor: colors.pri, borderRadius: 2 },
-});
+}));

@@ -3,7 +3,7 @@ import { CalibrationPicker } from "../../src/CalibrationPicker";
 // searchable presets for camera and telescope, or type your own; filter; live optics; "Use as my avatar".
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, ScrollView, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { CropHint, CropPreviews, PhotoCropper, pickRigPhoto, renderCrop, uploadRigPhoto, type PickedPhoto } from "../../src/PhotoCropper";
 import { RigAvatar } from "../../src/RigAvatar";
 import type { CropState } from "../../src/rigPhoto";
@@ -14,6 +14,7 @@ import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 import { initialRigSave, saveRigFlow, type RigSaveState } from "../../src/rigSave";
 import { useBottomPad } from "../../src/v5/ui";
+import { themedSheet } from "../../src/themedStyles";
 
 type Kind = "camera" | "telescope" | "mount" | "reducer";
 
@@ -239,7 +240,7 @@ function Stat({ v, l }: { v: string; l: string }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   toast: { position: "absolute", left: 16, right: 16, flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14,
     backgroundColor: colors.sheet, borderWidth: 1, borderColor: "rgba(246,203,98,0.6)" },
   toastText: { flex: 1, color: colors.ink, fontFamily: font.sb, fontSize: 13.5, lineHeight: 18 },
@@ -277,6 +278,6 @@ const s = StyleSheet.create({
   primary: { minHeight: 56, borderRadius: 28, backgroundColor: colors.amber, alignItems: "center", justifyContent: "center", marginTop: 18 },
   primaryText: { color: colors.amberInk, fontFamily: font.b, fontSize: 16 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 4, fontSize: 12 },
-});
+}));
 
 export default withV5(RigEditor, { art: "wizard" });

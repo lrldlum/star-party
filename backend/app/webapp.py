@@ -51,6 +51,7 @@ NIGHT_IMAGE_FILTER = (
 DESKTOP_STYLE = (
     NIGHT_IMAGE_FILTER +
     '<link id="starparty-desktop" rel="stylesheet" href="/static/starboard/starboard.css">'
+    '<link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css">'
     '<meta name="starparty-desktop" content="desktop">'
     # The local host relays SMB for the ASIAIR connect/browse screens (host/core/smb_bridge.py).
     '<meta name="starparty-smb-bridge" content="same-origin">'
@@ -121,6 +122,19 @@ def index_html(desktop: bool = False) -> str:
         return hit[1]
     raw = path.read_text(encoding="utf-8")
     html = raw.replace("</head>", MARKER + "</head>", 1) if "starparty-api" not in raw else raw
+    if 'id="sp-light-overrides"' not in html:
+        html = html.replace(
+            "</head>",
+            '<link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css">'
+            "<script>try{var p=localStorage.getItem('sp-appearance')||'system';"
+            "if(p!=='light'&&p!=='dark'&&p!=='system')p='system';"
+            "var sys=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';"
+            "var r=localStorage.getItem('sp-night')==='1'?'night':(p==='system'?sys:p);"
+            "var el=document.documentElement;el.dataset.appearance=p;el.dataset.theme=r;"
+            "el.classList.toggle('light-mode',r==='light');el.classList.toggle('dark-mode',r==='dark');"
+            "el.style.colorScheme=r==='light'?'light':'dark';}catch(e){}</script></head>",
+            1,
+        )
     if desktop and 'id="starparty-desktop"' not in html:
         host_marker = '<meta name="starparty-local-host" content="1">' if local_host else ""
         html = html.replace("</head>", DESKTOP_STYLE + host_marker + "</head>", 1)

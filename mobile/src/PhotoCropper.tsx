@@ -12,6 +12,7 @@ import { nativeUpload } from "./asiair/rn/storage";
 import { baseScale, clampCrop, cropRect, outputSize, photoFormPart, PHOTO_JPEG_Q, type CropState } from "./rigPhoto";
 import { colors, font } from "./theme";
 import { Icon } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 export type PickedPhoto = { uri: string; width: number; height: number };
 
@@ -133,7 +134,7 @@ function touchDist(t: readonly { pageX: number; pageY: number }[]) {
   return t.length >= 2 ? Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY) : 0;
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   dim: { backgroundColor: "rgba(4,8,14,0.55)" },
   circle: { position: "absolute", left: 0, top: 0, borderWidth: 2, borderColor: "rgba(255,255,255,0.9)", overflow: "hidden" },
   grid: { position: "absolute", backgroundColor: "rgba(255,255,255,0.35)" },
@@ -141,4 +142,4 @@ const st = StyleSheet.create({
   prevText: { color: colors.ink2, fontFamily: font.sb, fontSize: 11, backgroundColor: colors.hud, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: "hidden" },
   hint: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.hud, borderRadius: 14, paddingHorizontal: 10, height: 28 },
   hintText: { color: colors.ink, fontFamily: font.sb, fontSize: 13 },
-});
+}));

@@ -8,14 +8,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors } from "../theme";
 import { bg } from "./art";
 import { useNightMode } from "../NightMode";
+import { useAppearance } from "../Appearance";
+import { themedSheet } from "../themedStyles";
 
 export function withV5<P extends object>(C: ComponentType<P>, opts: { art?: keyof typeof bg; top?: boolean } = {}) {
   function V5Frame(props: P) {
     const ins = useSafeAreaInsets();
     const { night } = useNightMode();
+    const { resolved } = useAppearance();
+    const canvas = night ? "#000000" : resolved === "light" ? "#FFFFFF" : colors.bg;
     return (
-      <View style={[st.root, { backgroundColor: night ? "#000000" : colors.bg }]}>
-        <ExpoImage source={bg[opts.art ?? "app"]} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <View style={[st.root, { backgroundColor: canvas }]}>
+        {resolved === "light" && !night ? null : <ExpoImage source={bg[opts.art ?? "app"]} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />}
         <View style={[st.body, { paddingLeft: ins.left, paddingRight: ins.right, paddingTop: opts.top ? ins.top : 0 }]} testID="v5-frame">
           <C {...props} />
         </View>
@@ -26,7 +30,7 @@ export function withV5<P extends object>(C: ComponentType<P>, opts: { art?: keyo
   return V5Frame;
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   root: { flex: 1, backgroundColor: colors.bg },
   body: { flex: 1 },
-});
+}));

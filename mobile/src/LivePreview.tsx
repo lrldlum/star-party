@@ -39,7 +39,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
   return (
     <View>
       <Pressable onPress={() => shown && setFull(true)} disabled={!shown} accessibilityRole="imagebutton" accessibilityLabel="Open the live view fullscreen" testID="live-open-fullscreen">
-      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#080C16", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }}>
+      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#03060a", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }} testID="live-preview-canvas">
         {shown ? <Image source={{ uri: shown }} style={{ position: "absolute", width, height: "100%" }} resizeMode="contain" testID="live-preview" /> : null}
         {uri && uri !== shown ? (
           <Image key={uri} source={{ uri }} style={{ position: "absolute", width, height: "100%", opacity: shown ? 0 : 1 }} resizeMode="contain"
