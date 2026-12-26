@@ -47,6 +47,11 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
   const [showFrames, setShowFrames] = useState(false);
   const [showFov, setShowFov] = useState(false);
+  function openOverlay(kind: "fov" | "frames") {
+    setTab("frames");
+    if (kind === "fov") setShowFov(true);
+    else setShowFrames(true);
+  }
   const [sky, setSky] = useState<SkyData | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -663,8 +668,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <Link href="/asiair">Add subs</Link>
             {machineHost && <button type="button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
             <button type="button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
-            <button type="button" aria-pressed={showFov} onClick={() => setShowFov(!showFov)} data-testid="live-toggle-fov">FOV</button>
-            <button type="button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)} data-testid="live-toggle-frames">Frames</button>
+            <button type="button" aria-pressed={showFov} onClick={() => openOverlay("fov")} data-testid="live-toggle-fov">FOV</button>
+            <button type="button" aria-pressed={showFrames} onClick={() => openOverlay("frames")} data-testid="live-toggle-frames">Frames</button>
             {party?.can_reopen ? <button type="button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
           </>}
         />
@@ -722,7 +727,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <ul className="sb-live-legend" aria-label="Member frames">
               {overlay.map((frame) => {
                 const key = frameKey(frame);
-                return <li key={key}><label><input type="checkbox" checked={!hidden.includes(key)} onChange={() => setHidden(hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key])} /><span style={{ color: colors[key] }}>{frame.name || frame.member}</span></label></li>;
+                const row = `${frame.source}-${key}`;
+                return <li key={row}><label><input type="checkbox" checked={!hidden.includes(key)} onChange={() => setHidden(hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key])} /><span style={{ color: colors[key] }}>{overlayLegendLabel(frame)}</span></label></li>;
               })}
             </ul>
           )}
@@ -781,6 +787,11 @@ function ChatPanel({ messages, draft, setDraft, send, onFocus }: { messages: Cha
 
 function unique(values: string[]) {
   return [...new Set(values.filter(Boolean))];
+}
+
+function overlayLegendLabel(frame: SkyFrame): string {
+  const name = frame.name || frame.member;
+  return frame.source === "fov" ? `${name} · FOV` : `${name} · frame`;
 }
 
 function fieldSize(frames: SkyFrame[]): { w: number; h: number } | null {

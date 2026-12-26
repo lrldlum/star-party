@@ -564,6 +564,7 @@ html.night [data-testid="calibration-save"] > * { color: var(--sb-on-primary) !i
 .sb-live-stage img { width: 100%; height: auto; display: block; }
 .sb-live-stage.sb-frames-picture img { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .sb-live-overlay { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; }
+.sb-page svg.sb-live-overlay { width: 100%; height: 100%; }
 .sb-live-rows { display: grid; gap: 8px; margin-top: 12px; }
 .sb-live-rows header, .sb-sky-search, .sb-sky-time { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sb-status { margin-left: auto; text-transform: capitalize; }
