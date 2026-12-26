@@ -92,6 +92,15 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [inspectColor, setInspectColor] = useState(() => readCanvasColorPref(webStore()));
   const theater = useTheaterMode(true);
   useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (document.querySelector('link[href="/static/starboard/starboard.css"], link#starparty-desktop')) return;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/static/starboard/starboard.css";
+    link.id = "starparty-starboard-css";
+    document.head.appendChild(link);
+  }, []);
+  useEffect(() => {
     const root = document.documentElement;
     const sync = () => {
       setNightOn(root.classList.contains("night"));
@@ -571,7 +580,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const channelOptions = unique(masters.filter((row) => (!personal.rig || row.rig === personal.rig) && (!personal.filter || row.filter === personal.filter)).map((row) => row.channel));
 
   return (
-    <main className={tab === "frames" ? "sb-page sb-live sb-live-fill sb-frames-fill" : "sb-page sb-live sb-live-fill"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
+    <main className={tab === "frames" ? "sb-page sb-live sb-live-fill sb-frames-fill" : tab === "dashboard" ? "sb-page sb-live sb-live-fill og-live-page" : "sb-page sb-live sb-live-fill"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
       {tab !== "dashboard" && <header className="sb-live-head sb-live-chrome">
         <div className="sb-live-title">
           <h1>{view.name} {closed ? <span className="sb-closed" data-testid="party-closed-label">Closed</span> : live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>

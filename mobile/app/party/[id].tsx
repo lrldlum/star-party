@@ -86,9 +86,11 @@ function useKeyboard() {
 
 export default function PartyRoom() {
   const params = useLocalSearchParams<{ id: string }>();
-  // The desktop shell never mounts the phone room, so its cal bar cannot appear here.
-  if (isDesktopHostShell() && Platform.OS === "web") {
-    return <><Stack.Screen options={{ headerShown: false }} /><DesktopContentFrame><StarboardLive partyId={String(params.id || "")} /></DesktopContentFrame></>;
+  // Web, including mobile browsers and narrow panes, uses the Observatory Glass live shell.
+  // Native phones keep PhonePartyRoom / PhoneImmersive.
+  if (Platform.OS === "web") {
+    const live = <StarboardLive partyId={String(params.id || "")} />;
+    return <><Stack.Screen options={{ headerShown: false }} />{isDesktopHostShell() ? <DesktopContentFrame>{live}</DesktopContentFrame> : live}</>;
   }
   return <PhonePartyRoom />;
 }
@@ -686,9 +688,20 @@ function PhonePartyRoom() {
         <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36 }} testID="live-dashboard-scroll">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <BackButton fallback="/party" variant="pill" />
-            <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
-              <Icon name="more" size={19} color={colors.ink} />
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <TheaterSession
+                imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+                title={party.target?.name || shortName}
+                live={showLivePill(party)}
+                subs={stack?.accepted_count ?? 0}
+                integration={integrationLine}
+                compactTrigger
+                showTrigger={!toolsOpen}
+              />
+              <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
+                <Icon name="more" size={19} color={colors.ink} />
+              </Pressable>
+            </View>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
           {party.failover?.you_can_handback ? (
@@ -1010,16 +1023,19 @@ function PhonePartyRoom() {
           </View>
         </View>
       </Modal>
-      <View pointerEvents="box-none" style={{ position: "absolute", left: 12, bottom: Math.max(88, bpad + 56), zIndex: 2 }}>
-        <TheaterSession
-          imageUrl={stack?.preview_url ? server + stack.preview_url : null}
-          title={party.target?.name || shortName}
-          live={showLivePill(party)}
-          subs={stack?.accepted_count ?? 0}
-          integration={integrationLine}
-          compactTrigger
-        />
-      </View>
+      {dash ? null : (
+        <View pointerEvents="box-none" style={{ position: "absolute", right: 12, top: ins.top + 8, zIndex: 2 }}>
+          <TheaterSession
+            imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+            title={party.target?.name || shortName}
+            live={showLivePill(party)}
+            subs={stack?.accepted_count ?? 0}
+            integration={integrationLine}
+            compactTrigger
+            showTrigger={!toolsOpen}
+          />
+        </View>
+      )}
     </View>
   );
 }

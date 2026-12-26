@@ -105,6 +105,7 @@ export function LiveDashboard({
   const [zoom, setZoom] = useState(1);
   const [inspOpen, setInspOpen] = useState(true);
   const [inspSeg, setInspSeg] = useState<"cal" | "rigs" | "chat">("rigs");
+  const narrow = width < 800;
   const [masterKind, setMasterKind] = useState<"standard" | "dark-sky">("standard");
   const shownUrl = masterKind === "dark-sky" && darkSkyUrl ? darkSkyUrl : imageUrl;
   const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
@@ -113,7 +114,7 @@ export function LiveDashboard({
   const myScore = scores?.find((row) => row.is_you) || null;
 
   return (
-    <div className="sb-concept og-live" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat} data-template="observatory-glass">
+    <div className="sb-concept og-live" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat} data-template="observatory-glass" data-narrow={narrow ? "1" : "0"} data-insp={inspOpen ? "open" : "closed"} data-seg={inspSeg}>
       <section className="sb-concept-image" data-testid="dash-zone-image">
         <div className={`sb-concept-viewport sb-concept-viewport-${mode}`} data-testid="live-stage">
           {error && !shownUrl ? <p role="alert">{error}</p> : shownUrl ? (
@@ -184,14 +185,16 @@ export function LiveDashboard({
         <div className="og-look">{gear}</div>
       </div>
 
-      <aside className="insp" data-testid="live-inspector" data-collapsed={inspOpen ? "0" : "1"}>
+      <aside className="insp" data-testid="live-inspector" data-collapsed={inspOpen ? "0" : "1"} data-sheet={narrow ? "1" : "0"} data-seg={inspSeg}>
+        <div className="insp-grab" aria-hidden="true" />
         <div className="seg" role="tablist" aria-label="Inspector">
-          <button type="button" role="tab" aria-selected={inspSeg === "cal"} onClick={() => setInspSeg("cal")}>Cal</button>
           <button type="button" role="tab" aria-selected={inspSeg === "rigs"} onClick={() => setInspSeg("rigs")}>Rigs</button>
+          <button type="button" role="tab" aria-selected={inspSeg === "cal"} onClick={() => setInspSeg("cal")}>Calibration</button>
           <button type="button" role="tab" aria-selected={inspSeg === "chat"} onClick={() => { setInspSeg("chat"); setChatOpen(true); }}>Chat</button>
         </div>
+        <div className="insp-pane insp-pane-cal">
         <div className="insp-section" data-testid="insp-calibration">
-          {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold" open={inspSeg === "cal"}><summary>Party calibration</summary>{calibration}</details> : <p>Calibration stays with the party host.</p>}
+          {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold" open={inspSeg === "cal" || !narrow}><summary>Party calibration</summary>{calibration}</details> : <p>Calibration stays with the party host.</p>}
         </div>
         <section className="sb-concept-filters insp-section" data-testid="dash-zone-filters">
           <h3>{uiLabel("integrationByFilter", plainLanguage)}</h3>
@@ -212,7 +215,8 @@ export function LiveDashboard({
           <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={uiLabel(view.rigCount === 1 ? "activeRig" : "activeRigs", plainLanguage)} />
           <Stat icon={I.disk} value={loading ? "…" : sessionData} label={uiLabel("sessionData", plainLanguage)} storage />
         </section>
-        <section className="sb-concept-contrib insp-section" data-testid="dash-zone-rigs">
+        </div>
+        <section className="sb-concept-contrib insp-section insp-pane insp-pane-rigs" data-testid="dash-zone-rigs">
           {failoverBanner ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{failoverBanner}</p> : null}
           <h3>{uiLabel("contributors", plainLanguage)} ({loading ? "…" : view.activeCount} Active)</h3>
           {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
@@ -228,9 +232,11 @@ export function LiveDashboard({
             </>
           )}
         </section>
-        {dockChat || chatOpen ? <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} /> : null}
+        <div className="insp-pane insp-pane-chat">
+        {dockChat || chatOpen || narrow ? <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} /> : null}
+        </div>
       </aside>
-      {layout.chat === "drawer" ? (
+      {layout.chat === "drawer" && !narrow ? (
         <div className="sb-concept-drawer" data-testid="dash-chat-drawer">
           <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} />
         </div>

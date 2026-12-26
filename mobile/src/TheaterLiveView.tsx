@@ -182,20 +182,20 @@ export function TheaterLiveView({
           <View
             className="hud"
             style={{
-              height: 40, borderRadius: 12, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8,
-              backgroundColor: hudBg, maxWidth: "100%",
+              height: 40, borderRadius: 12, paddingHorizontal: 10, flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 8,
+              backgroundColor: hudBg, maxWidth: "100%", overflow: "hidden",
               ...(Platform.OS === "web" ? { backdropFilter: "blur(30px) saturate(170%)", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.09), 0 8px 30px rgba(0,0,0,.28)" } as object : { borderWidth: 1, borderColor: line }),
             }}
           >
             {live ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }} testID="theater-live-badge">
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }} testID="theater-live-badge">
                 <View style={{ width: 7, height: 7, borderRadius: 99, backgroundColor: liveColor, ...(Platform.OS === "web" ? { boxShadow: `0 0 8px ${liveColor}` } as object : null) }} />
                 <Text style={{ color: liveInk, fontSize: 11, fontWeight: "700", letterSpacing: 0.6, fontFamily: font }}>LIVE</Text>
               </View>
             ) : null}
-            <Text style={{ color: ink, fontSize: 13, fontWeight: "600", maxWidth: 220, fontFamily: font }} numberOfLines={1} testID="theater-title">{title}</Text>
-            <Text style={{ color: muted, fontSize: 12, fontVariant: ["tabular-nums"], fontFamily: font }} testID="theater-subs">{subs} {subs === 1 ? "sub" : "subs"}</Text>
-            <Text style={{ color: muted, fontSize: 12, fontVariant: ["tabular-nums"], fontFamily: font }} testID="theater-integration">{integration}</Text>
+            <Text style={{ color: ink, fontSize: 13, fontWeight: "600", maxWidth: narrow ? 118 : 220, flexShrink: 1, fontFamily: font }} numberOfLines={1} testID="theater-title">{title}</Text>
+            {narrow ? null : <Text style={{ color: muted, fontSize: 12, fontVariant: ["tabular-nums"], fontFamily: font }} testID="theater-subs">{subs} {subs === 1 ? "sub" : "subs"}</Text>}
+            {narrow ? null : <Text style={{ color: muted, fontSize: 12, fontVariant: ["tabular-nums"], fontFamily: font }} testID="theater-integration">{integration}</Text>}
             <Pressable onPress={() => setInspOpen((open) => !open)} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }} accessibilityRole="button" accessibilityLabel={inspOpen ? "Hide inspector" : "Show inspector"} testID="theater-insp-toggle">
               <Text style={{ color: ink, fontSize: 14 }}>☰</Text>
             </Pressable>
@@ -210,7 +210,7 @@ export function TheaterLiveView({
 
         <Animated.View
           pointerEvents={hudVisible ? "box-none" : "none"}
-          style={[{ position: "absolute", left: 0, right: inspOpen && !narrow ? 300 : 0, bottom: ins.bottom + 16, alignItems: "center" }, hudFade]}
+          style={[{ position: "absolute", left: 0, right: inspOpen && !narrow ? 300 : 0, bottom: inspOpen && narrow ? "46%" : ins.bottom + 16, alignItems: "center" }, hudFade]}
           testID="theater-hud-bottom"
         >
           <View
@@ -237,13 +237,13 @@ export function TheaterLiveView({
             testID="theater-inspector"
             className="insp"
             style={narrow
-              ? { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "46%", backgroundColor: night ? "rgba(20,0,0,0.82)" : "rgba(20,22,28,0.72)", borderTopWidth: 1, borderTopColor: line, padding: 10 }
+              ? { position: "absolute", left: 0, right: 0, bottom: 0, height: "42%", maxHeight: "42%", borderTopLeftRadius: 16, borderTopRightRadius: 16, backgroundColor: night ? "rgba(20,0,0,0.82)" : "rgba(20,22,28,0.72)", borderTopWidth: 1, borderTopColor: line, padding: 10, ...(Platform.OS === "web" ? { backdropFilter: "blur(36px) saturate(160%)" } as object : null) }
               : { position: "absolute", top: 0, right: 0, bottom: 0, width: 300, backgroundColor: night ? "rgba(20,0,0,0.82)" : "rgba(20,22,28,0.72)", borderLeftWidth: 1, borderLeftColor: line, padding: 10 }}
           >
             <View style={{ flexDirection: "row", height: 26, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.06)", padding: 2, marginBottom: 8 }}>
-              {(["cal", "rigs", "chat"] as const).map((item) => (
+              {(["rigs", "cal", "chat"] as const).map((item) => (
                 <Pressable key={item} onPress={() => setInspSeg(item)} style={{ flex: 1, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: inspSeg === item ? "rgba(255,255,255,0.12)" : "transparent" }}>
-                  <Text style={{ color: ink, fontSize: 12, fontFamily: font }}>{item === "cal" ? "Cal" : item === "rigs" ? "Rigs" : "Chat"}</Text>
+                  <Text style={{ color: ink, fontSize: 12, fontFamily: font }}>{item === "cal" ? "Calibration" : item === "rigs" ? "Rigs" : "Chat"}</Text>
                 </Pressable>
               ))}
             </View>
