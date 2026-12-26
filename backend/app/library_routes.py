@@ -71,6 +71,27 @@ def library_for(db, viewer) -> dict:
             "share_url": f"/api/stacks/{m['id']}/outputs/jpeg" if share.exists() else
                          (live_preview_url(m["id"], rendered) if has_preview else None),
         })
+        from .final_masters import library_masters_for_stack, library_path, read_json
+
+        recorded = read_json(library_path(d)) or {}
+        for final in library_masters_for_stack(d, party_id=m.get("party_id")):
+            layer = final.get("layer") or final.get("kind")
+            party_id = m.get("party_id")
+            downloads = {
+                fmt: f"/api/parties/{party_id}/final-masters/{layer}/{fmt}"
+                for fmt in ("fits", "tiff", "png", "jpeg")
+            } if party_id is not None else {}
+            masters.append({
+                "kind": layer, "layer": layer, "rig": "final", "stack_id": m["id"],
+                "party_id": party_id, "party_name": stacks[-1]["party_name"],
+                "date": recorded.get("registered_at") or stacks[-1]["date"],
+                "frames": final.get("ncombine"),
+                "exptime_s": final.get("exptime"),
+                "integration_s": stacks[-1]["integration_s"],
+                "thumb_url": downloads.get("jpeg"),
+                "downloads": downloads,
+                "notes": [f"Final {layer} master"],
+            })
         cal = (m.get("calibration") or {}).get(me) or {}
         counts = _frames_by_kind(d, me)
         for rig, info in cal.items():

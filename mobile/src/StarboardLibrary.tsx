@@ -46,7 +46,7 @@ export function StarboardLibrary() {
       {!lib ? <p role="status">Loading library…</p> : null}
       {empty ? <section className="sb-empty-card" data-testid="library-empty">
         <h2>{tab === "stacks" ? "No finished stacks yet" : "No masters yet"}</h2>
-        <p>When a session finishes, its stack preview, integration time, and contributing rigs appear here.</p>
+        <p>{tab === "stacks" ? "When a session finishes, its stack preview, integration time, and contributing rigs appear here." : "Close a party, then use Build final masters to publish wide and detail masters here."}</p>
       </section> : null}
       {lib && tab === "stacks" ? <div className="sb-library-grid">{lib.stacks.map((row) => <StackCard key={row.stack_id} row={row} thumb={thumb(row.thumb_url)} onOpen={row.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(row.party_id) } }) : undefined} />)}</div> : null}
       {lib && tab === "masters" ? (
@@ -76,6 +76,7 @@ function StackCard({ row, thumb, onOpen }: { row: LibraryStack; thumb: string; o
 }
 
 function MasterCard({ row, thumb }: { row: LibraryMaster; thumb: string }) {
+  const downloads = row.downloads || {};
   return (
     <article className="sb-library-card" data-testid={`lib-master-${row.kind}`}>
       <div className="sb-library-thumb">{thumb ? <img src={thumb} alt="" /> : <span>{MASTER_KIND_LABEL[row.kind]}</span>}</div>
@@ -83,6 +84,14 @@ function MasterCard({ row, thumb }: { row: LibraryMaster; thumb: string }) {
       <p>{row.date ? new Date(row.date).toLocaleString() : "Date unavailable"}</p>
       <p>{row.frames ? `${row.frames} frames` : "Master built"}{row.exptime_s ? ` · ${row.exptime_s}s` : ""}</p>
       <p>{row.rig} · {row.party_name}</p>
+      {downloads.fits || downloads.tiff || downloads.png || downloads.jpeg ? (
+        <div className="sb-party-card-actions" data-testid={`lib-master-${row.kind}-downloads`}>
+          {downloads.fits ? <a className="sb-button sb-amber" href={downloads.fits} download>FITS</a> : null}
+          {downloads.tiff ? <a className="sb-button" href={downloads.tiff} download>TIFF</a> : null}
+          {downloads.png ? <a className="sb-button" href={downloads.png} download>PNG</a> : null}
+          {downloads.jpeg ? <a className="sb-button" href={downloads.jpeg} download>JPEG</a> : null}
+        </div>
+      ) : null}
     </article>
   );
 }

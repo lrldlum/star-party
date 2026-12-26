@@ -12,6 +12,7 @@ import { LiveDashboard } from "./starboard/LiveDashboard";
 import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
+import { StarboardFinalMasters } from "./StarboardFinalMasters";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
@@ -422,6 +423,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {party?.can_reopen ? <button type="button" className="sb-button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
             </p>
           ) : <p>{view.title}{revision != null ? ` · v${revision}` : ""}{stale ? " · preview is stale" : ""}</p>}
+          {closed ? <StarboardFinalMasters party={party} /> : null}
         </div>
         <div className="sb-live-bar">
           <div className="sb-live-tabs" role="tablist">
@@ -510,6 +512,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           closeSignal={lookClose}
         />
       )}
+      {tab === "dashboard" && closed ? <StarboardFinalMasters party={party} /> : null}
       {tab === "dashboard" && (
         <LiveDashboard
           view={view}

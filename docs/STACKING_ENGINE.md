@@ -154,3 +154,9 @@ completed layers are kept until the full set publishes. Repeating a completed
 run with the same inputs returns the existing set. A change to the inputs
 creates a new set. The command preserves the raw lights and live-stack
 products.
+
+After the party is closed, the host can also start the same rebuild from the
+app with **Build final masters**. The host-only job reports `queued`,
+`running`, `completed`, or `failed`. When mixed pixel scales produce `wide`
+and `detail` masters, those layers are registered in Library → Masters with
+FITS, TIFF, PNG, and JPEG downloads.
