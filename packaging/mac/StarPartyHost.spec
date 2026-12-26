@@ -164,7 +164,7 @@ coll = COLLECT(
 app = BUNDLE(
     coll,
     name="Star Party Host.app",
-    icon=None,
+    icon=str(SPECPATH_DIR / "starparty_app.icns"),
     bundle_identifier="com.polaroy.starparty.host",
     info_plist=info_plist(os.environ.get("STARPARTY_VERSION", "0.1.0"), os.environ.get("STARPARTY_BUILD", "1")),
 )

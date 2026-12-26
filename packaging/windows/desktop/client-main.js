@@ -23,7 +23,7 @@ app.setName(install.name);
 app.setAppUserModelId(install.id);
 if (install.env !== process.env) Object.assign(process.env, install.env);
 
-const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
+const ICON = path.join(__dirname, process.platform === "win32" ? "starparty_app.ico" : "starparty_app_icon.png");
 
 let win = null;
 let tray = null;

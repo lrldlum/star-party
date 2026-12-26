@@ -13,7 +13,7 @@ const shell = require("./shell");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 const updaterHost = require("./updater-load").loadHost();
 
-const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
+const ICON = path.join(__dirname, process.platform === "win32" ? "starparty_app.ico" : "starparty_app_icon.png");
 
 let win = null;
 let tray = null;
