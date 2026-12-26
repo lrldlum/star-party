@@ -20,7 +20,7 @@
     .stat strong { display: block; font-size: 20px; }
     .stat span { color: #a8b7ca; font-size: 12px; }
     main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(240px, .7fr); gap: 16px; padding: 0 20px 20px; }
-    .stage { min-height: 280px; border: 1px solid #1e3043; border-radius: 16px; background: #0b1824; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .stage { position: relative; min-height: 280px; border: 1px solid #1e3043; border-radius: 16px; background: #0b1824; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     .stage img { max-width: 100%; max-height: calc(100vh - 180px); object-fit: contain; }
     .stage p, .empty { color: #a8b7ca; }
     aside { border: 1px solid #1e3043; border-radius: 16px; background: #102330; padding: 14px 16px; }
@@ -30,6 +30,20 @@
     li:last-child { border-bottom: 0; }
     .rig { color: #a8b7ca; font-size: 13px; }
     footer { padding: 0 20px 18px; color: #a8b7ca; font-size: 13px; }
+    .pin-toolbar { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; z-index: 13; }
+    .pin-toolbar button { height: 28px; border-radius: 14px; padding: 0 10px; border: 1px solid #1e3043; background: rgba(8,12,22,.78); color: #f2f6fc; font: 600 12px/1 Inter, system-ui, sans-serif; }
+    .pin-marker { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 9px; border: 2px solid #22d3d8; background: rgba(0,0,0,.35); z-index: 14; cursor: pointer; }
+    .pin-marker span { display: block; width: 8px; height: 8px; margin: 3px auto 0; border-radius: 4px; background: #22d3d8; }
+    .pin-callout, .pin-note { position: absolute; z-index: 20; max-width: 220px; padding: 8px 10px; border-radius: 10px; background: rgba(8,12,22,.94); border: 1px solid #1e3043; color: #f2f6fc; font-size: 13px; }
+    .pin-callout { animation: pin-pop .35s ease-out; }
+    .pin-note strong { display: block; color: #a8b7ca; font-size: 11px; margin-bottom: 4px; }
+    @keyframes pin-pop { from { opacity: 0; transform: translateY(6px) scale(.96); } to { opacity: 1; transform: none; } }
+    html.night, html.night body { background: #100000; color: #ff2414; }
+    html.night .kicker, html.night .stat span, html.night .rig, html.night footer, html.night .stage p { color: #ff6a5a; }
+    html.night .stat, html.night aside, html.night .stage { background: #210000; border-color: #780000; }
+    html.night .pin-marker { border-color: #ff2414; }
+    html.night .pin-marker span { background: #ff2414; }
+    html.night .pin-callout, html.night .pin-note, html.night .pin-toolbar button { background: #210000; border-color: #780000; color: #ff2414; }
     @media (max-width: 800px) {
       main { grid-template-columns: 1fr; }
       h1 { font-size: 22px; }
@@ -51,20 +65,96 @@
     </div>
   </header>
   <main>
-    <section class="stage" aria-live="polite">
+    <section class="stage" aria-live="polite" data-testid="live-pins-overlay">
       <img id="preview" alt="Live stack preview" hidden>
       <p id="waiting">Waiting for the first preview.</p>
+      <div class="pin-toolbar">
+        <button type="button" id="pin-readonly" data-testid="live-pins-readonly">Pins · read only</button>
+        <button type="button" id="pin-visibility" data-testid="live-pins-visibility">Hide pins</button>
+        <button type="button" id="night-toggle">Night</button>
+      </div>
+      <div id="pins" data-testid="spectator-pins"></div>
+      <div id="pin-note" class="pin-note" hidden data-testid="live-pin-note"></div>
     </section>
     <aside>
       <h2>Contributors</h2>
       <ul id="contributors"><li class="empty">Waiting for the first rig.</li></ul>
     </aside>
   </main>
-  <footer>Read-only live view. This page cannot chat, upload, or change the party.</footer>
+  <footer>Read-only live view. This page cannot chat, upload, drop pins, or change the party.</footer>
   <script>
     const token = {{TOKEN_JSON}};
     const preview = document.getElementById("preview");
     const waiting = document.getElementById("waiting");
+    const pinsRoot = document.getElementById("pins");
+    const pinNote = document.getElementById("pin-note");
+    const stage = preview.parentElement;
+    let pinsVisible = true;
+    let knownPins = new Set();
+    let primed = false;
+    function imageBox() {
+      const stageRect = stage.getBoundingClientRect();
+      const imgRect = preview.getBoundingClientRect();
+      return {
+        left: imgRect.left - stageRect.left,
+        top: imgRect.top - stageRect.top,
+        width: imgRect.width,
+        height: imgRect.height,
+      };
+    }
+    function paintPins(pins) {
+      pinsRoot.innerHTML = "";
+      if (!pinsVisible || preview.hidden) return;
+      const box = imageBox();
+      (pins || []).forEach((pin) => {
+        const marker = document.createElement("button");
+        marker.type = "button";
+        marker.className = "pin-marker";
+        marker.dataset.testid = "live-pin-" + pin.id;
+        marker.style.left = (box.left + Number(pin.x) * box.width) + "px";
+        marker.style.top = (box.top + Number(pin.y) * box.height) + "px";
+        marker.title = String(pin.author || "Member") + ": " + String(pin.note || "");
+        const dot = document.createElement("span");
+        marker.appendChild(dot);
+        marker.addEventListener("click", () => {
+          pinNote.hidden = false;
+          pinNote.innerHTML = "";
+          const who = document.createElement("strong");
+          who.textContent = pin.author || "Member";
+          const text = document.createElement("div");
+          text.dataset.testid = "live-pin-note-text";
+          text.textContent = pin.note || "";
+          pinNote.appendChild(who);
+          pinNote.appendChild(text);
+          const left = Math.min(stage.clientWidth - 228, Math.max(8, box.left + Number(pin.x) * box.width + 12));
+          const top = Math.min(stage.clientHeight - 80, Math.max(8, box.top + Number(pin.y) * box.height - 72));
+          pinNote.style.left = left + "px";
+          pinNote.style.top = top + "px";
+        });
+        pinsRoot.appendChild(marker);
+        const key = String(pin.id);
+        if (primed && !knownPins.has(key)) {
+          const callout = document.createElement("div");
+          callout.className = "pin-callout";
+          callout.dataset.testid = "live-pin-callout-" + pin.id;
+          callout.textContent = pin.note || "";
+          callout.style.left = (box.left + Number(pin.x) * box.width + 14) + "px";
+          callout.style.top = (box.top + Number(pin.y) * box.height - 12) + "px";
+          pinsRoot.appendChild(callout);
+          setTimeout(() => callout.remove(), 1600);
+        }
+        knownPins.add(key);
+      });
+      primed = true;
+    }
+    async function refreshPins() {
+      try {
+        const response = await fetch("/api/spectate/" + encodeURIComponent(token) + "/pins", { cache: "no-store", credentials: "omit" });
+        if (!response.ok) return;
+        const data = await response.json();
+        paintPins(Array.isArray(data.pins) ? data.pins : []);
+      } catch (err) { /* the next poll retries */ }
+    }
     async function refresh() {
       try {
         const response = await fetch("/api/spectate/" + encodeURIComponent(token), { cache: "no-store", credentials: "omit" });
@@ -98,13 +188,26 @@
           waiting.hidden = false;
           waiting.textContent = "Waiting for the first preview.";
         }
+        paintPins(Array.isArray(data.pins) ? data.pins : []);
       } catch (err) {
         waiting.hidden = false;
         waiting.textContent = "Reconnecting to the live stack.";
       }
     }
+    document.getElementById("pin-visibility").addEventListener("click", () => {
+      pinsVisible = !pinsVisible;
+      document.getElementById("pin-visibility").textContent = pinsVisible ? "Hide pins" : "Show pins";
+      if (!pinsVisible) { pinsRoot.innerHTML = ""; pinNote.hidden = true; }
+      else refreshPins();
+    });
+    document.getElementById("night-toggle").addEventListener("click", () => {
+      document.documentElement.classList.toggle("night");
+    });
+    preview.addEventListener("load", () => refreshPins());
+    window.addEventListener("resize", () => refreshPins());
     refresh();
     setInterval(refresh, 3000);
+    setInterval(refreshPins, 1500);
   </script>
 </body>
 </html>

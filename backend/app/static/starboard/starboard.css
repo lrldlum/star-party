@@ -1133,7 +1133,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-statbox span { color: #a8b7ca; font-size: 0.72em; font-weight: 600; }
 .sb-concept h3 { margin: 0 0 0.45em; font-size: 1.05em; color: #f2f6fc; font-weight: 700; }
 .sb-concept-image { grid-area: image; position: relative; min-height: 0; overflow: hidden; }
-.sb-concept-viewport { height: 100%; background: #07111b; display: flex; align-items: center; justify-content: center; }
+.sb-concept-viewport { position: relative; height: 100%; background: #07111b; display: flex; align-items: center; justify-content: center; }
 .sb-concept-viewport img { width: 100%; height: 100%; object-fit: contain; object-position: center; background: #07111b; display: block; }
 .sb-concept-viewport-fit img { object-fit: contain; }
 .sb-concept-viewport-native { overflow: auto; align-items: flex-start; justify-content: flex-start; }

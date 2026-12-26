@@ -16,6 +16,9 @@ once, a user can be in several, and the host can change a party's target. Voting
 | GET/POST/DELETE | `/api/parties/{id}/spectator-link` | Host only. POST creates or returns the unguessable watch token. DELETE revokes it. |
 | GET | `/api/spectate/{token}` | Public, read-only live stack status: target, integration, frames, contributor names and rigs. No account. |
 | GET | `/watch/{token}` | Public live web view of that stack. `/spectate/{token}` is the same page. |
+| GET/POST | `/api/parties/{id}/pins` | Members read live stack pins. Contributors, co-hosts, and the host drop a pin with normalized `(x, y)` in `[0..1]` and a note up to 140 characters. Spectator members are read-only. |
+| DELETE | `/api/parties/{id}/pins/{pin_id}` | Author deletes their own pin. Host or co-host can delete any pin. |
+| GET | `/api/spectate/{token}/pins` | Public read-only pin list for a valid spectator token. |
 
 Nominations also accept any catalog name now, not only the 26 bundled objects.
 

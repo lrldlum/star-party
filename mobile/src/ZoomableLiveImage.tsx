@@ -26,6 +26,7 @@ import { livePreviewUri } from "./progressiveTiles";
 import { useProgressivePreview } from "./useProgressivePreview";
 import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
 import { stackIdFrom } from "./liveAnnotations";
+import { LiveImagePinsOverlay } from "./LiveImagePinsOverlay";
 import { activityLines } from "./asiair/job";
 import { useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
@@ -65,11 +66,16 @@ type Props = {
   onFrameAspect?: (aspect: number) => void;
   /** Pixels to keep clear under a floating top bar. */
   topInset?: number;
+  pinRole?: string | null;
+  pinsEnabled?: boolean;
+  pinsClosed?: boolean;
+  canModeratePins?: boolean;
 };
 
 export function ZoomableLiveImage({
   stack, server, partyId, width, height, title = "", scale, hudPadL = 12, hudBottom = 12, isLandscape = false,
   chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false, onFrameAspect, topInset = 0,
+  pinRole = null, pinsEnabled = false, pinsClosed = false, canModeratePins = false,
 }: Props) {
   const s = useAsiair();
   const { night, inspectColor, canvasTinted } = useNightMode();
@@ -98,6 +104,7 @@ export function ZoomableLiveImage({
   const [committed, setCommitted] = useState(1); // scale as of the last gesture end (labels, full-res)
   const [committedView, setCommittedView] = useState({ scale: 1, x: 0, y: 0 });
   const [fullscreen, setFullscreen] = useState(false);
+  const [pinView, setPinView] = useState({ scale: 1, x: 0, y: 0 });
 
   const W = Math.max(1, width);
   const H = Math.max(1, height);
@@ -212,6 +219,13 @@ export function ZoomableLiveImage({
     });
   const one = Gesture.Tap().requireExternalGestureToFail(dbl).onEnd(() => { runOnJS(toggleChrome)(); });
   const gesture = Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(dbl, one));
+
+  useAnimatedReaction(
+    () => ({ scale: sv.value, x: x.value, y: y.value }),
+    (next, prev) => {
+      if (!prev || next.scale !== prev.scale || next.x !== prev.x || next.y !== prev.y) runOnJS(setPinView)(next);
+    },
+  );
 
   const imageStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: sv.value }],
@@ -368,6 +382,18 @@ export function ZoomableLiveImage({
             </Animated.View>
           </View>
         </View>
+      ) : null}
+
+      {pinsEnabled && shown ? (
+        <LiveImagePinsOverlay
+          partyId={String(partyId)}
+          role={pinRole}
+          closed={pinsClosed}
+          aspect={aspect}
+          view={pinView}
+          imageBox={{ left: (W - cover.w) / 2, top: inset + (stageH - cover.h) / 2, width: cover.w, height: cover.h }}
+          canModerate={canModeratePins}
+        />
       ) : null}
 
       <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent}

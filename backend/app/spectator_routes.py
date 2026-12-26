@@ -100,6 +100,28 @@ def spectate_write_blocked(token: str):
     raise HTTPException(status_code=405, detail=_READ_ONLY)
 
 
+@router.get("/api/spectate/{token}/pins")
+def spectate_pins(token: str):
+    from .party_pins import public_pins
+
+    db = session()
+    try:
+        party = _party_from_token(db, token)
+        return {"pins": public_pins(db, party), "read_only": True}
+    finally:
+        db.close()
+
+
+@router.api_route("/api/spectate/{token}/pins", methods=["POST", "PUT", "PATCH", "DELETE"])
+def spectate_pins_write_blocked(token: str):
+    db = session()
+    try:
+        _party_from_token(db, token)
+    finally:
+        db.close()
+    raise HTTPException(status_code=405, detail=_READ_ONLY)
+
+
 @router.get("/api/spectate/{token}/preview.jpg")
 def spectate_preview(token: str):
     db = session()

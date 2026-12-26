@@ -19,6 +19,7 @@ _log = logging.getLogger("starparty.host")
 from .models import Nomination, Party, PartyMessage, PartyMute, PartyReport, PartyMember, Rig, User, Vote
 from .party_discovery import DISTANCE_BANDS, DistanceMiles, discover_parties, join_summary, rig_fov
 from .party_hub import hub
+from .party_pins import create_pin, delete_pin, list_pins, require_member as require_pin_member
 from .party_logic import (
     CHAT_MAX_LEN,
     allow_chat,
@@ -1784,6 +1785,54 @@ def patch_session_bortle(party_id: int, body: SessionBortleBody, request: Reques
         db.close()
 
 
+class PinBody(BaseModel):
+    x: float
+    y: float
+    note: str = Field(default="", max_length=400)
+    color: str | None = Field(default=None, max_length=16)
+    icon: str | None = Field(default=None, max_length=16)
+    pinned: bool = False
+    ttl_s: int | None = None
+
+
+@router.get("/api/parties/{party_id}/pins")
+def get_pins(party_id: int, request: Request):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        member = require_pin_member(db, party, viewer)
+        return list_pins(db, party, viewer=viewer, member=member)
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/pins")
+def post_pin(party_id: int, body: PinBody, request: Request):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        pin = create_pin(db, party, viewer, body.model_dump())
+        hub.publish(party.id, {"type": "pin", "party_id": party.id, "pin": pin})
+        return pin
+    finally:
+        db.close()
+
+
+@router.delete("/api/parties/{party_id}/pins/{pin_id}")
+def remove_pin(party_id: int, pin_id: int, request: Request):
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        result = delete_pin(db, party, viewer, pin_id)
+        hub.publish(party.id, {"type": "pin_delete", "party_id": party.id, "id": pin_id})
+        return result
+    finally:
+        db.close()
+
+
 @router.websocket("/ws/parties/{party_id}")
 async def party_socket(websocket: WebSocket, party_id: int):
     await websocket.accept()
@@ -1800,7 +1849,8 @@ async def party_socket(websocket: WebSocket, party_id: int):
         hello = None
         if allowed:
             hello = {**_members_event(db, party), "last_message_id": _last_message_id(db, party.id),
-                     "viewer_id": viewer.id, "hello": True}
+                     "viewer_id": viewer.id, "hello": True,
+                     "pins": list_pins(db, party, viewer=viewer, member=party_member(db, party, viewer))["pins"]}
     finally:
         db.close()
     if not allowed:

@@ -113,7 +113,10 @@ def test_recalibrate_error_is_surfaced_and_logged_then_cleared(tmp_path, monkeyp
 
 
 def test_host_log_receives_engine_calibration_errors(tmp_path):
+    from app.log_redact import configure_app_logging
     from host.core.log import configure_host_log
+    # Earlier tests can leave the app stderr handler pointing at a closed capture stream.
+    configure_app_logging()
     logs = tmp_path / "logs"
     configure_host_log(logs, [])
     configure_host_log(logs, [])  # second call must not duplicate lines
@@ -124,6 +127,9 @@ def test_host_log_receives_engine_calibration_errors(tmp_path):
         log.exception("calibration master build failed for test")
     logging.getLogger("app.engine.session").error("recalibration failed for light s1")
     for h in logging.getLogger("stacktogether").handlers:
+        stream = getattr(h, "stream", None)
+        if stream is not None and getattr(stream, "closed", False):
+            continue
         h.flush()
     text = (logs / "host.log").read_text()
     assert text.count("calibration master build failed for test") == 1, text
