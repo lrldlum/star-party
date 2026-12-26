@@ -56,23 +56,31 @@ def _norm(name: str) -> str:
 
 
 def match_target_folder(folders: list[str], target: str | None) -> str | None:
-    """``IC342`` matches ``IC 342``, ``IC-342``, and ``IC_342``. The stored name is returned."""
+    """``IC342`` matches ``IC 342``, ``IC-342``, and ``IC_342``. The stored name is returned.
+
+    Seestar keeps individual subs in ``<target>_sub``. Prefer that folder when both exist.
+    """
     want = _norm(target or "")
     if not want:
         return None
+    sub_hit = None
+    exact = None
     for folder in folders:
-        if _norm(folder) == want:
-            return folder
-    return None
+        folded = _norm(folder)
+        if folded == want + "sub" or (folder.lower().endswith("_sub") and _norm(folder[:-4]) == want):
+            sub_hit = folder
+        elif folded == want:
+            exact = folder
+    return sub_hit or exact
 
 
-def light_folder_names(share) -> list[str]:
-    """Target directories under Autorun/Light and Plan/Light. Missing roots are skipped."""
+def light_folder_names(share, roots: list[str] | tuple[str, ...] | None = None) -> list[str]:
+    """Target directories under the light roots. Missing roots are skipped."""
     found: list[str] = []
     seen: set[str] = set()
-    for root in _LIGHT_ROOTS:
+    for root in (roots if roots is not None else _LIGHT_ROOTS):
         try:
-            entries = share.scandir(root)
+            entries = share.scandir(root) if root else share.scandir("")
         except FileNotFoundError:
             continue
         for entry in entries:
@@ -88,9 +96,13 @@ def light_folder_names(share) -> list[str]:
 
 def in_target_folder(path: str, folder: str) -> bool:
     parts = [part for part in path.split("/") if part]
-    if len(parts) < 4 or not folder:
+    if not folder or len(parts) < 3:
         return False
-    return parts[0].lower() in {"autorun", "plan"} and parts[1].lower() == "light" and parts[2] == folder
+    if parts[0].lower() in {"autorun", "plan"} and len(parts) >= 4:
+        return parts[1].lower() == "light" and parts[2] == folder
+    if parts[0].lower() == "myworks":
+        return parts[1] == folder
+    return folder in parts[:-1]
 
 
 def capture_epoch(name: str, mtime_ns: int) -> float:

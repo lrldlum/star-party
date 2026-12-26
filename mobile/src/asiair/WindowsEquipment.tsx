@@ -278,6 +278,7 @@ export function WindowsEquipment() {
           <h2>{rig?.name || "Imaging rig"}</h2>
           <p>{camera} · {scope}{rig?.mount?.model ? ` · ${rig.mount.model}` : ""}</p>
           <p className="sb-party-card-meta">{view.online ? `Camera reachable through the connected ${gear.short}.` : `${gear.connect_short} to read the camera and pull frames.`}</p>
+          {gear.setup_prompt ? <p className="sb-party-card-meta" data-testid="equipment-setup-prompt">{gear.setup_prompt}</p> : null}
         </div>
         <ul className="sb-ready-list">
           {ready.map((item) => (

@@ -34,7 +34,7 @@ RIG = {
 }
 
 EXPECTED = {
-    "asiair", "stellavita", "stellarmate",
+    "asiair", "seestar", "stellavita", "stellarmate",
     "nina", "apt", "eagle", "kstars", "indigo", "sharpcap",
 }
 
@@ -43,12 +43,15 @@ def test_registry_lists_every_supported_ecosystem():
     ids = {item["id"] for item in list_ecosystems()}
     assert ids == EXPECTED
     assert adapter_for("asiair") == "smb"
+    assert adapter_for("seestar") == "smb"
+    assert adapter_for("seestar", "folder") == "folder"
     assert adapter_for("stellavita") == "smb"
     assert adapter_for("stellarmate") == "smb"
     assert adapter_for("nina") == "folder"
     assert adapter_for("apt") == "folder"
     assert adapter_for("eagle") == "folder"
     assert adapter_for("nina", "smb") == "smb"
+    assert labels_for("seestar")["connect_short"] == "Connect Seestar"
     assert labels_for("nina")["connect_short"] == "Watch N.I.N.A. Folder"
     assert labels_for("stellavita")["connect_short"] == "Connect StellaVita"
     assert labels_for(None)["connect"] == "Connect to ASIAIR"
@@ -59,11 +62,19 @@ def test_registry_lists_every_supported_ecosystem():
     assert "share_names" not in asiair
     stellavita = apply_smb_config({}, "stellavita")
     assert stellavita["share_names"] == smb_hints("stellavita")["share_names"]
+    seestar = apply_smb_config({}, "seestar")
+    assert seestar["share_names"] == smb_hints("seestar")["share_names"]
+    assert "MyWorks" in smb_hints("seestar")["light_roots"]
+    eco = get_ecosystem("seestar")
+    assert eco is not None
+    assert eco["models"] == ["Seestar S50", "Seestar S30"]
+    assert {row["id"] for row in eco["rig_profiles"]} == {"s50", "s30"}
+    assert eco["rig_profiles"][0]["camera"]["pixel_um"] == 2.9
+    assert eco["rig_profiles"][0]["telescope"]["focal_mm"] == 250
+    assert eco["rig_profiles"][1]["telescope"]["focal_mm"] == 150
+    assert any("Save Each Frame" in step for step in eco["setup_steps"])
     with pytest.raises(Exception):
         require_ecosystem("not-a-rig")
-    with pytest.raises(Exception):
-        require_ecosystem("seestar")
-    assert get_ecosystem("seestar") is None
     assert get_ecosystem("NINA")["id"] == "nina"
 
 
@@ -94,7 +105,7 @@ def test_onboarding_is_required_until_ecosystem_and_rig_are_saved(client):
     assert first.json()["required"] is True
     assert first.json()["reason"] == "ecosystem"
 
-    missing_rig = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "stellarmate"})
+    missing_rig = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "seestar"})
     assert missing_rig.status_code == 422
 
     saved = client.put(
@@ -115,8 +126,24 @@ def test_onboarding_is_required_until_ecosystem_and_rig_are_saved(client):
 
     bad = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "hubble", "rig": RIG})
     assert bad.status_code == 422
-    dropped = client.put("/api/me/onboarding", headers=client.headers_user, json={"ecosystem_id": "seestar", "rig": RIG})
-    assert dropped.status_code == 422
+    seestar = client.put(
+        "/api/me/onboarding",
+        headers=client.headers_user,
+        json={"ecosystem_id": "seestar", "rig": {
+            "name": "Seestar S50",
+            "camera": {"model": "Seestar S50", "color": "osc", "pixel_um": 2.9, "width_px": 1920, "height_px": 1080},
+            "telescope": {"model": "Seestar S50", "aperture_mm": 50, "focal_mm": 250},
+            "mount": {"model": "Seestar alt-azimuth"},
+            "reducer": {"model": "None", "factor": 1.0},
+            "binning": 1,
+        }},
+    )
+    assert seestar.status_code == 200, seestar.text
+    assert seestar.json()["ecosystem_id"] == "seestar"
+    assert seestar.json()["adapter"] == "smb"
+    assert seestar.json()["labels"]["connect_short"] == "Connect Seestar"
+    listed = client.get("/api/ecosystems").json()["ecosystems"]
+    assert any(row["id"] == "seestar" and "Seestar S30" in row["models"] for row in listed)
 
 
 def test_onboarding_rejects_camera_string_with_422(client):

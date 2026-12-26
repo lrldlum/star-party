@@ -42,6 +42,17 @@ def select_adapter(ecosystem_id: str | None, preferred: str | None = None) -> st
     return adapter_for(ecosystem_id, preferred)
 
 
+def host_adapter(config: dict | None, ecosystem_id: str | None) -> str:
+    """SMB by default. A Seestar (or other dual-adapter rig) can watch a saved folder."""
+    eco_id = (ecosystem_id or "").strip().lower() or None
+    block = config or {}
+    preferred = (block.get("adapter") or "").strip().lower() or None
+    if eco_id and eco_id != DEFAULT_ECOSYSTEM_ID and preferred not in {"smb", "folder"}:
+        if block.get("folder_fallback") or block.get("watch_folder"):
+            preferred = "folder"
+    return select_adapter(eco_id, preferred)
+
+
 def apply_host_ecosystem(config: dict | None, ecosystem_id: str | None) -> dict:
     return apply_smb_config(config, ecosystem_id)
 
@@ -70,7 +81,7 @@ def select_source(config: dict, platform, data_dir: Path, root: Path, *, ecosyst
     Folder ecosystems use the local folder watcher (FITS and XISF).
     """
     eco_id = (ecosystem_id or (config or {}).get("ecosystem") or "").strip().lower() or None
-    adapter = select_adapter(eco_id)
+    adapter = host_adapter(config or {}, eco_id)
     if adapter == "folder":
         from host.ingest.folder import FolderWatchSource
 

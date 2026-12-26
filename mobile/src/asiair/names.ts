@@ -40,7 +40,7 @@ export function calibrationKindOf(path: string): CalibrationKind | null {
 }
 const FITS_EXT = /\.(fit|fits|fts|xisf|tif|tiff)$/i;
 const SKIP_SEGMENTS = new Set(["dark", "darks", "flat", "flats", "bias", "biases", "preview", "previews", "master", "masters", "stack", "stacked", "darkflat", "darkflats", "flatdark", "flatdarks", "dark flats", "flat darks"]);
-const SKIP_PREFIX = /^(dark|flat|bias|preview|stacked|stack_|master|darkflat|flatdark)/i;
+const SKIP_PREFIX = /^(dark|flat|bias|preview|stacked|stack_|dso_stacked|master|darkflat|flatdark)/i;
 
 /** True for a light sub we should pull. Paths are share-relative with "/". */
 export function isLightPath(path: string): boolean {

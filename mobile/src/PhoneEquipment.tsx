@@ -93,6 +93,7 @@ export function PhoneEquipment() {
           <Text style={styles.section}>{rig?.name || "Imaging rig"}</Text>
           <Text style={styles.body}>{camera} · {scope}{rig?.mount?.model ? ` · ${rig.mount.model}` : ""}</Text>
           <Text style={styles.body}>{online ? `Camera reachable through the connected ${gear.short}.` : `${gear.connect_short} to read the camera and pull frames.`}</Text>
+          {gear.setup_prompt ? <Text style={styles.body} testID="equipment-setup-prompt">{gear.setup_prompt}</Text> : null}
           <View style={styles.ready}>
             {ready.map((item) => (
               <View key={item.label} style={styles.readyRow}>

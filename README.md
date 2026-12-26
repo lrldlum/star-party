@@ -15,6 +15,7 @@
 | 1 | Windows CUDA host app | On `main` |
 | 2 | iPhone client | On `main` |
 | 3 | ASIAIR import (drive picker and party-folder import over SMB, read-only) | On `main` |
+| 3b | Seestar S50 / S30 import (SMB, USB/station storage, or MyWorks folder watch) | In review |
 | 4 | Live dashboard | On `main` |
 | 5 | Sky Checker, with a Bortle number in your profile | On `main` |
 | 6 | Auto-calibration from lights | **In review**, not on `main` yet |
@@ -33,6 +34,8 @@ The Windows window app (Electron) runs the same app UI in its own window and sta
 ### 3. ASIAIR import
 
 The host (and the phone app) can read light frames straight off a ZWO ASIAIR over its SMB share. The host app lets you pick which ASIAIR drive to use (onboard storage, USB or SD) and imports a party's folder, skipping frames from before the party began. Access is **read-only**: Star Party lists and reads, and never writes, renames or deletes anything on the ASIAIR. See [docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md](docs/ASIAIR_CONNECTIVITY_REQUIREMENT.md) and [docs/ASIAIR_STORAGE_SETUP.md](docs/ASIAIR_STORAGE_SETUP.md).
+
+A ZWO Seestar S50 or S30 is supported the same way: Station-mode SMB, USB/station storage, or a watched `MyWorks` folder. Star Party pulls `Light_*.fit` subs and skips the device `Stacked_*.fit` files. See [docs/SEESTAR_SETUP.md](docs/SEESTAR_SETUP.md).
 
 ### 4. Live dashboard
 

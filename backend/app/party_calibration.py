@@ -42,6 +42,8 @@ _PRETTY = {
     "ASI294MC": "ZWO ASI294MC Pro",
     "ASI294MM": "ZWO ASI294MM Pro",
     "ASI2600MC": "ZWO ASI2600MC Pro",
+    "SEESTARS50": "Seestar S50",
+    "SEESTARS30": "Seestar S30",
 }
 _BAD = re.compile(
     r"(?i)(/users/|/home/|[a-z]:\\|\\\\|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|"
@@ -72,6 +74,9 @@ def camera_policy(model: str | None) -> dict:
     if key == "ASI2600MC":
         return {"needs_darks": False, "level": "not_required",
                 "reason": "Flats plus dark flats or bias are enough; darks are not required."}
+    if key in ("SEESTARS50", "SEESTARS30"):
+        return {"needs_darks": True, "level": "recommended",
+                "reason": "Seestar lights benefit from matching darks at the same exposure, gain, and temperature."}
     if not key:
         return {"needs_darks": False, "level": "not_required", "reason": ""}
     return {"needs_darks": True, "level": "recommended", "reason": "Unknown camera: darks are recommended."}
@@ -404,7 +409,7 @@ def _header_meta(path: Path) -> dict:
         header = None
     if header is not None:
         meta = {
-            "camera": public_text(_card(header, "INSTRUME", "CAMERA")),
+            "camera": public_text(_seestar_or_camera(header)),
             "gain": _num(_card(header, "GAIN")),
             "offset": _num(_card(header, "OFFSET", "BLKLEVEL")),
             "exposure_s": _num(_card(header, "EXPTIME", "EXPOSURE")),
@@ -416,6 +421,19 @@ def _header_meta(path: Path) -> dict:
         _header_cache.clear()
     _header_cache[key] = meta
     return meta
+
+
+def _seestar_or_camera(header):
+    named = _card(header, "INSTRUME", "CAMERA")
+    if named:
+        return named
+    from .engine.seestar import model_from_text
+
+    for key in ("TELESCOP", "CREATOR"):
+        model = model_from_text(_card(header, key))
+        if model and model != "Seestar":
+            return model
+    return None
 
 
 def _card(header, *keys):
