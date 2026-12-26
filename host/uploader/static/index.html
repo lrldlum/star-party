@@ -36,6 +36,13 @@
   <button type="button" id="connect-asiair">Connect to ASIAIR</button>
   <button type="button" id="retry">Retry failed</button>
 </p>
+<section class="card" id="preupload-card">
+  <h2>Before upload</h2>
+  <label><input type="checkbox" id="preupload-enabled" checked> Skip cloudy, trailed, or blank lights before upload</label>
+  <p id="preupload-status">Skipped before upload: 0</p>
+  <p id="preupload-reason" class="muted"></p>
+  <button type="button" id="force-skipped">Force upload skipped lights</button>
+</section>
 <p id="link-error" role="alert" hidden></p>
 <section class="card">
   <h2>Sending</h2>

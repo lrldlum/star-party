@@ -49,7 +49,7 @@ export function jobProgress(job: UploadJob | null, items: UploadItem[]): JobProg
   for (const f of job.files) {
     const it = byKey.get(f.key);
     if (it?.state === "done") uploaded++;
-    else if (it?.state === "failed" || (copyFailedKeys.has(f.key) && !it)) failed++;
+    else if (it?.state === "failed" || it?.state === "skipped" || (copyFailedKeys.has(f.key) && !it)) failed++;
   }
   const pending = Math.max(0, total - uploaded - failed);
   const done = pending === 0 && job.phase !== "copying";

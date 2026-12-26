@@ -95,6 +95,18 @@ class UploaderHandler(BaseHTTPRequestHandler):
             self.server.uploader.retry_failed()
             self._json(200, {"ok": True})
             return
+        if self.command == "POST" and path == "/uploader/preupload":
+            body = self._body()
+            enabled = True if not isinstance(body, dict) else bool(body.get("enabled", True))
+            self.server.uploader.set_preupload_gate(enabled)
+            self._json(200, {"ok": True, "preupload": self.server.uploader.preupload.status()})
+            return
+        if self.command == "POST" and path == "/uploader/force-skipped":
+            body = self._body()
+            sha = None if not isinstance(body, dict) else body.get("sha256")
+            n = self.server.uploader.force_skipped(str(sha) if sha else None)
+            self._json(200, {"ok": True, "queued": n, "preupload": self.server.uploader.preupload.status()})
+            return
         self._json(404, {"detail": "That page is not on the uploader."})
 
     def _configure(self) -> None:

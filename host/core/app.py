@@ -583,6 +583,8 @@ def _ingest_status(asiair: dict, sink, sink_obj) -> dict:
         "queue": sink.queued,
         "paused_reason": paused,
         "last_error": asiair.get("last_error") or sink.last_error,
+        "preupload": getattr(sink_obj, "preupload").status() if getattr(sink_obj, "preupload", None) is not None else None,
+        "preupload_skipped": len(getattr(sink_obj, "_skipped", {}) or {}),
     }
 
 

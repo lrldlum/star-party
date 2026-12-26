@@ -24,6 +24,7 @@ import { applySession, frameKey, framesAfterStart, probeShareNames, whenCaptured
 let flatDarkPaths: Set<string> = new Set();
 import { FITS_BLOCK, parseFitsHeader } from "../fits";
 import { frameRankOf, httpSender, parseRetryAfter, UploadItem, UploadQueue } from "../uploadQueue";
+import { clientGate } from "../preuploadGate";
 import { LightStream, resumableSend, StreamHttp, StreamRegistry, withStreamResume } from "../streamUpload";
 import { browseSmb, onInternetBack, wifiInfo, WifiInfo } from "./network";
 import { asiairRoot, ExpoQueueStore, ExpoSyncStore, expoSink, filePartFor, jobStore, nativeUpload, watchStore } from "./storage";
@@ -42,7 +43,8 @@ export type AsiairState = {
   listedAt: number | null;
   transfer: { active: boolean; current: string | null; bytes: number; total: number; fileIndex: number; fileCount: number; mbps?: number | null; results: { name: string; outcome: Outcome; detail?: string }[] };
   live: { on: boolean; share: string | null; target: string | null; intervalSec: number; ticks: number; lastTickAt: number | null; lastError: string | null };
-  queue: { queued: number; uploading: number; done: number; failed: number; recent: UploadItem[] };
+  queue: { queued: number; uploading: number; done: number; failed: number; skipped: number; recent: UploadItem[] };
+  preupload: { enabled: boolean; skipped: number; lastReason: string | null };
   partyId: string | null;
   stackId: string | null;
   stackName: string | null;
@@ -73,7 +75,8 @@ const initial: AsiairState = {
   listing: false, groups: [], listedAt: null,
   transfer: { active: false, current: null, bytes: 0, total: 0, fileIndex: 0, fileCount: 0, results: [] },
   live: { on: false, share: null, target: null, intervalSec: 10, ticks: 0, lastTickAt: null, lastError: null },
-  queue: { queued: 0, uploading: 0, done: 0, failed: 0, recent: [] },
+  queue: { queued: 0, uploading: 0, done: 0, failed: 0, skipped: 0, recent: [] },
+  preupload: { enabled: true, skipped: 0, lastReason: null },
   partyId: null, stackId: null, stackName: null,
   pairedHost: null,
   drive: null,
@@ -137,8 +140,8 @@ let queue: UploadQueue | null = null;
 let stopNet: (() => void) | null = null;
 
 function queueSummary(items: UploadItem[]) {
-  const c = { queued: 0, uploading: 0, done: 0, failed: 0 };
-  for (const i of items) c[i.state]++;
+  const c = { queued: 0, uploading: 0, done: 0, failed: 0, skipped: 0 };
+  for (const i of items) if (i.state in c) c[i.state as keyof typeof c]++;
   return { ...c, recent: items.slice(-40).reverse() };
 }
 
@@ -183,7 +186,7 @@ async function getQueue(): Promise<UploadQueue> {
   };
   queue = new UploadQueue(new ExpoQueueStore(), sender, {
     join: async (stackId) => { await api(`/api/stacks/${stackId}/join`, { method: "POST" }); },
-    onChange: (items) => set({ queue: queueSummary(items) }),
+    onChange: (items) => set({ queue: queueSummary(items), preupload: { enabled: clientGate.enabled, skipped: items.filter((i) => i.state === "skipped").length, lastReason: items.filter((i) => i.state === "skipped").slice(-1)[0]?.error ?? clientGate.status().lastReason } }),
     onSendStart: (item) => {
       lastUpMark = 0;
       set({ upload: { name: item.filename, frameType: item.frameType ?? "light", sent: 0, total: item.bytes ?? 0, mbps: null, startedAt: Date.now() } });
@@ -206,6 +209,21 @@ async function getQueue(): Promise<UploadQueue> {
       }
     },
     verify: (item) => verifyLocalCopy(expoSink, item.localPath, item.bytes, item.filename),
+    preupload: async (item) => {
+      if (!expoSink.readRange) return null;
+      const size = item.bytes ?? await expoSink.size(item.localPath);
+      if (size < 0) return null;
+      const decision = await clientGate.evaluateFile({
+        read: (offset, n) => expoSink.readRange!(item.localPath, offset, n),
+        size,
+        frameType: item.frameType ?? "light",
+        rig: item.rig,
+        key: item.id,
+        name: item.filename,
+        force: !!item.forceUpload,
+      });
+      return decision.accept ? null : (decision.skipMessage || decision.reason || "Skipped before upload");
+    },
     // Lights first: calibration waits while a light is being read or streamed, and while the job copies lights.
     holdCalibration: () => !interleaving && (jobPhase === "lights" || [...streams.values()].some((s) => !s.stream.broken)),
     holdUploads: () => activeStreams() >= MAX_STREAMS,
@@ -426,7 +444,7 @@ function getSync(): AsiairSync {
         const live = streams.get(key);
         // A resumed read (after a link drop) keeps its stream when it continues exactly where the stream is.
         if (live && (from === 0 || live.stream.broken || live.stream.bytesRead !== from)) { live.stream.abort("read restarted"); streams.delete(key); }
-        if (!streams.has(key) && from === 0 && (sub.frameType ?? "light") === "light" && stackId && activeStreams() < MAX_STREAMS) {
+        if (!clientGate.enabled && !streams.has(key) && from === 0 && (sub.frameType ?? "light") === "light" && stackId && activeStreams() < MAX_STREAMS) {
           streams.set(key, { jobId: state.job?.id, at: Date.now(), stream: new LightStream(streamHttp, stackId,
             { uploadId: `${key}#${sub.size}`, filename: sub.name, size: sub.size, rig: "asiair", rigId: state.job?.rigId ?? state.watch?.rigId, jobId: state.job?.id },
             { onSent: (sent, total) => set({ upload: { name: sub.name, frameType: "light", sent, total, mbps: null, startedAt: readStart?.at ?? Date.now() } }) }) });
@@ -716,6 +734,17 @@ export const asiair = {
     const q = await getQueue();
     await q.retryFailed();
     return q.wake();
+  },
+
+  setPreuploadGate(enabled: boolean) {
+    clientGate.setEnabled(enabled);
+    set({ preupload: { ...state.preupload, enabled: clientGate.enabled } });
+  },
+
+  async forceSkippedUploads() {
+    const q = await getQueue();
+    for (const item of q.skipped()) clientGate.allowForce(item.id);
+    return q.forceSkipped();
   },
 
   /** Copy downloaded masters onto this member's own ASIAIR (eMMC or USB/SD) under StarParty/<party>/<target>/. */

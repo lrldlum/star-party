@@ -8,7 +8,7 @@ export function frameRankOf(i: { frameType?: string }) {
   return !t || t === "light" ? 0 : t === "bias" ? 1 : t === "dark" ? 2 : 3;
 }
 
-export type UploadState = "queued" | "uploading" | "done" | "failed";
+export type UploadState = "queued" | "uploading" | "done" | "failed" | "skipped";
 export type UploadItem = {
   id: string;
   sourceKey: string;
@@ -37,6 +37,8 @@ export type UploadItem = {
   /** QA 44e5528 bug 4: its light stream broke with bytes possibly on the server under this upload id; the sender
    * resumes from the server's offset (resumableSend) instead of sending the whole file again by multipart. */
   resumeUploadId?: string;
+  /** User asked to upload a sub the pre-upload gate skipped. */
+  forceUpload?: boolean;
 };
 
 export interface QueueStore {
@@ -76,6 +78,8 @@ export type QueueOptions = {
   verify?: (item: UploadItem) => Promise<string | null>;
   /** The item failed verify and was dropped from the queue: delete the bad copy and re-copy it. */
   onVerifyFail?: (item: UploadItem, reason: string) => Promise<void> | void;
+  /** Local quality gate. Return a skip message to keep the light off the network; null lets it upload. */
+  preupload?: (item: UploadItem) => Promise<string | null>;
   /** Hold calibration back while this says so (lights still being read / streamed): lights land first. */
   holdCalibration?: () => boolean;
   /** QA e8cd59c P2-A: a light is streaming (uploading while it is read): hold every other upload so it gets the
@@ -198,8 +202,25 @@ export class UploadQueue {
 
   stats() {
     const c = { queued: 0, uploading: 0, done: 0, failed: 0 };
-    for (const i of this.items) c[i.state]++;
+    for (const i of this.items) if (i.state in c) c[i.state as keyof typeof c]++;
     return c;
+  }
+
+  skipped() {
+    return this.items.filter((i) => i.state === "skipped");
+  }
+
+  async forceSkipped(id?: string) {
+    for (const i of this.items) {
+      if (i.state !== "skipped") continue;
+      if (id && i.id !== id) continue;
+      i.forceUpload = true;
+      i.state = "queued";
+      i.nextAt = 0;
+      i.error = undefined;
+    }
+    await this.persist();
+    return this.pump();
   }
 
   /** Exponential backoff with jitter (0.75-1.25x), so phones and files do not retry in lockstep every 2-4 s. */
@@ -368,6 +389,17 @@ export class UploadQueue {
       }
       if (!item) { r.waiting += waiting; break; }
       tried.add(item.id);
+      if (this.o.preupload && !item.forceUpload) {
+        let skip: string | null = null;
+        try { skip = await this.o.preupload(item); } catch { skip = null; }
+        if (skip) {
+          item.state = "skipped";
+          item.error = skip;
+          r.failed++;
+          await this.persist();
+          continue;
+        }
+      }
       if (this.o.verify) {
         let bad: string | null = null;
         try { bad = await this.o.verify(item); } catch (e) { bad = `could not check ${item.filename} on the phone: ${(e as Error).message}`; }
