@@ -16,6 +16,7 @@ from typing import Optional
 
 from host.core.local_paths import local_error, local_path
 from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable, SinkStatus
+from host.preupload_gate import PreuploadGate
 
 log = logging.getLogger("stacktogether.host")
 
@@ -179,6 +180,10 @@ class HostIngest:
         self._state = state
         self._inner: LocalIngest | None = None
         self._status = SinkStatus()
+        cfg = getattr(state, "config", None) or {}
+        self.preupload = PreuploadGate.from_config(cfg if isinstance(cfg, dict) else {})
+        self._skipped: dict[str, PulledFrame] = {}
+        self._force: set[str] = set()
         self._waiting: dict[str, PulledFrame] = {}
         self._queue: list[PulledFrame] = []
         self._deferred: list[tuple[float, PulledFrame]] = []
@@ -233,11 +238,60 @@ class HostIngest:
         base = self._inner.status() if self._inner is not None else self._status
         error = self._status.last_error if queued else base.last_error
         paused = "disk_full" if held else (self._status.paused_reason or base.paused_reason)
-        return replace(base, queued=queued, last_error=error, paused_reason=paused)
+        skipped = self.preupload.status()
+        last = skipped.get("last_reason") or error
+        return replace(base, queued=queued, last_error=last, paused_reason=paused)
+
+    def set_preupload_gate(self, enabled: bool) -> None:
+        self.preupload.set_enabled(enabled)
+
+    def force_skipped(self, sha256: str | None = None) -> int:
+        """Re-queue skipped lights. Never writes or deletes the ASIAIR source."""
+        n = 0
+        with self._wake:
+            rows = list(self._skipped.items())
+            for digest, frame in rows:
+                if sha256 and digest != sha256:
+                    continue
+                if not Path(frame.local_path).is_file():
+                    continue
+                self._force.add(digest)
+                self.preupload.allow_force(digest)
+                self._skipped.pop(digest, None)
+                self._queue.append(frame)
+                n += 1
+            if n:
+                self._wake.notify_all()
+                self._ensure_workers_locked()
+        return n
+
+    def _preupload_blocks(self, frame: PulledFrame) -> bool:
+        """True when this light must stay off the stack. Source files are only read."""
+        if frame.sha256 in self._skipped:
+            return True
+        force = frame.sha256 in self._force
+        if force:
+            self._force.discard(frame.sha256)
+        decision = self.preupload.evaluate_path(
+            frame.local_path,
+            frame_type=frame.frame_type or "light",
+            rig=frame.rig or "default",
+            sha256=frame.sha256,
+            name=frame.name,
+            force=force,
+        )
+        if decision.accept:
+            return False
+        self._skipped[frame.sha256] = frame
+        self._status.last_error = decision.skip_message
+        log.info("pre-upload skip %s: %s", frame.name, decision.skip_message)
+        return True
 
     def accept(self, frame: PulledFrame) -> None:
         """Queue one pulled frame and return. The next pull does not wait for ingest."""
         owned = self._own(frame)
+        if self._preupload_blocks(owned):
+            return
         with self._wake:
             self._enqueue_waiting_locked()
             if self._bind() is None:
@@ -382,6 +436,8 @@ class HostIngest:
                 self._waiting[frame.sha256] = frame
                 self._status.last_error = FEED_HOLD_NOTICE
                 self._wake.notify_all()
+            return
+        if self._preupload_blocks(frame):
             return
         try:
             owned = inner.accept(frame)

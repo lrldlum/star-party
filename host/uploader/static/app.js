@@ -21,6 +21,13 @@
       var err = sink.last_error || status.message || "";
       if (/retry/i.test(String(err))) headline.textContent = String(err);
     }
+    var gate = status.preupload || {};
+    var skipLine = document.getElementById("preupload-status");
+    if (skipLine) skipLine.textContent = "Skipped before upload: " + (gate.skipped || 0);
+    var skipReason = document.getElementById("preupload-reason");
+    if (skipReason) skipReason.textContent = gate.last_reason || "";
+    var skipToggle = document.getElementById("preupload-enabled");
+    if (skipToggle && document.activeElement !== skipToggle) skipToggle.checked = gate.enabled !== false;
     var fields = {
       host: status.host,
       via: status.via === "tunnel" ? "tunnel" : status.via === "lan" ? "LAN" : status.via,
@@ -81,6 +88,23 @@
   if (retry) {
     retry.addEventListener("click", function () {
       fetch("/uploader/retry", { method: "POST", headers: headers(), body: "{}" })
+        .then(function () { poll(); })
+        .catch(function () {});
+    });
+  }
+
+  var skipToggle = document.getElementById("preupload-enabled");
+  if (skipToggle) {
+    skipToggle.addEventListener("change", function () {
+      fetch("/uploader/preupload", { method: "POST", headers: headers(), body: JSON.stringify({ enabled: skipToggle.checked }) })
+        .then(function () { poll(); })
+        .catch(function () {});
+    });
+  }
+  var forceSkipped = document.getElementById("force-skipped");
+  if (forceSkipped) {
+    forceSkipped.addEventListener("click", function () {
+      fetch("/uploader/force-skipped", { method: "POST", headers: headers(), body: "{}" })
         .then(function () { poll(); })
         .catch(function () {});
     });

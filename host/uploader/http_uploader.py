@@ -42,6 +42,7 @@ from host.uploader.retry import (
 from host.uploader.sent_store import SentStore
 from host.uploader.stream import StreamOutcome, probe_health, upload_stream
 from host.uploader.transport import TransportError, http_exchange
+from host.preupload_gate import PreuploadGate
 
 UPLOADER_PORT = 8742
 
@@ -218,9 +219,12 @@ class HttpUploader:
             "restart_flags": [],
         }
         self._device_name = _device_name(self.config)
+        self.preupload = PreuploadGate.from_config(self.config)
+        self._skipped: list[dict] = []
         self._load_session()
         self._migrate_sent_store()
         self._load_queue()
+        self._load_skipped()
         self._sweep_partials()
 
     def set_clock(self, now: Callable[[], float], sleep: Callable[[float], None], random_fn: Optional[Callable[[], float]] = None) -> None:
@@ -294,6 +298,41 @@ class HttpUploader:
             return None
         return UploadTarget(session.base_url, session.invite_token)
 
+    def set_preupload_gate(self, enabled: bool) -> None:
+        self.preupload.set_enabled(enabled)
+
+    def force_skipped(self, sha256: str | None = None) -> int:
+        """Queue previously skipped lights for upload. Source files stay where they are."""
+        queued = 0
+        with self._lock:
+            pending = list(self._skipped)
+        for row in pending:
+            digest = str(row.get("sha256") or "")
+            if sha256 and digest != str(sha256).lower():
+                continue
+            path = Path(row.get("path") or "")
+            if not path.is_file():
+                continue
+            self.preupload.allow_force(digest)
+            frame = PulledFrame(
+                local_path=path,
+                name=str(row.get("name") or path.name),
+                size=path.stat().st_size,
+                sha256=digest,
+                frame_type=row.get("frame_type") or "light",
+                remote_key=str(row.get("remote_key") or ""),
+                mtime=path.stat().st_mtime,
+                rig=str(row.get("rig") or "default"),
+            )
+            self.accept(frame)
+            queued += 1
+            with self._lock:
+                self._skipped = [item for item in self._skipped if item.get("sha256") != digest]
+                self._save_skipped_locked()
+        if queued:
+            self._wake.set()
+        return queued
+
     def retry_failed(self) -> None:
         if self._halted:
             return
@@ -327,6 +366,16 @@ class HttpUploader:
         if size != int(frame.size):
             self._unlink_spool(str(stored))
             raise SinkRejected("The frame size changed. It was not sent.")
+        decision = self.preupload.evaluate_path(
+            stored,
+            frame_type=frame.frame_type or "light",
+            rig=frame.rig or "default",
+            sha256=digest,
+            name=frame.name or "frame.fits",
+        )
+        if not decision.accept:
+            self._record_skip(frame, stored, decision)
+            return
         with self._lock:
             host, party = self._scope_locked()
             if host and self.sent.contains(host, party, digest):
@@ -446,6 +495,7 @@ class HttpUploader:
             "connected": bool(session) and not self._halted,
             "sink": sink,
             "asiair": asiair,
+            "preupload": self.preupload.status(),
         }
 
     def _asiair_block(self) -> dict:
@@ -734,6 +784,47 @@ class HttpUploader:
 
     def _now(self) -> float:
         return float(self._now_fn())
+
+    def _record_skip(self, frame: PulledFrame, stored: Path, decision) -> None:
+        row = {
+            "sha256": (frame.sha256 or "").lower(),
+            "name": frame.name or stored.name,
+            "path": str(stored),
+            "frame_type": frame.frame_type or "light",
+            "rig": frame.rig or "default",
+            "remote_key": frame.remote_key or "",
+            "code": decision.code,
+            "reason": decision.reason,
+            "skip_message": decision.skip_message,
+        }
+        with self._lock:
+            self._skipped = [item for item in self._skipped if item.get("sha256") != row["sha256"]]
+            self._skipped.append(row)
+            self._save_skipped_locked()
+            self._last_error = decision.skip_message
+            self._message = decision.skip_message or self._message
+
+    def _load_skipped(self) -> None:
+        path = self.root / "skipped.json"
+        if not path.is_file():
+            return
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(rows, list):
+            self._skipped = [row for row in rows if isinstance(row, dict)]
+            self.preupload.skipped = [
+                {"name": row.get("name"), "sha256": row.get("sha256"), "code": row.get("code"),
+                 "reason": row.get("reason"), "skip_message": row.get("skip_message")}
+                for row in self._skipped
+            ]
+
+    def _save_skipped_locked(self) -> None:
+        path = self.root / "skipped.json"
+        tmp = path.with_suffix(".json.partial")
+        tmp.write_text(json.dumps(self._skipped, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
 
     def _retain(self, frame: PulledFrame) -> Path:
         """Copy into our spool before the frame is queued.

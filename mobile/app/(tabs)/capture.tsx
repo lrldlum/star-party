@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, getServer, setServer, uploadFits } from "../../src/api";
+import { clientGate } from "../../src/asiair/preuploadGate";
 import { useEcosystemLabels } from "../../src/useEcosystem";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
@@ -18,6 +19,9 @@ function Capture() {
   const [items, setItems] = useState<Item[]>([]);
   const [queue, setQueue] = useState<{ name: string; bytes: Uint8Array }[]>([]);
   const [message, setMessage] = useState("");
+  const [gateOn, setGateOn] = useState(clientGate.enabled);
+  const [skipped, setSkipped] = useState(0);
+  const [skipReason, setSkipReason] = useState("");
 
   useFocusEffect(useCallback(() => { getServer().then(setServerValue); }, []));
 
@@ -26,7 +30,22 @@ function Capture() {
     setMessage("Server saved.");
   }
 
-  async function pushFile(name: string, bytes: Uint8Array) {
+  async function pushFile(name: string, bytes: Uint8Array, force = false) {
+    if (!force) {
+      const decision = await clientGate.evaluateFile({
+        read: async (offset, n) => bytes.subarray(offset, offset + n),
+        size: bytes.length,
+        frameType: "light",
+        name,
+      });
+      if (!decision.accept) {
+        const detail = decision.skipMessage || decision.reason || "Skipped before upload";
+        setSkipped((n) => n + 1);
+        setSkipReason(detail);
+        setItems((current) => [{ name, state: "skipped", detail }, ...current]);
+        return;
+      }
+    }
     setItems((current) => [{ name, state: "uploading", detail: "Sending to StackTogether" }, ...current]);
     try {
       await api("/api/health");
@@ -84,6 +103,11 @@ function Capture() {
       <TextInput style={styles.input} autoCapitalize="none" placeholder="Device name or address" placeholderTextColor={colors.muted} value={host} onChangeText={setHost} />
       <Text style={styles.muted}>{gear.adapter === "folder" ? `Optional. ${gear.setup_prompt}` : `Optional. Leave blank on the ${gear.short} hotspot; the app finds it and its storage by itself.`}</Text>
       <Pressable style={styles.button} onPress={connectShare}><Text style={styles.buttonText}>{gear.connect}</Text></Pressable>
+      <Pressable style={styles.ghost} onPress={() => { clientGate.setEnabled(!gateOn); setGateOn(!gateOn); }} testID="preupload-toggle">
+        <Text style={styles.ghostText}>{gateOn ? "On" : "Off"} · Skip cloudy, trailed, or blank lights before upload</Text>
+      </Pressable>
+      <Text style={styles.muted} testID="preupload-skipped">Skipped before upload: {skipped}</Text>
+      {skipReason ? <Text style={styles.note}>{skipReason}</Text> : null}
       <Pressable style={styles.ghost} onPress={importFits}><Text style={styles.ghostText}>Import light frames</Text></Pressable>
       <Text style={styles.muted}>Accepts .fit, .fits, .fts, .xisf, and 16-bit .tif/.tiff lights.</Text>
       {queue.length > 0 ? <Pressable style={styles.ghost} onPress={retry}><Text style={styles.ghostText}>Retry {queue.length} buffered</Text></Pressable> : null}
