@@ -4,6 +4,7 @@ import { Image, Platform, Pressable, StyleSheet, Text, View } from "react-native
 import { fetchRecapObjectUrl, recapFileName, recapPngPath, saveOrShareRecap } from "./recapShare";
 import { colors, font, isDesktopStarboard } from "./theme";
 import { getServer, getToken } from "./api";
+import { NightEmergenceExport } from "./NightEmergenceExport";
 
 type Props = {
   partyId: number | string;
@@ -95,6 +96,7 @@ export function PartyRecapCard({ partyId, closed, targetName, night = false }: P
       </Pressable>
       {note ? <Text style={[styles.muted, { color: tone.muted }]} testID="party-recap-note">{note}</Text> : null}
       {error ? <Text style={[styles.muted, { color: tone.accent }]} testID="party-recap-error">{error}</Text> : null}
+      <NightEmergenceExport partyId={partyId} targetName={targetName} night={night} />
     </View>
   );
 }

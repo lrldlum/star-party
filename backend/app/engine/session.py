@@ -3166,6 +3166,11 @@ class StackSession:
         except Exception:
             log.exception("fast live preview failed")
         path = str(write_preview_png(self.root / "outputs" / "preview.png", display))
+        try:
+            from .timelapse import maybe_capture_keyframe
+            maybe_capture_keyframe(self)
+        except Exception:
+            pass
         self._save_stf(live, models)
         report = {"params": StretchParams.from_dict(self.m["stretch"]).to_dict(), "live": live}
         # The party payload's preview URL carries last_render.version: publish it as soon as preview.png is
