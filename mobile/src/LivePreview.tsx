@@ -3,7 +3,8 @@
 // screen while the next one loads (no blank flashes); with no image yet, say what is happening.
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useState } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { CrossfadeStackImage } from "./CrossfadeStackImage";
 import { FullscreenLive } from "./FullscreenLive";
 import { fullIsCurrent } from "./zoom";
 import { activityLines } from "./asiair/job";
@@ -40,14 +41,16 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
     <View>
       <Pressable onPress={() => shown && setFull(true)} disabled={!shown} accessibilityRole="imagebutton" accessibilityLabel="Open the live view fullscreen" testID="live-open-fullscreen">
       <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#080C16", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }}>
-        {shown ? <Image source={{ uri: shown }} style={{ position: "absolute", width, height: "100%" }} resizeMode="contain" testID="live-preview" /> : null}
-        {uri && uri !== shown ? (
-          <Image key={uri} source={{ uri }} style={{ position: "absolute", width, height: "100%", opacity: shown ? 0 : 1 }} resizeMode="contain"
-            onLoad={() => {
-              if (!shown) diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((uri.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
-              setShown(uri); setShownAt(Date.now());
-            }} />
-        ) : null}
+        <CrossfadeStackImage
+          uri={uri}
+          resizeMode="contain"
+          imageStyle={{ position: "absolute", width, height: "100%" }}
+          testID="live-preview"
+          onReady={(next) => {
+            if (!shown) diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((next.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
+            setShown(next); setShownAt(Date.now());
+          }}
+        />
         {!uri && !shown ? <Text style={{ fontFamily: font.r, color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
       </View>
       </Pressable>

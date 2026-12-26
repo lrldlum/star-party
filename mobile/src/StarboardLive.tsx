@@ -29,6 +29,9 @@ import { scrollChatList, visibleChatBody } from "./chatDisplay";
 import { lastRejectLine, rejectionLabel, rejectionsByMember, type RejectionNotice } from "./rejectReasons";
 import { ADD_CALIBRATION_FRAMES, UNCALIBRATED_BADGE, UNCALIBRATED_EXPLAIN, showsUncalibratedBadge } from "./uncalibratedCopy";
 import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeCanvasColorPref } from "./nightTheme";
+import { useSubArrivalMoments } from "./useSubArrivalMoments";
+import { SubArrivalHost } from "./SubArrivalToast";
+import { CrossfadeStackPicture } from "./CrossfadeStackImage";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; is_host?: boolean; role?: string | null; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
@@ -78,6 +81,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [party, setParty] = useState<any>(null);
   const [viewerId, setViewerId] = useState<number | string | null>(null);
+  const arrival = useSubArrivalMoments(party?.stack ?? null, telemetry, partyId);
   const [partyBoard, setPartyBoard] = useState<{ display_name?: string; sub_count?: number }[]>([]);
   const asiairState = useAsiair();
   const partyTicket = useRef(0);
@@ -784,7 +788,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <div ref={stage} className="sb-live-stage sb-frames-picture" data-testid="live-stage" onPointerMove={onDrag}>
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
-                  <img src={imageUrl} alt="Live stack" data-testid="live-image" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
+                  <CrossfadeStackPicture src={imageUrl} alt="Live stack" testID="live-image" onReady={() => { const img = stage.current?.querySelector("img"); if (img) setNatural({ w: img.naturalWidth || 1000, h: img.naturalHeight || 1000 }); }} />
                   {(showFrames || showFov) && field && sky?.center && (
                     <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!(showFrames || showFov)}>
                       {overlap?.corners?.length ? (
@@ -839,6 +843,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </section>
         {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
       </div>}
+      <SubArrivalHost toast={arrival.toast} muted={arrival.muted} onMuted={arrival.setMuted} />
     </main>
   );
 }

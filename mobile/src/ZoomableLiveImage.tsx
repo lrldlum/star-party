@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stackIdentity } from "./partySync";
 import { Image, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { CrossfadeStackImage } from "./CrossfadeStackImage";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   runOnJS,
@@ -267,22 +268,20 @@ export function ZoomableLiveImage({
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} testID="live-gesture-area">
             <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: inset + (stageH - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
-              {shown ? <Image source={{ uri: shown }} style={imageBox} resizeMode={resize} testID="live-preview" /> : null}
+              <CrossfadeStackImage
+                uri={uri}
+                identity={identity}
+                resizeMode={resize}
+                imageStyle={imageBox}
+                testID="live-preview"
+                onReady={(next) => {
+                  if (!shown) {
+                    diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((next.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
+                  }
+                  setShown(next);
+                }}
+              />
               {canvasTinted && Platform.OS !== "web" ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#FF0000", mixBlendMode: "multiply" }]} testID="live-canvas-tint" /> : null}
-              {uri && uri !== shown ? (
-                <Image
-                  key={uri}
-                  source={{ uri }}
-                  style={[imageBox, { opacity: shown ? 0 : 1 }]}
-                  resizeMode={resize}
-                  onLoad={() => {
-                    if (!shown) {
-                      diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((uri.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
-                    }
-                    setShown(uri);
-                  }}
-                />
-              ) : null}
               {fullShown && fullCurrent ? <Image source={{ uri: fullShown }} style={layer} resizeMode="cover" /> : null}
               {fullSrc && fullSrc !== fullShown ? (
                 <Image key={fullSrc} source={{ uri: fullSrc }} style={[layer, { opacity: 0 }]} resizeMode="cover" onLoad={() => setFullShown(fullSrc)} />

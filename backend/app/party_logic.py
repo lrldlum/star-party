@@ -1224,11 +1224,16 @@ def _target_card(db: Session, party: Party, target: Target | None, viewer: User 
 def party_stack_summary(target: Target | None, party_id: int) -> dict | None:
     """Use the shared target stack, unless it is still empty while phones are filling the party's engine stack."""
     shared = _stack_payload(target)
+    engine = _engine_stack_payload(party_id)
     if shared and shared.get("accepted_count"):
+        # Keep the shared-stack card, and attach the engine's latest accepted sub
+        # so live-arrival toasts still have contributor / exposure metadata.
+        if engine and engine.get("latest_accepted") and not shared.get("latest_accepted"):
+            shared = {**shared, "latest_accepted": engine["latest_accepted"]}
         return shared
     # Phones upload ASIAIR subs to the party's engine stack: show it (even while it is still empty,
     # so the app can say how many subs have arrived) whenever the shared target stack has nothing.
-    return _engine_stack_payload(party_id) or shared
+    return engine or shared
 
 
 def _engine_stack_payload(party_id: int) -> dict | None:
@@ -1261,6 +1266,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                 exposure = float(sum(((s.get("header") or {}).get("exptime") or 0) for s in accepted_rows))
                 rendered = int(((manifest.get("last_render") or {}).get("version")) or 0)
                 preview = live_preview_url(d.name, rendered) if rendered and (d / "outputs" / "preview.png").exists() else None
+                from .latest_accepted import latest_accepted_from_manifest
+
                 candidate = {
                     "name": manifest.get("name"),
                     "engine_stack_id": d.name,
@@ -1269,6 +1276,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "total_exposure": exposure,
                     "preview_url": preview,
                     "status": "stacking" if accepted_rows else "waiting",
+                    "latest_accepted": latest_accepted_from_manifest(manifest, revision=rendered),
                 }
                 if best is None or candidate["accepted_count"] > best["accepted_count"]:
                     best = candidate
@@ -1356,6 +1364,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "preview_updated_at": updated_at,
                     "full_subs": full_subs,
                     "preview_subs": preview_subs,
+                    "latest_accepted": _latest_accepted_for_dir(d, rendered),
                     "before_url": live_before_url(st["id"], before["version"]) if before else None,
                     "before_version": before["version"] if before else None,
                     "before_member": before["member"] if before else None,
@@ -1371,6 +1380,17 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                         if ((st.get("calibration_state") or {}).get("before_after") or {}).get("available") else None),
                 }
         return best
+    except Exception:
+        return None
+
+
+def _latest_accepted_for_dir(stack_dir, revision: int | None) -> dict | None:
+    """Newest accepted sub on this engine stack, or None if the manifest cannot be read."""
+    try:
+        from .latest_accepted import latest_accepted_from_manifest
+
+        manifest = read_json_retry(stack_dir / "manifest.json")
+        return latest_accepted_from_manifest(manifest, revision=revision)
     except Exception:
         return None
 
