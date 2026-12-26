@@ -332,11 +332,9 @@ async function boot() {
     const port = await ensureHost();
     const origin = "http://127.0.0.1:" + port;
     attachDesktopHeader(port);
-    const token = await signIn(origin);
-    await injectSession(origin, token);
     createTray();
     require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, origin);
-    await win.loadURL(origin + "/dashboard");
+    await win.loadURL(origin + "/login");
     win.setTitle("Star Party");
   } catch {
     if (!quitting) {

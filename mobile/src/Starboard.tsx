@@ -5,6 +5,7 @@ import { api, ApiError } from "./api";
 import { needsOnboarding } from "./onboarding";
 import { listMyParties, listOpenParties } from "./parties";
 import type { PartySummary } from "./parties";
+import { hasValidSession, signOut } from "./session";
 import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
 import { webStorageKey } from "./storage/webProfile";
 import {
@@ -50,10 +51,7 @@ function Symbol({ name }: { name: keyof typeof icons }) {
 function Brand() {
   return (
     <div className="sb-brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true">
-        <circle cx="16" cy="16" r="13" />
-        <path d="M16 5.5 18.2 12h6.8l-5.5 4 2.1 6.5L16 18.6l-5.6 3.9 2.1-6.5-5.5-4h6.8z" />
-      </svg>
+      <img src={assetRoot + "app-icon.png"} alt="" />
       <strong>Star Party</strong>
     </div>
   );
@@ -61,9 +59,14 @@ function Brand() {
 
 export function StarboardNav() {
   const path = usePathname();
-  const [welcome, setWelcome] = useState(isWelcomeVisible);
-  useEffect(() => subscribeWelcomeVisible(() => setWelcome(isWelcomeVisible())), []);
-  const standalone = path === "/login" || path === "/signup" || (path === "/" && welcome);
+  const [authed, setAuthed] = useState(path !== "/" && path !== "/login" && path !== "/signup");
+  useEffect(() => {
+    if (path !== "/" && path !== "/login" && path !== "/signup") { setAuthed(true); return; }
+    let cancelled = false;
+    void hasValidSession().then((ok) => { if (!cancelled) setAuthed(ok); });
+    return () => { cancelled = true; };
+  }, [path]);
+  const standalone = path === "/login" || path === "/signup" || (path === "/" && !authed);
   const surface = path === "/" || path === "/login" || path === "/settings" || path === "/fields" || /^\/party\/(create|host|join|vote)$/.test(path);
   const current = nav.find((item) => item.match.test(path))?.path;
   const partyLive = /^\/party\/(?!create|host|join|vote|settings|masters|compare|leaderboard|score)[^/]+$/.test(path);

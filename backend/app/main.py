@@ -244,8 +244,10 @@ class SignupBody(BaseModel):
 
 
 class LoginBody(BaseModel):
-    email: str
+    email: str = ""
+    username: str = ""
     password: str
+    remember: bool = True
 
 
 class PairBody(BaseModel):
@@ -270,8 +272,11 @@ class NotificationPrefsBody(BaseModel):
     stalled_rigs: bool | None = None
 
 
-def _cookie(response: Response, token: str) -> None:
-    response.set_cookie("st_session", token, httponly=True, samesite="lax", max_age=30 * 86400, path="/")
+def _cookie(response: Response, token: str, remember: bool = True) -> None:
+    kwargs = {"httponly": True, "samesite": "lax", "path": "/"}
+    if remember:
+        kwargs["max_age"] = 30 * 86400
+    response.set_cookie("st_session", token, **kwargs)
 
 
 def _require_consent(user: User) -> None:
@@ -321,10 +326,17 @@ def signup(body: SignupBody, request: Request, response: Response):
         existing = db.scalar(select(User).where(User.email == email))
         if existing:
             raise HTTPException(status_code=409, detail="That email already has an account.")
+        # Display names double as sign-in usernames, so they must be unique ignoring case and surrounding spaces.
+        name = body.display_name.strip()
+        name_taken = db.scalar(
+            select(func.count()).select_from(User).where(func.lower(func.trim(User.display_name)) == name.lower())
+        )
+        if name_taken:
+            raise HTTPException(status_code=409, detail="That username is already taken.")
         user = User(
             email=email,
             password_hash=hash_password(body.password),
-            display_name=body.display_name.strip(),
+            display_name=name,
             share_consent=True,
         )
         db.add(user)
@@ -346,11 +358,21 @@ def login(body: LoginBody, request: Request, response: Response):
     _rate_check(request, "login", body.email)
     db = session()
     try:
-        user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+        ident = (body.email or body.username or "").strip()
+        user = db.scalar(select(User).where(User.email == ident.lower())) if ident else None
+        if user is None and ident:
+            matches = db.scalars(
+                select(User).where(func.lower(func.trim(User.display_name)) == ident.lower())
+            ).all()
+            if len(matches) > 1:
+                # Legacy rows from before display names were unique: say so instead of blaming the password.
+                raise HTTPException(status_code=409, detail="Several accounts use that name. Sign in with your email.")
+            elif len(matches) == 1:
+                user = matches[0]
         if not user or not verify_password(body.password, user.password_hash):
             raise HTTPException(status_code=401, detail="Email or password does not match.")
         token = user_token(user.id)
-        _cookie(response, token)
+        _cookie(response, token, remember=body.remember)
         from .onboarding import attach_user
 
         return attach_user(db, user, {"token": token, "user": user_public(user)})
@@ -361,6 +383,7 @@ def login(body: LoginBody, request: Request, response: Response):
 @app.post("/api/auth/logout")
 def logout(response: Response):
     response.delete_cookie("st_session", path="/")
+    response.delete_cookie("st_boot", path="/")
     return {"ok": True}
 
 

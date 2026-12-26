@@ -43,3 +43,7 @@ export const fileKV: KV = {
     writeMap(map);
   },
 };
+
+// Native keeps the session in the keychain; the web "Remember me" split (localStorage vs sessionStorage) does not apply.
+export function setWebTokenPersistence(_remember: boolean) {}
+export function clearWebTokenPersistence() {}

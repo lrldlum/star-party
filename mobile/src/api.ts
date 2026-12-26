@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 import { sha256Hex } from "./sha256";
-import { fileKV, secureKV } from "./storage/backends";
+import { clearWebTokenPersistence, fileKV, secureKV, setWebTokenPersistence } from "./storage/backends";
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
 import { type DownReason, launcherConfig, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
@@ -82,6 +82,18 @@ export async function getToken() {
 export async function setToken(token: string | null) {
   await write(TOKEN_KEY, token);
   diag(token ? "token_stored" : "token_cleared", { layer: store.lastWrite(TOKEN_KEY) ?? "unknown" });
+}
+
+/** Web only: remember=false keeps the token in sessionStorage so closing the browser signs out. Call before setToken. */
+export function setTokenPersistence(remember: boolean) {
+  if (Platform.OS !== "web") return;
+  try { setWebTokenPersistence(remember); } catch { /* private mode */ }
+}
+
+/** Web only: drop the sessionStorage token and the session-only marker (sign out). */
+export function clearTokenPersistence() {
+  if (Platform.OS !== "web") return;
+  try { clearWebTokenPersistence(); } catch { /* private mode */ }
 }
 
 const INSTALL_KEY = "st_install_id";

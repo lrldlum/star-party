@@ -5,6 +5,7 @@ import { useFocusEffect } from "expo-router";
 import { api, ApiError, getToken, setToken } from "../../src/api";
 import { needsOnboarding } from "../../src/onboarding";
 import { labelsFor } from "../../src/ecosystems";
+import { signOut } from "../../src/session";
 import { colors, font } from "../../src/theme";
 import { TonightSkyCard } from "../../src/TonightSkyCard";
 import { FramingLockCard } from "../../src/phase2/cards";
@@ -102,7 +103,7 @@ function Tonight() {
         </View>
       ))}
       <Pressable onPress={() => router.push("/profile")}><Text style={styles.link}>Profile · rigs and {labelsFor(me?.user?.ecosystem_id).short}</Text></Pressable>
-      <Pressable onPress={async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); await setToken(null); router.replace("/"); }}><Text style={styles.link}>Log out</Text></Pressable>
+      <Pressable onPress={async () => { await signOut(); router.replace("/login"); }} testID="sign-out"><Text style={styles.link}>Sign Out</Text></Pressable>
     </ScrollView>
   );
 }

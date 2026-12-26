@@ -104,8 +104,8 @@ function ThemedApp() {
           <Stack.Screen name="index" options={{ headerShown: false, title: "Welcome" }} />
           <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight" }} />
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
-          <Stack.Screen name="signup" options={{ title: "Create account" }} />
-          <Stack.Screen name="login" options={{ title: "Sign in", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="signup" options={{ title: "Create account", headerShown: false }} />
+          <Stack.Screen name="login" options={{ title: "Sign in", headerShown: false }} />
           <Stack.Screen name="onboarding" options={{ title: "Set up your rig", headerShown: false }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="fields" options={{ headerShown: false }} />
