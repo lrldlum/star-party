@@ -25,6 +25,7 @@ import { computeLiveStageLayout, desktopPhoneSize, FRAMES_FILL_LAYOUT, framesWin
 import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMemberInfo } from "../../src/parties";
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
+import { SPECTATOR_REVOKE, SPECTATOR_SHARE, spectatorShareMessage, spectatorWatchUrl, type SpectatorLinkStatus } from "../../src/spectatorLink";
 import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { StackLookPanel } from "../../src/StackLookPanel";
 import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
@@ -101,6 +102,7 @@ function PhonePartyRoom() {
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [spectatorOn, setSpectatorOn] = useState(false);
   const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
   const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
@@ -170,6 +172,7 @@ function PhonePartyRoom() {
       const payload = await api(`/api/parties/${id}`);
       roomRef.current = applyPartyResponse(roomRef.current, tick, payload);
       setRoom(roomRef.current);
+      setSpectatorOn(!!payload?.party?.spectator_link?.enabled);
       if (!rigs.length && payload?.party?.viewer_signed_in !== false) api("/api/me/rigs").then((r) => setRigs(r.rigs || [])).catch(() => {});
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open the room.");
@@ -280,6 +283,30 @@ function PhonePartyRoom() {
       setError(err instanceof Error ? err.message : "Could not rename the party.");
     } finally {
       setChangeBusy(false);
+    }
+  }
+
+  async function shareSpectatorLink() {
+    try {
+      let status = await api(`/api/parties/${id}/spectator-link`) as SpectatorLinkStatus;
+      if (!status?.enabled) status = await api(`/api/parties/${id}/spectator-link`, { method: "POST" }) as SpectatorLinkStatus;
+      const token = status.token || "";
+      const url = status.url || (token ? spectatorWatchUrl(server || await getServer(), token) : "");
+      if (!url) throw new Error("Spectator link is unavailable.");
+      setSpectatorOn(true);
+      await Share.share({ message: spectatorShareMessage(displayName(data?.party || { id }), url), url });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not share the spectator link.");
+    }
+  }
+
+  async function revokeSpectatorLink() {
+    try {
+      await api(`/api/parties/${id}/spectator-link`, { method: "DELETE" });
+      setSpectatorOn(false);
+      setNotice("Spectator link revoked");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke the spectator link.");
     }
   }
 
@@ -793,6 +820,12 @@ function PhonePartyRoom() {
 
                   <View style={[glassCard, { borderRadius: 16, padding: 0, overflow: "hidden" }]}>
                     <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
+                    {party.is_host ? (
+                      <>
+                        <ListRow icon="share" label={SPECTATOR_SHARE} testID="spectator-share" onPress={() => { void shareSpectatorLink(); }} />
+                        {spectatorOn ? <ListRow icon="share" label={SPECTATOR_REVOKE} testID="spectator-revoke" onPress={() => { void revokeSpectatorLink(); }} /> : null}
+                      </>
+                    ) : null}
                     {desktopShell && party.is_host ? (
                       <>
                         <ListRow icon="pencil" label="Rename party" testID="rename-party" onPress={() => { setRenaming(shortName); setPanel("rename"); }} />

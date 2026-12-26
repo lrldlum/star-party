@@ -189,6 +189,8 @@ _SQLITE_COLUMNS = (
     ("parties", "ingest_selected", "INTEGER NOT NULL DEFAULT 0"),
     ("parties", "status_before_close", "VARCHAR(16)"),
     ("party_members", "filter_goals", "TEXT"),
+    ("parties", "spectator_token_hash", "VARCHAR(64)"),
+    ("parties", "spectator_token", "VARCHAR(80)"),
 )
 
 
@@ -202,6 +204,7 @@ POSTGRES_MIGRATIONS = (
     "005_party_status_before_close.sql",
     "006_filter_goals.sql",
     "007_rig_filter_goals.sql",
+    "008_spectator_link.sql",
 )
 
 
@@ -257,6 +260,12 @@ def _patch_schema(conn, database_url: str) -> None:
         conn.execute(text(f"ALTER TABLE rigs ADD COLUMN IF NOT EXISTS {col} {typ}"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE"))
     conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS invite_id VARCHAR(32)"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS spectator_token_hash VARCHAR(64)"))
+    conn.execute(text("ALTER TABLE parties ADD COLUMN IF NOT EXISTS spectator_token VARCHAR(80)"))
+    conn.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_parties_spectator_token_hash "
+        "ON parties (spectator_token_hash) WHERE spectator_token_hash IS NOT NULL"
+    ))
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_party_messages_client ON party_messages (party_id, user_id, client_id) WHERE client_id IS NOT NULL"))
     # Numbered scripts run in order. SQLite uses the matching column list above.
     for name in POSTGRES_MIGRATIONS:
@@ -312,6 +321,13 @@ def _sqlite_patch(conn) -> None:
         "UNIQUE (party_id, version))"
     ))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_framing_locks_party ON framing_locks (party_id)"))
+    try:
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_parties_spectator_token_hash "
+            "ON parties (spectator_token_hash) WHERE spectator_token_hash IS NOT NULL"
+        ))
+    except Exception:
+        pass
 
 
 def session():

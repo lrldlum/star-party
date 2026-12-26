@@ -765,6 +765,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "framing": framing_state(db, party.id),
         "vetoes": veto_payload(db, party.id),
         "tally": {"ballots": ballots, "candidates": len(cards), "deadline": party.vote_closes_at.isoformat() if party.vote_closes_at else None},
+        "spectator_link": (
+            {"enabled": bool(getattr(party, "spectator_token_hash", None))}
+            if viewer and viewer.id == party.host_user_id else None
+        ),
     }
 
 

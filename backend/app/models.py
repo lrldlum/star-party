@@ -247,6 +247,9 @@ class Party(Base):
     # Status before the party was closed, so an inactivity reopen puts it back.
     # Null on rows closed before this column existed.
     status_before_close: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Host-controlled public watch link. Hash is for lookup; the token is kept so the host can copy it again.
+    spectator_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    spectator_token: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class Nomination(Base):
