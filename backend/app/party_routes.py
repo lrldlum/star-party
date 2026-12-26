@@ -157,7 +157,16 @@ def _access_fields(body) -> dict:
         "export_policy", "tie_break", "session_starts_at", "session_ends_at", "remote_control",
         "max_spectators", "waitlist_enabled", "cohost_can_approve",
     )
-    return {key: getattr(body, key) for key in keys if getattr(body, key, None) is not None}
+    fields = {key: getattr(body, key) for key in keys if getattr(body, key, None) is not None}
+    # Explicit null clears a scheduled start or end. Omitting the key leaves it alone.
+    for key in ("session_starts_at", "session_ends_at"):
+        if key in body.model_fields_set:
+            fields[key] = getattr(body, key)
+    return fields
+
+
+class RsvpBody(BaseModel):
+    going: bool | None = None
 
 
 class LocationBody(BaseModel):
@@ -414,6 +423,8 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
     db = session()
     try:
         viewer = _viewer(db, request, required=False)
+        from .club_alerts import maybe_dispatch_club_alerts
+        maybe_dispatch_club_alerts(db)
         if status == "active":
             if viewer is None:
                 return {"parties": []}
@@ -484,6 +495,8 @@ def discover(request: Request, response: Response, view: Literal["discover", "re
         raise HTTPException(status_code=422, detail="Select a supported distance band.")
     response.headers["Cache-Control"] = "private, no-store"
     with session() as db:
+        from .club_alerts import maybe_dispatch_club_alerts
+        maybe_dispatch_club_alerts(db)
         return discover_parties(db, _viewer(db, request), view, within, visibility, matching)
 
 
@@ -813,6 +826,9 @@ def join_now(party_id: int, request: Request, body: JoinAccessBody | None = None
         if before is None and not pending and viewer.id != party.host_user_id:
             db.add(PartyMessage(party_id=party.id, user_id=None, kind="system", body=f"{viewer.display_name} joined the party."))
             db.commit()
+        if pending and (before is None or (before.join_status or "") != "pending"):
+            from .club_alerts import notify_join_request
+            notify_join_request(db, party, viewer)
         out = {"party_id": party.id, "user_id": viewer.id, "joined_at": member.joined_at.isoformat(),
                "status": member.join_status or "active", "role": member.role or "contributor"}
         event = _members_event(db, party)
@@ -821,6 +837,25 @@ def join_now(party_id: int, request: Request, body: JoinAccessBody | None = None
         _publish_since(db, party, since)
     hub.publish(party_id, event)
     return out
+
+
+@router.post("/api/parties/{party_id}/rsvp")
+def rsvp_party(party_id: int, request: Request, body: RsvpBody | None = None):
+    from .party_rsvp import set_rsvp
+
+    body = body or RsvpBody()
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        try:
+            return set_rsvp(db, party, viewer, going=body.going)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        db.close()
 
 
 @router.patch("/api/parties/{party_id}/access")

@@ -672,6 +672,12 @@ def _can_approve(party: Party, role: str | None) -> bool:
     return role == "co-host" and getattr(party, "cohost_can_approve", True) is not False
 
 
+def _rsvp_fields(db: Session, party: Party, viewer: User | None) -> dict:
+    from .party_rsvp import rsvp_payload
+
+    return rsvp_payload(db, party, viewer)
+
+
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     from .models import PartyMember
     from .party_access import (
@@ -752,7 +758,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "discovery_radius_miles": party.discovery_radius_miles,
         "tie_break": terms["tie_break"],
         "session": terms["session"],
+        "session_starts_at": terms["session"]["starts_at"],
+        "session_ends_at": terms["session"]["ends_at"],
         "terms": terms,
+        **_rsvp_fields(db, party, viewer),
         "access": access_summary(db, party, with_profiles=_can_approve(party, role)),
         "remote_control": False,
         "asiair": "read-only",

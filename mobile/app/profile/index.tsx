@@ -12,6 +12,7 @@ import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { presentDrives } from "../../src/asiair/sessionPick";
 import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
 import { BortleEditor } from "../../src/BortleEditor";
+import { NotificationPrefs } from "../../src/NotificationPrefs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 
@@ -87,6 +88,7 @@ function Profile() {
         </View>
       ) : null}
       {me ? <BortleEditor user={me} onChange={(u) => setMe({ ...u, name: u.display_name || me.name })} /> : null}
+      {me ? <NotificationPrefs /> : null}
       <View style={s.head}>
         <Text style={s.section}>Rigs{rigs.length ? ` · ${rigs.length}` : ""}</Text>
         <Pressable style={[s.add, rigs.length > 0 && s.addGhost]} onPress={() => router.push("/profile/rig")} accessibilityRole="button" testID="profile-new-rig">

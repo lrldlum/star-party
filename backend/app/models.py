@@ -33,6 +33,10 @@ class User(Base):
     sqm_device: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
     bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Push preference toggles. Null on older rows means on.
+    notify_join_requests: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notify_party_reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notify_stalled_rigs: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -194,6 +198,18 @@ class PushToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PushDispatch(Base):
+    """One sent club-night alert. The unique key stops a reminder or stall from firing twice."""
+
+    __tablename__ = "push_dispatches"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "dedupe_key"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Party(Base):
     __tablename__ = "parties"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -340,6 +356,17 @@ class PartyMember(Base):
     join_status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
     # Older per-member goals. New goals live on rig_filter_goals, one row per rig.
     filter_goals: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PartyRsvp(Base):
+    """A signed-in person saying they plan to attend a scheduled club night."""
+
+    __tablename__ = "party_rsvps"
+    __table_args__ = (UniqueConstraint("party_id", "user_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class RigFilterGoal(Base):

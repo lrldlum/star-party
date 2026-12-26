@@ -234,6 +234,12 @@ class PushBody(BaseModel):
     platform: str = "unknown"
 
 
+class NotificationPrefsBody(BaseModel):
+    join_requests: bool | None = None
+    party_reminders: bool | None = None
+    stalled_rigs: bool | None = None
+
+
 def _cookie(response: Response, token: str) -> None:
     response.set_cookie("st_session", token, httponly=True, samesite="lax", max_age=30 * 86400, path="/")
 
@@ -683,14 +689,44 @@ def register_push(body: PushBody, request: Request):
     db = session()
     try:
         user = resolve_user(db, request)
-        existing = db.scalar(select(PushToken).where(PushToken.token == body.token))
+        token = (body.token or "").strip()
+        if not token:
+            raise HTTPException(status_code=400, detail="Push token is required.")
+        existing = db.scalar(select(PushToken).where(PushToken.token == token[:255]))
         if existing is None:
-            db.add(PushToken(user_id=user.id, token=body.token[:255], platform=body.platform[:20]))
+            db.add(PushToken(user_id=user.id, token=token[:255], platform=(body.platform or "unknown")[:20]))
         else:
             existing.user_id = user.id
-            existing.platform = body.platform[:20]
+            existing.platform = (body.platform or "unknown")[:20]
         db.commit()
         return {"ok": True}
+    finally:
+        db.close()
+
+
+@app.get("/api/me/notification-prefs")
+def get_notification_prefs(request: Request):
+    from .push import notification_prefs
+
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        return {"prefs": notification_prefs(user)}
+    finally:
+        db.close()
+
+
+@app.patch("/api/me/notification-prefs")
+def patch_notification_prefs(body: NotificationPrefsBody, request: Request):
+    from .push import apply_notification_prefs, notification_prefs
+
+    db = session()
+    try:
+        user = resolve_user(db, request)
+        apply_notification_prefs(user, body.model_dump())
+        db.commit()
+        db.refresh(user)
+        return {"prefs": notification_prefs(user)}
     finally:
         db.close()
 

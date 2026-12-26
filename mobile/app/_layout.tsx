@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { getServer, setServer, isSameOriginWeb } from "../src/api";
+import { getServer, setServer, isSameOriginWeb, getToken } from "../src/api";
 import { BackButton, ROOT_ROUTES, backFallback } from "../src/BackButton";
 import { diag } from "../src/diag";
 import { ReconnectChip } from "../src/ReconnectBanner";
@@ -19,6 +19,7 @@ import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
 import { HEADER_RIGHT_INSET } from "../src/safeArea";
+import { registerPushNotifications } from "../src/pushNotifications";
 
 const INTER_FONTS = {
   "Inter-Regular": require("../assets/fonts/Inter-Regular.ttf"),
@@ -39,6 +40,7 @@ export default function RootLayout() {
     // On launch: if the saved server no longer answers, switch to the one the stable config file names.
     // Served by the backend itself (unified web): nothing to hop to.
     if (!isSameOriginWeb()) void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
+    void getToken().then((token) => { if (token) void registerPushNotifications(); }).catch(() => {});
     if (Platform.OS === "web") {
       try {
         const doc = (globalThis as any).document;

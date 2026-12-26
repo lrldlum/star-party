@@ -5,7 +5,7 @@ import { StarboardJoin } from "../../src/StarboardJoin";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { listJoinable, partyTitle, type PartySummary } from "../../src/parties";
+import { listJoinable, partyTitle, rsvpParty, type PartySummary } from "../../src/parties";
 import { api } from "../../src/api";
 import { TermsCard } from "../../src/phase2/cards";
 import { PhonePartyCard, type PhoneParty } from "../../src/PhonePartyCard";
@@ -100,6 +100,13 @@ function JoinParty() {
           mine={!!p.is_member}
           onPrimary={() => joinDirect(p.id)}
           onView={() => open(p.id)}
+          onRsvp={() => {
+            void rsvpParty(p.id).then(() => {
+              api("/api/parties/discover?view=discover").then((body) => {
+                setList(((body.parties || []) as PhoneParty[]).filter((party) => !party.is_member));
+              }).catch(() => {});
+            }).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP."));
+          }}
           testID={`joinable-${p.id}`}
         />
       ))}

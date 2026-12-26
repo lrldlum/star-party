@@ -7,6 +7,7 @@ import { partyPhase } from "./partyUtils";
 import { font } from "./theme";
 import { cardArt, cardArtKey } from "./v5/art";
 import { phone, phoneType } from "./phoneTokens";
+import { formatStartsAt, sessionStartIso } from "./partySchedule";
 
 export type PhoneParty = PartySummary & {
   distance_band_miles?: number | null;
@@ -34,12 +35,13 @@ export function partyAction(party: PhoneParty, mine: boolean) {
 }
 
 export function PhonePartyCard({
-  party, mine, onPrimary, onView, testID,
+  party, mine, onPrimary, onView, onRsvp, testID,
 }: {
   party: PhoneParty;
   mine: boolean;
   onPrimary: () => void;
   onView: () => void;
+  onRsvp?: () => void;
   testID?: string;
 }) {
   const title = partyTitle(party);
@@ -55,6 +57,8 @@ export function PhonePartyCard({
   const distance = party.distance_band_miles;
   const distanceLabel = distance == null ? null : distance > 500 ? "500+ mi" : `Within ${distance} mi`;
   const compatibleLabel = party.compatible == null ? null : party.compatible ? "Compatible framing" : "Framing differs";
+  const starts = formatStartsAt(sessionStartIso(party));
+  const rsvps = party.rsvp_count ?? 0;
 
   return (
     <View style={styles.card} testID={testID ?? `party-card-${party.id}`}>
@@ -68,7 +72,8 @@ export function PhonePartyCard({
       <View style={styles.body}>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.meta}>{target || "Target pending"} · Host {party.host?.display_name ?? "Unknown"}</Text>
-        <Text style={styles.meta}>{rigs} active {rigs === 1 ? "rig" : "rigs"} · {members} {members === 1 ? "participant" : "participants"}</Text>
+        {starts ? <Text style={styles.meta} testID={`${testID ?? `party-card-${party.id}`}-starts`}>{starts}</Text> : null}
+        <Text style={styles.meta}>{rigs} active {rigs === 1 ? "rig" : "rigs"} · {members} {members === 1 ? "participant" : "participants"} · {rsvps} RSVP{rsvps === 1 ? "" : "s"}</Text>
         {distanceLabel || compatibleLabel ? (
           <Text style={styles.meta}>{[distanceLabel, compatibleLabel].filter(Boolean).join(" · ")}</Text>
         ) : null}
@@ -85,6 +90,11 @@ export function PhonePartyCard({
           <Pressable style={styles.secondary} onPress={onView} accessibilityRole="button" accessibilityLabel="View" testID={`${testID ?? `party-card-${party.id}`}-view`}>
             <Text style={styles.secondaryText}>View</Text>
           </Pressable>
+          {onRsvp ? (
+            <Pressable style={styles.secondary} onPress={onRsvp} accessibilityRole="button" accessibilityLabel={party.my_rsvp ? "Cancel RSVP" : "RSVP"} testID={`${testID ?? `party-card-${party.id}`}-rsvp`}>
+              <Text style={styles.secondaryText}>{party.my_rsvp ? "Going" : "RSVP"}</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </View>
