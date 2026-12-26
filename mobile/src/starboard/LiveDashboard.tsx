@@ -56,8 +56,7 @@ export function LiveDashboard({
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
   gear, more, stackHint, plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
-  targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER,
-  gear, more, stackHint, scores,
+  targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER, scores,
 }: {
   view: DashboardView;
   loading: boolean;
