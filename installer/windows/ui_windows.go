@@ -19,6 +19,7 @@ type ui struct {
 	status syscall.Handle
 	detail syscall.Handle
 	bar    syscall.Handle
+	footer syscall.Handle
 	mu     sync.Mutex
 	failed string
 }
@@ -142,7 +143,7 @@ func (u *ui) loop() {
 		uintptr(unsafe.Pointer(title)),
 		uintptr(wsOverlappedWindow&^0x00040000&^0x00010000), // no maximize/minimize resize
 		uintptr(cwUseDefault), uintptr(cwUseDefault),
-		500, 230,
+		540, 270,
 		0, 0, instance, 0,
 	)
 	u.hwnd = syscall.Handle(hwnd)
@@ -165,22 +166,24 @@ func (u *ui) loop() {
 	if icon != 0 && u.badge != 0 {
 		procSendMessage.Call(uintptr(u.badge), stmSetIcon, icon, 0)
 	}
-	u.status = createChild(statusClass, "Connecting…", 64, 20, 400, 24, u.hwnd)
-	u.detail = createChild(statusClass, "", 64, 50, 400, 24, u.hwnd)
+	u.status = createChild(statusClass, "Connecting…", 64, 20, 440, 24, u.hwnd)
+	u.detail = createChild(statusClass, "", 64, 50, 440, 24, u.hwnd)
 	barClass, _ := syscall.UTF16PtrFromString("msctls_progress32")
 	bar, _, _ := procCreateWindowEx.Call(
 		0,
 		uintptr(unsafe.Pointer(barClass)),
 		0,
 		uintptr(wsChild|wsVisible),
-		20, 100, 450, 22,
+		20, 100, 490, 22,
 		uintptr(u.hwnd), 0, instance, 0,
 	)
 	u.bar = syscall.Handle(bar)
 	procSendMessage.Call(uintptr(u.bar), pbmSetRange32, 0, 1000)
+	u.footer = createChild(statusClass, aboutFooter, 20, 140, 490, 36, u.hwnd)
 	font, _, _ := procGetStockObject.Call(defaultGuiFont)
 	procSendMessage.Call(uintptr(u.status), wmSetFont, font, 1)
 	procSendMessage.Call(uintptr(u.detail), wmSetFont, font, 1)
+	procSendMessage.Call(uintptr(u.footer), wmSetFont, font, 1)
 	procShowWindow.Call(uintptr(u.hwnd), swShow)
 	procUpdateWindow.Call(uintptr(u.hwnd))
 	var m msg

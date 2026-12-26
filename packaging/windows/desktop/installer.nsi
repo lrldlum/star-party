@@ -80,8 +80,9 @@ VIProductVersion "${APPVERSION}"
 VIFileVersion "${APPVERSION}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME}"
-VIAddVersionKey "CompanyName" "Star Party"
-VIAddVersionKey "LegalCopyright" "Star Party"
+VIAddVersionKey "CompanyName" "Polaroy Technologies LLC"
+VIAddVersionKey "LegalCopyright" "© 2026 Polaroy Technologies LLC"
+VIAddVersionKey "Comments" "https://polaroytech.com  info@polaroytech.com"
 VIAddVersionKey "FileVersion" "${APPVERSION}"
 
 Section "Install"
@@ -114,7 +115,10 @@ Section "Install"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${APPVERSION}"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\starparty.ico"
-  WriteRegStr HKCU "${UNKEY}" "Publisher" "Star Party"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Polaroy Technologies LLC"
+  WriteRegStr HKCU "${UNKEY}" "URLInfoAbout" "https://polaroytech.com"
+  WriteRegStr HKCU "${UNKEY}" "HelpLink" "https://polaroytech.com"
+  WriteRegStr HKCU "${UNKEY}" "Contact" "info@polaroytech.com"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
 SectionEnd

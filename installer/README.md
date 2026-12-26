@@ -96,6 +96,10 @@ Default manifest (when `--url` is not set):
 
 ## Icons
 
+Publisher metadata for the stub is **Polaroy Technologies LLC**, copyright
+`© 2026 Polaroy Technologies LLC`, website `https://polaroytech.com`, contact
+`info@polaroytech.com`.
+
 The web-installer stub uses the frames-and-star installer icons
 (`starparty_installer.ico`, `starparty_installer.icns`,
 `starparty_installer_icon.png`). Shortcuts for the installed desktop app use

@@ -91,6 +91,16 @@ cat > "$APP/Contents/Info.plist" << EOF
   </array>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>© 2026 Polaroy Technologies LLC</string>
+  <key>CFBundleGetInfoString</key>
+  <string>Star Party Setup, © 2026 Polaroy Technologies LLC</string>
+  <key>PolaroyPublisher</key>
+  <string>Polaroy Technologies LLC</string>
+  <key>PolaroyWebsite</key>
+  <string>https://polaroytech.com</string>
+  <key>PolaroyContact</key>
+  <string>info@polaroytech.com</string>
 </dict>
 </plist>
 EOF

@@ -333,8 +333,26 @@ def test_icon_single_source_and_packaging_hooks() -> None:
     mac_setup = (ROOT / "installer" / "macos" / "build_setup_app.sh").read_text(encoding="utf-8")
     assert "starparty_installer.icns" in mac_setup
     assert "CFBundleIconFile" in mac_setup
+    assert "NSHumanReadableCopyright" in mac_setup
+    assert "© 2026 Polaroy Technologies LLC" in mac_setup
+    assert "Polaroy Technologies LLC" in mac_setup
+    assert "https://polaroytech.com" in mac_setup
+    assert "info@polaroytech.com" in mac_setup
     mac_build = (ROOT / "packaging" / "mac" / "desktop" / "build_app.sh").read_text(encoding="utf-8")
     assert "starparty_app.icns" in mac_build
+    versioninfo = (ROOT / "installer" / "windows" / "versioninfo.json").read_text(encoding="utf-8")
+    assert '"CompanyName": "Polaroy Technologies LLC"' in versioninfo
+    assert '"LegalCopyright": "© 2026 Polaroy Technologies LLC"' in versioninfo
+    assert "https://polaroytech.com" in versioninfo
+    assert "info@polaroytech.com" in versioninfo
+    nsi = (ROOT / "packaging" / "windows" / "desktop" / "installer.nsi").read_text(encoding="utf-8")
+    nsi_client = (ROOT / "packaging" / "windows" / "desktop" / "installer-client.nsi").read_text(encoding="utf-8")
+    for text in (nsi, nsi_client):
+        assert 'CompanyName" "Polaroy Technologies LLC"' in text
+        assert 'LegalCopyright" "© 2026 Polaroy Technologies LLC"' in text
+        assert 'Publisher" "Polaroy Technologies LLC"' in text
+    ui = (ROOT / "installer" / "windows" / "ui_windows.go").read_text(encoding="utf-8")
+    assert "aboutFooter" in ui
 
 
 def test_build_script_produces_windows_exe_and_mac_app() -> None:
@@ -348,7 +366,14 @@ def test_build_script_produces_windows_exe_and_mac_app() -> None:
     assert (app / "Contents" / "Info.plist").is_file()
     plist = (app / "Contents" / "Info.plist").read_text(encoding="utf-8")
     assert "starparty_installer.icns" in plist
+    assert "NSHumanReadableCopyright" in plist
+    assert "© 2026 Polaroy Technologies LLC" in plist
+    assert "Polaroy Technologies LLC" in plist
+    assert "https://polaroytech.com" in plist
+    assert "info@polaroytech.com" in plist
     assert (app / "Contents" / "Resources" / "starparty_installer.icns").is_file()
+    exe_bytes = exe.read_bytes()
+    assert "Polaroy Technologies LLC".encode("utf-16le") in exe_bytes or b"Polaroy Technologies LLC" in exe_bytes
     assert (ROOT / "installer" / "dist" / "windows" / "starparty_installer.ico").is_file()
     assert (ROOT / "installer" / "dist" / "windows" / "starparty_app.ico").is_file()
     assert (app / "Contents" / "MacOS" / "StarPartySetup").is_file()

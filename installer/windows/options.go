@@ -12,6 +12,11 @@ const (
 	defaultBase           = "https://app.polaroystarparty.com"
 	defaultGitHubManifest = "https://github.com/lrldlum/star-party/releases/latest/download/latest.json"
 	userAgent             = "StarPartyWebSetup/1.0"
+	publisherName         = "Polaroy Technologies LLC"
+	copyrightNotice       = "© 2026 Polaroy Technologies LLC"
+	publisherWebsite      = "https://polaroytech.com"
+	publisherContact      = "info@polaroytech.com"
+	aboutFooter           = copyrightNotice + "  ·  " + publisherWebsite + "  ·  " + publisherContact
 )
 
 type options struct {

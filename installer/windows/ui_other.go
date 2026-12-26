@@ -12,6 +12,11 @@ type ui struct {
 }
 
 func newUI(opts options) *ui {
+	if !opts.silent {
+		fmt.Println(appName + " Setup")
+		fmt.Println("Publisher: " + publisherName)
+		fmt.Println(aboutFooter)
+	}
 	return &ui{silent: opts.silent}
 }
 

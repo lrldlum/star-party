@@ -74,19 +74,22 @@ if [ -n "$MANIFEST_URL" ]; then
 fi
 
 echo "Building Windows web-installer…"
-RSRC="$(command -v rsrc || true)"
-if [ -z "$RSRC" ] && [ -x "$(go env GOPATH)/bin/rsrc" ]; then
-  RSRC="$(go env GOPATH)/bin/rsrc"
+# One .syso carries both the installer icon and CompanyName/LegalCopyright.
+# Linking rsrc and goversioninfo together produces two .rsrc sections.
+GOVERSIONINFO="$(command -v goversioninfo || true)"
+if [ -z "$GOVERSIONINFO" ] && [ -x "$(go env GOPATH)/bin/goversioninfo" ]; then
+  GOVERSIONINFO="$(go env GOPATH)/bin/goversioninfo"
 fi
-if [ -z "$RSRC" ]; then
-  GOBIN="$(go env GOPATH)/bin" go install github.com/akavel/rsrc@v0.10.2
-  RSRC="$(go env GOPATH)/bin/rsrc"
+if [ -z "$GOVERSIONINFO" ]; then
+  GOBIN="$(go env GOPATH)/bin" go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.1
+  GOVERSIONINFO="$(go env GOPATH)/bin/goversioninfo"
 fi
 (
   cd "$WIN_SRC"
-  "$RSRC" -ico "$INSTALLER_ICO" -arch amd64 -o rsrc_windows_amd64.syso
+  rm -f ./*.syso
+  "$GOVERSIONINFO" -64 -icon "$INSTALLER_ICO" -o versioninfo_windows_amd64.syso versioninfo.json
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS -H windowsgui" -o "$DIST/windows/StarPartyWebSetup.exe" .
-  rm -f rsrc_windows_amd64.syso
+  rm -f versioninfo_windows_amd64.syso rsrc_windows_amd64.syso
   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$DIST/starparty-websetup" .
 )
 cp -f "$INSTALLER_ICO" "$DIST/windows/starparty_installer.ico"

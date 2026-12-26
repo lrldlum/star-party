@@ -27,6 +27,11 @@ from typing import Callable
 from urllib.parse import urljoin, urlparse
 
 APP_NAME = "Star Party"
+PUBLISHER = "Polaroy Technologies LLC"
+COPYRIGHT = "© 2026 Polaroy Technologies LLC"
+PUBLISHER_WEBSITE = "https://polaroytech.com"
+PUBLISHER_CONTACT = "info@polaroytech.com"
+ABOUT_FOOTER = f"{COPYRIGHT}  ·  {PUBLISHER_WEBSITE}  ·  {PUBLISHER_CONTACT}"
 DEFAULT_BASE = "https://app.polaroystarparty.com"
 DEFAULT_GITHUB_MANIFEST = (
     "https://github.com/lrldlum/star-party/releases/latest/download/latest.json"
@@ -627,6 +632,12 @@ def run_setup(options: Options, progress: ProgressFn | None = None) -> Path:
             shutil.rmtree(cache, ignore_errors=True)
 
 
+def print_about() -> None:
+    print(f"{APP_NAME} Setup")
+    print(f"Publisher: {PUBLISHER}")
+    print(ABOUT_FOOTER)
+
+
 def console_progress(progress: Progress) -> None:
     if progress.stage == "download" and progress.bytes_total:
         pct = int(progress.fraction * 100)
@@ -644,7 +655,11 @@ def console_progress(progress: Progress) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> Options:
-    parser = argparse.ArgumentParser(description="Download, verify, install, and launch Star Party.")
+    parser = argparse.ArgumentParser(
+        description="Download, verify, install, and launch Star Party.",
+        epilog=f"{PUBLISHER}. {ABOUT_FOOTER}",
+    )
+    parser.add_argument("--about", action="store_true", help="Show publisher and copyright information.")
     parser.add_argument("--channel", default=os.environ.get("STARPARTY_CHANNEL", "stable"))
     parser.add_argument("--url", default="", help="Manifest URL. Skips production defaults.")
     parser.add_argument("--silent", action="store_true")
@@ -656,6 +671,9 @@ def parse_args(argv: list[str] | None = None) -> Options:
     parser.add_argument("--no-github-fallback", action="store_true")
     parser.add_argument("--cache-dir", default="")
     args = parser.parse_args(argv)
+    if args.about:
+        print_about()
+        raise SystemExit(0)
     return Options(
         channel=args.channel,
         url=args.url,
@@ -672,6 +690,8 @@ def parse_args(argv: list[str] | None = None) -> Options:
 
 def main(argv: list[str] | None = None) -> int:
     options = parse_args(argv)
+    if not options.silent:
+        print_about()
     progress = None if options.silent else console_progress
     try:
         run_setup(options, progress=progress)
