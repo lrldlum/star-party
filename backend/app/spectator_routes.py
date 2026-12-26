@@ -17,6 +17,7 @@ from .spectator import (
     preview_file,
     public_payload,
     revoke_link,
+    rotate_link,
 )
 
 router = APIRouter()
@@ -76,6 +77,19 @@ def delete_spectator_link(party_id: int, request: Request):
         revoke_link(party)
         db.commit()
         return {"enabled": False}
+    finally:
+        db.close()
+
+
+@router.post("/api/parties/{party_id}/spectator-link/rotate")
+def rotate_spectator_link(party_id: int, request: Request):
+    db = session()
+    try:
+        party = _require_host(db, request, party_id)
+        rotate_link(party)
+        db.commit()
+        db.refresh(party)
+        return host_status(party, _base_url(request))
     finally:
         db.close()
 

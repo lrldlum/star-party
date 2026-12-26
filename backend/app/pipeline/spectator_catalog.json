@@ -1,0 +1,3287 @@
+{
+  "source": "bundled deep_sky.json.gz",
+  "objects": [
+    {
+      "id": "M1",
+      "aliases": [
+        "NGC 1952",
+        "LBN 833",
+        "Crab Nebula",
+        "CRAB NEB",
+        "Crab",
+        "Tau A",
+        "Taurus A"
+      ],
+      "name": "Crab Nebula",
+      "type": "supernova remnant",
+      "constellation": "Tau",
+      "distance_ly": 6500
+    },
+    {
+      "id": "M10",
+      "aliases": [
+        "NGC 6254"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Oph",
+      "distance_ly": 14300
+    },
+    {
+      "id": "M100",
+      "aliases": [
+        "NGC 4321"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": 55000000
+    },
+    {
+      "id": "M101",
+      "aliases": [
+        "NGC 5457",
+        "Pinwheel",
+        "Pinwheel Galaxy"
+      ],
+      "name": "Pinwheel",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": 21000000
+    },
+    {
+      "id": "M102",
+      "aliases": [
+        "NGC 5866"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Dra",
+      "distance_ly": 50000000
+    },
+    {
+      "id": "M103",
+      "aliases": [
+        "NGC 581"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Cas",
+      "distance_ly": null
+    },
+    {
+      "id": "M104",
+      "aliases": [
+        "NGC 4594",
+        "Sombrero Galaxy",
+        "Sombrero"
+      ],
+      "name": "Sombrero Galaxy",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 31000000
+    },
+    {
+      "id": "M105",
+      "aliases": [
+        "NGC 3379"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Leo",
+      "distance_ly": 32000000
+    },
+    {
+      "id": "M106",
+      "aliases": [
+        "NGC 4258"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": 23500000
+    },
+    {
+      "id": "M107",
+      "aliases": [
+        "NGC 6171"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Oph",
+      "distance_ly": 20900
+    },
+    {
+      "id": "M108",
+      "aliases": [
+        "NGC 3556"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": 46000000
+    },
+    {
+      "id": "M109",
+      "aliases": [
+        "NGC 3992"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": 83500000
+    },
+    {
+      "id": "M11",
+      "aliases": [
+        "NGC 6705",
+        "Amas de l'Ecu de Sobieski",
+        "Wild Duck Cluster"
+      ],
+      "name": "Amas de l'Ecu de Sobieski",
+      "type": "open cluster",
+      "constellation": "Sct",
+      "distance_ly": 6200
+    },
+    {
+      "id": "M110",
+      "aliases": [
+        "NGC 205"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "And",
+      "distance_ly": 2690000
+    },
+    {
+      "id": "M12",
+      "aliases": [
+        "NGC 6218"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Oph",
+      "distance_ly": 15700
+    },
+    {
+      "id": "M13",
+      "aliases": [
+        "NGC 6205",
+        "Hercules Globular Cluster",
+        "Hercules Globular"
+      ],
+      "name": "Hercules Globular Cluster",
+      "type": "globular cluster",
+      "constellation": "Her",
+      "distance_ly": 22200
+    },
+    {
+      "id": "M14",
+      "aliases": [
+        "NGC 6402"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Oph",
+      "distance_ly": 30300
+    },
+    {
+      "id": "M15",
+      "aliases": [
+        "NGC 7078"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Peg",
+      "distance_ly": 33600
+    },
+    {
+      "id": "M16",
+      "aliases": [
+        "NGC 6611",
+        "LBN 67",
+        "IC 4703",
+        "Eagle Nebula",
+        "Star Queen",
+        "Pillars of Creation"
+      ],
+      "name": "Eagle Nebula",
+      "type": "nebula",
+      "constellation": "Se2",
+      "distance_ly": 7000
+    },
+    {
+      "id": "M17",
+      "aliases": [
+        "NGC 6618",
+        "LBN 60",
+        "Checkmark Nebula",
+        "Lobster Nebula",
+        "Swan Nebula",
+        "omega Nebula",
+        "NGC 6618 Horseshoe",
+        "Omega Nebula"
+      ],
+      "name": "Checkmark Nebula",
+      "type": "nebula",
+      "constellation": "Sgr",
+      "distance_ly": 5500
+    },
+    {
+      "id": "M18",
+      "aliases": [
+        "NGC 6613"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "M19",
+      "aliases": [
+        "NGC 6273"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Oph",
+      "distance_ly": 28700
+    },
+    {
+      "id": "M2",
+      "aliases": [
+        "NGC 7089"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Aqr",
+      "distance_ly": 37500
+    },
+    {
+      "id": "M20",
+      "aliases": [
+        "NGC 6514",
+        "LBN 27",
+        "Trifid Nebula"
+      ],
+      "name": "Trifid Nebula",
+      "type": "nebula",
+      "constellation": "Sgr",
+      "distance_ly": 4100
+    },
+    {
+      "id": "M21",
+      "aliases": [
+        "NGC 6531"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "M22",
+      "aliases": [
+        "NGC 6656"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sgr",
+      "distance_ly": 10600
+    },
+    {
+      "id": "M23",
+      "aliases": [
+        "NGC 6494"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "M24",
+      "aliases": [
+        "IC 4715",
+        "Small Sgr Star Cloud"
+      ],
+      "name": "Small Sgr Star Cloud",
+      "type": "association",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "M25",
+      "aliases": [
+        "IC 4725"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "M26",
+      "aliases": [
+        "NGC 6694"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Sct",
+      "distance_ly": null
+    },
+    {
+      "id": "M27",
+      "aliases": [
+        "NGC 6853",
+        "Dumbbell Nebula",
+        "Diabolo Nebula"
+      ],
+      "name": "Dumbbell Nebula",
+      "type": "planetary nebula",
+      "constellation": "Vul",
+      "distance_ly": 1360
+    },
+    {
+      "id": "M28",
+      "aliases": [
+        "NGC 6626"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sgr",
+      "distance_ly": 17900
+    },
+    {
+      "id": "M29",
+      "aliases": [
+        "NGC 6913"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "M3",
+      "aliases": [
+        "NGC 5272"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "CVn",
+      "distance_ly": 33900
+    },
+    {
+      "id": "M30",
+      "aliases": [
+        "NGC 7099"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Cap",
+      "distance_ly": 26100
+    },
+    {
+      "id": "M31",
+      "aliases": [
+        "NGC 224",
+        "Andromeda Galaxy",
+        "And Nebula",
+        "Andromeda",
+        "Andromeda Nebula"
+      ],
+      "name": "Andromeda Galaxy",
+      "type": "galaxy",
+      "constellation": "And",
+      "distance_ly": 2500000
+    },
+    {
+      "id": "M32",
+      "aliases": [
+        "NGC 221"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "And",
+      "distance_ly": 2490000
+    },
+    {
+      "id": "M33",
+      "aliases": [
+        "NGC 598",
+        "Triangulum Galaxy",
+        "Triangulum Pinwheel"
+      ],
+      "name": "Triangulum Galaxy",
+      "type": "galaxy",
+      "constellation": "Tri",
+      "distance_ly": 2730000
+    },
+    {
+      "id": "M34",
+      "aliases": [
+        "NGC 1039"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Per",
+      "distance_ly": null
+    },
+    {
+      "id": "M35",
+      "aliases": [
+        "NGC 2168"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Gem",
+      "distance_ly": 2800
+    },
+    {
+      "id": "M36",
+      "aliases": [
+        "NGC 1960"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Aur",
+      "distance_ly": 4100
+    },
+    {
+      "id": "M37",
+      "aliases": [
+        "NGC 2099"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Aur",
+      "distance_ly": 4500
+    },
+    {
+      "id": "M38",
+      "aliases": [
+        "NGC 1912"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Aur",
+      "distance_ly": 4200
+    },
+    {
+      "id": "M39",
+      "aliases": [
+        "NGC 7092"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "M4",
+      "aliases": [
+        "NGC 6121"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sco",
+      "distance_ly": 7200
+    },
+    {
+      "id": "M40",
+      "aliases": [
+        "Winnecke 4"
+      ],
+      "name": "Winnecke 4",
+      "type": "object",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "M41",
+      "aliases": [
+        "NGC 2287"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "CMa",
+      "distance_ly": 2300
+    },
+    {
+      "id": "M42",
+      "aliases": [
+        "NGC 1976",
+        "LBN 974",
+        "Great Orion Nebula",
+        "Orion Nebula",
+        "Ori Nebula"
+      ],
+      "name": "Great Orion Nebula",
+      "type": "cluster with nebulosity",
+      "constellation": "Ori",
+      "distance_ly": 1344
+    },
+    {
+      "id": "M43",
+      "aliases": [
+        "NGC 1982",
+        "Mairan's Nebula"
+      ],
+      "name": "Mairan's Nebula",
+      "type": "nebula",
+      "constellation": "Ori",
+      "distance_ly": 1600
+    },
+    {
+      "id": "M44",
+      "aliases": [
+        "NGC 2632",
+        "Beehive",
+        "Praesepe Cluster",
+        "Praesepe"
+      ],
+      "name": "Beehive",
+      "type": "open cluster",
+      "constellation": "Cnc",
+      "distance_ly": 577
+    },
+    {
+      "id": "M45",
+      "aliases": [
+        "Melotte 22",
+        "Mel 22",
+        "Pleiades",
+        "Seven Sisters"
+      ],
+      "name": "Pleiades",
+      "type": "open cluster",
+      "constellation": "Tau",
+      "distance_ly": 444
+    },
+    {
+      "id": "M46",
+      "aliases": [
+        "NGC 2437"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Pup",
+      "distance_ly": 5400
+    },
+    {
+      "id": "M47",
+      "aliases": [
+        "NGC 2422"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Pup",
+      "distance_ly": 1600
+    },
+    {
+      "id": "M48",
+      "aliases": [
+        "NGC 2548"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Hya",
+      "distance_ly": null
+    },
+    {
+      "id": "M49",
+      "aliases": [
+        "NGC 4472"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 56000000
+    },
+    {
+      "id": "M5",
+      "aliases": [
+        "NGC 5904"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Se1",
+      "distance_ly": 24500
+    },
+    {
+      "id": "M50",
+      "aliases": [
+        "NGC 2323"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "M51",
+      "aliases": [
+        "NGC 5194",
+        "Whirlpool Galaxy",
+        "Question Mark Galaxy",
+        "Whirlpool"
+      ],
+      "name": "Whirlpool Galaxy",
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": 23000000
+    },
+    {
+      "id": "M52",
+      "aliases": [
+        "NGC 7654"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Cas",
+      "distance_ly": null
+    },
+    {
+      "id": "M53",
+      "aliases": [
+        "NGC 5024"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Com",
+      "distance_ly": 58000
+    },
+    {
+      "id": "M54",
+      "aliases": [
+        "NGC 6715"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sgr",
+      "distance_ly": 87400
+    },
+    {
+      "id": "M55",
+      "aliases": [
+        "NGC 6809"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sgr",
+      "distance_ly": 17600
+    },
+    {
+      "id": "M56",
+      "aliases": [
+        "NGC 6779"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Lyr",
+      "distance_ly": 32900
+    },
+    {
+      "id": "M57",
+      "aliases": [
+        "NGC 6720",
+        "Ring Nebula"
+      ],
+      "name": "Ring Nebula",
+      "type": "planetary nebula",
+      "constellation": "Lyr",
+      "distance_ly": 2300
+    },
+    {
+      "id": "M58",
+      "aliases": [
+        "NGC 4579"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 62000000
+    },
+    {
+      "id": "M59",
+      "aliases": [
+        "NGC 4621"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 60000000
+    },
+    {
+      "id": "M6",
+      "aliases": [
+        "NGC 6405",
+        "Butterfly Cluster"
+      ],
+      "name": "Butterfly Cluster",
+      "type": "open cluster",
+      "constellation": "Sco",
+      "distance_ly": 1600
+    },
+    {
+      "id": "M60",
+      "aliases": [
+        "NGC 4649"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 55000000
+    },
+    {
+      "id": "M61",
+      "aliases": [
+        "NGC 4303"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 52500000
+    },
+    {
+      "id": "M62",
+      "aliases": [
+        "NGC 6266"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Oph",
+      "distance_ly": 22500
+    },
+    {
+      "id": "M63",
+      "aliases": [
+        "NGC 5055",
+        "Sunflower Galaxy"
+      ],
+      "name": "Sunflower Galaxy",
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": 27000000
+    },
+    {
+      "id": "M64",
+      "aliases": [
+        "NGC 4826",
+        "Black Eye Galaxy",
+        "Evil Eye Galaxy"
+      ],
+      "name": "Black Eye Galaxy",
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": 17000000
+    },
+    {
+      "id": "M65",
+      "aliases": [
+        "NGC 3623"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Leo",
+      "distance_ly": 35000000
+    },
+    {
+      "id": "M66",
+      "aliases": [
+        "NGC 3627"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Leo",
+      "distance_ly": 36000000
+    },
+    {
+      "id": "M67",
+      "aliases": [
+        "NGC 2682"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Cnc",
+      "distance_ly": 2700
+    },
+    {
+      "id": "M68",
+      "aliases": [
+        "NGC 4590"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Hya",
+      "distance_ly": 33600
+    },
+    {
+      "id": "M69",
+      "aliases": [
+        "NGC 6637"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sgr",
+      "distance_ly": 29700
+    },
+    {
+      "id": "M7",
+      "aliases": [
+        "NGC 6475",
+        "Ptolemy's Cluster"
+      ],
+      "name": "Ptolemy's Cluster",
+      "type": "open cluster",
+      "constellation": "Sco",
+      "distance_ly": 980
+    },
+    {
+      "id": "M70",
+      "aliases": [
+        "NGC 6681"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sgr",
+      "distance_ly": 29400
+    },
+    {
+      "id": "M71",
+      "aliases": [
+        "NGC 6838"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sge",
+      "distance_ly": 13000
+    },
+    {
+      "id": "M72",
+      "aliases": [
+        "NGC 6981"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Aqr",
+      "distance_ly": 55400
+    },
+    {
+      "id": "M73",
+      "aliases": [
+        "NGC 6994"
+      ],
+      "name": null,
+      "type": "object",
+      "constellation": "Aqr",
+      "distance_ly": null
+    },
+    {
+      "id": "M74",
+      "aliases": [
+        "NGC 628"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Psc",
+      "distance_ly": 32000000
+    },
+    {
+      "id": "M75",
+      "aliases": [
+        "NGC 6864"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sgr",
+      "distance_ly": 67500
+    },
+    {
+      "id": "M76",
+      "aliases": [
+        "NGC 650",
+        "NGC 651",
+        "Barbell Nebula",
+        "Cork Nebula",
+        "Little Dumbbell Nebula"
+      ],
+      "name": "Barbell Nebula",
+      "type": "planetary nebula",
+      "constellation": "Per",
+      "distance_ly": 2500
+    },
+    {
+      "id": "M77",
+      "aliases": [
+        "NGC 1068"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Cet",
+      "distance_ly": 47000000
+    },
+    {
+      "id": "M78",
+      "aliases": [
+        "NGC 2068"
+      ],
+      "name": null,
+      "type": "reflection nebula",
+      "constellation": "Ori",
+      "distance_ly": 1600
+    },
+    {
+      "id": "M79",
+      "aliases": [
+        "NGC 1904"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Lep",
+      "distance_ly": 41000
+    },
+    {
+      "id": "M8",
+      "aliases": [
+        "NGC 6523",
+        "LBN 25",
+        "Lagoon Nebula",
+        "Lagoon"
+      ],
+      "name": "Lagoon Nebula",
+      "type": "nebula",
+      "constellation": "Sgr",
+      "distance_ly": 4100
+    },
+    {
+      "id": "M80",
+      "aliases": [
+        "NGC 6093"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Sco",
+      "distance_ly": 32600
+    },
+    {
+      "id": "M81",
+      "aliases": [
+        "NGC 3031",
+        "Bode's Galaxy"
+      ],
+      "name": "Bode's Galaxy",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": 11800000
+    },
+    {
+      "id": "M82",
+      "aliases": [
+        "NGC 3034",
+        "Cigar Galaxy",
+        "UMa A"
+      ],
+      "name": "Cigar Galaxy",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": 11400000
+    },
+    {
+      "id": "M83",
+      "aliases": [
+        "NGC 5236",
+        "Southern Pinwheel Galaxy"
+      ],
+      "name": "Southern Pinwheel Galaxy",
+      "type": "galaxy",
+      "constellation": "Hya",
+      "distance_ly": 15000000
+    },
+    {
+      "id": "M84",
+      "aliases": [
+        "NGC 4374"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 60000000
+    },
+    {
+      "id": "M85",
+      "aliases": [
+        "NGC 4382"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": 60000000
+    },
+    {
+      "id": "M86",
+      "aliases": [
+        "NGC 4406",
+        "FAUST V051"
+      ],
+      "name": "FAUST V051",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 52000000
+    },
+    {
+      "id": "M87",
+      "aliases": [
+        "NGC 4486",
+        "Virgo Galaxy",
+        "SMOKING GUN",
+        "Vir A",
+        "Virgo A"
+      ],
+      "name": "Virgo Galaxy",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 53500000
+    },
+    {
+      "id": "M88",
+      "aliases": [
+        "NGC 4501"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": 47000000
+    },
+    {
+      "id": "M89",
+      "aliases": [
+        "NGC 4552"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 50000000
+    },
+    {
+      "id": "M9",
+      "aliases": [
+        "NGC 6333"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Oph",
+      "distance_ly": 25800
+    },
+    {
+      "id": "M90",
+      "aliases": [
+        "NGC 4569"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": 59000000
+    },
+    {
+      "id": "M91",
+      "aliases": [
+        "NGC 4548"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": 63000000
+    },
+    {
+      "id": "M92",
+      "aliases": [
+        "NGC 6341"
+      ],
+      "name": null,
+      "type": "globular cluster",
+      "constellation": "Her",
+      "distance_ly": 26700
+    },
+    {
+      "id": "M93",
+      "aliases": [
+        "NGC 2447"
+      ],
+      "name": null,
+      "type": "open cluster",
+      "constellation": "Pup",
+      "distance_ly": null
+    },
+    {
+      "id": "M94",
+      "aliases": [
+        "NGC 4736"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": 16000000
+    },
+    {
+      "id": "M95",
+      "aliases": [
+        "NGC 3351"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Leo",
+      "distance_ly": 32600000
+    },
+    {
+      "id": "M96",
+      "aliases": [
+        "NGC 3368"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Leo",
+      "distance_ly": 31000000
+    },
+    {
+      "id": "M97",
+      "aliases": [
+        "NGC 3587",
+        "Owl Nebula"
+      ],
+      "name": "Owl Nebula",
+      "type": "planetary nebula",
+      "constellation": "UMa",
+      "distance_ly": 2030
+    },
+    {
+      "id": "M98",
+      "aliases": [
+        "NGC 4192"
+      ],
+      "name": null,
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": 44400000
+    },
+    {
+      "id": "M99",
+      "aliases": [
+        "NGC 4254",
+        "Coma Pinwheel",
+        "Virgo Cluster Pinwheel"
+      ],
+      "name": "Coma Pinwheel",
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": 45000000
+    },
+    {
+      "id": "ACO 1367",
+      "aliases": [
+        "Abell 1367",
+        "Leo Cluster"
+      ],
+      "name": "Leo Cluster",
+      "type": "galaxy cluster",
+      "constellation": "Leo",
+      "distance_ly": null
+    },
+    {
+      "id": "ACO 1656",
+      "aliases": [
+        "Abell 1656",
+        "Coma Cluster"
+      ],
+      "name": "Coma Cluster",
+      "type": "galaxy cluster",
+      "constellation": "Com",
+      "distance_ly": null
+    },
+    {
+      "id": "ACO 2151",
+      "aliases": [
+        "Abell 2151",
+        "Hercules Cluster"
+      ],
+      "name": "Hercules Cluster",
+      "type": "galaxy cluster",
+      "constellation": "Her",
+      "distance_ly": null
+    },
+    {
+      "id": "ACO 426",
+      "aliases": [
+        "Abell 426",
+        "Perseus Cluster"
+      ],
+      "name": "Perseus Cluster",
+      "type": "galaxy cluster",
+      "constellation": "Per",
+      "distance_ly": null
+    },
+    {
+      "id": "Abell 21",
+      "aliases": [
+        "Medusa Nebula"
+      ],
+      "name": "Medusa Nebula",
+      "type": "planetary nebula",
+      "constellation": "Gem",
+      "distance_ly": null
+    },
+    {
+      "id": "Coalsack Nebula",
+      "aliases": [
+        "Caldwell 99",
+        "C 99",
+        "Coalsack"
+      ],
+      "name": "Coalsack",
+      "type": "dark nebula",
+      "constellation": "Mus",
+      "distance_ly": null
+    },
+    {
+      "id": "Collinder 399",
+      "aliases": [
+        "Cr 399",
+        "Coathanger",
+        "Brocchi's Cluster"
+      ],
+      "name": "Coathanger",
+      "type": "cluster",
+      "constellation": "Vul",
+      "distance_ly": null
+    },
+    {
+      "id": "HCG 92",
+      "aliases": [
+        "Hickson 92",
+        "Stephan's Quintet",
+        "Stephans Quintet"
+      ],
+      "name": "Stephan's Quintet",
+      "type": "galaxy group",
+      "constellation": "Peg",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 1318",
+      "aliases": [
+        "gam Cyg"
+      ],
+      "name": "gam Cyg",
+      "type": "star",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 1365",
+      "aliases": [
+        "ZW II 108 Group"
+      ],
+      "name": "ZW II 108 Group",
+      "type": "galaxy group",
+      "constellation": "Equ",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 1396",
+      "aliases": [
+        "LBN 451",
+        "LBN 452",
+        "Sh2 131",
+        "Elephant's Trunk"
+      ],
+      "name": "Elephant's Trunk",
+      "type": "cluster with nebulosity",
+      "constellation": "Cep",
+      "distance_ly": 2400
+    },
+    {
+      "id": "IC 1396A",
+      "aliases": [
+        "Elephant Trunk Nebula",
+        "Elephant's Trunk"
+      ],
+      "name": "Elephant Trunk Nebula",
+      "type": "molecular cloud",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 1396E",
+      "aliases": [
+        "IC 1396 East"
+      ],
+      "name": "IC 1396 East",
+      "type": "object",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 1396N",
+      "aliases": [
+        "IC 1396 North"
+      ],
+      "name": "IC 1396 North",
+      "type": "object",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 1396W",
+      "aliases": [
+        "IC 1396 West"
+      ],
+      "name": "IC 1396 West",
+      "type": "object",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 1805",
+      "aliases": [
+        "LBN 654",
+        "Sh2 190",
+        "AFGL 333 Cloud",
+        "Heart Nebula",
+        "Heart"
+      ],
+      "name": "AFGL 333 Cloud",
+      "type": "cluster with nebulosity",
+      "constellation": "Cas",
+      "distance_ly": 7500
+    },
+    {
+      "id": "IC 1848",
+      "aliases": [
+        "LBN 667",
+        "Sh2 199",
+        "Soul Nebula",
+        "Soul"
+      ],
+      "name": "Soul Nebula",
+      "type": "cluster with nebulosity",
+      "constellation": "Cas",
+      "distance_ly": 7500
+    },
+    {
+      "id": "IC 1848A",
+      "aliases": [
+        "AFGL 4029 Cluster",
+        "SFO 14 IR Cluster",
+        "W 5 East"
+      ],
+      "name": "AFGL 4029 Cluster",
+      "type": "molecular cloud",
+      "constellation": "Cas",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 2087",
+      "aliases": [
+        "LBN 813",
+        "IC 2087 IR"
+      ],
+      "name": "IC 2087 IR",
+      "type": "nebula",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 2220",
+      "aliases": [
+        "Toby Jug Nebula"
+      ],
+      "name": "Toby Jug Nebula",
+      "type": "reflection nebula",
+      "constellation": "Car",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 2391",
+      "aliases": [
+        "C 85",
+        "Caldwell 85",
+        "omi Vel Cluster"
+      ],
+      "name": "omi Vel Cluster",
+      "type": "open cluster",
+      "constellation": "Vel",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 2431",
+      "aliases": [
+        "Browning"
+      ],
+      "name": "Browning",
+      "type": "galaxy group",
+      "constellation": "Cnc",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 2574",
+      "aliases": [
+        "Coddington's Nebula"
+      ],
+      "name": "Coddington's Nebula",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 2602",
+      "aliases": [
+        "C 102",
+        "Caldwell 102",
+        "tet Car Cluster",
+        "THETA CAR Cluster"
+      ],
+      "name": "tet Car Cluster",
+      "type": "open cluster",
+      "constellation": "Car",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 2944",
+      "aliases": [
+        "C 100",
+        "Caldwell 100",
+        "lam Cen Nebula"
+      ],
+      "name": "lam Cen Nebula",
+      "type": "cluster with nebulosity",
+      "constellation": "Cen",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 348",
+      "aliases": [
+        "LBN 758",
+        "omi Per Cloud",
+        "Gingrich 1"
+      ],
+      "name": "omi Per Cloud",
+      "type": "cluster with nebulosity",
+      "constellation": "Per",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 349",
+      "aliases": [
+        "Barnard's Merope Nebula"
+      ],
+      "name": "Barnard's Merope Nebula",
+      "type": "reflection nebula",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 405",
+      "aliases": [
+        "C 31",
+        "Caldwell 31",
+        "LBN 795",
+        "Flaming Star Nebula"
+      ],
+      "name": "Flaming Star Nebula",
+      "type": "nebula",
+      "constellation": "Aur",
+      "distance_ly": 1500
+    },
+    {
+      "id": "IC 410",
+      "aliases": [
+        "LBN 807",
+        "Tadpole Nebula",
+        "Tadpoles"
+      ],
+      "name": "Tadpole Nebula",
+      "type": "nebula",
+      "constellation": "Aur",
+      "distance_ly": 12000
+    },
+    {
+      "id": "IC 434",
+      "aliases": [
+        "LBN 953",
+        "Barnard 33",
+        "B 33",
+        "Orion B",
+        "Horsehead Nebula",
+        "Horsehead"
+      ],
+      "name": "Orion B",
+      "type": "nebula",
+      "constellation": "Ori",
+      "distance_ly": 1500
+    },
+    {
+      "id": "IC 443",
+      "aliases": [
+        "LBN 844",
+        "Gem A",
+        "Jellyfish Nebula"
+      ],
+      "name": "Gem A",
+      "type": "supernova remnant",
+      "constellation": "Gem",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 4604",
+      "aliases": [
+        "LBN 1111",
+        "rho Oph Nebula"
+      ],
+      "name": "rho Oph Nebula",
+      "type": "nebula",
+      "constellation": "Oph",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 4606",
+      "aliases": [
+        "Antares Nebula"
+      ],
+      "name": "Antares Nebula",
+      "type": "object",
+      "constellation": "Sco",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 4703",
+      "aliases": [
+        "Eagle Nebula",
+        "Star Queen"
+      ],
+      "name": "Eagle Nebula",
+      "type": "nebula",
+      "constellation": "Se2",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 5070",
+      "aliases": [
+        "LBN 350",
+        "Pelican Nebula",
+        "Pelican"
+      ],
+      "name": "Pelican Nebula",
+      "type": "nebula",
+      "constellation": "Cyg",
+      "distance_ly": 1800
+    },
+    {
+      "id": "IC 5146",
+      "aliases": [
+        "C 19",
+        "Caldwell 19",
+        "LBN 424",
+        "Cocoon Nebula"
+      ],
+      "name": "Cocoon Nebula",
+      "type": "cluster with nebulosity",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "IC 732N",
+      "aliases": [
+        "Z 127-051 N"
+      ],
+      "name": "Z 127-051 N",
+      "type": "galaxy",
+      "constellation": "Leo",
+      "distance_ly": null
+    },
+    {
+      "id": "Melotte 25",
+      "aliases": [
+        "Mel 25",
+        "Caldwell 41",
+        "C 41",
+        "Hyades"
+      ],
+      "name": "Hyades",
+      "type": "open cluster",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 104",
+      "aliases": [
+        "C 106",
+        "Caldwell 106",
+        "47 Tuc Cluster"
+      ],
+      "name": "47 Tuc Cluster",
+      "type": "globular cluster",
+      "constellation": "Tuc",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1049",
+      "aliases": [
+        "Fornax Dwarf Cluster 3",
+        "Cluster 3 in Fornax",
+        "For 3",
+        "Fornax 3",
+        "Fornax C3",
+        "Fornax H3"
+      ],
+      "name": "Fornax Dwarf Cluster 3",
+      "type": "globular cluster",
+      "constellation": "For",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1275",
+      "aliases": [
+        "C 24",
+        "Caldwell 24",
+        "Perseus A",
+        "Per A"
+      ],
+      "name": "Perseus A",
+      "type": "galaxy",
+      "constellation": "Per",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1316",
+      "aliases": [
+        "Fornax A",
+        "For A"
+      ],
+      "name": "Fornax A",
+      "type": "galaxy",
+      "constellation": "For",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1317",
+      "aliases": [
+        "NGC 1318",
+        "Fornax B"
+      ],
+      "name": "Fornax B",
+      "type": "galaxy",
+      "constellation": "For",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1432",
+      "aliases": [
+        "LBN 771",
+        "Maia Nebula"
+      ],
+      "name": "Maia Nebula",
+      "type": "nebula",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1435",
+      "aliases": [
+        "Merope Nebula"
+      ],
+      "name": "Merope Nebula",
+      "type": "nebula",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1499",
+      "aliases": [
+        "LBN 756",
+        "California Nebula"
+      ],
+      "name": "California Nebula",
+      "type": "nebula",
+      "constellation": "Per",
+      "distance_ly": 1000
+    },
+    {
+      "id": "NGC 1554",
+      "aliases": [
+        "Struve's nebula"
+      ],
+      "name": "Struve's nebula",
+      "type": "star",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1555",
+      "aliases": [
+        "Hind's Nebula",
+        "Hind's Variable Nebula"
+      ],
+      "name": "Hind's Nebula",
+      "type": "reflection nebula",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1712",
+      "aliases": [
+        "LH1w"
+      ],
+      "name": "LH1w",
+      "type": "association",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1850A",
+      "aliases": [
+        "Rob1"
+      ],
+      "name": "Rob1",
+      "type": "cluster",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1909",
+      "aliases": [
+        "LBN 959",
+        "IC 2118",
+        "the Witch Head Nebula"
+      ],
+      "name": "the Witch Head Nebula",
+      "type": "reflection nebula",
+      "constellation": "Eri",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1925",
+      "aliases": [
+        "LH45s"
+      ],
+      "name": "LH45s",
+      "type": "association",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1938",
+      "aliases": [
+        "ESO 56-108W"
+      ],
+      "name": "ESO 56-108W",
+      "type": "globular cluster",
+      "constellation": "Men",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1948",
+      "aliases": [
+        "LH53s"
+      ],
+      "name": "LH53s",
+      "type": "cluster with nebulosity",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1977",
+      "aliases": [
+        "the Running Man Nebula",
+        "ONC Flank N"
+      ],
+      "name": "the Running Man Nebula",
+      "type": "cluster with nebulosity",
+      "constellation": "Ori",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1980",
+      "aliases": [
+        "LBN 977",
+        "Lower Sword"
+      ],
+      "name": "Lower Sword",
+      "type": "cluster with nebulosity",
+      "constellation": "Ori",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1981",
+      "aliases": [
+        "Upper Sword"
+      ],
+      "name": "Upper Sword",
+      "type": "cluster with nebulosity",
+      "constellation": "Ori",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 1990",
+      "aliases": [
+        "Alnilam"
+      ],
+      "name": "Alnilam",
+      "type": "star",
+      "constellation": "Ori",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2024",
+      "aliases": [
+        "Flame Nebula",
+        "Flame"
+      ],
+      "name": "Flame Nebula",
+      "type": "nebula",
+      "constellation": "Ori",
+      "distance_ly": 1350
+    },
+    {
+      "id": "NGC 2042",
+      "aliases": [
+        "LH89n"
+      ],
+      "name": "LH89n",
+      "type": "open cluster",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2060",
+      "aliases": [
+        "30 Dor B"
+      ],
+      "name": "30 Dor B",
+      "type": "supernova remnant",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2070",
+      "aliases": [
+        "C 103",
+        "Caldwell 103",
+        "30 Dor Cluster",
+        "Tarantula Nebula",
+        "30 Dor Association",
+        "Tarantula"
+      ],
+      "name": "30 Dor Cluster",
+      "type": "nebula",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2071N",
+      "aliases": [
+        "NGC 2071-North"
+      ],
+      "name": "NGC 2071-North",
+      "type": "object",
+      "constellation": "Ori",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2170",
+      "aliases": [
+        "LBN 994",
+        "Mon R2 IRS3"
+      ],
+      "name": "Mon R2 IRS3",
+      "type": "reflection nebula",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2174",
+      "aliases": [
+        "Monkey Head Nebula"
+      ],
+      "name": "Monkey Head Nebula",
+      "type": "nebula",
+      "constellation": "Ori",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2214E",
+      "aliases": [
+        "LW426e"
+      ],
+      "name": "LW426e",
+      "type": "cluster",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2214W",
+      "aliases": [
+        "LW426w"
+      ],
+      "name": "LW426w",
+      "type": "cluster",
+      "constellation": "Dor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2237",
+      "aliases": [
+        "Sh2 275",
+        "Rosette A",
+        "NGC 2244 Satellite Cluster",
+        "Rosette Nebula",
+        "Rosette"
+      ],
+      "name": "Rosette A",
+      "type": "nebula",
+      "constellation": "Mon",
+      "distance_ly": 5200
+    },
+    {
+      "id": "NGC 2238",
+      "aliases": [
+        "C 49",
+        "Caldwell 49",
+        "LBN 948",
+        "LBN 949",
+        "Rosette Nebula"
+      ],
+      "name": "Rosette Nebula",
+      "type": "nebula",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2244",
+      "aliases": [
+        "Rosette Cluster"
+      ],
+      "name": "Rosette Cluster",
+      "type": "duplicate",
+      "constellation": "Mon",
+      "distance_ly": 5200
+    },
+    {
+      "id": "NGC 2246",
+      "aliases": [
+        "Rosette B"
+      ],
+      "name": "Rosette B",
+      "type": "nebula",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2261",
+      "aliases": [
+        "C 46",
+        "Caldwell 46",
+        "LBN 920",
+        "Hubble's Nebula",
+        "HUBBLE'S VAR NEB"
+      ],
+      "name": "Hubble's Nebula",
+      "type": "reflection nebula",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2264",
+      "aliases": [
+        "LBN 911",
+        "Christmas Tree Cluster",
+        "XMAS TREE CL",
+        "Cone Nebula"
+      ],
+      "name": "Christmas Tree Cluster",
+      "type": "cluster with nebulosity",
+      "constellation": "Mon",
+      "distance_ly": 2700
+    },
+    {
+      "id": "NGC 2264C",
+      "aliases": [
+        "Mon OB1 C"
+      ],
+      "name": "Mon OB1 C",
+      "type": "object",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2264D",
+      "aliases": [
+        "Mon OB1 D",
+        "Spokes Cluster"
+      ],
+      "name": "Mon OB1 D",
+      "type": "object",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2264G",
+      "aliases": [
+        "Mon OB1 G"
+      ],
+      "name": "Mon OB1 G",
+      "type": "object",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2264H",
+      "aliases": [
+        "Mon OB1 H"
+      ],
+      "name": "Mon OB1 H",
+      "type": "object",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2264I",
+      "aliases": [
+        "Mon OB1 I"
+      ],
+      "name": "Mon OB1 I",
+      "type": "object",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2301",
+      "aliases": [
+        "Great Bird Cluster"
+      ],
+      "name": "Great Bird Cluster",
+      "type": "open cluster",
+      "constellation": "Mon",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2359",
+      "aliases": [
+        "LBN 1041",
+        "Thor's Helmet"
+      ],
+      "name": "Thor's Helmet",
+      "type": "nebula",
+      "constellation": "CMa",
+      "distance_ly": 15000
+    },
+    {
+      "id": "NGC 2360",
+      "aliases": [
+        "C 58",
+        "Caldwell 58",
+        "Caroline's Cluster"
+      ],
+      "name": "Caroline's Cluster",
+      "type": "open cluster",
+      "constellation": "CMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2362",
+      "aliases": [
+        "C 64",
+        "Caldwell 64",
+        "Tau CMa"
+      ],
+      "name": "Tau CMa",
+      "type": "open cluster",
+      "constellation": "CMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2392",
+      "aliases": [
+        "C 39",
+        "Caldwell 39",
+        "Eskimo Nebula",
+        "Clown Face Nebula"
+      ],
+      "name": "Eskimo Nebula",
+      "type": "planetary nebula",
+      "constellation": "Gem",
+      "distance_ly": 2870
+    },
+    {
+      "id": "NGC 2409",
+      "aliases": [
+        "FIRSSE 213"
+      ],
+      "name": "FIRSSE 213",
+      "type": "open cluster",
+      "constellation": "Pup",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 241",
+      "aliases": [
+        "Cl Kron 22W",
+        "Cl Lindsay 29w",
+        "ESO29-6w"
+      ],
+      "name": "Cl Kron 22W",
+      "type": "open cluster",
+      "constellation": "Tuc",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 242",
+      "aliases": [
+        "ESO29-6e"
+      ],
+      "name": "ESO29-6e",
+      "type": "open cluster",
+      "constellation": "Tuc",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2451A",
+      "aliases": [
+        "Puppis Moving Group"
+      ],
+      "name": "Puppis Moving Group",
+      "type": "open cluster",
+      "constellation": "Pup",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2451B",
+      "aliases": [
+        "HIP 37742 Cluster"
+      ],
+      "name": "HIP 37742 Cluster",
+      "type": "open cluster",
+      "constellation": "Pup",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 253",
+      "aliases": [
+        "C 65",
+        "Caldwell 65",
+        "Sculptor Filament",
+        "Silver Coin",
+        "Scl Filament"
+      ],
+      "name": "Sculptor Filament",
+      "type": "galaxy",
+      "constellation": "Scl",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2537",
+      "aliases": [
+        "Bear Claw Nebula",
+        "Bear-Paw Galaxy",
+        "Bear's Paw"
+      ],
+      "name": "Bear Claw Nebula",
+      "type": "galaxy",
+      "constellation": "Lyn",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2573",
+      "aliases": [
+        "Polarissima Australis"
+      ],
+      "name": "Polarissima Australis",
+      "type": "galaxy",
+      "constellation": "Oct",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2685",
+      "aliases": [
+        "Helix Galaxy",
+        "Pancake Galaxy"
+      ],
+      "name": "Helix Galaxy",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2736",
+      "aliases": [
+        "Pencil Nebula"
+      ],
+      "name": "Pencil Nebula",
+      "type": "nebula",
+      "constellation": "Vel",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 2769",
+      "aliases": [
+        "NGC 2769 Group"
+      ],
+      "name": "NGC 2769 Group",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 281",
+      "aliases": [
+        "LBN 616",
+        "NGC 281W",
+        "Pacman Nebula",
+        "Pacman"
+      ],
+      "name": "Pacman Nebula",
+      "type": "nebula",
+      "constellation": "Cas",
+      "distance_ly": 9500
+    },
+    {
+      "id": "NGC 292",
+      "aliases": [
+        "Small Magellanic Cloud",
+        "Nubecula Minor",
+        "SMC"
+      ],
+      "name": "Small Magellanic Cloud",
+      "type": "galaxy",
+      "constellation": "Tuc",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3115",
+      "aliases": [
+        "C 53",
+        "Caldwell 53",
+        "Spindle Galaxy"
+      ],
+      "name": "Spindle Galaxy",
+      "type": "galaxy",
+      "constellation": "Sex",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3115B",
+      "aliases": [
+        "NGC 3115 DW 1",
+        "NGC 3115 DW1"
+      ],
+      "name": "NGC 3115 DW 1",
+      "type": "galaxy",
+      "constellation": "Sex",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3132",
+      "aliases": [
+        "C 74",
+        "Caldwell 74",
+        "Eight-Burst Nebula"
+      ],
+      "name": "Eight-Burst Nebula",
+      "type": "planetary nebula",
+      "constellation": "Vel",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3172",
+      "aliases": [
+        "Polarissima Borealis"
+      ],
+      "name": "Polarissima Borealis",
+      "type": "galaxy",
+      "constellation": "UMi",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3242",
+      "aliases": [
+        "C 59",
+        "Caldwell 59",
+        "Jupiter's Ghost Nebula",
+        "Ghost of Jupiter"
+      ],
+      "name": "Jupiter's Ghost Nebula",
+      "type": "planetary nebula",
+      "constellation": "Hya",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3372",
+      "aliases": [
+        "C 92",
+        "Caldwell 92",
+        "Carina Nebula",
+        "eta Car Nebula",
+        "Car Nebula",
+        "Keyhole",
+        "Keyhole Nebula"
+      ],
+      "name": "Carina Nebula",
+      "type": "nebula",
+      "constellation": "Car",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3532",
+      "aliases": [
+        "C 91",
+        "Caldwell 91",
+        "Wishing Well Cluster"
+      ],
+      "name": "Wishing Well Cluster",
+      "type": "open cluster",
+      "constellation": "Car",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3561",
+      "aliases": [
+        "NGC 3561S",
+        "NGC 3561B",
+        "the Guitar"
+      ],
+      "name": "the Guitar",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3640A",
+      "aliases": [
+        "NGC 3640 companion"
+      ],
+      "name": "NGC 3640 companion",
+      "type": "galaxy",
+      "constellation": "Leo",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3690B",
+      "aliases": [
+        "NGC 3690 West"
+      ],
+      "name": "NGC 3690 West",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3766",
+      "aliases": [
+        "C 97",
+        "Caldwell 97",
+        "Pearl Cluster"
+      ],
+      "name": "Pearl Cluster",
+      "type": "open cluster",
+      "constellation": "Cen",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3918",
+      "aliases": [
+        "Blue Planetary"
+      ],
+      "name": "Blue Planetary",
+      "type": "planetary nebula",
+      "constellation": "Cen",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 3928",
+      "aliases": [
+        "Miniature Spiral"
+      ],
+      "name": "Miniature Spiral",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 40",
+      "aliases": [
+        "C 2",
+        "Caldwell 2",
+        "Bow-Tie nebula",
+        "Bow-Tie Nebula"
+      ],
+      "name": "Bow-Tie nebula",
+      "type": "planetary nebula",
+      "constellation": "Cep",
+      "distance_ly": 3500
+    },
+    {
+      "id": "NGC 4038",
+      "aliases": [
+        "C 60",
+        "Caldwell 60",
+        "Antennae Galaxies"
+      ],
+      "name": "Antennae Galaxies",
+      "type": "galaxy",
+      "constellation": "Crv",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4039",
+      "aliases": [
+        "C 61",
+        "Caldwell 61",
+        "Antennae Galaxies"
+      ],
+      "name": "Antennae Galaxies",
+      "type": "galaxy",
+      "constellation": "Crv",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4194",
+      "aliases": [
+        "Medusa Galaxy Merger"
+      ],
+      "name": "Medusa Galaxy Merger",
+      "type": "galaxy",
+      "constellation": "UMa",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4276",
+      "aliases": [
+        "FAUST V023"
+      ],
+      "name": "FAUST V023",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4435",
+      "aliases": [
+        "Eyes"
+      ],
+      "name": "Eyes",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4438",
+      "aliases": [
+        "Eyes"
+      ],
+      "name": "Eyes",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4449B",
+      "aliases": [
+        "NGC 4449 J1228.8+4357.8"
+      ],
+      "name": "NGC 4449 J1228.8+4357.8",
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4490",
+      "aliases": [
+        "Cocoon Galaxy"
+      ],
+      "name": "Cocoon Galaxy",
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4517A",
+      "aliases": [
+        "Reinmuth 80"
+      ],
+      "name": "Reinmuth 80",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4565",
+      "aliases": [
+        "C 38",
+        "Caldwell 38",
+        "Needle Galaxy"
+      ],
+      "name": "Needle Galaxy",
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4567",
+      "aliases": [
+        "Butterfly Galaxies",
+        "Siamese Twins"
+      ],
+      "name": "Butterfly Galaxies",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4568",
+      "aliases": [
+        "Butterfly Galaxies",
+        "Siamese Twins"
+      ],
+      "name": "Butterfly Galaxies",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 457",
+      "aliases": [
+        "C 13",
+        "Caldwell 13",
+        "Owl Cluster",
+        "ET Cluster"
+      ],
+      "name": "Owl Cluster",
+      "type": "open cluster",
+      "constellation": "Cas",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4609",
+      "aliases": [
+        "C 98",
+        "Caldwell 98",
+        "Coalsack Cluster"
+      ],
+      "name": "Coalsack Cluster",
+      "type": "open cluster",
+      "constellation": "Cru",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4631",
+      "aliases": [
+        "C 32",
+        "Caldwell 32",
+        "Whale Galaxy"
+      ],
+      "name": "Whale Galaxy",
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4651",
+      "aliases": [
+        "Umbrella Galaxy"
+      ],
+      "name": "Umbrella Galaxy",
+      "type": "galaxy",
+      "constellation": "Com",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4676",
+      "aliases": [
+        "Mice Galaxy",
+        "Mice",
+        "the Mice"
+      ],
+      "name": "Mice Galaxy",
+      "type": "galaxy pair",
+      "constellation": "Com",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 4755",
+      "aliases": [
+        "C 94",
+        "Caldwell 94",
+        "Herschel's Jewel Box",
+        "kappa Crucis Cluster",
+        "Jewel Box",
+        "kap Cru Cluster"
+      ],
+      "name": "Herschel's Jewel Box",
+      "type": "open cluster",
+      "constellation": "Cru",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5128",
+      "aliases": [
+        "C 77",
+        "Caldwell 77",
+        "Centaurus A",
+        "Cen A",
+        "Cen-A"
+      ],
+      "name": "Centaurus A",
+      "type": "galaxy",
+      "constellation": "Cen",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5139",
+      "aliases": [
+        "C 80",
+        "Caldwell 80",
+        "Omega Centauri",
+        "ome Cen Cluster"
+      ],
+      "name": "Omega Centauri",
+      "type": "globular cluster",
+      "constellation": "Cen",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5257",
+      "aliases": [
+        "IRAS F13373+0105 NW"
+      ],
+      "name": "IRAS F13373+0105 NW",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5258",
+      "aliases": [
+        "IRAS F13373+0105 SE"
+      ],
+      "name": "IRAS F13373+0105 SE",
+      "type": "galaxy",
+      "constellation": "Vir",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5275",
+      "aliases": [
+        "VV 543E"
+      ],
+      "name": "VV 543E",
+      "type": "galaxy",
+      "constellation": "CVn",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5275B",
+      "aliases": [
+        "VV 543W"
+      ],
+      "name": "VV 543W",
+      "type": "object",
+      "constellation": "CVn",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5291B",
+      "aliases": [
+        "Seashell",
+        "Seashell Galaxy",
+        "the Seashell"
+      ],
+      "name": "Seashell",
+      "type": "galaxy",
+      "constellation": "Cen",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 5892",
+      "aliases": [
+        "FATH 703"
+      ],
+      "name": "FATH 703",
+      "type": "galaxy",
+      "constellation": "Lib",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6087",
+      "aliases": [
+        "C 89",
+        "Caldwell 89",
+        "S Nor Cluster",
+        "S NORMA CL"
+      ],
+      "name": "S Nor Cluster",
+      "type": "open cluster",
+      "constellation": "Nor",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6090E",
+      "aliases": [
+        "IRAS F16104+5235 NE"
+      ],
+      "name": "IRAS F16104+5235 NE",
+      "type": "object",
+      "constellation": "Dra",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6188",
+      "aliases": [
+        "Rim Nebula"
+      ],
+      "name": "Rim Nebula",
+      "type": "nebula",
+      "constellation": "Ara",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6212",
+      "aliases": [
+        "NGC 6212 S1"
+      ],
+      "name": "NGC 6212 S1",
+      "type": "galaxy",
+      "constellation": "Her",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6286",
+      "aliases": [
+        "IRAS F16577+5900 SE"
+      ],
+      "name": "IRAS F16577+5900 SE",
+      "type": "galaxy",
+      "constellation": "Dra",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6302",
+      "aliases": [
+        "C 69",
+        "Caldwell 69",
+        "Bug Nebula",
+        "Butterfly Nebula"
+      ],
+      "name": "Bug Nebula",
+      "type": "planetary nebula",
+      "constellation": "Sco",
+      "distance_ly": 3800
+    },
+    {
+      "id": "NGC 6309",
+      "aliases": [
+        "Box Nebula"
+      ],
+      "name": "Box Nebula",
+      "type": "planetary nebula",
+      "constellation": "Oph",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6334",
+      "aliases": [
+        "Cat's Paw Nebula"
+      ],
+      "name": "Cat's Paw Nebula",
+      "type": "supernova remnant",
+      "constellation": "Sco",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6334F",
+      "aliases": [
+        "NGC 6334 IRS 1",
+        "NGC 6334F (C)"
+      ],
+      "name": "NGC 6334 IRS 1",
+      "type": "nebula",
+      "constellation": "Sco",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6334V",
+      "aliases": [
+        "6334-V",
+        "NGC 6334 FIR V"
+      ],
+      "name": "6334-V",
+      "type": "cluster",
+      "constellation": "Sco",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6357",
+      "aliases": [
+        "the War and Peace Nebula"
+      ],
+      "name": "the War and Peace Nebula",
+      "type": "cluster with nebulosity",
+      "constellation": "Sco",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6369",
+      "aliases": [
+        "Little Ghost Nebula"
+      ],
+      "name": "Little Ghost Nebula",
+      "type": "planetary nebula",
+      "constellation": "Oph",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6380",
+      "aliases": [
+        "Tonantzintla 1"
+      ],
+      "name": "Tonantzintla 1",
+      "type": "globular cluster",
+      "constellation": "Sco",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6445",
+      "aliases": [
+        "Little Gem"
+      ],
+      "name": "Little Gem",
+      "type": "planetary nebula",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6537",
+      "aliases": [
+        "Red Spider Nebula",
+        "Red Spider nebula"
+      ],
+      "name": "Red Spider Nebula",
+      "type": "planetary nebula",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6543",
+      "aliases": [
+        "C 6",
+        "Caldwell 6",
+        "Cat's Eye Nebula",
+        "Snail Nebula",
+        "Sunflower Nebula"
+      ],
+      "name": "Cat's Eye Nebula",
+      "type": "planetary nebula",
+      "constellation": "Dra",
+      "distance_ly": 3300
+    },
+    {
+      "id": "NGC 6595",
+      "aliases": [
+        "IRAS 18138-1954 Cluster"
+      ],
+      "name": "IRAS 18138-1954 Cluster",
+      "type": "duplicate",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6741",
+      "aliases": [
+        "Phantom Streak Nebula"
+      ],
+      "name": "Phantom Streak Nebula",
+      "type": "planetary nebula",
+      "constellation": "Aql",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6776",
+      "aliases": [
+        "Pentagon"
+      ],
+      "name": "Pentagon",
+      "type": "galaxy",
+      "constellation": "Pav",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6818",
+      "aliases": [
+        "Little Gem Nebula"
+      ],
+      "name": "Little Gem Nebula",
+      "type": "planetary nebula",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6819",
+      "aliases": [
+        "Foxhead Cluster"
+      ],
+      "name": "Foxhead Cluster",
+      "type": "open cluster",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6822",
+      "aliases": [
+        "C 57",
+        "Caldwell 57",
+        "IC 4895",
+        "Barnard's Galaxy"
+      ],
+      "name": "Barnard's Galaxy",
+      "type": "galaxy",
+      "constellation": "Sgr",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6826",
+      "aliases": [
+        "C 15",
+        "Caldwell 15",
+        "Blinking Planetary"
+      ],
+      "name": "Blinking Planetary",
+      "type": "planetary nebula",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6866",
+      "aliases": [
+        "Kite Cluster"
+      ],
+      "name": "Kite Cluster",
+      "type": "open cluster",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6888",
+      "aliases": [
+        "C 27",
+        "Caldwell 27",
+        "LBN 203",
+        "Crescent Nebula"
+      ],
+      "name": "Crescent Nebula",
+      "type": "nebula",
+      "constellation": "Cyg",
+      "distance_ly": 4700
+    },
+    {
+      "id": "NGC 6905",
+      "aliases": [
+        "Blue Flash Nebula"
+      ],
+      "name": "Blue Flash Nebula",
+      "type": "planetary nebula",
+      "constellation": "Del",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6946",
+      "aliases": [
+        "C 12",
+        "Caldwell 12",
+        "Fireworks Galaxy"
+      ],
+      "name": "Fireworks Galaxy",
+      "type": "galaxy",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 6960",
+      "aliases": [
+        "C 34",
+        "Caldwell 34",
+        "LBN 191",
+        "Veil Nebula",
+        "Filamentary Nebula",
+        "Western Veil",
+        "Cirrus Nebula",
+        "Witch's Broom"
+      ],
+      "name": "Veil Nebula",
+      "type": "supernova remnant",
+      "constellation": "Cyg",
+      "distance_ly": 2400
+    },
+    {
+      "id": "NGC 6992",
+      "aliases": [
+        "C 33",
+        "Caldwell 33",
+        "Eastern Veil",
+        "Network Nebula",
+        "Veil Nebula"
+      ],
+      "name": "Eastern Veil",
+      "type": "supernova remnant",
+      "constellation": "Cyg",
+      "distance_ly": 2400
+    },
+    {
+      "id": "NGC 6995",
+      "aliases": [
+        "Eastern Veil",
+        "Network Nebula"
+      ],
+      "name": "Eastern Veil",
+      "type": "supernova remnant",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 7000",
+      "aliases": [
+        "C 20",
+        "Caldwell 20",
+        "LBN 373",
+        "North America Nebula",
+        "Bermuda Cluster",
+        "NORTH AMER NEB",
+        "North America"
+      ],
+      "name": "North America Nebula",
+      "type": "nebula",
+      "constellation": "Cyg",
+      "distance_ly": 2590
+    },
+    {
+      "id": "NGC 7009",
+      "aliases": [
+        "C 55",
+        "Caldwell 55",
+        "Saturn Nebula"
+      ],
+      "name": "Saturn Nebula",
+      "type": "planetary nebula",
+      "constellation": "Aqr",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 7023",
+      "aliases": [
+        "C 4",
+        "Caldwell 4",
+        "LBN 487",
+        "Iris Nebula",
+        "IRIS Nebula"
+      ],
+      "name": "Iris Nebula",
+      "type": "nebula",
+      "constellation": "Cep",
+      "distance_ly": 1300
+    },
+    {
+      "id": "NGC 7114",
+      "aliases": [
+        "Schmidt's Nova Cygni"
+      ],
+      "name": "Schmidt's Nova Cygni",
+      "type": "star",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 7129",
+      "aliases": [
+        "LBN 497",
+        "NGC 7129 IR Cluster"
+      ],
+      "name": "NGC 7129 IR Cluster",
+      "type": "cluster with nebulosity",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 7252",
+      "aliases": [
+        "Atoms for Peace Galaxy",
+        "Atoms-for-Peace Galaxy"
+      ],
+      "name": "Atoms for Peace Galaxy",
+      "type": "galaxy",
+      "constellation": "Aqr",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 7293",
+      "aliases": [
+        "C 63",
+        "Caldwell 63",
+        "Helix Nebula",
+        "HELICAL NEB"
+      ],
+      "name": "Helix Nebula",
+      "type": "planetary nebula",
+      "constellation": "Aqr",
+      "distance_ly": 650
+    },
+    {
+      "id": "NGC 7380",
+      "aliases": [
+        "LBN 511",
+        "Sh2 142",
+        "Wizard Nebula",
+        "Wizard"
+      ],
+      "name": "Wizard Nebula",
+      "type": "cluster with nebulosity",
+      "constellation": "Cep",
+      "distance_ly": 7200
+    },
+    {
+      "id": "NGC 7538E",
+      "aliases": [
+        "NGC 7538 IRS 9"
+      ],
+      "name": "NGC 7538 IRS 9",
+      "type": "object",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 7538N",
+      "aliases": [
+        "NGC 7538 IRS 1-3"
+      ],
+      "name": "NGC 7538 IRS 1-3",
+      "type": "object",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 7635",
+      "aliases": [
+        "C 11",
+        "Caldwell 11",
+        "LBN 548",
+        "Bubble Nebula"
+      ],
+      "name": "Bubble Nebula",
+      "type": "nebula",
+      "constellation": "Cas",
+      "distance_ly": 7100
+    },
+    {
+      "id": "NGC 7662",
+      "aliases": [
+        "C 22",
+        "Caldwell 22",
+        "Copeland's Blue Snowball"
+      ],
+      "name": "Copeland's Blue Snowball",
+      "type": "planetary nebula",
+      "constellation": "And",
+      "distance_ly": null
+    },
+    {
+      "id": "NGC 869",
+      "aliases": [
+        "Caldwell 14",
+        "C 14",
+        "h Persei Cluster",
+        "h Per Cluster",
+        "Double Cluster"
+      ],
+      "name": "h Persei Cluster",
+      "type": "open cluster",
+      "constellation": "Per",
+      "distance_ly": 7500
+    },
+    {
+      "id": "NGC 884",
+      "aliases": [
+        "chi Persei Cluster",
+        "chi Per Cluster",
+        "khi Per Cluster",
+        "Double Cluster"
+      ],
+      "name": "chi Persei Cluster",
+      "type": "open cluster",
+      "constellation": "Per",
+      "distance_ly": 7500
+    },
+    {
+      "id": "Sh2 101",
+      "aliases": [
+        "Tulip Nebula"
+      ],
+      "name": "Tulip Nebula",
+      "type": "nebula",
+      "constellation": "Cyg",
+      "distance_ly": null
+    },
+    {
+      "id": "Sh2 129",
+      "aliases": [
+        "Flying Bat Nebula",
+        "Flying Bat",
+        "Squid Nebula",
+        "Squid"
+      ],
+      "name": "Flying Bat Nebula",
+      "type": "nebula",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "Sh2 155",
+      "aliases": [
+        "Caldwell 9",
+        "C 9",
+        "Cave Nebula",
+        "Cave"
+      ],
+      "name": "Cave Nebula",
+      "type": "nebula",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "Sh2 157",
+      "aliases": [
+        "Lobster Claw Nebula"
+      ],
+      "name": "Lobster Claw Nebula",
+      "type": "nebula",
+      "constellation": "Cep",
+      "distance_ly": null
+    },
+    {
+      "id": "Sh2 240",
+      "aliases": [
+        "Spaghetti Nebula"
+      ],
+      "name": "Spaghetti Nebula",
+      "type": "nebula",
+      "constellation": "Tau",
+      "distance_ly": null
+    },
+    {
+      "id": "Sh2 308",
+      "aliases": [
+        "Dolphin Head Nebula"
+      ],
+      "name": "Dolphin Head Nebula",
+      "type": "object",
+      "constellation": "CMa",
+      "distance_ly": null
+    }
+  ]
+}

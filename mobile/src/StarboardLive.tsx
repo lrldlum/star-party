@@ -20,6 +20,8 @@ import { StarboardFinalMasters } from "./StarboardFinalMasters";
 import { useAsiair } from "./asiair/rn/controller";
 import { COLLECT_IMAGES_HOWTO, COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "./partyContribute";
 import { SPECTATOR_COPY, SPECTATOR_REVOKE, spectatorWatchUrl, type SpectatorLinkStatus } from "./spectatorLink";
+import { WalkupQrModal } from "./WalkupQrModal";
+import { WALKUP_QR_LABEL, walkupWatchUrl } from "./walkupQr";
 import type { SessionScore } from "./lifetime";
 import { usePlainLanguage } from "./usePlainLanguage";
 import { targetBlurb } from "./targetBlurb";
@@ -73,6 +75,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [box, setBox] = useState({ w: 1280, h: 800 });
   const [invite, setInvite] = useState("");
   const [spectatorOn, setSpectatorOn] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrUrl, setQrUrl] = useState("");
+  const [qrRevoked, setQrRevoked] = useState(false);
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
   const [uncalOpen, setUncalOpen] = useState(false);
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
@@ -490,12 +495,85 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     try {
       await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`, { method: "DELETE" });
       setSpectatorOn(false);
+      setQrUrl("");
+      setQrRevoked(true);
       setInvite("Spectator link revoked");
       setError("");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not revoke the spectator link.");
     }
   }
+
+  async function ensureSpectatorUrl(): Promise<string> {
+    let status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`) as SpectatorLinkStatus;
+    if (!status?.enabled) {
+      status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`, { method: "POST" }) as SpectatorLinkStatus;
+    }
+    const url = walkupWatchUrl(await getServer(), status);
+    if (!url) throw new Error("Spectator link is unavailable.");
+    setSpectatorOn(true);
+    setQrUrl(url);
+    setQrRevoked(false);
+    return url;
+  }
+
+  async function openWalkupQr() {
+    try {
+      await ensureSpectatorUrl();
+      setQrOpen(true);
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not open the walk-up QR.");
+    }
+  }
+
+  async function copyWalkupLink() {
+    try {
+      const url = qrUrl || await ensureSpectatorUrl();
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
+      setInvite("Spectator link copied");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not copy the spectator link.");
+    }
+  }
+
+  async function rotateSpectatorLink() {
+    try {
+      const status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link/rotate`, { method: "POST" }) as SpectatorLinkStatus;
+      const url = walkupWatchUrl(await getServer(), status);
+      setSpectatorOn(!!status?.enabled);
+      setQrUrl(url);
+      setQrRevoked(!url);
+      setInvite("Spectator link rotated");
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not rotate the spectator link.");
+    }
+  }
+
+  useEffect(() => {
+    if (!qrOpen || !party?.is_host) return;
+    let stop = false;
+    async function syncQr() {
+      try {
+        const status = await api(`/api/parties/${encodeURIComponent(partyId)}/spectator-link`) as SpectatorLinkStatus;
+        if (stop) return;
+        if (!status?.enabled) {
+          setSpectatorOn(false);
+          setQrUrl("");
+          setQrRevoked(true);
+          return;
+        }
+        const url = walkupWatchUrl(await getServer(), status);
+        setSpectatorOn(true);
+        setQrUrl(url);
+        setQrRevoked(!url);
+      } catch { /* keep the last QR until the next poll */ }
+    }
+    void syncQr();
+    const timer = setInterval(() => void syncQr(), 2000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [qrOpen, party?.is_host, partyId]);
 
   const closed = party?.status === "closed" || party?.state === "ended";
   const me = viewerId == null ? undefined : members.find((m: any) => String(m.id) === String(viewerId));
@@ -602,11 +680,13 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
           </div> : null}
           <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
+          {party?.is_host ? <button type="button" className="sb-button" data-testid="walkup-qr-open" onClick={() => void openWalkupQr()}>{WALKUP_QR_LABEL}</button> : null}
           <LiveMorePanel>
               <span className="sb-chip">{view.onlineLabel} online</span>
               {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
               {machineHost && <button type="button" className="sb-button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
               {machineHost && <button type="button" className="sb-button sb-primary" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+              {party?.is_host && <button type="button" className="sb-button" data-testid="walkup-qr-more" onClick={() => void openWalkupQr()}>{WALKUP_QR_LABEL}</button>}
               {party?.is_host && <button type="button" className="sb-button" data-testid="spectator-copy" onClick={() => void copySpectatorLink()}>{SPECTATOR_COPY}</button>}
               {party?.is_host && spectatorOn && <button type="button" className="sb-button" data-testid="spectator-revoke" onClick={() => void revokeSpectatorLink()}>{SPECTATOR_REVOKE}</button>}
               <Link className="sb-button" href="/asiair">Add subs</Link>
@@ -723,6 +803,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           targetBlurb={showSpectatorGuide ? guide.blurb : null}
           liveExplainer={guide.explainer}
           scores={scores}
+          onWalkupQr={party?.is_host ? () => void openWalkupQr() : undefined}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <Link href={`/party/leaderboard?party=${encodeURIComponent(partyId)}`}>Leaderboard</Link>
@@ -754,6 +835,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             {canClose && <button type="button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
             {machineHost && <button type="button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
             {machineHost && <button type="button" data-testid="live-invite" onClick={() => void sendInvite()}>Invite</button>}
+            {party?.is_host && <button type="button" data-testid="walkup-qr-more" onClick={() => void openWalkupQr()}>{WALKUP_QR_LABEL}</button>}
             {party?.is_host && <button type="button" data-testid="spectator-copy" onClick={() => void copySpectatorLink()}>{SPECTATOR_COPY}</button>}
             {party?.is_host && spectatorOn && <button type="button" data-testid="spectator-revoke" onClick={() => void revokeSpectatorLink()}>{SPECTATOR_REVOKE}</button>}
             <Link href="/asiair">Add subs</Link>
@@ -765,6 +847,16 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           </>}
         />
       )}
+      <WalkupQrModal
+        open={qrOpen}
+        url={qrUrl}
+        targetName={party?.target?.name || telemetry?.party?.target || party?.name}
+        night={nightOn}
+        revoked={qrRevoked}
+        onClose={() => setQrOpen(false)}
+        onCopy={() => void copyWalkupLink()}
+        onRotate={() => void rotateSpectatorLink()}
+      />
       {uncalOpen && (
         <div className="sb-close-layer" data-testid="uncalibrated-help">
           <div className="sb-close-dialog" role="dialog" aria-labelledby="uncal-title">
