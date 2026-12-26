@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "./api";
+import { useEcosystemLabels } from "./useEcosystem";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { CalibrationPicker } from "./CalibrationPicker";
 import { calibrationEndpoint, type Selection } from "./calibrationSelection";
@@ -42,6 +43,7 @@ function summary(row: Saved | undefined) {
 export function PhoneEquipment() {
   const router = useRouter();
   const asiairState = useAsiair();
+  const gear = useEcosystemLabels();
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | undefined>();
   const [rows, setRows] = useState<Saved[]>([]);
@@ -67,7 +69,7 @@ export function PhoneEquipment() {
   const camera = rig?.camera?.model || "Camera not set";
   const scope = rig?.telescope?.model || "Telescope not set";
   const ready = [
-    { ok: online, label: online ? "ASIAIR connected" : "ASIAIR disconnected" },
+    { ok: online, label: online ? gear.connected : gear.disconnected },
     { ok: !!rig, label: rig ? `Rig ${rig.name || "saved"}` : "No imaging rig saved" },
     { ok: rows.some((row) => row.kind === "flat"), label: rows.some((row) => row.kind === "flat") ? "Flats saved" : "Flats not saved" },
     { ok: rows.some((row) => row.kind === "darkflat" || row.kind === "bias" || row.kind === "dark"), label: "Dark, bias, or dark-flat set" },
@@ -90,7 +92,7 @@ export function PhoneEquipment() {
         <View style={styles.card} testID="rig-health-card">
           <Text style={styles.section}>{rig?.name || "Imaging rig"}</Text>
           <Text style={styles.body}>{camera} · {scope}{rig?.mount?.model ? ` · ${rig.mount.model}` : ""}</Text>
-          <Text style={styles.body}>{online ? "Camera reachable through the connected ASIAIR." : "Connect the ASIAIR to read the camera and pull frames."}</Text>
+          <Text style={styles.body}>{online ? `Camera reachable through the connected ${gear.short}.` : `${gear.connect_short} to read the camera and pull frames.`}</Text>
           <View style={styles.ready}>
             {ready.map((item) => (
               <View key={item.label} style={styles.readyRow}>
@@ -107,7 +109,8 @@ export function PhoneEquipment() {
               accessibilityRole="button"
               testID="equipment-find"
             >
-              <Text style={styles.primaryText}>{discovering ? "Searching…" : "Find ASIAIR"}</Text>
+              <Text style={styles.primaryText}>{discovering ? "Searching…" : gear.find}</Text>
+              {/* default Find ASIAIR */}
             </Pressable>
           ) : null}
           {asiairState.error ? <Text style={styles.body}>{asiairState.error}</Text> : null}

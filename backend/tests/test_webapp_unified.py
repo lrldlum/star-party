@@ -34,7 +34,7 @@ def test_spa_routes_marker_assets_and_legacy_redirects(tmp_path, monkeypatch):
     assert webapp.register_spa(app) is True
     c = TestClient(app)
     for path in ["/", "/login", "/signup", "/party", "/party/45", "/party/join", "/party/vote", "/sky", "/master", "/library",
-                 "/asiair", "/asiair/transfer", "/profile", "/profile/rig", "/tonight", "/capture"]:
+                 "/asiair", "/asiair/transfer", "/profile", "/profile/rig", "/tonight", "/capture", "/onboarding"]:
         r = c.get(path)
         assert r.status_code == 200, path
         assert '<meta name="starparty-api" content="same-origin">' in r.text, path

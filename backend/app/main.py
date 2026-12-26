@@ -157,6 +157,9 @@ app.include_router(profile_router)
 from .version_routes import router as version_router  # noqa: E402
 
 app.include_router(version_router)
+from .onboarding_routes import router as onboarding_router  # noqa: E402
+
+app.include_router(onboarding_router)
 
 
 @app.on_event("startup")
@@ -276,7 +279,9 @@ def signup(body: SignupBody, response: Response):
         db.refresh(user)
         token = user_token(user.id)
         _cookie(response, token)
-        return {"token": token, "user": user_public(user)}
+        from .onboarding import attach_user
+
+        return attach_user(db, user, {"token": token, "user": user_public(user)})
     finally:
         db.close()
 
@@ -290,7 +295,9 @@ def login(body: LoginBody, response: Response):
             raise HTTPException(status_code=401, detail="Email or password does not match.")
         token = user_token(user.id)
         _cookie(response, token)
-        return {"token": token, "user": user_public(user)}
+        from .onboarding import attach_user
+
+        return attach_user(db, user, {"token": token, "user": user_public(user)})
     finally:
         db.close()
 
@@ -322,7 +329,9 @@ def me(request: Request):
         targets = {sub.target_id for sub in accepted if sub.target_id}
         devices = db.scalars(select(Device).where(Device.user_id == user.id)).all()
         party = engine_stats(engine_subs_for_user(user.id, user.display_name))
-        return {
+        from .onboarding import attach_user
+
+        payload = {
             "user": user_public(user),
             "stats": {
                 # DB uploads plus ASIAIR subs sent to party engine stacks (each party stack counts as a field).
@@ -334,6 +343,7 @@ def me(request: Request):
             "devices": [{"id": device.id, "name": device.name, "last_seen": device.last_seen.isoformat() if device.last_seen else None} for device in devices],
             "avatar": _my_avatar(db, user.id),
         }
+        return attach_user(db, user, payload)
     finally:
         db.close()
 

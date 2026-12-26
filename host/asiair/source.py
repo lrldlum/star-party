@@ -379,12 +379,16 @@ class AsiairSourceImpl:
             port=int(self._cfg["smb_port"]),
             should_stop=self._stop.is_set,
         )
+        if self._cfg.get("share_names"):
+            env.share_names = list(self._cfg["share_names"])
+        if self._cfg.get("mdns_names"):
+            env.mdns_names = list(self._cfg["mdns_names"])
         result = discover(env)
         self._discovery_steps = list(result.steps)
         self._refresh_steps()
         if result.found is None:
             possible = any(step.get("detail") == POSSIBLE_ASIAIR for step in result.steps)
-            self._update(state="error", last_error=POSSIBLE_ASIAIR if possible else CANNOT_SEE, steps=self._status.steps)
+            self._update(state="error", last_error=POSSIBLE_ASIAIR if possible else self._cannot_see(), steps=self._status.steps)
             if self._nap(float(self._cfg["scan_interval_s"])):
                 raise Stopped()
             return False
@@ -624,7 +628,8 @@ class AsiairSourceImpl:
     def _bind(self, conn) -> None:
         """Re-list shares. An eMMC-to-USB swap shows up as a different active share."""
         self._prime_login(conn)
-        probe = list(dict.fromkeys([*ASIAIR_SHARES, *drive_share_names()]))
+        shares = list(self._cfg.get("share_names") or ASIAIR_SHARES)
+        probe = list(dict.fromkeys([*shares, *drive_share_names()]))
         try:
             names = shares_that_count(
                 conn,
@@ -652,7 +657,7 @@ class AsiairSourceImpl:
             self._bind(self._conn)
         assert self._share is not None and self._share_name is not None
         try:
-            files = list_candidates(self._share)
+            files = list_candidates(self._share, self._cfg.get("light_roots"))
         except Exception as exc:
             link = as_link(exc)
             if link is not None:
@@ -1024,6 +1029,12 @@ class AsiairSourceImpl:
             if ip:
                 ips.append(str(ip))
         return ips
+
+    def _cannot_see(self) -> str:
+        name = self._cfg.get("device_name")
+        if not name or str(self._cfg.get("ecosystem") or "asiair") == "asiair":
+            return CANNOT_SEE
+        return f"Cannot see a {name} on this network. Check the address or join its Wi-Fi."
 
     def _call(self, obj, name: str):
         fn = getattr(obj, name, None)
