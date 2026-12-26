@@ -1,4 +1,4 @@
-// Five phone destinations. Library, Fields and Profile stay under More.
+// Five phone destinations. Library, Fields, Profile, and Settings stay under More.
 // Icon paths match the Windows top navigation in Starboard.tsx.
 import { usePathname, useRouter } from "expo-router";
 import { useState } from "react";
@@ -18,11 +18,12 @@ const ICONS = {
   library: "M4 4h5v16H4zm7 0h4v16h-4zm6 2 3-1 3 14-3 1z",
   fields: "M3 3h18v18H3zM3 12h18M12 3v18",
   profile: "M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2zM16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  settings: "M10 3h4l.7 2.5 2.4 1.4 2.6-.7 2 3.5-1.8 1.9v2.8l1.8 1.9-2 3.5-2.6-.7-2.4 1.4-.7 2.5h-4l-.7-2.5-2.4-1.4-2.6.7-2-3.5 1.8-1.9v-2.8L2.3 9.7l2-3.5 2.6.7 2.4-1.4zM15 13a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
   more: "M5 6h14M5 12h14M5 18h14",
 } as const;
 
 const NATIVE: Record<keyof typeof ICONS, IconName> = {
-  home: "star", users: "users", sky: "sky", scope: "telescope", library: "layers", fields: "tabs", profile: "users", more: "more",
+  home: "star", users: "users", sky: "sky", scope: "telescope", library: "layers", fields: "tabs", profile: "users", settings: "more", more: "more",
 };
 
 function NavIcon({ name, color }: { name: keyof typeof ICONS; color: string }) {
@@ -45,6 +46,7 @@ const MORE = [
   { href: "/library", label: "Library", icon: "library" },
   { href: "/fields", label: "Fields", icon: "fields" },
   { href: "/profile", label: "Profile", icon: "profile" },
+  { href: "/settings", label: "Settings", icon: "settings" },
 ] as const;
 
 export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
