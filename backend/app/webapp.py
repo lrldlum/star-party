@@ -44,7 +44,10 @@ NIGHT_IMAGE_FILTER = (
     'html.night.canvas-color [data-testid="live-image"],'
     'html.night.canvas-color img[data-testid="live-image"],'
     'html.night.canvas-color [data-testid="live-stage-image"] img,'
-    'html.night.canvas-color [data-testid="fullscreen-live"] img{filter:none!important}'
+    'html.night.canvas-color [data-testid="fullscreen-live"] img,'
+    'html.night.canvas-color [data-testid="theater-live"],'
+    'html.night.canvas-color [data-testid="theater-live-image"],'
+    'html.night.canvas-color [data-testid="theater-live"] img{filter:none!important}'
     '</style>'
 )
 

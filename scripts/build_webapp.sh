@@ -30,7 +30,7 @@ boot = (
     "<style>html.night,html.night body{background:#000!important;color:#FF0000!important}"
     "html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}"
     "html.night.canvas-color::after{display:none}"
-    "html.night.canvas-color [data-testid=live-preview],html.night.canvas-color [data-testid=live-stage-image],html.night.canvas-color [data-testid=live-image],html.night.canvas-color [data-testid=fullscreen-live]{position:relative;z-index:2147483646;isolation:isolate;filter:none!important}"
+    "html.night.canvas-color [data-testid=live-preview],html.night.canvas-color [data-testid=live-stage-image],html.night.canvas-color [data-testid=live-image],html.night.canvas-color [data-testid=fullscreen-live],html.night.canvas-color [data-testid=theater-live],html.night.canvas-color [data-testid=theater-live-image]{position:relative;z-index:2147483646;isolation:isolate;filter:none!important}"
     "html.night [data-testid=calibration-selected-choice]{border-color:red!important}"
     "html.night [data-testid=calibration-selected-choice]>*{color:red!important}"
     "html.night [data-testid=calibration-save]{background:red!important}"

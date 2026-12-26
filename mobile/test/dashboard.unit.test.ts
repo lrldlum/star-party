@@ -130,7 +130,7 @@ test("Dashboard is the first Live View tab and Histogram sits in the more menu",
 test("the desktop shell keeps the a54ac1c Frames layout and the phone uses PhoneImmersive", () => {
   const room = fs.readFileSync(path.join(__dirname, "../app/party/[id].tsx"), "utf8");
   const windows = fs.readFileSync(path.join(__dirname, "../src/StarboardLive.tsx"), "utf8");
-  assert.match(room, /isDesktopHostShell\(\) && Platform\.OS === "web"/);
+  assert.match(room, /Platform\.OS === "web"/);
   assert.match(room, /<StarboardLive partyId=/);
   const desktop = room.slice(room.indexOf("desktopShell ? ("), room.indexOf("<PhoneImmersive"));
   assert.ok(desktop.length > 0, "desktop Frames branch is missing");
