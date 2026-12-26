@@ -58,7 +58,7 @@ export function LiveDashboard({
   gear, more, stackHint, calibration, darkSkyUrl,
   failoverBanner, canManageCohost, onPromote, onDemote,
   plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
-  targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER, scores,
+  targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER, scores, onTheater,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -97,11 +97,14 @@ export function LiveDashboard({
   targetBlurb?: string | null;
   liveExplainer?: string;
   scores?: SessionScore[] | null;
+  onTheater?: () => void;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
   const [mode, setMode] = useState<"fill" | "fit" | "native" | "zoom">("fit");
   const [zoom, setZoom] = useState(1);
+  const [inspOpen, setInspOpen] = useState(true);
+  const [inspSeg, setInspSeg] = useState<"cal" | "rigs" | "chat">("rigs");
   const [masterKind, setMasterKind] = useState<"standard" | "dark-sky">("standard");
   const shownUrl = masterKind === "dark-sky" && darkSkyUrl ? darkSkyUrl : imageUrl;
   const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
@@ -110,55 +113,13 @@ export function LiveDashboard({
   const myScore = scores?.find((row) => row.is_you) || null;
 
   return (
-    <div className="sb-concept" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat}>
-      <header className="sb-concept-head">
-        <div className="sb-concept-title">
-          {live ? <span className="sb-concept-live" data-testid="live-badge">LIVE</span> : closed ? (
-            <button type="button" className="sb-concept-closed" data-testid="closed-reopen" onClick={onReopen}>Closed · Reopen</button>
-          ) : null}
-          <div>
-            <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
-            <p>{loading ? "Loading session stats." : `${plainLanguage ? uiLabel("collaborativeSession", true) : "Collaborative Session"} · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
-            {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold"><summary>Party calibration</summary>{calibration}</details> : null}
-            {targetBlurb ? (
-              <div className="sb-spectator-guide" data-testid="spectator-guide">
-                {showPlainToggle ? (
-                  <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
-                    {plainLanguage ? "Plain language: on" : "Plain language: off"}
-                  </button>
-                ) : null}
-                <p data-testid="target-blurb">{targetBlurb}</p>
-                <p data-testid="live-stack-explainer">{liveExplainer}</p>
-              </div>
-            ) : showPlainToggle ? (
-              <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
-                {plainLanguage ? "Plain language: on" : "Plain language: off"}
-              </button>
-            ) : null}
-          </div>
-        </div>
-        <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>{uiLabel("liveTime", plainLanguage)}</span></article>
-        <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours, plainLanguage)}</strong><span>{uiLabel("totalIntegration", plainLanguage)}</span></article>
-      </header>
-
+    <div className="sb-concept og-live" data-testid="live-dashboard" data-layout={layout.stacked ? "stack" : "columns"} data-chat={layout.chat} data-template="observatory-glass">
       <section className="sb-concept-image" data-testid="dash-zone-image">
         <div className={`sb-concept-viewport sb-concept-viewport-${mode}`} data-testid="live-stage">
           {error && !shownUrl ? <p role="alert">{error}</p> : shownUrl ? (
             <img src={shownUrl} alt={masterKind === "dark-sky" ? "Dark-sky weighted master" : "Live stack"} data-testid="live-image" style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
           ) : <p>Waiting for the first preview.</p>}
         </div>
-        <div className="sb-concept-zoom">
-          <button type="button" aria-label="Fit" aria-pressed={mode === "fit"} onClick={() => { setMode("fit"); setZoom(1); }}><Icon d={I.fit} /></button>
-          <button type="button" aria-pressed={mode === "native"} onClick={() => { setMode("native"); setZoom(1); }}>1:1</button>
-          <button type="button" aria-label="Zoom in" onClick={() => { setMode("zoom"); setZoom((value) => Math.min(8, value * 1.25)); }}><Icon d={I.plus} /></button>
-          <button type="button" aria-label="Zoom out" onClick={() => { setMode("zoom"); setZoom((value) => Math.max(1, value / 1.25)); }}><Icon d={I.minus} /></button>
-          <button type="button" aria-label="Fullscreen" onClick={() => {
-            const node = document.querySelector("[data-testid=live-stage]");
-            if (node && document.fullscreenElement) void document.exitFullscreen();
-            else if (node) void (node as HTMLElement).requestFullscreen();
-          }}><Icon d={I.full} /></button>
-        </div>
-        <span className="sb-concept-feed" title={stackHint || undefined}>{uiLabel("liveStack", plainLanguage)} ({processed ? "Processed" : "Raw"})</span>
         {darkSkyUrl ? (
           <div className="sb-master-variant-toggle" data-testid="master-variant-toggle">
             <button type="button" aria-pressed={masterKind === "standard"} data-testid="master-standard" onClick={() => setMasterKind("standard")}>Standard</button>
@@ -167,43 +128,108 @@ export function LiveDashboard({
         ) : null}
       </section>
 
-      <section className="sb-concept-filters" data-testid="dash-zone-filters">
-        <h3>{uiLabel("integrationByFilter", plainLanguage)}</h3>
-        {loading ? <p>Loading session stats.</p> : view.filters.length ? view.filters.map((row) => (
-          <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
-            <b title={goalLabel(row.name).title}>{plainLanguage ? filterDisplayName(row.name, true) : goalLabel(row.name).text}</b>
-            <span>{row.goalHours ? `${hoursText(row.hoursNumber, plainLanguage)} / ${hoursText(row.goalHours, plainLanguage)}` : hoursText(row.hoursNumber, plainLanguage)}</span>
-            <em>{row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : ""}</em>
-            <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />
+      <header className="hud sb-concept-head">
+        <div className="hud-pill sb-concept-title">
+          {live ? <><i className="hud-dot" aria-hidden="true" /><span className="sb-concept-live" data-testid="live-badge">LIVE</span></> : closed ? (
+            <button type="button" className="sb-concept-closed" data-testid="closed-reopen" onClick={onReopen}>Closed · Reopen</button>
+          ) : null}
+          <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
+          <span className="hud-meta">{loading ? "…" : `${view.accepted} ${view.accepted === 1 ? "sub" : "subs"}`}</span>
+          <span className="hud-meta">{loading ? "…" : hoursText(view.integrationHours, plainLanguage)}</span>
+          <span className="hud-meta">{loading ? "…" : liveTime}</span>
+        </div>
+        <p hidden>{loading ? "Loading session stats." : `${plainLanguage ? uiLabel("collaborativeSession", true) : "Collaborative Session"} · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
+        {targetBlurb ? (
+          <div className="sb-spectator-guide" data-testid="spectator-guide">
+            {showPlainToggle ? (
+              <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
+                {plainLanguage ? "Plain language: on" : "Plain language: off"}
+              </button>
+            ) : null}
+            <p data-testid="target-blurb">{targetBlurb}</p>
+            <p data-testid="live-stack-explainer">{liveExplainer}</p>
           </div>
-        )) : <p>No filter totals yet.</p>}
-      </section>
+        ) : showPlainToggle ? (
+          <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
+            {plainLanguage ? "Plain language: on" : "Plain language: off"}
+          </button>
+        ) : null}
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>{uiLabel("liveTime", plainLanguage)}</span></article>
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours, plainLanguage)}</strong><span>{uiLabel("totalIntegration", plainLanguage)}</span></article>
+        <button type="button" className="ib" aria-label={inspOpen ? "Hide inspector" : "Show inspector"} aria-pressed={inspOpen} onClick={() => setInspOpen(!inspOpen)} data-testid="insp-toggle">☰</button>
+        <button type="button" className="ib" aria-label="Chat" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>💬</button>
+        <details className="sb-concept-pop">
+          <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
+          <div data-testid="live-more-menu">
+            <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
+            {more}
+          </div>
+        </details>
+      </header>
 
-      <section className="sb-concept-session" data-testid="dash-zone-stats">
-        <h3>{uiLabel("sessionStats", plainLanguage)}</h3>
-        <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours, plainLanguage)} label={uiLabel("integration", plainLanguage)} />
-        <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label={uiLabel("acceptedFrames", plainLanguage)} />
-        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label={uiLabel("rejected", plainLanguage)} detail={loading ? null : (view.lastRejectReason || lastRejectLine(view.rejections))} />
-        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={uiLabel(view.rigCount === 1 ? "activeRig" : "activeRigs", plainLanguage)} />
-        <Stat icon={I.disk} value={loading ? "…" : sessionData} label={uiLabel("sessionData", plainLanguage)} storage />
-      </section>
+      <div className="micro">
+        <div className="sb-concept-zoom">
+          <button type="button" className="pill" aria-label="Fit" aria-pressed={mode === "fit"} onClick={() => { setMode("fit"); setZoom(1); }}><Icon d={I.fit} /></button>
+          <button type="button" className="pill" aria-pressed={mode === "native"} onClick={() => { setMode("native"); setZoom(1); }}>1:1</button>
+          <button type="button" className="pill" aria-label="Zoom in" onClick={() => { setMode("zoom"); setZoom((value) => Math.min(8, value * 1.25)); }}><Icon d={I.plus} /></button>
+          <button type="button" className="pill" aria-label="Zoom out" onClick={() => { setMode("zoom"); setZoom((value) => Math.max(1, value / 1.25)); }}><Icon d={I.minus} /></button>
+          <button type="button" className="pill" aria-label="Fullscreen" onClick={() => {
+            const node = document.querySelector("[data-testid=live-stage]");
+            if (node && document.fullscreenElement) void document.exitFullscreen();
+            else if (node) void (node as HTMLElement).requestFullscreen();
+          }}><Icon d={I.full} /></button>
+          {onTheater ? <button type="button" className="pill sb-theater-trigger" aria-label="Enter Theater Mode" data-testid="live-open-theater" onClick={onTheater}>Theater</button> : null}
+        </div>
+        <span className="sb-concept-feed" title={stackHint || undefined}>{uiLabel("liveStack", plainLanguage)} ({processed ? "Processed" : "Raw"})</span>
+        <div className="og-look">{gear}</div>
+      </div>
 
-      <section className="sb-concept-contrib" data-testid="dash-zone-rigs">
-        {failoverBanner ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{failoverBanner}</p> : null}
-        <h3>{uiLabel("contributors", plainLanguage)} ({loading ? "…" : view.activeCount} Active)</h3>
-        {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
-          <table>
-            <thead><tr><th>{uiLabel("rigLocation", plainLanguage)}</th><th>Sky</th><th>Status</th><th>{uiLabel("currentExposure", plainLanguage)}</th><th>{uiLabel("integration", plainLanguage)}</th><th>Stack weight</th></tr></thead>
-            <tbody>
-              {view.rigs.map((rig) => (
-                <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} plainLanguage={plainLanguage} score={scoreForMember(scores, rig.memberId)} canManageCohost={canManageCohost} onPromote={onPromote} onDemote={onDemote} />
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      {dockChat ? <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} /> : null}
+      <aside className="insp" data-testid="live-inspector" data-collapsed={inspOpen ? "0" : "1"}>
+        <div className="seg" role="tablist" aria-label="Inspector">
+          <button type="button" role="tab" aria-selected={inspSeg === "cal"} onClick={() => setInspSeg("cal")}>Cal</button>
+          <button type="button" role="tab" aria-selected={inspSeg === "rigs"} onClick={() => setInspSeg("rigs")}>Rigs</button>
+          <button type="button" role="tab" aria-selected={inspSeg === "chat"} onClick={() => { setInspSeg("chat"); setChatOpen(true); }}>Chat</button>
+        </div>
+        <div className="insp-section" data-testid="insp-calibration">
+          {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold" open={inspSeg === "cal"}><summary>Party calibration</summary>{calibration}</details> : <p>Calibration stays with the party host.</p>}
+        </div>
+        <section className="sb-concept-filters insp-section" data-testid="dash-zone-filters">
+          <h3>{uiLabel("integrationByFilter", plainLanguage)}</h3>
+          {loading ? <p>Loading session stats.</p> : view.filters.length ? view.filters.map((row) => (
+            <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
+              <b title={goalLabel(row.name).title}>{plainLanguage ? filterDisplayName(row.name, true) : goalLabel(row.name).text}</b>
+              <span>{row.goalHours ? `${hoursText(row.hoursNumber, plainLanguage)} / ${hoursText(row.goalHours, plainLanguage)}` : hoursText(row.hoursNumber, plainLanguage)}</span>
+              <em>{row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : ""}</em>
+              <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />
+            </div>
+          )) : <p>No filter totals yet.</p>}
+        </section>
+        <section className="sb-concept-session insp-section" data-testid="dash-zone-stats">
+          <h3>{uiLabel("sessionStats", plainLanguage)}</h3>
+          <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours, plainLanguage)} label={uiLabel("integration", plainLanguage)} />
+          <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label={uiLabel("acceptedFrames", plainLanguage)} />
+          <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label={uiLabel("rejected", plainLanguage)} detail={loading ? null : (view.lastRejectReason || lastRejectLine(view.rejections))} />
+          <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={uiLabel(view.rigCount === 1 ? "activeRig" : "activeRigs", plainLanguage)} />
+          <Stat icon={I.disk} value={loading ? "…" : sessionData} label={uiLabel("sessionData", plainLanguage)} storage />
+        </section>
+        <section className="sb-concept-contrib insp-section" data-testid="dash-zone-rigs">
+          {failoverBanner ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{failoverBanner}</p> : null}
+          <h3>{uiLabel("contributors", plainLanguage)} ({loading ? "…" : view.activeCount} Active)</h3>
+          {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
+            <>
+              <table>
+                <thead><tr><th>{uiLabel("rigLocation", plainLanguage)}</th><th>Sky</th><th>Status</th><th>{uiLabel("currentExposure", plainLanguage)}</th><th>{uiLabel("integration", plainLanguage)}</th><th>Stack weight</th></tr></thead>
+                <tbody>
+                  {view.rigs.map((rig) => (
+                    <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} plainLanguage={plainLanguage} score={scoreForMember(scores, rig.memberId)} canManageCohost={canManageCohost} onPromote={onPromote} onDemote={onDemote} />
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </section>
+        {dockChat || chatOpen ? <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} /> : null}
+      </aside>
       {layout.chat === "drawer" ? (
         <div className="sb-concept-drawer" data-testid="dash-chat-drawer">
           <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={send} onFocus={onChatFocus} onClose={() => setChatOpen(false)} />
@@ -217,14 +243,7 @@ export function LiveDashboard({
         <Link href="/party/vote" className="sb-concept-link"><Icon d={I.target} />Vote / Target</Link>
         <details className="sb-concept-pop">
           <summary aria-label="Settings"><Icon d={I.gear} /></summary>
-          <div>{gear}</div>
-        </details>
-        <details className="sb-concept-pop">
-          <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
-          <div data-testid="live-more-menu">
-            <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
-            {more}
-          </div>
+          <div>Look sliders sit in the bottom dock.</div>
         </details>
       </footer>
     </div>

@@ -29,6 +29,8 @@ import { scrollChatList, visibleChatBody } from "./chatDisplay";
 import { lastRejectLine, rejectionLabel, rejectionsByMember, type RejectionNotice } from "./rejectReasons";
 import { ADD_CALIBRATION_FRAMES, UNCALIBRATED_BADGE, UNCALIBRATED_EXPLAIN, showsUncalibratedBadge } from "./uncalibratedCopy";
 import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeCanvasColorPref } from "./nightTheme";
+import { TheaterLiveView } from "./TheaterLiveView";
+import { useTheaterMode } from "./useTheaterMode";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; is_host?: boolean; role?: string | null; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
@@ -88,6 +90,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
   const [nightOn, setNightOn] = useState(() => readNightPref(webStore()));
   const [inspectColor, setInspectColor] = useState(() => readCanvasColorPref(webStore()));
+  const theater = useTheaterMode(true);
   useEffect(() => {
     const root = document.documentElement;
     const sync = () => {
@@ -602,6 +605,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
           </div> : null}
           <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
+          <button type="button" className="sb-button sb-theater-trigger" data-testid="live-open-theater" aria-label="Enter Theater Mode" onClick={theater.enter}>Theater</button>
           <LiveMorePanel>
               <span className="sb-chip">{view.onlineLabel} online</span>
               {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
@@ -723,6 +727,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           targetBlurb={showSpectatorGuide ? guide.blurb : null}
           liveExplainer={guide.explainer}
           scores={scores}
+          onTheater={theater.enter}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <Link href={`/party/leaderboard?party=${encodeURIComponent(partyId)}`}>Leaderboard</Link>
@@ -839,6 +844,22 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </section>
         {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
       </div>}
+      <TheaterLiveView
+        visible={theater.active}
+        onClose={theater.exit}
+        uri={imageUrl}
+        title={view.title}
+        live={live && !closed}
+        subs={view.accepted}
+        integration={view.integration}
+        hudVisible={theater.hudVisible}
+        hudPinned={theater.hudPinned}
+        onActivity={theater.wake}
+        onTogglePin={theater.toggleHudPin}
+        calibration={party?.party_calibration ? "Party calibration is on." : null}
+        rigs={view.rigs.map((rig) => ({ name: rig.name, status: rig.status, health: rig.health }))}
+        chat={chat.map((message) => ({ id: message.id, name: message.display_name || "Member", body: message.deleted ? "Removed" : message.body }))}
+      />
     </main>
   );
 }

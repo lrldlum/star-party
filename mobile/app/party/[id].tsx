@@ -69,6 +69,7 @@ import { ContributeBanner, CollectImagesHowto } from "../../src/ContributeBanner
 import { COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "../../src/partyContribute";
 import { UncalibratedBadge, UncalibratedHelp } from "../../src/UncalibratedHelp";
 import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
+import { TheaterSession } from "../../src/TheaterSession";
 
 const POLL_MS = 3000;
 
@@ -1009,6 +1010,16 @@ function PhonePartyRoom() {
           </View>
         </View>
       </Modal>
+      <View pointerEvents="box-none" style={{ position: "absolute", left: 12, bottom: Math.max(88, bpad + 56), zIndex: 2 }}>
+        <TheaterSession
+          imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+          title={party.target?.name || shortName}
+          live={showLivePill(party)}
+          subs={stack?.accepted_count ?? 0}
+          integration={integrationLine}
+          compactTrigger
+        />
+      </View>
     </View>
   );
 }
