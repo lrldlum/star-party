@@ -86,6 +86,9 @@ rsync -a --delete \
 rsync -a --delete \
   --exclude tests --exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' \
   "$ROOT/host/" "$RUNTIME/app/host/"
+# Guide images are read from the bundle. Do not create this folder at runtime.
+mkdir -p "$RUNTIME/app/docs/images"
+rsync -a "$ROOT/docs/images/" "$RUNTIME/app/docs/images/"
 cp "$HERE/launch_host.py" "$RUNTIME/launch_host.py"
 find "$RUNTIME" -name 'python.tgz' -delete
 find "$RUNTIME" -name 'cloudflared.tgz' -delete
@@ -93,7 +96,8 @@ find "$RUNTIME" -depth -type d -name '__pycache__' -exec rm -rf {} +
 find "$RUNTIME" -name '*.pyc' -delete
 
 # Precompile before codesign so the first launch does not write .pyc into the signed bundle.
-PYTHONDONTWRITEBYTECODE=0 run_py -m compileall -q "$RUNTIME/app" "$RUNTIME/launch_host.py" "$SITE" || true
+# A compile failure stops the build. Do not hide it.
+PYTHONDONTWRITEBYTECODE=0 run_py -m compileall -q "$RUNTIME/app" "$RUNTIME/launch_host.py" "$SITE"
 
 if [ ! -d "$HERE/node_modules/electron" ]; then
   (cd "$HERE" && npm install --no-audit --no-fund)

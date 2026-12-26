@@ -44,6 +44,9 @@ def test_build_script_covers_both_architectures() -> None:
     assert "electron-packager" in text
     assert "PYTHONDONTWRITEBYTECODE" in text or "compileall" in text
     assert "compileall" in text
+    assert "compileall -q" in text
+    assert "|| true" not in text
+    assert "docs/images" in text
     assert "import_shims" in text
     assert "python.tgz" in text
     assert '${RUN[@]+"${RUN[@]}"}' in text

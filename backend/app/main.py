@@ -128,8 +128,23 @@ app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 from .webapp import register_spa  # noqa: E402
 
 SPA_SERVED = register_spa(app)
-_GUIDE_MEDIA = Path(__file__).resolve().parents[2] / "docs" / "images"
-_GUIDE_MEDIA.mkdir(parents=True, exist_ok=True)
+def guide_media_dir() -> Path:
+    """Guide images live in the app bundle when they were shipped.
+
+    The signed .app is read-only, including under Gatekeeper translocation and
+    /Applications. Never mkdir next to the code. If the bundle has no images,
+    use a folder under DATA_DIR, which the host creates as writable.
+    """
+    bundled = Path(__file__).resolve().parents[2] / "docs" / "images"
+    if bundled.is_dir():
+        return bundled
+    data = os.environ.get("DATA_DIR", "").strip()
+    fallback = Path(data) / "guide-media" if data else Path(os.environ.get("STARPARTY_HOME") or ".") / "data" / "guide-media"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+_GUIDE_MEDIA = guide_media_dir()
 app.mount("/guide-media", StaticFiles(directory=str(_GUIDE_MEDIA)), name="guide-media")
 app.include_router(party_router)
 from .engine_routes import party_router as engine_party_router  # noqa: E402
