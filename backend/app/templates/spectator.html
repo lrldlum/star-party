@@ -15,21 +15,32 @@
     .kicker { color: #22d3d8; letter-spacing: .12em; font-size: 12px; font-weight: 700; text-transform: uppercase; }
     h1 { margin: 4px 0 0; font-size: 28px; line-height: 1.15; }
     .live { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #ef4444; color: #fff; font-size: 12px; font-weight: 800; vertical-align: middle; }
-    .stats { display: flex; gap: 10px; }
+    .stats { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; }
     .stat { min-width: 120px; padding: 10px 12px; border: 1px solid #1e3043; border-radius: 12px; background: #102330; }
     .stat strong { display: block; font-size: 20px; }
     .stat span { color: #a8b7ca; font-size: 12px; }
+    .red-toggle { min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #22d3d8; background: #102330; color: #f2f6fc; font-weight: 700; cursor: pointer; }
     main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(240px, .7fr); gap: 16px; padding: 0 20px 20px; }
     .stage { min-height: 280px; border: 1px solid #1e3043; border-radius: 16px; background: #0b1824; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     .stage img { max-width: 100%; max-height: calc(100vh - 180px); object-fit: contain; }
     .stage p, .empty { color: #a8b7ca; }
-    aside { border: 1px solid #1e3043; border-radius: 16px; background: #102330; padding: 14px 16px; }
-    aside h2 { margin: 0 0 10px; font-size: 16px; }
+    aside { display: grid; gap: 12px; align-content: start; }
+    .card { border: 1px solid #1e3043; border-radius: 16px; background: #102330; padding: 14px 16px; }
+    .card h2 { margin: 0 0 10px; font-size: 16px; }
+    .facts { display: grid; gap: 6px; margin: 0; }
+    .facts div { display: flex; justify-content: space-between; gap: 10px; }
+    .facts dt, .facts span.label { color: #a8b7ca; font-size: 13px; }
+    .blurb { margin: 10px 0 0; }
     ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
     li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #1e3043; }
     li:last-child { border-bottom: 0; }
     .rig { color: #a8b7ca; font-size: 13px; }
     footer { padding: 0 20px 18px; color: #a8b7ca; font-size: 13px; }
+    html.night, html.night body { background: #000; color: #ff0000; }
+    html.night .kicker, html.night .rig, html.night .stat span, html.night footer, html.night .stage p, html.night .empty, html.night .facts span.label { color: #c40000; }
+    html.night .stat, html.night .card, html.night .stage, html.night .red-toggle { background: #120000; border-color: #5a0000; color: #ff0000; }
+    html.night .live { background: #5a0000; color: #ff0000; }
+    html.night .stage img { filter: url(#spectator-redify); }
     @media (max-width: 800px) {
       main { grid-template-columns: 1fr; }
       h1 { font-size: 22px; }
@@ -37,8 +48,18 @@
       .stat { flex: 1; }
     }
   </style>
+  <script>
+    try {
+      if (localStorage.getItem("sp-night") === "1") document.documentElement.classList.add("night");
+    } catch (e) {}
+  </script>
 </head>
 <body>
+  <svg id="spectator-redify-svg" width="0" height="0" aria-hidden="true">
+    <filter id="spectator-redify" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="0.40 0.75 0.25 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/>
+    </filter>
+  </svg>
   <header>
     <div>
       <div class="kicker">Star Party · Spectator</div>
@@ -47,7 +68,8 @@
     </div>
     <div class="stats">
       <div class="stat"><strong id="integration">—</strong><span>Total integration</span></div>
-      <div class="stat"><strong id="frames">—</strong><span>Frames</span></div>
+      <div class="stat"><strong id="frames">—</strong><span>Live subs</span></div>
+      <button type="button" class="red-toggle" id="red-light" data-testid="spectator-red-light" aria-pressed="false">Red-Light Mode</button>
     </div>
   </header>
   <main>
@@ -56,15 +78,43 @@
       <p id="waiting">Waiting for the first preview.</p>
     </section>
     <aside>
-      <h2>Contributors</h2>
-      <ul id="contributors"><li class="empty">Waiting for the first rig.</li></ul>
+      <section class="card" data-testid="spectator-target-facts">
+        <h2>Target facts</h2>
+        <div class="facts">
+          <div><span class="label">Object</span><strong id="fact-name">—</strong></div>
+          <div><span class="label">Type</span><strong id="fact-type">—</strong></div>
+          <div><span class="label">Constellation</span><strong id="fact-constellation">—</strong></div>
+          <div><span class="label">Distance</span><strong id="fact-distance">—</strong></div>
+          <div><span class="label">Size</span><strong id="fact-size">—</strong></div>
+        </div>
+        <p class="blurb" id="fact-blurb">The image gets clearer as more frames arrive.</p>
+      </section>
+      <section class="card">
+        <h2>Contributors</h2>
+        <ul id="contributors"><li class="empty">Waiting for the first rig.</li></ul>
+      </section>
     </aside>
   </main>
-  <footer>Read-only live view. This page cannot chat, upload, or change the party.</footer>
+  <footer>Read-only live view. No login needed. This page cannot chat, upload, or change the party.</footer>
   <script>
     const token = {{TOKEN_JSON}};
     const preview = document.getElementById("preview");
     const waiting = document.getElementById("waiting");
+    const redBtn = document.getElementById("red-light");
+    function nightOn() {
+      try { return localStorage.getItem("sp-night") === "1"; } catch (e) { return document.documentElement.classList.contains("night"); }
+    }
+    function applyNight(on) {
+      document.documentElement.classList.toggle("night", !!on);
+      redBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      redBtn.textContent = on ? "Red-Light Mode: on" : "Red-Light Mode";
+      try { localStorage.setItem("sp-night", on ? "1" : "0"); } catch (e) {}
+    }
+    applyNight(nightOn());
+    redBtn.addEventListener("click", function () { applyNight(!nightOn()); });
+    function setText(id, value) {
+      document.getElementById(id).textContent = value || "—";
+    }
     async function refresh() {
       try {
         const response = await fetch("/api/spectate/" + encodeURIComponent(token), { cache: "no-store", credentials: "omit" });
@@ -82,6 +132,13 @@
         document.getElementById("live").hidden = !data.live;
         document.getElementById("integration").textContent = data.integration_label || "—";
         document.getElementById("frames").textContent = String(data.frame_count ?? "—");
+        const facts = data.target_facts || {};
+        setText("fact-name", facts.object_name || data.target_name);
+        setText("fact-type", facts.type_label || facts.type);
+        setText("fact-constellation", facts.constellation);
+        setText("fact-distance", facts.distance_label);
+        setText("fact-size", facts.size_label);
+        document.getElementById("fact-blurb").textContent = facts.blurb || "The image gets clearer as more frames arrive.";
         const list = document.getElementById("contributors");
         const rows = Array.isArray(data.contributors) ? data.contributors : [];
         list.innerHTML = rows.length ? rows.map((row) => {

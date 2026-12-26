@@ -1236,7 +1236,8 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-pop > div > p,
 .sb-concept-pop > div > a,
 .sb-concept-pop > div > [data-testid="spectator-copy"],
-.sb-concept-pop > div > [data-testid="spectator-revoke"] { grid-column: 1 / -1; }
+.sb-concept-pop > div > [data-testid="spectator-revoke"],
+.sb-concept-pop > div > [data-testid="walkup-qr-more"] { grid-column: 1 / -1; }
 .sb-session-score { display: grid; gap: 3px; font-size: 12px; }
 .sb-session-score p { margin: 0; font-size: 12px; line-height: 1.25; color: #d5deea; }
 .sb-concept-pop > div > button,
@@ -1733,3 +1734,41 @@ main.sb-home-login > * { min-width: 0; max-width: 100%; }
 @media (max-height: 820px) {
   .sb-frames-fill .sb-live-head .sb-live-more-panel p { display: block; }
 }
+
+/* Walk-up QR sits above the More panel (z-index 30), same layer as dialogs. */
+.sb-walkup-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.72);
+}
+.sb-walkup-card {
+  box-sizing: border-box;
+  width: min(420px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  display: grid;
+  gap: 10px;
+  padding: 18px 16px;
+  border: 1px solid var(--sb-border);
+  border-radius: var(--sb-radius);
+  background: #07111b;
+  color: var(--sb-text);
+  text-align: center;
+}
+.sb-walkup-kicker { margin: 0; color: var(--sb-primary); letter-spacing: 0.12em; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+.sb-walkup-card h2 { margin: 0; font-size: 22px; }
+.sb-walkup-qr { display: flex; justify-content: center; }
+.sb-walkup-qr svg { width: min(280px, 72vw); height: auto; background: #fff; border-radius: 8px; }
+.sb-walkup-url { margin: 0; color: var(--sb-muted); font-size: 12px; overflow-wrap: anywhere; }
+.sb-walkup-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.sb-walkup-actions .sb-button { min-height: var(--sb-hit); }
+.sb-walkup-full { background: #000; padding: 12px; }
+.sb-walkup-full .sb-walkup-card { width: min(920px, 100%); background: #000; border-color: #5a0000; }
+.sb-walkup-full .sb-walkup-qr svg { width: min(78vmin, 720px); }
+.sb-walkup-night, html.night .sb-walkup-card { background: #120000; border-color: #5a0000; color: #ff0000; }
+html.night .sb-walkup-kicker, html.night .sb-walkup-url { color: #c40000; }

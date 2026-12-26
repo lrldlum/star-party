@@ -81,6 +81,12 @@ def revoke_link(party: Party) -> None:
     party.spectator_token_hash = None
 
 
+def rotate_link(party: Party) -> str:
+    """Issue a fresh token so previously printed QR codes stop working."""
+    revoke_link(party)
+    return enable_link(party)
+
+
 def host_status(party: Party, base_url: str) -> dict:
     enabled = bool(party.spectator_token_hash and party.spectator_token)
     payload = {"enabled": enabled}
@@ -184,7 +190,20 @@ def public_payload(db: Session, party: Party, token: str) -> dict:
         "preview_version": numbers["version"] or None,
         "preview_updated_at": numbers["updated_at"],
         "contributors": _contributors(db, party),
+        "red_light": {
+            "supported": True,
+            "storage_key": "sp-night",
+            "zero_login": True,
+        },
+        "zero_login": True,
     }
+    from .spectator_facts import target_facts
+
+    payload["target_facts"] = target_facts(
+        payload.get("target_name"),
+        frame_count=numbers["accepted"],
+        integration_label=payload["integration_label"],
+    )
     _assert_public(payload)
     return payload
 

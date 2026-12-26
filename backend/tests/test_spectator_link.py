@@ -154,6 +154,10 @@ def test_public_spectator_api_is_read_only_and_hides_private_fields(env):
     assert "Read-only live view" in page.text
     assert "chat" not in page.text.lower() or "cannot chat" in page.text.lower()
     assert "Upload" not in page.text
+    assert "Red-Light Mode" in page.text
+    assert "Target facts" in page.text
+    assert "No login needed" in page.text
+    assert "Sign in" not in page.text
     assert "Secret backyard" not in page.text
     assert str(FAKE_LAT) not in page.text
     alias = client.get(f"/spectate/{token}")
@@ -262,3 +266,67 @@ def test_revoked_and_invalid_watch_pages_return_html_404(env):
     assert api.status_code == 404
     assert api.headers["content-type"].startswith("application/json")
     assert api.json()["detail"] == "No such spectator link."
+
+
+def test_walkup_watch_page_is_zero_login_with_facts_and_red_light(env):
+    client, pid, auth, _Session, stacks = env
+    body = _enable(client, pid, auth)
+    token = body["token"]
+    page = client.get(f"/watch/{token}")
+    assert page.status_code == 200
+    assert "Red-Light Mode" in page.text
+    assert 'data-testid="spectator-red-light"' in page.text
+    assert 'localStorage.setItem("sp-night"' in page.text
+    assert "Target facts" in page.text
+    assert "credentials: \"omit\"" in page.text
+    live = client.get(f"/api/spectate/{token}")
+    assert live.status_code == 200
+    payload = live.json()
+    assert payload["zero_login"] is True
+    assert payload["read_only"] is True
+    assert payload["red_light"]["supported"] is True
+    assert payload["red_light"]["storage_key"] == "sp-night"
+    facts = payload["target_facts"]
+    assert facts["object_name"]
+    assert "Orion" in (facts.get("constellation") or "") or "Orion" in facts.get("blurb", "")
+    assert facts.get("type")
+    assert facts.get("blurb")
+    assert "sub_count" in facts
+    assert "integration_label" in payload
+    _assert_private_clean(payload, extra_forbidden=(token, "sps_", "Secret backyard"))
+    assert "ra" not in facts and "dec" not in facts
+    assert "latitude" not in facts and "longitude" not in facts
+
+    stack_id = "abc123def456"
+    root = stacks / stack_id
+    (root / "outputs").mkdir(parents=True)
+    (root / "manifest.json").write_text(json.dumps({
+        "id": stack_id, "party_id": pid, "name": "M42",
+        "subs": {"1": {"status": "accepted", "header": {"exptime": 120}, "member": "1"}},
+        "last_render": {"version": 2},
+    }))
+    Image.new("RGB", (12, 8), (20, 40, 80)).save(root / "outputs" / "preview.png")
+    refreshed = client.get(f"/api/spectate/{token}").json()
+    assert refreshed["has_preview"] is True
+    assert refreshed["frame_count"] >= 1
+    assert refreshed["target_facts"]["sub_count"] >= 1
+    preview = client.get(f"/api/spectate/{token}/preview.jpg")
+    assert preview.status_code == 200
+
+
+def test_rotating_or_revoking_spectator_link_invalidates_watch_url(env):
+    client, pid, auth, _Session, _stacks = env
+    first = _enable(client, pid, auth)["token"]
+    assert client.get(f"/watch/{first}").status_code == 200
+    rotated = client.post(f"/api/parties/{pid}/spectator-link/rotate", headers=auth["Justin"])
+    assert rotated.status_code == 200, rotated.text
+    second = rotated.json()["token"]
+    assert second != first
+    assert client.get(f"/watch/{first}").status_code == 404
+    assert client.get(f"/api/spectate/{first}").status_code == 404
+    assert client.get(f"/watch/{second}").status_code == 200
+    assert client.post(f"/api/parties/{pid}/spectator-link/rotate", headers=auth["Amy"]).status_code == 403
+    client.delete(f"/api/parties/{pid}/spectator-link", headers=auth["Justin"])
+    assert client.get(f"/watch/{second}").status_code == 404
+    gone = client.get(f"/watch/{second}")
+    assert "This spectator link is no longer available" in gone.text

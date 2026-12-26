@@ -26,6 +26,9 @@ import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMember
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { SPECTATOR_REVOKE, SPECTATOR_SHARE, spectatorShareMessage, spectatorWatchUrl, type SpectatorLinkStatus } from "../../src/spectatorLink";
+import { WalkupQrNative } from "../../src/WalkupQrNative";
+import { WALKUP_QR_LABEL, walkupWatchUrl } from "../../src/walkupQr";
+import { useNightMode } from "../../src/NightMode";
 import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { StackLookPanel } from "../../src/StackLookPanel";
 import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
@@ -111,6 +114,11 @@ function PhonePartyRoom() {
   const [rigId, setRigId] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [spectatorOn, setSpectatorOn] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrUrl, setQrUrl] = useState("");
+  const [qrRevoked, setQrRevoked] = useState(false);
+  const [qrFull, setQrFull] = useState(false);
+  const nightMode = useNightMode();
   const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
   const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
@@ -200,6 +208,29 @@ function PhonePartyRoom() {
   }, [id]);
 
   const isMember = !!data?.party?.is_member;
+  useEffect(() => {
+    if (!qrOpen || !id) return;
+    let stop = false;
+    async function syncQr() {
+      try {
+        const status = await api(`/api/parties/${id}/spectator-link`) as SpectatorLinkStatus;
+        if (stop) return;
+        if (!status?.enabled) {
+          setSpectatorOn(false);
+          setQrUrl("");
+          setQrRevoked(true);
+          return;
+        }
+        const url = walkupWatchUrl(server || await getServer(), status);
+        setSpectatorOn(true);
+        setQrUrl(url);
+        setQrRevoked(!url);
+      } catch { /* keep the last QR until the next poll */ }
+    }
+    void syncQr();
+    const timer = setInterval(() => void syncQr(), 2000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [qrOpen, id, server]);
   useEffect(() => {
     if (!id) return;
     let stop = false;
@@ -345,9 +376,40 @@ function PhonePartyRoom() {
     try {
       await api(`/api/parties/${id}/spectator-link`, { method: "DELETE" });
       setSpectatorOn(false);
+      setQrUrl("");
+      setQrRevoked(true);
       setNotice("Spectator link revoked");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not revoke the spectator link.");
+    }
+  }
+
+  async function openWalkupQr() {
+    try {
+      let status = await api(`/api/parties/${id}/spectator-link`) as SpectatorLinkStatus;
+      if (!status?.enabled) status = await api(`/api/parties/${id}/spectator-link`, { method: "POST" }) as SpectatorLinkStatus;
+      const url = walkupWatchUrl(server || await getServer(), status);
+      if (!url) throw new Error("Spectator link is unavailable.");
+      setSpectatorOn(true);
+      setQrUrl(url);
+      setQrRevoked(false);
+      setToolsOpen(false);
+      setQrOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the walk-up QR.");
+    }
+  }
+
+  async function rotateSpectatorLink() {
+    try {
+      const status = await api(`/api/parties/${id}/spectator-link/rotate`, { method: "POST" }) as SpectatorLinkStatus;
+      const url = walkupWatchUrl(server || await getServer(), status);
+      setSpectatorOn(!!status?.enabled);
+      setQrUrl(url);
+      setQrRevoked(!url);
+      setNotice("Spectator link rotated");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rotate the spectator link.");
     }
   }
 
@@ -690,6 +752,11 @@ function PhonePartyRoom() {
             </Pressable>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
+          {party.is_host ? (
+            <Pressable testID="walkup-qr-open" onPress={() => void openWalkupQr()} style={{ marginBottom: 8, minHeight: 44, justifyContent: "center" }}>
+              <Text style={{ color: "#22D3D8", fontFamily: font.b }}>{WALKUP_QR_LABEL}</Text>
+            </Pressable>
+          ) : null}
           {party.failover?.you_can_handback ? (
             <Pressable testID="handback-host" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/handback`, { method: "POST" }).then(() => load())} style={{ marginBottom: 8 }}>
               <Text style={{ color: "#FFB66E", fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
@@ -929,6 +996,7 @@ function PhonePartyRoom() {
                     <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
                     {party.is_host ? (
                       <>
+                        <ListRow icon="share" label={WALKUP_QR_LABEL} testID="walkup-qr-open" onPress={() => { void openWalkupQr(); }} />
                         <ListRow icon="share" label={SPECTATOR_SHARE} testID="spectator-share" onPress={() => { void shareSpectatorLink(); }} />
                         {spectatorOn ? <ListRow icon="share" label={SPECTATOR_REVOKE} testID="spectator-revoke" onPress={() => { void revokeSpectatorLink(); }} /> : null}
                       </>
@@ -1009,6 +1077,18 @@ function PhonePartyRoom() {
           </View>
         </View>
       </Modal>
+      <WalkupQrNative
+        open={qrOpen}
+        url={qrUrl}
+        targetName={party.target?.name || shortName}
+        night={nightMode.night}
+        revoked={qrRevoked}
+        fullscreen={qrFull}
+        onClose={() => { setQrOpen(false); setQrFull(false); }}
+        onCopy={() => { void shareSpectatorLink(); }}
+        onRotate={() => { void rotateSpectatorLink(); }}
+        onToggleFullscreen={() => setQrFull((value) => !value)}
+      />
     </View>
   );
 }

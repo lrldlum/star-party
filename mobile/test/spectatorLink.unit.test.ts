@@ -40,6 +40,9 @@ test("Windows live more-menu and phone tools sheet expose the spectator link act
   assert.match(page, /Read-only live view/);
   assert.match(page, /Total integration/);
   assert.match(page, /Contributors/);
+  assert.match(page, /Red-Light Mode/);
+  assert.match(page, /Target facts/);
+  assert.match(live, /Walk-up QR|WALKUP_QR_LABEL/);
   assert.equal(page.includes("Upload from ASIAIR"), false);
   assert.equal(page.includes("latitude"), false);
 });
