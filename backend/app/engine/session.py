@@ -68,6 +68,7 @@ from .integrate import (IntegrationParams, RunningStack, compute_normalization, 
 from .atomic_io import atomic_replace, read_json_retry
 from .outputs import (ensure_master_npy, load_master_npy, master_npy_readable, publish_tmp, sweep_stale_tmp, write_jpeg,
                        write_master_fits, write_npy_atomic, write_png16, write_preview_png, write_tiff16)
+from .progressive import FAST_PREVIEW_NAME, write_fast_preview
 from .sky_background import contributor_sky, dark_sky_weights, measure_sky_background
 from .stars import assess, detect_stars, luminance
 from .frame_gate import GATE_CODES, GateConfig, evaluate as evaluate_gate, measure_hfr, rig_baseline
@@ -2888,6 +2889,11 @@ class StackSession:
         display, live = live_autostretch(preview_source(image))
         models = live.pop("_models", None)
         self._sweep_tmp()
+        # Fast compressed preview first: phones can fetch this while preview.png is still encoding.
+        try:
+            write_fast_preview(self.root / "outputs" / FAST_PREVIEW_NAME, display)
+        except Exception:
+            log.exception("fast live preview failed")
         path = str(write_preview_png(self.root / "outputs" / "preview.png", display))
         self._save_stf(live, models)
         report = {"params": StretchParams.from_dict(self.m["stretch"]).to_dict(), "live": live}
@@ -2925,6 +2931,10 @@ class StackSession:
         }
         if preview:
             _disp, _live = live_autostretch(preview_source(image))
+            try:
+                write_fast_preview(out / FAST_PREVIEW_NAME, _disp)
+            except Exception:
+                log.exception("fast live preview failed")
             paths["preview"] = str(write_preview_png(out / "preview.png", _disp))
             self._save_stf(_live, _live.pop("_models", None))
         with self._locked():
