@@ -87,8 +87,8 @@
         list.innerHTML = rows.length ? rows.map((row) => {
           const name = String(row.name || "Member").replace(/[<>&]/g, "");
           const rig = String(row.rig || "").replace(/[<>&]/g, "");
-          return "<li><strong>" + name + "</strong><span class=\\"rig\\">" + (rig || "Rig pending") + "</span></li>";
-        }).join("") : "<li class=\\"empty\\">Waiting for the first rig.</li>";
+          return "<li><strong>" + name + "</strong><span class='rig'>" + (rig || "Rig pending") + "</span></li>";
+        }).join("") : "<li class='empty'>Waiting for the first rig.</li>";
         if (data.has_preview) {
           preview.src = "/api/spectate/" + encodeURIComponent(token) + "/preview.jpg?v=" + encodeURIComponent(data.preview_version || 0) + "&t=" + Date.now();
           preview.hidden = false;

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from datetime import timedelta
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -123,7 +126,10 @@ def test_invalid_and_revoked_tokens_are_404(env):
     assert client.get(f"/api/spectate/{token}").status_code == 200
     revoked = client.delete(f"/api/parties/{pid}/spectator-link", headers=auth["Justin"])
     assert revoked.status_code == 200 and revoked.json()["enabled"] is False
-    assert client.get(f"/api/spectate/{token}").status_code == 404
+    api_missing = client.get(f"/api/spectate/{token}")
+    assert api_missing.status_code == 404
+    assert api_missing.headers["content-type"].startswith("application/json")
+    assert api_missing.json()["detail"] == "No such spectator link."
     assert client.get(f"/watch/{token}").status_code == 404
     assert client.get(f"/spectate/{token}").status_code == 404
     assert client.get(f"/api/spectate/{token}/preview.jpg").status_code == 404
@@ -217,3 +223,42 @@ def test_spectator_token_is_unguessable_and_unique_per_party(env):
         assert party.spectator_token_hash and party.spectator_token_hash != second
     finally:
         db.close()
+
+
+def _inline_scripts(html: str) -> list[str]:
+    return re.findall(r"<script>(.*?)</script>", html, flags=re.S | re.I)
+
+
+def test_spectator_page_inline_script_is_valid_javascript(env, tmp_path):
+    client, pid, auth, _Session, _stacks = env
+    source = (Path(__file__).resolve().parents[1] / "app" / "templates" / "spectator.html").read_text(encoding="utf-8")
+    assert 'class=\\"rig\\"' not in source
+    assert 'class=\\"empty\\"' not in source
+    scripts = _inline_scripts(source.replace("{{TOKEN_JSON}}", json.dumps("sps_abcdefghijklmnopqrstuvwxyz123456")))
+    assert scripts, "spectator.html must ship an inline script"
+    token = _enable(client, pid, auth)["token"]
+    page = client.get(f"/watch/{token}")
+    assert page.status_code == 200
+    scripts.extend(_inline_scripts(page.text))
+    for index, script in enumerate(scripts):
+        path = tmp_path / f"spectator-{index}.js"
+        path.write_text(script, encoding="utf-8")
+        checked = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
+        assert checked.returncode == 0, checked.stderr or checked.stdout
+
+
+def test_revoked_and_invalid_watch_pages_return_html_404(env):
+    client, pid, auth, _Session, _stacks = env
+    token = _enable(client, pid, auth)["token"]
+    client.delete(f"/api/parties/{pid}/spectator-link", headers=auth["Justin"])
+    for path in (f"/watch/{token}", f"/spectate/{token}", "/watch/sps_thisisnotavalidtokenvalue12", "/spectate/not-a-token"):
+        page = client.get(path)
+        assert page.status_code == 404, path
+        assert page.headers["content-type"].startswith("text/html"), path
+        assert "This spectator link is no longer available" in page.text
+        assert '{"detail"' not in page.text
+        assert "Secret backyard" not in page.text
+    api = client.get(f"/api/spectate/{token}")
+    assert api.status_code == 404
+    assert api.headers["content-type"].startswith("application/json")
+    assert api.json()["detail"] == "No such spectator link."
