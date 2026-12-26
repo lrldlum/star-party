@@ -20,7 +20,7 @@ test("desktop party, library, timeline, and equipment screens are wired", () => 
   assert.match(equipment, /calibration-card-\$\{item.kind\}/);
   assert.match(equipment, /darkflat/);
   assert.match(equipment, /Save Rig/);
-  assert.match(join, /sb-party-card/);
+  assert.match(join, /sb-party-card|AlbumPartyTile/);
   assert.match(join, /hostText/);
   const parties = fs.readFileSync(path.join(HERE, "../src/StarboardPartyList.tsx"), "utf8");
   assert.match(parties, /hostLine/);
@@ -49,7 +49,7 @@ test("iPhone wave-2 screens use the phone cards, timeline, library, and equipmen
   assert.match(parties, /PhonePartyCard/);
   assert.match(parties, /isDesktopHostShell\(\)\) return <StarboardParties/);
   assert.match(join, /PhonePartyCard/);
-  assert.match(join, /Discover & Join/);
+  assert.match(join, /Available Star Parties/);
   assert.match(library, /Stacks/);
   assert.match(library, /Export/);
   assert.match(library, /library-empty/);

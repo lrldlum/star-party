@@ -5,7 +5,7 @@
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { api, getToken } from "../../src/api";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
@@ -14,14 +14,15 @@ import { HOST_MODE_MOBILE_2P, isDesktopHostShell, partyActions } from "../../src
 import { MobileHostGuide } from "../../src/MobileHostGuide";
 import { StarboardParties } from "../../src/StarboardPartyList";
 import { createParty, listJoinable, listMyParties, listOpenParties, rsvpParty, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
-import { formatPartyTime } from "../../src/partyTime";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
-import { PhonePartyCard } from "../../src/PhonePartyCard";
+import { PhoneBrowseHero, PhonePartyCard } from "../../src/PhonePartyCard";
+import { groupBrowseParties } from "../../src/browseParties";
 import { phone, phoneType } from "../../src/phoneTokens";
+import { useNightMode } from "../../src/NightMode";
 import { colors, font, type } from "../../src/theme";
 import { NightModeToggle } from "../../src/NightMode";
-import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
+import { ErrorRow, Field, GhostButton, GlassCard, Icon, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 
@@ -117,8 +118,14 @@ function PhonePartyList() {
     }
   }, [createRequested, desktopHost]);
   const empty = parties !== null && !parties.length && !openParties.length && !history.length;
+  const { night } = useNightMode();
+  const { width } = useWindowDimensions();
+  const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
+  const groupedOpen = groupBrowseParties(openParties);
+  const groupedMine = groupBrowseParties(parties || []);
+  const canvas = night ? "#000000" : "#101216";
   return (
-    <View style={[styles.screen, { minHeight: 0 }]} testID="parties">
+    <View style={[styles.screen, { minHeight: 0, backgroundColor: canvas }]} testID="parties">
       {signedIn ? <Stack.Screen options={{ headerRight: () => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
       ) }} /> : null}
@@ -155,8 +162,13 @@ function PhonePartyList() {
           </GlassCard>
         ) : null}
 
-        <Text style={styles.heading} accessibilityRole="header">Star Parties</Text>
-        <Text style={styles.sub}>Resume a session you are in, or join an open party.</Text>
+        <PhoneBrowseHero
+          parties={[...(parties || []), ...openParties]}
+          fallbackTitle="Available Star Parties"
+          fallbackSubtitle="Resume a session you are in, or join an open party."
+          onJoin={(party) => open(party)}
+          onView={(party) => open(party)}
+        />
         <View style={styles.headActions}>
           <Pressable style={styles.discover} onPress={() => router.push("/party/join")} testID="discover-join" accessibilityRole="button">
             <Text style={styles.discoverText}>Discover & Join</Text>
@@ -166,9 +178,10 @@ function PhonePartyList() {
         {error ? <ErrorRow text={error} /> : null}
         {parties === null && !error ? <Text style={styles.sub}>Loading parties…</Text> : null}
 
-        {(parties || []).length ? <Text style={styles.section}>Your parties</Text> : null}
-        {(parties || []).map((p) => (
-          <View key={p.id}>
+        {groupedMine.live.length ? <Text style={styles.section}>Your parties</Text> : null}
+        <View style={styles.grid}>
+        {groupedMine.live.map((p) => (
+          <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
             <PhonePartyCard
               party={p}
               mine
@@ -182,13 +195,15 @@ function PhonePartyList() {
             </Pressable> : null}
           </View>
         ))}
+        </View>
 
-        {openParties.length ? (
+        {groupedOpen.live.length ? (
           <View testID="open-parties-section">
-            <Text style={styles.section}>{signedIn ? "Open live parties" : "Live now"}</Text>
-            {openParties.map((p) => (
+            <Text style={styles.section}>Live Now</Text>
+            <View style={styles.grid}>
+            {groupedOpen.live.map((p) => (
+              <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
               <PhonePartyCard
-                key={p.id}
                 party={p}
                 mine={!!p.is_member}
                 onPrimary={() => open(p)}
@@ -196,20 +211,48 @@ function PhonePartyList() {
                 onRsvp={() => { void rsvpParty(p.id).then(() => load()).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP.")); }}
                 testID={`open-party-${p.id}`}
               />
+              </View>
             ))}
+            </View>
+          </View>
+        ) : null}
+
+        {groupedMine.scheduled.length || groupedOpen.scheduled.length ? (
+          <View testID="scheduled-parties-section" style={styles.hairline}>
+            <Text style={styles.section}>Starting Tonight</Text>
+            <View style={styles.grid}>
+            {[...groupedMine.scheduled, ...groupedOpen.scheduled].filter((party, index, rows) => rows.findIndex((row) => row.id === party.id) === index).map((p) => (
+              <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
+              <PhonePartyCard
+                party={p}
+                mine={!!p.is_member || !!p.is_host}
+                onPrimary={() => open(p)}
+                onView={() => open(p)}
+                onRsvp={() => { void rsvpParty(p.id).then(() => load()).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP.")); }}
+                testID={`scheduled-party-${p.id}`}
+              />
+              </View>
+            ))}
+            </View>
           </View>
         ) : null}
 
         {history.length ? (
-          <View testID="party-history">
-            <Label>HISTORY</Label>
+          <View testID="party-history" style={styles.hairline}>
+            <Text style={styles.section}>Past Parties</Text>
+            <View style={styles.grid}>
             {history.map((p) => (
-              <Pressable key={p.id} onPress={() => open(p)} testID={`history-${p.id}`} style={styles.history} accessibilityRole="button">
-                <Text style={styles.historyTitle} numberOfLines={1}>{p.name || p.target?.name || `Party ${p.id}`}</Text>
-                <Text style={styles.closedBadge}>Closed</Text>
-                <Text style={styles.sub}>{p.closed_at ? formatPartyTime(p.closed_at) : "Closed"}{p.close_reason === "inactivity" ? " · closed for inactivity" : ""}</Text>
-              </Pressable>
+              <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
+              <PhonePartyCard
+                party={p}
+                mine={!!p.is_member}
+                onPrimary={() => open(p)}
+                onView={() => open(p)}
+                testID={`history-${p.id}`}
+              />
+              </View>
             ))}
+            </View>
           </View>
         ) : null}
 
@@ -251,25 +294,29 @@ function PhonePartyList() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
-  column: { width: "100%", maxWidth: 720, alignSelf: "center" },
-  heading: { color: phone.ink, fontFamily: font.b, ...phoneType.heading, marginBottom: 4 },
-  section: { color: phone.ink, fontFamily: font.b, ...phoneType.section, marginTop: 8, marginBottom: 10 },
+  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: "#101216" },
+  column: { width: "100%", maxWidth: 1280, alignSelf: "center" },
+  hero: { marginBottom: 8 },
+  heading: { color: "#fff", fontFamily: font.b, ...phoneType.heading, marginBottom: 4, letterSpacing: -0.67 },
+  section: { color: "#fff", fontFamily: font.b, ...phoneType.section, marginTop: 8, marginBottom: 10, letterSpacing: -0.22 },
+  grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 },
+  gridItem: { width: "50%", paddingHorizontal: 6, marginBottom: 12, flexGrow: 0 },
+  hairline: { borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.08)", marginTop: 8, paddingTop: 8 },
   h2: { ...type.h2, color: phone.ink },
   sub: { color: phone.body, ...phoneType.body, fontFamily: font.r },
   link: { color: phone.teal, fontSize: 15, fontFamily: font.sb },
   headActions: { flexDirection: "row", marginTop: 10, marginBottom: 8 },
-  discover: { minHeight: 48, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: phone.teal, alignItems: "center", justifyContent: "center" },
-  discoverText: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
+  discover: { height: 28, paddingHorizontal: 13, borderRadius: 14, backgroundColor: "rgba(255,255,255,.12)", alignItems: "center", justifyContent: "center" },
+  discoverText: { color: "#F5F5F7", fontFamily: font.sb, fontSize: 12 },
   picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(61,130,115,0.4)", paddingHorizontal: 14, marginVertical: 10 },
   pickedText: { color: colors.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
   empty: { alignItems: "center", gap: 8, paddingVertical: 48 },
-  dock: { backgroundColor: phone.canvas, borderTopWidth: 1, borderTopColor: phone.line, paddingTop: 10, gap: 10 },
+  dock: { backgroundColor: "rgba(24,26,31,.78)", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.08)", paddingTop: 10, gap: 10 },
   dockRow: { flexDirection: "row", gap: 10 },
-  libRow: { minHeight: 48, borderRadius: 16, backgroundColor: phone.surface, borderWidth: 1, borderColor: phone.line, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, width: "100%", maxWidth: 720, alignSelf: "center" },
-  libText: { color: phone.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
-  joinBtn: { flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
-  joinText: { color: phone.canvas, fontFamily: font.b, fontSize: 16 },
+  libRow: { minHeight: 36, borderRadius: 0, backgroundColor: "transparent", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.09)", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, width: "100%", maxWidth: 720, alignSelf: "center" },
+  libText: { color: "#F5F5F7", fontSize: 13, fontFamily: font.sb, flex: 1 },
+  joinBtn: { flex: 1, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center" },
+  joinText: { color: "#1a1208", fontFamily: font.b, fontSize: 12 },
   history: { borderWidth: 1, borderColor: phone.line, borderRadius: 16, padding: 14, marginBottom: 8, backgroundColor: phone.surface },
   historyTitle: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
   closedBadge: { color: phone.muted, fontFamily: font.b, fontSize: 13, letterSpacing: 0.6, marginTop: 4 },
