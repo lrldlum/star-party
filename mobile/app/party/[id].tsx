@@ -64,6 +64,7 @@ import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrat
 import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
+import { LiveCompareLayer } from "../../src/LiveCompareLayer";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
 import { ContributeBanner, CollectImagesHowto } from "../../src/ContributeBanner";
 import { COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "../../src/partyContribute";
@@ -580,6 +581,7 @@ function PhonePartyRoom() {
         pinsClosed={closed}
         canModeratePins={!!party.is_host || party.my_role === "co-host"}
       />
+      <LiveCompareLayer stack={stack} server={server} width={layout.imageWidth} height={layout.imageHeight} dockBottom={layout.isLandscape ? 48 : 48} dockLeft={layout.hudPadL} />
       {calDone && stack?.before_url ? (
         <>
           {compareOn ? (

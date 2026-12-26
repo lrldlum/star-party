@@ -14,6 +14,7 @@ import { LiveDashboard } from "./starboard/LiveDashboard";
 import { LiveMorePanel } from "./LiveMorePanel";
 import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
 import { LiveImagePinsOverlay } from "./LiveImagePinsOverlay";
+import { LiveCompareLayer } from "./LiveCompareLayer";
 import { chatAfterResize, chatDefaultOpen } from "./dashboardLayout";
 import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
@@ -696,6 +697,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           loading={telemetry == null && !error}
           error={error}
           imageUrl={imageUrl}
+          stack={party?.stack}
           darkSkyUrl={darkSkyLiveUrl("", stackId, telemetry?.preview?.version, party?.stack?.preview_url)}
           live={live && !closed}
           closed={closed}
@@ -789,6 +791,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           {tab === "timeline" && <p className="sb-party-card-meta">Exposure bars use the frames this party has already received.</p>}
           {tab === "frames" && (
             <div ref={stage} className="sb-live-stage sb-frames-picture" data-testid="live-stage" onPointerMove={onDrag}>
+              <LiveCompareLayer stack={party?.stack} server="" width={fill.imageWidth} height={fill.imageHeight} />
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
                   <img src={imageUrl} alt="Live stack" data-testid="live-image" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />

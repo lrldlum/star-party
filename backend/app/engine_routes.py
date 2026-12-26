@@ -6,6 +6,7 @@ host (creator) can re-integrate and change the shared stretch.
     POST   /api/stacks                         create (caller becomes host)
     GET    /api/stacks?party_id=N              stacks for a Star Party (the phone uses it to find where ASIAIR subs go)
     GET    /api/stacks/{id}                    status, members, contributions, outputs
+    GET    /api/stacks/{id}/first-sub-preview  stretched preview of the first accepted light
     POST   /api/stacks/{id}/join
     POST   /api/stacks/{id}/leave              {"remove_subs": false}  (default keeps subs)
     POST   /api/stacks/{id}/subs               multipart: file, rig
@@ -2524,6 +2525,32 @@ def live_dark_sky(stack_id: str, t: str = "", v: int = 0):
     if not path.exists():
         raise HTTPException(404, "no dark-sky preview yet")
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/{stack_id}/first-sub-preview")
+def first_sub_preview(stack_id: str, t: str = ""):
+    """Stretched preview of the first accepted light. Same capability token as live preview.jpg."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    from .engine.first_sub_preview import first_sub_preview_path, persist_first_sub_preview
+
+    root = stacks_root() / stack_id
+    if not root.is_dir():
+        raise HTTPException(404, "not found")
+    path = first_sub_preview_path(root)
+    if not path.is_file():
+        try:
+            persist_first_sub_preview(_open(stack_id))
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+        path = first_sub_preview_path(root)
+    if not path.is_file():
+        raise HTTPException(404, "no first-sub preview yet")
+    return Response(content=path.read_bytes(), media_type="image/jpeg",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @router.get("/{stack_id}/live/preview.jpg")
