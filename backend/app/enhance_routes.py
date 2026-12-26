@@ -10,6 +10,9 @@ one full-resolution render at a time (shares the fullscreen-zoom lock) and only 
 No automatic runs in v1 (auto mode waits for the v5 UI)."""
 from __future__ import annotations
 
+from .engine.atomic_io import read_json_retry
+from .engine.atomic_io import atomic_replace
+
 import json
 import os
 import shutil
@@ -60,7 +63,7 @@ def _root(stack_id: str) -> Path:
 
 
 def _member(root: Path, who: dict) -> dict:
-    m = json.loads((root / "manifest.json").read_text())
+    m = read_json_retry(root / "manifest.json")
     if str(who["id"]) not in (m.get("members") or {}):
         raise HTTPException(403, "Only party members can enhance this stack.")
     return m
@@ -113,7 +116,7 @@ def _run(stack_id: str, size: str, job: dict) -> None:
                 return
             job.update(state="running", attempt=attempt + 1, started_at=time.time())
             _notify_party(stack_id, "enhance", state="running", size=size)
-            m = json.loads((root / "manifest.json").read_text())
+            m = read_json_retry(root / "manifest.json")
             image, version = _input(root, m, size)
             with preempt.preemptible(lambda: _should_yield(stack_id)), \
                     (heavy.slot(f"enhance full {stack_id}", key=("enhance", stack_id)) if size == "full" else nullcontext()), lock:
@@ -128,7 +131,7 @@ def _run(stack_id: str, size: str, job: dict) -> None:
                 im.thumbnail((1200, 1200))
             tmp = out / f".{size}.tmp.jpg"
             im.save(tmp, "JPEG", quality=85 if size == "preview" else 90)
-            os.replace(tmp, out / f"{size}.jpg")
+            atomic_replace(tmp, out / f"{size}.jpg")
             (out / f"report_{size}.json").write_text(json.dumps(report, indent=1))
             _cleanup(out.parent)
             job.update(state="done", stack_version=version, report=report, finished_at=time.time())

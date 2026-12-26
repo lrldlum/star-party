@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .engine.atomic_io import read_json_retry
+
 import json
 import os
 import threading
@@ -99,7 +101,7 @@ def find_party_stack_id(party_id: int) -> str | None:
             if not manifest.is_file():
                 continue
             try:
-                data = json.loads(manifest.read_text(encoding="utf-8"))
+                data = read_json_retry(manifest)
             except (OSError, ValueError):
                 continue
             try:
@@ -1249,7 +1251,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
             except Exception:
                 try:
                     import json as _json
-                    manifest = _json.loads((d / "manifest.json").read_text())
+                    manifest = read_json_retry(d / "manifest.json")
                 except Exception:
                     continue
                 if manifest.get("party_id") != party_id:

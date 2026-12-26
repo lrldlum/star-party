@@ -820,7 +820,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-live-more > summary::-webkit-details-marker { display: none; }
 .sb-live-more-panel {
   position: absolute;
-  z-index: 7;
+  z-index: 30;
   top: calc(100% + 4px);
   right: 0;
   width: max-content;

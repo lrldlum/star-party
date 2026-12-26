@@ -50,6 +50,7 @@ Downloads and the Sky view: any member of the stack or of its Star Party; anyone
 """
 
 from __future__ import annotations
+from .engine.atomic_io import atomic_replace
 
 import hashlib
 from datetime import datetime, timezone
@@ -950,7 +951,7 @@ def cancel_job(stack_id: str, job_id: str, body: JobCancel | None = None, who: d
         jobs = dict(list(jobs.items())[-200:])
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(jobs))
-        os.replace(tmp, p)
+        atomic_replace(tmp, p)
     dropped = 0
     for m in _incoming(stack_id).glob("stream-*.meta"):
         try:
@@ -1033,7 +1034,7 @@ def _ingest_async(stack_id: str, file: UploadFile, rig: str, rig_id: int | None,
                        "filename": file.filename or "sub.fits", "received_at": datetime.now(timezone.utc).isoformat(),
                        "upload_id": (upload_id or "")[:UPLOAD_ID_MAX] or None}
             meta = {**pending, "rig": rig, "rig_id": rig_id, "who": {"id": str(who["id"]), "name": who.get("name")}}
-            os.replace(tmp_name, inc / f"{digest}.fits")
+            atomic_replace(tmp_name, inc / f"{digest}.fits")
             tmp_name = None
             (inc / f"{digest}.json").write_text(json.dumps(meta))
             _inflight[stack_id][digest] = pending
@@ -1127,6 +1128,9 @@ def _capacity_error(exc: BaseException) -> bool:
 
     if isinstance(exc, OSError) and getattr(exc, "errno", None) in {errno.EMFILE, errno.ENFILE, errno.ENOSPC}:
         return True
+    from .engine.atomic_io import is_transient_os_error
+    if is_transient_os_error(exc):  # Windows sharing violation (WinError 5/32) on manifest.json etc.: retry, keep the raw
+        return True
     text = str(exc).lower()
     return (
         "too many open files" in text
@@ -1166,7 +1170,7 @@ def _ingest_failed(stack_id: str, digest: str, exc: Exception) -> None:
         pass
     for ext in ("fits", "json"):
         try:
-            os.replace(inc / f"{digest}.{ext}", failed / f"{digest}.{ext}")
+            atomic_replace(inc / f"{digest}.{ext}", failed / f"{digest}.{ext}")
         except FileNotFoundError:
             pass
     try:
@@ -1701,7 +1705,7 @@ def _quarantine_odd_calibration_frames(raw: Path, lights: tuple[int, int] | None
         for f, v in sizes.items():
             if v and v != majority:
                 bad_dir.mkdir(parents=True, exist_ok=True)
-                os.replace(f, bad_dir / f.name)
+                atomic_replace(f, bad_dir / f.name)
                 moved.append(f"{k}/{f.name}")
     if moved:
         log.warning("quarantined mismatched calibration frames in %s: %s", raw.parent.name, moved)
@@ -1722,7 +1726,7 @@ def _drop_index_entries(raw: Path, files: set[str]) -> None:
     if len(kept) != len(entries):
         tmp = raw / ".frames.json.part"
         tmp.write_text(json.dumps(kept))
-        os.replace(tmp, index_path)
+        atomic_replace(tmp, index_path)
 
 
 def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
@@ -1742,6 +1746,11 @@ def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
     except Exception:  # clearing a stale failure note must not fail a good rebuild
         log.exception("could not clear calibration error for %s/%s", stack_id, rig)
     return info
+
+
+def _size_text_wh(text: str) -> str:
+    """numpy shapes print (height, width); show them as WxH like the upload 422 does."""
+    return re.sub(r"\((\d+),\s*(\d+)(?:,\s*\d+)?\)", lambda m: f"{m.group(2)}×{m.group(1)}", text)
 
 
 def _calibration_failure_text(stack_id: str, member_id: str, rig: str, exc: BaseException) -> str:
@@ -2029,21 +2038,21 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
             stored = folder / f"{n:04d}.fits"
             part = folder / f".{n:04d}.part"
             part.write_bytes(data)
-            os.replace(part, stored)
+            atomic_replace(part, stored)
             index.append({"kind": kind, "file": f"{kind}/{stored.name}", "filename": f.filename or stored.name,
                           "sha256": digest, "size": len(data), "received_at": datetime.now(timezone.utc).isoformat()})
             known.add((kind, digest))
             added += 1
         tmp_index = raw / ".frames.json.part"
         tmp_index.write_text(json.dumps(index))
-        os.replace(tmp_index, index_path)
+        atomic_replace(tmp_index, index_path)
     if not defer:
         with _lock(stack_id):
             try:
                 info = _rebuild_calibration(stack_id, who["id"], rig)
             except (SessionError, ValueError) as exc:
                 _note_calibration_failure(stack_id, str(who["id"]), rig, exc)
-                raise HTTPException(422, str(exc))
+                raise HTTPException(422, _size_text_wh(str(exc)))
             except Exception as exc:
                 message = _note_calibration_failure(stack_id, str(who["id"]), rig, exc)
                 raise HTTPException(500, message)
@@ -2366,7 +2375,7 @@ def _preview_key() -> bytes:
         if not path.exists():
             tmp = path.with_suffix(".tmp")
             tmp.write_bytes(os.urandom(32))
-            os.replace(tmp, path)
+            atomic_replace(tmp, path)
             os.chmod(path, 0o600)
         _PREVIEW_KEY = path.read_bytes()
     return _PREVIEW_KEY
@@ -2441,7 +2450,7 @@ def live_full(stack_id: str, t: str = "", v: int = 0):
             tmp = out.with_name(f".{out.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp.jpg")
             try:
                 Image.fromarray(rgb8, "RGB").save(tmp, "JPEG", quality=90)
-                os.replace(tmp, out)
+                atomic_replace(tmp, out)
             except Exception:
                 tmp.unlink(missing_ok=True)
                 raise
@@ -2453,7 +2462,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         tmp.write_text(text)
-        os.replace(tmp, path)
+        atomic_replace(tmp, path)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -2461,7 +2470,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 def _snapshot_file_response(path: Path, media_type: str, headers: dict[str, str]) -> StreamingResponse:
     """Open the file first and pin Content-Length to fstat() on the open fd.
-    Unlike Starlette's FileResponse (which stats before opening), an atomic os.replace() of path
+    Unlike Starlette's FileResponse (which stats before opening), an atomic atomic_replace() of path
     by a concurrent writer can never cause a Content-Length mismatch / h11 LocalProtocolError."""
     f = open(path, "rb")
     try:
@@ -2526,7 +2535,7 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
                 im = im.convert("RGB")
                 im.thumbnail((1200, 1200))
                 im.save(tmp, "JPEG", quality=85)
-            os.replace(tmp, out)
+            atomic_replace(tmp, out)
             _atomic_write_text(stamp_file, src_stamp)
         except (OSError, ValueError, SyntaxError):
             tmp.unlink(missing_ok=True)

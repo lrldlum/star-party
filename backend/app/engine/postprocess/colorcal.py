@@ -16,6 +16,7 @@ when it is already on PATH. Gaia DR3 is ESA public data.
 """
 
 from __future__ import annotations
+from ..atomic_io import atomic_replace
 
 import os
 import shutil
@@ -329,5 +330,5 @@ def _store_wcs(root: Path | None, wcs) -> None:
     cache.mkdir(parents=True, exist_ok=True)
     tmp = cache / "postprocess_wcs.txt.tmp"
     tmp.write_text(text, encoding="latin1", errors="replace")
-    os.replace(tmp, cache / "postprocess_wcs.txt")
+    atomic_replace(tmp, cache / "postprocess_wcs.txt")
     (cache / "postprocess_solve_failed").unlink(missing_ok=True)

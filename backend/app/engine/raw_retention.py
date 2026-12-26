@@ -22,6 +22,7 @@ Gaps closed (Justin, Nov 24 2026 22:44 UTC):
   refused with FRAMES_CLEARED (the masters stay downloadable). ``frames_cleared(m)`` tells the app.
 """
 from __future__ import annotations
+from .atomic_io import atomic_replace
 
 import json
 import os
@@ -134,7 +135,7 @@ def purge_stack_raws(stack_dir: Path, now: datetime | None = None) -> dict:
             if prov:
                 tmp = folder / "provenance.json.tmp"
                 tmp.write_text(json.dumps(prov, indent=1, default=str))
-                os.replace(tmp, folder / "provenance.json")
+                atomic_replace(tmp, folder / "provenance.json")
             if (folder / "raw").exists():
                 cal_paths += sorted(p for p in (folder / "raw").rglob("*") if p.suffix.lower() in (".fits", ".fit", ".fts"))
             cal_paths += sorted(folder.glob(".*.npy"))  # hidden master / hot-pixel caches (rebuilt on demand)

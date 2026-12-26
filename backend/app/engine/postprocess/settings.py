@@ -6,6 +6,7 @@ the host.
 """
 
 from __future__ import annotations
+from ..atomic_io import atomic_replace
 
 import copy
 import json
@@ -189,5 +190,5 @@ def write_stack_settings(root: Path, settings: Mapping) -> Path:
     payload = json.dumps(normalize(settings), indent=2) + "\n"
     tmp = root / "postprocess.json.tmp"
     tmp.write_text(payload, encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_replace(tmp, path)
     return path

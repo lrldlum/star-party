@@ -65,6 +65,7 @@ from .debayer import debayer
 from .fitsio import load_fits
 from .integrate import (IntegrationParams, RunningStack, compute_normalization, integrate, robust_stats,
                         robust_stats_banded)
+from .atomic_io import atomic_replace, read_json_retry
 from .outputs import (ensure_master_npy, load_master_npy, master_npy_readable, publish_tmp, sweep_stale_tmp, write_jpeg,
                        write_master_fits, write_npy_atomic, write_png16, write_preview_png, write_tiff16)
 from .sky_background import contributor_sky, dark_sky_weights, measure_sky_background
@@ -120,7 +121,7 @@ def wait_for_live_preview(root, subs: int, timeout: float = 120.0) -> dict:
                 if remaining <= 0 or not _preview_cv.wait(remaining):
                     raise TimeoutError(f"live preview did not reach {subs} subs")
                 continue
-        manifest = json.loads(Path(root).joinpath("manifest.json").read_text())
+        manifest = read_json_retry(Path(root).joinpath("manifest.json"))
         got = int((manifest.get("live_preview") or {}).get("subs") or 0)
         preview = Path(root) / "outputs" / "preview.png"
         if got >= subs and preview.is_file():
@@ -239,7 +240,7 @@ def _write_cache_banded(dst: Path, src: np.ndarray, fn, tmp_files: list, rows: i
     except PermissionError:
         # Still locked (another reader holds a mapping, e.g. Windows): publish under a new name instead.
         result = dst.with_name(f"{dst.stem.split('.r')[0] if dst.stem.count('.r') else dst.stem}.r{uuid.uuid4().hex[:8]}.npy")
-        os.replace(tmp, result)
+        atomic_replace(tmp, result)
     if tmp in tmp_files:
         tmp_files.remove(tmp)
     return result
@@ -497,12 +498,7 @@ def _file_lock(path: Path):
 
 def _replace(src, dst) -> None:
     """Atomic replace. Retries PermissionError on Windows via Platform.atomic_replace."""
-    try:
-        from host.platform import get_platform
-    except ImportError:
-        os.replace(src, dst)
-        return
-    get_platform().atomic_replace(Path(src), Path(dst))
+    atomic_replace(src, dst)
 
 
 class StackSession:
@@ -514,7 +510,7 @@ class StackSession:
         self.root = Path(root)
         if not (self.root / "manifest.json").exists():
             raise SessionError(f"no stack session at {self.root}", 404)
-        self.m = json.loads((self.root / "manifest.json").read_text())
+        self.m = read_json_retry(self.root / "manifest.json")
         self._running: RunningStack | None = None
 
     # ------------------------------------------------------------ lifecycle
@@ -557,14 +553,14 @@ class StackSession:
     @contextmanager
     def _locked(self):
         with _file_lock(self.root / ".lock"):
-            self.m = json.loads((self.root / "manifest.json").read_text())
+            self.m = read_json_retry(self.root / "manifest.json")
             yield
             self._save()
 
     def _save(self) -> None:
         tmp = self.root / "manifest.json.tmp"
         tmp.write_text(json.dumps(self.m, indent=2, default=float))
-        tmp.replace(self.root / "manifest.json")
+        atomic_replace(tmp, self.root / "manifest.json")
 
     # ------------------------------------------------------------ rig identity (plan F2) and event order (plan F6)
     def rig_key(self, member_id: str, rig: str | None, rig_id: int | None) -> str:

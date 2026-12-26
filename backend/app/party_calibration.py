@@ -17,6 +17,8 @@ One member missing them is enough to mark the party insufficient: their frames s
 """
 from __future__ import annotations
 
+from .engine.atomic_io import read_json_retry
+
 import json
 import re
 from pathlib import Path
@@ -448,7 +450,7 @@ def _fingerprint(party_id: int, members: list[dict]) -> str:
                 if not _ID.match(stack.name) or not manifest.is_file():
                     continue
                 try:
-                    party = json.loads(manifest.read_text()).get("party_id")
+                    party = read_json_retry(manifest).get("party_id")
                 except (OSError, ValueError):
                     continue
                 try:
@@ -482,7 +484,7 @@ def read_party_frames(party_id: int, members: list[dict]) -> tuple[list[dict], l
         if not stack.is_dir() or not _ID.match(stack.name) or not manifest_path.is_file():
             continue
         try:
-            manifest = json.loads(manifest_path.read_text())
+            manifest = read_json_retry(manifest_path)
         except (OSError, ValueError):
             continue
         try:
@@ -608,7 +610,7 @@ def _stack_calibration_errors(party_id: int) -> list[dict]:
         if not stack.is_dir() or not _ID.match(stack.name) or not manifest_path.is_file():
             continue
         try:
-            manifest = json.loads(manifest_path.read_text())
+            manifest = read_json_retry(manifest_path)
             if int(manifest.get("party_id")) != int(party_id):
                 continue
         except (OSError, ValueError, TypeError):
@@ -654,6 +656,8 @@ def apply_build_errors(summary: dict, errors: list[dict], members: list[dict] | 
         cameras.append({**camera, "kinds": kinds, "status": "insufficient"})
     note = "Calibration master build failed, so these frames are not applied yet: " + "; ".join(
         sorted({str(e.get("message") or "Calibration failed") for e in errors}))
+    if not note.rstrip().endswith((".", "!", "?")):
+        note = note.rstrip() + "."
     warning = note + (" " + summary["warning"] if summary.get("warning") else "")
     insufficient = bool(summary.get("insufficient")) or any(c.get("status") == "insufficient" for c in cameras)
     return {**summary, "cameras": cameras, "insufficient": insufficient, "warning": warning if hit_any or unscoped else summary.get("warning"),

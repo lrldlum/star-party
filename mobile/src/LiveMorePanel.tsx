@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 // @ts-expect-error react-dom ships no type declarations in this project
 import { createPortal } from "react-dom";
+import { useFocusEffect, usePathname } from "expo-router";
 
 /**
  * Live view (Frames tab) "More" menu. The panel is rendered in a portal on document.body so no
@@ -24,9 +25,23 @@ export function LiveMorePanel({ children }: { children: ReactNode }) {
     const left = Math.max(12, Math.min(btn.right - width, vw - width - 12));
     const top = Math.max(8, Math.min(btn.bottom + 8, vh - 160));
     const maxHeight = Math.max(140, vh - top - 12);
-    setStyle({ position: "fixed", zIndex: 2000, top, left, right: "auto", bottom: "auto", width, maxWidth: width,
+    setStyle({ position: "fixed", zIndex: 30, top, left, right: "auto", bottom: "auto", width, maxWidth: width,
       maxHeight, overflowY: "auto", overscrollBehavior: "contain", boxSizing: "border-box" });
   }, []);
+
+  const close = useCallback(() => {
+    const details = detailsRef.current;
+    if (details?.open) details.open = false;
+    setOpen(false);
+  }, []);
+
+  // The router keeps this screen mounted on navigation (e.g. "Add subs" -> /asiair): never leave the
+  // body portal floating over the next page.
+  const pathname = usePathname();
+  useEffect(() => {
+    close();
+  }, [pathname, close]);
+  useFocusEffect(useCallback(() => () => close(), [close]));
 
   useEffect(() => {
     const details = detailsRef.current;
@@ -67,9 +82,21 @@ export function LiveMorePanel({ children }: { children: ReactNode }) {
     }
   };
 
+  const onPanelClick = (event: React.MouseEvent) => {
+    const el = event.target as HTMLElement | null;
+    // Any action (button or link) inside the panel opens a dialog, toggles a view or navigates: close the panel.
+    if (el && el.closest("button, a, [role=button]")) close();
+  };
+
   const panel = (
-    <div ref={panelRef} onKeyDown={onPanelKey} className="sb-live-more-panel" data-portaled={canPortal ? "1" : undefined}
-      style={canPortal ? (style ?? { position: "fixed", zIndex: 2000, visibility: "hidden" }) : undefined}>
+    <div ref={panelRef} tabIndex={-1} onKeyDown={onPanelKey} onPointerDown={(event) => {
+        const el = event.target as HTMLElement | null;
+        if (!el || !el.closest("button, a, input, select, textarea, summary, [tabindex]")) {
+          event.preventDefault(); // keep focus movable to the panel so Escape works after clicking plain text
+          panelRef.current?.focus({ preventScroll: true });
+        }
+      }} onClick={onPanelClick} className="sb-live-more-panel" data-portaled={canPortal ? "1" : undefined}
+      style={canPortal ? (style ?? { position: "fixed", zIndex: 30, visibility: "hidden" }) : undefined}>
       {children}
     </div>
   );

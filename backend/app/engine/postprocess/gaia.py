@@ -8,6 +8,7 @@ package.
 """
 
 from __future__ import annotations
+from ..atomic_io import atomic_replace
 
 import json
 import urllib.parse
@@ -44,7 +45,7 @@ def _save(cache_dir: Path, ra: float, dec: float, radius_deg: float, rows: dict)
     path = cache_path(cache_dir, ra, dec, radius_deg)
     tmp = path.with_suffix(".tmp.npz")
     np.savez(tmp, ra=rows["ra"], dec=rows["dec"], bp_rp=rows["bp_rp"])
-    tmp.replace(path)
+    atomic_replace(tmp, path)
     return rows
 
 

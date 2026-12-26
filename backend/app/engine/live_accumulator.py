@@ -7,6 +7,7 @@ separately. master.fits, the 16-bit PNG and the TIFF wait for an explicit publis
 """
 
 from __future__ import annotations
+from .atomic_io import atomic_replace
 
 import json
 import threading
@@ -54,7 +55,7 @@ def _write_meta(folder: Path, channel: str, shape: tuple, ids: list[str]) -> Non
     path = _meta_path(folder, channel)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload), encoding="utf-8")
-    tmp.replace(path)
+    atomic_replace(tmp, path)
 
 
 def _open_maps(folder: Path, channel: str, shape: tuple, *, create: bool):

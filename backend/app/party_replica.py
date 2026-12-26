@@ -7,6 +7,7 @@ counts, accepted hashes, and in-flight uploads.
 """
 
 from __future__ import annotations
+from .engine.atomic_io import atomic_replace
 
 import json
 from datetime import datetime, timezone
@@ -174,7 +175,7 @@ def write_replica(db: Session, party: Party) -> dict:
     path = replica_path(party.id)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(snapshot, separators=(",", ":")), encoding="utf-8")
-    tmp.replace(path)
+    atomic_replace(tmp, path)
     party.replica_revision = int(snapshot["revision"])
     party.replica_updated_at = utcnow()
     return snapshot

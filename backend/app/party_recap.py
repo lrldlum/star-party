@@ -5,6 +5,7 @@ and contributor credits. It never carries emails, site coordinates, or target RA
 """
 
 from __future__ import annotations
+from .engine.atomic_io import atomic_replace
 
 import io
 import logging
@@ -517,7 +518,7 @@ def generate_and_store(db: Session, party: Party) -> bytes:
     path = recap_path(party.id)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(png)
-    os.replace(tmp, path)
+    atomic_replace(tmp, path)
     return png
 
 

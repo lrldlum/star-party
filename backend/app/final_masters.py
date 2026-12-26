@@ -1,5 +1,6 @@
 """In-app final reprocess: background job, format exports, and Masters library registration."""
 from __future__ import annotations
+from .engine.atomic_io import atomic_replace
 
 import json
 import threading
@@ -53,7 +54,7 @@ def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
-    tmp.replace(path)
+    atomic_replace(tmp, path)
 
 
 def find_party_stack(party_id: int) -> Path | None:

@@ -51,7 +51,7 @@ def configure_host_log(logs_dir: Path, secrets: list[str]) -> logging.Logger:
     # Calibration / engine code logs as "stacktogether.*" and "app.*" (e.g. app.engine.session).
     # Without these, calibration failures never reached host.log (desktop child stdio is ignored).
     handler._starparty_host_log = True  # type: ignore[attr-defined]
-    for name in ("stacktogether", "app"):
+    for name in ("stacktogether", "app", "uvicorn.error", "fastapi"):
         other = logging.getLogger(name)
         if other.level == logging.NOTSET or other.level > logging.INFO:
             other.setLevel(logging.INFO)

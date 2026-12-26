@@ -17,6 +17,7 @@ built from is recorded in provenance.json beside it (the header of its first raw
 file existed, the first raw frame is read instead.
 """
 from __future__ import annotations
+from .atomic_io import atomic_replace
 
 import json
 import shutil
@@ -192,5 +193,5 @@ def copy_master(src: Path, dst: Path) -> bool:
     except Exception:
         part.unlink(missing_ok=True)
         return False
-    part.replace(dst)
+    atomic_replace(part, dst)
     return True

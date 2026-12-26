@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .engine.atomic_io import atomic_replace
 
 import os
 import time
@@ -105,7 +106,7 @@ def put_bytes(key: str, data: bytes, content_type: str) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(dest.name + ".tmp")
         tmp.write_bytes(data)
-        os.replace(tmp, dest)
+        atomic_replace(tmp, dest)
         return
     client().put_object(Bucket=get_settings().s3_bucket, Key=key, Body=data, ContentType=content_type)
 

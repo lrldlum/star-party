@@ -12,6 +12,7 @@ Black point 0 and midtone 0.5 add no extra levels on top of that stretch.
 """
 
 from __future__ import annotations
+from .atomic_io import atomic_replace
 
 import copy
 import json
@@ -257,7 +258,7 @@ def write_look(root: Path, look: Mapping) -> dict:
     path = look_path(root)
     tmp = root / "display_look.json.tmp"
     tmp.write_text(payload, encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_replace(tmp, path)
     return clean
 
 

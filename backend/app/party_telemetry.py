@@ -12,6 +12,8 @@ its newest frame or in-flight upload is.
 
 from __future__ import annotations
 
+from .engine.atomic_io import read_json_retry
+
 import json
 import re
 import shutil
@@ -243,7 +245,7 @@ def load_party_manifest(party_id: int) -> tuple[Path, dict] | None:
         if not manifest_path.is_file():
             continue
         try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            data = read_json_retry(manifest_path)
         except (OSError, ValueError):
             continue
         if isinstance(data, dict) and data.get("party_id") == party_id:

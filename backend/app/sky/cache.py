@@ -7,6 +7,8 @@ not called on every page view.
 
 from __future__ import annotations
 
+from ..engine.atomic_io import atomic_replace
+
 import json
 import math
 import os
@@ -77,4 +79,4 @@ def put_cached(cache_dir: Path, key: tuple, payload: dict, now: float | None = N
     path = _path(cache_dir, key)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps({"stored_at": now, "payload": payload}))
-    os.replace(tmp, path)
+    atomic_replace(tmp, path)

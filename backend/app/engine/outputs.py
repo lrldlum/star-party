@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from .atomic_io import atomic_replace
 import tempfile
 import time
 import uuid
@@ -60,7 +61,7 @@ def write_master_fits(path, image: np.ndarray, *, meta: dict, wcs_header: fits.H
         fits.writeto(tmp, payload, hdr, overwrite=True)
         with open(tmp, "r+b") as handle:
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        atomic_replace(tmp, path)
         tmp = None
     finally:
         if tmp is not None:
@@ -175,7 +176,7 @@ def publish_tmp(tmp: Path, dest: Path) -> None:
     last: PermissionError | None = None
     for attempt in range(5):
         try:
-            os.replace(tmp, dest)
+            atomic_replace(tmp, dest)
             last = None
             break
         except PermissionError as exc:
@@ -199,7 +200,7 @@ def write_npy_atomic(path, arr) -> Path:
             np.save(fh, np.asanyarray(arr))
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        atomic_replace(tmp, path)
         fsync_dir(path.parent)
     except Exception:
         try:
@@ -239,7 +240,7 @@ def quarantine_master_npy(path) -> Path | None:
     dest = path.with_name(path.name + ".corrupt")
     try:
         dest.unlink(missing_ok=True)
-        path.replace(dest)
+        atomic_replace(path, dest)
         log.warning("quarantined unreadable master %s -> %s", path, dest)
         return dest
     except OSError:
