@@ -45,6 +45,7 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/parties/{party_id}/masters/download-all?format=...
     POST   /api/stacks/{id}/solves             {"ra","dec","pa_deg","scale_arcsec_px","width_px","height_px"} my plate solve
     GET    /api/stacks/{id}/sky                every member's FOV frame (solved / estimated / pending) + overlap
+    GET    /api/stacks/{id}/annotations        catalog labels projected onto the live stack (offline)
     GET    /api/parties/{party_id}/sky
 Downloads and the Sky view: any member of the stack or of its Star Party; anyone else gets 403.
 """
@@ -3447,6 +3448,17 @@ def get_sky(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
     _can_download(s, who)  # party members only
     return s.sky()
+
+
+@router.get("/{stack_id}/annotations")
+def get_annotations(stack_id: str, who: dict = Depends(current_member), limit: int = 80):
+    """Catalog objects projected onto the live stack. Works offline from the bundled catalog."""
+    from .engine.annotations import annotations_for_stack
+
+    s = _open(stack_id)
+    _require_stack_read(s, who)
+    cap = max(1, min(int(limit or 80), 200))
+    return annotations_for_stack(s, limit=cap)
 
 
 @party_router.get("/{party_id}/sky")
