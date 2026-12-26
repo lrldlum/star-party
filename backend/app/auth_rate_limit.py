@@ -71,19 +71,25 @@ def _tunnel_origin_port() -> int | None:
     return None
 
 
-def _trusted_proxy(request: Request) -> bool:
-    """Forwarded client IPs are trusted only from the local tunnel/proxy hop.
+def _trust_forwarded_headers_flag() -> bool:
+    raw = (os.environ.get("STARPARTY_TRUST_FORWARDED_HEADERS") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
 
-    A direct caller can set CF-Connecting-IP or X-Forwarded-For; those headers
-    are ignored unless the TCP peer is loopback. When STARPARTY_TUNNEL_ORIGIN_PORT
-    is set, the accept port must also be that tunnel origin (host behavior).
+
+def _trusted_proxy(request: Request) -> bool:
+    """Forwarded client IPs are trusted only from an explicit local proxy hop.
+
+    A loopback peer alone is not enough: a local caller can still spoof
+    CF-Connecting-IP or X-Forwarded-For. Trust requires loopback AND either
+    STARPARTY_TUNNEL_ORIGIN_PORT matching the accept port, or
+    STARPARTY_TRUST_FORWARDED_HEADERS enabled.
     """
     if not _is_loopback(_peer_ip(request)):
         return False
     expected = _tunnel_origin_port()
-    if expected is None:
+    if expected is not None and _arrived_port(request) == expected:
         return True
-    return _arrived_port(request) == expected
+    return _trust_forwarded_headers_flag()
 
 
 def _parse_forwarded(value: str | None) -> str | None:
