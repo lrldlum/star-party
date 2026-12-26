@@ -10,6 +10,7 @@ import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
 import { colors, font, glassCard } from "./theme";
+import { CanvasTintToggle } from "./NightMode";
 import { recalibrationOffer, skippedCalibrationLines } from "./calibrationStatus";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
@@ -52,6 +53,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
       </Pressable>
       <FullscreenLive visible={full} onClose={() => setFull(false)} uri={uri ?? shown} title={title} subs={accepted}
         fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)} />
+      <CanvasTintToggle />
       <Text style={{ fontFamily: font.r, color: colors.muted, marginTop: 8 }} testID="live-counts">
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
         {shown ? ` · v${(shown.match(/[?&]v=(\d+)/) || [])[1] ?? "?"} at ${time(shownAt)}` : ""}

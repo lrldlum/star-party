@@ -19,6 +19,7 @@ import { TargetSearch } from "../../src/TargetSearch";
 import { PhonePartyCard } from "../../src/PhonePartyCard";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { colors, font, type } from "../../src/theme";
+import { NightModeToggle } from "../../src/NightMode";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 
 export default function PartyList() {
@@ -109,7 +110,7 @@ function PhonePartyList() {
   return (
     <View style={[styles.screen, { minHeight: 0 }]} testID="parties">
       {signedIn ? <Stack.Screen options={{ headerRight: () => (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
       ) }} /> : null}
       <ScrollView
         style={{ flex: 1, minHeight: 0 }}

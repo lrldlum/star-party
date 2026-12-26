@@ -6,6 +6,7 @@ import { listMyParties, listOpenParties } from "./parties";
 import type { PartySummary } from "./parties";
 import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
 import { webStorageKey } from "./storage/webProfile";
+import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeNightPref } from "./nightTheme";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
@@ -70,6 +71,7 @@ export function StarboardNav() {
             </Link>
           ))}
         </nav>
+        <NightHeaderToggle />
         <Link href="/profile" asChild>
           <a className="sb-avatar" aria-label="Profile"><Symbol name="profile" /></a>
         </Link>
@@ -87,6 +89,7 @@ export function StarboardNav() {
               <a aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
             </Link>
           ))}
+          <NightHeaderToggle />
         </nav>
       )}
     </>
@@ -102,6 +105,20 @@ function useNightMode() {
     return () => observer.disconnect();
   }, []);
   return night;
+}
+
+function NightHeaderToggle() {
+  const night = useNightMode();
+  function toggle() {
+    const next = !night;
+    writeNightPref(webStore(), next);
+    applyNightClass(document.documentElement, next, readCanvasColorPref(webStore()));
+  }
+  return (
+    <button className="sb-button sb-night-toggle" type="button" data-testid="night-mode-toggle" aria-pressed={night} onClick={toggle}>
+      {night ? "Red-light on" : "Red-light"}
+    </button>
+  );
 }
 
 function LoginMedia() {
@@ -287,12 +304,12 @@ export function StarboardSettings() {
   const night = useNightMode();
   function toggle() {
     const next = !night;
-    try { localStorage.setItem("sp-night", next ? "1" : "0"); } catch { /* keep the view usable */ }
-    document.documentElement.classList.toggle("night", next);
+    writeNightPref(webStore(), next);
+    applyNightClass(document.documentElement, next, readCanvasColorPref(webStore()));
   }
   return <main className="sb-page sb-home sb-settings">
     <h1>Settings</h1>
-    <button className="sb-button" type="button" aria-pressed={night} onClick={toggle}>Red night mode</button>
+    <button className="sb-button" type="button" data-testid="night-mode-toggle" aria-pressed={night} onClick={toggle}>Red-Light Night Mode</button>
     <a className="sb-button" href={night ? "/host/dashboard?night=1" : "/host/dashboard"}>Host dashboard</a>
     <Link href="/tonight" asChild><a className="sb-button">Tonight</a></Link>
     <Link href="/sky" asChild><a className="sb-button">Sky</a></Link>

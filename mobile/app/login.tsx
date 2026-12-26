@@ -11,12 +11,14 @@ import { colors, font, type } from "../src/theme";
 import { bg } from "../src/v5/art";
 import { ServerRow, useServerField } from "../src/v5/ServerRow";
 import { ErrorRow, Field, GlassCard, PrimaryButton, useScreenPadding } from "../src/v5/ui";
+import { useNightMode } from "../src/NightMode";
 
 export function safeNext(next: unknown): string | null {
   return typeof next === "string" && /^\/(?!\/)[\w\-/?=&.%]*$/.test(next) ? next : null;
 }
 
 export default function Login() {
+  useNightMode();
   const router = useRouter();
   const { next } = useLocalSearchParams<{ next?: string }>();
   const srv = useServerField();

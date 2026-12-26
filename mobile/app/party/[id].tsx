@@ -48,6 +48,7 @@ import { PhoneImmersive } from "../../src/PhoneImmersive";
 import { PhoneTimeline } from "../../src/PhoneTimeline";
 import type { TimelinePayload } from "../../src/starboard/ContributorTimeline";
 import { PhoneTabBar } from "../../src/PhoneTabBar";
+import { CanvasTintToggle, NightModeToggle } from "../../src/NightMode";
 import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "../../src/dashboardModel";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
@@ -463,6 +464,8 @@ function PhonePartyRoom() {
         <Text style={styles.title} numberOfLines={1} testID="party-name">{shortName}</Text>
         {meta}
       </Pressable>
+      <NightModeToggle compact />
+      <CanvasTintToggle />
       {showMoreInBar ? (
         <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
           <Icon name="more" size={19} color={colors.ink} />
@@ -659,6 +662,8 @@ function PhonePartyRoom() {
           <View style={[styles.sheet, { maxHeight: sheetMaxH }, layout.isLandscape && { maxWidth: 520, alignSelf: "center", width: "100%" }]} testID="party-tools-sheet">
             <View style={styles.grabber} />
             <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: bpad }} keyboardShouldPersistTaps="handled">
+              <NightModeToggle />
+              <CanvasTintToggle />
               <View style={styles.sheetHeader}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.sheetTitle} numberOfLines={1}>{party.name || shortName}</Text>

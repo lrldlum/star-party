@@ -14,6 +14,7 @@ import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
 import { BortleEditor } from "../../src/BortleEditor";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
+import { NightModeToggle } from "../../src/NightMode";
 
 function Profile() {
   const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
@@ -62,8 +63,9 @@ function Profile() {
   const active = rigs.find((r) => r.is_default) ?? null;
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><ReconnectChip /><HeaderAvatar /></View> }} />
+      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
       <Text style={s.title}>Profile</Text>
+      <NightModeToggle />
       {me ? (
         <View style={[s.card, s.meCard]} testID="profile-avatar-card">
           <View>

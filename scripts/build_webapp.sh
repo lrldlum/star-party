@@ -27,7 +27,10 @@ import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 html = path.read_text(encoding="utf-8")
 boot = (
-    "<style>html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}"
+    "<style>html.night,html.night body{background:#000!important;color:#FF0000!important}"
+    "html.night::after{content:'';position:fixed;inset:0;background:#ff0000;mix-blend-mode:multiply;pointer-events:none;z-index:2147483000}"
+    "html.night.canvas-color::after{display:none}"
+    "html.night.canvas-color [data-testid=live-preview],html.night.canvas-color [data-testid=live-stage-image],html.night.canvas-color [data-testid=live-image],html.night.canvas-color [data-testid=fullscreen-live]{position:relative;z-index:2147483646;isolation:isolate;filter:none!important}"
     "html.night [data-testid=calibration-selected-choice]{border-color:red!important}"
     "html.night [data-testid=calibration-selected-choice]>*{color:red!important}"
     "html.night [data-testid=calibration-save]{background:red!important}"
@@ -35,7 +38,8 @@ boot = (
     "html.night [data-testid=live-badge]{background:transparent!important;border:1px solid #ff2414!important}"
     "html.night [data-testid=live-badge] *{color:#ff2414!important;background:transparent!important}html.night [data-testid=live-badge] > :first-child{background:#ff2414!important}</style>"
     "<script>try{var n=localStorage.getItem('sp-night');"
-    "if(n==='1')document.documentElement.classList.add('night');}"
+    "if(n==='1'){document.documentElement.classList.add('night');"
+    "if(localStorage.getItem('sp-night-canvas')==='color')document.documentElement.classList.add('canvas-color');}}"
     "catch(e){}</script>"
 )
 if "sp-night" not in html and "</head>" in html:
