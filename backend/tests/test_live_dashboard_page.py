@@ -133,7 +133,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert fit == "contain"
         assert host.locator("[data-testid=desktop-topnav]").count() == 1
         assert host.locator("[data-testid=desktop-sidebar]").count() == 0
-        assert host.get_by_text("Start Imaging").count() == 1
+        assert host.locator("[data-testid=start-imaging]").count() == 1
         assert host.get_by_text("Integration by Filter").count() == 1
         assert host.get_by_text("Session Stats").count() == 1
         _stats_stay_inside(host)

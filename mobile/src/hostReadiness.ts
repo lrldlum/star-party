@@ -1,6 +1,4 @@
 /** Host computer / GPU readiness copy for creating or hosting a Star Party. */
-import { api } from "./api";
-
 export type HostReadinessKind = "gpu_ready" | "cpu_only" | "incapable";
 
 export type HostReadiness = {
@@ -156,5 +154,8 @@ export function requirementLine(spec: HostRequirement | undefined): string {
 }
 
 export async function loadHostReadiness(): Promise<HostHardwareReadiness> {
+  // Loaded lazily so unit tests of the pure readiness helpers do not pull in
+  // api.ts and React Native.
+  const { api } = await import("./api");
   return api("/api/host/readiness") as Promise<HostHardwareReadiness>;
 }

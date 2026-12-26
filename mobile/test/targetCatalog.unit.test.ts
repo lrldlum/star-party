@@ -47,7 +47,7 @@ test("Create a Star Party Step 2 wires the visual catalog into the existing form
   assert.match(create, /TargetCatalogPicker/);
   assert.match(create, /applyCatalogSelection/);
   assert.match(create, /Catalog name or custom target name/); // wave-2 (#99) relabeled this field
-  assert.match(create, /Start a party on the computer running Star Party/);
+  assert.match(create, /Start a PC \/ GPU party on the computer running Star Party/);
   assert.match(picker, /Tonight's Best/);
   assert.match(picker, /catalog-search/);
   assert.match(picker, /onPick\(target\)/);

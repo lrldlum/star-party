@@ -110,7 +110,8 @@ test("radius slider stays disabled with an inline reason for each blocked state"
 
 test("create screen keeps desktop-only hosting and wires location plus slider feedback", () => {
   const screen = readFileSync(new URL("../app/party/create.tsx", import.meta.url), "utf8");
-  assert.match(screen, /isDesktopHostShell\(\) \? <CreateParty \/> : <Text>Start a party on the computer running Star Party\.<\/Text>/);
+  assert.match(screen, /if \(isDesktopHostShell\(\)\) return <CreateParty \/>;\s*return <PhoneCreateParty \/>;/);
+  assert.match(screen, /Start a PC \/ GPU party on the computer running Star Party\./);
   assert.match(screen, /observingLocationFromUser/);
   assert.match(screen, /locationSectionState/);
   assert.match(screen, /radiusSliderState/);

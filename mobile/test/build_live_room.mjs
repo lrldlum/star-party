@@ -19,12 +19,22 @@ await esbuild.build({
   format: "iife",
   platform: "browser",
   jsx: "automatic",
+  // Browser harness: Metro inlines process.env, esbuild does not. diag.ts and
+  // serverConfig.ts read EXPO_PUBLIC_* and would throw "process is not defined".
+  define: { "process.env": "{}" },
   alias: {
     "react-native": "react-native-web",
     "expo-router": path.join(here, "expoRouterMock.tsx"),
+    "expo-constants": path.join(here, "expoConstantsStub.js"),
   },
   resolveExtensions: [".web.tsx", ".web.ts", ".web.jsx", ".web.js", ".tsx", ".ts", ".jsx", ".js", ".css", ".json"],
   plugins: [
+    {
+      name: "harness-connected-rig",
+      setup(build) {
+        build.onResolve({ filter: /asiair\/rn\/controller$/ }, () => ({ path: path.join(here, "asiairControllerStub.ts") }));
+      },
+    },
     {
       name: "live-room-api",
       setup(build) {

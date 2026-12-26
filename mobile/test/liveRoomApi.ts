@@ -22,13 +22,34 @@ const chatMessages = () => [
   { id: 3, kind: "system", body: "Framing lock v1 (suggested settings, not a command): NGC 2244 · RA 97.900° Dec +4.900° · rotation 0.0°. The ASIAIR stays read-only.", display_name: "Star Party", user_id: null, created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), deleted: false },
 ];
 
+function fixtureMembers() {
+  // The empty dashboard page shares the default fixture with the Frames layout
+  // page, but it asserts "Waiting for the first sub." and joined members become
+  // contributor rows. Keep that page's member list empty.
+  const emptyDashboard = typeof location !== "undefined" && location.href.includes("dashboard-empty");
+  if (emptyDashboard) return [];
+  // Viewer (id 1) already has subs in this party, so the #104 contribute warning
+  // stays hidden in layout fixtures that depict an active live room.
+  const last = new Date(Date.now() - 60 * 1000).toISOString();
+  if (qaFixture()) {
+    return [
+      { id: 1, display_name: "QA100 Rig A Host", is_host: true, last_sub_at: last },
+      { id: 2, display_name: "Joined guest", is_host: false, last_sub_at: last },
+    ];
+  }
+  return [
+    { id: 1, display_name: "Host", is_host: true, last_sub_at: last },
+    { id: 2, display_name: "East pier", is_host: false, last_sub_at: last },
+  ];
+}
+
 const party = () => ({
   viewer_id: 1,
-  members: qaFixture() ? [
-    { id: 1, display_name: "QA100 Rig A Host", is_host: true },
-    { id: 2, display_name: "Joined guest", is_host: false },
-  ] : [],
+  members: fixtureMembers(),
   party: {
+    // GET /api/parties/{id} nests members (with last_sub_at) inside party.
+    // StarboardLive reads next.members, so the harness must match that shape.
+    members: fixtureMembers(),
     id: 1,
     name: "Orion",
     status: closedFixture() ? "closed" : "live",

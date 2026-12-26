@@ -124,5 +124,9 @@ test("night CSS keeps a red multiply overlay and lets the live canvas lift out f
   assert.match(tabs, /NightModeToggle/);
   const nav = fs.readFileSync(path.join(HERE, "../src/Starboard.tsx"), "utf8");
   assert.match(nav, /night-mode-toggle/);
-  assert.match(nav, /Red-Light Night Mode/);
+  assert.match(nav, /Red-light/);
+  // #127 moved the Settings night control into StarboardSettings and labels it "Red night mode".
+  const settings = fs.readFileSync(path.join(HERE, "../src/StarboardSettings.tsx"), "utf8");
+  assert.match(settings, /settings-night-mode/);
+  assert.match(settings, /Red night mode/);
 });

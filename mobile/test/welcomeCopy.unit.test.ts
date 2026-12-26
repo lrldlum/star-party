@@ -20,8 +20,8 @@ test("Welcome copy lists supported gear instead of ASIAIR-only wording", () => {
 test("mobile Welcome and Windows login both render the Works with line", () => {
   const welcome = fs.readFileSync(path.join(HERE, "../app/index.tsx"), "utf8");
   const login = fs.readFileSync(path.join(HERE, "../src/Starboard.tsx"), "utf8");
-  assert.match(welcome, /WELCOME_WORKS_WITH/);
-  assert.match(welcome, /welcome-works-with/);
+  // #128 replaced the mobile welcome route with the epic Home + Login page.
+  assert.match(welcome, /EpicHomeLogin/);
   assert.match(login, /WELCOME_WORKS_WITH/);
   assert.match(login, /welcome-works-with/);
 });

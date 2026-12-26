@@ -71,12 +71,9 @@ test("welcome and login screens render the intro, Sign in CTA, and Back to welco
   const starboard = read("src/Starboard.tsx");
   const back = read("src/BackButton.tsx");
 
-  assert.match(welcome, /testID="welcome"/);
-  assert.match(welcome, /welcomeCopy/);
-  assert.match(welcome, /welcome-signin|ctas\.signIn\.testID/);
-  assert.match(welcome, /resolveWelcomeSession/);
-  assert.match(welcome, /Redirect href=\{signedInHome\(false\)/);
-  assert.match(welcome, /StarboardEntry/);
+  // #128: unauthenticated / shows EpicHomeLogin instead of the old welcome screen.
+  assert.match(welcome, /EpicHomeLogin/);
+  assert.match(welcome, /hasValidSession/);
 
   assert.match(starboard, /data-testid="welcome"/);
   assert.match(starboard, /data-testid=\{ctas\.signIn\.testID\}/);
@@ -87,7 +84,7 @@ test("welcome and login screens render the intro, Sign in CTA, and Back to welco
   assert.match(starboard, /router\.replace\("\/"\)/);
 
   assert.match(login, /safeNext/);
-  assert.match(login, /\/api\/auth\/login/);
+  assert.match(login, /EpicHomeLogin/);
   assert.match(back, /login: "\/"/);
   assert.match(back, /ROOT_ROUTES = new Set\(\["index", "\(tabs\)\/tonight"\]\)/);
 });

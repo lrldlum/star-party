@@ -53,8 +53,11 @@ test("login, signup, capture, and equipment screens use the onboarding gate and 
   const onboarding = fs.readFileSync(path.join(HERE, "../app/onboarding.tsx"), "utf8");
   const phone = fs.readFileSync(path.join(HERE, "../src/PhoneEquipment.tsx"), "utf8");
   const windows = fs.readFileSync(path.join(HERE, "../src/asiair/WindowsEquipment.tsx"), "utf8");
-  assert.match(login, /afterAuthPath/);
-  assert.match(signup, /afterAuthPath/);
+  // #128 replaced the login/signup screens with EpicHomeLogin. Onboarding is
+  // still enforced after sign-in by Tonight and the desktop Starboard home.
+  assert.match(login, /EpicHomeLogin/);
+  assert.match(signup, /EpicHomeLogin/);
+  assert.match(tonight, /needsOnboarding/);
   assert.match(tonight, /needsOnboarding/);
   assert.match(onboarding, /ecosystem-/);
   assert.match(onboarding, /Save and continue/);
