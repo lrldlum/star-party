@@ -16,6 +16,7 @@ import {
 import { formatStackWeightPct } from "../../src/stackWeight";
 import { RigAvatar } from "../../src/RigAvatar";
 import { SubDetails } from "../../src/SubDetails";
+import { skyBrightnessLabel } from "../../src/skyBrightness";
 import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
@@ -134,6 +135,7 @@ export default function PartyMasters() {
         <View style={{ flex: 1, minWidth: 0, opacity: out ? 0.55 : 1 }}>
           <Text style={st.mName} numberOfLines={1}>{m.name} <Text style={st.mMeta}>{m.subs} subs · {Math.round(m.minutes)} min</Text></Text>
           <Text style={st.mRig} numberOfLines={1}>{out ? "Excluded from group" : [rig?.camera, rig?.telescope].filter(Boolean).join(" · ")}</Text>
+          {skyBrightnessLabel(m.sky) ? <Text style={st.mRig} testID={`m-sky-${m.member}`}>{skyBrightnessLabel(m.sky)}</Text> : null}
           <View style={st.badges}>
             {calBadges(m.calibration).map((b) => <Text key={b.label} style={[st.badge, b.tone === "ok" ? st.ok : b.tone === "warn" ? st.warn : st.muted]}>{b.tone === "warn" ? "⚠ " : ""}{b.label}</Text>)}
           </View>

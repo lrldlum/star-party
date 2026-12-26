@@ -47,7 +47,7 @@ export function LiveDashboard({
   view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
-  gear, more, stackHint,
+  gear, more, stackHint, darkSkyUrl,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -74,11 +74,14 @@ export function LiveDashboard({
   gear: ReactNode;
   more: ReactNode;
   stackHint?: string;
+  darkSkyUrl?: string | null;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
   const [mode, setMode] = useState<"fill" | "fit" | "native" | "zoom">("fit");
   const [zoom, setZoom] = useState(1);
+  const [masterKind, setMasterKind] = useState<"standard" | "dark-sky">("standard");
+  const shownUrl = masterKind === "dark-sky" && darkSkyUrl ? darkSkyUrl : imageUrl;
   const maxHours = Math.max(0.01, ...view.rigs.map((rig) => Number(rig.hoursAcc) || 0));
   const sessionData = sessionDataLabel(view.storage.usedGb, view.storage.line, live);
   const rejectedPct = view.accepted + view.rejected > 0 ? Math.round(view.rejected / (view.accepted + view.rejected) * 1000) / 10 : 0;
@@ -101,8 +104,8 @@ export function LiveDashboard({
 
       <section className="sb-concept-image" data-testid="dash-zone-image">
         <div className={`sb-concept-viewport sb-concept-viewport-${mode}`} data-testid="live-stage">
-          {error && !imageUrl ? <p role="alert">{error}</p> : imageUrl ? (
-            <img src={imageUrl} alt="Live stack" data-testid="live-image" style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
+          {error && !shownUrl ? <p role="alert">{error}</p> : shownUrl ? (
+            <img src={shownUrl} alt={masterKind === "dark-sky" ? "Dark-sky weighted master" : "Live stack"} data-testid="live-image" style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
           ) : <p>Waiting for the first preview.</p>}
         </div>
         <div className="sb-concept-zoom">
@@ -117,6 +120,12 @@ export function LiveDashboard({
           }}><Icon d={I.full} /></button>
         </div>
         <span className="sb-concept-feed" title={stackHint || undefined}>Live Stack ({processed ? "Processed" : "Raw"})</span>
+        {darkSkyUrl ? (
+          <div className="sb-concept-zoom" data-testid="master-variant-toggle">
+            <button type="button" aria-pressed={masterKind === "standard"} data-testid="master-standard" onClick={() => setMasterKind("standard")}>Standard</button>
+            <button type="button" aria-pressed={masterKind === "dark-sky"} data-testid="master-dark-sky" onClick={() => setMasterKind("dark-sky")}>Dark-sky weighted</button>
+          </div>
+        ) : null}
       </section>
 
       <section className="sb-concept-filters" data-testid="dash-zone-filters">
@@ -144,7 +153,7 @@ export function LiveDashboard({
         <h3>Contributors ({loading ? "…" : view.activeCount} Active)</h3>
         {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
           <table>
-            <thead><tr><th>Rig / Location</th><th>Status</th><th>Current Exposure</th><th>Integration</th><th>Stack weight</th></tr></thead>
+            <thead><tr><th>Rig / Location</th><th>Sky</th><th>Status</th><th>Current Exposure</th><th>Integration</th><th>Stack weight</th></tr></thead>
             <tbody>
               {view.rigs.map((rig) => (
                 <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} />
@@ -185,6 +194,7 @@ function ContributorRows({ rig, maxHours }: { rig: DashboardView["rigs"][number]
     <>
       <tr data-testid={`rig-${rig.name}`}>
         <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
+        <td data-testid={`sky-${rig.name}`}>{rig.bortle != null ? `B${rig.bortle}` : "—"}{rig.skyLabel ? ` · ${rig.skyLabel}` : ""}</td>
         <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
         <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
         <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
@@ -196,7 +206,7 @@ function ContributorRows({ rig, maxHours }: { rig: DashboardView["rigs"][number]
       </tr>
       {open ? (
         <tr className="sb-stack-weight-detail" data-testid={`stack-weight-detail-${rig.name}`}>
-          <td colSpan={5}>
+          <td colSpan={6}>
             <p>{rig.stackWeightDetail}</p>
             {rig.subs.length ? (
               <ul>

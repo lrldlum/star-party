@@ -39,6 +39,7 @@ function MasterScreen() {
   const [pick, setPick] = useState(1); // chip index; the recommended variant sits in the middle
   const [palette, setPalette] = useState<PaletteSettings | null>(null); // set: Manual shows the palette editor
   const [version, setVersion] = useState(0);
+  const [masterKind, setMasterKind] = useState<"standard" | "dark-sky">("standard");
   const [busy, setBusy] = useState(false);
   const [split, setSplit] = useState(32); // After covers the core
   const [error, setError] = useState("");
@@ -278,8 +279,16 @@ function MasterScreen() {
     }
     return (
       <>
+        {stackId ? (
+          <View style={styles.row} testID="master-variant-toggle">
+            <Pressable onPress={() => setMasterKind("standard")} testID="master-standard"><Text style={[styles.link, masterKind === "standard" && { color: colors.amber }]}>Standard</Text></Pressable>
+            <Pressable onPress={() => setMasterKind("dark-sky")} testID="master-dark-sky"><Text style={[styles.link, masterKind === "dark-sky" && { color: colors.amber }]}>Dark-sky weighted</Text></Pressable>
+          </View>
+        ) : null}
         <View style={styles.frame}>
-          {channelUri(active) ? <Image source={{ uri: channelUri(active)!, headers: auth }} style={styles.preview} resizeMode="cover" /> : null}
+          {(masterKind === "dark-sky" && stackId
+            ? `${server}/api/stacks/${stackId}/masters/dark-sky/preview?v=${version}`
+            : channelUri(active)) ? <Image source={{ uri: (masterKind === "dark-sky" && stackId ? `${server}/api/stacks/${stackId}/masters/dark-sky/preview?v=${version}` : channelUri(active))!, headers: auth }} style={styles.preview} resizeMode="cover" /> : null}
         </View>
         <View style={styles.stats}>
           <Stat label="Subs" value={String(current.subs)} />

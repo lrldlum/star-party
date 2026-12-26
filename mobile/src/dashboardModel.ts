@@ -28,6 +28,9 @@ export type TelemetryRig = {
   stack_weight?: number | null;
   stack_weight_pct?: number | null;
   weight_breakdown?: { noise?: number | null; sharpness?: number | null; overlap?: number | null; fwhm_unit?: string | null } | null;
+
+  sky?: { sky_median_adu?: number | null; sky_mad_adu?: number | null; sky_flux_per_s?: number | null } | null;
+  bortle?: { bortle?: number | null; source?: string | null } | null;
 };
 
 export type TelemetryPayload = {
@@ -96,6 +99,10 @@ export type DashRig = {
   stackWeightText: string;
   stackWeightDetail: string;
   subs: Array<{ id: string; label: string; stackWeightText: string; stackWeightDetail: string }>;
+
+  skyLabel: string | null;
+  bortle: number | null;
+  bortleSource: string | null;
 };
 
 export type DashStorage = {
@@ -370,6 +377,10 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
           stackWeightText: formatStackWeightPct(sub),
           stackWeightDetail: formatStackWeightBreakdown(sub.weight_breakdown),
         })),
+
+      skyLabel: row.sky?.sky_flux_per_s == null ? null : `${Number(row.sky.sky_flux_per_s) >= 10 ? Number(row.sky.sky_flux_per_s).toFixed(1) : Number(row.sky.sky_flux_per_s).toFixed(2)} ADU/s`,
+      bortle: row.bortle?.bortle ?? null,
+      bortleSource: row.bortle?.source ?? null,
     };
   });
   const empty = rigs.length === 0;

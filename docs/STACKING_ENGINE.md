@@ -76,6 +76,14 @@ try settings and get a JPEG back without saving anything.
 `POST /integrate` (host), `GET /contributions`, `GET|PUT /stretch`, `POST /stretch/preview`,
 `GET /outputs/{fits|tiff16|png16|jpeg|preview}`. Stacks live under `STACKS_DIR` (default `$DATA_DIR/stacks`).
 
+Each accepted light stores a sky-background measurement (`sky_median_adu`, `sky_mad_adu`,
+`sky_flux_per_s`) from the calibrated frame before sky-matching. `GET /contributions` and
+party member payloads include the contributor median so mixed-Bortle groups can see real
+sky brightness beside each Bortle class. `POST /integrate` also writes an optional
+dark-sky-weighted master under `outputs/dark_sky/` (`GET /masters/dark-sky/{fits|preview|live}`).
+The standard master weights and files are unchanged. Dark-sky weights are the standard
+weights times inverse sky flux per second and relative SNR.
+
 ## Per-filter masters and Ha blending (`channels.py`, Nov 14 2026)
 
 Every light is assigned a channel when it arrives and each channel gets its own

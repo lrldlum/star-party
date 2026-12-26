@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { api } from "./api";
 import { gearLine, type AvatarMember } from "./avatar";
 import { BortleChip } from "./BortleChip";
+import { skyBrightnessLabel } from "./skyBrightness";
 import { calibrationBadges } from "./calibrationStatus";
 import { RigAvatar } from "./RigAvatar";
 import { RigSheet, type RigSheetData } from "./RigSheet";
@@ -34,6 +35,7 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Text style={st.name} numberOfLines={1}>{m.display_name}</Text>
                   <BortleChip bortle={m.bortle?.bortle} source={m.bortle?.source} size="sm" testID={`${testID}-bortle-${m.id}`} />
+                  {skyBrightnessLabel(m.sky) ? <Text style={st.sky} testID={`${testID}-sky-${m.id}`}>{skyBrightnessLabel(m.sky)}</Text> : null}
                   {m.is_host ? <Text style={[st.tag, st.host]} numberOfLines={1}>HOST</Text> : null}
                   {m.id === meId ? <Text style={[st.tag, st.you]} numberOfLines={1}>YOU</Text> : null}
                 </View>
@@ -60,6 +62,7 @@ const st = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, minHeight: 56, borderBottomWidth: 1, borderBottomColor: colors.line },
   name: { color: colors.ink, fontFamily: font.b, fontSize: 15, flex: 1, flexShrink: 1, minWidth: 0 },
   gear: { color: colors.ink2, fontFamily: font.r, fontSize: 13 },
+  sky: { color: colors.ink2, fontFamily: font.m, fontSize: 11, flexShrink: 0 },
   tag: { fontFamily: font.b, fontSize: 12, letterSpacing: 0.8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, borderWidth: 1, overflow: "hidden", flexShrink: 0 },
   host: { color: "#F2F6FC", borderColor: "rgba(34,211,216,0.7)" },
   you: { color: "#9BE7C4", borderColor: "rgba(155,231,196,0.7)" },

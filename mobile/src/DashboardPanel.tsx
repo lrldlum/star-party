@@ -41,13 +41,14 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
 }
 
 export function DashboardPanel({
-  payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
+  payload, role, viewerId, partyId, imageUrl, darkSkyUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
 }: {
   payload: TelemetryPayload | null;
   role: DashboardRole;
   viewerId?: string | null;
   partyId?: string;
   imageUrl?: string | null;
+  darkSkyUrl?: string | null;
   liveTime?: string | null;
   live?: boolean;
   subtitle?: string;
@@ -57,6 +58,8 @@ export function DashboardPanel({
 }) {
   const view = dashboardState(payload, role, new Date(), { members });
   const [goalsOpen, setGoalsOpen] = useState(false);
+  const [masterKind, setMasterKind] = useState<"standard" | "dark-sky">("standard");
+  const shownUrl = masterKind === "dark-sky" && darkSkyUrl ? darkSkyUrl : imageUrl;
   if (goalsOpen && partyId) {
     return (
       <View testID="live-dashboard-panel" style={{ flex: 1 }}>
@@ -81,8 +84,14 @@ export function DashboardPanel({
         <StatBox testID="kpi-integration" k="Total Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} />
       </View>
       <Pressable onPress={onOpenFrames} style={styles.imageCard} accessibilityRole="button" accessibilityLabel="Open the live stack">
-        {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
+        {shownUrl ? <Image source={{ uri: shownUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
       </Pressable>
+      {darkSkyUrl ? (
+        <View style={styles.rowBetween} testID="master-variant-toggle">
+          <Pressable onPress={() => setMasterKind("standard")} testID="master-standard" accessibilityRole="button"><Text style={masterKind === "standard" ? styles.tabTextOn : styles.muted}>Standard</Text></Pressable>
+          <Pressable onPress={() => setMasterKind("dark-sky")} testID="master-dark-sky" accessibilityRole="button"><Text style={masterKind === "dark-sky" ? styles.tabTextOn : styles.muted}>Dark-sky weighted</Text></Pressable>
+        </View>
+      ) : null}
       <View style={styles.card} testID="phone-session-stats">
         <Text style={styles.label}>Session Stats</Text>
         <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
@@ -213,6 +222,7 @@ function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
       <View style={styles.rig}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
+          <Text style={styles.muted}>{rig.bortle != null ? `Bortle ${rig.bortle}` : "Bortle —"}{rig.skyLabel ? ` · ${rig.skyLabel}` : ""}</Text>
           <Text style={styles.muted}>{rig.exposureLine}</Text>
         </View>
         <View style={{ alignItems: "flex-end", gap: 4 }}>

@@ -32,7 +32,21 @@ def host_payload(state) -> dict:
         session["preview"]["paused"] = is_paused(root)
     except Exception:
         session["preview"]["paused"] = False
-    return apply_live_flag({"party": block, **session, "storage": storage_bytes(root)})
+    payload = apply_live_flag({"party": block, **session, "storage": storage_bytes(root)})
+    try:
+        from app.db import session as db_session
+        from app.models import Party
+        from app.party_telemetry import attach_contributor_context
+        db = db_session()
+        try:
+            row = db.get(Party, int(party["id"]))
+            if row is not None:
+                attach_contributor_context(row, payload)
+        finally:
+            db.close()
+    except Exception:
+        pass
+    return payload
 
 
 def _party_block(party: dict | None) -> dict | None:

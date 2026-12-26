@@ -122,6 +122,9 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
         "stack_weight": 2.0,
         "stack_weight_pct": 50.0,
         "weight_breakdown": {"noise": 1.0, "sharpness": 1.0, "overlap": 1.0},
+
+        "sky": None,
+        "bortle": {"bortle": None, "source": None},
     }
     assert alex["stack_weight_pct"] == 50.0
     assert {row["id"] for row in body["subs"]} == {"h-ha1", "h-ha2", "s-l", "s-sii"}

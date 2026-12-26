@@ -40,6 +40,7 @@ import { RECONNECTING_SHORT, RECONNECTING_TEXT, useReconnecting } from "../../sr
 import { joinRig, type Rig } from "../../src/rigs";
 import { TargetSearch } from "../../src/TargetSearch";
 import { RoomList } from "../../src/RoomList";
+import { darkSkyLiveUrl } from "../../src/skyBrightness";
 import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font, glassCard, glassPill, motion, type } from "../../src/theme";
 import { UploadStrip } from "../../src/UploadBanner";
@@ -615,6 +616,7 @@ function PhonePartyRoom() {
               viewerId={meId == null ? null : String(meId)}
               partyId={String(id)}
               imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+              darkSkyUrl={darkSkyLiveUrl(server, engineId, stackVersion, stack?.preview_url)}
               liveTime={party.created_at || party.session_starts_at}
               live={showLivePill(party)}
               members={members}
