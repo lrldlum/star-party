@@ -16,7 +16,7 @@ def host_payload(state) -> dict:
     now = datetime.now(timezone.utc)
     if not party or not party.get("stack_id"):
         session = empty_session()
-        return apply_live_flag({"party": block, **session, "storage": None})
+        return apply_live_flag({"party": block, **session, "storage": None, "rig_health": []})
     from app.engine_routes import stacks_root
 
     root = Path(stacks_root()) / str(party["stack_id"])

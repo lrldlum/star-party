@@ -150,7 +150,21 @@ export function LiveDashboard({
             <tbody>
               {view.rigs.map((rig) => (
                 <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
-                  <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
+                  <td>
+                    <span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span>
+                    <span className="sb-rig-copy">
+                      <strong>{rig.name}</strong>
+                      {rig.host ? <small>Host</small> : null}
+                      <span className="sb-contrib-health">
+                        <span data-testid={`frames-${rig.name}`}>{rig.framesText}</span>
+                        <span aria-hidden="true">·</span>
+                        <span data-testid={`hfr-${rig.name}`}>HFR {rig.hfrText}</span>
+                        <span aria-hidden="true">·</span>
+                        <span data-testid={`last-frame-${rig.name}`}>{rig.lastFrameText}</span>
+                        <span className={`sb-health-badge sb-health-${rig.health}`} data-testid={`health-${rig.health}`}>{rig.healthLabel}</span>
+                      </span>
+                    </span>
+                  </td>
                   <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
                   <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
                   <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>

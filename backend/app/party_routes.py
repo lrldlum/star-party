@@ -208,8 +208,14 @@ def _members_event(db, party: Party) -> dict:
     members = party_members(db, party)
     from .party_logic import rigs_shooting
 
+    from .party_telemetry import rig_health_for_party
+
+    try:
+        rig_health = rig_health_for_party(party)
+    except Exception:
+        rig_health = []
     return {"type": "members", "party_id": party.id, "members": members, "member_count": len(members),
-            "rigs_shooting": rigs_shooting(members)}
+            "rigs_shooting": rigs_shooting(members), "rig_health": rig_health}
 
 
 def _publish_since(db, party: Party, since_id: int) -> None:
@@ -512,6 +518,13 @@ def get_party(party_id: int, request: Request):
         messages = db.scalars(
             select(PartyMessage).where(PartyMessage.party_id == party.id).order_by(PartyMessage.id)
         ).all() if member is not None else []
+        rig_health = []
+        if member is not None:
+            from .party_telemetry import rig_health_for_party
+            try:
+                rig_health = rig_health_for_party(party)
+            except Exception:
+                rig_health = []
         return {
             "viewer_id": viewer.id if viewer is not None else None,
             "sync": {"last_message_id": _last_message_id(db, party.id), "member_count": len(members)},
@@ -522,8 +535,10 @@ def get_party(party_id: int, request: Request):
                 "members": members,
                 "member_count": len(members),
                 "rigs_shooting": sum(1 for m in members if m.get("shooting")),
+                "rig_health": rig_health,
             },
             "members": members,
+            "rig_health": rig_health,
             "leaderboard": leaderboard(db, party),
             # Chat is members-only; everyone else sees the room without the conversation.
             "messages": [message_payload(db, message) for message in messages],

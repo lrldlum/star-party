@@ -28,6 +28,9 @@ IMAGING_MAX_AGE_S = 120
 UPLOADING_MAX_AGE_S = 10 * 60
 IDLE_MAX_AGE_S = 30 * 60
 UPLOAD_SLACK_S = 90
+# Rolling median HFR uses the newest measured subs for that rig.
+HFR_ROLLING_WINDOW = 12
+HEALTH_STATES = ("active", "slow", "stale", "idle")
 
 _REJECTED = {"rejected", "failed"}
 _QUEUED = {"queued", "pending", "waiting"}
@@ -63,6 +66,27 @@ def imaging_limit_s(exposure_s: float | None) -> float:
     if exposure is None or exposure <= 0:
         return base
     return max(base, 2.0 * exposure + UPLOAD_SLACK_S)
+
+
+def health_from_age(age_s: float | None, exposure_s: float | None = None) -> str:
+    """Contributor health from how old the last received frame is.
+
+    Active while the rig is still on cadence. Slow after that, until the
+    uploading window. Stale until the idle window. Idle when no frame has
+    arrived, or the last one is older than the idle window.
+    """
+    if age_s is None:
+        return "idle"
+    imaging = imaging_limit_s(exposure_s)
+    slow = max(float(UPLOADING_MAX_AGE_S), imaging + (UPLOADING_MAX_AGE_S - IMAGING_MAX_AGE_S))
+    idle = max(float(IDLE_MAX_AGE_S), slow + (IDLE_MAX_AGE_S - UPLOADING_MAX_AGE_S))
+    if age_s < imaging:
+        return "active"
+    if age_s < slow:
+        return "slow"
+    if age_s < idle:
+        return "stale"
+    return "idle"
 
 
 def status_from_age(age_s: float | None, exposure_s: float | None = None, *, queue_empty: bool = True) -> str:
@@ -141,6 +165,7 @@ def empty_session() -> dict:
         "preview": {"updated_at": None, "version": 0, "age_s": None, "paused": False},
         "array": [],
         "members": [],
+        "rig_health": [],
         "totals": _totals([], []),
         "rejections": [],
         "last_rejection": None,
@@ -177,6 +202,7 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
         "preview": _preview(manifest, now),
         "array": [_live(row) for row in rows],
         "members": [_stats(row) for row in rows],
+        "rig_health": [_health(row) for row in rows],
         "totals": _totals(rows, subs),
         "rejections": rejections,
         "last_rejection": rejections[-1] if rejections else None,
@@ -421,17 +447,22 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
     accepted_s = sum(_exptime(sub) for sub in accepted)
     camera, scope, photo = _rig_fields(mem, sheet)
     progress, queued = _upload_progress(uploads)
+    received_when = _parse_ts((latest_sub or {}).get("received_at")) if latest_sub else None
+    age = _age(when, now)
+    hfr = _hfr_stats(subs)
     return {
         "member_id": mid,
         "name": rig_name if split and rig_name else str(mem.get("name") or mid),
         "rig_id": rig_id,
         "rig_name": rig_name,
         "host": bool(mem.get("host")),
-        "status": status_from_age(_age(when, now), exposure, queue_empty=_queue_empty(uploads)),
+        "status": status_from_age(age, exposure, queue_empty=_queue_empty(uploads)),
+        "health": health_from_age(age, exposure),
         "target": target,
         "filter": filt,
         "exposure_s": exposure,
         "last_frame_at": _stamp(when),
+        "last_frame_received_at": _stamp(received_when),
         "upload_state": upload_state,
         "upload_progress": progress,
         "queued_count": queued,
@@ -444,6 +475,7 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
         "accept_rate": _rate(len(accepted), received),
         "hours_uploaded": _hours(uploaded_s),
         "hours_accepted": _hours(accepted_s),
+        **hfr,
     }
 
 
@@ -466,6 +498,15 @@ def _live(row: dict) -> dict:
         "rig_id": row.get("rig_id"),
         "rig_name": row.get("rig_name"),
         "hours_accepted": row.get("hours_accepted"),
+        "frames_received": row.get("frames_received"),
+        "frames_accepted": row.get("frames_accepted"),
+        "frames_rejected": row.get("frames_rejected"),
+        "health": row.get("health"),
+        "last_frame_received_at": row.get("last_frame_received_at"),
+        "hfr_latest_px": row.get("hfr_latest_px"),
+        "hfr_latest_as": row.get("hfr_latest_as"),
+        "hfr_median_px": row.get("hfr_median_px"),
+        "hfr_median_as": row.get("hfr_median_as"),
     }
 
 
@@ -474,13 +515,47 @@ def _stats(row: dict) -> dict:
         "member_id": row["member_id"],
         "name": row["name"],
         "host": row["host"],
+        "rig_id": row.get("rig_id"),
         "frames_received": row["frames_received"],
         "frames_accepted": row["frames_accepted"],
         "frames_rejected": row["frames_rejected"],
         "accept_rate": row["accept_rate"],
         "hours_uploaded": row["hours_uploaded"],
         "hours_accepted": row["hours_accepted"],
+        "health": row.get("health"),
+        "last_frame_at": row.get("last_frame_at"),
+        "last_frame_received_at": row.get("last_frame_received_at"),
+        "hfr_latest_px": row.get("hfr_latest_px"),
+        "hfr_latest_as": row.get("hfr_latest_as"),
+        "hfr_median_px": row.get("hfr_median_px"),
+        "hfr_median_as": row.get("hfr_median_as"),
     }
+
+
+def _health(row: dict) -> dict:
+    return {
+        "member_id": row["member_id"],
+        "rig_id": row.get("rig_id"),
+        "name": row["name"],
+        "host": row["host"],
+        "health": row.get("health") or "idle",
+        "frames_accepted": row["frames_accepted"],
+        "frames_received": row["frames_received"],
+        "last_frame_at": row.get("last_frame_at"),
+        "last_frame_received_at": row.get("last_frame_received_at"),
+        "hfr_latest_px": row.get("hfr_latest_px"),
+        "hfr_latest_as": row.get("hfr_latest_as"),
+        "hfr_median_px": row.get("hfr_median_px"),
+        "hfr_median_as": row.get("hfr_median_as"),
+        "exposure_s": row.get("exposure_s"),
+    }
+
+
+def rig_health_for_party(party) -> list[dict]:
+    """Per-rig health rows from the same stack telemetry the live dashboard reads."""
+    payload = member_payload(party)
+    rows = payload.get("rig_health")
+    return list(rows) if isinstance(rows, list) else []
 
 
 def _totals(rows: list[dict], subs: list[dict]) -> dict:
@@ -771,3 +846,64 @@ def _age(when: datetime | None, now: datetime) -> float | None:
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     return max(0.0, (now - when).total_seconds())
+
+
+def _sub_hfr(sub: dict) -> tuple[float | None, float | None]:
+    """HFR in native pixels, plus arcsec when a pixel scale is known. Never guessed."""
+    psf = sub.get("psf") if isinstance(sub.get("psf"), dict) else {}
+    hfr_px = _number(psf.get("hfr_px"))
+    if hfr_px is None or hfr_px <= 0:
+        return None, None
+    hfr_as = _number(psf.get("hfr_as"))
+    if hfr_as is None or hfr_as <= 0:
+        scale = None
+        try:
+            from app.engine.quality import sub_scale
+            scale, _src = sub_scale(sub)
+        except Exception:
+            rating = sub.get("rating") if isinstance(sub.get("rating"), dict) else {}
+            scale = _number(rating.get("scale"))
+            if scale is None:
+                scale = _number((sub.get("header") or {}).get("pixscale"))
+        if scale and scale > 0:
+            hfr_as = hfr_px * float(scale)
+        else:
+            hfr_as = None
+    return round(float(hfr_px), 3), None if hfr_as is None else round(float(hfr_as), 3)
+
+
+def _median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return round(float(ordered[mid]), 3)
+    return round((float(ordered[mid - 1]) + float(ordered[mid])) / 2.0, 3)
+
+
+def _hfr_stats(subs: list[dict]) -> dict:
+    measured: list[tuple[datetime | None, float, float | None]] = []
+    for sub in subs:
+        px, arc = _sub_hfr(sub)
+        if px is None:
+            continue
+        measured.append((_parse_ts(sub.get("received_at")), px, arc))
+    measured.sort(key=lambda item: item[0] or datetime.min.replace(tzinfo=timezone.utc))
+    empty = {
+        "hfr_latest_px": None,
+        "hfr_latest_as": None,
+        "hfr_median_px": None,
+        "hfr_median_as": None,
+    }
+    if not measured:
+        return empty
+    latest = measured[-1]
+    window = measured[-HFR_ROLLING_WINDOW:]
+    arc_values = [item[2] for item in window if item[2] is not None]
+    return {
+        "hfr_latest_px": latest[1],
+        "hfr_latest_as": latest[2],
+        "hfr_median_px": _median([item[1] for item in window]),
+        "hfr_median_as": _median(arc_values) if arc_values else None,
+    }

@@ -211,17 +211,27 @@ function StatLine({ icon, k, v, testID }: { icon: string; k: string; v: string; 
 
 function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
   return (
-    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={styles.rig}>
-      <View style={{ flex: 1, minWidth: 0 }}>
+    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status} ${rig.healthLabel}`} style={styles.rig}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
         <Text style={styles.muted}>{rig.exposureLine}</Text>
+        <Text style={styles.healthMeta} testID={`frames-${rig.name}`}>{rig.framesText} frames · HFR {rig.hfrText}</Text>
+        <Text style={styles.healthMeta} testID={`last-frame-${rig.name}`}>{rig.lastFrameText}</Text>
       </View>
       <View style={{ alignItems: "flex-end", gap: 4 }}>
         <Text style={styles.status}>{rig.status}</Text>
+        <Text style={[styles.healthBadge, healthTone(rig.health)]} testID={`health-${rig.health}`}>{rig.healthLabel}</Text>
         <Text style={styles.muted}>{rig.integrationText}</Text>
       </View>
     </View>
   );
+}
+
+function healthTone(health: DashboardView["rigs"][number]["health"]) {
+  if (health === "active") return { color: "#3DD68C", borderColor: "rgba(61,214,140,0.7)" };
+  if (health === "slow") return { color: T.amber, borderColor: "rgba(255,182,110,0.7)" };
+  if (health === "stale") return { color: "#F7A8C8", borderColor: "rgba(247,168,200,0.7)" };
+  return { color: T.muted, borderColor: "rgba(168,183,202,0.45)" };
 }
 
 const styles = StyleSheet.create({
@@ -259,6 +269,8 @@ const styles = StyleSheet.create({
   rig: { flexDirection: "row", gap: 10, paddingVertical: 8 },
   rigName: { color: T.ink, fontFamily: font.b, fontSize: 16 },
   status: { color: T.teal, fontFamily: font.b, fontSize: 13, textTransform: "capitalize" },
+  healthMeta: { color: T.muted, fontFamily: font.r, fontSize: 13, lineHeight: 18 },
+  healthBadge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, borderWidth: 1, overflow: "hidden" },
   statLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 },
   statIcon: { color: T.teal, fontFamily: font.b, fontSize: 16, width: 22 },
   sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },

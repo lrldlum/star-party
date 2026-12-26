@@ -5,6 +5,7 @@
 import { lastRejectLine } from "./rejectReasons";
 
 export type RigStatus = "imaging" | "uploading" | "idle" | "offline" | "clouds";
+export type RigHealth = "active" | "slow" | "stale" | "idle";
 export type DashboardRole = "host" | "joiner";
 
 export type TelemetryRig = {
@@ -25,6 +26,15 @@ export type TelemetryRig = {
   camera?: string | null;
   scope?: string | null;
   hours_accepted?: number;
+  frames_received?: number;
+  frames_accepted?: number;
+  frames_rejected?: number;
+  health?: string;
+  last_frame_received_at?: string | null;
+  hfr_latest_px?: number | null;
+  hfr_latest_as?: number | null;
+  hfr_median_px?: number | null;
+  hfr_median_as?: number | null;
 };
 
 export type TelemetryPayload = {
@@ -34,11 +44,34 @@ export type TelemetryPayload = {
   array?: TelemetryRig[];
   members?: Array<{
     member_id?: string;
+    rig_id?: string | number | null;
     frames_accepted?: number;
+    frames_received?: number;
     frames_rejected?: number;
     accept_rate?: number | null;
     hours_uploaded?: number;
     hours_accepted?: number;
+    health?: string;
+    last_frame_at?: string | null;
+    last_frame_received_at?: string | null;
+    hfr_latest_px?: number | null;
+    hfr_latest_as?: number | null;
+    hfr_median_px?: number | null;
+    hfr_median_as?: number | null;
+  }>;
+  rig_health?: Array<{
+    member_id?: string;
+    rig_id?: string | number | null;
+    health?: string;
+    frames_accepted?: number;
+    frames_received?: number;
+    last_frame_at?: string | null;
+    last_frame_received_at?: string | null;
+    hfr_latest_px?: number | null;
+    hfr_latest_as?: number | null;
+    hfr_median_px?: number | null;
+    hfr_median_as?: number | null;
+    exposure_s?: number | null;
   }>;
   totals?: {
     online?: number;
@@ -75,6 +108,7 @@ export type DashRig = {
   upload: string;
   progress: number | null;
   accepted: number;
+  received: number;
   rejected: number;
   rate: string;
   hoursUp: string;
@@ -82,6 +116,11 @@ export type DashRig = {
   integrationText: string;
   exposureLine: string;
   photo: string | null;
+  framesText: string;
+  hfrText: string;
+  lastFrameText: string;
+  health: RigHealth;
+  healthLabel: string;
 };
 
 export type DashStorage = {
@@ -192,10 +231,18 @@ export function mergeContributorRows(rows: TelemetryRig[]): TelemetryRig[] {
       home.hours_accepted = (home.hours_accepted || 0) + (row.hours_accepted || 0);
       if (!home.last_frame_at || (row.last_frame_at && row.last_frame_at > home.last_frame_at)) {
         home.last_frame_at = row.last_frame_at;
+        home.last_frame_received_at = row.last_frame_received_at || home.last_frame_received_at;
         home.status = row.status || home.status;
+        home.health = row.health || home.health;
         home.filter = row.filter || home.filter;
         home.exposure_s = row.exposure_s ?? home.exposure_s;
+        home.hfr_latest_px = row.hfr_latest_px ?? home.hfr_latest_px;
+        home.hfr_latest_as = row.hfr_latest_as ?? home.hfr_latest_as;
+        home.hfr_median_px = row.hfr_median_px ?? home.hfr_median_px;
+        home.hfr_median_as = row.hfr_median_as ?? home.hfr_median_as;
       }
+      home.frames_accepted = (home.frames_accepted || 0) + (row.frames_accepted || 0);
+      home.frames_received = (home.frames_received || 0) + (row.frames_received || 0);
       continue;
     }
     const key = contributorKey(row) || member || String(row.name || "");
@@ -210,7 +257,7 @@ export function withJoinedMembers(rows: TelemetryRig[], members: Array<{ id?: nu
     const id = String(member.id ?? "");
     if (!id || seen.has(id)) return [];
     seen.add(id);
-    return [{ member_id: id, name: member.display_name || "Member", host: !!member.is_host, status: "idle", hours_accepted: 0 }];
+    return [{ member_id: id, name: member.display_name || "Member", host: !!member.is_host, status: "idle", health: "idle", hours_accepted: 0, frames_accepted: 0, frames_received: 0 }];
   });
   return [...rows, ...extra];
 }
@@ -248,6 +295,72 @@ export function formatAgo(seconds: number | null): string {
   if (s < 60) return `${s} s ago`;
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} m ago`;
+}
+
+const IMAGING_MAX_AGE_S = 120;
+const UPLOADING_MAX_AGE_S = 10 * 60;
+const IDLE_MAX_AGE_S = 30 * 60;
+const UPLOAD_SLACK_S = 90;
+
+export function imagingLimitS(exposureS: number | null | undefined): number {
+  const exposure = Number(exposureS);
+  if (!Number.isFinite(exposure) || exposure <= 0) return IMAGING_MAX_AGE_S;
+  return Math.max(IMAGING_MAX_AGE_S, 2 * exposure + UPLOAD_SLACK_S);
+}
+
+export function healthFromAge(ageS: number | null | undefined, exposureS?: number | null): RigHealth {
+  if (ageS == null || Number.isNaN(ageS)) return "idle";
+  const age = Math.max(0, ageS);
+  const imaging = imagingLimitS(exposureS);
+  const slow = Math.max(UPLOADING_MAX_AGE_S, imaging + (UPLOADING_MAX_AGE_S - IMAGING_MAX_AGE_S));
+  const idle = Math.max(IDLE_MAX_AGE_S, slow + (IDLE_MAX_AGE_S - UPLOADING_MAX_AGE_S));
+  if (age < imaging) return "active";
+  if (age < slow) return "slow";
+  if (age < idle) return "stale";
+  return "idle";
+}
+
+export function healthLabel(health: string | null | undefined): string {
+  if (health === "active") return "Active";
+  if (health === "slow") return "Slow";
+  if (health === "stale") return "Stale";
+  return "Idle";
+}
+
+export function asHealth(value: string | null | undefined): RigHealth {
+  return value === "active" || value === "slow" || value === "stale" || value === "idle" ? value : "idle";
+}
+
+export function formatHealthAgo(seconds: number | null): string {
+  if (seconds == null || Number.isNaN(seconds)) return "—";
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  return minutes ? `${hours}h ${minutes}m ago` : `${hours}h ago`;
+}
+
+export function formatFrameCount(accepted: number | null | undefined, received: number | null | undefined): string {
+  const total = Math.max(0, Math.round(Number(received) || 0));
+  const ok = Math.max(0, Math.round(Number(accepted) || 0));
+  return `${ok} / ${total}`;
+}
+
+export function formatHfr(
+  latestPx: number | null | undefined,
+  medianPx: number | null | undefined,
+  latestAs?: number | null,
+  medianAs?: number | null,
+): string {
+  const useArcsec = latestAs != null && Number.isFinite(latestAs) && latestAs > 0;
+  const latest = useArcsec ? latestAs : latestPx;
+  const median = useArcsec ? (medianAs ?? medianPx) : medianPx;
+  if (latest == null || !Number.isFinite(latest) || latest <= 0) return "—";
+  const unit = useArcsec ? "″" : " px";
+  const left = latest.toFixed(1);
+  if (median == null || !Number.isFinite(median) || median <= 0) return `${left}${unit}`;
+  return `${left} / ${median.toFixed(1)}${unit}`;
 }
 
 export function uploadText(state: string | undefined, progress: number | null | undefined, queued: number | undefined): { text: string; progress: number | null } {
@@ -307,7 +420,8 @@ function ageSeconds(stamp: string | null | undefined, now: Date): number | null 
 export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date(), options: { closed?: boolean; members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean }> } = {}): DashboardView {
   const body = payload || {};
   const array = withJoinedMembers(mergeContributorRows(Array.isArray(body.array) ? body.array : []), options.members);
-  const members = new Map((body.members || []).map((row) => [String(row.member_id), row]));
+  const members = new Map((body.members || []).map((row) => [contributorKey(row) || String(row.member_id), row]));
+  const healthRows = new Map((body.rig_health || []).map((row) => [contributorKey(row) || String(row.member_id), row]));
   const counts = { imaging: 0, uploading: 0, idle: 0, offline: 0, clouds: 0 };
   const goalsByRig = new Map<string, Record<string, number>>();
   for (const goal of body.filter_goals || []) {
@@ -318,10 +432,21 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
     let status = asStatus(row.status);
     if (options.closed && (status === "imaging" || status === "uploading")) status = "idle";
     counts[status] += 1;
-    const stats = members.get(String(row.member_id)) || {};
+    const key = contributorKey(row) || String(row.member_id);
+    const stats = members.get(key) || members.get(String(row.member_id)) || {};
+    const healthRow = healthRows.get(key) || healthRows.get(String(row.member_id)) || {};
     const upload = uploadText(row.upload_state, row.upload_progress, row.queued_count);
     const rate = stats.accept_rate;
     const hours = row.hours_accepted != null ? row.hours_accepted : (stats.hours_accepted || 0);
+    const accepted = row.frames_accepted ?? stats.frames_accepted ?? healthRow.frames_accepted ?? 0;
+    const received = row.frames_received ?? stats.frames_received ?? healthRow.frames_received ?? 0;
+    const lastStamp = row.last_frame_received_at || healthRow.last_frame_received_at || row.last_frame_at || stats.last_frame_received_at || stats.last_frame_at;
+    const lastAge = ageSeconds(lastStamp, now);
+    const health = asHealth(healthFromAge(lastAge, row.exposure_s ?? healthRow.exposure_s));
+    const hfrLatestPx = row.hfr_latest_px ?? stats.hfr_latest_px ?? healthRow.hfr_latest_px;
+    const hfrMedianPx = row.hfr_median_px ?? stats.hfr_median_px ?? healthRow.hfr_median_px;
+    const hfrLatestAs = row.hfr_latest_as ?? stats.hfr_latest_as ?? healthRow.hfr_latest_as;
+    const hfrMedianAs = row.hfr_median_as ?? stats.hfr_median_as ?? healthRow.hfr_median_as;
     const rigGoals = row.rig_id == null ? null : goalsByRig.get(String(row.rig_id));
     const goalSum = rigGoals ? Object.values(rigGoals).reduce((sum, value) => sum + (value > 0 ? value : 0), 0) : 0;
     const integrationText = goalSum > 0
@@ -340,8 +465,14 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
       age: formatAgo(ageSeconds(row.last_frame_at, now)),
       upload: upload.text,
       progress: upload.progress,
-      accepted: stats.frames_accepted || 0,
-      rejected: stats.frames_rejected || 0,
+      accepted,
+      received,
+      rejected: row.frames_rejected ?? stats.frames_rejected ?? 0,
+      framesText: formatFrameCount(accepted, received),
+      hfrText: formatHfr(hfrLatestPx, hfrMedianPx, hfrLatestAs, hfrMedianAs),
+      lastFrameText: formatHealthAgo(lastAge),
+      health,
+      healthLabel: healthLabel(health),
       rate: rate == null ? "—" : `${Math.round(rate * 100)}%`,
       hoursUp: (stats.hours_uploaded || 0).toFixed(2),
       hoursAcc: hours.toFixed(2),
