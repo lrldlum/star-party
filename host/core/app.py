@@ -314,6 +314,13 @@ def build_state(
         from host.core.invite_store import KEEP
         resolved = store.resolve_feed(None)
         state.party = None if resolved is KEEP else resolved
+        party = state.party if isinstance(state.party, dict) else None
+        if party and not party.get("stack_id") and party.get("status") != "closed":
+            from host.core.ingest import _ensure_party_stack
+
+            stack_id = _ensure_party_stack(party)
+            if stack_id:
+                party["stack_id"] = stack_id
     _hydrate_import(state)
     monitor = DiskMonitor(data, lambda: state.config, platform.free_disk_bytes, state.asiair)
     monitor.before_recheck = lambda: _reload(state)
@@ -857,7 +864,7 @@ def _fresh_backend_app() -> FastAPI:
 
 def _bind_party_hooks(state: HostState) -> None:
     """A close updates the in-memory feed now. Held frames get a one-line notice."""
-    from app.party_logic import set_frames_held_reader, set_party_closed_hook
+    from app.party_logic import set_frames_held_reader, set_party_closed_hook, set_party_live_hook
     from host.core.ingest import FEED_HOLD_NOTICE
 
     def closed(_party_id: int) -> None:
@@ -865,6 +872,15 @@ def _bind_party_hooks(state: HostState) -> None:
         refresh = getattr(sink, "refresh_feed", None)
         if callable(refresh):
             refresh()
+
+    def live(_party_id: int) -> None:
+        _reload_party(state)
+        _stamp_party_start(state)
+        _push_import(state)
+        sink = getattr(state, "frame_sink", None)
+        drain = getattr(sink, "_drain", None)
+        if callable(drain):
+            drain()
 
     def held() -> str | None:
         sink = getattr(state, "frame_sink", None)
@@ -877,6 +893,7 @@ def _bind_party_hooks(state: HostState) -> None:
         return FEED_HOLD_NOTICE
 
     set_party_closed_hook(closed)
+    set_party_live_hook(live)
     set_frames_held_reader(held)
 
 

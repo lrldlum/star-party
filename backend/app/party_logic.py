@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
+import uuid
 
 from datetime import datetime, timedelta, timezone
 
@@ -59,6 +61,130 @@ def party_blocks_new_stack(party_id) -> str | None:
     except Exception:
         return None
     return None
+
+
+_ensure_locks_guard = threading.Lock()
+_ensure_locks: dict[int, threading.Lock] = {}
+_LIVE_STACK_STATUSES = ("live", "open")
+
+
+def _party_ensure_lock(party_id: int) -> threading.Lock:
+    with _ensure_locks_guard:
+        lock = _ensure_locks.get(party_id)
+        if lock is None:
+            lock = threading.Lock()
+            _ensure_locks[party_id] = lock
+        return lock
+
+
+def find_party_stack_id(party_id: int) -> str | None:
+    """The active engine stack for this party, preferring the one with the most accepted lights."""
+    try:
+        pid = int(party_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        from .engine.session import StackSession
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+        if not root.is_dir():
+            return None
+        best_id = None
+        best_accepted = -1
+        for directory in sorted(root.iterdir()):
+            if not directory.is_dir() or not _ID.match(directory.name):
+                continue
+            manifest = directory / "manifest.json"
+            if not manifest.is_file():
+                continue
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            try:
+                same = int(data.get("party_id")) == pid
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                continue
+            accepted = 0
+            try:
+                accepted = len(StackSession(directory).accepted_ids())
+            except Exception:
+                subs = data.get("subs") or {}
+                accepted = sum(1 for row in subs.values() if isinstance(row, dict) and row.get("status") == "accepted")
+            stack_id = str(data.get("id") or directory.name)
+            if accepted > best_accepted:
+                best_id = stack_id
+                best_accepted = accepted
+        return best_id
+    except Exception:
+        return None
+
+
+def _join_host_on_stack(db: Session, party: Party, stack_id: str) -> None:
+    from .engine.session import StackSession
+    from .engine_routes import stacks_root
+
+    host_id = getattr(party, "host_user_id", None)
+    host = db.get(User, host_id) if host_id is not None else None
+    if host is None:
+        return
+    root = stacks_root() / str(stack_id)
+    if not (root / "manifest.json").is_file():
+        return
+    StackSession(root).join(str(host.id), host.display_name, host=True)
+
+
+def ensure_live_party_stack(db: Session, party: Party) -> str | None:
+    """Create the party's engine stack when it goes live. Repeated calls reuse the same stack.
+
+    Voting parties wait until a target is chosen. Closed parties keep the stack they already have
+    and do not get a new one. Safe across restarts, reconnects, and a second Go Live.
+    """
+    if party is None:
+        return None
+    try:
+        party_id = int(party.id)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    status = getattr(party, "status", None)
+    if status == "closed":
+        return find_party_stack_id(party_id)
+    if status not in _LIVE_STACK_STATUSES:
+        return None
+    with _party_ensure_lock(party_id):
+        existing = find_party_stack_id(party_id)
+        if existing:
+            try:
+                _join_host_on_stack(db, party, existing)
+            except Exception:
+                pass
+            return existing
+        from .engine.session import SessionError, StackSession
+        from .engine_routes import stacks_root
+
+        root = stacks_root()
+        root.mkdir(parents=True, exist_ok=True)
+        stack_id = uuid.uuid4().hex[:12]
+        name = (getattr(party, "name", None) or getattr(party, "target_label", None) or "Star Party stack")[:80]
+        try:
+            session = StackSession.create(
+                root / stack_id,
+                name=name,
+                session_id=stack_id,
+                party_id=party_id,
+                live={"defer_full_outputs": True},
+            )
+        except SessionError:
+            return find_party_stack_id(party_id)
+        host_id = getattr(party, "host_user_id", None)
+        host = db.get(User, host_id) if host_id is not None else None
+        if host is not None:
+            session.join(str(host.id), host.display_name, host=True)
+        stamp_party_stacks(party_id)
+        return stack_id
 
 
 def allow_chat(user_id: int, now: float | None = None) -> bool:
@@ -281,6 +407,9 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     db.commit()
     db.refresh(party)
     stamp_party_stacks(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party
 
 
@@ -290,7 +419,7 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
     Safest handling of subs already in (documented in docs/STAR_PARTY.md): nothing is moved or deleted. The
     party's existing engine stack(s) were aligned on the old field, so they are retired from the party
     (``party_id`` → ``retired_party_id``) with their subs, master and credits intact and still downloadable by
-    party members; the next upload starts a fresh stack on the new field. Legacy plate-solved subs stay on
+    party members; a fresh stack is opened on the new field. Legacy plate-solved subs stay on
     their old Target row.
     """
     if party.status == "closed":
@@ -329,6 +458,9 @@ def change_target(db: Session, party: Party, user: User, target: dict) -> dict:
     db.commit()
     db.refresh(party)
     stamp_party_stacks(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return {"retired_stacks": retired, "message": note}
 
 
@@ -475,6 +607,9 @@ def close_voting(db: Session, party: Party) -> Party:
     db.commit()
     db.refresh(party)
     stamp_party_stacks(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party
 
 
@@ -502,6 +637,7 @@ def restored_status(party: Party) -> str:
 
 
 _party_closed_hook = None
+_party_live_hook = None
 _frames_held_reader = None
 
 
@@ -509,6 +645,12 @@ def set_party_closed_hook(fn) -> None:
     """The host process registers this so a close updates its feed before the next frame."""
     global _party_closed_hook
     _party_closed_hook = fn
+
+
+def set_party_live_hook(fn) -> None:
+    """The host process registers this so Go Live binds the new stack before the next frame."""
+    global _party_live_hook
+    _party_live_hook = fn
 
 
 def set_frames_held_reader(fn) -> None:
@@ -519,6 +661,16 @@ def set_frames_held_reader(fn) -> None:
 
 def notify_party_closed(party_id: int) -> None:
     hook = _party_closed_hook
+    if hook is None:
+        return
+    try:
+        hook(party_id)
+    except Exception:
+        return
+
+
+def notify_party_live(party_id: int) -> None:
+    hook = _party_live_hook
     if hook is None:
         return
     try:
@@ -1612,6 +1764,9 @@ def reopen_party(db: Session, party: Party, now: datetime | None = None) -> Part
     party_end_cache.forget(party.id)
     db.refresh(party)
     notify_party_closed(party.id)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party
 
 
@@ -1709,4 +1864,7 @@ def set_party_state(db: Session, party: Party, state: str) -> Party:
     db.commit()
     party_end_cache.forget(party.id)
     db.refresh(party)
+    if party.status in _LIVE_STACK_STATUSES:
+        ensure_live_party_stack(db, party)
+        notify_party_live(party.id)
     return party

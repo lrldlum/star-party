@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -63,6 +65,13 @@ def test_list_shows_only_my_active_parties_and_idle_ones_auto_end(env):
         old = db.get(Party, old_id)
         old.created_at = utcnow() - timedelta(hours=25)
         db.commit()
+    stacks = Path(os.environ["STACKS_DIR"])
+    aged = (utcnow() - timedelta(hours=25)).timestamp()
+    if stacks.exists():
+        for path in stacks.iterdir():
+            manifest = path / "manifest.json"
+            if manifest.is_file():
+                os.utime(manifest, (aged, aged))
     ids = [p["id"] for p in client.get("/api/parties", headers=auth["Justin"]).json()["parties"]]
     assert old_id not in ids
     with Session() as db:
