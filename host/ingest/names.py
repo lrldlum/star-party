@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 INGEST_EXT = re.compile(r"\.(fit|fits|fts|xisf)$", re.IGNORECASE)
-SKIP_PREFIX = re.compile(r"^(dark|flat|bias|preview|stacked|stack_|master|darkflat|flatdark)", re.IGNORECASE)
+SKIP_PREFIX = re.compile(r"^(dark|flat|bias|preview|stacked|stack_|dso_stacked|master|darkflat|flatdark)", re.IGNORECASE)
 SKIP_SEGMENTS = {
     "dark", "darks", "flat", "flats", "bias", "biases", "preview", "previews",
     "master", "masters", "stack", "stacked", "darkflat", "darkflats", "flatdark", "flatdarks",

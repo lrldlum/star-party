@@ -647,7 +647,7 @@ class AsiairSourceImpl:
         self._conn = conn
         self._present_drives = present_drives(names)
         selected = share_for_drive(self._drive, names)
-        self._share_name = selected if selected in opened else pick_active_share(opened)
+        self._share_name = selected if selected in opened else pick_active_share(opened, self._cfg.get("light_roots"))
         self._share = opened[self._share_name]
         self._host_verified = True
         self._update(share=self._share_name, shares=list(names))
@@ -681,7 +681,7 @@ class AsiairSourceImpl:
             self._folder_choices = []
             self._active_folder = None
             return files
-        folders = light_folder_names(self._share)
+        folders = light_folder_names(self._share, self._cfg.get("light_roots"))
         match = chosen if chosen and chosen in folders else None
         if match is None and target:
             match = match_target_folder(folders, target)

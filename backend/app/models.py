@@ -33,7 +33,7 @@ class User(Base):
     sqm_device: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
     bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # Imaging ecosystem chosen during onboarding (asiair, nina, ...). Null until setup.
+    # Imaging ecosystem chosen during onboarding (asiair, seestar, nina, ...). Null until setup.
     ecosystem_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Push preference toggles. Null on older rows means on.
     notify_join_requests: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

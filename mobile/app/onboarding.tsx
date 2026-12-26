@@ -14,7 +14,7 @@ import { ErrorRow, Field, GlassCard, PrimaryButton, useScreenPadding } from "../
 import { safeNext } from "./login";
 
 const GROUPS: { title: string; ids: string[] }[] = [
-  { title: "Network pull (SMB)", ids: ["asiair", "stellavita", "stellarmate"] },
+  { title: "Network pull (SMB)", ids: ["asiair", "seestar", "stellavita", "stellarmate"] },
   { title: "Capture folder watch", ids: ["nina", "apt", "eagle", "kstars", "indigo", "sharpcap"] },
 ];
 
@@ -117,10 +117,44 @@ export default function Onboarding() {
         ))}
         {chosen ? <Text style={styles.prompt} testID="ecosystem-prompt">{chosen.setup_prompt}</Text> : null}
         {chosen ? <Text style={styles.muted} testID="ecosystem-connect-label">{labels.connect_short}</Text> : null}
+        {chosen?.setup_steps?.length ? (
+          <GlassCard style={styles.card} testID="ecosystem-setup-steps">
+            <Text style={styles.group}>How to connect and import</Text>
+            {chosen.setup_steps.map((step) => (
+              <Text key={step} style={styles.muted}>{step}</Text>
+            ))}
+          </GlassCard>
+        ) : null}
 
         {!hasRig ? (
           <GlassCard style={styles.card}>
             <Text style={styles.group}>Rig specs</Text>
+            {chosen?.rig_profiles?.length ? (
+              <View style={{ gap: 8 }}>
+                <Text style={styles.muted}>Fill the sealed Seestar optics, or type another rig.</Text>
+                {chosen.rig_profiles.map((profile) => (
+                  <Pressable
+                    key={profile.id}
+                    onPress={() => setSpec({
+                      name: spec.name || profile.name,
+                      camera: { ...profile.camera },
+                      telescope: { ...profile.telescope },
+                      mount: { ...profile.mount },
+                      reducer: { ...profile.reducer },
+                      binning: profile.binning,
+                    })}
+                    style={styles.choice}
+                    accessibilityRole="button"
+                    testID={`rig-profile-${profile.id}`}
+                  >
+                    <Text style={styles.choiceTitle}>{profile.model}</Text>
+                    <Text style={styles.choiceMeta}>
+                      {profile.telescope.aperture_mm} mm · {profile.telescope.focal_mm} mm · {profile.camera.pixel_um} µm
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
             <Field label="Rig name" value={spec.name} onChangeText={(name) => setSpec({ ...spec, name })} placeholder="Backyard rig" testID="onboarding-rig-name" />
             <Field label="Camera" value={spec.camera.model} onChangeText={(model) => setSpec({ ...spec, camera: { ...spec.camera, model } })} placeholder="ZWO ASI2600MC Pro" testID="onboarding-camera" />
             <Field label="Pixel size (µm)" value={spec.camera.pixel_um ? String(spec.camera.pixel_um) : ""} onChangeText={(v) => setSpec({ ...spec, camera: { ...spec.camera, pixel_um: num(v) } })} placeholder="3.76" testID="onboarding-pixel" />

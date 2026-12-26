@@ -46,6 +46,7 @@ export function cameraNeedsDarks(model: string | null | undefined): { needs: boo
   const key = cameraKey(model);
   if (key === "ASI294MC" || key === "ASI294MM") return { needs: true, level: "required", reason: "amp glow" };
   if (key === "ASI2600MC") return { needs: false, level: "not_required", reason: "flats plus dark flats or bias are enough" };
+  if (key === "SEESTARS50" || key === "SEESTARS30") return { needs: true, level: "recommended", reason: "Seestar lights benefit from matching darks" };
   if (!key) return { needs: false, level: "not_required", reason: "" };
   return { needs: true, level: "recommended", reason: "unknown camera" };
 }

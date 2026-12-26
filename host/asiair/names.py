@@ -55,10 +55,10 @@ SKIP_SEGMENTS = {
     "dark flats",
     "flat darks",
 }
-SKIP_PREFIX = re.compile(r"^(dark|flat|bias|preview|stacked|stack_|master|darkflat|flatdark)", re.IGNORECASE)
+SKIP_PREFIX = re.compile(r"^(dark|flat|bias|preview|stacked|stack_|dso_stacked|master|darkflat|flatdark)", re.IGNORECASE)
 ASIAIR_SSID = re.compile(r"^ASIAIR[_-]?", re.IGNORECASE)
 DERIVED_SEGMENTS = {"preview", "previews", "stack", "stacked", "master", "masters"}
-DERIVED_PREFIX = re.compile(r"^(preview|stacked|stack_|master)", re.IGNORECASE)
+DERIVED_PREFIX = re.compile(r"^(preview|stacked|stack_|dso_stacked|master)", re.IGNORECASE)
 
 _FOLDER_KIND = {
     "dark": "dark",
