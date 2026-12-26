@@ -1,6 +1,7 @@
 // Phone Frames / Live View. The stack fills the stage (contain) and chat is the party's real PartyChat.
 import { useState, type ReactNode } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { CrossfadeStackImage } from "./CrossfadeStackImage";
 import { LiveTabs } from "./DashboardPanel";
 import { font } from "./theme";
 import { RejectedFramesList } from "./RejectedFrames";
@@ -33,8 +34,8 @@ export function PhoneImmersive({
     <View style={{ flex: 1, height: "100%", backgroundColor: T.canvas }} testID="phone-immersive">
       <View style={{ flex: 1, minHeight: 0, overflow: "hidden", justifyContent: "center" }}>
         {imageUrl ? (
-          <Image
-            source={{ uri: imageUrl }}
+          <CrossfadeStackImage
+            uri={imageUrl}
             resizeMode="contain"
             style={{ width: "100%", height: "100%", transform: [{ scale: shown }] }}
             testID="phone-immersive-image"

@@ -185,6 +185,7 @@ def public_payload(db: Session, party: Party, token: str) -> dict:
         "preview_updated_at": numbers["updated_at"],
         "contributors": _contributors(db, party),
         "pins": _public_pins(db, party),
+        "latest_accepted": _public_latest(party),
     }
     _assert_public(payload)
     return payload
@@ -197,6 +198,17 @@ def _public_pins(db: Session, party: Party) -> list[dict]:
         return public_pins(db, party)
     except Exception:
         return []
+
+
+def _public_latest(party: Party) -> dict | None:
+    from .latest_accepted import public_latest_accepted
+    from .party_logic import party_stack_summary
+
+    try:
+        stack = party_stack_summary(None, party.id) or {}
+    except Exception:
+        return None
+    return public_latest_accepted(stack.get("latest_accepted"))
 
 
 def preview_file(party: Party) -> tuple[Path, str] | None:

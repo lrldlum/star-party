@@ -12,6 +12,7 @@ import { LIVE_STACK_EXPLAINER } from "../targetBlurb";
 import { scoreForMember, sessionScoreLine, type SessionScore } from "../lifetime";
 import { LiveImagePinsOverlay } from "../LiveImagePinsOverlay";
 import { LiveCompareLayer } from "../LiveCompareLayer";
+import { CrossfadeStackPicture } from "../CrossfadeStackImage";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
@@ -151,7 +152,7 @@ export function LiveDashboard({
       <section className="sb-concept-image" data-testid="dash-zone-image" style={{ position: "relative" }}>
         <div className={`sb-concept-viewport sb-concept-viewport-${mode}`} data-testid="live-stage">
           {error && !shownUrl ? <p role="alert">{error}</p> : shownUrl ? (
-            <img src={shownUrl} alt={masterKind === "dark-sky" ? "Dark-sky weighted master" : "Live stack"} data-testid="live-image" style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
+            <CrossfadeStackPicture src={shownUrl} alt={masterKind === "dark-sky" ? "Dark-sky weighted master" : "Live stack"} testID="live-image" imgStyle={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
           ) : <p>Waiting for the first preview.</p>}
           {partyId && shownUrl ? (
             <LiveImagePinsOverlay

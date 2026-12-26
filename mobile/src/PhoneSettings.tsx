@@ -5,6 +5,7 @@ import { api, ApiError, getServer, isSameOriginWeb, setServer, setToken } from "
 import { parseCoord } from "./settingsCoords";
 import { colors, font } from "./theme";
 import { withV5 } from "./v5/withV5";
+import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
 
 type MeUser = {
   display_name?: string;
@@ -40,12 +41,14 @@ function PhoneSettings() {
   const [server, setServerValue] = useState("");
   const [serverNote, setServerNote] = useState("");
   const [night, setNight] = useState(false);
+  const [arrivalMuted, setArrivalMuted] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const sameOrigin = isSameOriginWeb();
   const canNight = Platform.OS === "web";
 
   const load = useCallback(async () => {
     setNight(nightOn());
+    setArrivalMuted(readArrivalMuted());
     if (!sameOrigin) getServer().then(setServerValue).catch(() => {});
     try {
       const body = await api("/api/me");
@@ -160,6 +163,23 @@ function PhoneSettings() {
             </View>
           </View>
         ) : <Text style={s.muted}>Display stays in the Star Party dark theme on this phone.</Text>}
+        <View style={s.row}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.name}>Live sub toasts</Text>
+            <Text style={s.muted}>A quiet banner when a member's accepted sub lands. Turn off for zero toasts.</Text>
+          </View>
+          <View style={s.switchHit}>
+            <Switch
+              testID="settings-arrival-toasts"
+              value={!arrivalMuted}
+              onValueChange={(on) => { writeArrivalMuted(!on); setArrivalMuted(!on); }}
+              trackColor={{ false: colors.line, true: colors.pri }}
+              accessibilityRole="switch"
+              accessibilityLabel="Live sub toasts"
+              accessibilityState={{ checked: !arrivalMuted }}
+            />
+          </View>
+        </View>
       </View>
 
       <View style={s.card} testID="settings-tools">
