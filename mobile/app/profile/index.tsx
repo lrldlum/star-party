@@ -14,6 +14,7 @@ import { fovText, type Rig, rigSubtitle } from "../../src/rigs";
 import { BortleEditor } from "../../src/BortleEditor";
 import { LifetimeCard } from "../../src/LifetimeCard";
 import { asLifetime, type LifetimeStats } from "../../src/lifetime";
+import { NotificationPrefs } from "../../src/NotificationPrefs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 import { NightModeToggle } from "../../src/NightMode";
@@ -97,6 +98,7 @@ function Profile() {
       ) : null}
       {me ? <LifetimeCard stats={lifetime} /> : null}
       {me ? <BortleEditor user={me} onChange={(u) => setMe({ ...u, name: u.display_name || me.name })} /> : null}
+      {me ? <NotificationPrefs /> : null}
       <View style={s.head}>
         <Text style={s.section}>Rigs{rigs.length ? ` · ${rigs.length}` : ""}</Text>
         <Pressable style={[s.add, rigs.length > 0 && s.addGhost]} onPress={() => router.push("/profile/rig")} accessibilityRole="button" testID="profile-new-rig">

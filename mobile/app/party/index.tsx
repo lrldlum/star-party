@@ -12,7 +12,7 @@ import { ReconnectChip } from "../../src/ReconnectBanner";
 import { useAsiair } from "../../src/asiair/rn/controller";
 import { isDesktopHostShell, partyActions } from "../../src/hosting";
 import { StarboardParties } from "../../src/StarboardPartyList";
-import { createParty, listJoinable, listMyParties, listOpenParties, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { createParty, listJoinable, listMyParties, listOpenParties, rsvpParty, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
 import { formatPartyTime } from "../../src/partyTime";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
@@ -161,6 +161,7 @@ function PhonePartyList() {
               mine
               onPrimary={() => open(p)}
               onView={() => open(p)}
+              onRsvp={() => { void rsvpParty(p.id).then(() => load()).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP.")); }}
               testID={`party-${p.id}`}
             />
             {p.is_host || p.my_role === "co-host" ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}>
@@ -179,6 +180,7 @@ function PhonePartyList() {
                 mine={!!p.is_member}
                 onPrimary={() => open(p)}
                 onView={() => open(p)}
+                onRsvp={() => { void rsvpParty(p.id).then(() => load()).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP.")); }}
                 testID={`open-party-${p.id}`}
               />
             ))}

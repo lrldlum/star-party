@@ -1,7 +1,7 @@
 // Party settings. Opens from the party switcher (the party list), not a sidebar item.
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
 import { RigCompare } from "../../src/RigCompare";
@@ -11,6 +11,9 @@ import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { partyAfterLifecycle } from "../../src/partyUtils";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
+import { isDesktopHostShell } from "../../src/hosting";
+import { SessionScheduleFields } from "../../src/SessionScheduleFields";
+import { formatStartsAt, fromLocalInput, scheduleError, sessionStartIso, toLocalInput } from "../../src/partySchedule";
 
 const VIS = [
   ["public", "Public", "Listed in search. Anyone can ask to join."],
@@ -27,6 +30,8 @@ function PartySettings() {
   const [voting, setVoting] = useState("");
   const [acquisition, setAcquisition] = useState("");
   const [exp, setExp] = useState("");
+  const [startLocal, setStartLocal] = useState("");
+  const [endLocal, setEndLocal] = useState("");
   const load = useCallback(async () => {
     if (!id) return;
     try {
@@ -36,6 +41,8 @@ function PartySettings() {
       setVoting(next.terms?.voting_policy || "");
       setAcquisition(next.terms?.acquisition_policy || "");
       setExp(next.terms?.export_policy || "");
+      setStartLocal(toLocalInput(sessionStartIso(next)));
+      setEndLocal(toLocalInput(next.session_ends_at || next.session?.ends_at));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load settings.");
     }
@@ -62,12 +69,29 @@ function PartySettings() {
   }
   const access = party.access || {};
   const cap = access.capacity || {};
+  const desktop = isDesktopHostShell() || Platform.OS === "web";
+  async function saveSchedule() {
+    const when = scheduleError(startLocal, endLocal);
+    if (when) { setError(when); return; }
+    await save({ session_starts_at: fromLocalInput(startLocal), session_ends_at: fromLocalInput(endLocal) });
+  }
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} testID="party-settings">
       <Stack.Screen options={{ title: "Party settings" }} />
       <Text style={styles.kicker}>PARTY SETTINGS</Text>
       <Text style={styles.title}>{party.name || "Party settings"}</Text>
       <Text style={styles.muted}>Code {access.code || `P${party.id}`} · {cap.rigs_used ?? party.imaging_rigs ?? 1} of {cap.rigs ?? party.max_rigs ?? 12} rigs · ASIAIR read-only</Text>
+      {formatStartsAt(sessionStartIso(party)) ? <Text style={styles.muted} testID="settings-starts">{formatStartsAt(sessionStartIso(party))}</Text> : null}
+      <Text style={styles.muted} testID="settings-rsvp-count">{party.rsvp_count ?? 0} RSVP{(party.rsvp_count ?? 0) === 1 ? "" : "s"}</Text>
+      {party.is_host ? (
+        <View>
+          <Text style={styles.label}>Club night</Text>
+          <SessionScheduleFields web={desktop} start={startLocal} end={endLocal} onStart={setStartLocal} onEnd={setEndLocal} />
+          <Pressable style={styles.btn} onPress={() => void saveSchedule()} testID="save-schedule">
+            <Text style={styles.btnText}>Save schedule</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <Text style={styles.label}>Visibility</Text>
       <View style={{ gap: 8 }}>
         {VIS.map(([key, title, copy]) => (

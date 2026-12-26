@@ -4,6 +4,8 @@ import { listJoinable, listMyParties, listOpenParties, type PartySummary } from 
 import { partyTitle } from "./partyUtils";
 import { assetRoot, targetArtwork } from "./starboardCatalog";
 import { usePartyResource } from "./starboardParties";
+import { formatStartsAt, sessionStartIso } from "./partySchedule";
+import { rsvpParty } from "./parties";
 
 function hours(seconds?: number | null) {
   const value = Number(seconds) || 0;
@@ -23,7 +25,7 @@ function statusOf(party: PartySummary) {
   return { key: "idle", label: "Idle" };
 }
 
-function PartyCard({ party, mine }: { party: PartySummary; mine: boolean }) {
+function PartyCard({ party, mine, onRsvp }: { party: PartySummary; mine: boolean; onRsvp: () => void }) {
   const title = partyTitle(party);
   const target = party.target?.name || "";
   const art = targetArtwork(target || title);
@@ -35,6 +37,8 @@ function PartyCard({ party, mine }: { party: PartySummary; mine: boolean }) {
   const goal = Math.max(exposure, 1);
   const share = Math.min(100, Math.round((exposure / Math.max(goal, 4 * 3600)) * 100));
   const preview = party.stack?.preview_url || null;
+  const starts = formatStartsAt(sessionStartIso(party));
+  const rsvps = party.rsvp_count ?? 0;
   const action = mine || party.is_member ? "Resume" : party.status === "live" || party.status === "voting" ? "Join" : "View";
   const href = party.status === "voting"
     ? { pathname: "/party/vote" as const, params: { id: String(party.id) } }
@@ -54,7 +58,8 @@ function PartyCard({ party, mine }: { party: PartySummary; mine: boolean }) {
       <div className="sb-party-card-body">
         <h2>{title}</h2>
         <p className="sb-party-card-meta">{target || "Target pending"} · {hostLine(party.host?.display_name)}</p>
-        <p className="sb-party-card-meta">{rigs} active {rigs === 1 ? "rig" : "rigs"} · {members} {members === 1 ? "participant" : "participants"}</p>
+        {starts ? <p className="sb-party-card-meta" data-testid={`party-starts-${party.id}`}>{starts}</p> : null}
+        <p className="sb-party-card-meta">{rigs} active {rigs === 1 ? "rig" : "rigs"} · {members} {members === 1 ? "participant" : "participants"} · {rsvps} RSVP{rsvps === 1 ? "" : "s"}</p>
         <div className="sb-party-progress" aria-label={`${hours(exposure)} integration`}>
           <span>{hours(exposure)} · {accepted} accepted</span>
           <i style={{ ["--share" as string]: `${Math.max(share, accepted ? 8 : 0)}%` }} />
@@ -66,7 +71,13 @@ function PartyCard({ party, mine }: { party: PartySummary; mine: boolean }) {
           <Link href={{ pathname: "/party/[id]", params: { id: String(party.id) } }} asChild>
             <a className="sb-button sb-secondary">View</a>
           </Link>
+          <button className="sb-button" type="button" data-testid={`party-rsvp-${party.id}`} onClick={onRsvp}>
+            {party.my_rsvp ? "Cancel RSVP" : "RSVP"}
+          </button>
         </div>
+        {party.is_host ? <Link href={{ pathname: "/party/settings", params: { id: String(party.id) } }} asChild>
+          <a className="sb-button sb-secondary" data-testid="party-switcher">Party settings</a>
+        </Link> : null}
       </div>
     </article>
   );
@@ -108,11 +119,11 @@ export function StarboardParties() {
       {!data.data && !data.error ? <p role="status">Loading parties…</p> : null}
       {mine.length ? <section>
         <h2>Your parties</h2>
-        <div className="sb-party-grid">{mine.map((party) => <PartyCard key={party.id} party={party} mine />)}</div>
+        <div className="sb-party-grid">{mine.map((party) => <PartyCard key={party.id} party={party} mine onRsvp={() => { void rsvpParty(party.id).then(() => data.refresh()).catch(() => {}); }} />)}</div>
       </section> : null}
       {open.length ? <section>
         <h2>Open live parties</h2>
-        <div className="sb-party-grid">{open.map((party) => <PartyCard key={party.id} party={party} mine={false} />)}</div>
+        <div className="sb-party-grid">{open.map((party) => <PartyCard key={party.id} party={party} mine={false} onRsvp={() => { void rsvpParty(party.id).then(() => data.refresh()).catch(() => {}); }} />)}</div>
       </section> : null}
       {empty ? <section className="sb-empty-card" data-testid="parties-empty">
         <h2>No active parties</h2>

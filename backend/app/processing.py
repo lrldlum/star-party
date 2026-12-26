@@ -6,7 +6,6 @@ import io
 import logging
 from datetime import datetime, timedelta, timezone
 
-import httpx
 import numpy as np
 from PIL import Image
 from sqlalchemy import func, select, text
@@ -245,10 +244,9 @@ def _notify(db: Session, target: Target) -> None:
             )
     if not messages:
         return
-    try:
-        httpx.post("https://exp.host/--/api/v2/push/send", json=messages, timeout=8.0)
-    except Exception:
-        log.info("expo push skipped (%s messages)", len(messages))
+    from .push import send_expo_push
+
+    send_expo_push(messages)
 
 
 def stack_target(db: Session, target_id: int) -> None:

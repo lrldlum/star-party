@@ -24,6 +24,7 @@ def main() -> None:
     ensure_indexes(settings.index_dir)
     log.info("worker ready, indexes in %s", settings.index_dir)
     last_retain = 0.0
+    last_alerts = 0.0
     while True:
         db = session()
         try:
@@ -34,6 +35,15 @@ def main() -> None:
             else:
                 time.sleep(0.4)
             now = time.time()
+            if now - last_alerts > 60:
+                try:
+                    from .club_alerts import dispatch_club_alerts
+                    sent = dispatch_club_alerts(db)
+                    if sent["reminders"] or sent["stalls"]:
+                        log.info("club alerts reminders=%s stalls=%s", sent["reminders"], sent["stalls"])
+                except Exception:
+                    log.exception("club alert sweep failed")
+                last_alerts = now
             if now - last_retain > 600:
                 removed = retain_old_subs(db)
                 if removed:

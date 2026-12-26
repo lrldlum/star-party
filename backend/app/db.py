@@ -191,6 +191,9 @@ _SQLITE_COLUMNS = (
     ("party_members", "filter_goals", "TEXT"),
     ("parties", "spectator_token_hash", "VARCHAR(64)"),
     ("parties", "spectator_token", "VARCHAR(80)"),
+    ("users", "notify_join_requests", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "notify_party_reminders", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "notify_stalled_rigs", "INTEGER NOT NULL DEFAULT 1"),
 )
 
 
@@ -205,6 +208,7 @@ POSTGRES_MIGRATIONS = (
     "006_filter_goals.sql",
     "007_rig_filter_goals.sql",
     "008_spectator_link.sql",
+    "009_club_nights_rsvp_push.sql",
 )
 
 
@@ -328,6 +332,19 @@ def _sqlite_patch(conn) -> None:
         ))
     except Exception:
         pass
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS party_rsvps ("
+        "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+        "created_at DATETIME, UNIQUE (party_id, user_id))"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_party_rsvps_party ON party_rsvps (party_id)"))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS push_dispatches ("
+        "id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind VARCHAR(32) NOT NULL, "
+        "dedupe_key VARCHAR(160) NOT NULL, created_at DATETIME, "
+        "UNIQUE (user_id, kind, dedupe_key))"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_push_dispatches_user ON push_dispatches (user_id)"))
 
 
 def session():

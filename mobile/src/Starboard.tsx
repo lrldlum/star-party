@@ -8,6 +8,7 @@ import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
 import { webStorageKey } from "./storage/webProfile";
 import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeNightPref } from "./nightTheme";
 import { WELCOME_WORKS_WITH } from "./welcomeCopy";
+import { NotificationPrefs } from "./NotificationPrefs";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
@@ -317,5 +318,6 @@ export function StarboardSettings() {
     <Link href="/sky" asChild><a className="sb-button">Sky</a></Link>
     <a className="sb-button" href={night ? "/static/host/bortle_red.html?embed=1" : "/static/host/bortle.html?embed=1"}>Bortle</a>
     <Link href="/fields" asChild><a className="sb-button">Fields</a></Link>
+    <NotificationPrefs web />
   </main>;
 }
