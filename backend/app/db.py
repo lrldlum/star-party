@@ -224,6 +224,7 @@ POSTGRES_MIGRATIONS = (
     "010_ecosystem_onboarding.sql",
     "011_spectator_link.sql",
     "012_club_nights_rsvp_push.sql",
+    "013_party_pins.sql",
 )
 
 
@@ -361,6 +362,15 @@ def _sqlite_patch(conn) -> None:
         "UNIQUE (user_id, kind, dedupe_key))"
     ))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_push_dispatches_user ON push_dispatches (user_id)"))
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS party_pins ("
+        "id INTEGER PRIMARY KEY, party_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+        "x FLOAT NOT NULL, y FLOAT NOT NULL, note VARCHAR(140) NOT NULL, author VARCHAR(80) NOT NULL, "
+        "color VARCHAR(16), icon VARCHAR(16), pinned INTEGER NOT NULL DEFAULT 0, ttl_s INTEGER, "
+        "created_at DATETIME, deleted_at DATETIME)"
+    ))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_party_pins_party ON party_pins (party_id)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_party_pins_user ON party_pins (user_id)"))
 
 
 def session():

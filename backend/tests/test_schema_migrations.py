@@ -30,6 +30,7 @@ def test_migration_numbers_are_unique_and_linear():
     assert "010_ecosystem_onboarding.sql" in files
     assert "011_spectator_link.sql" in files
     assert "012_club_nights_rsvp_push.sql" in files
+    assert "013_party_pins.sql" in files
     assert "003_party_reference_snapshot.sql" not in files
     assert "003_mosaic.sql" not in files
 

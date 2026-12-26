@@ -71,7 +71,8 @@ def configure_app_logging() -> None:
         if getattr(existing, "_stacktogether", False):
             # Capture and desktop launchers can replace stderr after import.
             # setStream flushes the old stream, which may already be closed.
-            if existing.stream is not sys.stderr:
+            stream = getattr(existing, "stream", None)
+            if stream is not sys.stderr or getattr(stream, "closed", False):
                 existing.acquire()
                 try:
                     existing.stream = sys.stderr

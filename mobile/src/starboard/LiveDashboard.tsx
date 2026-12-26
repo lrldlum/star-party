@@ -10,6 +10,7 @@ import { lastRejectLine } from "../rejectReasons";
 import { filterDisplayName, formatExposureHours, uiLabel } from "../plainLanguage";
 import { LIVE_STACK_EXPLAINER } from "../targetBlurb";
 import { scoreForMember, sessionScoreLine, type SessionScore } from "../lifetime";
+import { LiveImagePinsOverlay } from "../LiveImagePinsOverlay";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
@@ -59,6 +60,7 @@ export function LiveDashboard({
   failoverBanner, canManageCohost, onPromote, onDemote,
   plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
   targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER, scores,
+  partyId, pinRole, canModeratePins,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -97,6 +99,9 @@ export function LiveDashboard({
   targetBlurb?: string | null;
   liveExplainer?: string;
   scores?: SessionScore[] | null;
+  partyId?: string;
+  pinRole?: string | null;
+  canModeratePins?: boolean;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -146,6 +151,15 @@ export function LiveDashboard({
           {error && !shownUrl ? <p role="alert">{error}</p> : shownUrl ? (
             <img src={shownUrl} alt={masterKind === "dark-sky" ? "Dark-sky weighted master" : "Live stack"} data-testid="live-image" style={mode === "zoom" ? { transform: `scale(${zoom})` } : undefined} />
           ) : <p>Waiting for the first preview.</p>}
+          {partyId && shownUrl ? (
+            <LiveImagePinsOverlay
+              partyId={partyId}
+              role={pinRole}
+              closed={!!closed}
+              view={{ scale: mode === "zoom" ? zoom : 1, x: 0, y: 0 }}
+              canModerate={!!canModeratePins}
+            />
+          ) : null}
         </div>
         <div className="sb-concept-zoom">
           <button type="button" aria-label="Fit" aria-pressed={mode === "fit"} onClick={() => { setMode("fit"); setZoom(1); }}><Icon d={I.fit} /></button>

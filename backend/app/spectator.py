@@ -184,9 +184,19 @@ def public_payload(db: Session, party: Party, token: str) -> dict:
         "preview_version": numbers["version"] or None,
         "preview_updated_at": numbers["updated_at"],
         "contributors": _contributors(db, party),
+        "pins": _public_pins(db, party),
     }
     _assert_public(payload)
     return payload
+
+
+def _public_pins(db: Session, party: Party) -> list[dict]:
+    from .party_pins import public_pins
+
+    try:
+        return public_pins(db, party)
+    except Exception:
+        return []
 
 
 def preview_file(party: Party) -> tuple[Path, str] | None:

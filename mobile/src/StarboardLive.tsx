@@ -12,6 +12,7 @@ import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { demoteBody, failoverBanner, promoteBody } from "./cohost";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { LiveMorePanel } from "./LiveMorePanel";
+import { LiveImagePinsOverlay } from "./LiveImagePinsOverlay";
 import { chatAfterResize, chatDefaultOpen } from "./dashboardLayout";
 import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
@@ -723,6 +724,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           targetBlurb={showSpectatorGuide ? guide.blurb : null}
           liveExplainer={guide.explainer}
           scores={scores}
+          partyId={String(partyId)}
+          pinRole={party?.my_role || (party?.is_host ? "host" : "contributor")}
+          canModeratePins={!!party?.is_host || party?.my_role === "co-host"}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <Link href={`/party/leaderboard?party=${encodeURIComponent(partyId)}`}>Leaderboard</Link>
@@ -818,6 +822,16 @@ export function StarboardLive({ partyId }: { partyId: string }) {
                   )}
                 </div>
               ) : <p>Waiting for the first preview.</p>}
+              {imageUrl ? (
+                <LiveImagePinsOverlay
+                  partyId={String(partyId)}
+                  role={party?.my_role || (party?.is_host ? "host" : "contributor")}
+                  closed={party?.status === "closed"}
+                  aspect={(natural.w || 1) / (natural.h || 1)}
+                  view={{ scale: zoom.scale, x: zoom.x, y: zoom.y }}
+                  canModerate={!!party?.is_host || party?.my_role === "co-host"}
+                />
+              ) : null}
             </div>
           )}
           {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected{view.lastRejectReason ? ` · ${view.lastRejectReason}` : ""}</p>}

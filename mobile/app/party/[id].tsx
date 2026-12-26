@@ -267,7 +267,7 @@ function PhonePartyRoom() {
           if (viewerDropped(roomRef.current, roomRef.current.data?.viewer_id ?? null)) void load();
           return;
         }
-        if (d?.type === "chat" || d?.type === "delete") return; // PartyChat merges these itself
+        if (d?.type === "chat" || d?.type === "delete" || d?.type === "pin" || d?.type === "pin_delete") return; // chat and pins merge themselves
         if (d?.type === "party" && d?.event === "target") {
           // QA B4: drop the old stack on screen now (and any in-flight GET from before the change), then re-read.
           roomRef.current = applyTargetEvent(roomRef.current, d);
@@ -575,6 +575,10 @@ function PhonePartyRoom() {
         fit={true}
         topInset={topInset}
         onFrameAspect={setFrameAspect}
+        pinsEnabled={isMember}
+        pinRole={party.my_role || (party.is_host ? "host" : "contributor")}
+        pinsClosed={closed}
+        canModeratePins={!!party.is_host || party.my_role === "co-host"}
       />
       {calDone && stack?.before_url ? (
         <>
