@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, setToken } from "./api";
 import { parseCoord } from "./settingsCoords";
+import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
 
 type MeUser = {
   display_name?: string;
@@ -36,6 +37,7 @@ export function StarboardSettings() {
   const [locationError, setLocationError] = useState("");
   const [savingLocation, setSavingLocation] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [arrivalMuted, setArrivalMuted] = useState(() => readArrivalMuted());
 
   const load = useCallback(async () => {
     try {
@@ -155,6 +157,15 @@ export function StarboardSettings() {
             </div>
             <button className="sb-button" type="button" data-testid="settings-night-mode" aria-pressed={night} onClick={toggleNight}>
               {night ? "On" : "Off"}
+            </button>
+          </div>
+          <div className="sb-settings-row">
+            <div>
+              <strong>Live sub toasts</strong>
+              <p>A quiet banner when a member's accepted sub lands. Turn off for zero toasts.</p>
+            </div>
+            <button className="sb-button" type="button" data-testid="settings-arrival-toasts" aria-pressed={!arrivalMuted} onClick={() => { const next = !arrivalMuted; writeArrivalMuted(next); setArrivalMuted(next); }}>
+              {arrivalMuted ? "Off" : "On"}
             </button>
           </div>
         </section>

@@ -172,6 +172,7 @@ def empty_session() -> dict:
         "subs": [],
         "rejections": [],
         "last_rejection": None,
+        "latest_accepted": None,
     }
 
 
@@ -201,8 +202,11 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
         record = rejection_record(sub, names.get(str(sub.get("member") or ""), "A member"))
         if record:
             rejections.append(record)
+    from .latest_accepted import latest_accepted_from_manifest
+
+    preview = _preview(manifest, now)
     return {
-        "preview": _preview(manifest, now),
+        "preview": preview,
         "array": [_live(row) for row in rows],
         "members": [_stats(row) for row in rows],
         "rig_health": [_health(row) for row in rows],
@@ -210,6 +214,7 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
         "subs": _stack_weight_subs(subs),
         "rejections": rejections,
         "last_rejection": rejections[-1] if rejections else None,
+        "latest_accepted": latest_accepted_from_manifest(manifest, revision=preview.get("version")),
     }
 
 

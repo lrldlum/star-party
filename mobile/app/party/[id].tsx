@@ -57,6 +57,8 @@ import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "..
 import { formatExposureHours } from "../../src/plainLanguage";
 import { usePlainLanguage } from "../../src/usePlainLanguage";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
+import { useSubArrivalMoments } from "../../src/useSubArrivalMoments";
+import { SubArrivalHost } from "../../src/SubArrivalToast";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
 import { PartyCalibrationCard } from "../../src/PartyCalibration";
@@ -142,6 +144,7 @@ function PhonePartyRoom() {
   const [chatCollapsed, setChatCollapsed] = useState(true);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
+  const arrival = useSubArrivalMoments(data?.party?.stack ?? null, telemetry, id);
   const kbH = useKeyboard();
   // Live calibration (SPEC §2.1, screens 11-15)
   const [calOpen, setCalOpen] = useState(false);
@@ -1009,6 +1012,7 @@ function PhonePartyRoom() {
           </View>
         </View>
       </Modal>
+      <SubArrivalHost toast={arrival.toast} muted={arrival.muted} onMuted={arrival.setMuted} />
     </View>
   );
 }

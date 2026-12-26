@@ -7,7 +7,19 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Star Party spectator</title>
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --sp-arrival-toast-bg: rgba(16, 18, 24, 0.62);
+      --sp-arrival-toast-fg: #F5F5F7;
+      --sp-arrival-toast-border: rgba(255, 255, 255, 0.10);
+      --sp-arrival-toast-dot: #30D158;
+      --sp-arrival-toast-delta: #F2A65E;
+      --sp-arrival-toast-z: 20;
+      --sp-arrival-crossfade-ms: 350ms;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :root { --sp-arrival-crossfade-ms: 0ms; }
+    }
     * { box-sizing: border-box; }
     html, body { margin: 0; min-height: 100%; background: #07111b; color: #f2f6fc; font: 16px/1.45 Inter, system-ui, sans-serif; }
     body { display: flex; flex-direction: column; min-height: 100vh; }
@@ -22,6 +34,22 @@
     main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(240px, .7fr); gap: 16px; padding: 0 20px 20px; }
     .stage { min-height: 280px; border: 1px solid #1e3043; border-radius: 16px; background: #0b1824; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     .stage img { max-width: 100%; max-height: calc(100vh - 180px); object-fit: contain; }
+    .stage { position: relative; }
+    .stage img.sp-arrival-next { position: absolute; inset: 0; margin: auto; opacity: 0; transition: opacity var(--sp-arrival-crossfade-ms) linear; }
+    .sp-arrival-toast {
+      position: fixed; top: 72px; left: 50%; transform: translateX(-50%);
+      z-index: var(--sp-arrival-toast-z); pointer-events: none;
+      display: inline-flex; align-items: center; gap: 8px;
+      height: 32px; padding: 0 13px; border-radius: 16px;
+      background: var(--sp-arrival-toast-bg); color: var(--sp-arrival-toast-fg);
+      font: 560 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-backdrop-filter: blur(30px) saturate(170%);
+      backdrop-filter: blur(30px) saturate(170%);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.10), 0 8px 28px rgba(0,0,0,.32);
+    }
+    .sp-arrival-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sp-arrival-toast-dot); }
+    .sp-arrival-delta { color: var(--sp-arrival-toast-delta); font-variant-numeric: tabular-nums; }
     .stage p, .empty { color: #a8b7ca; }
     aside { border: 1px solid #1e3043; border-radius: 16px; background: #102330; padding: 14px 16px; }
     aside h2 { margin: 0 0 10px; font-size: 16px; }
@@ -53,8 +81,10 @@
   <main>
     <section class="stage" aria-live="polite">
       <img id="preview" alt="Live stack preview" hidden>
+      <img id="preview-next" class="sp-arrival-next" alt="" hidden>
       <p id="waiting">Waiting for the first preview.</p>
     </section>
+    <div id="arrival-toast" class="sp-arrival-toast" hidden></div>
     <aside>
       <h2>Contributors</h2>
       <ul id="contributors"><li class="empty">Waiting for the first rig.</li></ul>
@@ -64,7 +94,52 @@
   <script>
     const token = {{TOKEN_JSON}};
     const preview = document.getElementById("preview");
+    const previewNext = document.getElementById("preview-next");
     const waiting = document.getElementById("waiting");
+    const toastEl = document.getElementById("arrival-toast");
+    let primed = false;
+    let lastFrames = 0;
+    let toastTimer = 0;
+    function showArrival(data) {
+      const latest = data.latest_accepted || {};
+      const n = Number(latest.sub_number || data.frame_count || 0);
+      const who = String(latest.display_name || "a member").replace(/[<>&]/g, "");
+      const exp = latest.exposure_s != null ? "+" + Math.round(Number(latest.exposure_s)) + "s" : "";
+      const added = Math.max(1, Number(data.frame_count || 0) - lastFrames);
+      const lead = added > 1
+        ? (added + " new subs · latest Sub #" + n + " from " + who)
+        : ("Sub #" + n + " from " + who);
+      toastEl.innerHTML = "<span class='sp-arrival-dot' aria-hidden='true'></span><span>" + lead + "</span>"
+        + (exp ? "<span class='sp-arrival-delta'>" + exp + "</span>" : "");
+      toastEl.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3500);
+    }
+    function swapPreview(url) {
+      if (preview.hidden || !preview.getAttribute("src")) {
+        preview.src = url;
+        preview.hidden = false;
+        waiting.hidden = true;
+        return;
+      }
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      previewNext.onload = function () {
+        if (reduced) {
+          preview.src = url;
+          previewNext.hidden = true;
+          return;
+        }
+        previewNext.hidden = false;
+        previewNext.style.opacity = "1";
+        setTimeout(function () {
+          preview.src = url;
+          previewNext.style.opacity = "0";
+          previewNext.hidden = true;
+        }, 350);
+      };
+      previewNext.hidden = false;
+      previewNext.src = url;
+    }
     async function refresh() {
       try {
         const response = await fetch("/api/spectate/" + encodeURIComponent(token), { cache: "no-store", credentials: "omit" });
@@ -82,6 +157,9 @@
         document.getElementById("live").hidden = !data.live;
         document.getElementById("integration").textContent = data.integration_label || "—";
         document.getElementById("frames").textContent = String(data.frame_count ?? "—");
+        const framesNow = Number(data.frame_count || 0);
+        if (!primed) { primed = true; lastFrames = framesNow; }
+        else if (framesNow > lastFrames) { showArrival(data); lastFrames = framesNow; }
         const list = document.getElementById("contributors");
         const rows = Array.isArray(data.contributors) ? data.contributors : [];
         list.innerHTML = rows.length ? rows.map((row) => {
@@ -90,9 +168,7 @@
           return "<li><strong>" + name + "</strong><span class='rig'>" + (rig || "Rig pending") + "</span></li>";
         }).join("") : "<li class='empty'>Waiting for the first rig.</li>";
         if (data.has_preview) {
-          preview.src = "/api/spectate/" + encodeURIComponent(token) + "/preview.jpg?v=" + encodeURIComponent(data.preview_version || 0) + "&t=" + Date.now();
-          preview.hidden = false;
-          waiting.hidden = true;
+          swapPreview("/api/spectate/" + encodeURIComponent(token) + "/preview.jpg?v=" + encodeURIComponent(data.preview_version || 0) + "&t=" + Date.now());
         } else {
           preview.hidden = true;
           waiting.hidden = false;
