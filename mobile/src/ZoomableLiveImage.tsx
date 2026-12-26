@@ -21,6 +21,9 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { FullscreenLive } from "./FullscreenLive";
+import { ProgressiveTileLayer } from "./ProgressiveTileLayer";
+import { livePreviewUri } from "./progressiveTiles";
+import { useProgressivePreview } from "./useProgressivePreview";
 import { activityLines } from "./asiair/job";
 import { useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
@@ -31,6 +34,7 @@ import {
   clampPan, clampScale, coverSize, doubleTap, fitSize, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
   viewportRect, wheelZoom, zoomLabel,
 } from "./zoom";
+import { shouldLoadTiles } from "./progressiveTiles";
 
 const PREVIEW_PX = 1200;
 const MINI_H = 52;
@@ -67,7 +71,7 @@ export function ZoomableLiveImage({
 }: Props) {
   const s = useAsiair();
   const { night, inspectColor, canvasTinted } = useNightMode();
-  const uri = stack?.preview_url ? server + stack.preview_url : null;
+  const uri = livePreviewUri(stack, server);
   const fullUri = stack?.full_url ? server + stack.full_url : null;
   const fullCurrent = fullIsCurrent(stack?.full_subs, stack?.preview_subs);
 
@@ -82,9 +86,13 @@ export function ZoomableLiveImage({
     setFullShown(null);
   }, [identity]);
   useEffect(() => {
+    setCommittedView({ scale: 1, x: 0, y: 0 });
+  }, [identity]);
+  useEffect(() => {
     if (!uri) { setShown(null); setFullShown(null); }
   }, [uri]);
   const [committed, setCommitted] = useState(1); // scale as of the last gesture end (labels, full-res)
+  const [committedView, setCommittedView] = useState({ scale: 1, x: 0, y: 0 });
   const [fullscreen, setFullscreen] = useState(false);
 
   const W = Math.max(1, width);
@@ -121,7 +129,10 @@ export function ZoomableLiveImage({
     }, () => {});
   }, [uri, onFrameAspect]);
 
-  const commit = useCallback((v: number) => setCommitted(Math.round(v * 100) / 100), []);
+  const commit = useCallback((v: number) => {
+    setCommitted(Math.round(v * 100) / 100);
+    setCommittedView({ scale: v, x: x.value, y: y.value });
+  }, []);
   const zoomedRef = useRef(false);
   const zoomedChange = useCallback((z: boolean) => {
     if (zoomedRef.current === z) return;
@@ -178,6 +189,7 @@ export function ZoomableLiveImage({
       const b = panBounds(sv.value, d.w, d.h, d.cw, d.ch);
       x.value = withDecay({ velocity: e.velocityX, clamp: [-b.x, b.x], rubberBandEffect: true });
       y.value = withDecay({ velocity: e.velocityY, clamp: [-b.y, b.y], rubberBandEffect: true });
+      runOnJS(commit)(sv.value);
     });
   // The first 24 pt of the left edge always belongs to the iOS swipe-back gesture.
   if (Platform.OS === "ios") pan.hitSlop({ left: -24 });
@@ -214,6 +226,7 @@ export function ZoomableLiveImage({
     x.value = withTiming(0, { duration: motion.medium });
     y.value = withTiming(0, { duration: motion.medium });
     setCommitted(1);
+    setCommittedView({ scale: 1, x: 0, y: 0 });
   }, []);
 
   // Web: mouse wheel / trackpad pinch zooms about the cursor.
@@ -234,7 +247,10 @@ export function ZoomableLiveImage({
       x.value = next.x;
       y.value = next.y;
       clearTimeout(t);
-      t = setTimeout(() => setCommitted(Math.round(next.scale * 100) / 100), 120);
+      t = setTimeout(() => {
+        setCommitted(Math.round(next.scale * 100) / 100);
+        setCommittedView({ scale: next.scale, x: next.x, y: next.y });
+      }, 120);
     };
     node.addEventListener("wheel", onWheel, { passive: false });
     return () => { node.removeEventListener("wheel", onWheel); clearTimeout(t); };
@@ -254,8 +270,14 @@ export function ZoomableLiveImage({
   }
 
   // QA P3(a): full.jpg only while zoomed past 1.5x and past the preview's pixels; never latched.
-  const wantFull = shouldLoadFull(committed, cover.w, PREVIEW_PX, PixelRatio.get());
+  // Progressive tiles replace the ~18 MB full.jpg when the server advertises tile metadata.
+  const wantTiles = shouldLoadTiles(committed) && !!stack?.tiles?.url_template;
+  const wantFull = !wantTiles && shouldLoadFull(committed, cover.w, PREVIEW_PX, PixelRatio.get());
   const fullSrc = wantFull && fullUri && fullCurrent ? fullUri : null;
+  const tileViewport = viewportRect(committedView, W, H, cover.w, cover.h);
+  const progressive = useProgressivePreview({
+    stack, server, scale: committed, viewport: tileViewport, fitW: cover.w, pixelRatio: PixelRatio.get(),
+  });
   const zoomed = committed > 1.05;
   const version = stack?.preview_version ?? stack?.stack_version;
   const layer = { position: "absolute" as const, width: cover.w, height: cover.h };
@@ -286,6 +308,10 @@ export function ZoomableLiveImage({
               {fullShown && fullCurrent ? <Image source={{ uri: fullShown }} style={layer} resizeMode="cover" /> : null}
               {fullSrc && fullSrc !== fullShown ? (
                 <Image key={fullSrc} source={{ uri: fullSrc }} style={[layer, { opacity: 0 }]} resizeMode="cover" onLoad={() => setFullShown(fullSrc)} />
+              ) : null}
+              {wantTiles ? (
+                <ProgressiveTileLayer meta={progressive.meta} wanted={progressive.wanted} tiles={progressive.tiles}
+                  revision={progressive.revision} width={cover.w} height={cover.h} />
               ) : null}
             </Animated.View>
           </View>
@@ -338,7 +364,8 @@ export function ZoomableLiveImage({
         </View>
       ) : null}
 
-      <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent} />
+      <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent}
+        tileMeta={stack?.tiles ?? null} server={server} />
     </View>
   );
 }

@@ -1238,6 +1238,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
         from .engine.session import StackSession
         from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_token,
                                     live_preview_url, stacks_root)
+        from .engine.progressive import progressive_payload
 
         root = stacks_root()
         if not root.exists():
@@ -1261,6 +1262,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                 exposure = float(sum(((s.get("header") or {}).get("exptime") or 0) for s in accepted_rows))
                 rendered = int(((manifest.get("last_render") or {}).get("version")) or 0)
                 preview = live_preview_url(d.name, rendered) if rendered and (d / "outputs" / "preview.png").exists() else None
+                extra = progressive_payload(d.name, d, live_preview_token(d.name), rendered) if rendered else {
+                    "progressive_preview_url": None, "tiles": None}
                 candidate = {
                     "name": manifest.get("name"),
                     "engine_stack_id": d.name,
@@ -1268,6 +1271,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "received_count": len(subs),
                     "total_exposure": exposure,
                     "preview_url": preview,
+                    "progressive_preview_url": extra.get("progressive_preview_url") if preview else None,
+                    "tiles": extra.get("tiles") if preview else None,
                     "status": "stacking" if accepted_rows else "waiting",
                 }
                 if best is None or candidate["accepted_count"] > best["accepted_count"]:
@@ -1316,6 +1321,9 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     display_look = None
                     display_url = None
                 preview_url = display_url or (live_preview_url(st["id"], rendered) if has_preview else None)
+                progressive = progressive_payload(
+                    st["id"], d, live_preview_token(st["id"]), rendered, display_override=bool(display_url),
+                ) if has_preview else {"progressive_preview_url": None, "tiles": None}
                 best = {
                     "name": st["name"],
                     "engine_stack_id": st["id"],
@@ -1346,6 +1354,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
                     "preview_url": preview_url,
+                    "progressive_preview_url": progressive.get("progressive_preview_url"),
+                    "tiles": progressive.get("tiles"),
                     "display_preview_url": display_url,
                     "display_look": display_look,
                     "display_chip": chip_text(display_look) if display_look else None,

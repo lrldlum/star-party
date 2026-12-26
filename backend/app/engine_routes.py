@@ -391,6 +391,9 @@ def get_stack(stack_id: str, who: dict = Depends(current_member)):
     ended, closed_at = _party_end(s.m.get("party_id"))
     if ended:
         out["raw"] = s.raw_summary(closed_at, True)
+    rendered = int(((s.m.get("last_render") or {}).get("version")) or 0)
+    from .engine.progressive import progressive_payload
+    out.update(progressive_payload(stack_id, s.root, live_preview_token(stack_id), rendered))
     out["me"] = str(who["id"])  # the caller's member id: the phone shows only their own calibration notes
     latest_light = next((sub for sub in reversed(s.m["subs"].values())
                          if sub["member"] == out["me"] and sub["status"] == "accepted"), None)
@@ -2392,6 +2395,10 @@ def live_preview_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
 
 
+def live_fast_preview_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/preview-fast.webp?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
 def dark_sky_live_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/dark-sky.png?v={int(version)}&t={live_preview_token(stack_id)}"
 
@@ -2547,6 +2554,55 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
             tmp.unlink(missing_ok=True)
             raise
     return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@router.get("/{stack_id}/live/preview-fast.webp")
+def live_preview_fast(stack_id: str, t: str = "", v: int = 0):
+    """Small compressed Live preview (~800 px WebP) written ahead of preview.png after every sub."""
+    import hmac
+    from .engine.progressive import FAST_PREVIEW_NAME, ensure_fast_preview_file
+
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    root = stacks_root() / stack_id
+    path = ensure_fast_preview_file(root)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "no preview yet")
+    media = "image/webp" if path.suffix.lower() == ".webp" else "image/jpeg"
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"} if v else {"Cache-Control": "no-cache"}
+    etag = f'"{path.stat().st_mtime_ns}"'
+    headers["ETag"] = etag
+    return Response(content=path.read_bytes(), media_type=media, headers=headers)
+
+
+@router.get("/{stack_id}/tiles/{z}/{x}/{y}")
+def live_tile(stack_id: str, z: int, x: int, y: int, request: Request, t: str = "", v: int = 0, r: str = ""):
+    """One full-resolution tile for the zoomed Live view. Same capability token as preview.jpg."""
+    import hmac
+    from .engine.progressive import render_tile, tile_etag, tile_revision
+
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    if z < 0 or x < 0 or y < 0:
+        raise HTTPException(404, "not found")
+    root = stacks_root() / stack_id
+    current = tile_revision(root)
+    if r and r != current:
+        raise HTTPException(404, "stale tile revision")
+    inm = request.headers.get("if-none-match")
+    expected = tile_etag(current, z, x, y)
+    cache = {"Cache-Control": "public, max-age=31536000, immutable", "ETag": expected, "X-Tile-Revision": current}
+    if inm and inm.strip() == expected:
+        return Response(status_code=304, headers=cache)
+    try:
+        data, etag, revision = render_tile(root, z, x, y)
+    except FileNotFoundError:
+        raise HTTPException(404, "no preview yet")
+    except ValueError:
+        raise HTTPException(404, "not found")
+    cache["ETag"] = etag
+    cache["X-Tile-Revision"] = revision
+    return Response(content=data, media_type="image/jpeg", headers=cache)
 
 
 @router.get("/{stack_id}/live/display.jpg")
