@@ -1,0 +1,53 @@
+/* Template B Observatory Glass tokens for the live compare wipe. */
+:root {
+  --sp-compare-handle-size: 30px;
+  --sp-compare-handle-bg: rgba(16,18,24,.72);
+  --sp-compare-handle-fg: #F4F6FB;
+  --sp-compare-handle-ring: #F2A65E;
+  --sp-compare-line: rgba(255,255,255,.55);
+  --sp-compare-line-width: 1px;
+  --sp-compare-label-bg: rgba(16,18,24,.58);
+  --sp-compare-label-fg: #F4F6FB;
+  --sp-compare-label-hair: rgba(255,255,255,.10);
+  --sp-compare-toggle-bg: rgba(16,18,24,.58);
+  --sp-compare-toggle-fg: #F4F6FB;
+  --sp-compare-toggle-on: #F2A65E;
+  --sp-compare-stage-bg: #080C16;
+  --sp-compare-z: 12;
+  --sp-compare-blur: blur(24px) saturate(170%);
+}
+html.night {
+  --sp-compare-handle-bg: rgba(20,0,0,.82);
+  --sp-compare-handle-fg: #FF0000;
+  --sp-compare-handle-ring: #FF0000;
+  --sp-compare-line: rgba(255,0,0,.72);
+  --sp-compare-label-bg: rgba(18,0,0,.72);
+  --sp-compare-label-fg: #FF0000;
+  --sp-compare-label-hair: rgba(255,0,0,.28);
+  --sp-compare-toggle-bg: rgba(18,0,0,.78);
+  --sp-compare-toggle-fg: #FF0000;
+  --sp-compare-toggle-on: #FF0000;
+  --sp-compare-stage-bg: #000000;
+}
+.sp-compare-pill, .sp-compare-toggle, .sp-compare-handle {
+  background: var(--sp-compare-label-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  box-shadow: inset 0 0 0 1px var(--sp-compare-label-hair);
+}
+.sp-compare-pill {
+  height: 26px;
+  border-radius: 13px;
+  padding: 0 10px;
+}
+.sp-compare-toggle {
+  height: 26px;
+  border-radius: 13px;
+}
+.sp-compare-line {
+  width: 1px;
+  background: var(--sp-compare-line);
+}
+.sp-compare-handle[data-active="1"] {
+  box-shadow: inset 0 0 0 1px var(--sp-compare-label-hair), 0 0 0 2px var(--sp-compare-handle-ring);
+}

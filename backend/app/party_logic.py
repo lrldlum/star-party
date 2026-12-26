@@ -1370,6 +1370,23 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                         live_autocal_before_url(st["id"], ((st.get("calibration_state") or {}).get("before_after") or {}).get("version") or 0)
                         if ((st.get("calibration_state") or {}).get("before_after") or {}).get("available") else None),
                 }
+                try:
+                    from .engine.first_sub_preview import stack_compare_fields
+                    from .engine.session import StackSession as _CompareSession
+
+                    best.update(stack_compare_fields(
+                        _CompareSession(d),
+                        preview_token=live_preview_token(st["id"]),
+                        rendered=rendered,
+                        has_preview=has_preview,
+                    ))
+                    # Keep the live stack URL on the raw preview even when a display look is showing.
+                    if has_preview:
+                        best["raw_preview_url"] = live_preview_url(st["id"], rendered)
+                except Exception:
+                    best.setdefault("first_sub_preview_available", False)
+                    best.setdefault("first_sub_preview_url", None)
+                    best.setdefault("compare_mode", None)
         return best
     except Exception:
         return None

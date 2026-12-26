@@ -1781,6 +1781,11 @@ class StackSession:
         sub = self.m["subs"].get(sid)
         if not sub or sub["status"] != "accepted":
             return None
+        try:
+            from .first_sub_preview import persist_first_sub_preview
+            persist_first_sub_preview(self)
+        except Exception:
+            log.exception("first-sub preview failed")
         if sub["member"] in (self.m.get("exclude_members") or []):  # host left this member out of the group master
             return None
         try:
@@ -2408,6 +2413,11 @@ class StackSession:
         ids = self.accepted_ids(primary) if primary else []
         if not ids:
             return None
+        try:
+            from .first_sub_preview import persist_first_sub_preview
+            persist_first_sub_preview(self)
+        except Exception:
+            log.exception("first-sub preview failed")
         paused = False
         if publish:
             try:
@@ -2442,6 +2452,11 @@ class StackSession:
                 if i in self.m["subs"]:
                     self.m["subs"][i]["integrated"] = True
         self.write_preview(image)
+        try:
+            from .first_sub_preview import persist_first_sub_preview
+            persist_first_sub_preview(self)
+        except Exception:
+            log.exception("first-sub preview failed")
         try:
             self._write_dark_sky_live_preview(ids)
         except Exception:
@@ -3386,7 +3401,32 @@ class StackSession:
             "auto": {k: v for k, v in (self.m.get("auto") or {}).items() if k != "candidates"} or None,
             "calibration_state": self.calibration_state(),
             "raw": self.raw_summary(),
+            **self._compare_fields(),
         }
+
+    def _compare_fields(self) -> dict:
+        try:
+            from ..engine_routes import live_preview_token
+            from .first_sub_preview import stack_compare_fields
+
+            rendered = int(((self.m.get("last_render") or {}).get("version")) or 0)
+            has_preview = (self.root / "outputs" / "preview.png").exists() and rendered > 0
+            return stack_compare_fields(
+                self,
+                preview_token=live_preview_token(self.root.name),
+                rendered=rendered,
+                has_preview=has_preview,
+            )
+        except Exception:
+            log.exception("compare fields unavailable")
+            return {
+                "first_sub_preview_available": False,
+                "first_sub_preview_url": None,
+                "raw_preview_url": None,
+                "processed_preview_url": None,
+                "compare_mode": None,
+                "compare_subs": 0,
+            }
 
     def raw_summary(self, closed_at=None, party_closed: bool = False) -> dict:
         """Raw light retention for the app (plan step 12): kept / partial (disk guard) / deleted, and when."""
