@@ -63,6 +63,15 @@ function localHostOnly() {
   }
 }
 
+/** True for any browser served by a host-mode server (signup is disabled there), not only the desktop shell. */
+function hostModeServer() {
+  try {
+    return !!document.querySelector('meta[name="starparty-host-mode"]') || localHostOnly();
+  } catch {
+    return false;
+  }
+}
+
 function ensureStarboardCss() {
   if (Platform.OS !== "web") return;
   try {
@@ -102,7 +111,11 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
   const [heroOk, setHeroOk] = useState(false);
   const [heroBase, setHeroBase] = useState("");
   const portrait = height >= width;
-  const canSignUp = Platform.OS !== "web" || !localHostOnly();
+  const hostMode = Platform.OS === "web" && hostModeServer();
+  const canSignUp = !hostMode;
+  useEffect(() => {
+    if (!canSignUp && mode === "signup") setMode("signin");
+  }, [canSignUp, mode]);
   const rememberKey = webStorageKey("starboard-remembered-email");
 
   useEffect(() => { ensureStarboardCss(); }, []);
@@ -425,10 +438,10 @@ function WebEpic(props: {
             </>
           )}
           {error ? <p role="alert" data-testid={mode === "signup" ? "signup-error" : "login-error"}>{error}</p> : null}
-          <button className="sb-button sb-primary" data-testid={mode === "signup" ? "signup-submit" : "login-submit"} disabled={busy}>
+          <button className={localHost && mode === "signin" ? "sb-button" : "sb-button sb-primary"} data-testid={mode === "signup" ? "signup-submit" : "login-submit"} disabled={busy}>
             {busy ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}
           </button>
-          {localHost ? <button className="sb-button" type="button" data-testid="login-continue-host" disabled={busy} onClick={() => void continueOnThisComputer()}>Continue on this computer</button> : null}
+          {localHost ? <button className={mode === "signin" ? "sb-button sb-primary" : "sb-button"} type="button" data-testid="login-continue-host" disabled={busy} onClick={() => void continueOnThisComputer()}>Continue on this computer</button> : null}
         </form>
         {!isSameOriginWeb() ? <p className="sb-hint">Server: {srv.server || "auto"}</p> : null}
       </section>

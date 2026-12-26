@@ -23,8 +23,8 @@ import { NotificationPrefs } from "./NotificationPrefs";
 export { StarboardSettings } from "./StarboardSettings";
 
 const nav = [
-  { path: "/", label: "Home", icon: "home", match: /^\/$/ },
-  { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|tonight|capture)(\/|$)/ },
+  { path: "/", label: "Home", icon: "home", match: /^\/(tonight\/?)?$/ },
+  { path: "/party", label: "Star Parties", icon: "users", match: /^\/(party|capture)(\/|$)/ },
   { path: "/sky", label: "Sky", icon: "sky", match: /^\/(sky|sky-checker)(\/|$)/ },
   { path: "/asiair", label: "My Equipment", icon: "scope", match: /^\/(asiair|profile\/rig)(\/|$)/ },
   { path: "/library", label: "Library", icon: "library", match: /^\/(library|master)(\/|$)/ },
@@ -167,7 +167,7 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
   busy: boolean; error: string; submit(): Promise<boolean>;
 }) {
   const [visible, setVisible] = useState(false);
-  const canSignUp = signupEnabled({ localHost: Boolean(document.querySelector('meta[name="starparty-local-host"]')) });
+  const canSignUp = signupEnabled({ localHost: Boolean(document.querySelector('meta[name="starparty-local-host"], meta[name="starparty-host-mode"]')) });
   const router = useRouter();
   const [remember, setRemember] = useState(false);
   const [recovery, setRecovery] = useState(false);
@@ -223,7 +223,7 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
 type HomeData = { name: string; parties: PartySummary[]; resume?: PartySummary; updatedAt: Date };
 
 function localHostWindow(): boolean {
-  try { return Boolean(document.querySelector('meta[name="starparty-local-host"]')); } catch { return false; }
+  try { return Boolean(document.querySelector('meta[name="starparty-local-host"], meta[name="starparty-host-mode"]')); } catch { return false; }
 }
 
 export function StarboardWelcome() {

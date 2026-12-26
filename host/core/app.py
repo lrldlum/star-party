@@ -1464,6 +1464,10 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         _require_admin(state, request)
         info = state.network.start_tunnel() if body.enabled else state.network.stop_tunnel()
         state.tunnel_origin_port = getattr(state.network, "origin_port", None)
+        if body.enabled:
+            from host.core.run import publish_tunnel_origin_port
+
+            publish_tunnel_origin_port(state)
         code = 202 if info.state == "starting" else 200
         return JSONResponse({"tunnel": asdict(info)}, status_code=code)
 

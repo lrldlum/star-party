@@ -6,6 +6,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../src/api";
 import { ECOSYSTEMS, getEcosystem, labelsFor, type Ecosystem } from "../src/ecosystems";
 import { needsOnboarding } from "../src/onboarding";
+import { signOut } from "../src/session";
 import { blankRig, rigErrors, type RigSpec } from "../src/rigs";
 import { colors, font, type } from "../src/theme";
 import { bg } from "../src/v5/art";
@@ -134,6 +135,15 @@ export default function Onboarding() {
         )}
         {error ? <ErrorRow text={error} testID="onboarding-error" /> : null}
         <PrimaryButton title={busy ? "Saving…" : "Save and continue"} onPress={save} busy={busy} style={{ marginTop: 12 }} testID="onboarding-save" />
+        <Text style={styles.muted} testID="onboarding-nav-note">Finish this setup to use the rest of Star Party. The sidebar opens again after you save.</Text>
+        <Pressable
+          testID="onboarding-sign-out"
+          accessibilityRole="button"
+          onPress={() => { void signOut().finally(() => router.replace("/login")); }}
+          style={{ marginTop: 12, alignSelf: "center", padding: 10 }}
+        >
+          <Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 14 }}>Sign Out</Text>
+        </Pressable>
       </ScrollView>
     </View>
   );

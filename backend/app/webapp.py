@@ -124,6 +124,9 @@ def index_html(desktop: bool = False) -> str:
     if desktop and 'id="starparty-desktop"' not in html:
         host_marker = '<meta name="starparty-local-host" content="1">' if local_host else ""
         html = html.replace("</head>", DESKTOP_STYLE + host_marker + "</head>", 1)
+    # Any browser on a host-mode server (phones, guests on the LAN) must know signup is disabled there.
+    if os.environ.get("HOST_MODE") == "1" and 'name="starparty-host-mode"' not in html:
+        html = html.replace("</head>", '<meta name="starparty-host-mode" content="1"></head>', 1)
     _cache[key] = (mtime, html)
     return html
 

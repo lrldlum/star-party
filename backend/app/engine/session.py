@@ -3341,6 +3341,29 @@ class StackSession:
         from .raw_retention import summary
         return summary(self.m, closed_at, party_closed)
 
+    def record_calibration_error(self, member_id: str, rig: str, message: str) -> None:
+        """Remember that this member/rig's master rebuild failed, so status and the party card say so."""
+        with self._locked():
+            self.m.setdefault("calibration_errors", {}).setdefault(str(member_id), {})[str(rig)] = {
+                "message": str(message)[:300], "at": _now()}
+
+    def clear_calibration_error(self, member_id: str, rig: str) -> None:
+        with self._locked():
+            errors = self.m.get("calibration_errors") or {}
+            rigs = errors.get(str(member_id))
+            if rigs and str(rig) in rigs:
+                rigs.pop(str(rig), None)
+                if not rigs:
+                    errors.pop(str(member_id), None)
+
+    def calibration_errors(self) -> list[dict]:
+        out = []
+        for member, rigs in (self.m.get("calibration_errors") or {}).items():
+            for rig, info in (rigs or {}).items():
+                out.append({"member": str(member), "rig": str(rig), "message": (info or {}).get("message") or "Calibration failed",
+                            "at": (info or {}).get("at")})
+        return out
+
     def calibration_state(self) -> dict:
         """How calibrated the accepted lights are: {'accepted': n, 'by_kinds': {'bias,dark,flat': k, '': m}, ...}."""
         acc = [s for s in self.m["subs"].values() if s["status"] == "accepted"]
@@ -3369,6 +3392,8 @@ class StackSession:
                 r["deleted"] += 1
         return {"accepted": len(acc), "by_kinds": by, "raw": raws, "frames_cleared": cleared,
                 "fully_calibrated": sum(1 for s in acc if FULL_CAL <= set(s.get("calibrated") or [])),
+                "errors": self.calibration_errors(),
+                "failed": bool(self.calibration_errors()),
                 "recalibrated": sum(1 for s in acc if s.get("recalibrated_at")),
                 "stale": sum(1 for s in acc if stale(s)),
                 "masters": {m: {r: {"generation": i.get("generation"), "notes": i.get("notes"),

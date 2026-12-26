@@ -591,6 +591,50 @@ def _rig_labels(rig) -> tuple[str | None, str | None]:
     return camera, name
 
 
+def _stack_calibration_errors(party_id: int) -> list[dict]:
+    """Recorded master-build failures for this party's stacks (member, rig, message). No paths."""
+    out: list[dict] = []
+    try:
+        from .engine_routes import _ID, stacks_root
+
+        root = stacks_root()
+    except Exception:
+        return out
+    if not root.exists():
+        return out
+    for stack in root.iterdir():
+        manifest_path = stack / "manifest.json"
+        if not stack.is_dir() or not _ID.match(stack.name) or not manifest_path.is_file():
+            continue
+        try:
+            manifest = json.loads(manifest_path.read_text())
+            if int(manifest.get("party_id")) != int(party_id):
+                continue
+        except (OSError, ValueError, TypeError):
+            continue
+        for member, rigs in (manifest.get("calibration_errors") or {}).items():
+            for rig, info in (rigs or {}).items():
+                out.append({"member": str(member), "rig": str(rig),
+                            "message": public_text((info or {}).get("message"), 300) or "Calibration failed"})
+    return out
+
+
+def apply_build_errors(summary: dict, errors: list[dict]) -> dict:
+    """A failed master build must not leave green check marks: flag it and turn checks into crosses."""
+    if not errors:
+        return {**summary, "build_failed": False, "build_errors": []}
+    cameras = []
+    for camera in summary.get("cameras") or []:
+        kinds = [{**kind, "mark": "cross"} if kind.get("mark") == "check" else dict(kind)
+                 for kind in camera.get("kinds") or []]
+        cameras.append({**camera, "kinds": kinds, "status": "insufficient"})
+    note = "Calibration master build failed, so these frames are not applied yet: " + "; ".join(
+        sorted({str(e.get("message") or "Calibration failed") for e in errors}))
+    warning = note + (" " + summary["warning"] if summary.get("warning") else "")
+    return {**summary, "cameras": cameras, "insufficient": True, "warning": warning,
+            "build_failed": True, "build_errors": errors}
+
+
 def party_calibration(db, party) -> dict:
     """Summary for the party payload. Cached until the member rigs or the uploaded frames change."""
     members = _load_members(db, party)
@@ -599,7 +643,7 @@ def party_calibration(db, party) -> dict:
     if cached and cached[0] == token:
         return cached[1]
     frames, lights = read_party_frames(party.id, members)
-    summary = assess(members, frames, lights)
+    summary = apply_build_errors(assess(members, frames, lights), _stack_calibration_errors(party.id))
     if len(_party_cache) > 200:
         _party_cache.clear()
     _party_cache[party.id] = (token, summary)

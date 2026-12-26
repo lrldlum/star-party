@@ -115,6 +115,7 @@ export type TelemetryPayload = {
 export type DashRig = {
   id: string;
   memberId: string;
+  departed?: boolean;
   name: string;
   host: boolean;
   cohost: boolean;
@@ -452,6 +453,8 @@ function ageSeconds(stamp: string | null | undefined, now: Date): number | null 
 export function dashboardState(payload: TelemetryPayload | null | undefined, role: DashboardRole, now: Date = new Date(), options: { closed?: boolean; members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean; role?: string | null }> } = {}): DashboardView {
   const body = payload || {};
   const array = withJoinedMembers(mergeContributorRows(Array.isArray(body.array) ? body.array : []), options.members);
+  // Party members still in the party. A contributor row whose member is not here any more has left.
+  const currentIds = new Set((options.members || []).map((member) => String(member.id ?? "")).filter(Boolean));
   const members = new Map((body.members || []).map((row) => [contributorKey(row) || String(row.member_id), row]));
   const healthRows = new Map((body.rig_health || []).map((row) => [contributorKey(row) || String(row.member_id), row]));
   const counts = { imaging: 0, uploading: 0, idle: 0, offline: 0, clouds: 0 };
@@ -487,6 +490,7 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
     return {
       id: String(row.rig_id || row.member_id || row.name || ""),
       memberId: String(row.member_id || ""),
+      departed: currentIds.size > 0 && !!row.member_id && !currentIds.has(String(row.member_id)),
       name: rigTitle(row),
       host: !!row.host,
       cohost: !row.host && String(row.role || "").toLowerCase().replace("_", "-") === "co-host",

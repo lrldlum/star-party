@@ -858,7 +858,10 @@ def signup_page(request: Request):
 
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard(request: Request):
+    # QA RC low 9: the legacy StackTogether dashboard is retired; the host dashboard lives at /host/dashboard.
     user = _page_user(request)
+    if os.environ.get("HOST_MODE") == "1" and user:
+        return RedirectResponse("/host/dashboard", status_code=302)
     if not user:
         return RedirectResponse("/login", status_code=303)
     return templates.TemplateResponse(request, "dashboard.html", {"user": user})

@@ -5,6 +5,7 @@
 
 const crypto = require("node:crypto");
 const path = require("node:path");
+const fs = require("node:fs");
 const runtime = require("./runtime");
 
 const COLOR_DEFAULT = "full";
@@ -53,6 +54,7 @@ function hostChildSpec({ runtimeDir, exists, secret, readyFile, desktopPortFile,
         STARPARTY_READY_FILE: readyFile || "",
         STARPARTY_DESKTOP_PORT_FILE: desktopPortFile || "",
         STARPARTY_DESKTOP: "1",
+        STARPARTY_DESKTOP_VARIANT: fs.existsSync(path.join(path.dirname(process.execPath), "starparty.test")) ? "test" : "prod",
         STARPARTY_DESKTOP_SECRET: secret,
       },
     },

@@ -707,7 +707,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           send={sendChat}
           onChatFocus={() => setLookClose((n) => n + 1)}
           liveTime={liveTimeLabel(party?.created_at || telemetry?.party?.created_at, new Date(), live && !closed)}
-          participants={Math.max(telemetry?.members?.length || 0, members.length, view.rigCount)}
+          participants={members.length ? new Set(members.map((m: any) => String(m.id))).size : Math.max(telemetry?.members?.length || 0, view.rigs.filter((rig) => !rig.departed).length)}
           showStart={machineHost}
           onStart={() => { if (telemetry?.preview?.paused) void togglePause(); else router.push("/asiair"); }}
           onLive={() => setTab("dashboard")}
@@ -795,19 +795,27 @@ export function StarboardLive({ partyId }: { partyId: string }) {
                           points={framePixels(overlap.corners, sky.center.ra, sky.center.dec, natural.w, natural.h, field.w, field.h, 0).map((point) => point.join(",")).join(" ")}
                           fill="rgba(255,255,255,0.22)" stroke="rgba(255,255,255,0.7)" strokeWidth={1} />
                       ) : null}
-                      {overlay.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
+                      {(() => { const placedLabels: Array<[number, number]> = []; return overlay.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
                         const points = framePixels(frame.corners || [], sky.center!.ra, sky.center!.dec, natural.w, natural.h, field.w, field.h, 0);
                         const tag = points[0];
+                        // Keep the label inside the SVG (baseline >= 12) and step it down when another
+                        // footprint's label sits on the same spot (identical footprints).
+                        const labelX = tag ? Math.max(4, tag[0] + 6) : 0;
+                        let labelY = tag ? Math.max(12, tag[1] - 6) : 0;
+                        if (tag) {
+                          while (placedLabels.some(([px, py]) => Math.abs(px - labelX) < 40 && Math.abs(py - labelY) < 16)) labelY += 16;
+                          placedLabels.push([labelX, labelY]);
+                        }
                         return (
                           <g key={`${frame.source}-${frameKey(frame)}`}>
                             <polygon points={points.map((point) => point.join(",")).join(" ")}
                               fill="transparent" stroke={colors[frameKey(frame)]} strokeWidth={selected === frameKey(frame) ? 4 : 2}
                               strokeDasharray={frame.source === "solved" ? undefined : "6 4"}
                               onClick={() => setSelected(frameKey(frame))} />
-                            {tag ? <text x={tag[0] + 6} y={tag[1] - 6} fill={colors[frameKey(frame)]} fontSize={14}>{frame.name || frame.member}{frame.source === "fov" ? " · FOV" : ""}</text> : null}
+                            {tag ? <text x={labelX} y={labelY} fill={colors[frameKey(frame)]} fontSize={14}>{frame.name || frame.member}{frame.source === "fov" ? " · FOV" : ""}</text> : null}
                           </g>
                         );
-                      })}
+                      }); })()}
                     </svg>
                   )}
                 </div>

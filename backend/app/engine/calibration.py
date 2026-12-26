@@ -79,7 +79,7 @@ def combine(frames: list[np.ndarray], kappa: float = 3.0, iterations: int = 3) -
 
 
 class _LazyFrame:
-    """A raw 2-D integer/float FITS frame read row band by row band (os.pread at the data offset): a master rebuild
+    """A raw 2-D integer/float FITS frame read row band by row band (seek + read at the data offset; works on Windows): a master rebuild
     from N frames held N x 104 MB in memory at 26 MP; combine() only needs one strip of each at a time
     (QA 44e5528 P3-6). Values are identical to load_fits() (BZERO/BSCALE applied, float32)."""
 
@@ -100,8 +100,20 @@ class _LazyFrame:
         y0, y1, _ = sl.indices(self.shape[0])
         y1 = max(y0, y1)
         row = self.shape[1] * self.dtype.itemsize
+        # seek + read on a handle opened for this call only: os.pread does not exist on Windows,
+        # and a private handle means concurrent readers never share a file position.
+        want = (y1 - y0) * row
+        chunks = []
+        got = 0
         with open(self.path, "rb") as fh:
-            buf = os.pread(fh.fileno(), (y1 - y0) * row, self.offset + y0 * row)
+            fh.seek(self.offset + y0 * row)
+            while got < want:
+                piece = fh.read(want - got)
+                if not piece:
+                    break
+                chunks.append(piece)
+                got += len(piece)
+        buf = b"".join(chunks)
         if len(buf) != (y1 - y0) * row:
             raise CalibrationError(f"{self.path.name}: FITS file is truncated")
         raw = np.frombuffer(buf, dtype=self.dtype).reshape(y1 - y0, self.shape[1])

@@ -1616,8 +1616,24 @@ def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
         d = raw / k
         found = sorted(d.glob("*.fits")) if d.exists() else []
         return found or None
-    return s.set_calibration(member_id, rig, bias=listing("bias"), darks=listing("dark"),
+    info = s.set_calibration(member_id, rig, bias=listing("bias"), darks=listing("dark"),
                              flats=listing("flat"), dark_flats=listing("darkflat"))
+    try:
+        s.clear_calibration_error(str(member_id), rig)
+    except Exception:  # clearing a stale failure note must not fail a good rebuild
+        log.exception("could not clear calibration error for %s/%s", stack_id, rig)
+    return info
+
+
+def _note_calibration_failure(stack_id: str, member_id: str, rig: str, exc: BaseException) -> str:
+    """Log the full traceback (lands in host.log) and record the failure on the stack."""
+    log.exception("calibration master build failed for %s/%s/%s: %s", stack_id, member_id, rig, exc)
+    message = f"Calibration failed: {type(exc).__name__}: {exc}".strip()
+    try:
+        _open(stack_id).record_calibration_error(str(member_id), rig, message)
+    except Exception:
+        log.exception("could not record calibration failure for %s/%s", stack_id, rig)
+    return message
 
 
 def _notify_party(stack_id: str, kind: str = "stack", **extra) -> None:
@@ -1677,7 +1693,7 @@ def _recalibrate_worker(key: tuple) -> None:
                 log.info("recalibrated %d light(s) in %s with %s", len(res["recalibrated"]), stack_id, res["calibrated_with"])
                 _notify_party(stack_id, "stack", recalibrated=len(res["recalibrated"]))
         except Exception as exc:
-            log.warning("recalibrate failed for %s/%s: %s", stack_id, rig, exc)
+            _note_calibration_failure(stack_id, str(member_id), rig, exc)
 
 
 def _schedule_recalibrate(stack_id: str, member_id: str, rig: str) -> None:
@@ -1746,7 +1762,7 @@ def _fire_calibration(key: tuple) -> None:
         except preempt.Preempted:
             continue
         except Exception as exc:  # a bad frame must not kill the timer thread; the next frame or light retries
-            log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
+            _note_calibration_failure(stack_id, member_id, rig, exc)
             return
     _schedule_recalibrate(stack_id, member_id, rig)
 
@@ -1776,8 +1792,8 @@ def flush_calibration(stack_id: str, member_id: str, rig: str) -> bool:
     try:
         with _lock(stack_id):
             _rebuild_calibration(stack_id, str(member_id), rig)
-    except (SessionError, ValueError) as exc:
-        log.warning("calibration rebuild failed for %s/%s: %s", stack_id, rig, exc)
+    except Exception as exc:  # includes unexpected errors (e.g. a platform bug): log and surface, never silent
+        _note_calibration_failure(stack_id, str(member_id), rig, exc)
         return True
     _schedule_recalibrate(stack_id, str(member_id), rig)
     return True
@@ -1875,6 +1891,9 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
                 info = _rebuild_calibration(stack_id, who["id"], rig)
             except (SessionError, ValueError) as exc:
                 raise HTTPException(422, str(exc))
+            except Exception as exc:
+                message = _note_calibration_failure(stack_id, str(who["id"]), rig, exc)
+                raise HTTPException(500, message)
     if not defer:
         _schedule_recalibrate(stack_id, who["id"], rig)
     if defer:

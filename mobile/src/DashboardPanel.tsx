@@ -261,10 +261,11 @@ function RigRow({ rig, plain, isHost, onPromote, onDemote }: { rig: DashboardVie
           <Text style={styles.muted}>{exposure}</Text>
           <Text style={styles.healthMeta} testID={`frames-${rig.name}`}>{rig.framesText} frames · HFR {rig.hfrText}</Text>
           <Text style={styles.healthMeta} testID={`last-frame-${rig.name}`}>{rig.lastFrameText}</Text>
-          {canPromote({ is_host: isHost }, member) && rig.memberId ? (
+          {rig.departed ? <Text style={styles.muted} testID={`departed-${rig.memberId || rig.name}`}>Left the party</Text> : null}
+          {canPromote({ is_host: isHost }, member) && rig.memberId && !rig.departed ? (
             <Text onPress={() => onPromote?.(rig.memberId)} style={styles.roleBtn} testID={`promote-${rig.memberId}`}>Make co-host</Text>
           ) : null}
-          {canDemote({ is_host: isHost }, member) && rig.memberId ? (
+          {canDemote({ is_host: isHost }, member) && rig.memberId && !rig.departed ? (
             <Text onPress={() => onDemote?.(rig.memberId)} style={styles.roleBtn} testID={`demote-${rig.memberId}`}>Remove co-host</Text>
           ) : null}
         </View>

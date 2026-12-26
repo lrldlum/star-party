@@ -824,7 +824,9 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   top: calc(100% + 4px);
   right: 0;
   width: max-content;
-  max-width: 280px;
+  max-width: min(380px, calc(100vw - 24px));
+  box-sizing: border-box;
+  overflow-x: hidden;
   padding: 8px;
   background: var(--sb-panel);
   border: 1px solid var(--sb-border);
@@ -957,7 +959,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 #root:has(.sb-topnav) .sb-look-drawer { top: 168px; }
 .sb-topnav {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 12px;
   height: clamp(72px, 8vh, 108px);
@@ -1101,7 +1103,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(220px, 1.15fr) minmax(190px, 0.85fr);
-  grid-template-rows: auto minmax(12em, 1.15fr) minmax(0, auto) auto;
+  grid-template-rows: auto minmax(12em, 1.15fr) minmax(220px, auto) auto;
   grid-template-areas: "head head head" "image filters stats" "contrib contrib chat" "bar bar bar";
   gap: 0.55em;
   padding: 0.7em;
@@ -1337,7 +1339,38 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-party-cal-ok { color: #f2f6fc; background: #203946; border-color: #3D8273; }
 .sb-party-cal-bad { color: #F6CB62; background: rgba(246, 203, 98, .10); border-color: #F6CB62; }
 .sb-party-cal-muted { color: #8ea0b5; background: transparent; }
-.sb-concept-pop .sb-party-cal, .sb-live-more-panel .sb-party-cal { min-width: min(360px, 80vw); }
+.sb-concept-pop .sb-party-cal { min-width: min(360px, 80vw); }
+.sb-live-more-panel .sb-party-cal { min-width: 0; max-width: 100%; }
+.sb-live-more-panel > * { min-width: 0; max-width: 100%; }
+.sb-live-more-panel .sb-party-cal p, .sb-live-more-panel .sb-party-cal strong, .sb-live-more-panel .sb-party-cal-line, .sb-live-more-panel .sb-party-cal-banner {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.sb-master-variant-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sb-master-variant-toggle button {
+  border: 1px solid rgba(34, 211, 216, 0.45);
+  border-radius: 8px;
+  background: rgba(7, 17, 27, 0.82);
+  color: #f2f6fc;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 0.8em;
+  cursor: pointer;
+}
+.sb-master-variant-toggle button[aria-pressed="true"] { background: #22d3d8; color: #07111b; }
+@media (max-width: 480px) {
+  .sb-master-variant-toggle { top: 6px; right: 6px; gap: 4px; }
+  .sb-master-variant-toggle button { padding: 3px 7px; font-size: 11px; }
+}
 .sb-party-cal-fold { margin-top: 6px; }
 .sb-party-cal-fold summary { cursor: pointer; color: #22D3D8; font-size: 0.72em; font-weight: 700; }
 .sb-party-cal-fold .sb-party-cal { margin-top: 8px; max-height: 340px; overflow: auto; }
@@ -1449,7 +1482,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
    brand, and let the page scroll instead of overlapping panels. */
 @media (max-width: 768px) {
   .sb-topnav {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     height: auto;
     min-height: 56px;
     gap: 6px;
@@ -1672,4 +1705,18 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sb-sky-stars { animation: none; }
+}
+
+/* QA RC low 11: the home/login page never scrolls sideways on a phone. */
+main.sb-home-login { max-width: 100vw; box-sizing: border-box; overflow-x: hidden; }
+main.sb-home-login > * { min-width: 0; max-width: 100%; }
+@media (max-width: 480px) {
+  main.sb-home-login { width: 100%; padding-left: 12px; padding-right: 12px; }
+}
+@media (max-width: 480px) {
+  main.sb-home-login .sb-home-hero { overflow: hidden; }
+  main.sb-home-login .sb-home-hero::before { inset: -24px -12px; }
+}
+@media (max-width: 700px) {
+  .sb-live-more-panel { position: fixed; left: 12px; right: 12px; top: auto; width: auto; max-width: calc(100vw - 24px); }
 }

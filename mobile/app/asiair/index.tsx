@@ -13,6 +13,7 @@ import { styles } from "../../src/asiair/rn/styles";
 import { COLLECT_IMAGES_LABEL } from "../../src/partyContribute";
 import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, flatDarkLines, groupsInSources, pickedSubs, pickerSubs, stepTitles, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
 import { useEcosystemLabels } from "../../src/useEcosystem";
+import { getEcosystem } from "../../src/ecosystems";
 import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
@@ -225,6 +226,47 @@ function UploadWizard() {
 }
 
 function ConnectStep({ initialHost }: { initialHost: string }) {
+  const gear = useEcosystemLabels();
+  const eco = gear.ecosystemId ? getEcosystem(gear.ecosystemId) : null;
+  if (eco && eco.adapter === "folder") return <FolderConnectStep name={eco.short} prompt={eco.setup_prompt} />;
+  return <AsiairConnectStep initialHost={initialHost} />;
+}
+
+/** Folder-watch ecosystems (N.I.N.A., APT, ...): no Wi-Fi join, just point at the capture folder. */
+function FolderConnectStep({ name, prompt }: { name: string; prompt: string }) {
+  const s = useAsiair();
+  const [note, setNote] = useState("");
+  async function find() {
+    setNote("");
+    await asiair.discover();
+  }
+  return (
+    <View testID="folder-connect-step">
+      <Text style={styles.muted}>{prompt || `Point Star Party at the ${name} capture folder. New lights are read as they are saved.`}</Text>
+      <Text style={styles.mutedSmall}>1. In {name}, save lights (FITS or XISF) to your capture folder.</Text>
+      <Text style={styles.mutedSmall}>2. Share that folder on this PC or pick it from a drive, then look for it below.</Text>
+      <Text style={styles.mutedSmall}>3. Star Party watches the folder and uploads each new sub. It never changes or deletes your files.</Text>
+      <Pressable style={styles.button} onPress={find} disabled={s.phase === "discovering"} testID="find-folder">
+        {s.phase === "discovering" ? <ActivityIndicator color={colors.amberInk} /> : <Text style={styles.buttonText}>Find my {name} folder</Text>}
+      </Pressable>
+      {presentDrives(s.shares).length ? (
+        <View style={styles.card}>
+          <Text style={styles.label}>Drive</Text>
+          {presentDrives(s.shares).map((drive) => (
+            <Pressable key={drive.id} onPress={() => asiair.chooseDrive(drive.share)} style={styles.ghost} testID={`drive-${drive.id}`}>
+              <Text style={styles.ghostText}>{drive.share === s.drive ? "✓ " : ""}{drive.label}</Text>
+            </Pressable>
+          ))}
+          {s.folder ? <Text style={styles.mutedSmall}>Folder: {s.folder}</Text> : null}
+        </View>
+      ) : null}
+      {s.error ? <Text style={styles.error}>{s.error}</Text> : null}
+      {note ? <Text style={styles.note}>{note}</Text> : null}
+    </View>
+  );
+}
+
+function AsiairConnectStep({ initialHost }: { initialHost: string }) {
   const s = useAsiair();
   const [manual, setManual] = useState(initialHost);
   const [ssid, setSsid] = useState("");

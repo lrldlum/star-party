@@ -59,7 +59,38 @@ def open_desktop_listener():
     """
     if os.environ.get("STARPARTY_DESKTOP") != "1":
         return None
+    # A stable port keeps the desktop window's origin (http://127.0.0.1:<port>) the same across
+    # restarts, so localStorage (red-light mode, remembered email) survives. Ephemeral only if busy.
+    preferred = desktop_preferred_port()
+    if preferred:
+        try:
+            return bind_host_socket("127.0.0.1", preferred, fallback=False)
+        except PortError:
+            logging.getLogger("starparty.host").warning("desktop port %s is busy; using an ephemeral desktop port", preferred)
     return bind_host_socket("127.0.0.1", 0, fallback=False)
+
+
+DESKTOP_PORT_PROD = 28411
+DESKTOP_PORT_TEST = 28412
+
+
+def desktop_preferred_port() -> int:
+    """STARPARTY_DESKTOP_PORT if set (0 = ephemeral), else 28412 for the Test build, 28411 for production."""
+    raw = os.environ.get("STARPARTY_DESKTOP_PORT", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = -1
+        if 0 <= value < 65536:
+            return value
+    variant = os.environ.get("STARPARTY_DESKTOP_VARIANT", "").strip().lower()
+    if variant == "test":
+        return DESKTOP_PORT_TEST
+    if variant in {"prod", "production"}:
+        return DESKTOP_PORT_PROD
+    data = os.environ.get("STARPARTY_USER_DATA", "")
+    return DESKTOP_PORT_TEST if "StarPartyTest" in data else DESKTOP_PORT_PROD
 
 
 def raise_open_file_limit() -> None:
@@ -168,7 +199,16 @@ def _prepare(argv: list[str] | None):
         state.desktop_nonce = os.urandom(16).hex()  # type: ignore[attr-defined]
         publish_desktop_port(state.desktop_port)
     app = create_app(state, mount_backend=True)
+    publish_tunnel_origin_port(state)
     return args, app, sock, state
+
+
+def publish_tunnel_origin_port(state) -> None:
+    """Tell the mounted backend which loopback port cloudflared targets, so auth rate limiting trusts
+    CF-Connecting-IP only on that port and tunnel clients get their own buckets (QA RC low 12)."""
+    origin = getattr(state, "tunnel_origin_port", None)
+    if isinstance(origin, int) and not isinstance(origin, bool) and origin > 0:
+        os.environ["STARPARTY_TUNNEL_ORIGIN_PORT"] = str(origin)
 
 
 def _stop_network(state) -> None:
