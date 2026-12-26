@@ -31,6 +31,9 @@ test("desktop Settings is a left-aligned Starboard page with the existing action
   assert.match(settings, /\/fields/);
   assert.match(settings, /\/api\/me\/location/);
   assert.match(settings, /Sign Out/);
+  assert.match(settings, /About & Legal/);
+  assert.match(settings, /Polaroy Technologies LLC|PUBLISHER/);
+  assert.match(settings, /COPYRIGHT_SHORT|© 2026 Polaroy Technologies LLC/);
   assert.equal(settings.includes("sb-home"), false);
   assert.match(route, /StarboardSettings/);
   assert.match(route, /PhoneSettings/);
@@ -48,6 +51,9 @@ test("phone Settings replaces the Profile redirect and stays reachable from More
   assert.match(phone, /phone-settings/);
   assert.match(phone, /Save location/);
   assert.match(phone, /Sign Out/);
+  assert.match(phone, /ABOUT & LEGAL/);
+  assert.match(phone, /PUBLISHER/);
+  assert.match(phone, /COPYRIGHT_SHORT/);
   assert.match(phone, /Advanced/);
   assert.match(phone, /parseCoord/);
   assert.match(phone, /numbers-and-punctuation/);

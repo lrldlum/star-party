@@ -37,7 +37,7 @@ VIFileVersion "1.0.0.2"
 VIAddVersionKey "ProductName" "Star Party"
 VIAddVersionKey "FileDescription" "Star Party"
 VIAddVersionKey "CompanyName" "Polaroy Technologies LLC"
-VIAddVersionKey "LegalCopyright" "© 2026 Polaroy Technologies LLC"
+VIAddVersionKey "LegalCopyright" "Copyright © 2026 Polaroy Technologies LLC. All rights reserved."
 VIAddVersionKey "Comments" "https://polaroytech.com  info@polaroytech.com"
 VIAddVersionKey "FileVersion" "1.0.0.2"
 
@@ -58,6 +58,7 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "URLInfoAbout" "https://polaroytech.com"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "HelpLink" "https://polaroytech.com"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "Contact" "info@polaroytech.com"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "URLUpdateInfo" "https://polaroytech.com"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Star Party" "NoRepair" 1
 SectionEnd

@@ -1,5 +1,7 @@
 {
   "private": true,
   "type": "module",
-  "description": "Star Party host page. No dependencies and no build step."
+  "description": "Star Party host page. No dependencies and no build step.",
+  "author": "Polaroy Technologies LLC",
+  "homepage": "https://polaroytech.com"
 }

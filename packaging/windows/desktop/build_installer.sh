@@ -58,6 +58,7 @@ npx electron-packager . StarParty \
   --overwrite \
   --asar=false \
   --executable-name=StarParty \
+  --app-copyright="Copyright © 2026 Polaroy Technologies LLC. All rights reserved." \
   --ignore=node_modules \
   --ignore=win-unpacked \
   --ignore=StarPartySetup \

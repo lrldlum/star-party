@@ -53,6 +53,7 @@ def test_settings_sources_keep_existing_actions_and_sections():
         "Host & Connection / Rig Settings",
         "Display Preferences",
         "Session & Sign Out",
+        "About & Legal",
         "Advanced",
         "Host dashboard",
         "Tonight",

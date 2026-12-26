@@ -22,5 +22,7 @@
 	<string>Star Party can read FITS folders you choose, including calibration frames.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Star Party can read FITS folders you choose, including calibration frames.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Polaroy Technologies LLC. All rights reserved.</string>
 </dict>
 </plist>

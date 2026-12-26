@@ -82,7 +82,7 @@ VIFileVersion "${APPVERSION}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME}"
 VIAddVersionKey "CompanyName" "Polaroy Technologies LLC"
-VIAddVersionKey "LegalCopyright" "© 2026 Polaroy Technologies LLC"
+VIAddVersionKey "LegalCopyright" "Copyright © 2026 Polaroy Technologies LLC. All rights reserved."
 VIAddVersionKey "Comments" "https://polaroytech.com  info@polaroytech.com"
 VIAddVersionKey "FileVersion" "${APPVERSION}"
 
@@ -120,6 +120,7 @@ Section "Install"
   WriteRegStr HKCU "${UNKEY}" "URLInfoAbout" "https://polaroytech.com"
   WriteRegStr HKCU "${UNKEY}" "HelpLink" "https://polaroytech.com"
   WriteRegStr HKCU "${UNKEY}" "Contact" "info@polaroytech.com"
+  WriteRegStr HKCU "${UNKEY}" "URLUpdateInfo" "https://polaroytech.com"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
 SectionEnd

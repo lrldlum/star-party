@@ -326,10 +326,12 @@ def test_icon_single_source_and_packaging_hooks() -> None:
     assert "assets/icons" in win_installer
     assert "assets/icons" in win_client
     assert "assets/icons" in mac_build
-    assert "starparty.ico" in nsi
+    assert "starparty_installer.ico" in nsi
+    assert "starparty_app.ico" in nsi
     assert "UninstallIcon" in nsi
     assert "DisplayIcon" in nsi
-    assert "starparty.ico" in nsi_client
+    assert "starparty_installer.ico" in nsi_client
+    assert "starparty_app.ico" in nsi_client
     mac_setup = (ROOT / "installer" / "macos" / "build_setup_app.sh").read_text(encoding="utf-8")
     assert "starparty_installer.icns" in mac_setup
     assert "CFBundleIconFile" in mac_setup
@@ -349,7 +351,7 @@ def test_icon_single_source_and_packaging_hooks() -> None:
     nsi_client = (ROOT / "packaging" / "windows" / "desktop" / "installer-client.nsi").read_text(encoding="utf-8")
     for text in (nsi, nsi_client):
         assert 'CompanyName" "Polaroy Technologies LLC"' in text
-        assert 'LegalCopyright" "© 2026 Polaroy Technologies LLC"' in text
+        assert 'LegalCopyright" "Copyright © 2026 Polaroy Technologies LLC. All rights reserved."' in text
         assert 'Publisher" "Polaroy Technologies LLC"' in text
     ui = (ROOT / "installer" / "windows" / "ui_windows.go").read_text(encoding="utf-8")
     assert "aboutFooter" in ui

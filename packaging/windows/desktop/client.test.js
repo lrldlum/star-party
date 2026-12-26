@@ -129,6 +129,9 @@ test("client sources and the installer have no local-host strings and add no fir
   assert.match(nsi, /RequestExecutionLevel user/);
   assert.match(nsi, /StarPartySetup-Client\.exe/);
   assert.match(nsi, /com\.polaroytech\.starparty/);
+  assert.match(nsi, /VIAddVersionKey "CompanyName" "Polaroy Technologies LLC"/);
+  assert.match(nsi, /"Publisher" "Polaroy Technologies LLC"/);
+  assert.match(nsi, /"HelpLink" "https:\/\/polaroytech\.com"/);
   assert.equal(/advfirewall|netsh|New-NetFirewallRule/.test(nsi), false);
   const main = fs.readFileSync(path.join(HERE, "client-main.js"), "utf8");
   assert.match(main, /CalculateNativeWinOcclusion/);
