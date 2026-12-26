@@ -212,6 +212,20 @@ def _member_of(s: StackSession, who: dict) -> dict:
     mem = s.m["members"].get(who["id"])
     if mem is None:
         raise HTTPException(403, "join this stack first")
+    party_id = s.m.get("party_id") or s.m.get("retired_party_id")
+    if party_id is not None and _require_active_party(party_id, who.get("id")):
+        return mem
+    if party_id is not None:
+        # Real party stacks stay closed to people who left the party, even if
+        # their historical stack membership row is still present.
+        try:
+            party, _uid = _party_db(party_id, who.get("id"))
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(503, "Party membership could not be checked.") from exc
+        if party is not None:
+            raise HTTPException(403, "Join the party before you can do that.")
     return mem
 
 

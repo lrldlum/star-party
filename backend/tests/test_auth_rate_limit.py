@@ -60,6 +60,19 @@ def test_pair_rate_limit_returns_429(client):
     assert last is not None and last.status_code == 429
 
 
+def test_spoofed_cf_connecting_ip_on_a_direct_connection_still_hits_429(client):
+    last = None
+    for i in range(auth_rate_limit.LIMITS["login_ip"] + 2):
+        last = client.post(
+            "/api/auth/login",
+            json={"email": f"spoof-{i}@example.com", "password": "wrong-password"},
+            headers={"CF-Connecting-IP": f"203.0.113.{i + 1}", "X-Forwarded-For": f"198.51.100.{i + 1}"},
+        )
+        if last.status_code == 429:
+            break
+    assert last is not None and last.status_code == 429
+
+
 def test_disabled_limiter_does_not_block_a_burst(monkeypatch, tmp_path):
     monkeypatch.setenv("STARPARTY_AUTH_RATE_LIMIT", "0")
     monkeypatch.setenv("DATABASE_URL", "sqlite:///" + str(tmp_path / "rate-off.sqlite"))

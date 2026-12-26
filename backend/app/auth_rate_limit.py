@@ -11,6 +11,8 @@ import threading
 import time
 from collections import defaultdict, deque
 
+import ipaddress
+
 from fastapi import HTTPException, Request
 
 WINDOW_S = 60.0
@@ -37,13 +39,75 @@ def reset() -> None:
         _hits.clear()
 
 
-def client_ip(request: Request) -> str:
-    forwarded = (request.headers.get("cf-connecting-ip") or "").strip()
-    if forwarded:
-        return forwarded
+def _peer_ip(request: Request) -> str:
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return host in {"localhost"}
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return bool(addr.is_loopback)
+
+
+def _arrived_port(request: Request) -> int | None:
+    server = request.scope.get("server") or (None, None)
+    try:
+        return int(server[1])
+    except (TypeError, ValueError):
+        return None
+
+
+def _tunnel_origin_port() -> int | None:
+    raw = (os.environ.get("STARPARTY_TUNNEL_ORIGIN_PORT") or "").strip()
+    if raw.isdigit():
+        port = int(raw)
+        return port if port > 0 else None
+    return None
+
+
+def _trusted_proxy(request: Request) -> bool:
+    """Forwarded client IPs are trusted only from the local tunnel/proxy hop.
+
+    A direct caller can set CF-Connecting-IP or X-Forwarded-For; those headers
+    are ignored unless the TCP peer is loopback. When STARPARTY_TUNNEL_ORIGIN_PORT
+    is set, the accept port must also be that tunnel origin (host behavior).
+    """
+    if not _is_loopback(_peer_ip(request)):
+        return False
+    expected = _tunnel_origin_port()
+    if expected is None:
+        return True
+    return _arrived_port(request) == expected
+
+
+def _parse_forwarded(value: str | None) -> str | None:
+    text = (value or "").split(",")[0].strip()
+    if not text:
+        return None
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return str(addr)
+
+
+def client_ip(request: Request) -> str:
+    if _trusted_proxy(request):
+        forwarded = _parse_forwarded(request.headers.get("cf-connecting-ip"))
+        if forwarded:
+            return forwarded
+        forwarded = _parse_forwarded(request.headers.get("x-forwarded-for"))
+        if forwarded:
+            return forwarded
+    return _peer_ip(request)
 
 
 def _allow(key: str, limit: int) -> float | None:

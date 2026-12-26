@@ -51,3 +51,15 @@ def test_outsider_cannot_read_or_mutate_party_stack(env, monkeypatch, tmp_path):
 
     assert client.post(f"/api/parties/{pid}/join", headers=auth["Amy"]).status_code == 200
     assert stacks.get(f"/api/stacks/{sid}", headers=auth["Amy"]).status_code == 200
+    assert stacks.post(f"/api/stacks/{sid}/join", headers=auth["Amy"]).status_code == 200
+    assert client.post(f"/api/parties/{pid}/leave", headers=auth["Amy"]).status_code == 200
+    for method, path, kwargs in (
+        ("get", f"/api/stacks/{sid}/jobs", {}),
+        ("get", f"/api/stacks/{sid}/display-look", {}),
+        ("post", f"/api/stacks/{sid}/jobs/job-left/cancel", {"json": {"reason": "left"}}),
+        ("post", f"/api/stacks/{sid}/calibration/plan", {"json": {"kind": "flat", "rig": "asiair", "headers": []}}),
+        ("post", f"/api/stacks/{sid}/quick_preview", {"content": b"SIMPLE  ="}),
+        ("post", f"/api/stacks/{sid}/stretch/preview", {"json": {}}),
+    ):
+        denied = getattr(stacks, method)(path, headers=auth["Amy"], **kwargs)
+        assert denied.status_code == 403, (path, denied.status_code, denied.text)
