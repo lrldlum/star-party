@@ -26,6 +26,7 @@ everyone else's data.
 from __future__ import annotations
 
 import fcntl
+import gc
 import hashlib
 import json
 import os
@@ -227,12 +228,36 @@ def _write_cache_banded(dst: Path, src: np.ndarray, fn, tmp_files: list, rows: i
     _release(out)
     _release(src)
     del out
+    # Windows cannot replace a file this process still has memory-mapped: close the source mapping
+    # when it is the destination itself (reference rebase reads the cache it rewrites).
+    _close_memmap(src)
     # Not dropped from the page cache: the restack right after reads every cache file (dropping them made the
     # 3-member sptest's integration re-read them from disk, 258 -> 421 s). Clean pages are cheap to reclaim.
-    publish_tmp(tmp, dst)
+    try:
+        publish_tmp(tmp, dst)
+        result = dst
+    except PermissionError:
+        # Still locked (another reader holds a mapping, e.g. Windows): publish under a new name instead.
+        result = dst.with_name(f"{dst.stem.split('.r')[0] if dst.stem.count('.r') else dst.stem}.r{uuid.uuid4().hex[:8]}.npy")
+        os.replace(tmp, result)
     if tmp in tmp_files:
         tmp_files.remove(tmp)
+    return result
 
+
+def _close_memmap(arr) -> None:
+    """Close a numpy memmap's mapping so Windows lets the file be replaced or deleted."""
+    mm = getattr(arr, "_mmap", None)
+    if mm is None:
+        return
+    try:
+        mm.close()
+    except (BufferError, OSError, ValueError):
+        gc.collect()
+        try:
+            mm.close()
+        except Exception:
+            pass
 
 def preview_source(image: np.ndarray, max_edge: int = 1600) -> np.ndarray:
     """Block-average a master down to at least ``max_edge`` px on its long side, for fast previews."""
@@ -662,7 +687,7 @@ class StackSession:
                         sub["status"] = WITHDRAWN
                         sub["withdrawn_at"] = _now()
                         removed.append(sid)
-                        cache = self.root / "cache" / f"{sid}.npy"
+                        cache = self._cache_path(sid)
                         if cache.exists():
                             cache.unlink()
                         self._raw_path(sid).unlink(missing_ok=True)
@@ -1631,12 +1656,14 @@ class StackSession:
                 elif params.weighting == "exposure":
                     weight = max(info.exptime, 1e-3)
                 preempt_check()
-                _write_cache_banded(self.root / "cache" / f"{sid}.npy", aligned,
-                                    norm.apply if params.normalize else None, tmp_files)
+                written = _write_cache_banded(self._cache_path(sid), aligned,
+                                              norm.apply if params.normalize else None, tmp_files)
+                self._note_cache_file(sid, written or self._cache_path(sid))
                 del aligned
                 rgb = None
             except (CalibrationError, OSError, ValueError, KeyError) as exc:
                 out["skipped"].append(sid)
+                log.exception("recalibration failed for light %s in %s", sid, self.root.name)
                 with self._locked():
                     self.m["subs"][sid]["recalibrate_error"] = str(exc)[:200]
                 continue
@@ -1695,6 +1722,24 @@ class StackSession:
         out["channels"] = sorted(channels)
         return out
 
+    def _cache_path(self, sid: str) -> Path:
+        """The sub's registered-frame cache: cache/<sid>.npy, or a versioned copy when Windows kept the old one locked."""
+        name = (self.m["subs"].get(sid) or {}).get("cache_file")
+        cache = self.root / "cache"
+        if isinstance(name, str) and name and "/" not in name and "\\" not in name and (cache / name).exists():
+            return cache / name
+        return cache / f"{sid}.npy"
+
+    def _note_cache_file(self, sid: str, path: Path) -> None:
+        with self._locked():
+            sub = self.m["subs"].get(sid)
+            if sub is None:
+                return
+            if path.name == f"{sid}.npy":
+                sub.pop("cache_file", None)
+            else:
+                sub["cache_file"] = path.name
+
     def _rebase_reference_loc(self, calibrated_ref: np.ndarray, skip: set, channels: set, stats=None) -> None:
         """The reference sub was stacked uncalibrated, so the shared background level (reference loc) still holds its
         bias/dark pedestal. Move it to the calibrated level and shift every other sub normalized against it by the
@@ -1706,13 +1751,24 @@ class StackSession:
         for sid, r in self.m["subs"].items():
             if sid in skip or r["status"] != "accepted" or self._channel(r) != ref_channel:
                 continue
-            cache = self.root / "cache" / f"{sid}.npy"
+            cache = self._cache_path(sid)
             if cache.exists():  # row bands through memory maps, not 2 x 313 MB in memory per sub
                 tmp_files: list[Path] = []
+                src = None
                 try:
                     src = np.load(cache, mmap_mode="r")
-                    _write_cache_banded(cache, src, lambda band: band + delta, tmp_files)
+                    written = _write_cache_banded(cache, src, lambda band: band + delta, tmp_files)
+                    _close_memmap(src)
                     del src
+                    src = None
+                    if written is not None and written != cache:
+                        self._note_cache_file(sid, written)
+                        try:
+                            cache.unlink()
+                        except OSError:
+                            pass  # still mapped by a reader: left for later cleanup
+                    elif cache.name != f"{sid}.npy":
+                        pass
                 finally:
                     for f in tmp_files:
                         f.unlink(missing_ok=True)
@@ -1957,7 +2013,7 @@ class StackSession:
 
     # ------------------------------------------------------------ integration
     def _frames(self, ids):
-        return [np.load(self.root / "cache" / f"{sid}.npy", mmap_mode="r") for sid in ids]
+        return [np.load(self._cache_path(sid), mmap_mode="r") for sid in ids]
 
     def _defer_full_products(self) -> bool:
         """Live party: preview per sub, full master files only on request or at the end."""
@@ -1980,7 +2036,7 @@ class StackSession:
             return
         if sub.get("member") in (self.m.get("exclude_members") or []):
             return
-        path = self.root / "cache" / f"{sid}.npy"
+        path = self._cache_path(sid)
         if not path.exists():
             return
         frame = np.load(path, mmap_mode="r")
@@ -2125,11 +2181,11 @@ class StackSession:
         members: dict[str, list[tuple[str, int, float]]] = {}
         cache = self.root / "cache"
         for sid, weight in self._party_weights(channel, ids).items():
-            mtime = (cache / f"{sid}.npy").stat().st_mtime_ns
+            mtime = self._cache_path(sid).stat().st_mtime_ns
             members.setdefault(subs[sid]["member"], []).append((sid, mtime, weight))
 
         def load(sid: str) -> np.ndarray:
-            frame = self._small_cache(sid) if preview else np.load(cache / f"{sid}.npy", mmap_mode="r")
+            frame = self._small_cache(sid) if preview else np.load(self._cache_path(sid), mmap_mode="r")
             if channel not in (COLOR, OTHER) and frame.ndim == 3:
                 return frame[..., 0]
             return frame
@@ -2280,7 +2336,7 @@ class StackSession:
     def _small_cache(self, sid: str) -> np.ndarray:
         """A sub's registered frame block-averaged to preview size (cached next to the full one, redone if that
         changed, e.g. after recalibration)."""
-        big = self.root / "cache" / f"{sid}.npy"
+        big = self._cache_path(sid)
         small = self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy"  # size in the name: never mix sizes
         try:
             if small.stat().st_mtime_ns >= big.stat().st_mtime_ns:
@@ -2484,8 +2540,8 @@ class StackSession:
             shape = tuple(self.m["reference"]["shape"]) + (3,)
             self._running = RunningStack(shape)
             for i in ids:
-                self._running.add(np.load(self.root / "cache" / f"{i}.npy"), self.m["subs"][i]["weight"])
-        frame = np.load(self.root / "cache" / f"{sid}.npy")
+                self._running.add(np.load(self._cache_path(i)), self.m["subs"][i]["weight"])
+        frame = np.load(self._cache_path(sid))
         frac = self._running.add(frame, self.m["subs"][sid]["weight"])
         image = self._running.mean()
         write_npy_atomic(self.root / "outputs" / "master_linear.npy", image)
@@ -3362,6 +3418,10 @@ class StackSession:
             for rig, info in (rigs or {}).items():
                 out.append({"member": str(member), "rig": str(rig), "message": (info or {}).get("message") or "Calibration failed",
                             "at": (info or {}).get("at")})
+        for sid, sub in (self.m.get("subs") or {}).items():
+            if isinstance(sub, dict) and sub.get("recalibrate_error") and sub.get("status") == "accepted":
+                out.append({"member": str(sub.get("member")), "rig": str(sub.get("rig") or "default"), "sub": sid,
+                            "message": f"Recalibration failed: {sub['recalibrate_error']}", "at": None})
         return out
 
     def calibration_state(self) -> dict:

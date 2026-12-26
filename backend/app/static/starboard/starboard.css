@@ -827,6 +827,9 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   max-width: min(380px, calc(100vw - 24px));
   box-sizing: border-box;
   overflow-x: hidden;
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   background: var(--sb-panel);
   border: 1px solid var(--sb-border);
@@ -1340,7 +1343,7 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-party-cal-bad { color: #F6CB62; background: rgba(246, 203, 98, .10); border-color: #F6CB62; }
 .sb-party-cal-muted { color: #8ea0b5; background: transparent; }
 .sb-concept-pop .sb-party-cal { min-width: min(360px, 80vw); }
-.sb-live-more-panel .sb-party-cal { min-width: 0; max-width: 100%; }
+.sb-live-more-panel .sb-party-cal { min-width: 0; max-width: 100%; flex: 1 1 100%; width: 100%; }
 .sb-live-more-panel > * { min-width: 0; max-width: 100%; }
 .sb-live-more-panel .sb-party-cal p, .sb-live-more-panel .sb-party-cal strong, .sb-live-more-panel .sb-party-cal-line, .sb-live-more-panel .sb-party-cal-banner {
   white-space: normal;
@@ -1718,5 +1721,15 @@ main.sb-home-login > * { min-width: 0; max-width: 100%; }
   main.sb-home-login .sb-home-hero::before { inset: -24px -12px; }
 }
 @media (max-width: 700px) {
-  .sb-live-more-panel { position: fixed; left: 12px; right: 12px; top: auto; width: auto; max-width: calc(100vw - 24px); }
+  /* The fixed panel starts at its static position, which can be ~283px down on a narrow phone: keep 300px + margin. */
+  .sb-live-more-panel { position: fixed; left: 12px; right: 12px; top: auto; width: auto; max-width: calc(100vw - 24px); max-height: calc(100vh - 312px); max-height: calc(100dvh - 312px); }
+}
+@media (max-width: 480px) {
+  /* QA RC v3 low: keep "Live Stack (Raw)" off the Fullscreen button on narrow phones. */
+  .sb-concept-feed { top: 10px; bottom: auto; left: 10px; right: auto; pointer-events: none; }
+}
+
+/* Short windows hide header paragraphs; the More panel's calibration text must stay readable. */
+@media (max-height: 820px) {
+  .sb-frames-fill .sb-live-head .sb-live-more-panel p { display: block; }
 }

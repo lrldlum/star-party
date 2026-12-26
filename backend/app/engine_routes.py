@@ -1608,6 +1608,106 @@ _cal_pending: dict[tuple, threading.Timer] = {}
 _cal_pending_lock = threading.Lock()
 
 
+def _fits_dims(data: bytes) -> tuple[int, int] | None:
+    """(NAXIS1, NAXIS2) from a FITS primary header, or None when it cannot be read."""
+    if not data.startswith(b"SIMPLE"):
+        return None
+    dims = {}
+    for i in range(0, min(len(data), 2880 * 36), 80):
+        card = data[i:i + 80]
+        key = card[:8].strip()
+        if key == b"END":
+            break
+        if key in (b"NAXIS1", b"NAXIS2"):
+            try:
+                dims[key] = int(card[10:30].split(b"/")[0].strip())
+            except ValueError:
+                return None
+    if b"NAXIS1" in dims and b"NAXIS2" in dims:
+        return dims[b"NAXIS1"], dims[b"NAXIS2"]
+    return None
+
+
+def _fits_file_dims(path: Path) -> tuple[int, int] | None:
+    try:
+        with open(path, "rb") as fh:
+            return _fits_dims(fh.read(2880 * 4))
+    except OSError:
+        return None
+
+
+def _light_dims(s, member_id: str, rig: str) -> tuple[int, int] | None:
+    """Majority FITS size of this member/rig's accepted lights, if any."""
+    from collections import Counter
+    counts: Counter = Counter()
+    try:
+        subs = list((s.m.get("subs") or {}).values())
+    except Exception:
+        return None
+    for rec in subs:
+        if str(rec.get("member")) != str(member_id) or rec.get("status") != "accepted":
+            continue
+        if str(rec.get("rig") or "default") != str(rig):
+            continue
+        dims = _fits_file_dims(s._raw_path(rec["id"]))
+        if dims:
+            counts[dims] += 1
+    return counts.most_common(1)[0][0] if counts else None
+
+
+def _expected_calibration_dims(raw: Path, kind: str, lights: tuple[int, int] | None = None) -> tuple[int, int] | None:
+    """Size this rig's calibration frames should have: its lights' size, else a clear majority of stored frames."""
+    from collections import Counter
+    if lights:
+        return lights
+    for kinds in ([kind], ["bias", "dark", "flat", "darkflat"]):
+        counts: Counter = Counter()
+        for k in kinds:
+            d = raw / k
+            if d.is_dir():
+                for f in d.glob("*.fits"):
+                    dims = _fits_file_dims(f)
+                    if dims:
+                        counts[dims] += 1
+        if counts:
+            ranked = counts.most_common()
+            if ranked[0][1] >= 2 and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
+                return ranked[0][0]
+            return None  # too few / tied: accept, the rebuild quarantines a minority frame
+    return None
+
+
+def _quarantine_odd_calibration_frames(raw: Path, lights: tuple[int, int] | None = None) -> list[str]:
+    """Move minority-size frames of each kind aside so one bad frame cannot wedge every later rebuild."""
+    from collections import Counter
+    moved = []
+    for k in ("bias", "dark", "flat", "darkflat"):
+        d = raw / k
+        if not d.is_dir():
+            continue
+        files = sorted(d.glob("*.fits"))
+        sizes = {f: _fits_file_dims(f) for f in files}
+        counts = Counter(v for v in sizes.values() if v)
+        if len(counts) < 2:
+            continue
+        ranked = counts.most_common()
+        if lights and lights in counts:
+            majority = lights
+        elif len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
+            continue  # tie: leave it to the normal error path
+        else:
+            majority = ranked[0][0]
+        bad_dir = raw / "quarantine" / k
+        for f, v in sizes.items():
+            if v and v != majority:
+                bad_dir.mkdir(parents=True, exist_ok=True)
+                os.replace(f, bad_dir / f.name)
+                moved.append(f"{k}/{f.name}")
+    if moved:
+        log.warning("quarantined mismatched calibration frames in %s: %s", raw.parent.name, moved)
+    return moved
+
+
 def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
     s = _open(stack_id)
     raw = s._calib_dir(str(member_id), rig) / "raw"
@@ -1616,6 +1716,8 @@ def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
         d = raw / k
         found = sorted(d.glob("*.fits")) if d.exists() else []
         return found or None
+    parts = raw.parts
+    _quarantine_odd_calibration_frames(raw, _light_dims(s, parts[-3], parts[-2]))
     info = s.set_calibration(member_id, rig, bias=listing("bias"), darks=listing("dark"),
                              flats=listing("flat"), dark_flats=listing("darkflat"))
     try:
@@ -1870,6 +1972,11 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
             why = truncation_problem(data[:2880 * 36], len(data), f.filename or "calibration frame")
             if why:
                 raise HTTPException(422, why)
+            dims = _fits_dims(data[:2880 * 4])
+            expected = _expected_calibration_dims(raw, kind, _light_dims(s, str(who["id"]), rig))
+            if dims and expected and dims != expected:
+                raise HTTPException(422, f"{f.filename or 'calibration frame'} is {dims[0]}x{dims[1]}, but this rig's "
+                                         f"calibration frames are {expected[0]}x{expected[1]}. It was not saved.")
             digest = hashlib.sha256(data).hexdigest()
             if (kind, digest) in known:
                 continue  # same frame sent twice (retry): keep one copy
@@ -1890,6 +1997,7 @@ def upload_calibration(stack_id: str, kind: str = Form(...), files: list[UploadF
             try:
                 info = _rebuild_calibration(stack_id, who["id"], rig)
             except (SessionError, ValueError) as exc:
+                _note_calibration_failure(stack_id, str(who["id"]), rig, exc)
                 raise HTTPException(422, str(exc))
             except Exception as exc:
                 message = _note_calibration_failure(stack_id, str(who["id"]), rig, exc)
