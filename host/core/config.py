@@ -140,7 +140,7 @@ def normalize(raw: Mapping | None) -> dict:
         elif key == "lan_address":
             out["lan_address"] = value if value is None or isinstance(value, str) else None
         elif key == "stack_backend":
-            if value in {"auto", "cpu", "cuda", "metal"}:
+            if value in {"auto", "cpu", "cuda", "mps", "metal"}:
                 out["stack_backend"] = value
             else:
                 _warn("stack_backend")

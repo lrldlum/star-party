@@ -117,5 +117,5 @@ class FakePlatform:
         if sys.platform == "win32":
             return ["cuda", "cpu"]
         if sys.platform == "darwin":
-            return ["metal", "cpu"]
+            return ["mps", "metal", "cpu"]
         return ["cpu"]

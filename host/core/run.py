@@ -146,7 +146,9 @@ def _prepare(argv: list[str] | None):
     if slots is None:
         slots = platform.default_max_concurrent_stacks()
     os.environ["HOST_MAX_CONCURRENT_STACKS"] = str(int(slots))
-    logger = configure_host_log(root / "logs", [secrets_data["host_key"], secrets_data["jwt_secret"]])
+    logs_override = os.environ.get("STARPARTY_LOGS", "").strip()
+    logs_dir = Path(logs_override).expanduser() if logs_override else root / "logs"
+    logger = configure_host_log(logs_dir, [secrets_data["host_key"], secrets_data["jwt_secret"]])
     raise_open_file_limit()
     from host.core.app import build_state, create_app
     state = build_state(

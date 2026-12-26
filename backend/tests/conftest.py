@@ -9,6 +9,8 @@ if os.environ.get("STACK_FAKE_CUPY") == "1":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_cupy"))
 if os.environ.get("STACK_FAKE_METAL") == "1":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_metal"))
+if os.environ.get("STACK_FAKE_MPS") == "1":
+    os.environ.setdefault("FAKE_MPS_DEVICES", "1")
 
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef0123456789abcdef")  # tests only; real deploys must set their own
 os.environ.setdefault("BACKGROUND_INTEGRATE", "0")

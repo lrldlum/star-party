@@ -164,7 +164,7 @@ def test_status_shape_for_each_scenario(mock) -> None:
         _need(body["ingest"], INGEST_KEYS, name)
         assert body["mode"] == "host"
         assert body["api_version"] == 1
-        assert body["backend"]["active"] in {"cpu", "cuda", "metal"}
+        assert body["backend"]["active"] in {"cpu", "cuda", "mps", "metal"}
         for stack in body["stacks"]:
             _need(stack, STACK_KEYS, name)
         if body["party"] is not None:
