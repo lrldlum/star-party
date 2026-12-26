@@ -13,6 +13,8 @@ import { font } from "./theme";
 import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
 import { NightModeToggle, useNightMode } from "./NightMode";
+import { AppearanceToggle, useAppearance } from "./Appearance";
+import { themedSheet } from "./themedStyles";
 
 const ICONS = {
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
@@ -67,10 +69,11 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const ins = useSafeAreaInsets();
   const [more, setMore] = useState(false);
   const { night } = useNightMode();
+  const { resolved } = useAppearance();
   const browse = path === "/party" || path.startsWith("/party/join");
   const frost = browse
-    ? { backgroundColor: night ? "rgba(16,0,0,.86)" : "rgba(24,26,31,.78)", borderTopColor: night ? "#780000" : "rgba(255,255,255,.08)" }
-    : null;
+    ? { backgroundColor: night ? "rgba(16,0,0,.86)" : resolved === "light" ? phone.frost : "rgba(24,26,31,.78)", borderTopColor: night ? "#780000" : resolved === "light" ? phone.tabHair : "rgba(255,255,255,.08)" }
+    : resolved === "light" ? { backgroundColor: phone.frost, borderTopColor: phone.tabHair } : null;
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
   if (!force && /^\/party\/\d+$/.test(path)) return null;
@@ -103,6 +106,9 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
               <Text style={styles.moreText}>{item.label}</Text>
             </Pressable>
           ))}
+          <View style={styles.moreItem} testID="phone-more-appearance">
+            <AppearanceToggle />
+          </View>
           <View style={styles.moreItem} testID="phone-more-night">
             <NightModeToggle />
           </View>
@@ -111,7 +117,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
       <View style={styles.row}>
         {MAIN.map((item) => {
           const on = activeFor(path, item);
-          const color = on ? phone.amber : phone.muted;
+          const color = on ? (resolved === "light" ? phone.tabActive : phone.amber) : (resolved === "light" ? phone.tabInactive : phone.muted);
           return (
             <Pressable
               key={item.testID}
@@ -136,12 +142,12 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   bar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair },
   row: { flexDirection: "row", height: 49 },
   item: { flex: 1, minHeight: 49, alignItems: "center", justifyContent: "center" },
   label: { fontFamily: font.m, fontSize: 10, fontWeight: "500", marginTop: 2 },
-  more: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair },
+  more: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair, backgroundColor: phone.surface },
   moreItem: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 },
   moreText: { color: phone.muted, fontFamily: font.m, fontSize: 16 },
-});
+}));

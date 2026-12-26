@@ -2,7 +2,7 @@ import { StarboardVote } from "../../src/StarboardVote";
 // The ballot for one voting party (/party/vote?id=N). Voting is optional: most parties start live on a picked target.
 import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
 import { isDesktopHostShell } from "../../src/hosting";
@@ -10,6 +10,7 @@ import { colors, font } from "../../src/theme";
 import { parseRaDec } from "../../src/coords";
 import { FramingLockCard, ScoreParts, TallyBar, WIN_ORDER } from "../../src/phase2/cards";
 import { withV5 } from "../../src/v5/withV5";
+import { themedSheet } from "../../src/themedStyles";
 
 function PartyVote() {
   const router = useRouter();
@@ -157,7 +158,7 @@ function PartyVote() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
   kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
   title: { color: colors.ink, fontSize: 32, fontFamily: font.b },
@@ -174,7 +175,7 @@ const styles = StyleSheet.create({
   ghostText: { fontFamily: font.r, color: colors.ink },
   error: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
   link: { fontFamily: font.r, color: colors.teal, marginTop: 12 },
-});
+}));
 
 const LegacyScreen = withV5(PartyVote, { art: "app" });
 

@@ -1,5 +1,8 @@
 // CDS Sections 5–7 Apple Music observatory tokens for iPhone / Android.
 // Desktop Starboard CSS keeps its own Wave 2 teal palette; this file is phone-only.
+// Light Mode mutates these values; the dark snapshot is restored when appearance is dark.
+
+import { LIGHT_PHONE } from "./lightTokens";
 
 export const phone = {
   canvas: "#101216",
@@ -27,7 +30,32 @@ export const phone = {
   grabber: "rgba(255,255,255,0.30)",
   ready: "#62D6BE",
   glow: "rgba(98,214,190,0.08)",
-} as const;
+  grouped: "#101216",
+  amberFill: "#F2A65E",
+  liveDot: "#FF453A",
+  tabInactive: "#A1A1A6",
+  tabActive: "#F5F5F7",
+  selected: "rgba(255,255,255,0.08)",
+};
+
+const PHONE_DAY = { ...phone };
+
+export function applyPhoneAppearance(resolved: "light" | "dark" | "night"): void {
+  if (resolved === "light") {
+    Object.assign(phone, LIGHT_PHONE);
+    return;
+  }
+  Object.assign(phone, PHONE_DAY);
+  if (resolved === "night") {
+    Object.assign(phone, {
+      canvas: "#000000", surface: "#120000", raised: "#140000", teal: "#FF0000", amber: "#FF0000",
+      live: "#FF0000", ink: "#FF0000", muted: "#F00000", body: "#FF0000", line: "#5A0000", ready: "#FF0000",
+      grouped: "#000000", liveCanvas: "#000000", amberFill: "#FF0000", amberInk: "#140000", liveDot: "#FF0000",
+      hair: "rgba(255,0,0,0.22)", frost: "#000000", tabHair: "#5A0000", tabInactive: "#C40000", tabActive: "#FF0000",
+      badge: "rgba(20,0,0,.90)", hud: "rgba(0,0,0,0.72)", sheet: "#120000", selected: "rgba(255,0,0,0.12)",
+    });
+  }
+}
 
 export const PHONE_INSET = 20;
 export const LIVE_HUD_INSET = 16;

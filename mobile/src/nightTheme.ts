@@ -140,7 +140,10 @@ export function applyNightClass(root: ThemeRoot | null | undefined, night: boole
   if (!root?.classList) return;
   root.classList.toggle(NIGHT_CLASS, !!night);
   root.classList.toggle(CANVAS_COLOR_CLASS, !!night && !!inspectColor);
-  if (root.dataset) root.dataset.theme = night ? "night" : "starboard";
+  if (root.dataset) {
+    if (night) root.dataset.theme = "night";
+    else if (root.dataset.theme === "night" || !root.dataset.theme) root.dataset.theme = "starboard";
+  }
 }
 
 export function rnThemeClass(night: boolean): typeof THEME_DAY | typeof THEME_NIGHT {

@@ -1,9 +1,10 @@
 // Host-only "Build final masters" after a party is closed. Buttons only.
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { api } from "./api";
 import { buildButtonLabel, canBuildFinalMasters, jobBusy, jobStatusLabel, type FinalJob } from "./finalMasters";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 type PartyLike = {
   id: number;
@@ -61,10 +62,10 @@ export function FinalMastersPanel({ party }: { party: PartyLike }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   box: { borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, gap: 8, marginTop: 12, backgroundColor: colors.surf },
   label: { fontFamily: font.b, fontSize: 16, color: colors.ink },
   muted: { fontFamily: font.r, fontSize: 13, lineHeight: 18, color: colors.ink3 },
   btn: { minHeight: 44, borderRadius: 8, borderWidth: 1, borderColor: colors.pri, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   btnText: { fontFamily: font.b, fontSize: 14, color: colors.pri },
-});
+}));

@@ -22,6 +22,11 @@ import { UploadKeepAwake, UploadPauseBanner } from "../src/UploadPauseBanner";
 import { HEADER_RIGHT_INSET } from "../src/safeArea";
 import { NightModeProvider, NightModeToggle, useNightMode } from "../src/NightMode";
 import { NIGHT_CSS, applyNightClass, readNightPref, webStore } from "../src/nightTheme";
+import { AppearanceProvider, AppearanceToggle, useAppearance } from "../src/Appearance";
+import { AppearanceStatusBar } from "../src/AppearanceStatusBar";
+import { applyAppearanceDom, readAppearancePref, resolveAppearance } from "../src/appearancePref";
+import { applyPhoneAppearance } from "../src/phoneTokens";
+import { applyResolvedPalette } from "../src/theme";
 import { registerPushNotifications } from "../src/pushNotifications";
 
 const INTER_FONTS = {
@@ -56,6 +61,21 @@ export default function RootLayout() {
           doc.head.appendChild(style);
         }
         applyNightClass(doc.documentElement, readNightPref(webStore()));
+        const pref = readAppearancePref(webStore());
+        const night = readNightPref(webStore());
+        let system: "light" | "dark" = "dark";
+        try { system = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; } catch { /* no media */ }
+        const resolved = resolveAppearance(pref, system, night);
+        applyAppearanceDom(doc.documentElement, pref, resolved);
+        applyResolvedPalette(resolved);
+        applyPhoneAppearance(resolved);
+        if (!doc.getElementById("sp-light-overrides")) {
+          const link = doc.createElement("link");
+          link.id = "sp-light-overrides";
+          link.rel = "stylesheet";
+          link.href = "/static/starboard/light_overrides.css";
+          doc.head.appendChild(link);
+        }
         // No global keyboard shortcuts: typing only ever types. Night mode is the one-tap header switch.
       } catch { /* no DOM */ }
     }
@@ -65,7 +85,9 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1, height: "100%", minHeight: 0 }}>
     <SafeAreaProvider style={{ flex: 1, height: "100%", minHeight: 0 }}>
     <NightModeProvider>
-      <ThemedApp />
+      <AppearanceProvider>
+        <ThemedApp />
+      </AppearanceProvider>
     </NightModeProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>
@@ -74,18 +96,21 @@ export default function RootLayout() {
 
 function ThemedApp() {
   const { night } = useNightMode();
+  const { resolved } = useAppearance();
+  const canvas = night ? "#000000" : resolved === "light" ? "#FFFFFF" : colors.bg;
   return (
     <>
+      <AppearanceStatusBar />
       {isDesktopHostShell() && <StarboardNav />}
-      <View key={night ? "theme-night" : "theme-starboard"} style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: night ? "#000000" : colors.bg }}>
+      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas }}>
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({
-            headerStyle: { backgroundColor: colors.bg },
+            headerStyle: { backgroundColor: resolved === "light" && !night ? "#FFFFFF" : colors.bg },
             headerTintColor: colors.ink,
             headerTitleStyle: { fontFamily: font.b, fontSize: 17, color: colors.ink },
             headerShadowVisible: false,
-            contentStyle: { backgroundColor: colors.bg },
+            contentStyle: { backgroundColor: resolved === "light" && !night ? "#FFFFFF" : colors.bg },
             // Every non-root screen: a Back that works even without history, plus iOS swipe-back.
             gestureEnabled: !ROOT_ROUTES.has(route.name),
             headerBackVisible: false,
@@ -93,6 +118,7 @@ function ThemedApp() {
             // "Reconnecting…" sits on the right of the header: it can never touch Back (QA: it used to collide).
             headerRight: () => (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <AppearanceToggle compact />
                 <NightModeToggle compact />
                 <ReconnectChip />
               </View>

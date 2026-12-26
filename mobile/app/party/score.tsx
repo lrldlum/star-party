@@ -12,6 +12,7 @@ import { SubDetails } from "../../src/SubDetails";
 import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon } from "../../src/v5/ui";
+import { themedSheet } from "../../src/themedStyles";
 
 const time = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
 
@@ -105,7 +106,7 @@ export default function Score() {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   card: { borderRadius: 18, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, padding: 14, overflow: "hidden" },
   name: { color: colors.ink, fontFamily: font.b, fontSize: 19 },
@@ -139,4 +140,4 @@ const st = StyleSheet.create({
   subPts: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, marginTop: 1 },
   weightPill: { color: colors.pri, fontFamily: font.sb, fontSize: 11, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, overflow: "hidden" },
   total: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 12, paddingVertical: 12 },
-});
+}));

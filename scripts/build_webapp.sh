@@ -41,6 +41,14 @@ boot = (
     "if(n==='1'){document.documentElement.classList.add('night');"
     "if(localStorage.getItem('sp-night-canvas')==='color')document.documentElement.classList.add('canvas-color');}}"
     "catch(e){}</script>"
+    "<link id=\"sp-light-overrides\" rel=\"stylesheet\" href=\"/static/starboard/light_overrides.css\">"
+    "<script>try{var p=localStorage.getItem('sp-appearance')||'system';"
+    "if(p!=='light'&&p!=='dark'&&p!=='system')p='system';"
+    "var sys=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';"
+    "var r=localStorage.getItem('sp-night')==='1'?'night':(p==='system'?sys:p);"
+    "var el=document.documentElement;el.dataset.appearance=p;el.dataset.theme=r;"
+    "el.classList.toggle('light-mode',r==='light');el.classList.toggle('dark-mode',r==='dark');"
+    "el.style.colorScheme=r==='light'?'light':'dark';}catch(e){}</script>"
 )
 if "sp-night" not in html and "</head>" in html:
     html = html.replace("</head>", boot + "</head>", 1)

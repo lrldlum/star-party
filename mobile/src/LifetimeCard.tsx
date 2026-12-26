@@ -1,6 +1,7 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { colors, font } from "./theme";
 import { asLifetime, formatAvgStars, formatMinutes, formatPoints, type LifetimeStats } from "./lifetime";
+import { themedSheet } from "./themedStyles";
 
 export function LifetimeCard({ stats, testID = "profile-lifetime-card" }: { stats?: Partial<LifetimeStats> | null; testID?: string }) {
   const life = asLifetime(stats);
@@ -37,7 +38,7 @@ function Stat({ value, label, testID }: { value: string; label: string; testID: 
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 14, marginTop: 12, marginBottom: 4 },
   kicker: { color: colors.ink3, fontFamily: font.b, fontSize: 11, letterSpacing: 1 },
   hero: { flexDirection: "row", gap: 12, marginTop: 10 },
@@ -49,4 +50,4 @@ const s = StyleSheet.create({
   statV: { color: colors.ink, fontFamily: font.b, fontSize: 14 },
   statL: { color: colors.muted, fontFamily: font.r, fontSize: 11, marginTop: 2 },
   note: { color: colors.ink3, fontFamily: font.r, fontSize: 12, marginTop: 10, lineHeight: 16 },
-});
+}));

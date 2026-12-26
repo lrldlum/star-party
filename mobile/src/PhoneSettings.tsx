@@ -1,11 +1,14 @@
 import { Link, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { api, ApiError, getServer, isSameOriginWeb, setServer, setToken } from "./api";
 import { parseCoord } from "./settingsCoords";
 import { colors, font } from "./theme";
 import { withV5 } from "./v5/withV5";
 import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
+import { AppearanceSegmented } from "./Appearance";
+import { useNightMode } from "./NightMode";
+import { themedSheet } from "./themedStyles";
 
 type MeUser = {
   display_name?: string;
@@ -33,6 +36,7 @@ function applyNight(next: boolean) {
 
 function PhoneSettings() {
   const router = useRouter();
+  const nightMode = useNightMode();
   const [user, setUser] = useState<MeUser | null>(null);
   const [error, setError] = useState("");
   const [lat, setLat] = useState("");
@@ -41,13 +45,14 @@ function PhoneSettings() {
   const [server, setServerValue] = useState("");
   const [serverNote, setServerNote] = useState("");
   const [night, setNight] = useState(false);
+  const nightMode = useNightMode();
   const [arrivalMuted, setArrivalMuted] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const sameOrigin = isSameOriginWeb();
-  const canNight = Platform.OS === "web";
+  const canNight = true;
 
   const load = useCallback(async () => {
-    setNight(nightOn());
+    setNight(nightMode.night || nightOn());
     setArrivalMuted(readArrivalMuted());
     if (!sameOrigin) getServer().then(setServerValue).catch(() => {});
     try {
@@ -144,6 +149,11 @@ function PhoneSettings() {
 
       <View style={s.card} testID="settings-display">
         <Text style={s.kicker}>DISPLAY PREFERENCES</Text>
+        <Text style={s.name}>Appearance</Text>
+        <Text style={s.muted}>System follows this device. Light and Dark stay until you change them. Red night mode stays a separate switch.</Text>
+        <View style={{ marginTop: 10, marginBottom: 8 }}>
+          <AppearanceSegmented />
+        </View>
         {canNight ? (
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -154,8 +164,8 @@ function PhoneSettings() {
               <Switch
                 testID="settings-night-mode"
                 value={night}
-                onValueChange={(next) => { applyNight(next); setNight(next); }}
-                trackColor={{ false: colors.line, true: "#F2A65E" }}
+                onValueChange={(next) => { nightMode.setNight(next); applyNight(next); setNight(next); }}
+                trackColor={{ false: colors.line, true: colors.pri }}
                 accessibilityRole="switch"
                 accessibilityLabel="Red night mode"
                 accessibilityState={{ checked: night }}
@@ -211,7 +221,7 @@ function PhoneSettings() {
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent" },
   content: { padding: 20, paddingBottom: 48, width: "100%", maxWidth: "100%" },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", textAlign: "left" },
@@ -231,6 +241,6 @@ const s = StyleSheet.create({
   advanced: { minHeight: 44, marginTop: 16, alignItems: "flex-start", justifyContent: "center" },
   ok: { color: colors.acc, fontFamily: font.sb, marginTop: 8 },
   err: { color: colors.err, fontFamily: font.r, marginTop: 8 },
-});
+}));
 
 export default withV5(PhoneSettings, { art: "app", top: true });

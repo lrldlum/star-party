@@ -1,6 +1,6 @@
 // Member rig sheet (02) and My rig sheet (10): 112 pt photo, name + HOST / YOU, camera, scope, calibration badges,
 // the rig table (camera, telescope, mount, filter, image scale · FOV) and this party's subs / minutes / points.
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BortleChip } from "./BortleChip";
 import { skyBrightnessDetail } from "./skyBrightness";
@@ -9,6 +9,7 @@ import { calibrationBadges } from "./calibrationStatus";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 import { Icon, useBottomPad } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 export type RigSheetData = AvatarMember & { is_you?: boolean; party?: { subs?: number; minutes?: number; points?: number | null } | null };
 
@@ -96,7 +97,7 @@ function Stat({ k, v, accent }: { k: string; v: string; accent?: boolean }) {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   scrim: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: colors.backdrop },
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "86%", backgroundColor: colors.sheet, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderColor: colors.hair, paddingTop: 8 },
   grab: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2 },
@@ -125,4 +126,4 @@ const st = StyleSheet.create({
   statV: { color: colors.ink, fontFamily: font.b, fontSize: 20, marginTop: 2 },
   edit: { marginTop: 16, height: 56, borderRadius: 28, backgroundColor: colors.pri, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   editText: { color: colors.priInk, fontFamily: font.b, fontSize: 17 },
-});
+}));

@@ -1,6 +1,8 @@
 // Star Party phone palette: Apple Music observatory (obsidian canvas, amber primary, teal secondary).
-// Desktop Starboard keeps the Wave 2 cyan shell. Dark only; red exists only in night mode (html.night).
+// Light Mode tokens live in lightTokens.ts and apply through applyResolvedPalette. Red exists only in night mode.
 // Legacy keys (card, muted, amber, amberInk, teal, rose) stay as aliases so every screen re-skins at once.
+import { LIGHT_TOKENS } from "./lightTokens";
+
 export const APPLE_MUSIC_DAY = {
   bg: "#101216", bg2: "#181A1F", surf: "#181A1F", surf2: "#1C1F26", surf3: "#242830",
   line: "rgba(255,255,255,0.09)", line2: "rgba(255,255,255,0.14)",
@@ -39,7 +41,6 @@ export const colors = {
   card: "#101827", muted: "#A3B2C8", amber: "#644DC4", amberInk: "#FFFFFF", teal: "#3D8273", rose: "#FF8A7A",
 };
 // QA L1: web and the desktop Starboard shell use the Apple Music amber, not the STARLINKED violet.
-// Native iPhone / Android and the plain mobile web page use the Apple Music observatory palette.
 export const STARBOARD_CYAN = "#F2A65E";
 export function isDesktopStarboard(doc: { querySelector?: (s: string) => unknown } | undefined =
   typeof document !== "undefined" ? (document as any) : undefined): boolean {
@@ -63,8 +64,10 @@ if (isDesktopStarboard() || isWebDocument()) {
 } else {
   Object.assign(colors, APPLE_MUSIC_DAY);
 }
-}
 const DAY_SNAPSHOT = { ...colors };
+let currentResolved: "light" | "dark" | "night" = "dark";
+export let themeRevision = 0;
+export function appearanceRevision(): number { return themeRevision; }
 export const radii = { chip: 13, field: 14, card: 16, cardLg: 18, partyCard: 22, sheet: 22, pill: 999, btn56: 28, btn50: 25, btn34: 17, hud: 14, thumb: 12 };
 export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 20, xxl: 24, screen: 16, dock: 56 };
 export const font = { r: "Inter-Regular", m: "Inter-Medium", sb: "Inter-SemiBold", b: "Inter-Bold", xb: "Inter-ExtraBold" };
@@ -89,27 +92,7 @@ export const primaryText = { color: colors.priInk, fontSize: 15, fontFamily: fon
 function StyleSheetHairline(): number {
   try { return require("react-native").StyleSheet.hairlineWidth as number; } catch { return 1; }
 }
-/** Swap the live palette. Off restores the Apple Music (phone) or Starboard (desktop) day tokens. */
-export function applyNightPalette(night: boolean): void {
-  if (night) {
-    Object.assign(colors, {
-      bg: "#000000", bg2: "#0A0000", surf: "#120000", surf2: "#140000", surf3: "#2A0000",
-      line: "#5A0000", line2: "#7A0000",
-      ink: "#FF0000", ink2: "#F00000", ink3: "#C40000",
-      pri: "#FF0000", pri2: "#FF0000", priInk: "#140000",
-      acc: "#E00000", accBg: "#1A0000",
-      err: "#FF0000", errBg: "rgba(255,0,0,0.12)", errLine: "rgba(255,0,0,0.55)",
-      warn: "#FF0000", warnBg: "rgba(255,0,0,0.10)",
-      live: "#FF0000", track: "#3A0000",
-      glass: "rgba(18,0,0,0.88)", glass2: "rgba(20,0,0,0.90)", hair: "rgba(255,0,0,0.22)",
-      hud: "rgba(0,0,0,0.72)", composer: "rgba(8,0,0,0.92)",
-      sheet: "#120000", backdrop: "rgba(0,0,0,0.72)",
-      field: "rgba(10,0,0,0.78)", fieldLine: "rgba(255,0,0,0.28)",
-      card: "#120000", muted: "#F00000", amber: "#FF0000", amberInk: "#140000", teal: "#E00000", rose: "#FF0000",
-    });
-  } else {
-    Object.assign(colors, DAY_SNAPSHOT);
-  }
+function paintChrome(): void {
   glassCard.backgroundColor = colors.glass2;
   glassCard.borderColor = colors.hair;
   glassPill.backgroundColor = colors.glass;
@@ -117,6 +100,48 @@ export function applyNightPalette(night: boolean): void {
   primaryButton.backgroundColor = colors.pri;
   primaryButton.shadowColor = colors.pri;
   primaryText.color = colors.priInk;
+  themeRevision += 1;
+}
+
+const NIGHT_LIVE = {
+  bg: "#000000", bg2: "#0A0000", surf: "#120000", surf2: "#140000", surf3: "#2A0000",
+  line: "#5A0000", line2: "#7A0000",
+  ink: "#FF0000", ink2: "#F00000", ink3: "#C40000",
+  pri: "#FF0000", pri2: "#FF0000", priInk: "#140000",
+  acc: "#E00000", accBg: "#1A0000",
+  err: "#FF0000", errBg: "rgba(255,0,0,0.12)", errLine: "rgba(255,0,0,0.55)",
+  warn: "#FF0000", warnBg: "rgba(255,0,0,0.10)",
+  live: "#FF0000", track: "#3A0000",
+  glass: "rgba(18,0,0,0.88)", glass2: "rgba(20,0,0,0.90)", hair: "rgba(255,0,0,0.22)",
+  hud: "rgba(0,0,0,0.72)", composer: "rgba(8,0,0,0.92)",
+  sheet: "#120000", backdrop: "rgba(0,0,0,0.72)",
+  field: "rgba(10,0,0,0.78)", fieldLine: "rgba(255,0,0,0.28)",
+  card: "#120000", muted: "#F00000", amber: "#FF0000", amberInk: "#140000", teal: "#E00000", rose: "#FF0000",
+};
+
+/** Swap the live palette. Off restores the Apple Music (phone) or Starboard (desktop) day tokens. */
+export function applyNightPalette(night: boolean): void {
+  if (night) {
+    currentResolved = "night";
+    Object.assign(colors, NIGHT_LIVE);
+  } else {
+    currentResolved = "dark";
+    Object.assign(colors, DAY_SNAPSHOT);
+  }
+  paintChrome();
+}
+
+/** Light / Dark / Night tokens. Night always wins; Light uses Section 8 values. */
+export function applyResolvedPalette(resolved: "light" | "dark" | "night"): void {
+  currentResolved = resolved;
+  if (resolved === "night") Object.assign(colors, NIGHT_LIVE);
+  else if (resolved === "light") Object.assign(colors, LIGHT_TOKENS);
+  else Object.assign(colors, DAY_SNAPSHOT);
+  paintChrome();
+}
+
+export function currentAppearance(): "light" | "dark" | "night" {
+  return currentResolved;
 }
 /** MOTION tokens (ms). */
 export const motion = { micro: 120, short: 200, medium: 320, long: 450, exit: 180 };

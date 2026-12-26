@@ -1,6 +1,7 @@
 // Phase 2 presentational cards. One stylesheet so a later mockup pass can restyle them together.
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { colors, font } from "../theme";
+import { themedSheet } from "../themedStyles";
 
 export const WIN_ORDER = "Most votes win. A tie uses the guide score, then the host's pick. A vetoed target cannot win.";
 export const ON_TARGET_ARCMIN = 2;
@@ -84,7 +85,7 @@ export function TermsCard({ terms, accepted, onToggle }: { terms: any; accepted?
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginTop: 10, borderWidth: 1, borderColor: colors.line },
   kicker: { color: colors.pri, fontFamily: font.b, fontSize: 11, letterSpacing: 1 },
   title: { color: colors.ink, fontFamily: font.b, fontSize: 18, marginTop: 4 },
@@ -98,4 +99,4 @@ const styles = StyleSheet.create({
   total: { color: colors.ink, fontFamily: font.b, fontSize: 18, marginTop: 6 },
   tally: { flexDirection: "row", height: 8, borderRadius: 4, overflow: "hidden", backgroundColor: colors.track, marginTop: 8 },
   check: { marginTop: 8 },
-});
+}));

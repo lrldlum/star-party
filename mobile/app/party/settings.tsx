@@ -1,7 +1,7 @@
 // Party settings. Opens from the party switcher (the party list), not a sidebar item.
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
 import { RigCompare } from "../../src/RigCompare";
@@ -14,6 +14,7 @@ import { withV5 } from "../../src/v5/withV5";
 import { isDesktopHostShell } from "../../src/hosting";
 import { SessionScheduleFields } from "../../src/SessionScheduleFields";
 import { formatStartsAt, fromLocalInput, scheduleError, sessionStartIso, toLocalInput } from "../../src/partySchedule";
+import { themedSheet } from "../../src/themedStyles";
 
 const VIS = [
   ["public", "Public", "Listed in search. Anyone can ask to join."],
@@ -147,7 +148,7 @@ function PartySettings() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent" },
   kicker: { color: colors.pri, fontFamily: font.b, fontSize: 11, letterSpacing: 1 },
   title: { color: colors.ink, fontFamily: font.b, fontSize: 28, marginTop: 4 },
@@ -163,6 +164,6 @@ const styles = StyleSheet.create({
   dotsText: { color: colors.ink, fontFamily: font.b, fontSize: 18, lineHeight: 20 },
   link: { color: colors.acc, fontFamily: font.b },
   err: { color: colors.err, marginTop: 8, fontFamily: font.r },
-});
+}));
 
 export default withV5(PartySettings, { art: "app" });

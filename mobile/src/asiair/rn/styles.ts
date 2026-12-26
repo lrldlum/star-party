@@ -1,7 +1,8 @@
 import { StyleSheet } from "react-native";
 import { colors } from "../../theme";
+import { themedSheet } from "../../themedStyles";
 
-export const styles = StyleSheet.create({
+export const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg, padding: 16 },
   kicker: { color: colors.teal, letterSpacing: 1.2, fontSize: 12, fontWeight: "700", marginTop: 8 },
   title: { color: colors.ink, fontSize: 30, fontWeight: "700", marginVertical: 6 },
@@ -26,4 +27,4 @@ export const styles = StyleSheet.create({
   ghostText: { color: colors.ink },
   note: { color: colors.teal, marginTop: 12 },
   error: { color: colors.rose, marginTop: 12 },
-});
+}));

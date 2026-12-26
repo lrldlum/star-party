@@ -4,12 +4,13 @@
 //  - Everywhere else the root dock below the Stack shows the same strip; tapping its title opens the party.
 // Safe areas (QA P2-M3): left/right insets are padded so nothing sits under the notch in landscape.
 import { usePathname, useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { colors, font } from "./theme";
 import { rootStripHidden, uploadStripModel } from "./uploadStrip";
 import { Icon } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 export function uploadBannerDockPaddingBottom(insetBottom: number): number {
   return Math.max(10, Math.round(insetBottom) + 6);
@@ -93,7 +94,7 @@ export function UploadBanner() {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   dock: { backgroundColor: colors.surf2, borderTopWidth: 1, borderTopColor: colors.line },
   strip: { backgroundColor: colors.surf2, borderBottomWidth: 1, borderBottomColor: colors.line, overflow: "hidden" },
   row: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
@@ -106,4 +107,4 @@ const st = StyleSheet.create({
   retryText: { fontSize: 12.5, fontFamily: font.b },
   track: { height: 3, backgroundColor: colors.track },
   fill: { height: 3 },
-});
+}));

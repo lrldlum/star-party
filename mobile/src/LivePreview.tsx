@@ -46,7 +46,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
   return (
     <View>
       <Pressable onPress={() => shown && setFull(true)} disabled={!shown} accessibilityRole="imagebutton" accessibilityLabel="Open the live view fullscreen" testID="live-open-fullscreen">
-      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#03060a", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }}>
+      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#000000", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }} testID="live-preview-canvas">
         <CrossfadeStackImage
           uri={uri}
           resizeMode="contain"

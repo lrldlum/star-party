@@ -1,12 +1,13 @@
 // Pick any target: type a name (M45, NGC 7000, IC 434, Pleiades...) and tap a result, take the suggestion
 // read from the ASIAIR, or enter RA / Dec by hand.
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from "react-native";
 import { searchTargets, type TargetCard, type TargetPick } from "./parties";
 import { isDesktopHostShell } from "./hosting";
 import { assetRoot, targetArtwork } from "./starboardCatalog";
 import { colors, font } from "./theme";
 import { parseRaDec } from "./coords";
+import { themedSheet } from "./themedStyles";
 
 export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target" }: {
   onPick: (t: TargetPick, label: string) => void;
@@ -96,7 +97,7 @@ export function TargetSearch({ onPick, suggestion, busy, cta = "Use this target"
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   art: { width: 144, height: 72, borderRadius: 8 },
   placeholder: { width: 144, height: 72, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.field },
   placeholderText: { fontFamily: font.r, color: colors.muted, fontSize: 12 },
@@ -112,4 +113,4 @@ const s = StyleSheet.create({
   button: { backgroundColor: colors.amber, borderRadius: 26, paddingHorizontal: 18, alignItems: "center", marginTop: 4 , minHeight: 52, justifyContent: "center", shadowColor: colors.pri, shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }},
   buttonText: { color: colors.amberInk, fontFamily: font.xb },
   error: { fontFamily: font.r, color: "#ff8a80", marginTop: 6 },
-});
+}));

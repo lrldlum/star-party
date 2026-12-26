@@ -1,7 +1,7 @@
 // Tools sheet "In this room" (07) and Library member rows: avatar · name · HOST / YOU · camera · scope · the flats
 // badge (only a missing flat warns, CDS). First 5, then "Show all N". Tap -> the member rig sheet (02).
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { api } from "./api";
 import { gearLine, type AvatarMember } from "./avatar";
 import { BortleChip } from "./BortleChip";
@@ -11,6 +11,7 @@ import { RigAvatar } from "./RigAvatar";
 import { RigSheet, type RigSheetData } from "./RigSheet";
 import { canDemote, canPromote, demoteBody, promoteBody, roleBadge } from "./cohost";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export function RoomList({ members, partyId, meId, limit = 5, testID = "room-list", isHost = false, onRoleChanged }: {
   members: AvatarMember[]; partyId: number | string; meId?: number | null; limit?: number; testID?: string;
@@ -80,7 +81,7 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   label: { color: "#C5D0DE", fontFamily: font.b, fontSize: 12, letterSpacing: 1.15, marginBottom: 6 },
   box: { borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, overflow: "hidden" },
   row: { paddingHorizontal: 14, paddingVertical: 8, minHeight: 56, borderBottomWidth: 1, borderBottomColor: colors.line },
@@ -99,4 +100,4 @@ const st = StyleSheet.create({
   muted: { color: colors.ink3, backgroundColor: colors.surf2 },
   more: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   moreText: { color: colors.acc, fontFamily: font.sb, fontSize: 15 },
-});
+}));

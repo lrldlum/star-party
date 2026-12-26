@@ -4,12 +4,13 @@
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { byFilter, downloadAllQuery, zipName, type DlItem } from "./partyFeatures";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 import { Icon, PrimaryButton, useBottomPad } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 export type DlMember = DlItem & { bytes?: number | null; photo?: any; line?: string };
 const FORMATS = [{ key: "fits", label: "FITS 32-bit", f: 1 }, { key: "tiff", label: "TIFF 16-bit", f: 0.5 }, { key: "jpeg", label: "JPEG", f: 0.04 }] as const;
@@ -110,7 +111,7 @@ export function DownloadAllSheet({ visible, onClose, stackId, server, headers, t
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   scrim: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: colors.backdrop },
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "90%", backgroundColor: colors.sheet, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderColor: colors.hair, paddingTop: 8 },
   grab: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2 },
@@ -137,4 +138,4 @@ const st = StyleSheet.create({
   moreText: { color: colors.acc, fontFamily: font.sb, fontSize: 13.5 },
   fileRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 12, marginBottom: 2 },
   file: { color: colors.ink2, fontFamily: font.m, fontSize: 12.5 },
-});
+}));
