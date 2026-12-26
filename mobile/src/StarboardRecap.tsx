@@ -1,6 +1,7 @@
 // Windows Starboard recap card after Close Party.
 import { useEffect, useRef, useState } from "react";
 import { fetchRecapObjectUrl, saveOrShareRecap } from "./recapShare";
+import { NightEmergenceExport } from "./NightEmergenceExport";
 
 export function StarboardRecap({ partyId, closed, targetName }: { partyId: string; closed: boolean; targetName?: string | null }) {
   const [uri, setUri] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export function StarboardRecap({ partyId, closed, targetName }: { partyId: strin
       </button>
       {note ? <p data-testid="party-recap-note">{note}</p> : null}
       {error ? <p role="alert" data-testid="party-recap-error">{error}</p> : null}
+      <NightEmergenceExport partyId={partyId} targetName={targetName} />
     </section>
   );
 }

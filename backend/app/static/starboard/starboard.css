@@ -656,6 +656,7 @@ a.sb-card:hover { border-color: var(--sb-primary); }
   background: var(--sb-bg);
 }
 .sb-recap .sb-button { justify-self: start; min-height: var(--sb-hit); }
+.sb-night-emergence { display: grid; gap: 8px; margin-top: 8px; }
 
 /* Keep calibration selections legible through the desktop's red-channel filter. */
 html.night [data-testid="calibration-selected-choice"] {
