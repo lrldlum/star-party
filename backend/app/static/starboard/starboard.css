@@ -983,11 +983,14 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-contrib { grid-area: contrib; padding: 0.75em 0.9em; overflow: auto; }
 .sb-concept-contrib table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
 .sb-concept-contrib th { text-align: left; color: #a8b7ca; font-weight: 600; font-size: 0.78em; padding-bottom: 0.45em; white-space: nowrap; }
-.sb-concept-contrib td { height: 2.4em; padding: 0.3em 0.5em 0.3em 0; vertical-align: middle; white-space: nowrap; }
+.sb-concept-contrib td { min-height: 2.4em; height: auto; padding: 0.45em 0.5em 0.45em 0; vertical-align: middle; white-space: nowrap; }
 .sb-rig-thumb { width: 2em; height: 2em; border-radius: 0.35em; background: #1a3440; border: 1px solid rgba(34, 211, 216, .4); display: grid; place-items: center; flex: none; overflow: hidden; }
 .sb-rig-thumb svg, .sb-rig-thumb img { width: 1.25em; height: 1.25em; object-fit: cover; }
-.sb-concept-contrib td:first-child { display: flex; gap: 0.45em; align-items: center; }
+.sb-concept-contrib td:first-child { display: flex; gap: 0.45em; align-items: flex-start; }
+.sb-contrib-who { min-width: 0; display: flex; flex-direction: column; gap: 0.1em; }
 .sb-concept-contrib small { display: block; color: #22d3d8; font-size: 12px; }
+.sb-failover-banner { margin: 0.4em 0.9em; padding: 0.55em 0.8em; border-radius: 0.5em; border: 1px solid rgba(255, 182, 110, 0.7); background: rgba(255, 182, 110, 0.12); color: #ffb66e; font-weight: 600; }
+.sb-cohost-action { display: block; margin-top: 0.25em; padding: 0; border: 0; background: none; color: #22d3d8; font: inherit; font-size: 12px; cursor: pointer; }
 .sb-concept-status { display: inline-flex; align-items: center; gap: 6px; }
 .sb-concept-status i, .sb-concept-chat header i { width: 0.55em; height: 0.55em; border-radius: 99px; background: #8ea0b5; display: inline-block; }
 .sb-status-imaging i { background: #3dd68c; } .sb-status-uploading { color: #22d3d8; }

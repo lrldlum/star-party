@@ -839,6 +839,28 @@ def _can_approve(party: Party, role: str | None) -> bool:
     return role == "co-host" and getattr(party, "cohost_can_approve", True) is not False
 
 
+def _operating_role(party: Party, member, user_id: int | None) -> str | None:
+    from .party_access import operating_role
+
+    if user_id is None:
+        return None
+    return operating_role(party, member, user_id)
+
+
+def _failover_fields(db: Session, party: Party, viewer: User | None) -> dict:
+    from .party_failover import failover_active, failover_payload, is_acting_host
+
+    payload = failover_payload(db, party, viewer)
+    acting = bool(viewer is not None and failover_active(party) and is_acting_host(party, viewer.id))
+    return {
+        "is_acting_host": acting,
+        "host_online": payload["host_online"],
+        "failover": payload,
+        "heartbeat_timeout_s": payload["timeout_s"],
+        "replica_revision": payload["replica_revision"],
+    }
+
+
 def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     from .models import PartyMember
     from .party_access import (
@@ -856,6 +878,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
     target = db.get(Target, party.target_id) if party.target_id else None
     member = party_member(db, party, viewer) if viewer is not None else None
     role = effective_role(party, member, viewer.id) if viewer is not None and (member is not None or viewer.id == party.host_user_id) else None
+    operate = _operating_role(party, member, viewer.id) if viewer is not None and role else role
     # Site coordinates and site name are for people in the party (host, co-host, members, spectators). Anonymous callers,
     # outsiders and pending requesters get none of them (QA, Dec 8 2026).
     terms = terms_payload(party)
@@ -892,9 +915,9 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "close_reason": getattr(party, "close_reason", None),
         "can_reopen": can_reopen(party),
         "ingest_selected": bool(getattr(party, "ingest_selected", False)) and party.status in OPEN,
-        "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else False,
-        "ingest_choices": ingest_choices(db, party.host_user_id) if viewer and viewer.id == party.host_user_id else [],
-        "frames_held_notice": frames_held_notice() if viewer and viewer.id == party.host_user_id else None,
+        "needs_ingest_choice": needs_ingest_choice(db, party.host_user_id) if viewer and (viewer.id == party.host_user_id or operate == "host") else False,
+        "ingest_choices": ingest_choices(db, party.host_user_id) if viewer and (viewer.id == party.host_user_id or operate == "host") else [],
+        "frames_held_notice": frames_held_notice() if viewer and (viewer.id == party.host_user_id or operate == "host") else None,
         "host": {"id": host.id, "display_name": host.display_name} if host else None,
         "is_host": bool(viewer and viewer.id == party.host_user_id),
         "nominations": cards,
@@ -926,12 +949,13 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "tie_break": terms["tie_break"],
         "session": terms["session"],
         "terms": terms,
-        "access": access_summary(db, party, with_profiles=_can_approve(party, role)),
+        "access": access_summary(db, party, with_profiles=_can_approve(party, operate)),
         "remote_control": False,
         "asiair": "read-only",
         "my_role": role,
         "my_join_status": join_status,
-        "rights": rights_for(role) if role else None,
+        "rights": rights_for(operate) if role and operate else None,
+        **_failover_fields(db, party, viewer),
         "framing": framing_state(db, party.id),
         "vetoes": veto_payload(db, party.id),
         "tally": {"ballots": ballots, "candidates": len(cards), "deadline": party.vote_closes_at.isoformat() if party.vote_closes_at else None},

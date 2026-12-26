@@ -58,6 +58,8 @@ Visibility is `public`, `invite`, or `unlisted`. Unlisted parties are left out o
 
 Roles are host, co-host, contributor, and spectator. Spectators can view and chat. They cannot upload, download, or publish. Remote control stays off. The ASIAIR stays read-only.
 
+The host can name one or more joined members as co-host (`POST /api/parties/{id}/members/{user_id}/role` with `{"role":"co-host"}`) and demote them the same way. The host stamps `POST /api/parties/{id}/heartbeat`. If that heartbeat is older than `HOST_HEARTBEAT_TIMEOUT_S` (default 45, or the party's `heartbeat_timeout_s`), a co-host can take over automatically or with `POST /api/parties/{id}/failover`. Takeover is idempotent. Co-hosts stay synced through `GET /api/parties/{id}/replica` (party state, target, calibration, stack progress, incoming frames). `POST /api/parties/{id}/replica/resume` keeps already-stacked hashes and does not ask members to rejoin. When the primary host reconnects, `POST /api/parties/{id}/handback` returns control.
+
 A vote is one row per member. Most votes win. A tie uses the scorer's guide score, then the host's pick (`VOTE_WIN_ORDER`). A vetoed candidate cannot win. Before the deadline the leader is labeled leading. After it, the same rule names the winner. The host may veto only with a reason, which is stored and posted in chat.
 
 After the vote, a framing lock records RA/Dec, reference field, rotation, an optional mosaic tile, and planned filters. It is suggested settings, versioned. Later edits are host-only and announced in chat. On target means within 2 arcminutes (`ON_TARGET_ARCMIN`).

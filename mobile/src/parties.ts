@@ -27,6 +27,7 @@ export type PartyMemberInfo = {
   id: number;
   display_name: string;
   is_host: boolean;
+  role?: string | null;
   joined_at?: string | null;
   // rig-avatars SPEC 1.5 (party_members payload): active rig with photo, calibration, last sub / shooting now
   rig?: import("./avatar").PublicRig;

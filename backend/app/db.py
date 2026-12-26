@@ -189,6 +189,15 @@ _SQLITE_COLUMNS = (
     ("parties", "ingest_selected", "INTEGER NOT NULL DEFAULT 0"),
     ("parties", "status_before_close", "VARCHAR(16)"),
     ("party_members", "filter_goals", "TEXT"),
+    # Co-host heartbeat, failover, and replica revision (Dec 2026).
+    ("parties", "host_heartbeat_at", "DATETIME"),
+    ("parties", "heartbeat_timeout_s", "INTEGER"),
+    ("parties", "acting_host_user_id", "INTEGER"),
+    ("parties", "failover_at", "DATETIME"),
+    ("parties", "failover_reason", "VARCHAR(16)"),
+    ("parties", "replica_revision", "INTEGER NOT NULL DEFAULT 0"),
+    ("parties", "replica_updated_at", "DATETIME"),
+    ("party_members", "last_heartbeat_at", "DATETIME"),
 )
 
 
@@ -202,6 +211,7 @@ POSTGRES_MIGRATIONS = (
     "005_party_status_before_close.sql",
     "006_filter_goals.sql",
     "007_rig_filter_goals.sql",
+    "008_cohost_failover.sql",
 )
 
 

@@ -48,6 +48,7 @@ export function LiveDashboard({
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
   gear, more, stackHint, calibration,
+  failoverBanner, canManageCohost, onPromote, onDemote,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -75,6 +76,10 @@ export function LiveDashboard({
   more: ReactNode;
   stackHint?: string;
   calibration?: ReactNode;
+  failoverBanner?: string | null;
+  canManageCohost?: boolean;
+  onPromote?: (memberId: string) => void;
+  onDemote?: (memberId: string) => void;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -143,6 +148,7 @@ export function LiveDashboard({
       </section>
 
       <section className="sb-concept-contrib" data-testid="dash-zone-rigs">
+        {failoverBanner ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{failoverBanner}</p> : null}
         <h3>Contributors ({loading ? "…" : view.activeCount} Active)</h3>
         {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
           <table>
@@ -150,7 +156,7 @@ export function LiveDashboard({
             <tbody>
               {view.rigs.map((rig) => (
                 <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
-                  <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
+                  <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span className="sb-contrib-who"><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : rig.cohost ? <small data-testid={`cohost-badge-${rig.memberId || rig.name}`}>Co-Host</small> : null}{canManageCohost && !rig.host && rig.memberId ? (rig.cohost ? <button type="button" className="sb-cohost-action" data-testid={`demote-${rig.memberId}`} onClick={() => onDemote?.(rig.memberId)}>Remove co-host</button> : <button type="button" className="sb-cohost-action" data-testid={`promote-${rig.memberId}`} onClick={() => onPromote?.(rig.memberId)}>Make co-host</button>) : null}</span></td>
                   <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
                   <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
                   <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>

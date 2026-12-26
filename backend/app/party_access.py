@@ -121,6 +121,13 @@ def effective_role(party: Party, member: PartyMember | None, user_id: int | None
     return "contributor"
 
 
+def operating_role(party: Party, member: PartyMember | None, user_id: int | None = None) -> str:
+    """Rights role. A co-host who took over after the primary host went offline runs as host."""
+    from .party_failover import operating_role as failover_operating_role
+
+    return failover_operating_role(party, member, user_id)
+
+
 def allows(role: str, right: str) -> bool:
     return right in RIGHTS.get(role, RIGHTS["contributor"])
 
@@ -149,7 +156,7 @@ def enforce_party_right(db: Session, party_id: int | None, user_id: int | None, 
         PartyMember.party_id == party.id, PartyMember.user_id == int(user_id)))
     if int(user_id) != party.host_user_id and not is_active_member(member):
         raise HTTPException(status_code=403, detail="Join the party before you can do that.")
-    role = effective_role(party, member, int(user_id))
+    role = operating_role(party, member, int(user_id))
     if allows(role, right):
         return
     raise HTTPException(status_code=403, detail=_RIGHT_DENIED.get(right, "Your role can't do that."))
