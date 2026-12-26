@@ -1,14 +1,20 @@
-// Sky view: a small star map centered on the party's target with every member's field of view, color-coded,
-// rotated and sized from their plate solve (or, before a solve, from mount pointing + their rig's scale).
+// Sky view: a DSS/HiPS deep-sky chart centered on the party's target with every member's field of view,
+// color-coded, rotated and sized from their plate solve or from their rig (focal length + sensor).
 // Live: polls GET /api/parties/{id}/sky every 5 s. Tap a frame for the member's rig.
-// Stars: Yale Bright Star Catalogue (V/50 via CDS/VizieR), credited on screen. Renderer is our own code.
+// Stars: Yale Bright Star Catalogue (V/50 via CDS/VizieR). Survey: DSS2 via CDS HiPS2FITS.
+// Offline or a failed survey fetch falls back to the dark starfield.
 import { useLocalSearchParams } from "expo-router";
 import { isDesktopHostShell } from "../src/hosting";
 import { StarboardSky } from "../src/StarboardSky";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Dimensions, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Dimensions, Image, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../src/api";
-import { coverageText, edges, fitView, fovLabel, frameAt, frameKey, frameTag, frameTitle, memberColors, solvedText, type SkyData, type SkyFrame, sourceText, starRadius, toScreen } from "../src/sky";
+import {
+  coverageText, edges, fitView, fovFootprints, fovLabel, frameAt, frameFootprints, frameKey, frameTag, frameTitle,
+  memberColors, overlapIntersection, overlapLabel, polygonSpans, solvedText, sourceText, starRadius, toScreen,
+  type OverlayMode, type SkyData, type SkyFrame, viewSurveyFov,
+} from "../src/sky";
+import { fetchSurveyDataUrl } from "../src/skySurvey";
 import { colors, font } from "../src/theme";
 import { withV5 } from "../src/v5/withV5";
 
@@ -25,6 +31,8 @@ function PhoneSky({ party }: { party?: string }) {
   const [data, setData] = useState<SkyData | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [mode, setMode] = useState<OverlayMode>({ fov: true, frames: true });
+  const [surveyUri, setSurveyUri] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -41,62 +49,103 @@ function PhoneSky({ party }: { party?: string }) {
   }, [load]);
 
   const view = useMemo(() => (data ? fitView(data, W, H) : null), [data]);
-  const all = data ? [...data.frames, ...data.pending] : [];
-  const color = memberColors(all.map(frameKey));
-  const chosen = all.find((f) => frameKey(f) === sel) ?? null;
+  const fovFrames = data ? fovFootprints(data) : [];
+  const shotFrames = data ? frameFootprints(data) : [];
+  const shown = [
+    ...(mode.fov ? fovFrames : []),
+    ...(mode.frames ? shotFrames : []),
+  ];
+  const all = data ? [...fovFrames, ...shotFrames] : [];
+  const color = memberColors([...new Set(all.map(frameKey))]);
+  const chosen = shown.find((f) => `${frameKey(f)}:${f.source}` === sel) ?? shown.find((f) => frameKey(f) === sel) ?? null;
+  const overlap = data?.center && shown.length >= 2
+    ? (mode.fov && data.fov_analysis?.intersection?.corners?.length && !mode.frames
+      ? data.fov_analysis.intersection
+      : overlapIntersection(shown, data.center.ra, data.center.dec))
+    : null;
+
+  useEffect(() => {
+    if (!data?.center || !view) {
+      setSurveyUri(null);
+      return undefined;
+    }
+    let stop = false;
+    const fov = viewSurveyFov(view, W, H);
+    void fetchSurveyDataUrl(data.center.ra, data.center.dec, fov, W, H, data.survey?.path).then((uri) => {
+      if (!stop) setSurveyUri(uri);
+    });
+    return () => { stop = true; };
+  }, [data?.center?.ra, data?.center?.dec, data?.survey?.path, view?.k]);
 
   function tap(e: GestureResponderEvent) {
     if (!view || !data) return;
-    const f = frameAt(view, [...data.frames, ...data.pending.filter((p) => p.corners)], [e.nativeEvent.locationX, e.nativeEvent.locationY]);
-    setSel(f ? frameKey(f) : null);
+    const f = frameAt(view, shown, [e.nativeEvent.locationX, e.nativeEvent.locationY]);
+    setSel(f ? `${frameKey(f)}:${f.source}` : null);
   }
 
   function Frame({ f }: { f: SkyFrame }) {
     if (!view || !f.corners) return null;
     const pts = f.corners.map((c) => toScreen(view, c[0], c[1]));
     const dashed = f.source !== "solved";
-    const on = sel === frameKey(f);
+    const on = sel === `${frameKey(f)}:${f.source}` || sel === frameKey(f);
     const top = pts.reduce((a, p) => (p[1] < a[1] ? p : a), pts[0]);
+    const stroke = f.source === "fov" ? 2 : on ? 3 : 2;
     return (
       <>
         {edges(pts).map((e, i) => (
-          <View key={i} pointerEvents="none" style={{ position: "absolute", left: e.x, top: e.y - (on ? 1.5 : 1), width: e.len, height: 0,
-            borderTopWidth: on ? 3 : 2, borderStyle: dashed ? "dashed" : "solid", borderColor: color[frameKey(f)], opacity: f.source === "pending" ? 0.6 : 1,
+          <View key={i} pointerEvents="none" style={{ position: "absolute", left: e.x, top: e.y - stroke / 2, width: e.len, height: 0,
+            borderTopWidth: stroke, borderStyle: dashed ? "dashed" : "solid", borderColor: color[frameKey(f)], opacity: f.source === "pending" ? 0.6 : f.source === "fov" ? 0.85 : 1,
             transform: [{ rotate: `${e.angle}deg` }] }} />
         ))}
         <Text pointerEvents="none" style={[s.tag, { left: Math.min(W - 120, Math.max(0, top[0] - 40)), top: Math.max(0, top[1] - 22), color: color[frameKey(f)] }]}>
-          {frameTag(f)}
+          {f.source === "fov" ? `${frameTag({ ...f, source: "solved" })} · FOV` : frameTag(f)}
         </Text>
       </>
     );
   }
 
+  const overlapPts = view && overlap?.corners?.length ? overlap.corners.map((c) => toScreen(view, c[0], c[1])) : [];
+
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
       <Text style={s.title}>Sky view{data ? ` · ${data.target}` : ""}</Text>
       <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : "Loading…"}</Text>
+      <View style={s.toggles}>
+        <Pressable onPress={() => setMode((m) => ({ ...m, fov: !m.fov }))} style={[s.toggle, mode.fov && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: mode.fov }} aria-pressed={mode.fov} testID="sky-toggle-fov">
+          <Text style={[s.toggleText, mode.fov && s.toggleTextOn]}>FOV</Text>
+        </Pressable>
+        <Pressable onPress={() => setMode((m) => ({ ...m, frames: !m.frames }))} style={[s.toggle, mode.frames && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: mode.frames }} aria-pressed={mode.frames} testID="sky-toggle-frames">
+          <Text style={[s.toggleText, mode.frames && s.toggleTextOn]}>Frames</Text>
+        </Pressable>
+      </View>
       <Pressable onPress={tap} style={s.map} accessibilityLabel="Sky map with each member's field of view. Tap a frame for rig details.">
+        {surveyUri ? <Image source={{ uri: surveyUri }} style={s.survey} resizeMode="cover" accessibilityIgnoresInvertColors /> : null}
         {view && data?.stars?.map((st, i) => {
           const [x, y] = toScreen(view, st.ra, st.dec);
           if (x < -5 || y < -5 || x > W + 5 || y > H + 5) return null;
           const r = starRadius(st.vmag);
           return (
-            <View key={i} pointerEvents="none" style={{ position: "absolute", left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: "#e8eef7", opacity: 0.9 }}>
+            <View key={i} pointerEvents="none" style={{ position: "absolute", left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: "#e8eef7", opacity: surveyUri ? 0.35 : 0.9 }}>
               {st.name && st.vmag < 5.5 ? <Text style={s.starName} numberOfLines={1}>{st.name}</Text> : null}
             </View>
           );
         })}
+        {overlapPts.length >= 3 ? polygonSpans(overlapPts, 2).map((span, i) => (
+          <View key={`ov-${i}`} pointerEvents="none" style={{ position: "absolute", left: span.x0, top: span.y, width: Math.max(0, span.x1 - span.x0), height: 2, backgroundColor: "rgba(255,255,255,0.22)" }} />
+        )) : null}
         {view && data ? (
           <>
             <View pointerEvents="none" style={[s.crossH, { top: view.cy, left: view.cx - 8 }]} />
             <View pointerEvents="none" style={[s.crossV, { left: view.cx, top: view.cy - 8 }]} />
-            {data.pending.map((f) => <Frame key={frameKey(f)} f={f} />)}
-            {data.frames.map((f) => <Frame key={frameKey(f)} f={f} />)}
+            {mode.fov ? fovFrames.map((f) => <Frame key={`fov-${frameKey(f)}`} f={f} />) : null}
+            {mode.frames ? shotFrames.map((f) => <Frame key={`fr-${frameKey(f)}`} f={f} />) : null}
             <Text pointerEvents="none" style={[s.compass, { right: 8, top: 6 }]}>N ↑   E ←</Text>
+            {overlap?.sq_deg ? <Text pointerEvents="none" style={s.overlapTag}>Common overlap</Text> : null}
           </>
         ) : null}
         {!data?.center ? <Text style={[s.muted, { margin: 16 }]}>Waiting for the first sub with pointing (RA/Dec) or a plate solve.</Text> : null}
       </Pressable>
+      {overlap ? <Text style={s.muted} testID="sky-overlap">{overlapLabel(overlap, new Set(shown.map(frameKey)).size)}</Text> : null}
       {chosen ? (
         <View style={[s.card, { borderColor: color[frameKey(chosen)] }]}>
           <Text style={s.name}>{frameTitle(chosen)}</Text>
@@ -106,8 +155,8 @@ function PhoneSky({ party }: { party?: string }) {
         </View>
       ) : null}
       <Text style={s.h}>Members</Text>
-      {all.map((f) => (
-        <Pressable key={frameKey(f)} style={[s.row, sel === frameKey(f) && { borderColor: color[frameKey(f)] }]} onPress={() => setSel(frameKey(f))} accessibilityRole="button">
+      {(mode.fov ? fovFrames : shotFrames).map((f) => (
+        <Pressable key={`${f.source}-${frameKey(f)}`} style={[s.row, (sel === `${frameKey(f)}:${f.source}` || sel === frameKey(f)) && { borderColor: color[frameKey(f)] }]} onPress={() => setSel(`${frameKey(f)}:${f.source}`)} accessibilityRole="button">
           <View style={[s.swatch, { backgroundColor: color[frameKey(f)] }]} />
           <View style={{ flex: 1 }}>
             <Text style={s.name}>{frameTitle(f)}</Text>
@@ -124,6 +173,7 @@ function PhoneSky({ party }: { party?: string }) {
         </>
       ) : null}
       {data?.catalog ? <Text style={s.credit}>{data.catalog}</Text> : null}
+      {data?.survey?.credit ? <Text style={s.credit}>{data.survey.credit}</Text> : surveyUri ? <Text style={s.credit}>Deep-sky background: DSS2 color via CDS HiPS2FITS.</Text> : <Text style={s.credit}>Survey image unavailable. Showing the starfield.</Text>}
       {error ? <Text style={s.err}>{error}</Text> : null}
     </ScrollView>
   );
@@ -133,12 +183,19 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
   title: { color: colors.ink, fontSize: 26, fontFamily: font.b },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
+  toggles: { flexDirection: "row", gap: 8, marginTop: 12 },
+  toggle: { minHeight: 36, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.line, justifyContent: "center" },
+  toggleOn: { borderColor: colors.acc, backgroundColor: "rgba(98,214,190,0.12)" },
+  toggleText: { color: colors.muted, fontFamily: font.b, fontSize: 13 },
+  toggleTextOn: { color: colors.ink },
   map: { width: W, height: H, backgroundColor: "#03060b", borderRadius: 14, overflow: "hidden", marginTop: 12, borderColor: colors.line, borderWidth: 1 },
+  survey: { position: "absolute", left: 0, top: 0, width: W, height: H },
   tag: { position: "absolute", fontSize: 12, fontFamily: font.b, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" },
   starName: { fontFamily: font.r, position: "absolute", left: 8, top: -4, width: 60, color: "#8aa0b8", fontSize: 10 },
   crossH: { position: "absolute", width: 16, height: 1, backgroundColor: "rgba(255,255,255,.35)" },
   crossV: { position: "absolute", width: 1, height: 16, backgroundColor: "rgba(255,255,255,.35)" },
   compass: { fontFamily: font.r, position: "absolute", color: colors.muted, fontSize: 11 },
+  overlapTag: { position: "absolute", left: 8, bottom: 8, color: "#f4f7fb", fontFamily: font.b, fontSize: 11, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: "hidden" },
   card: { backgroundColor: colors.glass2, borderWidth: 2, borderRadius: 16, padding: 14, marginTop: 12 },
   name: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
   body: { fontFamily: font.r, color: colors.ink, marginTop: 4 },

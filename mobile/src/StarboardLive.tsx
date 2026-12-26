@@ -11,7 +11,7 @@ import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
-import { frameKey, type SkyData, type SkyFrame } from "./sky";
+import { fovFootprints, frameFootprints, frameKey, overlapIntersection, type SkyData, type SkyFrame } from "./sky";
 import { scrollChatList, visibleChatBody } from "./chatDisplay";
 import { lastRejectLine, rejectionLabel, rejectionsByMember, type RejectionNotice } from "./rejectReasons";
 import { ADD_CALIBRATION_FRAMES, UNCALIBRATED_BADGE, UNCALIBRATED_EXPLAIN, showsUncalibratedBadge } from "./uncalibratedCopy";
@@ -41,6 +41,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [revision, setRevision] = useState<number | null>(null);
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
   const [showFrames, setShowFrames] = useState(false);
+  const [showFov, setShowFov] = useState(false);
   const [sky, setSky] = useState<SkyData | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -178,7 +179,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   }, [host]);
 
   useEffect(() => {
-    if (!showFrames || !partyId) return undefined;
+    if ((!showFrames && !showFov) || !partyId) return undefined;
     let stop = false;
     async function loadSky() {
       try {
@@ -189,7 +190,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     void loadSky();
     const timer = setInterval(loadSky, 8000);
     return () => { stop = true; clearInterval(timer); };
-  }, [showFrames, partyId]);
+  }, [showFrames, showFov, partyId]);
 
   useEffect(() => {
     if (!chatOpen) return undefined;
@@ -416,9 +417,12 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   };
   const view = dashboardState(telemetryForView, host ? "host" : "joiner", new Date(), { closed });
   const stale = telemetryStale(telemetry?.preview);
-  const frames = [...(sky?.frames || []), ...(sky?.pending || [])].filter((frame) => frame.corners);
-  const colors = assignColors(frames.map(frameKey));
-  const field = fieldSize(frames);
+  const frames = sky ? frameFootprints(sky) : [];
+  const fovFrames = sky ? fovFootprints(sky) : [];
+  const overlay = [...(showFov ? fovFrames : []), ...(showFrames ? frames : [])];
+  const colors = assignColors(overlay.map(frameKey));
+  const field = fieldSize(overlay.length ? overlay : frames);
+  const overlap = sky?.center && overlay.length >= 2 ? overlapIntersection(overlay.filter((frame) => !hidden.includes(frameKey(frame))), sky.center.ra, sky.center.dec) : null;
   const selectedFrame = frames.find((frame) => frameKey(frame) === selected) || null;
   const selectedStats = view.rigs.find((rig) => selectedFrame && (rig.id === selectedFrame.member || rig.name === selectedFrame.name));
   const rigOptions = unique(masters.map((row) => row.rig));
@@ -469,7 +473,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               <Link className="sb-button" href="/asiair">Add subs</Link>
               {machineHost && <button type="button" className="sb-button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
               <button type="button" className="sb-button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
-              <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+              <button type="button" className="sb-button" aria-pressed={showFov} onClick={() => setShowFov(!showFov)} data-testid="live-toggle-fov">FOV</button>
+              <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)} data-testid="live-toggle-frames">Frames</button>
             </div>
           </details>
         </div>
@@ -594,7 +599,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <Link href="/asiair">Add subs</Link>
             {machineHost && <button type="button" data-testid="live-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)}>Status</button>}
             <button type="button" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>Frame list</button>
-            <button type="button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)}>Show everyone's frames</button>
+            <button type="button" aria-pressed={showFov} onClick={() => setShowFov(!showFov)} data-testid="live-toggle-fov">FOV</button>
+            <button type="button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)} data-testid="live-toggle-frames">Frames</button>
             {party?.can_reopen ? <button type="button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
           </>}
         />
@@ -619,15 +625,25 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
                   <img src={imageUrl} alt="Live stack" data-testid="live-image" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
-                  {showFrames && field && sky?.center && (
-                    <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!showFrames}>
-                      {frames.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
+                  {(showFrames || showFov) && field && sky?.center && (
+                    <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!(showFrames || showFov)}>
+                      {overlap?.corners?.length ? (
+                        <polygon
+                          data-testid="live-overlap"
+                          points={framePixels(overlap.corners, sky.center.ra, sky.center.dec, natural.w, natural.h, field.w, field.h, 0).map((point) => point.join(",")).join(" ")}
+                          fill="rgba(255,255,255,0.22)" stroke="rgba(255,255,255,0.7)" strokeWidth={1} />
+                      ) : null}
+                      {overlay.filter((frame) => !hidden.includes(frameKey(frame))).map((frame) => {
                         const points = framePixels(frame.corners || [], sky.center!.ra, sky.center!.dec, natural.w, natural.h, field.w, field.h, 0);
+                        const tag = points[0];
                         return (
-                          <polygon key={frameKey(frame)} points={points.map((point) => point.join(",")).join(" ")}
-                            fill="transparent" stroke={colors[frameKey(frame)]} strokeWidth={selected === frameKey(frame) ? 4 : 2}
-                            strokeDasharray={frame.source === "solved" ? undefined : "6 4"}
-                            onClick={() => setSelected(frameKey(frame))} />
+                          <g key={`${frame.source}-${frameKey(frame)}`}>
+                            <polygon points={points.map((point) => point.join(",")).join(" ")}
+                              fill="transparent" stroke={colors[frameKey(frame)]} strokeWidth={selected === frameKey(frame) ? 4 : 2}
+                              strokeDasharray={frame.source === "solved" ? undefined : "6 4"}
+                              onClick={() => setSelected(frameKey(frame))} />
+                            {tag ? <text x={tag[0] + 6} y={tag[1] - 6} fill={colors[frameKey(frame)]} fontSize={14}>{frame.name || frame.member}{frame.source === "fov" ? " · FOV" : ""}</text> : null}
+                          </g>
                         );
                       })}
                     </svg>
@@ -638,9 +654,9 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           )}
           {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected{view.lastRejectReason ? ` · ${view.lastRejectReason}` : ""}</p>}
           {tab === "frames" && <RejectedPanel rows={view.rejections.length ? view.rejections : ((party?.stack?.frame_notices || []) as RejectionNotice[])} />}
-          {showFrames && listOpen && (
+          {(showFrames || showFov) && listOpen && (
             <ul className="sb-live-legend" aria-label="Member frames">
-              {frames.map((frame) => {
+              {overlay.map((frame) => {
                 const key = frameKey(frame);
                 return <li key={key}><label><input type="checkbox" checked={!hidden.includes(key)} onChange={() => setHidden(hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key])} /><span style={{ color: colors[key] }}>{frame.name || frame.member}</span></label></li>;
               })}

@@ -34,6 +34,78 @@ def fov_from_optics(pixel_um: float, width_px: int, height_px: int, focal_mm: fl
     return fov_deg(scale, width_px // binning, height_px // binning)
 
 
+def fov_from_sensor_mm(sensor_w_mm: float, sensor_h_mm: float, focal_mm: float,
+                       reducer: float = 1.0) -> tuple[float, float]:
+    """Angular FOV in degrees: 2 atan(sensor / (2 EFL)). Matches the Profile rig formula."""
+    efl = float(focal_mm) * float(reducer)
+    if efl <= 0 or sensor_w_mm <= 0 or sensor_h_mm <= 0:
+        raise ValueError("sensor size and focal length must be positive")
+    width = math.degrees(2.0 * math.atan(float(sensor_w_mm) / (2.0 * efl)))
+    height = math.degrees(2.0 * math.atan(float(sensor_h_mm) / (2.0 * efl)))
+    return width, height
+
+
+def fov_arcmin(width_deg: float, height_deg: float) -> tuple[float, float]:
+    return width_deg * 60.0, height_deg * 60.0
+
+
+def _pair(value) -> tuple[float, float] | None:
+    if not value or not isinstance(value, (list, tuple)) or len(value) < 2:
+        return None
+    try:
+        w, h = float(value[0]), float(value[1])
+    except (TypeError, ValueError):
+        return None
+    if w > 0 and h > 0 and math.isfinite(w) and math.isfinite(h):
+        return w, h
+    return None
+
+
+def rig_fov(rig: dict | None) -> tuple[float, float] | None:
+    """FOV in degrees from a member's rig snapshot: sensor mm + focal length first, then stored fov_deg,
+    then pixel size × resolution. Returns None when the rig cannot size a footprint."""
+    if not rig:
+        return None
+    sensor_w = rig.get("sensor_w_mm")
+    sensor_h = rig.get("sensor_h_mm")
+    pixel = rig.get("pixel_um")
+    width_px = rig.get("width_px")
+    height_px = rig.get("height_px")
+    if (sensor_w is None or sensor_h is None) and pixel and width_px and height_px:
+        sensor_w = float(width_px) * float(pixel) / 1000.0
+        sensor_h = float(height_px) * float(pixel) / 1000.0
+    efl = rig.get("effective_focal_mm")
+    focal = rig.get("focal_mm") or rig.get("native_focal_mm")
+    reducer = rig.get("reducer_factor")
+    if reducer is None and isinstance(rig.get("reducer"), dict):
+        reducer = rig["reducer"].get("factor")
+    if reducer is None:
+        reducer = 1.0
+    try:
+        if sensor_w and sensor_h and efl:
+            return fov_from_sensor_mm(float(sensor_w), float(sensor_h), float(efl), 1.0)
+        if sensor_w and sensor_h and focal:
+            return fov_from_sensor_mm(float(sensor_w), float(sensor_h), float(focal), float(reducer))
+    except (TypeError, ValueError):
+        pass
+    stored = _pair(rig.get("fov_deg"))
+    if stored:
+        return stored
+    scale = rig.get("image_scale_arcsec_px")
+    binned = _pair(rig.get("binned_px"))
+    if scale and binned:
+        return fov_deg(float(scale), int(binned[0]), int(binned[1]))
+    if pixel and width_px and height_px and (efl or focal):
+        binning = int(rig.get("binning") or 1)
+        fl = float(efl or focal)
+        red = 1.0 if efl else float(reducer)
+        try:
+            return fov_from_optics(float(pixel), int(width_px), int(height_px), fl, binning, red)
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+    return None
+
+
 def project(ra: float, dec: float, ra0: float, dec0: float) -> tuple[float, float]:
     """Gnomonic projection of (ra, dec) about (ra0, dec0) -> (xi east, eta north) in degrees."""
     a, d, a0, d0 = map(math.radians, (ra, dec, ra0, dec0))
@@ -156,7 +228,29 @@ def analyse(frames: list[dict], ra0: float, dec0: float, samples: int = 240) -> 
         coverage["by_count"] = {str(k): round(float((count == k).sum() * cell), 5) for k in range(1, len(polys) + 1)}
         coverage["all_members_sq_deg"] = round(float((count == len(polys)).sum() * cell), 5)
     return {"pairs": pairs, "coverage": coverage,
-            "tangent": {m: [[round(x, 5), round(y, 5)] for x, y in p] for m, p in polys.items()}}
+            "tangent": {m: [[round(x, 5), round(y, 5)] for x, y in p] for m, p in polys.items()},
+            "intersection": intersection(frames, ra0, dec0)}
+
+
+def intersection(frames: list[dict], ra0: float, dec0: float) -> dict:
+    """Common overlap of every frame that has corners, on the tangent plane at the target."""
+    polys = [[project(r, d, ra0, dec0) for r, d in f["corners"]] for f in frames if f.get("corners")]
+    empty = {"count": len(polys), "sq_deg": 0.0, "tangent": [], "corners": []}
+    if len(polys) < 2:
+        return empty
+    acc = polys[0]
+    for poly in polys[1:]:
+        acc = clip(acc, poly)
+        if len(acc) < 3:
+            return empty
+    area = polygon_area(acc)
+    corners_radec = [deproject(x, y, ra0, dec0) for x, y in acc]
+    return {
+        "count": len(polys),
+        "sq_deg": round(area, 5),
+        "tangent": [[round(x, 5), round(y, 5)] for x, y in acc],
+        "corners": [[round(ra, 6), round(dec, 6)] for ra, dec in corners_radec],
+    }
 
 
 # ---------------------------------------------------------------- background stars for the Sky view

@@ -195,3 +195,51 @@ def test_a_member_with_two_rigs_gets_two_frames(tmp_path):
     assert set(sk["hints"]) >= {"dana:1", "dana:2"}
     with pytest.raises(SessionError):
         s.post_solve("dana", *M42, 0.0, 1.29, 100, 100, rig_id=99)
+
+
+def test_fov_from_sensor_mm_and_arcmin():
+    w, h = sky.fov_from_sensor_mm(23.5, 15.7, 600)
+    aw, ah = sky.fov_arcmin(w, h)
+    assert aw == pytest.approx(134.6, abs=0.4) and ah == pytest.approx(90.0, abs=0.4)
+    w2, _ = sky.fov_from_sensor_mm(23.5, 15.7, 600, reducer=0.8)
+    assert w2 == pytest.approx(w / 0.8, rel=0.01)
+    optics = sky.fov_from_optics(3.76, 6248, 4176, 600)
+    assert optics[0] == pytest.approx(w, rel=0.01)
+
+
+def test_rig_fov_from_sensor_pixels_and_stored():
+    sensor = {"sensor_w_mm": 23.5, "sensor_h_mm": 15.7, "effective_focal_mm": 600}
+    assert sky.rig_fov(sensor)[0] == pytest.approx(sky.fov_from_sensor_mm(23.5, 15.7, 600)[0])
+    pixels = {"pixel_um": 3.76, "width_px": 6248, "height_px": 4176, "focal_mm": 600, "reducer_factor": 1.0}
+    got = sky.rig_fov(pixels)
+    assert got is not None and got[0] * 60 == pytest.approx(134.6, abs=0.5)
+    stored = {"fov_deg": [1.2, 0.8]}
+    assert sky.rig_fov(stored) == (1.2, 0.8)
+    assert sky.rig_fov(None) is None and sky.rig_fov({"name": "empty"}) is None
+
+
+def test_intersection_of_three_members():
+    a = {"member": "a", "corners": sky.corners(*M42, 0, 1.0, 1.0)}
+    b = {"member": "b", "corners": sky.corners(*M42, 0, 1.0, 1.0)}
+    c = {"member": "c", "corners": sky.corners(*M42, 0, 0.5, 0.5)}
+    hit = sky.intersection([a, b, c], *M42)
+    assert hit["count"] == 3 and hit["sq_deg"] == pytest.approx(0.25, rel=0.03)
+    assert len(hit["corners"]) >= 4
+    shifted = {"member": "d", "corners": sky.corners(M42[0] + 8, M42[1], 0, 1.0, 1.0)}
+    miss = sky.intersection([a, shifted], *M42)
+    assert miss["sq_deg"] == 0 and miss["corners"] == []
+    analysed = sky.analyse([a, c], *M42)
+    assert analysed["intersection"]["sq_deg"] == pytest.approx(0.25, rel=0.03)
+
+
+def test_pending_fov_from_sensor_without_stored_fov(tmp_path):
+    s = StackSession.create(tmp_path / "s", name="M42")
+    rig = {"rig_id": 9, "name": "Sensor rig", "sensor_w_mm": 23.5, "sensor_h_mm": 15.7,
+           "effective_focal_mm": 600, "pixel_um": 3.76, "width_px": 6248, "height_px": 4176}
+    s.join("justin", "Justin", host=True, rig=rig)
+    s.post_solve("justin", *M42, 0.0, 1.29, 6248, 4176)
+    sk = s.sky()
+    assert sk["fov"] and sk["fov"][0]["source"] == "fov"
+    assert sk["fov"][0]["width_deg"] * 60 == pytest.approx(134.6, abs=0.5)
+    assert sk["survey"]["hips"] == "CDS/P/DSS2/color" and "HiPS2FITS" in sk["survey"]["credit"]
+    assert sk["fov_analysis"]["intersection"]["count"] == 1
