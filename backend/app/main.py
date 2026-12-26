@@ -178,6 +178,9 @@ app.include_router(profile_router)
 from .version_routes import router as version_router  # noqa: E402
 
 app.include_router(version_router)
+from .update_routes import router as update_router  # noqa: E402
+
+app.include_router(update_router)
 from .onboarding_routes import router as onboarding_router  # noqa: E402
 
 app.include_router(onboarding_router)

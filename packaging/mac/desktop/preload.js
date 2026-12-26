@@ -12,4 +12,21 @@ contextBridge.exposeInMainWorld("starparty", {
   windowControl(action) {
     ipcRenderer.send("starparty-window", String(action || ""));
   },
+  checkForUpdates() {
+    return ipcRenderer.invoke("starparty-update-check");
+  },
+  applyUpdate() {
+    return ipcRenderer.invoke("starparty-update-apply");
+  },
+  getUpdateState() {
+    return ipcRenderer.invoke("starparty-update-state");
+  },
+  setUpdateSettings(patch) {
+    return ipcRenderer.invoke("starparty-update-settings", patch || {});
+  },
+  onUpdateState(cb) {
+    const fn = (_event, state) => cb(state);
+    ipcRenderer.on("starparty-update-state", fn);
+    return () => ipcRenderer.removeListener("starparty-update-state", fn);
+  },
 });

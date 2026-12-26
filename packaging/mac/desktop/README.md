@@ -4,6 +4,8 @@ This is the native Mac window app. It is the same v5 GUI, Live View and screens 
 
 Double-click **Star Party.app**. The app starts its built-in host, signs in on a private loopback listener with a per-install secret, and opens the live dashboard. Closing the window leaves Star Party in the Dock. **Command-Q** stops the host.
 
+The Mac app checks for updates on startup and from **Star Party > Check for Updates…**. Settings has the same Check for Updates control and an Auto-download & install updates toggle (default on). The zip is SHA-256 checked, staged, and swapped in place with a `.sp-previous` backup. A live stacking session is never interrupted: the banner says Restart to apply.
+
 ## Where data lives
 
 ```

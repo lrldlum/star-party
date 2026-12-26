@@ -131,13 +131,18 @@ function windowChrome() {
   };
 }
 
-function menuTemplate(appName) {
+function menuTemplate(appName, extras) {
   const name = appName || "Star Party";
+  const check = extras && extras.checkForUpdates;
   return [
     {
       label: name,
       submenu: [
         { role: "about" },
+        {
+          label: "Check for Updates…",
+          click() { if (typeof check === "function") check(); },
+        },
         { type: "separator" },
         { role: "hide" },
         { role: "hideOthers" },

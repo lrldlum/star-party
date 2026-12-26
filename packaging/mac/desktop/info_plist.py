@@ -41,6 +41,7 @@ def info_plist(version: str, build: str) -> dict[str, object]:
         "NSDesktopFolderUsageDescription": DOCUMENTS,
         "NSDownloadsFolderUsageDescription": DOCUMENTS,
         "LSApplicationCategoryType": "public.app-category.photography",
+        "NSHumanReadableCopyright": "© 2026 Polaroy Technologies LLC",
         "NSSupportsAutomaticTermination": False,
         "NSQuitAlwaysKeepsWindows": False,
     }

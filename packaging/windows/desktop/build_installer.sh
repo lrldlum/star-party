@@ -26,6 +26,10 @@ rm -rf "$OVERLAY/python/Lib/site-packages/bin" "$OVERLAY/python/Lib/site-package
 if [ ! -d node_modules/electron ]; then
   npm install --no-audit --no-fund
 fi
+rm -rf updater
+mkdir -p updater
+cp -R "$ROOT/packaging/desktop-update/." updater/
+rm -f updater/*.test.js
 rm -rf win-unpacked-stage win-unpacked
 # No --icon / win32metadata: those need Wine. The window and the shortcuts use starparty.ico directly.
 npx electron-packager . StarParty \
