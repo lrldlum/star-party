@@ -273,15 +273,26 @@ async def target_from_header(file: UploadFile = File(...)):
     from .pipeline import targets
 
     raw = await file.read(2_000_000)
-    if not raw.startswith(b"SIMPLE"):
-        raise HTTPException(status_code=400, detail="That file is not a FITS header.")
-    if len(raw) % 2880:
-        raw += b" " * (2880 - len(raw) % 2880)
+    from .engine.frameio import frame_kind, load_frame
+    kind = frame_kind(raw[:16])
+    if kind is None:
+        raise HTTPException(status_code=400, detail="That file is not a FITS, XISF, or TIFF header.")
     try:
-        header = fits.Header.fromstring(raw)
-        info = describe(header)
+        if kind == "fits":
+            padded = raw if len(raw) % 2880 == 0 else raw + b" " * (2880 - len(raw) % 2880)
+            header = fits.Header.fromstring(padded)
+            info = describe(header)
+        else:
+            rest = await file.read(128 * 1024 * 1024)
+            raw = raw + rest
+            import tempfile
+            suffix = ".xisf" if kind == "xisf" else ".tif"
+            with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+                tmp.write(raw)
+                tmp.flush()
+                _image, header, info = load_frame(tmp.name)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="Could not read a RA and Dec from that FITS header.") from exc
+        raise HTTPException(status_code=400, detail="Could not read a RA and Dec from that light-frame header.") from exc
     ra, dec = info.ra, info.dec
     if ra is None or dec is None:
         try:

@@ -32,7 +32,7 @@ CALIBRATION_ROOTS = [
     "Plan/FlatDark",
 ]
 
-FITS_EXT = re.compile(r"\.(fit|fits|fts)$", re.IGNORECASE)
+FITS_EXT = re.compile(r"\.(fit|fits|fts|xisf|tif|tiff)$", re.IGNORECASE)
 DARKFLAT_NAME = re.compile(r"^(dark[ _-]?flats?|flat[ _-]?darks?)([_ .-]|$)", re.IGNORECASE)
 DARKFLAT_DIR = re.compile(r"^(dark[ _-]?flats?|flat[ _-]?darks?)$", re.IGNORECASE)
 SKIP_SEGMENTS = {

@@ -1,11 +1,11 @@
 # Core stacking engine (`backend/app/engine`)
 
 The engine is self-contained: no database, no plate solver, no network. It
-turns FITS lights from one or many rigs into one shared master and powers the
-Star Party live stack.
+turns FITS, XISF, and 16-bit TIFF lights from one or many rigs into one shared
+master and powers the Star Party live stack.
 
 ```
-read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pixels)
+read FITS / XISF / 16-bit TIFF header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pixels)
 -> debayer (RGGB/BGGR/GRBG/GBRG) -> star detection + quality gate
 -> register to the reference (triangle asterisms, affine; phase correlation for star-poor subs)
 -> normalize (per-channel sky offset + star-flux scale) -> weight (inverse noise variance)
@@ -15,7 +15,7 @@ read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pi
 
 | Module | What it does |
 | --- | --- |
-| `fitsio.py` | ASIAIR/ZWO/NINA/MaxIm header cards: `IMAGETYP`, `EXPTIME`/`EXPOSURE`, `GAIN`, `OFFSET`, `CCD-TEMP`, `BAYERPAT` (+`XBAYROFF`/`YBAYROFF`), `FOCALLEN`, `XPIXSZ`, `XBINNING`, `RA`/`DEC` or `OBJCTRA`/`OBJCTDEC`. 16-bit BZERO files are decoded. |
+| `fitsio.py` / `frameio.py` | ASIAIR/ZWO/NINA/MaxIm header cards: `IMAGETYP`, `EXPTIME`/`EXPOSURE`, `GAIN`, `OFFSET`, `CCD-TEMP`, `BAYERPAT` (+`XBAYROFF`/`YBAYROFF`), `FOCALLEN`, `XPIXSZ`, `XBINNING`, `RA`/`DEC` or `OBJCTRA`/`OBJCTDEC`. 16-bit BZERO files are decoded. XISF FITS keywords and 16-bit TIFF ImageDescription cards are copied onto the same header. Pixel values stay linear float32 ADU. |
 | `calibration.py` | Sigma-clipped master bias/dark/flat, dark scaling by exposure when a bias exists, flat normalization per CFA cell (corrects vignetting/dust without changing white balance), hot-pixel map from the dark, and darkless cosmetic correction. |
 | `debayer.py` | Bilinear demosaic by normalized convolution (exact edges, NaN-safe). |
 | `stars.py` | `sep` detection, FWHM, eccentricity, background/noise; rejects trailed, star-starved or unresolved frames. |

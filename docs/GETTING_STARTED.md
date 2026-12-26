@@ -53,7 +53,7 @@ The phone's **Capture** tab asks for that IP and the share name. On current unit
 
 ![Capture](images/app-capture.png)
 
-Expo Go and a browser cannot open the SMB port. Use **Import FITS** there, or a development build, or the bridge:
+Expo Go and a browser cannot open the SMB port. Use **Import light frames** there (`.fit`, `.fits`, `.fts`, `.xisf`, or 16-bit `.tif`/`.tiff`), or a development build, or the bridge:
 
 ```bash
 stacktogether-bridge watch-asiair --host 192.168.1.40 --port 445

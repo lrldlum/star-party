@@ -75,6 +75,6 @@ A 32 GB eMMC is enough for a night of long subs and not enough for a night of sh
 
 - **The share asks for a password.** Try guest, blank password. ZWO's own reply on the transfer guide said there isn't a separate account; some Windows 11 machines also refuse the older SMB signing. A forum workaround is `Set-SmbClientConfiguration -RequireSecuritySignature $false` in an admin PowerShell. That is a Windows setting, not a ZWO menu. [Forum thread](https://bbs.zwoastro.com/d/14103-windows-11-cannot-connect-to-asiair-plus-smb-share).
 - **You are on the hotspot and the address is not 10.0.0.1.** The hotspot address in ZWO's guide is 10.0.0.1. On home Wi-Fi the address is whatever your router gave the ASIAIR. The transfer guide's exclamation-mark step is how you read it.
-- **The phone app says it cannot open SMB.** Expo Go and the browser cannot. Use Import FITS, a development build, or `stacktogether-bridge watch-asiair`.
+- **The phone app says it cannot open SMB.** Expo Go and the browser cannot. Use Import light frames, a development build, or `stacktogether-bridge watch-asiair`.
 - **Files are on the USB stick in the ASIAIR but not when you plug the stick into the computer.** Confirm the volume that was in use, and shut down softly before unplugging. A half-written FITS will not plate-solve.
 - **The disk is full in the app after you deleted files.** ZWO support has told people to format the stick in that case (transfer guide comments). Copy anything you still need first. Star Party will not delete it for you.

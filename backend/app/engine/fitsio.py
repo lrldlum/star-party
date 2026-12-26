@@ -172,6 +172,11 @@ def _wcs(header: fits.Header) -> dict | None:
 
 def read_header(path: str | Path) -> SubHeader:
     """Parse the header only (no pixel read; safe with BZERO-scaled 16-bit files)."""
+    with open(path, "rb") as handle:
+        magic = handle.read(16)
+    if magic.startswith(b"XISF0100") or magic[:4] in (b"II*\x00", b"MM\x00*"):
+        from .frameio import read_frame_header
+        return read_frame_header(path)
     with fits.open(path, memmap=False, lazy_load_hdus=True) as hdul:
         for hdu in hdul:
             h = hdu.header
@@ -188,8 +193,14 @@ def load_fits(path: str | Path) -> tuple[np.ndarray, fits.Header, SubHeader]:
     """Return (float32 image, raw header, parsed header).
 
     2-D data is a CFA mosaic or mono frame. 3-D (3, H, W) data is RGB and is
-    returned as (H, W, 3).
+    returned as (H, W, 3). XISF and 16-bit TIFF lights are decoded here too so
+    spool copies renamed to ``.fits`` still stack.
     """
+    with open(path, "rb") as handle:
+        magic = handle.read(16)
+    if magic.startswith(b"XISF0100") or magic[:4] in (b"II*\x00", b"MM\x00*"):
+        from .frameio import load_frame
+        return load_frame(path)
     with fits.open(path, memmap=False) as hdul:
         for hdu in hdul:
             data = getattr(hdu, "data", None)

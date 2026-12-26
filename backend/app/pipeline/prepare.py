@@ -50,12 +50,12 @@ class Prepared:
 
 
 def _load_image(path: Path) -> tuple[np.ndarray, fits.Header]:
-    with fits.open(path) as hdul:
-        for hdu in hdul:
-            if hdu.data is not None and getattr(hdu.data, "ndim", 0) >= 2:
-                data = np.array(hdu.data, dtype=np.float32)
-                return data, hdu.header
-    raise ValueError("FITS file has no image")
+    from ..engine.fitsio import load_fits
+
+    data, header, _info = load_fits(path)
+    if data is None or getattr(data, "ndim", 0) < 2:
+        raise ValueError("FITS file has no image")
+    return data, header
 
 
 def prepare_fits(path: Path, index_dir: Path) -> Prepared:

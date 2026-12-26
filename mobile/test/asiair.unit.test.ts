@@ -71,6 +71,9 @@ test("FITS header parse on the public sample (first block only)", { skip: exists
 test("ASIAIR naming rules", () => {
   assert.ok(isLightPath("Autorun/Light/M42/Light_M42_120.0s_Bin1_2600MC_gain100_20261113-221501_-10.0C_0001.fit"));
   assert.ok(isLightPath("Plan/Light/M 31/Light_M 31_300.0s_Bin1_L_gain100_20261113-221501_-10.0C_0001.fits"));
+  assert.ok(isLightPath("Autorun/Light/M42/Light_M42_0001.xisf"));
+  assert.ok(isLightPath("Autorun/Light/M42/Light_M42_0001.tif"));
+  assert.ok(isLightPath("Autorun/Light/M42/Light_M42_0001.tiff"));
   for (const p of ["Autorun/Dark/Dark_1.fit", "Autorun/Light/M42/Preview/x.fit", "Autorun/Light/M42/Stacked_M42.fit",
     "Autorun/Light/M42/master_light.fit", "Autorun/Light/M42/notes.txt", "Autorun/Flat/a.fits", "Autorun/Bias/b.fit", "Autorun/Light/M42/Light_x.jpg"]) {
     assert.equal(isLightPath(p), false, p);

@@ -60,16 +60,27 @@ test("a mocked SMB share pulls only the new light", () => {
         { path: "Autorun/Light/M13/old.fit", name: "old.fit", mtime: 1_000 },
         { path: "Autorun/Dark/Dark_1.fit", name: "Dark_1.fit", mtime: 9_000_000 },
         { path: "Autorun/Light/M13/Light_M13_30.0s_Bin1_gain100_20261204-013000_0002.fit", name: "Light_M13_30.0s_Bin1_gain100_20261204-013000_0002.fit", mtime: 5_000_000 },
+        { path: "Autorun/Light/M13/Light_M13_0003.xisf", name: "Light_M13_0003.xisf", mtime: 5_100_000 },
+        { path: "Autorun/Light/M13/Light_M13_0004.tif", name: "Light_M13_0004.tif", mtime: 5_200_000 },
       ];
     },
     read(p) {
-      assert.equal(p, "Autorun/Light/M13/Light_M13_30.0s_Bin1_gain100_20261204-013000_0002.fit");
+      assert.ok([
+        "Autorun/Light/M13/Light_M13_30.0s_Bin1_gain100_20261204-013000_0002.fit",
+        "Autorun/Light/M13/Light_M13_0003.xisf",
+        "Autorun/Light/M13/Light_M13_0004.tif",
+      ].includes(p));
       return light;
     },
   };
   const watch = { goLiveAt: 4_000_000, seen: ["Autorun/Light/M13/old.fit"] };
   const pulled = client.pullNewFrames(share, watch);
-  assert.equal(pulled.length, 1);
+  assert.equal(pulled.length, 3);
+  assert.deepEqual(pulled.map((row) => row.name), [
+    "Light_M13_30.0s_Bin1_gain100_20261204-013000_0002.fit",
+    "Light_M13_0003.xisf",
+    "Light_M13_0004.tif",
+  ]);
   assert.equal(Buffer.compare(pulled[0].bytes, light), 0);
   assert.equal(watch.seen.includes(pulled[0].path), true);
 });

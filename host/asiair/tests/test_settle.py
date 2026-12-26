@@ -80,6 +80,26 @@ def test_header_that_promises_more_than_the_size_is_not_ready():
     assert "2880" in outcome.reason
 
 
+def test_xisf_and_tiff_skip_the_fits_block_size_rule():
+    clock = SettleClock()
+
+    def ready(magic: bytes, size: int):
+        clock.t = 0
+        clock.sleeps = []
+
+        def stat():
+            return type("S", (), {"size": size, "mtime_ns": 5})()
+
+        return wait_until_stable(
+            stat, lambda: magic, polls=3, interval_s=2.0, max_wait_s=120, clock=clock, stop=lambda: False
+        )
+
+    xisf = ready(b"XISF0100" + b"\x00" * 24, 1000)
+    tiff = ready(b"II*\x00" + b"\x00" * 24, 1001)
+    assert isinstance(xisf, StableFile) and xisf.size == 1000
+    assert isinstance(tiff, StableFile) and tiff.size == 1001
+
+
 def test_a_file_that_keeps_changing_is_deferred_after_the_max_wait():
     clock = SettleClock()
     n = {"i": 0}

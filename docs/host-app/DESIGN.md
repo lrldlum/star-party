@@ -355,7 +355,7 @@ Python 3.12; dependencies pinned in `host/requirements-host.txt` (core owns; OS-
     "smb_port": null,
     "backoff_s": [1, 2, 4, 8, 16, 30, 60]
   },
-  "limits": {"max_upload_mb": 400, "allowed_ext": [".fit", ".fits", ".fts"], "member_uploads_per_min": 60, "invite_default_ttl_min": 240, "invite_max_ttl_min": 10080, "invite_default_max_uses": 10, "guest_session_days": 7},
+  "limits": {"max_upload_mb": 400, "allowed_ext": [".fit", ".fits", ".fts", ".xisf", ".tif", ".tiff"], "member_uploads_per_min": 60, "invite_default_ttl_min": 240, "invite_max_ttl_min": 10080, "invite_default_max_uses": 10, "guest_session_days": 7},
   "uploader": {"target": null, "source": "asiair", "folder": null, "status_port": null}
 }
 ```
@@ -404,7 +404,7 @@ tunnel-header/`Host` checks of 3.3. "Public" = no auth, rate limited **per invit
 returns `{"token", "offset", "size"}` (offset > 0 = resume); then `PUT .../stream/{token}` with header `Upload-Offset: <offset>` and a body chunk
 (chunk size 4 MiB; 409 with `{"offset": n}` means continue from n); then `POST .../complete`. A second upload with the same
 `upload_id` is folded into one sub by the server. Limits on the host: size 1 B..`limits.max_upload_mb`
-(413), first block must be a FITS header `SIMPLE  =` (415), extension in `limits.allowed_ext` (415), disk cap (507, below).
+(413), first bytes must be a FITS (`SIMPLE  =`), XISF (`XISF0100`), or TIFF header (415), extension in `limits.allowed_ext` (415), disk cap (507, below).
 
 HostStatus (`GET /host/api/status`):
 ```json
@@ -449,7 +449,7 @@ HostStatus (`GET /host/api/status`):
 
 For a candidate file (path is share-relative with `/`; the header is read with a read-only open of the first 5,760 bytes = 2 FITS blocks, before the full pull):
 
-1. **Never a frame (skip, header ignored):** extension not `.fit/.fits/.fts`; name starts with `.`; any path segment (case-insensitive) in `{preview, previews, stack, stacked, master, masters}` or the name starts with `preview`, `stacked`, `stack_`, `master`. (Derived products, not captures. Same as `names.ts` SKIP rules.)
+1. **Never a frame (skip, header ignored):** extension not `.fit/.fits/.fts/.xisf/.tif/.tiff`; name starts with `.`; any path segment (case-insensitive) in `{preview, previews, stack, stacked, master, masters}` or the name starts with `preview`, `stacked`, `stack_`, `master`. (Derived products, not captures. Same as `names.ts` SKIP rules.)
 2. **Header decides when it is recognized.** `IMAGETYP` (or `FRAME`) case-insensitive, trimmed: starts with `light` -> light; `dark flat`/`flat dark` -> darkflat; `dark` -> dark; `flat` -> flat; `bias` or `offset` -> bias; starts with `master` -> skip; anything else (`Snapshot`, `Preview`, empty, missing, unreadable header) -> not recognized, go to 3.
 3. **Fallback = the folder and name rules** of `mobile/src/asiair/names.ts` (`isLightPath`, `calibrationKindOf`), which are a superset of `bridge/.../watch.py:is_light_name`: skip folders `dark, darks, flat, flats, bias, biases, darkflat(s), flatdark(s), dark flats, flat darks`; skip name prefixes `dark, flat, bias, darkflat, flatdark`; everything else with a FITS extension is a light.
 4. **Conflict (header says light, folder or name says calibration, or the reverse): the header wins.** Record `type_conflict` once per file in the log and the status `steps`. A conflict never causes a delete or any write to the ASIAIR.
@@ -460,10 +460,10 @@ For a candidate file (path is share-relative with `/`; the header is read with a
 
 A file is pulled only when ALL hold, checked by polling its `stat` (read-only):
 - size > 0 and **size and mtime identical on `settle_polls` = 3 consecutive observations spaced `settle_interval_s` = 2.0 s apart** (i.e. unchanged across a 4 s window; counters reset on any change);
-- size is a whole number of 2,880-byte FITS blocks;
+- for FITS, size is a whole number of 2,880-byte FITS blocks (XISF and TIFF skip this check);
 - when the header parses, size equals what the header promises (NAXIS x BITPIX/8, padded to 2,880) (`mobile/src/asiair/fits.ts:expectedFitsSize`);
 - after the copy, the local size equals the remote size and the remote `stat` is unchanged (else discard the spool file and retry next scan).
-Note: a frame is still partial until **3 polls 2.0 s apart** show the same size and mtime, `size % 2880 == 0`, and (when the header parses) the size equals the header-promised size.
+Note: a frame is still partial until **3 polls 2.0 s apart** show the same size and mtime, `size % 2880 == 0` for FITS (XISF and TIFF skip the block-size check), and (when the header parses) the size equals the header-promised size.
 If it is still changing after `settle_max_wait_s` = 120 s it is deferred (status says "still being written") and checked again on the next scan (`scan_interval_s` = 12 s). Baseline: at the first connect of a party, frames already on the share with `mtime < connect_time - backfill_minutes (10 min)` are recorded as `baseline` (never pulled); newer ones are pulled. Resume after a link drop re-reads the partial spool file from the byte already held when remote size+mtime are unchanged, else starts over.
 
 ### 3.11 Disk cap and disk-full behaviour (exact)

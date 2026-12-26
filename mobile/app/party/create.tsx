@@ -178,7 +178,7 @@ function CreateParty() {
               <span><strong>{item.name}</strong><small>{[item.type, item.constellation, `RA ${item.ra.toFixed(2)}°`, `Dec ${item.dec.toFixed(2)}°`].filter(Boolean).join(" · ")}</small></span>
             </label>)}
           </fieldset>}
-          <label>Plate-solved sub<input type="file" accept=".fits,.fit,.fts,application/octet-stream" data-testid="target-from-sub"
+          <label>Plate-solved sub<input type="file" accept=".fits,.fit,.fts,.xisf,.tif,.tiff,application/octet-stream" data-testid="target-from-sub"
             onChange={(event) => { const file = event.target.files?.[0]; if (file) void useSolvedFile(file); }} /></label>
           <p>If the catalog does not have it, type a name plus RA and Dec. A plate-solved sub fills those from its header. No preview photo means the catalog has no illustration for that object.</p>
           <label>Catalog name or custom target name<input value={manual} maxLength={120} onChange={(event) => { setPicked(null); setManual(event.target.value); }} /></label>

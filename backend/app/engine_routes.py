@@ -416,16 +416,39 @@ def _reject_not_fits(head: bytes, filename: str | None) -> None:
         raise HTTPException(415, f"{filename or 'file'} is not a FITS file (no FITS header); send the .fit/.fits from the ASIAIR")
 
 
+def _reject_not_light(head: bytes, filename: str | None) -> None:
+    """Lights may be FITS, XISF, or 16-bit TIFF. Calibration uploads stay FITS-only."""
+    from .engine.frameio import LIGHT_FORMAT_HELP, frame_kind
+
+    if frame_kind(head) is None:
+        raise HTTPException(
+            415,
+            f"{filename or 'file'} is not a light frame (no FITS, XISF, or TIFF header); {LIGHT_FORMAT_HELP}",
+        )
+
+
 def _reject_truncated(path: Path, filename: str | None):
     """Never parse (or stack) a partial copy: 422 with the real reason instead of a decoder error."""
+    from .engine.frameio import bayer_problem, frame_kind, validate_light_file
+
     with open(path, "rb") as fh:
         head = fh.read(2880 * 36)
-    _reject_not_fits(head, filename)
-    # QA e8cd59c P3: an invalid Bayer pattern was accepted silently (and stacked wrong). Refuse it before the 202.
-    m = re.search(rb"BAYERPAT= *'([^']*)'", head[:2880 * 36])
-    if m and m.group(1).strip().upper() not in (b"", b"RGGB", b"BGGR", b"GRBG", b"GBRG"):
-        raise HTTPException(422, f"{filename or 'file'}: unknown Bayer pattern {m.group(1).decode('latin-1').strip()!r} (RGGB, BGGR, GRBG or GBRG)")
-    why = truncation_problem(head, path.stat().st_size, filename or "sub")
+    _reject_not_light(head, filename)
+    kind = frame_kind(head)
+    if kind == "fits":
+        # QA e8cd59c P3: an invalid Bayer pattern was accepted silently (and stacked wrong). Refuse it before the 202.
+        m = re.search(rb"BAYERPAT= *'([^']*)'", head[:2880 * 36])
+        if m and m.group(1).strip().upper() not in (b"", b"RGGB", b"BGGR", b"GRBG", b"GBRG"):
+            raise HTTPException(422, f"{filename or 'file'}: unknown Bayer pattern {m.group(1).decode('latin-1').strip()!r} (RGGB, BGGR, GRBG or GBRG)")
+        why = truncation_problem(head, path.stat().st_size, filename or "sub")
+        if why:
+            raise HTTPException(422, why)
+        return
+    try:
+        _image, header, _info = validate_light_file(path, filename)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    why = bayer_problem(header, filename)
     if why:
         raise HTTPException(422, why)
 

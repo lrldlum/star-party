@@ -34,6 +34,9 @@ def test_fits_header_on_the_public_sample():
 def test_asiair_naming_rules():
     assert is_light_path("Autorun/Light/M42/Light_M42_120.0s_Bin1_2600MC_gain100_20261113-221501_-10.0C_0001.fit")
     assert is_light_path("Plan/Light/M 31/Light_M 31_300.0s_Bin1_L_gain100_20261113-221501_-10.0C_0001.fits")
+    assert is_light_path("Autorun/Light/M42/Light_M42_120.0s_Bin1_2600MC_gain100_20261113-221501_-10.0C_0001.xisf")
+    assert is_light_path("Autorun/Light/M42/Light_M42_0001.tif")
+    assert is_light_path("Autorun/Light/M42/Light_M42_0001.tiff")
     for path in [
         "Autorun/Dark/Dark_1.fit",
         "Autorun/Light/M42/Preview/x.fit",

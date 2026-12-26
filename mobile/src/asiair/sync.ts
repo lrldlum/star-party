@@ -134,7 +134,8 @@ export class AsiairSync {
     const prev = this.store.get(subKey(sub));
     if (prev?.state === "done" && prev.size === sub.size && prev.mtime === sub.mtime) return "already";
     if (sub.size <= 0) return "growing";
-    if ((this.o.requireFitsBlocks ?? true) && sub.size % FITS_BLOCK !== 0) return "growing";
+    const fitsBlocks = (this.o.requireFitsBlocks ?? true) && !/\.(xisf|tif|tiff)$/i.test(sub.name || sub.path || "");
+    if (fitsBlocks && sub.size % FITS_BLOCK !== 0) return "growing";
     if (prev && prev.seenSize === sub.size && prev.seenMtime === sub.mtime && prev.seenAt < this.now()) return "stable";
     return "maybe";
   }
