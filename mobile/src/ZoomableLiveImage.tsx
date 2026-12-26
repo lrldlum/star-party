@@ -24,6 +24,8 @@ import { FullscreenLive } from "./FullscreenLive";
 import { ProgressiveTileLayer } from "./ProgressiveTileLayer";
 import { livePreviewUri } from "./progressiveTiles";
 import { useProgressivePreview } from "./useProgressivePreview";
+import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
+import { stackIdFrom } from "./liveAnnotations";
 import { activityLines } from "./asiair/job";
 import { useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
@@ -71,6 +73,8 @@ export function ZoomableLiveImage({
 }: Props) {
   const s = useAsiair();
   const { night, inspectColor, canvasTinted } = useNightMode();
+  const [showLabels, toggleLabels] = useLiveLabels(false);
+  const annotationStackId = stackIdFrom(stack);
   const uri = livePreviewUri(stack, server);
   const fullUri = stack?.full_url ? server + stack.full_url : null;
   const fullCurrent = fullIsCurrent(stack?.full_subs, stack?.preview_subs);
@@ -313,6 +317,7 @@ export function ZoomableLiveImage({
                 <ProgressiveTileLayer meta={progressive.meta} wanted={progressive.wanted} tiles={progressive.tiles}
                   revision={progressive.revision} width={cover.w} height={cover.h} />
               ) : null}
+              <LiveAnnotationsOverlay stackId={annotationStackId} enabled={showLabels} night={night} width={cover.w} height={cover.h} version={version} />
             </Animated.View>
           </View>
         </GestureDetector>
@@ -349,6 +354,7 @@ export function ZoomableLiveImage({
             </Pressable>
           ) : null}
           {statusLine ? <Text style={styles.pillText} testID="watching-live">{statusLine}</Text> : <View style={{ flex: 1 }} pointerEvents="none" />}
+          <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={night} compact />
           <CanvasTintToggle />
           <View>
             <Animated.View pointerEvents={zoomed ? "none" : "auto"} style={fitOnly}>
@@ -365,7 +371,7 @@ export function ZoomableLiveImage({
       ) : null}
 
       <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent}
-        tileMeta={stack?.tiles ?? null} server={server} />
+        tileMeta={stack?.tiles ?? null} server={server} stackId={annotationStackId} />
     </View>
   );
 }

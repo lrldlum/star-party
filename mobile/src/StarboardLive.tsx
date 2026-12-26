@@ -12,6 +12,7 @@ import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { demoteBody, failoverBanner, promoteBody } from "./cohost";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { LiveMorePanel } from "./LiveMorePanel";
+import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
 import { chatAfterResize, chatDefaultOpen } from "./dashboardLayout";
 import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
@@ -55,6 +56,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
   const [showFrames, setShowFrames] = useState(false);
   const [showFov, setShowFov] = useState(false);
+  const [showLabels, toggleLabels] = useLiveLabels(false);
   function openOverlay(kind: "fov" | "frames") {
     setTab("frames");
     if (kind === "fov") setShowFov(true);
@@ -600,6 +602,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             ))}
             <button type="button" className="sb-button" aria-pressed={!processed} onClick={() => setProcessed(false)}>Raw</button>
             <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
+            <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={nightOn} compact />
           </div> : null}
           <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
           <LiveMorePanel>
@@ -785,6 +788,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {imageUrl ? (
                 <div className="sb-live-transform" style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}>
                   <img src={imageUrl} alt="Live stack" data-testid="live-image" onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })} />
+                  <LiveAnnotationsOverlay stackId={stackId} enabled={showLabels} night={nightOn} width={natural.w} height={natural.h} version={revision} />
                   {(showFrames || showFov) && field && sky?.center && (
                     <svg viewBox={`0 0 ${natural.w} ${natural.h}`} className="sb-live-overlay" aria-hidden={!(showFrames || showFov)}>
                       {overlap?.corners?.length ? (
