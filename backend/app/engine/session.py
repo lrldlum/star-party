@@ -1214,6 +1214,9 @@ class StackSession:
             "upload_id": (upload_id or "")[:128] or None,  # the phone's id for this upload: a retry is matched by it too
         }
         t0 = time.time()
+        t_ingest0 = t0
+        t_align0 = None
+        ingest_ms = align_ms = 0.0
         try:
             data, header, info = load_fits(path)
             # A recovered light can omit IMAGETYP. The type comes in as metadata so the
@@ -1313,6 +1316,8 @@ class StackSession:
                         rec["warnings"].append(decision.reason)
             elif quality_override:
                 rec["quality_override"] = True
+            ingest_ms = (time.time() - t_ingest0) * 1000.0
+            t_align0 = time.time()
             ref = self.m["reference"]
             if ref is None:
                 transform = Transform.identity()
@@ -1413,7 +1418,12 @@ class StackSession:
             rec["status"], rec["reason"] = "failed", str(exc)
             return self._store_sub(rec)
         finally:
+            if ingest_ms <= 0:
+                ingest_ms = (time.time() - t_ingest0) * 1000.0
+            align_ms = (time.time() - t_align0) * 1000.0 if t_align0 is not None else 0.0
             rec["process_s"] = round(time.time() - t0, 3)
+            rec["ingest_ms"] = round(ingest_ms, 3)
+            rec["align_ms"] = round(align_ms, 3)
         guard = None
         if rec["status"] == "accepted":
             # Raw retention (plan step 12): every accepted light's raw is kept until 1 day after the party ends
@@ -1448,8 +1458,22 @@ class StackSession:
             # accumulator here so the later full master is not a from-scratch restack.
             # Mobile Host preview-only stacks skip the fold to keep RAM down.
             self._fold_accumulator(sid)
+        t_acc0 = time.time()
         if integrate_now:
             self.integrate_after(sid)
+        accumulate_ms = (time.time() - t_acc0) * 1000.0
+        preview_ms = float(((self.m.get("live_preview") or {}).get("seconds") or 0.0) * 1000.0)
+        total_ms = (time.time() - t0) * 1000.0
+        if self.m["subs"].get(sid, {}).get("status") == "accepted":
+            prior = self.m.get("last_sub_timing") or {}
+            self._record_sub_timing(
+                sid,
+                ingest_ms=float(self.m["subs"][sid].get("ingest_ms") or ingest_ms),
+                align_ms=float(self.m["subs"][sid].get("align_ms") or align_ms),
+                accumulate_ms=float(prior.get("accumulate_ms") or accumulate_ms),
+                preview_ms=float(prior.get("preview_ms") or preview_ms),
+                total_ms=total_ms,
+            )
         return self.m["subs"][sid]
 
     # ------------------------------------------------------------ leaderboard
@@ -1705,6 +1729,9 @@ class StackSession:
                                                               if ((self.m["calibration"].get(member_id) or {}).get(rig) or {}).get(k))}
                 self._event("calib_progress", member=member_id, rig=rig, phase="restack", done=0, total=len(channels),
                             version=self.m.get("version"))
+            with self._locked():
+                self.m["live_acc_epoch"] = self._live_epoch() + 1
+            self._drop_live_accumulators()
             for ch in sorted(channels):
                 self.integrate(channel=ch)
         if out["recalibrated"]:
@@ -1777,7 +1804,7 @@ class StackSession:
             self.m["reference"]["recalibrated_at"] = _now()
 
     def integrate_after(self, sid: str) -> dict | None:
-        """Fold an accepted sub into the live stack (full restack while small, else the running mean)."""
+        """Fold an accepted sub into the live stack. Ordinary lights never trigger a full restack."""
         sub = self.m["subs"].get(sid)
         if not sub or sub["status"] != "accepted":
             return None
@@ -1789,16 +1816,38 @@ class StackSession:
         except Exception:
             log.exception("synthetic calibration skipped for %s/%s", sub.get("member"), sub.get("rig"))
         channel = self._channel(sub)
+        t_acc0 = time.perf_counter()
         if self._defer_full_products():
             self._fold_accumulator(sid)
-            return self.live_preview(publish=True)
+            accumulate_ms = (time.perf_counter() - t_acc0) * 1000.0
+            t_prev0 = time.perf_counter()
+            preview = self.live_preview(publish=True)
+            preview_ms = (time.perf_counter() - t_prev0) * 1000.0
+            self._record_sub_timing(
+                sid,
+                ingest_ms=float(sub.get("ingest_ms") or 0.0),
+                align_ms=float(sub.get("align_ms") or 0.0),
+                accumulate_ms=accumulate_ms,
+                preview_ms=preview_ms,
+                total_ms=accumulate_ms + preview_ms,
+            )
+            return preview
         if party_accumulator_enabled():
-            return self.integrate(channel=channel)
-        n = len(self.accepted_ids(channel))
-        live = LiveParams.from_dict(self.m["live"])
-        if n <= live.full_restack_limit or n % max(1, live.full_restack_every) == 0:
-            return self.integrate(channel=channel)
-        return self.live_update(sid)
+            # Party contributions are already incremental per member; a full pixel restack is not required.
+            result = self.integrate(channel=channel)
+        else:
+            result = self.live_update(sid)
+        accumulate_ms = (time.perf_counter() - t_acc0) * 1000.0
+        preview_ms = float(((self.m.get("live_preview") or {}).get("seconds") or 0.0) * 1000.0)
+        self._record_sub_timing(
+            sid,
+            ingest_ms=float(sub.get("ingest_ms") or 0.0),
+            align_ms=float(sub.get("align_ms") or 0.0),
+            accumulate_ms=accumulate_ms,
+            preview_ms=preview_ms,
+            total_ms=accumulate_ms + preview_ms,
+        )
+        return result
 
     # ------------------------------------------------------------ sky view (FOV of each member's rig)
     @staticmethod
@@ -2321,6 +2370,7 @@ class StackSession:
         outputs = {}
         if primary in images:
             self._running = None
+            self._drop_live_accumulators()
             write_npy_atomic(self.root / "outputs" / "master_linear.npy", images[primary])
             if self.m["live"].get("write_outputs", True):
                 outputs = self._write_outputs(images[primary])
@@ -2350,27 +2400,120 @@ class StackSession:
     def _live_state_path(self) -> Path:
         return self.root / "cache" / "live_running.npz"
 
+    def _full_running_path(self, channel: str) -> Path:
+        return self.root / "cache" / f"live_full_running-{channel}.npz"
+
+    def _dark_sky_running_path(self) -> Path:
+        return self.root / "cache" / "live_dark_sky_running.npz"
+
+    def _live_epoch(self) -> int:
+        try:
+            return int(self.m.get("live_acc_epoch") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _cache_stamp(self, sid: str) -> list[int]:
+        """mtime stamps for a cached sub. Uses stat() only: never opens prior pixel files."""
+        big = self._cache_path(sid)
+        small = self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy"
+        try:
+            big_ns = int(big.stat().st_mtime_ns)
+        except OSError:
+            big_ns = 0
+        try:
+            small_ns = int(small.stat().st_mtime_ns)
+        except OSError:
+            small_ns = 0
+        return [big_ns, small_ns]
+
+    def _drop_live_accumulators(self) -> None:
+        """Forget running sums after a calibration rebuild, rebase, or explicit full integrate."""
+        from .live_accumulator import drop_resident, invalidate
+
+        drop_resident(self.root / "cache")
+        try:
+            invalidate(self.root / "cache")
+        except OSError:
+            pass
+        for path in (
+            self._live_state_path(),
+            self._dark_sky_running_path(),
+            self.root / "cache" / "live_dark_sky_full.npz",
+            *self.root.joinpath("cache").glob("live_full_running-*.npz"),
+        ):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self._running = None
+
+    def _record_sub_timing(self, sid: str, *, ingest_ms: float, align_ms: float, accumulate_ms: float,
+                           preview_ms: float, total_ms: float) -> dict:
+        payload = {
+            "sub": sid,
+            "subs": len(self.accepted_ids()),
+            "ingest_ms": round(float(ingest_ms), 3),
+            "align_ms": round(float(align_ms), 3),
+            "accumulate_ms": round(float(accumulate_ms), 3),
+            "preview_ms": round(float(preview_ms), 3),
+            "total_ms": round(float(total_ms), 3),
+            "at": _now(),
+        }
+        with self._locked():
+            self.m["last_sub_timing"] = payload
+            rec = self.m["subs"].get(sid)
+            if rec is not None:
+                rec["timing"] = {k: payload[k] for k in (
+                    "ingest_ms", "align_ms", "accumulate_ms", "preview_ms", "total_ms")}
+        log.info(
+            "sub update sid=%s subs=%d ingest_ms=%.2f align_ms=%.2f accumulate_ms=%.2f preview_ms=%.2f total_ms=%.2f",
+            sid, payload["subs"], payload["ingest_ms"], payload["align_ms"],
+            payload["accumulate_ms"], payload["preview_ms"], payload["total_ms"],
+        )
+        return payload
+
+    def _load_running_npz(self, path: Path) -> tuple[RunningStack, dict] | None:
+        try:
+            with np.load(path, allow_pickle=False) as z:
+                meta = json.loads(str(z["meta"]))
+                st = RunningStack(tuple(z["sum_w"].shape))
+                st.sum_w = np.asarray(z["sum_w"]).copy()
+                st.sum_wx = np.asarray(z["sum_wx"]).copy()
+                st.sum_wxx = np.asarray(z["sum_wxx"]).copy()
+                st.count = int(meta["count"])
+                return st, meta
+        except (FileNotFoundError, KeyError, ValueError, OSError):
+            return None
+
+    def _save_running_npz(self, path: Path, st: RunningStack, meta: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp.npz")
+        with open(tmp, "wb") as fh:
+            np.savez(fh, sum_w=st.sum_w, sum_wx=st.sum_wx, sum_wxx=st.sum_wxx, meta=json.dumps(meta))
+            fh.flush()
+            os.fsync(fh.fileno())
+        _replace(tmp, path)
+
+    def _stamps_match(self, ids: list[str], stored: dict) -> bool:
+        for sid in ids:
+            if list(stored.get(sid) or []) != self._cache_stamp(sid):
+                return False
+        return True
+
     def _live_running(self, primary: str, ids: list[str]) -> tuple[RunningStack, list[str], str]:
         """The Live view's running sums, brought up to date with ``ids``: new lights are folded in (O(1) each);
         anything else (a light recalibrated, removed or rejected, another primary channel) rebuilds them."""
-        sig = {i: self._small_sig(i) for i in ids}
-        st, mode = None, "fold"
-        try:
-            # Close the zip before os.replace. Leaving it open makes the next replace raise
-            # PermissionError on Windows, so the running stack (and then the preview) stops at frame 1.
-            with np.load(self._live_state_path(), allow_pickle=False) as z:
-                meta = json.loads(str(z["meta"]))
-                have = meta["ids"]
-                if meta.get("running_version") == LIVE_RUNNING_VERSION and meta["channel"] == primary and \
-                        meta["edge"] == self._preview_edge() and set(have) <= set(ids) and \
-                        all(meta["sig"].get(i) == sig[i] for i in have):
-                    st = RunningStack(tuple(z["sum_w"].shape))
-                    st.sum_w = np.asarray(z["sum_w"]).copy()
-                    st.sum_wx = np.asarray(z["sum_wx"]).copy()
-                    st.sum_wxx = np.asarray(z["sum_wxx"]).copy()
-                    st.count = int(meta["count"])
-        except (FileNotFoundError, KeyError, ValueError, OSError):
-            st = None
+        st, mode, have = None, "fold", []
+        loaded = self._load_running_npz(self._live_state_path())
+        if loaded is not None:
+            cand, meta = loaded
+            have = [str(i) for i in (meta.get("ids") or [])]
+            if meta.get("running_version") == LIVE_RUNNING_VERSION and meta["channel"] == primary and \
+                    meta["edge"] == self._preview_edge() and int(meta.get("epoch") or 0) == self._live_epoch() and \
+                    set(have) <= set(ids) and self._stamps_match(have, meta.get("sig") or {}):
+                st = cand
+            else:
+                st, have = None, []
         if st is None:
             have, mode = [], "rebuild"
         new = [i for i in ids if i not in set(have)]
@@ -2378,15 +2521,20 @@ class StackSession:
             if st is None:
                 st = RunningStack(self._small_cache(new[0]).shape)
             for i in new:
+                # Only the new lights are opened. Prior preview caches stay on disk.
                 st.add(np.asarray(self._small_cache(i), dtype=np.float64), self.m["subs"][i]["weight"])
             have = have + new
-            tmp = self._live_state_path().with_suffix(".tmp.npz")
-            with open(tmp, "wb") as fh:
-                np.savez(fh, sum_w=st.sum_w, sum_wx=st.sum_wx, sum_wxx=st.sum_wxx,
-                         meta=json.dumps({"ids": have, "sig": {i: sig[i] for i in have}, "count": st.count,
-                                          "channel": primary, "edge": self._preview_edge(),
-                                          "running_version": LIVE_RUNNING_VERSION}))
-            _replace(tmp, self._live_state_path())
+            stamps = {i: self._cache_stamp(i) for i in have}
+            # After folding, refresh stamps for the newly written small caches only.
+            for i in new:
+                stamps[i] = self._cache_stamp(i)
+            self._save_running_npz(self._live_state_path(), st, {
+                "ids": have, "sig": stamps, "count": st.count, "channel": primary,
+                "edge": self._preview_edge(), "running_version": LIVE_RUNNING_VERSION,
+                "epoch": self._live_epoch(),
+            })
+        if st is None:
+            st = RunningStack((1, 1, 3))
         return st, have, mode
 
     def _small_sig(self, sid: str) -> int:
@@ -2529,33 +2677,141 @@ class StackSession:
         if party_accumulator_enabled():
             return self.integrate(channel=channel)
         primary = self.primary_channel()
-        if channel != primary:
-            return self.integrate(channel=channel)
-        if self._running is None:
-            ids = [i for i in self.accepted_ids(primary) if i != sid]
-            shape = tuple(self.m["reference"]["shape"]) + (3,)
-            self._running = RunningStack(shape)
-            for i in ids:
-                self._running.add(np.load(self._cache_path(i)), self.m["subs"][i]["weight"])
-        frame = np.load(self._cache_path(sid))
-        frac = self._running.add(frame, self.m["subs"][sid]["weight"])
-        image = self._running.mean()
-        write_npy_atomic(self.root / "outputs" / "master_linear.npy", image)
-        folder = self._channel_dir(primary)
+        ids = self.accepted_ids(channel)
+        path = self._full_running_path(channel)
+        loaded = self._load_running_npz(path)
+        st, have, mode = None, [], "fold"
+        if loaded is not None:
+            cand, meta = loaded
+            have = [str(i) for i in (meta.get("ids") or [])]
+            if meta.get("running_version") == LIVE_RUNNING_VERSION and meta.get("channel") == channel and \
+                    int(meta.get("epoch") or 0) == self._live_epoch() and set(have) <= set(ids) and \
+                    self._stamps_match(have, meta.get("sig") or {}):
+                st = cand
+            else:
+                have = []
+        if st is None:
+            have, mode = [], "rebuild"
+        new = [i for i in ids if i not in set(have)]
+        if sid not in new and sid in have and st is not None:
+            new = []
+        if new:
+            if st is None:
+                shape = tuple(np.load(self._cache_path(new[0]), mmap_mode="r").shape)
+                st = RunningStack(shape)
+            for i in new:
+                # mmap the new cache only; prior subs stay unread.
+                frame = np.load(self._cache_path(i), mmap_mode="r")
+                st.add(np.asarray(frame, dtype=np.float64), self.m["subs"][i]["weight"])
+                del frame
+            have = have + [i for i in new if i not in have]
+            self._save_running_npz(path, st, {
+                "ids": have, "sig": {i: self._cache_stamp(i) for i in have}, "count": st.count,
+                "channel": channel, "running_version": LIVE_RUNNING_VERSION, "epoch": self._live_epoch(),
+            })
+        if st is None:
+            raise SessionError("no accepted subs to integrate", 409)
+        if channel == primary:
+            self._running = st
+        image = st.mean()
+        if channel != COLOR and channel != OTHER and image.ndim == 3:
+            image_ch = np.ascontiguousarray(image[..., 0])
+        else:
+            image_ch = image
+        if channel == primary:
+            write_npy_atomic(self.root / "outputs" / "master_linear.npy", image)
+        folder = self._channel_dir(channel)
         folder.mkdir(parents=True, exist_ok=True)
-        write_npy_atomic(folder / "master_linear.npy",
-                         image if primary in (COLOR, OTHER) else np.ascontiguousarray(image[..., 0]))
+        write_npy_atomic(folder / "master_linear.npy", image_ch)
         with self._locked():
-            self.m["subs"][sid]["rejected_pixel_fraction"] = round(frac, 5)
+            self.m["subs"][sid]["rejected_pixel_fraction"] = self.m["subs"][sid].get("rejected_pixel_fraction")
+            self.m["subs"][sid]["integrated"] = True
             self.m["version"] += 1
-            ids = self.accepted_ids(primary)
-            cm = self.m.setdefault("channel_masters", {}).setdefault(primary, {"coverage_max": 0})
+            cm = self.m.setdefault("channel_masters", {}).setdefault(channel, {"coverage_max": 0})
             cm.update(at=_now(), subs=len(ids),
                       exposure_s=float(sum((self.m["subs"][i]["header"] or {}).get("exptime", 0) for i in ids)))
-            self.m["last_integration"] = {"at": _now(), "subs": self._running.count, "mode": "running",
-                                          "version": self.m["version"], "channel": primary}
-        outputs = self._write_outputs(image)
+            self.m["last_integration"] = {"at": _now(), "subs": st.count, "mode": "running",
+                                          "version": self.m["version"], "channel": channel,
+                                          "fold": mode}
+        outputs = {}
+        write_outputs = bool(self.m["live"].get("write_outputs", True))
+        if channel == primary and write_outputs:
+            outputs = self._write_outputs(image)
+        elif channel == primary:
+            self.write_preview(image)
+        if write_outputs:
+            write_master_fits(folder / "master.fits", image_ch, meta=self._meta(channel))
+            display, _ = apply_stretch(preview_source(image_ch), StretchParams.from_dict(self.m["stretch"]))
+            write_jpeg(folder / "preview.jpg", display, max_edge=1600)
+        dark = self._write_dark_sky_incremental()
+        if dark:
+            outputs = {**outputs, "dark_sky": dark}
         return {**self.m["last_integration"], "outputs": outputs}
+
+    def _write_dark_sky_incremental(self) -> dict | None:
+        """Fold the newest lights into a full-resolution dark-sky running mean and publish it."""
+        ids = self.accepted_ids(self.primary_channel())
+        if not ids:
+            return None
+        weights = self._sub_dark_sky_weights(ids)
+        path = self.root / "cache" / "live_dark_sky_full.npz"
+        loaded = self._load_running_npz(path)
+        st, have, frozen = None, [], None
+        if loaded is not None:
+            cand, meta = loaded
+            have = [str(i) for i in (meta.get("ids") or [])]
+            frozen = meta.get("frozen_weights")
+            if meta.get("running_version") == LIVE_RUNNING_VERSION and \
+                    int(meta.get("epoch") or 0) == self._live_epoch() and set(have) <= set(ids) and \
+                    self._stamps_match(have, meta.get("sig") or {}):
+                st = cand
+            else:
+                st, have = None, []
+        if len(ids) >= 3 and isinstance(frozen, dict) and st is not None:
+            weights = {sid: float(frozen.get(sid, weights.get(sid, 0.0))) for sid in ids}
+        new = [i for i in ids if i not in set(have)]
+        if st is None:
+            have, new = [], list(ids)
+        if new:
+            if st is None:
+                st = RunningStack(tuple(np.load(self._cache_path(new[0]), mmap_mode="r").shape))
+            for i in new:
+                frame = np.load(self._cache_path(i), mmap_mode="r")
+                st.add(np.asarray(frame, dtype=np.float64), float(weights.get(i) or 0.0))
+                del frame
+            have = have + [i for i in new if i not in have]
+            freeze = dict(frozen or {})
+            if len(have) >= 3 and not freeze:
+                freeze = {sid: float(weights.get(sid) or 0.0) for sid in have}
+            elif freeze:
+                for sid in new:
+                    freeze[sid] = float(weights.get(sid) or 0.0)
+            self._save_running_npz(path, st, {
+                "ids": have, "sig": {i: self._cache_stamp(i) for i in have}, "count": st.count,
+                "running_version": LIVE_RUNNING_VERSION, "epoch": self._live_epoch(),
+                "frozen_weights": freeze or None,
+            })
+        if st is None:
+            return None
+        image = st.mean()
+        folder = self._dark_sky_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        write_npy_atomic(folder / "master_linear.npy", image)
+        paths = {"npy": str(folder / "master_linear.npy")}
+        if self.m["live"].get("write_outputs", True):
+            meta = self._meta(self.primary_channel())
+            meta["history"] = list(meta.get("history") or []) + [
+                "Dark-sky weighted master: standard weights times inverse sky background and SNR.",
+            ]
+            paths["fits"] = str(write_master_fits(folder / "master.fits", image, meta=meta))
+            display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+            paths["preview"] = str(write_jpeg(folder / "preview.jpg", display, max_edge=1600))
+        with self._locked():
+            self.m["dark_sky"] = {
+                "at": _now(), "subs": len(ids), "version": self.m["version"],
+                "weights": {sid: float(weights.get(sid) or 0.0) for sid in ids},
+            }
+        return paths
 
     # ------------------------------------------------------------ per-filter masters
     def channel_master(self, channel: str) -> np.ndarray:
@@ -3286,12 +3542,54 @@ class StackSession:
         return paths
 
     def _write_dark_sky_live_preview(self, ids: list[str]) -> None:
-        """Preview-size dark-sky stack for the live compare toggle. Standard preview.png is unchanged."""
+        """Preview-size dark-sky stack for the live compare toggle. Standard preview.png is unchanged.
+
+        After three lights the sky/SNR reference medians freeze so a new sub folds in O(1)
+        without rescaling every previous contribution.
+        """
         if not ids:
             return
         weights = self._sub_dark_sky_weights(ids)
-        params = IntegrationParams.from_dict(self.m["integration"])
-        image = integrate([self._small_cache(i) for i in ids], [weights[i] for i in ids], params).image
+        loaded = self._load_running_npz(self._dark_sky_running_path())
+        st, have, frozen = None, [], None
+        if loaded is not None:
+            cand, meta = loaded
+            have = [str(i) for i in (meta.get("ids") or [])]
+            frozen = meta.get("frozen_weights")
+            if meta.get("running_version") == LIVE_RUNNING_VERSION and \
+                    int(meta.get("epoch") or 0) == self._live_epoch() and set(have) <= set(ids) and \
+                    self._stamps_match(have, meta.get("sig") or {}):
+                st = cand
+            else:
+                st, have = None, []
+        if len(ids) >= 3 and isinstance(frozen, dict) and st is not None:
+            weights = {sid: float(frozen.get(sid, weights.get(sid, 0.0))) for sid in ids}
+            for sid in ids:
+                if sid not in frozen:
+                    weights[sid] = float(self._sub_dark_sky_weights([sid]).get(sid) or weights.get(sid) or 0.0)
+        new = [i for i in ids if i not in set(have)]
+        if st is None:
+            have, new = [], list(ids)
+        if new:
+            if st is None:
+                st = RunningStack(self._small_cache(new[0]).shape)
+            for i in new:
+                st.add(np.asarray(self._small_cache(i), dtype=np.float64), float(weights.get(i) or 0.0))
+            have = have + [i for i in new if i not in have]
+            freeze = dict(frozen or {})
+            if len(have) >= 3 and not freeze:
+                freeze = {sid: float(weights.get(sid) or 0.0) for sid in have}
+            elif freeze:
+                for sid in new:
+                    freeze[sid] = float(weights.get(sid) or 0.0)
+            self._save_running_npz(self._dark_sky_running_path(), st, {
+                "ids": have, "sig": {i: self._cache_stamp(i) for i in have}, "count": st.count,
+                "running_version": LIVE_RUNNING_VERSION, "epoch": self._live_epoch(),
+                "frozen_weights": freeze or None,
+            })
+        image = st.mean() if st is not None else integrate(
+            [self._small_cache(i) for i in ids], [weights[i] for i in ids],
+            IntegrationParams.from_dict(self.m["integration"])).image
         live, _ = live_autostretch(preview_source(image))
         folder = self._dark_sky_dir()
         folder.mkdir(parents=True, exist_ok=True)
@@ -3377,6 +3675,8 @@ class StackSession:
             "reference": {k: v for k, v in (self.m["reference"] or {}).items() if k != "stars"} or None,
             "integration": self.m["integration"], "stretch": self.m["stretch"], "live": self.m["live"],
             "last_integration": self.m["last_integration"], "last_render": self.m.get("last_render"),
+            "last_sub_timing": self.m.get("last_sub_timing"),
+            "live_preview": self.m.get("live_preview"),
             "members": list(self.m["members"].values()), "contributions": self.contributions(),
             "stack_weights": self.stack_weight_rows(),
             "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
