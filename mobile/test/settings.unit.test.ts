@@ -2,8 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { parseCoord } from "../src/settingsCoords";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
+
+test("parseCoord rejects blank strings and non-decimal forms such as 0x10", () => {
+  assert.deepEqual(parseCoord("", -90, 90), { error: "Enter both latitude and longitude." });
+  assert.deepEqual(parseCoord("   ", -90, 90), { error: "Enter both latitude and longitude." });
+  assert.deepEqual(parseCoord("0x10", -90, 90), { error: "Use a plain decimal number." });
+  assert.deepEqual(parseCoord("0x10", -180, 180), { error: "Use a plain decimal number." });
+  assert.deepEqual(parseCoord("12.5", -90, 90), { value: 12.5 });
+  assert.deepEqual(parseCoord("-45.25", -180, 180), { value: -45.25 });
+  assert.deepEqual(parseCoord("0", -90, 90), { value: 0 });
+});
 
 test("desktop Settings is a left-aligned Starboard page with the existing actions", () => {
   const settings = fs.readFileSync(path.join(HERE, "../src/StarboardSettings.tsx"), "utf8");
@@ -38,6 +49,11 @@ test("phone Settings replaces the Profile redirect and stays reachable from More
   assert.match(phone, /Save location/);
   assert.match(phone, /Sign Out/);
   assert.match(phone, /Advanced/);
+  assert.match(phone, /parseCoord/);
+  assert.match(phone, /numbers-and-punctuation/);
+  assert.match(phone, /accessibilityRole="switch"/);
+  assert.match(phone, /\/profile\/rig/);
+  assert.equal(phone.includes('href="/fields"'), false);
   assert.match(more, /href: "\/settings"/);
   assert.match(more, /label: "Settings"/);
 });

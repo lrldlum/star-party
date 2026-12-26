@@ -51,8 +51,8 @@ def test_settings_sources_keep_existing_actions_and_sections():
         "Account & Profile",
         "Observing Location",
         "Host & Connection / Rig Settings",
-        "Stacking & Display Preferences",
-        "App & About / Sign Out",
+        "Display Preferences",
+        "Session & Sign Out",
         "Advanced",
         "Host dashboard",
         "Tonight",
@@ -69,7 +69,10 @@ def test_settings_sources_keep_existing_actions_and_sections():
     assert "StarboardSettings" in route
     assert '=== "desktop"' in route
     assert "settings-save-location" in phone
+    assert "parseCoord" in phone
+    assert 'href="/fields"' not in phone
     assert "/settings" in (ROOT / "mobile" / "src" / "PhoneTabBar.tsx").read_text()
+    assert ".sb-page .sb-settings-alert" in CSS.read_text()
 
 
 @pytest.fixture()

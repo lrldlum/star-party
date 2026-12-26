@@ -2,6 +2,7 @@ import { Link, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, setToken } from "./api";
+import { parseCoord } from "./settingsCoords";
 
 type MeUser = {
   display_name?: string;
@@ -22,14 +23,6 @@ function useNightMode() {
     return () => observer.disconnect();
   }, []);
   return night;
-}
-
-function parseCoord(value: string, min: number, max: number): { error: string } | { value: number } {
-  const trimmed = value.trim();
-  if (!trimmed) return { error: "Enter both latitude and longitude." };
-  const next = Number(trimmed);
-  if (!Number.isFinite(next) || next < min || next > max) return { error: `Use a number from ${min} to ${max}.` };
-  return { value: next };
 }
 
 export function StarboardSettings() {
@@ -131,9 +124,9 @@ export function StarboardSettings() {
           <p>Used for sky forecasts and nearby parties. Only you see these coordinates.</p>
           <form className="sb-settings-form" onSubmit={saveLocation}>
             <label htmlFor="sb-settings-lat">Latitude</label>
-            <input id="sb-settings-lat" data-testid="settings-latitude" inputMode="decimal" autoComplete="off" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="e.g. 40.7" />
+            <input id="sb-settings-lat" data-testid="settings-latitude" inputMode="decimal" autoComplete="off" value={lat} onChange={(e) => { setLat(e.target.value); setLocationStatus(""); }} placeholder="e.g. 40.7" />
             <label htmlFor="sb-settings-lon">Longitude</label>
-            <input id="sb-settings-lon" data-testid="settings-longitude" inputMode="decimal" autoComplete="off" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="e.g. -74.0" />
+            <input id="sb-settings-lon" data-testid="settings-longitude" inputMode="decimal" autoComplete="off" value={lon} onChange={(e) => { setLon(e.target.value); setLocationStatus(""); }} placeholder="e.g. -74.0" />
             <div className="sb-settings-actions">
               <button className="sb-button sb-primary" data-testid="settings-save-location" disabled={savingLocation}>{savingLocation ? "Saving…" : "Save location"}</button>
               {locationStatus ? <span className="sb-settings-saved" role="status" data-testid="settings-location-saved">{locationStatus}</span> : null}
@@ -153,7 +146,7 @@ export function StarboardSettings() {
         </section>
 
         <section className="sb-settings-card" aria-labelledby="sb-settings-display" data-testid="settings-display">
-          <h2 id="sb-settings-display">Stacking & Display Preferences</h2>
+          <h2 id="sb-settings-display">Display Preferences</h2>
           <p>Red night mode keeps the desktop window dark-adapted. Full color stays the default.</p>
           <div className="sb-settings-row">
             <div>
@@ -178,7 +171,7 @@ export function StarboardSettings() {
         </section>
 
         <section className="sb-settings-card" aria-labelledby="sb-settings-about" data-testid="settings-about">
-          <h2 id="sb-settings-about">App & About / Sign Out</h2>
+          <h2 id="sb-settings-about">Session & Sign Out</h2>
           <p>Star Party desktop shell. Sign out ends this session on this computer.</p>
           <dl className="sb-settings-meta">
             <div><dt>Sky class</dt><dd>{user?.bortle != null ? `Bortle ${user.bortle}` : "Not set"}</dd></div>

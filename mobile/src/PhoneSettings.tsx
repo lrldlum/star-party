@@ -2,6 +2,7 @@ import { Link, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, ApiError, getServer, isSameOriginWeb, setServer, setToken } from "./api";
+import { parseCoord } from "./settingsCoords";
 import { colors, font } from "./theme";
 import { withV5 } from "./v5/withV5";
 
@@ -65,14 +66,12 @@ function PhoneSettings() {
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   async function saveLocation() {
-    const latitude = Number(lat);
-    const longitude = Number(lon);
-    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-      setLocationNote("Check latitude and longitude.");
-      return;
-    }
+    const latitude = parseCoord(lat, -90, 90);
+    const longitude = parseCoord(lon, -180, 180);
+    if ("error" in latitude) { setLocationNote(latitude.error); return; }
+    if ("error" in longitude) { setLocationNote(longitude.error); return; }
     try {
-      await api("/api/me/location", { method: "PUT", body: JSON.stringify({ latitude, longitude }) });
+      await api("/api/me/location", { method: "PUT", body: JSON.stringify({ latitude: latitude.value, longitude: longitude.value }) });
       setLocationNote("Saved");
       await load();
     } catch (failure) {
@@ -110,9 +109,9 @@ function PhoneSettings() {
         <Text style={s.kicker}>OBSERVING LOCATION</Text>
         <Text style={s.muted}>Used for sky forecasts and nearby parties. Only you see these coordinates.</Text>
         <Text style={s.label}>Latitude</Text>
-        <TextInput style={s.input} value={lat} onChangeText={setLat} keyboardType="decimal-pad" placeholder="e.g. 40.7" placeholderTextColor={colors.ink3} testID="settings-latitude" />
+        <TextInput style={s.input} value={lat} onChangeText={(value) => { setLat(value); setLocationNote(""); }} keyboardType="numbers-and-punctuation" placeholder="e.g. 40.7" placeholderTextColor={colors.ink3} testID="settings-latitude" />
         <Text style={s.label}>Longitude</Text>
-        <TextInput style={s.input} value={lon} onChangeText={setLon} keyboardType="decimal-pad" placeholder="e.g. -74.0" placeholderTextColor={colors.ink3} testID="settings-longitude" />
+        <TextInput style={s.input} value={lon} onChangeText={(value) => { setLon(value); setLocationNote(""); }} keyboardType="numbers-and-punctuation" placeholder="e.g. -74.0" placeholderTextColor={colors.ink3} testID="settings-longitude" />
         <Pressable style={s.primary} onPress={() => void saveLocation()} testID="settings-save-location">
           <Text style={s.primaryText}>Save location</Text>
         </Pressable>
@@ -122,7 +121,7 @@ function PhoneSettings() {
       <View style={s.card} testID="settings-host">
         <Text style={s.kicker}>HOST & CONNECTION / RIG SETTINGS</Text>
         <Text style={s.muted}>Rigs, ASIAIR pairing, and the server this app talks to.</Text>
-        <Link href="/profile" asChild>
+        <Link href="/profile/rig" asChild>
           <Pressable style={s.button}><Text style={s.buttonText}>Rig settings</Text></Pressable>
         </Link>
         <Link href="/asiair" asChild>
@@ -141,19 +140,24 @@ function PhoneSettings() {
       </View>
 
       <View style={s.card} testID="settings-display">
-        <Text style={s.kicker}>STACKING & DISPLAY PREFERENCES</Text>
+        <Text style={s.kicker}>DISPLAY PREFERENCES</Text>
         {canNight ? (
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={s.name}>Red night mode</Text>
               <Text style={s.muted}>Keeps the screen dark-adapted. Full color stays the default.</Text>
             </View>
-            <Switch
-              testID="settings-night-mode"
-              value={night}
-              onValueChange={(next) => { applyNight(next); setNight(next); }}
-              trackColor={{ false: colors.line, true: colors.pri }}
-            />
+            <View style={s.switchHit}>
+              <Switch
+                testID="settings-night-mode"
+                value={night}
+                onValueChange={(next) => { applyNight(next); setNight(next); }}
+                trackColor={{ false: colors.line, true: colors.pri }}
+                accessibilityRole="switch"
+                accessibilityLabel="Red night mode"
+                accessibilityState={{ checked: night }}
+              />
+            </View>
           </View>
         ) : <Text style={s.muted}>Display stays in the Star Party dark theme on this phone.</Text>}
       </View>
@@ -163,11 +167,10 @@ function PhoneSettings() {
         <Link href="/(tabs)/tonight" asChild><Pressable style={s.button}><Text style={s.buttonText}>Tonight</Text></Pressable></Link>
         <Link href="/sky" asChild><Pressable style={s.button}><Text style={s.buttonText}>Sky</Text></Pressable></Link>
         <Link href="/sky-checker" asChild><Pressable style={s.button}><Text style={s.buttonText}>Bortle / Sky Checker</Text></Pressable></Link>
-        <Link href="/fields" asChild><Pressable style={s.button}><Text style={s.buttonText}>Fields</Text></Pressable></Link>
       </View>
 
       <View style={s.card} testID="settings-about">
-        <Text style={s.kicker}>APP & ABOUT / SIGN OUT</Text>
+        <Text style={s.kicker}>SESSION & SIGN OUT</Text>
         <Text style={s.muted}>{user?.bortle != null ? `Sky class · Bortle ${user.bortle}` : "Sky class is not set yet."}</Text>
         <Pressable style={s.button} onPress={() => void signOut()} testID="settings-sign-out">
           <Text style={s.buttonText}>Sign Out</Text>
@@ -204,6 +207,7 @@ const s = StyleSheet.create({
   primary: { minHeight: 44, borderRadius: 12, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", marginTop: 12 },
   primaryText: { color: colors.priInk, fontFamily: font.b, fontSize: 15 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4 },
+  switchHit: { minWidth: 44, minHeight: 28, alignItems: "center", justifyContent: "center" },
   advanced: { minHeight: 44, marginTop: 16, alignItems: "flex-start", justifyContent: "center" },
   ok: { color: colors.acc, fontFamily: font.sb, marginTop: 8 },
   err: { color: colors.err, fontFamily: font.r, marginTop: 8 },

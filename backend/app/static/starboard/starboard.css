@@ -292,7 +292,7 @@ a.sb-card:hover { border-color: var(--sb-primary); }
 }
 .sb-settings-row p { margin-top: 4px; font-size: 14px; }
 .sb-settings-saved { color: var(--sb-success); font-weight: 650; }
-.sb-settings-alert { color: var(--sb-danger); margin-top: 8px; }
+.sb-page .sb-settings-alert { color: var(--sb-danger); margin-top: 8px; }
 .sb-settings-advanced {
   width: 100%;
   margin: 16px 0 0;
