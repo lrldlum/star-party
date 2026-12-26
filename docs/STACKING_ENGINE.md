@@ -23,7 +23,7 @@ read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pi
 | `integrate.py` | Normalization, winsorized / sigma clipping with a noise floor, weighted mean, chunked over rows to bound memory, per-frame rejected-pixel fraction; `RunningStack` for cheap incremental updates. |
 | `stretch.py` | Applied stretch (see below). |
 | `outputs.py` | Linear FITS with `NCOMBINE`, `EXPTIME`, per-contributor `CONTRnn` cards and HISTORY; 16-bit TIFF (tifffile), 16-bit RGB PNG (written directly; Pillow cannot), JPEG, preview PNG. |
-| `session.py` | `StackSession`: live multi-member stack, contributions, leave policy, stored stretch. |
+| `session.py` | `StackSession`: live multi-member stack, contributions, leave policy, stored stretch. Live quality weights compare FWHM in arcseconds when each frame's pixel scale is known. |
 | `synth.py` | Synthetic OSC star fields, rigs, darks, bias and flats for tests and demos. |
 
 ## Leave policy (decided Nov 14 2026)

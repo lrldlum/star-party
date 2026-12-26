@@ -48,7 +48,9 @@ from app.config import party_accumulator_enabled
 from . import heavy
 from .preempt import check as preempt_check
 from .party_stack import PartyStack
-from .quality_weights import FrameMetrics, quality_weight
+from .quality_weights import (
+    FrameMetrics, native_fwhm_px, pixel_scale_arcsec, quality_weight_breakdown,
+)
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
@@ -68,6 +70,21 @@ from .stars import assess, detect_stars, luminance
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
 log = logging.getLogger(__name__)
+
+
+def _aggregate_breakdown(subs: list[dict]) -> dict | None:
+    """Weight-averaged noise, sharpness and overlap for one contributor."""
+    rows = [s.get("weight_breakdown") for s in subs if isinstance(s.get("weight_breakdown"), dict)]
+    if not rows:
+        return None
+    weights = [float(s.get("stack_weight") or 0.0) for s in subs if isinstance(s.get("weight_breakdown"), dict)]
+    total = sum(weights) or float(len(rows))
+    out = {}
+    for key in ("noise", "sharpness", "overlap"):
+        out[key] = round(sum(float(row.get(key) or 0.0) * (w or 1.0) for row, w in zip(rows, weights)) / total, 4)
+    units = {row.get("fwhm_unit") for row in rows if row.get("fwhm_unit")}
+    out["fwhm_unit"] = units.pop() if len(units) == 1 else "mixed"
+    return out
 
 # Set when a live preview has been written and the manifest has live_preview. Tests wait on this
 # instead of sleeping until last_render moves (integrate() bumps that too).
@@ -1855,6 +1872,11 @@ class StackSession:
                 except Exception:
                     log.exception("rating sub %s failed", rec.get("id"))
             self.m["subs"][rec["id"]] = rec
+            if rec.get("status") == "accepted":
+                try:
+                    self.refresh_stack_weights()
+                except Exception:
+                    log.exception("stack weight refresh failed for %s", rec.get("id"))
             self._event("sub", member=rec["member"], sub=rec["id"], status=rec["status"], reason=rec["reason"])
         return rec
 
@@ -1886,34 +1908,111 @@ class StackSession:
     def _channel_dir(self, channel: str) -> Path:
         return self.root / "outputs" / "channels" / channel
 
-    @staticmethod
-    def _party_metrics(sub: dict, *, reference: bool = False) -> FrameMetrics:
+    def _bin_factor(self) -> int:
+        try:
+            return max(1, int((self.m.get("live") or {}).get("bin_factor", 1) or 1))
+        except (TypeError, ValueError):
+            return 1
+
+    def _party_metrics(self, sub: dict, *, reference: bool = False) -> FrameMetrics:
         quality = sub.get("quality") or {}
-        has_stars = bool(quality.get("star_count"))
+        fwhm = native_fwhm_px(sub, bin_factor=self._bin_factor())
+        has_stars = bool(quality.get("star_count") or fwhm)
+        ecc = quality.get("eccentricity")
+        if ecc is None:
+            ecc = (sub.get("psf") or {}).get("ecc")
         return FrameMetrics(
             sub.get("noise_ref_units", quality.get("noise", float("nan"))),
-            quality.get("fwhm_px") if has_stars else None,
-            quality.get("eccentricity") if has_stars else None,
+            fwhm if has_stars else None,
+            ecc if has_stars else None,
             (1.0 if reference else sub.get("star_ratio")) if has_stars else None,
         )
 
-    def _party_weights(self, channel: str, ids: list[str]) -> dict[str, float]:
+    def _reference_sub(self, channel: str) -> dict | None:
         subs = self.m["subs"]
-        if (self.m.get("integration") or {}).get("weighting", "noise") != "noise":
-            return {sid: subs[sid]["weight"] for sid in ids}
         ref = self.m.get("reference") or {}
         if channel != (ref.get("channel") or COLOR):
-            ref = (self.m.get("channel_refs") or {}).get(channel) or {}
-        ref_sub = subs.get(ref.get("sub"))
+            ref = (self.m.get("channel_refs") or {}).get(channel) or ref
+        return subs.get(ref.get("sub"))
+
+    def _party_weight_breakdowns(self, channel: str, ids: list[str]) -> dict[str, dict]:
+        subs = self.m["subs"]
+        weighting = (self.m.get("integration") or {}).get("weighting", "noise")
+        if weighting != "noise":
+            return {
+                sid: {
+                    "weight": float(subs[sid].get("weight") or 1.0),
+                    "noise": 1.0, "sharpness": 1.0,
+                    "overlap": float(subs[sid].get("overlap", 1.0) or 0.0),
+                    "roundness": 1.0, "transparency": 1.0,
+                    "fwhm_unit": "px", "fwhm": None, "pixel_scale": None,
+                }
+                for sid in ids
+            }
+        ref_sub = self._reference_sub(channel)
         if not ref_sub:
-            return {sid: subs[sid]["weight"] for sid in ids}
+            return {
+                sid: {
+                    "weight": float(subs[sid].get("weight") or 1.0),
+                    "noise": 1.0, "sharpness": 1.0,
+                    "overlap": float(subs[sid].get("overlap", 1.0) or 0.0),
+                    "roundness": 1.0, "transparency": 1.0,
+                    "fwhm_unit": "px", "fwhm": None, "pixel_scale": None,
+                }
+                for sid in ids
+            }
         # Keep using the normalization reference when its owner leaves. The
         # reference metadata remains available independently of its pixels.
         reference = self._party_metrics(ref_sub, reference=True)
-        return {
-            sid: quality_weight(self._party_metrics(subs[sid]), reference, coverage=subs[sid].get("overlap", 1.0))
-            for sid in ids
-        }
+        ref_scale, _ = pixel_scale_arcsec(ref_sub)
+        out = {}
+        for sid in ids:
+            sub = subs[sid]
+            scale, _ = pixel_scale_arcsec(sub)
+            breakdown = quality_weight_breakdown(
+                self._party_metrics(sub), reference,
+                coverage=sub.get("overlap", 1.0),
+                pixel_scale=scale, reference_scale=ref_scale,
+            )
+            out[sid] = breakdown.to_dict()
+        return out
+
+    def _party_weights(self, channel: str, ids: list[str]) -> dict[str, float]:
+        return {sid: float(row["weight"]) for sid, row in self._party_weight_breakdowns(channel, ids).items()}
+
+    def refresh_stack_weights(self) -> dict[str, dict]:
+        """Persist each accepted sub's stack weight, breakdown, and share of the stack."""
+        accepted = [sid for sid, sub in self.m["subs"].items() if sub.get("status") == "accepted"]
+        by_channel: dict[str, list[str]] = {}
+        for sid in accepted:
+            by_channel.setdefault(self._channel(self.m["subs"][sid]), []).append(sid)
+        persisted: dict[str, dict] = {}
+        for channel, ids in by_channel.items():
+            rows = self._party_weight_breakdowns(channel, ids)
+            total = sum(float(row["weight"]) for row in rows.values()) or 1.0
+            for sid, row in rows.items():
+                share = 100.0 * float(row["weight"]) / total
+                payload = {
+                    "stack_weight": float(row["weight"]),
+                    "stack_weight_pct": round(share, 4),
+                    "weight_breakdown": {
+                        "noise": row["noise"],
+                        "sharpness": row["sharpness"],
+                        "overlap": row["overlap"],
+                        "roundness": row["roundness"],
+                        "transparency": row["transparency"],
+                        "fwhm_unit": row["fwhm_unit"],
+                        "fwhm": row["fwhm"],
+                        "pixel_scale": row["pixel_scale"],
+                    },
+                }
+                self.m["subs"][sid].update(payload)
+                persisted[sid] = payload
+        for sid, sub in self.m["subs"].items():
+            if sub.get("status") != "accepted":
+                for key in ("stack_weight", "stack_weight_pct", "weight_breakdown"):
+                    sub.pop(key, None)
+        return persisted
 
     def _party_channel(self, channel: str, ids: list[str], *, preview: bool = False,
                        render: bool = True) -> tuple[np.ndarray, int] | None:
@@ -2526,8 +2625,9 @@ class StackSession:
         ids = self.accepted_ids(channel)
         contrib = []
         party_enabled = party_accumulator_enabled()
+        self.refresh_stack_weights()
         weights = (self._party_weights(channel, ids) if party_enabled
-                   else {sid: self.m["subs"][sid]["weight"] for sid in ids})
+                   else {sid: float(self.m["subs"][sid].get("stack_weight") or self.m["subs"][sid]["weight"]) for sid in ids})
         total_weight = sum(weights.values()) or 1.0
         for c in self.contributions():
             mine = [i for i in ids if self.m["subs"][i]["member"] == c["member"]]
@@ -2886,9 +2986,30 @@ class StackSession:
             raise SessionError("no master for this member and filter yet", 404)
         return arr
 
+    def stack_weight_rows(self) -> list[dict]:
+        """Accepted subs with persisted stack weight and the noise / sharpness / overlap breakdown."""
+        self.refresh_stack_weights()
+        rows = []
+        for sid, sub in self.m["subs"].items():
+            if sub.get("status") != "accepted":
+                continue
+            rows.append({
+                "id": sid,
+                "member": sub.get("member"),
+                "filename": sub.get("filename"),
+                "rig": sub.get("rig"),
+                "stack_weight": sub.get("stack_weight"),
+                "stack_weight_pct": sub.get("stack_weight_pct"),
+                "weight_breakdown": sub.get("weight_breakdown"),
+            })
+        rows.sort(key=lambda row: (-(row.get("stack_weight") or 0.0), str(row.get("id") or "")))
+        return rows
+
     def contributions(self) -> list[dict]:
+        self.refresh_stack_weights()
         subs = self.m["subs"]
-        total_w = sum(s["weight"] for s in subs.values() if s["status"] == "accepted") or 1.0
+        accepted = [s for s in subs.values() if s["status"] == "accepted"]
+        total_w = sum(float(s.get("stack_weight") or s.get("weight") or 0.0) for s in accepted) or 1.0
         rows = []
         for mid, mem in self.m["members"].items():
             mine = [s for s in subs.values() if s["member"] == mid]
@@ -2897,6 +3018,8 @@ class StackSession:
             wd = [s for s in mine if s["status"] == WITHDRAWN]
             exp = sum((s["header"] or {}).get("exptime", 0) for s in acc)
             fracs = [s["rejected_pixel_fraction"] for s in acc if s.get("rejected_pixel_fraction") is not None]
+            weight_sum = sum(float(s.get("stack_weight") or s.get("weight") or 0.0) for s in acc)
+            breakdown = _aggregate_breakdown(acc)
             rows.append({
                 "excluded": mid in (self.m.get("exclude_members") or []),
                 "calibration": {**{k: True for s in acc for k in s.get("calibrated", [])},
@@ -2905,7 +3028,19 @@ class StackSession:
                 "member": mid, "name": mem["name"], "status": mem["status"], "subs_on_leave": mem["subs_on_leave"],
                 "submitted": len(mine), "subs_in_stack": len(acc), "rejected": len(rej), "withdrawn": len(wd),
                 "exposure_s": float(exp), "minutes": round(exp / 60.0, 2),
-                "weight_pct": round(100.0 * sum(s["weight"] for s in acc) / total_w, 2) if acc else 0.0,
+                "weight_pct": round(100.0 * weight_sum / total_w, 2) if acc else 0.0,
+                "stack_weight": round(weight_sum, 6) if acc else 0.0,
+                "stack_weight_pct": round(100.0 * weight_sum / total_w, 2) if acc else 0.0,
+                "weight_breakdown": breakdown,
+                "subs": [
+                    {
+                        "id": s["id"], "filename": s.get("filename"),
+                        "stack_weight": s.get("stack_weight"),
+                        "stack_weight_pct": s.get("stack_weight_pct"),
+                        "weight_breakdown": s.get("weight_breakdown"),
+                    }
+                    for s in acc
+                ],
                 "mean_pixel_rejection": round(float(np.mean(fracs)), 5) if fracs else None,
                 "rejections": [{"sub": s["id"], "file": s["filename"], "reason": s["reason"]} for s in rej],
                 "warnings": [
@@ -2925,6 +3060,8 @@ class StackSession:
         return out
 
     def status(self) -> dict:
+        with self._locked():
+            self.refresh_stack_weights()
         subs = self.m["subs"].values()
         counts = {}
         for s in subs:
@@ -2942,6 +3079,7 @@ class StackSession:
             "integration": self.m["integration"], "stretch": self.m["stretch"], "live": self.m["live"],
             "last_integration": self.m["last_integration"], "last_render": self.m.get("last_render"),
             "members": list(self.m["members"].values()), "contributions": self.contributions(),
+            "stack_weights": self.stack_weight_rows(),
             "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
             "calib_progress": self._last_calib_progress(), "exclude_members": self.m.get("exclude_members") or [],
             "blends": self.m.get("blends") or {}, "combine": self.m.get("combine"),

@@ -92,10 +92,10 @@ const telemetry = () => qaFixture() ? {
   party: { name: "Orion", target: "NGC 2244", live: true, status: "live", stack_id: "abc123" },
   live: true,
   array: [
-    { member_id: "1", rig_id: "11", rig_name: "North pier", name: "Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 1.1, last_frame_at: new Date(Date.now() - 72 * 1000).toISOString(), upload_state: "synced" },
-    { member_id: "1", rig_id: "12", rig_name: "Deck OSC", name: "Host", host: true, status: "imaging", filter: "OSC / no filter", exposure_s: 240, hours_accepted: 0.8, last_frame_at: new Date(Date.now() - 100 * 1000).toISOString(), upload_state: "synced" },
-    { member_id: "2", rig_id: "21", name: "East pier", host: false, status: "uploading", filter: "Ha", exposure_s: 300, hours_accepted: 0.33, last_frame_at: new Date(Date.now() - 40 * 1000).toISOString(), upload_state: "uploading", upload_progress: 40, queued_count: 1 },
-    { member_id: "3", rig_id: "31", name: "South pier", host: false, status: "idle", filter: "L", exposure_s: 180, hours_accepted: 0.5, last_frame_at: new Date(Date.now() - 40 * 60 * 1000).toISOString(), upload_state: "queued", queued_count: 2 },
+    { member_id: "1", rig_id: "11", rig_name: "North pier", name: "Host", host: true, status: "imaging", filter: "L", exposure_s: 180, hours_accepted: 1.1, last_frame_at: new Date(Date.now() - 72 * 1000).toISOString(), upload_state: "synced", stack_weight_pct: 38.2, weight_breakdown: { noise: 1.02, sharpness: 0.97, overlap: 1 } },
+    { member_id: "1", rig_id: "12", rig_name: "Deck OSC", name: "Host", host: true, status: "imaging", filter: "OSC / no filter", exposure_s: 240, hours_accepted: 0.8, last_frame_at: new Date(Date.now() - 100 * 1000).toISOString(), upload_state: "synced", stack_weight_pct: 22.4, weight_breakdown: { noise: 0.91, sharpness: 1.04, overlap: 0.88 } },
+    { member_id: "2", rig_id: "21", name: "East pier", host: false, status: "uploading", filter: "Ha", exposure_s: 300, hours_accepted: 0.33, last_frame_at: new Date(Date.now() - 40 * 1000).toISOString(), upload_state: "uploading", upload_progress: 40, queued_count: 1, stack_weight_pct: 18.6, weight_breakdown: { noise: 0.84, sharpness: 0.79, overlap: 0.95 } },
+    { member_id: "3", rig_id: "31", name: "South pier", host: false, status: "idle", filter: "L", exposure_s: 180, hours_accepted: 0.5, last_frame_at: new Date(Date.now() - 40 * 60 * 1000).toISOString(), upload_state: "queued", queued_count: 2, stack_weight_pct: 20.8, weight_breakdown: { noise: 1.0, sharpness: 0.93, overlap: 1 } },
     { member_id: "4", rig_id: "41", name: "West pier", host: false, status: "offline", filter: "OIII", exposure_s: null, hours_accepted: 0, upload_state: "failed" },
   ],
   members: [
@@ -120,6 +120,10 @@ const telemetry = () => qaFixture() ? {
     },
   },
   preview: { version: 4, age_s: 12, paused: false, updated_at: new Date().toISOString() },
+  subs: [
+    { id: "n1", member: "1", rig: "11", filename: "north_0001.fits", stack_weight_pct: 19.1, weight_breakdown: { noise: 1.02, sharpness: 0.97, overlap: 1 } },
+    { id: "n2", member: "1", rig: "11", filename: "north_0002.fits", stack_weight_pct: 19.1, weight_breakdown: { noise: 1.01, sharpness: 0.98, overlap: 1 } },
+  ],
   filter_goals: [
     { rig_id: "11", member_id: "1", goals: { L: 4 } },
     { rig_id: "12", member_id: "1", goals: { "OSC / no filter": 3 } },

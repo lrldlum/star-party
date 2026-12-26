@@ -144,15 +144,10 @@ export function LiveDashboard({
         <h3>Contributors ({loading ? "…" : view.activeCount} Active)</h3>
         {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
           <table>
-            <thead><tr><th>Rig / Location</th><th>Status</th><th>Current Exposure</th><th>Integration</th></tr></thead>
+            <thead><tr><th>Rig / Location</th><th>Status</th><th>Current Exposure</th><th>Integration</th><th>Stack weight</th></tr></thead>
             <tbody>
               {view.rigs.map((rig) => (
-                <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
-                  <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
-                  <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
-                  <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
-                  <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
-                </tr>
+                <ContributorRows key={rig.id || rig.name} rig={rig} maxHours={maxHours} />
               ))}
             </tbody>
           </table>
@@ -181,6 +176,42 @@ export function LiveDashboard({
         </details>
       </footer>
     </div>
+  );
+}
+
+function ContributorRows({ rig, maxHours }: { rig: DashboardView["rigs"][number]; maxHours: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <tr data-testid={`rig-${rig.name}`}>
+        <td><span className="sb-rig-thumb">{rig.photo ? <img src={rig.photo} alt="" /> : <Icon d={I.scope} />}</span><span><strong>{rig.name}</strong>{rig.host ? <small>Host</small> : null}</span></td>
+        <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
+        <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
+        <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
+        <td>
+          <button type="button" className="sb-stack-weight" data-testid={`stack-weight-${rig.name}`} title={rig.stackWeightDetail} aria-expanded={open} onClick={() => setOpen(!open)}>
+            {rig.stackWeightText}
+          </button>
+        </td>
+      </tr>
+      {open ? (
+        <tr className="sb-stack-weight-detail" data-testid={`stack-weight-detail-${rig.name}`}>
+          <td colSpan={5}>
+            <p>{rig.stackWeightDetail}</p>
+            {rig.subs.length ? (
+              <ul>
+                {rig.subs.map((sub) => (
+                  <li key={sub.id} data-testid={`stack-weight-sub-${sub.id}`}>
+                    <span>{sub.label}</span>
+                    <button type="button" className="sb-stack-weight" title={sub.stackWeightDetail}>{sub.stackWeightText}</button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </td>
+        </tr>
+      ) : null}
+    </>
   );
 }
 

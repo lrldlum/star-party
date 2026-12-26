@@ -203,7 +203,8 @@ def _push_preview(s: StackSession) -> None:
         pid = s.m.get("party_id")
         if pid is not None:
             hub.publish(int(pid), {"type": "stack", "party_id": int(pid), "stack_id": s.root.name,
-                                   "version": s.m.get("version"), "preview": True, "seq": s.next_event_seq()})
+                                   "version": s.m.get("version"), "preview": True, "seq": s.next_event_seq(),
+                                   "stack_weights": s.stack_weight_rows()})
     except Exception:
         pass
 
@@ -1553,6 +1554,12 @@ def _notify_party(stack_id: str, kind: str = "stack", **extra) -> None:
         pid = s.m.get("party_id")
         if pid is None:
             return
+        extra = dict(extra)
+        extra.setdefault("stack_weights", s.stack_weight_rows())
+        extra.setdefault("contributions", [
+            {k: c.get(k) for k in ("member", "name", "stack_weight", "stack_weight_pct", "weight_pct", "weight_breakdown")}
+            for c in s.contributions()
+        ])
         hub.publish(int(pid), {"type": kind, "party_id": int(pid), "stack_id": stack_id,
                                "version": s.m.get("version"), **extra, "seq": s.next_event_seq()})
     except Exception:

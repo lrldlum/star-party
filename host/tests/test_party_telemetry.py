@@ -119,7 +119,12 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
         "rig_id": None,
         "rig_name": "Alex",
         "hours_accepted": 0.166667,
+        "stack_weight": 2.0,
+        "stack_weight_pct": 50.0,
+        "weight_breakdown": {"noise": 1.0, "sharpness": 1.0, "overlap": 1.0},
     }
+    assert alex["stack_weight_pct"] == 50.0
+    assert {row["id"] for row in body["subs"]} == {"h-ha1", "h-ha2", "s-l", "s-sii"}
     assert sam["status"] == "offline"
     assert sam["filter"] == "L"
     assert sam["exposure_s"] == 120.0
