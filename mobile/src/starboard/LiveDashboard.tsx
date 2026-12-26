@@ -47,7 +47,7 @@ export function LiveDashboard({
   view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
-  gear, more, stackHint,
+  gear, more, stackHint, calibration,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -74,6 +74,7 @@ export function LiveDashboard({
   gear: ReactNode;
   more: ReactNode;
   stackHint?: string;
+  calibration?: ReactNode;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -93,6 +94,7 @@ export function LiveDashboard({
           <div>
             <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
             <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
+            {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold"><summary>Party calibration</summary>{calibration}</details> : null}
           </div>
         </div>
         <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>Live Time</span></article>
