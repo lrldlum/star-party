@@ -34,6 +34,7 @@ def test_info_plist_is_a_gui_app_with_privacy_keys() -> None:
     assert "ASIAIR" in str(plist["NSLocalNetworkUsageDescription"])
     assert "USB" in str(plist["NSRemovableVolumesUsageDescription"])
     assert plist["CFBundleIconFile"] == "starparty.icns"
+    assert plist["NSHumanReadableCopyright"] == "© 2026 Polaroy Technologies LLC"
 
 
 def test_build_script_covers_both_architectures() -> None:
@@ -42,6 +43,8 @@ def test_build_script_covers_both_architectures() -> None:
     assert "StarParty-mac-$ARCH.dmg" in text
     assert "hdiutil create" in text
     assert "electron-packager" in text
+    assert "packaging/desktop-update" in text
+    assert "updater" in text
     assert "PYTHONDONTWRITEBYTECODE" in text or "compileall" in text
     assert "compileall" in text
     assert "compileall -q" in text

@@ -11,6 +11,7 @@ const { spawn } = require("child_process");
 const runtime = require("./runtime");
 const shell = require("./shell");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+const updaterHost = require("./updater-load").loadHost();
 
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
 
@@ -19,6 +20,8 @@ let tray = null;
 let hostChild = null;
 let startedByUs = false;
 let quitting = false;
+let desktopOrigin = "";
+let updater = null;
 
 function hostHome() {
   if (process.env.STARPARTY_HOME) return process.env.STARPARTY_HOME;
@@ -305,6 +308,7 @@ function createWindow() {
     }
   });
   win.loadFile(path.join(__dirname, "starting.html"));
+  if (updater) updater.attachWindow(win);
 }
 
 function createTray() {
@@ -313,6 +317,7 @@ function createTray() {
   const quitLabel = startedByUs ? "Quit and stop the host" : "Quit";
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open Star Party", click: () => { if (win) { win.show(); win.focus(); } } },
+    { label: "Check for Updates", click: () => { if (updater) updater.check(true); } },
     { type: "separator" },
     {
       label: quitLabel,
@@ -331,6 +336,7 @@ async function boot() {
   try {
     const port = await ensureHost();
     const origin = "http://127.0.0.1:" + port;
+    desktopOrigin = origin;
     attachDesktopHeader(port);
     createTray();
     require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, origin);
@@ -349,7 +355,27 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
-  app.whenReady().then(boot);
+  app.whenReady().then(() => {
+    try {
+      updater = updaterHost.startUpdater({
+        app,
+        ipcMain,
+        BrowserWindow,
+        dialog,
+        userDataDir: app.getPath("userData"),
+        httpGet,
+        getOrigin: () => desktopOrigin,
+        getHeaders: () => ({}),
+        fallbackVersion: "1.0.3.4",
+        onQuitForUpdate() {
+          quitting = true;
+          if (startedByUs) stopHost();
+          app.quit();
+        },
+      });
+    } catch { /* the window still works without the updater */ }
+    return boot().then(() => { if (win && updater) updater.attachWindow(win); });
+  });
   app.on("before-quit", () => {
     quitting = true;
     if (startedByUs) stopHost();

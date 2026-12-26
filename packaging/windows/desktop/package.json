@@ -1,8 +1,10 @@
 {
   "name": "starparty",
   "productName": "Star Party",
+  "version": "1.0.3.4",
   "private": true,
   "description": "Star Party desktop window",
+  "author": "Polaroy Technologies LLC",
   "main": "client-main.js",
   "devDependencies": {
     "electron": "33.4.11",

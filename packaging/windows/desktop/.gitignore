@@ -1,4 +1,5 @@
 node_modules/
+updater/
 win-unpacked/
 win-unpacked-stage/
 client-unpacked/

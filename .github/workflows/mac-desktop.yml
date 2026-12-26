@@ -30,6 +30,7 @@ jobs:
           python -m pip install 'pytest==9.2.0' 'pillow==13.0.0'
           python -m pytest -q packaging/mac/desktop/tests host/platform/tests/test_macos_volumes.py backend/tests/test_mps_backend.py backend/tests/test_mps_status.py
           node --test packaging/mac/desktop/tests/*.test.js
+          node --test packaging/desktop-update/*.test.js
 
   build:
     strategy:
