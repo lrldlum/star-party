@@ -1,11 +1,12 @@
-import { Link } from "expo-router";
+import { Link, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
+import { AlbumPartyTile, BrowseSection, BrowseToolbar, FeaturedPartyHero } from "./AlbumPartyTile";
+import { featuredBrowseParty, groupBrowseParties, nebulaCoverUrl, tileActionLabel } from "./browseParties";
 import { partyNumber } from "./partyName";
 import { rsvpParty, sortParties, partyTitle } from "./parties";
-import { formatStartsAt, sessionStartIso } from "./partySchedule";
-import { distanceBands, message, PartyLink, partyPath, PartyResourceStatus, postParty, SaveObservingLocation, TargetIllustration, usePartyResource, visibilityLabels } from "./starboardParties";
+import { distanceBands, message, PartyLink, partyPath, PartyResourceStatus, postParty, SaveObservingLocation, usePartyResource, visibilityLabels } from "./starboardParties";
 import type { JoinPartySummary } from "./starboardParties";
 import { framingLabel } from "./plainLanguage";
 import { currentPlainLanguage } from "./plainLanguageStore";
@@ -15,14 +16,22 @@ function inviteNumber(value: string) {
 }
 
 const views = { discover: "Discover", region: "My Region", matches: "My Matches" } as const;
+type DiscoveryParty = JoinPartySummary & {
+  distance_band_miles: number | null;
+  compatible: boolean | null;
+  host?: { display_name?: string } | null;
+  stack?: { accepted_count?: number; total_exposure?: number; preview_url?: string | null } | null;
+  member_count?: number;
+};
 type Discovery = {
-  parties: (JoinPartySummary & { distance_band_miles: number | null; compatible: boolean | null })[];
+  parties: DiscoveryParty[];
   has_location: boolean;
   has_rig: boolean;
   signed_in: boolean;
 };
 
 export function StarboardJoin() {
+  const router = useRouter();
   const [tab, setTab] = useState<keyof typeof views>("discover");
   const [distance, setDistance] = useState("");
   const [visibility, setVisibility] = useState("");
@@ -94,17 +103,67 @@ export function StarboardJoin() {
 
   const shown = data.data && sortParties(data.data.parties).filter((party) => (!status || status === party.status) &&
     `${partyTitle(party)} ${party.target?.name || ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const grouped = groupBrowseParties(shown || []);
+  const featured = featuredBrowseParty(shown || []);
 
-  return <main className="sb-page sb-party-page" data-testid="starboard-join">
-    <header><h1>Join a Star Party</h1><p>Find an imaging session or open a party by invitation.</p></header>
-    <div className="sb-join-toolbar">
-      <div className="sb-view-tabs" role="group" aria-label="Discovery view">{(Object.keys(views) as (keyof typeof views)[]).map((view) =>
-        <button key={view} className="sb-button" aria-pressed={tab === view} onClick={() => setTab(view)}>{views[view]}</button>)}</div>
-      <button className="sb-button" aria-expanded={invite} aria-controls="sb-invite" onClick={() => {
+  function renderTiles(parties: DiscoveryParty[]) {
+    return (
+      <div className="sb-album-grid sb-party-grid sb-party-card-grid">
+        {parties.map((party) => {
+          const host = party.host?.display_name;
+          const hostText = host ? (/^host\b/i.test(host.trim()) ? host.trim() : `Host ${host}`) : "";
+          return (
+            <AlbumPartyTile
+              key={party.id}
+              party={party}
+              action={tileActionLabel(party)}
+              onJoin={() => void open(party.id)}
+              onView={() => void open(party.id)}
+              onRsvp={() => { void rsvpParty(party.id).then(() => data.refresh()).catch((err) => setError(message(err, "Could not RSVP."))); }}
+              testID={`join-card-${party.id}`}
+              extra={
+                <>
+                  <button className="join" type="button" data-testid={`join-rsvp-${party.id}`} onClick={() => { void rsvpParty(party.id).then(() => data.refresh()).catch((err) => setError(message(err, "Could not RSVP."))); }}>{party.my_rsvp ? "Cancel RSVP" : "RSVP"}</button>
+                  <p className="sb-album-meta">{hostText}</p>
+                  <p className="sb-album-meta">
+                    {typeof party.member_count === "number" ? `${party.member_count} ${party.member_count === 1 ? "participant" : "participants"}` : "Participants unknown"}
+                    {` · ${party.rsvp_count ?? 0} RSVP${(party.rsvp_count ?? 0) === 1 ? "" : "s"}`}
+                    {` · ${visibilityLabels[party.visibility]}`}
+                  </p>
+                  <p className={party.compatible === true ? "sb-album-meta sb-good" : "sb-album-meta"}>
+                    {framingLabel(party.compatible, currentPlainLanguage(party.my_role))}
+                  </p>
+                </>
+              }
+            />
+          );
+        })}
+      </div>
+    );
+  }
+
+  return <main className="sb-page sb-party-page sb-browse" data-testid="starboard-join">
+    <BrowseToolbar
+      query={query}
+      onQuery={setQuery}
+      onCreate={() => router.push("/party/create")}
+      createLabel="Create"
+      filters={(Object.keys(views) as (keyof typeof views)[]).map((view) =>
+        <button key={view} type="button" aria-pressed={tab === view} onClick={() => setTab(view)}>{views[view]}</button>)}
+      extra={<button className="pill glass" type="button" aria-expanded={invite} aria-controls="sb-invite" onClick={() => {
         setInvite(!invite);
         if (!invite) requestAnimationFrame(() => inviteInput.current?.focus());
-      }}>Enter Invite Code</button>
-    </div>
+      }}>Invite</button>}
+    />
+    <FeaturedPartyHero
+      party={featured}
+      fallbackTitle="Available Star Parties"
+      fallbackSubtitle="Find an imaging session or open a party by invitation."
+      cover={nebulaCoverUrl(shown || [])}
+      joinLabel={featured ? tileActionLabel(featured) : "Join"}
+      onJoin={() => featured && void open(featured.id)}
+      onSecondary={() => featured && void open(featured.id)}
+    />
     <form id="sb-invite" className="sb-party-panel sb-inline-form" hidden={!invite} onSubmit={(event) => {
       event.preventDefault();
       const id = inviteNumber(code);
@@ -140,84 +199,41 @@ export function StarboardJoin() {
           </form>}
       <button className="sb-button" onClick={() => setChosen(null)}>Close details</button>
     </section>}
-    <div className="sb-join-grid">
-      <aside className="sb-party-panel">
-        <h2>Filters</h2>
-        <label>Party or target<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <label htmlFor="sb-session-filter">Session status</label>
-        <select id="sb-session-filter" value={status} onChange={(event) => setStatus(event.target.value)}>
-          <option value="">All open sessions</option><option value="live">Live</option><option value="voting">Voting</option>
-        </select>
-        <label htmlFor="sb-distance-filter">Distance</label>
-        <select id="sb-distance-filter" value={distance} onChange={(event) => setDistance(event.target.value)}>
-          <option value="">{tab === "region" ? "Within 250 mi (default)" : "Any distance"}</option>
-          {distanceBands.map((band) => <option key={band} value={band}>Within {band} mi</option>)}
-        </select>
-        <label htmlFor="sb-type-filter">Party type</label>
-        <select id="sb-type-filter" value={visibility} onChange={(event) => setVisibility(event.target.value)}>
-          <option value="">All listed parties</option>
-          <option value="public">Public</option><option value="invite">Private I host or joined</option>
-        </select>
-        <label className="sb-check"><input type="checkbox" checked={tab === "matches" || matching} disabled={tab === "matches"}
-          onChange={(event) => setMatching(event.target.checked)} /> Compatible with my active rig</label>
-      </aside>
-      <section className="sb-party-list" aria-label={views[tab]}>
-        <PartyResourceStatus {...data} />
-        {!data.error && data.data && (tab === "region" || distance) && !data.data.has_location &&
-          <div className="sb-party-panel">
-            <p>Save an observing location to find public parties near you.</p>
-            {data.data.signed_in ? <SaveObservingLocation onSaved={data.refresh} /> : <Link className="sb-button" href="/login">Sign in</Link>}
-          </div>}
-        {!data.error && data.data && (tab === "matches" || matching) && !data.data.has_rig &&
-          <div className="sb-party-panel">
-            <p>Set an active imaging rig to find parties with a similar field of view.</p>
-            <Link className="sb-button" href={data.data.signed_in ? "/profile" : "/login"}>{data.data.signed_in ? "Manage rigs" : "Sign in"}</Link>
-          </div>}
-        {!data.error && shown?.length === 0 && <p role="status">{tab !== "discover" || distance || visibility || matching || query || status
-          ? "No parties match these filters." : "No open parties to discover."}</p>}
-        <div className="sb-party-grid">
-        {shown?.map((party) => {
-          const live = party.status === "live";
-          const exposure = Number((party as { stack?: { total_exposure?: number } }).stack?.total_exposure || 0);
-          const accepted = Number((party as { stack?: { accepted_count?: number } }).stack?.accepted_count || 0);
-          const host = (party as { host?: { display_name?: string } | null }).host?.display_name;
-          const hostText = host ? (/^host\b/i.test(host.trim()) ? host.trim() : `Host ${host}`) : "";
-          return <article className="sb-party-card" key={party.id} data-testid={`join-card-${party.id}`}>
-            <div className="sb-party-card-art">
-              <TargetIllustration name={party.target?.name || ""} />
-              <p className={`sb-status-pill ${live ? "sb-status-live" : "sb-status-voting"}`}><i aria-hidden="true" />{data.error ? "Status unavailable" : live ? "Live" : "Voting"}</p>
-            </div>
-            <div className="sb-party-card-body">
-              <h2>{partyTitle(party)}</h2>
-              <p className="sb-party-card-meta">{party.target?.name || "Target pending"}{hostText ? ` · ${hostText}` : ""}</p>
-              {formatStartsAt(sessionStartIso(party)) ? <p className="sb-party-card-meta" data-testid={`join-starts-${party.id}`}>{formatStartsAt(sessionStartIso(party))}</p> : null}
-              <p className="sb-party-card-meta">
-                {typeof party.member_count === "number" ? `${party.member_count} ${party.member_count === 1 ? "participant" : "participants"}` : "Participants unknown"}
-                {` · ${party.rsvp_count ?? 0} RSVP${(party.rsvp_count ?? 0) === 1 ? "" : "s"}`}
-                {` · ${visibilityLabels[party.visibility]}`}
-                {party.distance_band_miles !== null ? ` · ${party.distance_band_miles > 500 ? "Over 500 mi" : `Within ${party.distance_band_miles} mi`}` : ""}
-              </p>
-              <p className={party.compatible === true ? "sb-party-card-meta sb-good" : "sb-party-card-meta"}>
-                {framingLabel(party.compatible, currentPlainLanguage(party.my_role))}
-              </p>
-              <div className="sb-party-progress">
-                <span>{exposure ? `${(exposure / 3600).toFixed(1)} hr` : "No integration yet"} · {accepted} accepted</span>
-                <i style={{ ["--share" as string]: `${exposure ? Math.min(100, Math.round(exposure / 144)) : 0}%` }} />
-              </div>
-              <div className="sb-party-card-actions">
-                <button className="sb-button sb-amber" disabled={busy} onClick={() => void open(party.id)}>
-                  {party.is_member ? "Resume" : party.my_join_status === "pending" ? "Request pending" : party.join_approval ? "View" : "Join"}
-                </button>
-                <button className="sb-button sb-secondary" disabled={busy} onClick={() => void open(party.id)}>View</button>
-                <button className="sb-button" disabled={busy} data-testid={`join-rsvp-${party.id}`} onClick={() => { void rsvpParty(party.id).then(() => data.refresh()).catch((err) => setError(message(err, "Could not RSVP."))); }}>
-                  {party.my_rsvp ? "Cancel RSVP" : "RSVP"}
-                </button>
-              </div>
-            </div>
-          </article>;
-        })}
-        </div>
-      </section>
+    <div className="sb-browse-filters">
+      <label htmlFor="sb-session-filter">Session status</label>
+      <select id="sb-session-filter" value={status} onChange={(event) => setStatus(event.target.value)}>
+        <option value="">All open sessions</option><option value="live">Live</option><option value="voting">Voting</option>
+      </select>
+      <label htmlFor="sb-distance-filter">Distance</label>
+      <select id="sb-distance-filter" value={distance} onChange={(event) => setDistance(event.target.value)}>
+        <option value="">{tab === "region" ? "Within 250 mi (default)" : "Any distance"}</option>
+        {distanceBands.map((band) => <option key={band} value={band}>Within {band} mi</option>)}
+      </select>
+      <label htmlFor="sb-type-filter">Party type</label>
+      <select id="sb-type-filter" value={visibility} onChange={(event) => setVisibility(event.target.value)}>
+        <option value="">All listed parties</option>
+        <option value="public">Public</option><option value="invite">Private I host or joined</option>
+      </select>
+      <label className="sb-check"><input type="checkbox" checked={tab === "matches" || matching} disabled={tab === "matches"}
+        onChange={(event) => setMatching(event.target.checked)} /> Compatible with my active rig</label>
     </div>
+    <section className="sb-party-list" aria-label={views[tab]}>
+      <PartyResourceStatus {...data} />
+      {!data.error && data.data && (tab === "region" || distance) && !data.data.has_location &&
+        <div className="sb-party-panel">
+          <p>Save an observing location to find public parties near you.</p>
+          {data.data.signed_in ? <SaveObservingLocation onSaved={data.refresh} /> : <Link className="sb-button" href="/login">Sign in</Link>}
+        </div>}
+      {!data.error && data.data && (tab === "matches" || matching) && !data.data.has_rig &&
+        <div className="sb-party-panel">
+          <p>Set an active imaging rig to find parties with a similar field of view.</p>
+          <Link className="sb-button" href={data.data.signed_in ? "/profile" : "/login"}>{data.data.signed_in ? "Manage rigs" : "Sign in"}</Link>
+        </div>}
+      {!data.error && shown?.length === 0 && <p role="status">{tab !== "discover" || distance || visibility || matching || query || status
+        ? "No parties match these filters." : "No open parties to discover."}</p>}
+      {grouped.live.length ? <BrowseSection title="Live Now" count={grouped.live.length} testID="browse-live">{renderTiles(grouped.live)}</BrowseSection> : null}
+      {grouped.scheduled.length ? <BrowseSection title="Starting Tonight" count={grouped.scheduled.length} testID="browse-scheduled">{renderTiles(grouped.scheduled)}</BrowseSection> : null}
+      {grouped.past.length ? <BrowseSection title="Past Parties" count={grouped.past.length} testID="browse-past">{renderTiles(grouped.past)}</BrowseSection> : null}
+    </section>
   </main>;
 }
