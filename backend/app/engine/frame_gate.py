@@ -221,13 +221,21 @@ def detect_satellite_trail(image: np.ndarray) -> TrailHit:
     return best
 
 
-def rig_baseline(subs: dict, member: str, rig: str, window: int = DEFAULT_BASELINE_WINDOW) -> GateBaseline:
-    """Rolling median HFR and star count of this member/rig's accepted lights."""
+def rig_baseline(subs: dict, member: str, rig: str, window: int = DEFAULT_BASELINE_WINDOW,
+                 channel: str | None = None) -> GateBaseline:
+    """Rolling median HFR and star count of this member/rig's accepted lights.
+
+    When ``channel`` is set, only that filter is used. Narrowband frames
+    naturally show fewer stars than broadband ones on the same rig, so a
+    mixed-filter baseline would reject good Ha lights as clouds.
+    """
     rows = []
     for rec in (subs or {}).values():
         if rec.get("status") != "accepted":
             continue
         if str(rec.get("member")) != str(member) or str(rec.get("rig") or "default") != str(rig or "default"):
+            continue
+        if channel is not None and rec.get("channel") not in (None, channel):
             continue
         q = rec.get("quality") or {}
         hfr = q.get("hfr_px")

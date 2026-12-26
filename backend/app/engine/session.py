@@ -1246,7 +1246,8 @@ class StackSession:
                 rec["flags"] = ["low_stars"]
             gate_cfg = GateConfig.from_live(live)
             if gate_cfg.enabled and not quality_override:
-                baseline = rig_baseline(self.m["subs"], member_id, rig, window=gate_cfg.baseline_window)
+                baseline = rig_baseline(self.m["subs"], member_id, rig, window=gate_cfg.baseline_window,
+                                        channel=channel)
                 decision = evaluate_gate(lum, stars, baseline=baseline, config=gate_cfg, hfr_px=hfr)
                 rec["quality"]["gate"] = decision.to_dict()
                 if decision.code:

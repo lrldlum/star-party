@@ -198,11 +198,31 @@ def test_rig_baseline_uses_accepted_frames_of_the_same_rig():
               "quality": {"hfr_px": 4.0, "star_count": 10}},
         "d": {"status": "accepted", "member": "amy", "rig": "asiair", "received_at": "4",
               "quality": {"hfr_px": 3.0, "star_count": 40}},
+        "e": {"status": "accepted", "member": "justin", "rig": "asiair", "channel": "Ha", "received_at": "5",
+              "quality": {"hfr_px": 1.9, "star_count": 12}},
     }
-    base = rig_baseline(subs, "justin", "asiair")
+    subs["a"]["channel"] = "R"
+    subs["b"]["channel"] = "R"
+    base = rig_baseline(subs, "justin", "asiair", channel="R")
     assert base.n == 2
     assert base.hfr_px == pytest.approx(1.7)
     assert base.star_count == pytest.approx(85)
+    ha = rig_baseline(subs, "justin", "asiair", channel="Ha")
+    assert ha.n == 1 and ha.star_count == 12
+
+
+def test_narrowband_after_broadband_on_the_same_rig_is_not_a_cloud(tmp_path):
+    """Ha frames have fewer stars than R/G/B; the baseline is per filter, not mixed."""
+    from test_channels import _mono_rig, _write
+
+    s = _session(tmp_path)
+    for p in write_lights(tmp_path / "osc", justin_rig(), 2):
+        assert s.add_sub("justin", p, rig="osc")["status"] == "accepted"
+    for i, (filt, resp) in enumerate([("Red", (1.0, .1, .05)), ("Green", (.1, 1.0, .1)),
+                                      ("Ha 7nm", (1.0, .05, .02))]):
+        for p in _write(tmp_path / "mono", _mono_rig(f"m{i}", resp, seed=50 + i), 2, filt, exptime=120.0):
+            rec = s.add_sub("justin", p, rig="mono")
+            assert rec["status"] == "accepted", rec
 
 
 def test_live_params_default_enables_the_gate():
