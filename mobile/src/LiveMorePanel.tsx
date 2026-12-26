@@ -104,7 +104,8 @@ export function LiveMorePanel({ children }: { children: ReactNode }) {
   return (
     <details ref={detailsRef} className="sb-live-more" onKeyDown={onPanelKey}>
       <summary className="sb-button" data-testid="live-more">More</summary>
-      {open ? (canPortal ? createPortal(panel, document.body) : panel) : null}
+      {canPortal ? createPortal(open ? panel : null, document.body) : (open ? panel : null)}
+      {open ? null : <div hidden data-testid="live-more-closed">{children}</div>}
     </details>
   );
 }

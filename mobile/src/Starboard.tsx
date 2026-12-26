@@ -133,8 +133,8 @@ function NightHeaderToggle() {
     applyNightClass(document.documentElement, next, readCanvasColorPref(webStore()));
   }
   return (
-    <button className="sb-button sb-night-toggle" type="button" data-testid="night-mode-toggle" aria-pressed={night} onClick={toggle}>
-      {night ? "Red-light on" : "Red-light"}
+    <button className="sb-night-toggle" type="button" data-testid="night-mode-toggle" aria-pressed={night} aria-label={night ? "Red-light on" : "Red-light"} title={night ? "Red-light on" : "Red-light"} onClick={toggle}>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 3a8 8 0 1 0 6 13 7 7 0 0 1-6-13z" /></svg>
     </button>
   );
 }

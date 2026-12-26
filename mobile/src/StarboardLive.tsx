@@ -38,6 +38,8 @@ import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeCan
 import { useSubArrivalMoments } from "./useSubArrivalMoments";
 import { SubArrivalHost } from "./SubArrivalToast";
 import { CrossfadeStackPicture } from "./CrossfadeStackImage";
+import { TheaterLiveView } from "./TheaterLiveView";
+import { useTheaterMode } from "./useTheaterMode";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; is_host?: boolean; role?: string | null; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
@@ -102,6 +104,16 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [natural, setNatural] = useState({ w: 1000, h: 1000 });
   const [nightOn, setNightOn] = useState(() => readNightPref(webStore()));
   const [inspectColor, setInspectColor] = useState(() => readCanvasColorPref(webStore()));
+  const theater = useTheaterMode(true);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (document.querySelector('link[href="/static/starboard/starboard.css"], link#starparty-desktop')) return;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/static/starboard/starboard.css";
+    link.id = "starparty-starboard-css";
+    document.head.appendChild(link);
+  }, []);
   useEffect(() => {
     const root = document.documentElement;
     const sync = () => {
@@ -655,7 +667,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const channelOptions = unique(masters.filter((row) => (!personal.rig || row.rig === personal.rig) && (!personal.filter || row.filter === personal.filter)).map((row) => row.channel));
 
   return (
-    <main className={tab === "frames" ? "sb-page sb-live sb-live-fill sb-frames-fill" : "sb-page sb-live sb-live-fill"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
+    <main className={tab === "frames" ? "sb-page sb-live sb-live-fill sb-frames-fill" : tab === "dashboard" ? "sb-page sb-live sb-live-fill og-live-page" : "sb-page sb-live sb-live-fill"} data-testid={tab === "frames" ? FRAMES_FILL_LAYOUT : "starboard-live"} data-frames-mode={fill.mode}>
       {tab !== "dashboard" && <header className="sb-live-head sb-live-chrome">
         <div className="sb-live-title">
           <h1>{view.name} {closed ? <span className="sb-closed" data-testid="party-closed-label">Closed</span> : live && <span className="sb-live-pill" data-testid="live-badge">Live</span>}</h1>
@@ -691,6 +703,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           </div> : null}
           <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
           {party?.is_host ? <button type="button" className="sb-button" data-testid="walkup-qr-open" onClick={() => void openWalkupQr()}>{WALKUP_QR_LABEL}</button> : null}
+          <button type="button" className="sb-button sb-theater-trigger" data-testid="live-open-theater" aria-label="Enter Theater Mode" onClick={theater.enter}>Theater</button>
           <LiveMorePanel>
               <span className="sb-chip">{view.onlineLabel} online</span>
               {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
@@ -721,7 +734,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </div>
       )}
       {party?.frames_held_notice ? <p className="sb-held-notice" data-testid="frames-held-notice">{party.frames_held_notice}</p> : null}
-      {contributeBlock}
+      {tab !== "dashboard" ? contributeBlock : null}
       {bannerText && tab !== "dashboard" ? <p className="sb-failover-banner" data-testid="failover-banner" role="status">{bannerText}</p> : null}
       {party?.failover?.you_can_handback ? <p className="sb-failover-banner" data-testid="handback-banner"><button type="button" className="sb-button" data-testid="handback-host" onClick={() => void api(`/api/parties/${encodeURIComponent(partyId)}/handback`, { method: "POST" }).then(() => loadParty())}>Primary host is back — reclaim the party</button></p> : null}
       {party?.failover?.you_can_take_over ? <p className="sb-failover-banner"><button type="button" className="sb-button" data-testid="takeover-party" onClick={() => void api(`/api/parties/${encodeURIComponent(partyId)}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => loadParty())}>Take over as co-host</button></p> : null}
@@ -754,7 +767,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         </div>
       )}
       {tab !== "dashboard" && banner ? <p role="status">{banner}</p> : null}
-      {error && <p role="alert">{error}</p>}
+      {error && tab !== "dashboard" ? <p role="alert">{error}</p> : null}
       {tab === "frames" && (
         <div className="sb-cal-bar" data-testid={STARBOARD_SAVED_PICKS}>
           <strong data-testid="live-cal-t1">Your rig</strong>
@@ -785,6 +798,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           imageUrl={imageUrl}
           stack={party?.stack}
           darkSkyUrl={darkSkyLiveUrl("", stackId, telemetry?.preview?.version, party?.stack?.preview_url)}
+          emptyState={contributeBlock}
           live={live && !closed}
           closed={closed}
           width={box.w}
@@ -819,6 +833,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           pinRole={party?.my_role || (party?.is_host ? "host" : "contributor")}
           canModeratePins={!!party?.is_host || party?.my_role === "co-host"}
           onWalkupQr={party?.is_host ? () => void openWalkupQr() : undefined}
+          onTheater={theater.enter}
           gear={machineHost ? <StarboardLook stackId={stackId} canEdit={!!party?.is_host} initial={party?.stack?.display_look} onPreview={setLookPreview} closeSignal={lookClose} /> : <p>Look controls stay with the host.</p>}
           more={<>
             <Link href={`/party/leaderboard?party=${encodeURIComponent(partyId)}`}>Leaderboard</Link>
@@ -959,6 +974,22 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         {fill.mode === "side" && chatOpen && <ChatPanel messages={chat} draft={draft} setDraft={setDraft} send={sendChat} onFocus={() => setLookClose((n) => n + 1)} />}
       </div>}
       <SubArrivalHost toast={arrival.toast} muted={arrival.muted} onMuted={arrival.setMuted} />
+      <TheaterLiveView
+        visible={theater.active}
+        onClose={theater.exit}
+        uri={imageUrl}
+        title={view.title}
+        live={live && !closed}
+        subs={view.accepted}
+        integration={view.integration}
+        hudVisible={theater.hudVisible}
+        hudPinned={theater.hudPinned}
+        onActivity={theater.wake}
+        onTogglePin={theater.toggleHudPin}
+        calibration={party?.party_calibration ? "Party calibration is on." : null}
+        rigs={view.rigs.map((rig) => ({ name: rig.name, status: rig.status, health: rig.health }))}
+        chat={chat.map((message) => ({ id: message.id, name: message.display_name || "Member", body: message.deleted ? "Removed" : message.body }))}
+      />
     </main>
   );
 }

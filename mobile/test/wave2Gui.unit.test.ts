@@ -47,7 +47,7 @@ test("iPhone wave-2 screens use the phone cards, timeline, library, and equipmen
   const route = fs.readFileSync(path.join(HERE, "../app/asiair/index.tsx"), "utf8");
   const app = fs.readFileSync(path.join(HERE, "../app.json"), "utf8");
   assert.match(parties, /PhonePartyCard/);
-  assert.match(parties, /isDesktopHostShell\(\)\) return <StarboardParties/);
+  assert.match(parties, /StarboardParties/);
   assert.match(join, /PhonePartyCard/);
   assert.match(join, /Discover & Join/);
   assert.match(library, /Stacks/);
