@@ -164,6 +164,9 @@ def test_party_telemetry_totals_two_members(tmp_path, monkeypatch):
     assert totals["frames_accepted"] == 4
     assert totals["frames_rejected"] == 2
     assert totals["accept_rate"] == 0.6667
+    assert body["last_rejection"]["label"] == "too few stars"
+    assert {row["label"] for row in body["rejections"]} == {"too few stars"}
+    assert len(body["rejections"]) == 2
     assert totals["online"] == 1
     assert totals["array_size"] == len(body["array"])
     assert totals["online_label"] == f"1/{len(body['array'])}"

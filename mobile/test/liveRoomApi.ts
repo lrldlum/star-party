@@ -19,6 +19,7 @@ function phoneParties() {
 const chatMessages = () => [
   { id: 1, kind: "chat", body: "First light is in.", display_name: "North pier", user_id: 2, created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(), deleted: false },
   { id: 2, kind: "chat", body: "Ha frame is uploading.", display_name: "East pier", user_id: 3, created_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(), deleted: false },
+  { id: 3, kind: "system", body: "Framing lock v1 (suggested settings, not a command): NGC 2244 · RA 97.900° Dec +4.900° · rotation 0.0°. The ASIAIR stays read-only.", display_name: "Star Party", user_id: null, created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), deleted: false },
 ];
 
 const party = () => ({
@@ -43,6 +44,11 @@ const party = () => ({
     stack: {
       engine_stack_id: "abc123",
       frame_warnings: [{ code: "coordinates_missing" }],
+      frame_notices: dashFixture() ? [
+        { member: "North pier", file: "Light_trail.fits", reason: "trailed or elongated stars (eccentricity 0.72)" },
+        { member: "South pier", file: "Light_few.fits", reason: "too few stars (4)" },
+        { member: "South pier", file: "Light_other.fits", reason: "this frame is of a different target" },
+      ] : [],
       display_look: null,
       preview_url: picture(),
       accepted_count: dashFixture() ? 22 : 1,
@@ -126,6 +132,12 @@ const telemetry = () => qaFixture() ? {
     { rig_id: "21", member_id: "2", goals: { L: 2 } },
   ],
   storage: { used_bytes: 8 * 1024 ** 3, free_bytes: 40 * 1024 ** 3, free_pct: 83, free_gb: 40, total_gb: 48 },
+  rejections: [
+    { member_id: "1", name: "North pier", file: "Light_trail.fits", reason: "trailed or elongated stars (eccentricity 0.72)", label: "trailed stars" },
+    { member_id: "3", name: "South pier", file: "Light_few.fits", reason: "too few stars (4)", label: "too few stars" },
+    { member_id: "3", name: "South pier", file: "Light_other.fits", reason: "this frame is of a different target", label: "different target" },
+  ],
+  last_rejection: { member_id: "3", name: "South pier", file: "Light_other.fits", reason: "this frame is of a different target", label: "different target" },
 } : {
   party: { name: "Orion", target: "", live: true, status: "live", stack_id: "abc123" },
   live: true,
@@ -225,6 +237,9 @@ export async function api(path: string, options: { method?: string } = {}) {
   if (path.startsWith("/api/me/subs")) return { subs: [] };
   if (path.startsWith("/api/me/notifications")) return { notifications: [] };
   if (path.includes("/calibration")) {
+    if ((globalThis as { __STARPARTY_UNCALIBRATED?: string }).__STARPARTY_UNCALIBRATED === "1") {
+      return { selections: [] };
+    }
     return {
       selections: [
         { kind: "flat", filter: "", source: "auto", master: false, files: ["flat-1.fit", "flat-2.fit"], warnings: [], metadata: [{ exptime: 2, gain: 100, temp: -10 }] },

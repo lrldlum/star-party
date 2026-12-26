@@ -12,6 +12,9 @@ import { LiveDashboard } from "./starboard/LiveDashboard";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
+import { scrollChatList, visibleChatBody } from "./chatDisplay";
+import { lastRejectLine, rejectionLabel, rejectionsByMember, type RejectionNotice } from "./rejectReasons";
+import { ADD_CALIBRATION_FRAMES, UNCALIBRATED_BADGE, UNCALIBRATED_EXPLAIN, showsUncalibratedBadge } from "./uncalibratedCopy";
 
 type Master = { rig: string; filter: string; channel: string; subs: number };
 type Member = { id: number | string; display_name?: string; calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean; status?: string }; autocal?: { active?: boolean }; rig?: { name?: string } | null };
@@ -48,6 +51,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   const [box, setBox] = useState({ w: 1280, h: 800 });
   const [invite, setInvite] = useState("");
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
+  const [uncalOpen, setUncalOpen] = useState(false);
   const [warningCodes, setWarningCodes] = useState<string[]>([]);
   const [party, setParty] = useState<any>(null);
   const partyTicket = useRef(0);
@@ -496,7 +500,11 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       {tab === "frames" && (
         <div className="sb-cal-bar" data-testid={STARBOARD_SAVED_PICKS}>
           <strong data-testid="live-cal-t1">Your rig</strong>
-          <span data-testid="saved-pick-badges">{pickBadges.map((badge) => badge.label).join(" · ")}</span>
+          <span data-testid="saved-pick-badges">
+            {showsUncalibratedBadge(pickBadges.map((badge) => badge.label)) ? (
+              <button type="button" className="sb-uncal-badge" data-testid="uncalibrated-badge" onClick={() => setUncalOpen(true)}>{UNCALIBRATED_BADGE}</button>
+            ) : pickBadges.map((badge) => badge.label).join(" · ")}
+          </span>
           {coordinateWarning && <span className="sb-warn-chip" data-testid={COORDINATES_MISSING_WARNING}>{coordinateWarning}</span>}
         </div>
       )}
@@ -572,6 +580,18 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           </>}
         />
       )}
+      {uncalOpen && (
+        <div className="sb-close-layer" data-testid="uncalibrated-help">
+          <div className="sb-close-dialog" role="dialog" aria-labelledby="uncal-title">
+            <h2 id="uncal-title">{UNCALIBRATED_BADGE}</h2>
+            <p data-testid="uncalibrated-explain">{UNCALIBRATED_EXPLAIN}</p>
+            <div className="sb-row">
+              <button type="button" className="sb-button" onClick={() => setUncalOpen(false)}>Close</button>
+              <button type="button" className="sb-button sb-primary" data-testid="uncalibrated-add-calibration" onClick={() => { setUncalOpen(false); router.push("/asiair"); }}>{ADD_CALIBRATION_FRAMES}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {tab !== "dashboard" && <div className={`sb-live-layout ${fill.mode === "side" ? "sb-frames-side" : "sb-frames-stack"}`}>
         <section className="sb-frames-main">
           {tab === "timeline" && <p className="sb-party-card-meta">Exposure bars use the frames this party has already received.</p>}
@@ -597,7 +617,8 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               ) : <p>Waiting for the first preview.</p>}
             </div>
           )}
-          {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected</p>}
+          {tab === "frames" && statusOpen && <p className="sb-frames-status" data-testid="frames-status">{view.onlineLabel} online · {view.integration} · {view.accepted} accepted · {view.rejected} rejected{view.lastRejectReason ? ` · ${view.lastRejectReason}` : ""}</p>}
+          {tab === "frames" && <RejectedPanel rows={view.rejections.length ? view.rejections : ((party?.stack?.frame_notices || []) as RejectionNotice[])} />}
           {showFrames && listOpen && (
             <ul className="sb-live-legend" aria-label="Member frames">
               {frames.map((frame) => {
@@ -618,11 +639,38 @@ export function StarboardLive({ partyId }: { partyId: string }) {
   );
 }
 
+function RejectedPanel({ rows }: { rows: RejectionNotice[] }) {
+  const groups = rejectionsByMember(rows);
+  const last = lastRejectLine(rows);
+  if (!groups.length) return null;
+  return (
+    <section className="sb-rejected-panel" data-testid="rejected-frames">
+      <h2>Rejected frames</h2>
+      {last ? <p data-testid="last-reject-reason">{last}</p> : null}
+      {groups.map((group) => (
+        <div key={group.name} data-testid={`rejected-member-${group.name}`}>
+          <strong>{group.name}</strong>
+          <ul>{group.items.map((item, index) => <li key={`${item.file || "frame"}-${index}`}>{item.file ? `${item.file}: ` : ""}{rejectionLabel(item)}</li>)}</ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function ChatPanel({ messages, draft, setDraft, send, onFocus }: { messages: ChatMessage[]; draft: string; setDraft(value: string): void; send(event: FormEvent): void; onFocus?: () => void }) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const node = list.current;
+    const last = node?.lastElementChild as HTMLElement | null;
+    scrollChatList(node, last);
+  }, [messages]);
   return (
     <aside className="sb-live-chat" data-testid="live-chat">
       <h2>Chat</h2>
-      <ul>{messages.map((message) => <li key={message.id}><strong>{message.display_name || "Member"}</strong> {message.deleted ? "Removed" : message.body}</li>)}</ul>
+      <ul ref={list}>{messages.map((message) => {
+        const body = message.deleted ? "Removed" : visibleChatBody(message.body);
+        return <li key={message.id} data-testid={body.startsWith("Framing lock") ? "framing-lock-chat" : undefined}><strong>{message.display_name || "Member"}</strong> {body}</li>;
+      })}</ul>
       <form onSubmit={send}>
         <label htmlFor="sb-chat">Message</label>
         <input id="sb-chat" value={draft} onChange={(event) => setDraft(event.target.value)} onFocus={onFocus} />

@@ -3,17 +3,20 @@ import { useState, type ReactNode } from "react";
 import { Image, Pressable, Text, View } from "react-native";
 import { LiveTabs } from "./DashboardPanel";
 import { font } from "./theme";
+import { RejectedFramesList } from "./RejectedFrames";
+import type { RejectionNotice } from "./rejectReasons";
 
 const T = { canvas: "#07111B", surface: "rgba(16,35,48,0.88)", teal: "#22D3D8", ink: "#F2F6FC", muted: "#A8B7CA", live: "#EF4444" };
 
 export function PhoneImmersive({
-  imageUrl, target, liveTime, integration, chat, expanded = false, onExpandedChange, tab = "frames", onTabChange,
+  imageUrl, target, liveTime, integration, chat, expanded = false, onExpandedChange, tab = "frames", onTabChange, rejected,
 }: {
   imageUrl?: string | null;
   target: string;
   liveTime: string;
   integration: string;
   chat: ReactNode;
+  rejected?: RejectionNotice[];
   expanded?: boolean;
   onExpandedChange?: (open: boolean) => void;
   tab?: "dashboard" | "frames" | "timeline";
@@ -54,7 +57,8 @@ export function PhoneImmersive({
         </View>
       </View>
       <View style={{ gap: 8, padding: 8 }}>
-        {expanded ? <View style={{ maxHeight: 280, minHeight: 180 }} testID="phone-chat">{chat}</View> : null}
+        <RejectedFramesList rows={rejected} />
+        {expanded ? <View style={{ maxHeight: 360, minHeight: 280 }} testID="phone-chat">{chat}</View> : null}
         <Pressable
           onPress={() => onExpandedChange?.(!expanded)}
           style={{ minHeight: 44, alignSelf: "flex-end", justifyContent: "center", paddingHorizontal: 14, borderWidth: 1, borderColor: T.teal, borderRadius: 22, backgroundColor: "rgba(7,17,27,0.72)" }}
