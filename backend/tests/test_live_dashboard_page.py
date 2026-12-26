@@ -117,6 +117,12 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         host.wait_for_selector("[data-testid=live-image]")
         assert host.locator("[data-testid=dash-zone-filters]").count() == 1
         assert host.locator("[data-testid=dash-zone-rigs]").count() == 1
+        assert host.get_by_text("Stack weight").count() >= 1
+        host.locator('[data-testid="stack-weight-North pier"]').click()
+        detail = host.locator('[data-testid="stack-weight-detail-North pier"]').inner_text()
+        assert "Noise" in detail and "Sharpness" in detail and "Overlap" in detail
+        assert "38.2%" in host.locator('[data-testid="stack-weight-North pier"]').inner_text()
+        assert host.locator('[data-testid="stack-weight-sub-n1"]').count() == 1
         assert "NGC 2244" in (host.locator("[data-testid=dash-target]").inner_text())
         assert host.locator("[data-testid=status-imaging]").count() >= 1
         assert "Imaging" in host.locator("[data-testid=status-imaging]").first.inner_text()

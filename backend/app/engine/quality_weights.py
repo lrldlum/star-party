@@ -11,6 +11,8 @@ from .stars import assess, detect_stars, luminance
 
 _MIN_FACTOR = 0.1
 _MAX_FACTOR = 10.0
+_ARCSEC_PER_DEG = 3600.0
+_SCALE_FROM_OPTICS = 206.265  # arcsec/px ≈ 206.265 * pixel_um / focal_mm
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,34 @@ class FrameMetrics:
     fwhm_px: float | None
     eccentricity: float | None
     star_flux: float | None
+
+
+@dataclass(frozen=True)
+class WeightBreakdown:
+    """Reference-relative stack weight and the factors that produced it."""
+
+    weight: float
+    noise: float
+    sharpness: float
+    overlap: float
+    roundness: float
+    transparency: float
+    fwhm_unit: str
+    fwhm: float | None
+    pixel_scale: float | None
+
+    def to_dict(self) -> dict:
+        return {
+            "weight": _round_factor(self.weight),
+            "noise": _round_factor(self.noise),
+            "sharpness": _round_factor(self.sharpness),
+            "overlap": _round_factor(self.overlap),
+            "roundness": _round_factor(self.roundness),
+            "transparency": _round_factor(self.transparency),
+            "fwhm_unit": self.fwhm_unit,
+            "fwhm": None if self.fwhm is None else round(float(self.fwhm), 4),
+            "pixel_scale": None if self.pixel_scale is None else round(float(self.pixel_scale), 4),
+        }
 
 
 def measure_frame(frame: np.ndarray) -> FrameMetrics:
@@ -60,6 +90,22 @@ def _valid(value: float | None, *, allow_zero: bool = False) -> bool:
     return value is not None and math.isfinite(value) and (value > 0 or (allow_zero and value == 0))
 
 
+def _positive(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return number
+
+
+def _round_factor(value: float) -> float:
+    if not math.isfinite(value):
+        return 0.0
+    return round(float(value), 6)
+
+
 def _clamp_factor(value: float) -> float:
     return min(_MAX_FACTOR, max(_MIN_FACTOR, value))
 
@@ -93,7 +139,109 @@ def _roundness(eccentricity: float | None) -> float | None:
     return max(_MIN_FACTOR, 1.0 - min(1.0, eccentricity) ** 2)
 
 
-def quality_weight(metrics: FrameMetrics, reference: FrameMetrics, *, coverage: float = 1.0) -> float:
+def _wcs_scale_arcsec(header: dict) -> float | None:
+    """Pixel scale from a stored WCS CD matrix, in arcsec/px."""
+    wcs = header.get("wcs") if isinstance(header, dict) else None
+    if not isinstance(wcs, dict):
+        return None
+    cd = wcs.get("cd")
+    try:
+        sx = math.hypot(float(cd[0][0]), float(cd[1][0]))
+        sy = math.hypot(float(cd[0][1]), float(cd[1][1]))
+    except (TypeError, ValueError, IndexError):
+        return None
+    scale = 0.5 * (sx + sy) * _ARCSEC_PER_DEG
+    return scale if math.isfinite(scale) and scale > 0 else None
+
+
+def pixel_scale_arcsec(rec: dict | None) -> tuple[float | None, str]:
+    """Native pixel scale in arcsec/px, and where it came from.
+
+    Order: plate-solve WCS, header pixscale, FOCALLEN+XPIXSZ, rig specs.
+    Returns (None, "none") only when every source is missing.
+    """
+    rec = rec or {}
+    header = rec.get("header") if isinstance(rec.get("header"), dict) else {}
+    wcs_scale = _wcs_scale_arcsec(header)
+    if wcs_scale:
+        return wcs_scale, "wcs"
+    pixscale = _positive(header.get("pixscale"))
+    if pixscale:
+        return pixscale, "header"
+    focallen = _positive(header.get("focallen"))
+    xpixsz = _positive(header.get("xpixsz"))
+    if focallen and xpixsz:
+        return _SCALE_FROM_OPTICS * xpixsz / focallen, "header optics"
+    rig = rec.get("rig_profile") if isinstance(rec.get("rig_profile"), dict) else {}
+    rig_scale = _positive(rig.get("image_scale_arcsec_px"))
+    if rig_scale:
+        return rig_scale, "rig"
+    return None, "none"
+
+
+def native_fwhm_px(rec: dict | None, *, bin_factor: int = 1) -> float | None:
+    """Native-pixel FWHM: PSF measurement first, then the detector estimate."""
+    rec = rec or {}
+    psf = rec.get("psf") if isinstance(rec.get("psf"), dict) else {}
+    native = _positive(psf.get("fwhm_px"))
+    if native:
+        return native
+    quality = rec.get("quality") if isinstance(rec.get("quality"), dict) else {}
+    measured = _positive(quality.get("fwhm_px") or quality.get("fwhm"))
+    if not measured:
+        return None
+    factor = max(1, int(bin_factor or 1))
+    return measured * factor
+
+
+def comparison_fwhm(
+    fwhm_px: float | None, pixel_scale: float | None, reference_scale: float | None
+) -> tuple[float | None, str]:
+    """FWHM in arcseconds when both frames have a pixel scale, else pixels."""
+    if not _valid(fwhm_px):
+        unit = "arcsec" if _valid(pixel_scale) and _valid(reference_scale) else "px"
+        return None, unit
+    if _valid(pixel_scale) and _valid(reference_scale):
+        return float(fwhm_px) * float(pixel_scale), "arcsec"
+    return float(fwhm_px), "px"
+
+
+def quality_weight_breakdown(
+    metrics: FrameMetrics,
+    reference: FrameMetrics,
+    *,
+    coverage: float = 1.0,
+    pixel_scale: float | None = None,
+    reference_scale: float | None = None,
+) -> WeightBreakdown:
+    """Noise, sharpness, overlap and the other bounded quality factors."""
+    if not math.isfinite(coverage) or coverage <= 0:
+        return WeightBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "px", metrics.fwhm_px, pixel_scale)
+
+    noise = _noise_factor(metrics.noise, reference.noise)
+    frame_fwhm, unit = comparison_fwhm(metrics.fwhm_px, pixel_scale, reference_scale)
+    ref_fwhm, _ = comparison_fwhm(reference.fwhm_px, reference_scale, pixel_scale)
+    sharpness = _relative_factor(frame_fwhm, ref_fwhm, inverse=True)
+    roundness = _relative_factor(
+        _roundness(metrics.eccentricity), _roundness(reference.eccentricity)
+    )
+    transparency = _relative_factor(metrics.star_flux, reference.star_flux)
+    overlap = min(1.0, coverage)
+    weight = max(math.ulp(0.0), noise * sharpness * roundness * transparency * overlap)
+    scale = pixel_scale if unit == "arcsec" else None
+    return WeightBreakdown(
+        weight, noise, sharpness, overlap, roundness, transparency, unit, frame_fwhm, scale
+    )
+
+
+def quality_weight(
+    metrics: FrameMetrics,
+    reference: FrameMetrics,
+    *,
+    coverage: float = 1.0,
+    pixel_scale: float | None = None,
+    reference_scale: float | None = None,
+) -> float:
     """Multiply bounded noise, FWHM, roundness, transparency and coverage factors.
 
     Noise uses the inverse variance ratio, FWHM the inverse width ratio, and
@@ -102,14 +250,15 @@ def quality_weight(metrics: FrameMetrics, reference: FrameMetrics, *, coverage: 
     a fully covered reference frame has unit weight. An unavailable reference
     metric is neutral. A missing frame metric with a valid reference gets 0.1.
     Coverage is a fraction clipped to [0, 1], with non-finite coverage treated as zero.
-    """
-    if not math.isfinite(coverage) or coverage <= 0:
-        return 0.0
 
-    noise = _noise_factor(metrics.noise, reference.noise)
-    fwhm = _relative_factor(metrics.fwhm_px, reference.fwhm_px, inverse=True)
-    roundness = _relative_factor(
-        _roundness(metrics.eccentricity), _roundness(reference.eccentricity)
-    )
-    transparency = _relative_factor(metrics.star_flux, reference.star_flux)
-    return max(math.ulp(0.0), noise * fwhm * roundness * transparency * min(1.0, coverage))
+    When both frames have a pixel scale, FWHM is compared in arcseconds so a
+    long focal length is not penalized next to a short refractor. Pixel FWHM
+    is used only when pixel scale is unavailable.
+    """
+    return quality_weight_breakdown(
+        metrics,
+        reference,
+        coverage=coverage,
+        pixel_scale=pixel_scale,
+        reference_scale=reference_scale,
+    ).weight

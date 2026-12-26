@@ -27,7 +27,13 @@ test("desktop party, library, timeline, and equipment screens are wired", () => 
   const timeline = fs.readFileSync(path.join(HERE, "../src/starboard/ContributorTimeline.tsx"), "utf8");
   assert.match(timeline, /=== 1 \? "rig" : "rigs"/);
   assert.equal(equipment.includes("synthetic flat"), false);
+  const dashboard = fs.readFileSync(path.join(HERE, "../src/starboard/LiveDashboard.tsx"), "utf8");
+  assert.match(dashboard, /Stack weight/);
+  assert.match(dashboard, /stack-weight-/);
+  const phone = fs.readFileSync(path.join(HERE, "../src/DashboardPanel.tsx"), "utf8");
+  assert.match(phone, /Stack weight/);
   const css = fs.readFileSync(path.join(HERE, "../../backend/app/static/starboard/starboard.css"), "utf8");
+  assert.match(css, /\.sb-stack-weight/);
   assert.match(css, /\.sb-party-card-art \.sb-target-art figcaption/);
   assert.match(css, /\.sb-party-card-art, \.sb-library-thumb \{[^}]*overflow: hidden/);
 });

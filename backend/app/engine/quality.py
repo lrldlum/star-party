@@ -254,4 +254,6 @@ def sub_row(sid: str, r: dict) -> dict:
             "exptime_s": (r.get("header") or {}).get("exptime"), "filter": (r.get("header") or {}).get("filter_name"),
             "gain": (r.get("header") or {}).get("gain"), "temp_c": (r.get("header") or {}).get("ccd_temp"),
             "star_count": (r.get("quality") or {}).get("star_count"),
-            "calibrated": r.get("calibrated") or [], "offset": r.get("offset")}
+            "calibrated": r.get("calibrated") or [], "offset": r.get("offset"),
+            "stack_weight": r.get("stack_weight"), "stack_weight_pct": r.get("stack_weight_pct"),
+            "weight_breakdown": r.get("weight_breakdown")}

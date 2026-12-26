@@ -140,6 +140,7 @@ def empty_session() -> dict:
         "array": [],
         "members": [],
         "totals": _totals([], []),
+        "subs": [],
     }
 
 
@@ -168,6 +169,7 @@ def build_session(manifest: dict, incoming: list[dict], now: datetime, *, target
         "array": [_live(row) for row in rows],
         "members": [_stats(row) for row in rows],
         "totals": _totals(rows, subs),
+        "subs": _stack_weight_subs(subs),
     }
 
 
@@ -291,6 +293,7 @@ def member_payload(party) -> dict:
         raw_storage = None
     else:
         root, manifest = loaded
+        manifest = _refresh_manifest_weights(root, manifest)
         session = build_session(manifest, read_incoming(root), now, target=target)
         stack_id = str(manifest.get("id") or root.name)
         raw_storage = storage_bytes(root)
@@ -432,6 +435,7 @@ def _member_row(mid: str, mem: dict, subs: list[dict], uploads: list[dict], now:
         "accept_rate": _rate(len(accepted), received),
         "hours_uploaded": _hours(uploaded_s),
         "hours_accepted": _hours(accepted_s),
+        **_stack_weight_fields(accepted),
     }
 
 
@@ -454,6 +458,9 @@ def _live(row: dict) -> dict:
         "rig_id": row.get("rig_id"),
         "rig_name": row.get("rig_name"),
         "hours_accepted": row.get("hours_accepted"),
+        "stack_weight": row.get("stack_weight"),
+        "stack_weight_pct": row.get("stack_weight_pct"),
+        "weight_breakdown": row.get("weight_breakdown"),
     }
 
 
@@ -522,6 +529,55 @@ def _preview(manifest: dict, now: datetime) -> dict:
         "version": version,
         "age_s": None if age is None else int(age),
     }
+
+
+def _stack_weight_fields(accepted: list[dict]) -> dict:
+    weights = [float(sub["stack_weight"]) for sub in accepted if sub.get("stack_weight") is not None]
+    total = sum(weights)
+    pcts = [float(sub["stack_weight_pct"]) for sub in accepted if sub.get("stack_weight_pct") is not None]
+    breakdowns = [sub.get("weight_breakdown") for sub in accepted if isinstance(sub.get("weight_breakdown"), dict)]
+    breakdown = None
+    if breakdowns:
+        n = len(breakdowns)
+        breakdown = {
+            key: round(sum(float(row.get(key) or 0.0) for row in breakdowns) / n, 4)
+            for key in ("noise", "sharpness", "overlap")
+        }
+    return {
+        "stack_weight": round(total, 6) if weights else None,
+        "stack_weight_pct": round(sum(pcts), 2) if pcts else None,
+        "weight_breakdown": breakdown,
+    }
+
+
+def _stack_weight_subs(subs: list[dict]) -> list[dict]:
+    rows = []
+    for sub in subs:
+        if sub.get("status") != "accepted" or sub.get("stack_weight") is None:
+            continue
+        rows.append({
+            "id": sub.get("id"),
+            "member": sub.get("member"),
+            "filename": sub.get("filename"),
+            "rig": sub.get("rig"),
+            "stack_weight": sub.get("stack_weight"),
+            "stack_weight_pct": sub.get("stack_weight_pct"),
+            "weight_breakdown": sub.get("weight_breakdown"),
+        })
+    rows.sort(key=lambda row: (-(row.get("stack_weight") or 0.0), str(row.get("id") or "")))
+    return rows
+
+
+def _refresh_manifest_weights(root: Path, manifest: dict) -> dict:
+    """Fill stack weights on a telemetry snapshot, including older manifests."""
+    try:
+        from .engine.session import StackSession
+        session = StackSession(root)
+        with session._locked():
+            session.refresh_stack_weights()
+        return session.m
+    except Exception:
+        return manifest
 
 
 def _newest(rows: list[dict]) -> dict | None:

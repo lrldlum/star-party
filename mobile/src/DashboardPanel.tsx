@@ -207,16 +207,33 @@ function StatLine({ icon, k, v, testID }: { icon: string; k: string; v: string; 
 }
 
 function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
+  const [open, setOpen] = useState(false);
   return (
-    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={styles.rig}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
-        <Text style={styles.muted}>{rig.exposureLine}</Text>
+    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={{ gap: 6 }}>
+      <View style={styles.rig}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
+          <Text style={styles.muted}>{rig.exposureLine}</Text>
+        </View>
+        <View style={{ alignItems: "flex-end", gap: 4 }}>
+          <Text style={styles.status}>{rig.status}</Text>
+          <Text style={styles.muted}>{rig.integrationText}</Text>
+          <Pressable onPress={() => setOpen(!open)} testID={`stack-weight-${rig.name}`} accessibilityRole="button" accessibilityLabel={`Stack weight ${rig.stackWeightText}. ${rig.stackWeightDetail}`} style={styles.weightPill}>
+            <Text style={styles.weightPillText}>Stack weight {rig.stackWeightText}</Text>
+          </Pressable>
+        </View>
       </View>
-      <View style={{ alignItems: "flex-end", gap: 4 }}>
-        <Text style={styles.status}>{rig.status}</Text>
-        <Text style={styles.muted}>{rig.integrationText}</Text>
-      </View>
+      {open ? (
+        <View testID={`stack-weight-detail-${rig.name}`} style={styles.weightDetail}>
+          <Text style={styles.muted}>{rig.stackWeightDetail}</Text>
+          {rig.subs.map((sub) => (
+            <View key={sub.id} testID={`stack-weight-sub-${sub.id}`} style={styles.weightSub}>
+              <Text style={styles.muted} numberOfLines={1}>{sub.label}</Text>
+              <Text style={styles.weightPillText}>{sub.stackWeightText}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -254,6 +271,10 @@ const styles = StyleSheet.create({
   goalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   goalBtnText: { color: T.teal, fontFamily: font.sb, fontSize: 15 },
   rig: { flexDirection: "row", gap: 10, paddingVertical: 8 },
+  weightPill: { minHeight: 28, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: T.teal, justifyContent: "center" },
+  weightPillText: { color: T.teal, fontFamily: font.sb, fontSize: 12 },
+  weightDetail: { paddingLeft: 4, gap: 4 },
+  weightSub: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
   rigName: { color: T.ink, fontFamily: font.b, fontSize: 16 },
   status: { color: T.teal, fontFamily: font.b, fontSize: 13, textTransform: "capitalize" },
   statLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 },

@@ -1112,6 +1112,12 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     ][:12],
                     "calibration_frames": calib,
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
+                    "contributions": [
+                        {k: c.get(k) for k in ("member", "name", "subs_in_stack", "stack_weight",
+                                               "stack_weight_pct", "weight_pct", "weight_breakdown", "subs")}
+                        for c in (st.get("contributions") or [])
+                    ],
+                    "stack_weights": st.get("stack_weights") or [],
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
                     "preview_url": preview_url,
