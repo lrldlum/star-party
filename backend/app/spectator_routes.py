@@ -128,29 +128,37 @@ def spectate_preview_write_blocked(token: str):
     raise HTTPException(status_code=405, detail=_READ_ONLY)
 
 
-def _watch_html(token: str) -> str:
+_WATCH_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
+
+
+def _template(name: str) -> str:
     from pathlib import Path
 
-    page = Path(__file__).resolve().parent / "templates" / "spectator.html"
-    html = page.read_text(encoding="utf-8")
-    return html.replace("{{TOKEN_JSON}}", json.dumps(token))
+    return (Path(__file__).resolve().parent / "templates" / name).read_text(encoding="utf-8")
+
+
+def _watch_html(token: str) -> str:
+    return _template("spectator.html").replace("{{TOKEN_JSON}}", json.dumps(token))
+
+
+def _unavailable_page() -> HTMLResponse:
+    return HTMLResponse(_template("spectator_unavailable.html"), status_code=404, headers=_WATCH_HEADERS)
 
 
 def _watch_page(token: str) -> HTMLResponse:
     db = session()
     try:
-        _party_from_token(db, token)
+        party = party_for_token(db, token)
     finally:
         db.close()
-    return HTMLResponse(
-        _watch_html(token),
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
-        },
-    )
+    if party is None:
+        return _unavailable_page()
+    return HTMLResponse(_watch_html(token), headers=_WATCH_HEADERS)
 
 
 @router.get("/watch/{token}", response_class=HTMLResponse)
