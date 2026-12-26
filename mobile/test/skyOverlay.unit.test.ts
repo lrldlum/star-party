@@ -23,3 +23,19 @@ test("phone and desktop sky views expose FOV/Frames toggles and a survey fallbac
   assert.match(live, /live-overlap/);
   assert.match(live, /fovFootprints/);
 });
+
+test("live overlay CSS beats the 20px page svg rule, and dashboard FOV/Frames open the Frames tab", () => {
+  const css = fs.readFileSync(path.join(HERE, "../../backend/app/static/starboard/starboard.css"), "utf8");
+  const live = fs.readFileSync(path.join(HERE, "../src/StarboardLive.tsx"), "utf8");
+  assert.match(css, /\.sb-page svg, \.sb-nav svg \{ width: 20px; height: 20px;/);
+  assert.match(css, /\.sb-page svg\.sb-live-overlay \{ width: 100%; height: 100%; \}/);
+  assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
+  assert.match(live, /function openOverlay\(kind: "fov" \| "frames"\)/);
+  assert.match(live, /setTab\("frames"\)/);
+  assert.match(live, /onClick=\{\(\) => openOverlay\("fov"\)\}/);
+  assert.match(live, /onClick=\{\(\) => openOverlay\("frames"\)\}/);
+  assert.match(live, /function overlayLegendLabel/);
+  assert.match(live, /\$\{name\} · FOV/);
+  assert.match(live, /\$\{name\} · frame/);
+  assert.match(live, /overlayLegendLabel\(frame\)/);
+});
