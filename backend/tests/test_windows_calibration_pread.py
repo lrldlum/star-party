@@ -87,7 +87,7 @@ def test_unexpected_calibration_error_is_logged_and_surfaced(tmp_path, monkeypat
     with caplog.at_level(logging.ERROR, logger="stacktogether.engine"):
         r = _upload_cal(client, sid, "bias", cal["bias"])
     assert r.status_code == 500, r.text
-    assert "Calibration failed" in r.json()["detail"]
+    assert "Calibration problem" in r.json()["detail"] and "CalibrationError" not in r.json()["detail"]
     assert any(rec.exc_info and "calibration master build failed" in rec.getMessage() for rec in caplog.records)
     state = engine_routes._open(sid).calibration_state()
     assert state["failed"] is True

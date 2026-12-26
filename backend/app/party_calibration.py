@@ -511,8 +511,9 @@ def read_party_frames(party_id: int, members: list[dict]) -> tuple[list[dict], l
                     continue
                 meta = {}
                 path = _safe_frame(raw, entry.get("file"))
-                if path is not None and path.is_file():
-                    meta = _header_meta(path)
+                if path is None or not path.is_file():
+                    continue  # quarantined / removed frame: never resurrect it as an "Unknown camera" tile
+                meta = _header_meta(path)
                 frames.append({
                     "member_id": mid,
                     "kind": kind,

@@ -1705,7 +1705,24 @@ def _quarantine_odd_calibration_frames(raw: Path, lights: tuple[int, int] | None
                 moved.append(f"{k}/{f.name}")
     if moved:
         log.warning("quarantined mismatched calibration frames in %s: %s", raw.parent.name, moved)
+        _drop_index_entries(raw, set(moved))
     return moved
+
+
+def _drop_index_entries(raw: Path, files: set[str]) -> None:
+    """Remove quarantined frames from raw/frames.json so they never show up as a phantom camera."""
+    index_path = raw / "frames.json"
+    try:
+        entries = json.loads(index_path.read_text()) if index_path.exists() else []
+    except (OSError, ValueError):
+        return
+    if not isinstance(entries, list):
+        return
+    kept = [e for e in entries if not (isinstance(e, dict) and str(e.get("file") or "") in files)]
+    if len(kept) != len(entries):
+        tmp = raw / ".frames.json.part"
+        tmp.write_text(json.dumps(kept))
+        os.replace(tmp, index_path)
 
 
 def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
@@ -1727,10 +1744,38 @@ def _rebuild_calibration(stack_id: str, member_id: str, rig: str) -> dict:
     return info
 
 
+def _calibration_failure_text(stack_id: str, member_id: str, rig: str, exc: BaseException) -> str:
+    """Human banner text: no repeated 'failed', no exception class, sizes as W×H, with member/camera when known."""
+    detail = str(exc).strip() or type(exc).__name__
+    detail = re.sub(r"^(?:\w+Error:\s*)+", "", detail)
+
+    def swap(m):
+        return f"{m.group(2)}×{m.group(1)}"
+    # numpy shapes print as (height, width)
+    detail = re.sub(r"\((\d+),\s*(\d+)(?:,\s*\d+)?\)", swap, detail)
+    detail = detail[:1].upper() + detail[1:]
+    who = ""
+    try:
+        s = _open(stack_id)
+        mem = (s.m.get("members") or {}).get(str(member_id)) or {}
+        name = mem.get("display_name") or mem.get("name")
+        camera = ((mem.get("rig") or {}).get("camera") or {})
+        camera = camera.get("model") if isinstance(camera, dict) else camera
+        if not camera:
+            for sub in (s.m.get("subs") or {}).values():
+                if str(sub.get("member")) == str(member_id):
+                    camera = (sub.get("header") or {}).get("instrument") or camera
+        who = " · ".join(str(x) for x in (name, camera) if x)
+    except Exception:
+        who = ""
+    prefix = f"Calibration problem ({who})" if who else "Calibration problem"
+    return f"{prefix}: {detail}"
+
+
 def _note_calibration_failure(stack_id: str, member_id: str, rig: str, exc: BaseException) -> str:
     """Log the full traceback (lands in host.log) and record the failure on the stack."""
     log.exception("calibration master build failed for %s/%s/%s: %s", stack_id, member_id, rig, exc)
-    message = f"Calibration failed: {type(exc).__name__}: {exc}".strip()
+    message = _calibration_failure_text(stack_id, str(member_id), rig, exc)
     try:
         _open(stack_id).record_calibration_error(str(member_id), rig, message)
     except Exception:

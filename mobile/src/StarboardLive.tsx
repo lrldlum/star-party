@@ -11,6 +11,7 @@ import { formatPartyTime } from "./partyTime";
 import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { demoteBody, failoverBanner, promoteBody } from "./cohost";
 import { LiveDashboard } from "./starboard/LiveDashboard";
+import { LiveMorePanel } from "./LiveMorePanel";
 import { chatAfterResize, chatDefaultOpen } from "./dashboardLayout";
 import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
@@ -601,9 +602,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
             <button type="button" className="sb-button" aria-pressed={processed} onClick={() => setProcessed(true)}>Processed</button>
           </div> : null}
           <button type="button" className="sb-button" data-testid="live-chat-toggle" aria-expanded={chatOpen} onClick={() => { setChatOpen(!chatOpen); setLookClose((n) => n + 1); }}>Chat</button>
-          <details className="sb-live-more">
-            <summary className="sb-button" data-testid="live-more">More</summary>
-            <div className="sb-live-more-panel">
+          <LiveMorePanel>
               <span className="sb-chip">{view.onlineLabel} online</span>
               {canClose && <button type="button" className="sb-button" data-testid="close-party" onClick={() => setConfirmClose(true)}>Close party</button>}
               {machineHost && <button type="button" className="sb-button" data-testid="live-pause" onClick={() => void togglePause()}>{telemetry?.preview?.paused ? "Resume preview" : "Pause preview"}</button>}
@@ -616,8 +615,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               <button type="button" className="sb-button" aria-pressed={showFov} onClick={() => setShowFov(!showFov)} data-testid="live-toggle-fov">FOV</button>
               <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)} data-testid="live-toggle-frames">Frames</button>
               <PartyCalibrationStarboard calibration={party?.party_calibration} />
-            </div>
-          </details>
+          </LiveMorePanel>
         </div>
       </header>}
       {invite && <p role="status">{invite}</p>}
