@@ -96,7 +96,6 @@ function lookupRuntime() {
   const folders = runtime.runtimeCandidates({
     envRuntime: process.env.STARPARTY_RUNTIME,
     bundled: runtime.bundledRuntime(resourcesPath()),
-    isolated: !!process.env.STARPARTY_USER_DATA,
   });
   const dir = runtime.findRuntime(folders, (file) => {
     try { return fs.existsSync(file); } catch { return false; }

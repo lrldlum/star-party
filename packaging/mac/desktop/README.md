@@ -15,7 +15,7 @@ ASIAIR USB drives and SMB shares that macOS has already mounted show up under `/
 
 ## GPU
 
-On Apple Silicon, stacking uses PyTorch MPS (Apple Metal GPU) when that device answers a tiny kernel. If MPS is missing or an op is not supported, the same step runs on the CPU. Intel Macs stack on the CPU. CUDA is not used and is not required. Host status reports `mps`, `metal` or `cpu`.
+On Apple Silicon, stacking uses MLX Metal when that device answers a tiny kernel. If MLX is missing, PyTorch MPS is tried next. If neither GPU path can run a step, that step runs on the CPU. Intel Macs stack on the CPU. CUDA is not used and is not required. Host status reports `metal`, `mps` or `cpu`.
 
 ## Build on a Mac
 

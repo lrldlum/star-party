@@ -34,6 +34,7 @@ function hostChildSpec({ runtimeDir, secret, readyFile, desktopPortFile, env, lo
         STARPARTY_HOME: home || (env && env.STARPARTY_HOME) || "",
         STARPARTY_LOGS: logsDir || (env && env.STARPARTY_LOGS) || "",
         PYTHONNOUSERSITE: "1",
+        PYTHONDONTWRITEBYTECODE: "1",
         PYTHONPATH: [path.join(runtimeDir, "app"), path.join(runtimeDir, "app", "backend")].join(":"),
         STARPARTY_READY_FILE: readyFile || "",
         STARPARTY_DESKTOP_PORT_FILE: desktopPortFile || "",

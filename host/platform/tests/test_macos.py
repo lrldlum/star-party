@@ -173,7 +173,7 @@ def test_hints_and_limits() -> None:
     assert platform.firewall_hint(0) is None
     assert platform.local_network_hint() == LOCAL_NETWORK_HINT
     assert platform.default_max_concurrent_stacks() == 1
-    assert platform.gpu_backends() == ["mps", "metal", "cpu"]
+    assert platform.gpu_backends() == ["metal", "mps", "cpu"]
     assert platform.name == "macos"
 
 

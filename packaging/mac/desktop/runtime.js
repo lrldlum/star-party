@@ -26,10 +26,12 @@ function findRuntime(candidates, exists) {
   return null;
 }
 
-function runtimeCandidates({ envRuntime, bundled, isolated }) {
+function runtimeCandidates({ envRuntime, bundled }) {
   const list = [];
   if (envRuntime && String(envRuntime).trim()) list.push(String(envRuntime).trim());
-  if (!isolated && bundled) list.push(bundled);
+  // STARPARTY_USER_DATA only moves writable folders. The bundled runtime stays
+  // inside Contents/Resources/runtime unless STARPARTY_RUNTIME names another tree.
+  if (bundled) list.push(bundled);
   return list;
 }
 
