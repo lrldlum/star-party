@@ -21,6 +21,7 @@ Function un.onInit
   SetShellVarContext current
 FunctionEnd
 BrandingText "Star Party"
+; App icon: packaging copies assets/icons/starparty_app.ico here before makensis.
 Icon "starparty.ico"
 UninstallIcon "starparty.ico"
 

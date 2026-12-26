@@ -5,8 +5,17 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$HERE"
 
+ICON_DIR="${STARPARTY_ICON_DIR:-$ROOT/assets/icons}"
+if [ -f "$ICON_DIR/starparty_app.ico" ]; then
+  cp -f "$ICON_DIR/starparty_app.ico" starparty.ico
+elif [ -f "$ICON_DIR/starparty.ico" ]; then
+  cp -f "$ICON_DIR/starparty.ico" starparty.ico
+fi
+if [ -f "$ICON_DIR/starparty.png" ]; then
+  cp -f "$ICON_DIR/starparty.png" starparty.png
+fi
 if [ ! -f starparty.ico ]; then
-  echo "starparty.ico is missing" >&2
+  echo "starparty.ico is missing (expected $ICON_DIR/starparty_app.ico)" >&2
   exit 1
 fi
 

@@ -64,7 +64,21 @@ BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 rm -rf "$STAGE" "$RUNTIME"
 mkdir -p "$OUT" "$STAGE" "$RUNTIME"
 
-python3 "$HERE/make_icns.py" "$HERE/starparty.png" "$HERE/starparty.icns"
+ICON_DIR="${STARPARTY_ICON_DIR:-$ROOT/assets/icons}"
+if [ -f "$ICON_DIR/starparty.png" ]; then
+  cp -f "$ICON_DIR/starparty.png" "$HERE/starparty.png"
+fi
+if [ -f "$ICON_DIR/starparty_app.icns" ]; then
+  cp -f "$ICON_DIR/starparty_app.icns" "$HERE/starparty.icns"
+elif [ -f "$ICON_DIR/starparty.icns" ]; then
+  cp -f "$ICON_DIR/starparty.icns" "$HERE/starparty.icns"
+elif [ -f "$ICON_DIR/starparty_app_icon.png" ]; then
+  python3 "$HERE/make_icns.py" "$ICON_DIR/starparty_app_icon.png" "$HERE/starparty.icns"
+elif [ -f "$ICON_DIR/starparty-512.png" ]; then
+  python3 "$HERE/make_icns.py" "$ICON_DIR/starparty-512.png" "$HERE/starparty.icns"
+else
+  python3 "$HERE/make_icns.py" "$HERE/starparty.png" "$HERE/starparty.icns"
+fi
 python3 "$HERE/fetch_runtime.py" --arch "$ARCH" --dest "$RUNTIME"
 rm -f "$RUNTIME/python.tgz" "$RUNTIME/cloudflared.tgz"
 

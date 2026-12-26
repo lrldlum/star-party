@@ -66,6 +66,8 @@ Function un.onInit
   !insertmacro GuardTestDirectory
 FunctionEnd
 BrandingText "Star Party"
+; App icon: packaging copies assets/icons/starparty_app.ico here before makensis.
+; NSIS Icon / UninstallIcon match Inno Setup SetupIconFile / UninstallDisplayIcon.
 Icon "starparty.ico"
 UninstallIcon "starparty.ico"
 

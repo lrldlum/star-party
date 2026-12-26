@@ -24,6 +24,9 @@ packaging/windows/desktop/win-unpacked-stage/
 packaging/windows/desktop/client-unpacked/
 packaging/windows/desktop/StarPartySetup.exe
 packaging/windows/desktop/StarPartySetup-Client.exe
+installer/dist/
+installer/windows/rsrc_windows_amd64.syso
+installer/windows/*.exe
 
 # --- secrets and credentials: never commit (Star Party host-app repo) ---
 .env
