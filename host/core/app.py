@@ -491,7 +491,17 @@ def _active_backend() -> tuple[str, object]:
             mods = gpu_mod.get_cupy()
             if mods:
                 return "cuda", gpu_mod.device_name(mods[0])
-        return active if active in {"cpu", "cuda", "metal"} else "cpu", None
+        if active == "mps":
+            mods = gpu_mod.get_mps()
+            if mods:
+                from app.engine.gpu_mps import device_name as mps_name
+                return "mps", mps_name(mods[0])
+        if active == "metal":
+            mods = gpu_mod.get_metal()
+            if mods:
+                from app.engine.gpu_metal import device_name as metal_name
+                return "metal", metal_name(mods[0])
+        return active if active in {"cpu", "cuda", "mps", "metal"} else "cpu", None
     except Exception:
         return "cpu", None
 

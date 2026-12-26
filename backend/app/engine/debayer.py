@@ -102,6 +102,10 @@ def debayer(raw: np.ndarray, pattern: str, out: np.ndarray | None = None, band_r
         if kind == "cuda":
             return gpu.run("debayer", lambda cp, cnd: _debayer_gpu(cp, cnd, image, pattern, out, h),
                            lambda: _debayer_cpu(image, pattern, out, h, None))
+        if kind == "mps":
+            from . import gpu_mps
+            return gpu.run("debayer", lambda torch, _nd: gpu_mps.debayer_device(torch, image, pattern, out, h),
+                           lambda: _debayer_cpu(image, pattern, out, h, None))
         if kind == "metal":
             from . import gpu_metal
             return gpu.run("debayer", lambda mx, _nd: gpu_metal.debayer_device(mx, image, pattern, out, h),

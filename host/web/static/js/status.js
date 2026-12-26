@@ -1,7 +1,7 @@
 import { byId, setMeter, show } from "./dom.js";
 import { formatBytes, memberLabel, usedPercent } from "./format.js";
 
-const BACKENDS = new Set(["cpu", "cuda", "metal"]);
+const BACKENDS = new Set(["cpu", "cuda", "mps", "metal"]);
 
 export function renderHeader(status) {
   const version = status.version || "0.1.0";

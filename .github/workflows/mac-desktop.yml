@@ -1,0 +1,57 @@
+name: mac desktop
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: mac-desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Unit tests
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'pytest==9.2.0' 'pillow==13.0.0'
+          python -m pytest -q packaging/mac/desktop/tests host/platform/tests/test_macos_volumes.py backend/tests/test_mps_backend.py backend/tests/test_mps_status.py
+          node --test packaging/mac/desktop/tests/*.test.js
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build app and dmg
+        run: bash packaging/mac/desktop/build_app.sh --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StarParty-mac-${{ matrix.arch }}-${{ github.sha }}
+          path: packaging/mac/desktop/out/*.dmg
+          if-no-files-found: error
+          retention-days: 14
