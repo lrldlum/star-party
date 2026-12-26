@@ -90,3 +90,65 @@ def test_disabled_limiter_does_not_block_a_burst(monkeypatch, tmp_path):
     codes = [c.post("/api/auth/login", json={"email": "nobody@example.com", "password": "x"}).status_code
              for _ in range(12)]
     assert 429 not in codes
+
+
+def _spoof_burst(c, action_limit, path, body):
+    codes = []
+    for i in range(action_limit + 2):
+        codes.append(c.post(
+            path,
+            json=body(i),
+            headers={"CF-Connecting-IP": f"203.0.113.{i + 1}", "X-Forwarded-For": f"198.51.100.{i + 1}"},
+        ).status_code)
+    return codes
+
+
+def _login_body(i):
+    return {"email": f"loopback-spoof-{i}@example.com", "password": "wrong-password"}
+
+
+def test_direct_loopback_without_tunnel_port_ignores_spoofed_forwarded_ip(client, monkeypatch):
+    """QA M-1: a direct 127.0.0.1 caller must not escape the per-IP limit by rotating headers."""
+    monkeypatch.delenv("STARPARTY_TUNNEL_ORIGIN_PORT", raising=False)
+    monkeypatch.delenv("STARPARTY_TRUST_FORWARDED_HEADERS", raising=False)
+    direct = TestClient(app, client=("127.0.0.1", 40100))
+    codes = _spoof_burst(direct, auth_rate_limit.LIMITS["login_ip"], "/api/auth/login", _login_body)
+    assert 429 in codes, codes
+    auth_rate_limit.reset()
+    codes = _spoof_burst(direct, auth_rate_limit.LIMITS["signup_ip"], "/api/auth/signup", lambda i: {
+        "email": f"loopback-signup-{i}@example.com", "password": "long-enough",
+        "display_name": f"Loop {i}", "share_consent": True,
+    })
+    assert 429 in codes, codes
+    auth_rate_limit.reset()
+    codes = _spoof_burst(direct, auth_rate_limit.LIMITS["pair_ip"], "/api/pair", lambda i: {"code": "ABCD2345", "device_name": "bridge"})
+    assert 429 in codes, codes
+
+
+def test_loopback_on_other_port_than_tunnel_origin_ignores_spoofed_header(client, monkeypatch):
+    monkeypatch.setenv("STARPARTY_TUNNEL_ORIGIN_PORT", "8742")
+    monkeypatch.delenv("STARPARTY_TRUST_FORWARDED_HEADERS", raising=False)
+    # TestClient requests arrive on server port 80, not the tunnel origin.
+    direct = TestClient(app, client=("127.0.0.1", 40100))
+    codes = _spoof_burst(direct, auth_rate_limit.LIMITS["login_ip"], "/api/auth/login", _login_body)
+    assert 429 in codes, codes
+
+
+def test_tunnel_origin_port_still_trusts_cf_connecting_ip(client, monkeypatch):
+    monkeypatch.setenv("STARPARTY_TUNNEL_ORIGIN_PORT", "80")
+    monkeypatch.delenv("STARPARTY_TRUST_FORWARDED_HEADERS", raising=False)
+    tunnel = TestClient(app, client=("127.0.0.1", 40100))
+    codes = _spoof_burst(tunnel, auth_rate_limit.LIMITS["login_ip"], "/api/auth/login", _login_body)
+    assert 429 not in codes, codes
+
+
+def test_explicit_trusted_proxy_flag_trusts_forwarded_ip_from_loopback_only(client, monkeypatch):
+    monkeypatch.delenv("STARPARTY_TUNNEL_ORIGIN_PORT", raising=False)
+    monkeypatch.setenv("STARPARTY_TRUST_FORWARDED_HEADERS", "1")
+    local = TestClient(app, client=("127.0.0.1", 40100))
+    codes = _spoof_burst(local, auth_rate_limit.LIMITS["login_ip"], "/api/auth/login", _login_body)
+    assert 429 not in codes, codes
+    auth_rate_limit.reset()
+    remote = TestClient(app, client=("192.0.2.10", 40100))
+    codes = _spoof_burst(remote, auth_rate_limit.LIMITS["login_ip"], "/api/auth/login", _login_body)
+    assert 429 in codes, codes

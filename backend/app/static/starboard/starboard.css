@@ -1158,3 +1158,117 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
   .sb-timeline-axis { margin-left: 0; }
   .sb-timeline-row { grid-template-columns: 1fr; }
 }
+
+/* Batch 1 QA M-5: Session Stats storage row. The value ("Host PC · N GB free of M GB")
+   is long, so the label sits on its own line and the value gets the full card
+   width below it, wrapping instead of colliding with the label or clipping. */
+.sb-concept-session .sb-concept-stat-row { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
+.sb-concept-session .sb-concept-stat-row > strong { min-width: 0; }
+.sb-concept-session .sb-concept-stat-storage {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0.1em;
+  align-items: start;
+}
+.sb-concept-session .sb-concept-stat-storage > strong {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-start: 1.4em;
+  text-align: left;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.sb-concept-session:has(.sb-concept-stat-storage) { overflow: visible; }
+
+/* Batch 1 QA M-5: narrow desktop windows (<= 768px, e.g. 393x852). Stack the
+   live dashboard into one column, keep the top nav from colliding with the
+   brand, and let the page scroll instead of overlapping panels. */
+@media (max-width: 768px) {
+  .sb-topnav {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    height: auto;
+    min-height: 56px;
+    gap: 6px;
+    padding: 4px 8px;
+  }
+  .sb-topnav .sb-brand { font-size: 1em; gap: 6px; }
+  .sb-topnav .sb-brand svg { width: 1.5em; height: 1.5em; }
+  .sb-topnav-items {
+    justify-content: flex-end;
+    gap: 0;
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .sb-topnav-items a {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 2px 1px;
+    font-size: 10px;
+    line-height: 1.1;
+  }
+  .sb-topnav-items a span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sb-topnav svg { width: 1.35em; height: 1.35em; }
+
+  #root:has(.sb-topnav) { overflow: hidden; }
+  #root:has(.sb-topnav) [data-testid="desktop-shell"] {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .sb-concept {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-auto-rows: min-content;
+    grid-template-areas: "head" "image" "filters" "stats" "contrib" "chat" "bar";
+    font-size: 15px;
+  }
+  .sb-concept-head {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .sb-concept-title { grid-column: 1 / -1; align-items: flex-start; flex-wrap: wrap; }
+  .sb-concept-title > div { min-width: 0; flex: 1 1 12em; }
+  .sb-concept-title h2 { font-size: 1.6em; overflow-wrap: anywhere; }
+  .sb-concept-statbox { min-width: 0; }
+  .sb-concept-image { min-height: 220px; height: 240px; aspect-ratio: auto; }
+  .sb-concept-filters,
+  .sb-concept-session,
+  .sb-concept-contrib,
+  .sb-concept-chat {
+    min-width: 0;
+    min-height: min-content;
+    height: auto;
+    overflow: visible;
+  }
+  .sb-concept-contrib { overflow-x: auto; }
+  .sb-concept-chat { min-height: 12em; }
+  .sb-concept-bar { flex-wrap: wrap; }
+  .sb-concept-bar > button:not(.sb-concept-start),
+  .sb-concept-link { flex: 1 1 8em; }
+}
+
+/* Batch 1 QA M-5: on phone-width desktop windows the top nav labels do not fit
+   beside the brand, so show the icons only (labels stay as accessible names). */
+@media (max-width: 520px) {
+  .sb-topnav-items a span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .sb-topnav-items a { position: relative; }
+  .sb-topnav-items svg { width: 1.6em; height: 1.6em; }
+}

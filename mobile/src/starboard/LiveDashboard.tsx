@@ -144,7 +144,7 @@ export function LiveDashboard({
         <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label="Accepted Frames" />
         <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" />
         <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={view.rigCount === 1 ? "Active Rig" : "Active Rigs"} />
-        <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" />
+        <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" storage />
       </section>
 
       <section className="sb-concept-contrib" data-testid="dash-zone-rigs">
@@ -200,11 +200,11 @@ function labelFor(status: string): string {
   return "Offline";
 }
 
-function Stat({ icon, value, label }: { icon: string; value: string; label: string }) {
+function Stat({ icon, value, label, storage }: { icon: string; value: string; label: string; storage?: boolean }) {
   return (
-    <p className="sb-concept-stat-row" data-testid={`session-stat-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+    <p className={storage ? "sb-concept-stat-row sb-concept-stat-storage" : "sb-concept-stat-row"} data-testid={`session-stat-${label.toLowerCase().replace(/\s+/g, "-")}`}>
       <span className="sb-concept-stat-label"><Icon d={icon} /><em>{label}</em></span>
-      <strong>{value}</strong>
+      <strong title={value}>{value}</strong>
     </p>
   );
 }
