@@ -84,3 +84,6 @@ def test_compose_has_no_literal_secrets_and_binds_db_and_minio_to_loopback():
         assert port in text
     assert '"8741:8741"' not in text
     assert '"1445:445"' not in text
+    docker = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text()
+    assert "--no-proxy-headers" in docker
+    assert 'FORWARDED_ALLOW_IPS=""' in docker
