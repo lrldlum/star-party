@@ -126,7 +126,9 @@ def test_arcsecond_weighting_parity_across_short_and_long_focal_lengths():
     value, unit = comparison_fwhm(long.fwhm_px, SCALE_600, SCALE_250)
     assert unit == "arcsec" and value == pytest.approx(SEEING_AS)
     fallback, unit = comparison_fwhm(long.fwhm_px, None, SCALE_250)
-    assert unit == "px" and fallback == pytest.approx(long.fwhm_px)
+    assert unit == "mixed" and fallback is None
+    both_missing, unit = comparison_fwhm(long.fwhm_px, None, None)
+    assert unit == "px" and both_missing == pytest.approx(long.fwhm_px)
 
 
 def test_weight_breakdown_fields():
@@ -209,3 +211,66 @@ def test_session_falls_back_to_pixels_when_scale_is_missing(tmp_path):
     stack.refresh_stack_weights()
     assert stack.m["subs"]["a"]["weight_breakdown"]["fwhm_unit"] == "px"
     assert stack.m["subs"]["b"]["weight_breakdown"]["sharpness"] == pytest.approx(0.5)
+
+
+def test_excluded_members_do_not_dilute_displayed_stack_weight_share(tmp_path):
+    stack = StackSession.create(tmp_path, live={"write_outputs": False})
+    stack.join("amy")
+    stack.join("ben")
+    _record(stack, "short", "amy", focallen=250.0, fwhm_px=SEEING_AS / SCALE_250)
+    _record(stack, "long", "ben", focallen=600.0, fwhm_px=SEEING_AS / SCALE_600)
+    stack.set_excluded("ben", True)
+    stack.refresh_stack_weights()
+
+    assert stack.m["subs"]["short"]["stack_weight_pct"] == pytest.approx(100.0, abs=0.05)
+    assert stack.m["subs"]["long"]["stack_weight_pct"] == pytest.approx(0.0)
+    contrib = {row["member"]: row for row in stack.contributions()}
+    assert contrib["amy"]["stack_weight_pct"] == pytest.approx(100.0, abs=0.05)
+    assert contrib["ben"]["stack_weight_pct"] == pytest.approx(0.0)
+    assert contrib["amy"]["stack_weight_pct"] + contrib["ben"]["stack_weight_pct"] == pytest.approx(100.0, abs=0.05)
+
+
+def test_mixed_pixel_scale_does_not_penalize_long_focal_rig(tmp_path):
+    """A missing scale on one frame must not mix arcseconds with raw pixels."""
+    stack = StackSession.create(tmp_path, live={"write_outputs": False})
+    stack.join("amy")
+    stack.join("ben")
+    stack.join("cam")
+    _record(stack, "short", "amy", focallen=250.0, fwhm_px=SEEING_AS / SCALE_250)
+    _record(stack, "long", "ben", focallen=600.0, fwhm_px=SEEING_AS / SCALE_600)
+    with stack._locked():
+        stack.m["subs"]["bare"] = {
+            "id": "bare", "member": "cam", "status": "accepted", "rig": "rig-bare",
+            "filename": "bare.fits", "channel": "color",
+            "header": {"exptime": 60}, "weight": 1.0, "noise_ref_units": 2.0, "overlap": 1.0,
+            "star_ratio": 1.0,
+            "quality": {"star_count": 24, "fwhm_px": SEEING_AS / SCALE_600, "eccentricity": 0.2, "noise": 2.0},
+            "psf": {"fwhm_px": SEEING_AS / SCALE_600, "ecc": 0.2},
+        }
+    stack.refresh_stack_weights()
+
+    long = stack.m["subs"]["long"]
+    bare = stack.m["subs"]["bare"]
+    assert long["weight_breakdown"]["fwhm_unit"] == "arcsec"
+    assert long["weight_breakdown"]["sharpness"] == pytest.approx(1.0, abs=0.02)
+    assert long["stack_weight"] == pytest.approx(stack.m["subs"]["short"]["stack_weight"], rel=0.05)
+    assert bare["weight_breakdown"]["fwhm_unit"] == "mixed"
+    assert bare["weight_breakdown"]["sharpness"] == pytest.approx(1.0)
+    # Pixel comparison of the long-focal FWHM against the short reference would
+    # have dropped sharpness to about 0.42; that mixed-unit penalty must not apply.
+    pixel_ratio = (SEEING_AS / SCALE_250) / (SEEING_AS / SCALE_600)
+    assert long["weight_breakdown"]["sharpness"] > pixel_ratio + 0.3
+
+
+def test_missing_header_scale_backfills_from_rig_profile(tmp_path):
+    stack = StackSession.create(tmp_path, live={"write_outputs": False})
+    stack.join("amy")
+    stack.join("ben")
+    _record(stack, "short", "amy", focallen=250.0, fwhm_px=SEEING_AS / SCALE_250)
+    _record(stack, "long", "ben", focallen=600.0, fwhm_px=SEEING_AS / SCALE_600)
+    with stack._locked():
+        stack.m["subs"]["long"]["header"] = {"exptime": 60}
+        stack.m["subs"]["long"]["rig_profile"] = {"image_scale_arcsec_px": SCALE_600}
+    stack.refresh_stack_weights()
+    assert stack.m["subs"]["long"]["weight_breakdown"]["fwhm_unit"] == "arcsec"
+    assert stack.m["subs"]["long"]["weight_breakdown"]["sharpness"] == pytest.approx(1.0, abs=0.02)

@@ -197,13 +197,22 @@ def native_fwhm_px(rec: dict | None, *, bin_factor: int = 1) -> float | None:
 def comparison_fwhm(
     fwhm_px: float | None, pixel_scale: float | None, reference_scale: float | None
 ) -> tuple[float | None, str]:
-    """FWHM in arcseconds when both frames have a pixel scale, else pixels."""
+    """FWHM in one unit for a pair of frames.
+
+    Arcseconds only when both frames have a pixel scale. Raw pixels only when
+    neither frame has a scale. A mixed pair returns unit ``mixed`` so the
+    caller can keep sharpness neutral instead of dividing arcseconds by pixels.
+    """
+    frame_scaled = _valid(pixel_scale)
+    ref_scaled = _valid(reference_scale)
+    if frame_scaled != ref_scaled:
+        return None, "mixed"
+    unit = "arcsec" if frame_scaled else "px"
     if not _valid(fwhm_px):
-        unit = "arcsec" if _valid(pixel_scale) and _valid(reference_scale) else "px"
         return None, unit
-    if _valid(pixel_scale) and _valid(reference_scale):
-        return float(fwhm_px) * float(pixel_scale), "arcsec"
-    return float(fwhm_px), "px"
+    if frame_scaled:
+        return float(fwhm_px) * float(pixel_scale), unit
+    return float(fwhm_px), unit
 
 
 def quality_weight_breakdown(
@@ -220,8 +229,15 @@ def quality_weight_breakdown(
 
     noise = _noise_factor(metrics.noise, reference.noise)
     frame_fwhm, unit = comparison_fwhm(metrics.fwhm_px, pixel_scale, reference_scale)
-    ref_fwhm, _ = comparison_fwhm(reference.fwhm_px, reference_scale, pixel_scale)
-    sharpness = _relative_factor(frame_fwhm, ref_fwhm, inverse=True)
+    ref_fwhm, ref_unit = comparison_fwhm(reference.fwhm_px, reference_scale, pixel_scale)
+    if unit == "mixed" or ref_unit == "mixed" or unit != ref_unit:
+        # Never divide an arcsecond FWHM by a pixel FWHM. Neutral sharpness
+        # keeps a long-focal rig from being punished when one scale is missing.
+        sharpness = 1.0
+        unit = "mixed"
+        frame_fwhm = metrics.fwhm_px
+    else:
+        sharpness = _relative_factor(frame_fwhm, ref_fwhm, inverse=True)
     roundness = _relative_factor(
         _roundness(metrics.eccentricity), _roundness(reference.eccentricity)
     )
