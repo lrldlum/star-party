@@ -104,3 +104,15 @@ def _fresh_party_end_cache():
     if er is not None and hasattr(er, "_party_end_cache"):
         er._party_end_cache.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _clear_host_party_hooks():
+    """Host tests register Go Live / close hooks on a process-wide slot. Backend tests must not inherit them."""
+    from app.party_logic import set_party_closed_hook, set_party_live_hook
+
+    set_party_closed_hook(None)
+    set_party_live_hook(None)
+    yield
+    set_party_closed_hook(None)
+    set_party_live_hook(None)

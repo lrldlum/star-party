@@ -19,6 +19,26 @@ from app.utc_time import as_utc, epoch
 from test_party_multi import env  # noqa: F401
 
 
+def _age_party_stacks(stacks, party_id, when):
+    """Idle sweep treats a stack manifest write as activity. Age empty Go Live stacks with the party."""
+    import json
+    import os
+
+    stamp = when.timestamp() if hasattr(when, "timestamp") else float(when)
+    if not stacks.exists():
+        return
+    for path in stacks.iterdir():
+        manifest = path / "manifest.json"
+        if not manifest.is_file():
+            continue
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if data.get("party_id") == party_id:
+            os.utime(manifest, (stamp, stamp))
+
+
 def _create(client, auth, who="Justin", **body):
     response = client.post(
         "/api/parties",
@@ -115,6 +135,8 @@ def test_idle_party_closes_after_24_hours_and_can_reopen_for_7_days(env):
         assert auto_end_if_idle(db, row, {}, now) is False
         assert row.status == "live"
         row.created_at = now - timedelta(hours=25)
+        db.commit()
+        _age_party_stacks(_stacks, party["id"], now - timedelta(hours=25))
         assert sweep_idle_parties(db, now) == [party["id"]]
         saved = db.get(Party, party["id"])
         assert saved.status == "closed" and saved.close_reason == "inactivity" and saved.target_id is not None
@@ -238,6 +260,7 @@ def test_a_closed_party_refuses_a_new_stack_until_it_is_reopened(env, monkeypatc
         row = db.get(Party, idle["id"])
         row.created_at = now - timedelta(hours=25)
         db.commit()
+        _age_party_stacks(stacks, idle["id"], now - timedelta(hours=25))
         assert sweep_idle_parties(db, now) == [idle["id"]]
     before = _stack_names(stacks)
     denied = stacks_api.post(

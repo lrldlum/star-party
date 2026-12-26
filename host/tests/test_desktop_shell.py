@@ -122,6 +122,7 @@ def test_desktop_auth_reads_the_host_key_and_opens_a_party(tmp_path, monkeypatch
     assert party["is_host"] is True
     assert party["host"]["display_name"] == "Host"
     assert party["status"] in {"live", "open"}
+    assert (party.get("stack") or {}).get("engine_stack_id")
     assert client.host_key not in created.text
 
 

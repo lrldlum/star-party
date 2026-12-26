@@ -224,7 +224,9 @@ class SqliteInviteStore:
         try:
             existing = db.scalar(select(Party).where(Party.status != "closed").order_by(Party.id.desc()))
             if existing is not None:
-                stack_id = _stack_for_party(existing.id)
+                from app.party_logic import ensure_live_party_stack
+
+                stack_id = ensure_live_party_stack(db, existing) or _stack_for_party(existing.id)
                 count = len(db.scalars(select(PartyMember).where(PartyMember.party_id == existing.id)).all())
                 return {
                     "id": existing.id,
@@ -254,15 +256,25 @@ class SqliteInviteStore:
             db.flush()
             db.add(PartyMember(party_id=party.id, user_id=host.id))
             db.commit()
-            party_id, host_id, host_name = party.id, host.id, host.display_name
+            party_id, host_id = party.id, host.id
             created_at = _epoch(party.created_at)
         finally:
             db.close()
-        stack_id = secrets.token_hex(6)
-        root = stacks_root() / stack_id
-        StackSession.create(root, name=name or "Star Party", session_id=stack_id, party_id=party_id,
-                            live={"defer_full_outputs": True})
-        StackSession(root).join(str(host_id), host_name, host=True)
+        from app.db import session as db_session
+        from app.party_logic import ensure_live_party_stack
+
+        db = db_session()
+        try:
+            party = db.get(Party, party_id)
+            stack_id = ensure_live_party_stack(db, party) if party is not None else None
+        finally:
+            db.close()
+        if not stack_id:
+            stack_id = secrets.token_hex(6)
+            root = stacks_root() / stack_id
+            StackSession.create(root, name=name or "Star Party", session_id=stack_id, party_id=party_id,
+                                live={"defer_full_outputs": True})
+            StackSession(root).join(str(host_id), "Host", host=True)
         _claim_feed_for_new_party(party_id, host_id)
         return {
             "id": party_id,
@@ -446,28 +458,9 @@ def _dead_hash() -> str:
 
 
 def _stack_for_party(party_id: int) -> Optional[str]:
-    import json
+    from app.party_logic import find_party_stack_id
 
-    from app.engine_routes import stacks_root
-
-    root = stacks_root()
-    if not root.is_dir():
-        return None
-    for child in sorted(root.iterdir()):
-        manifest = child / "manifest.json"
-        if not manifest.is_file():
-            continue
-        try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-        except ValueError:
-            continue
-        try:
-            same = int(data.get("party_id")) == int(party_id)
-        except (TypeError, ValueError):
-            same = False
-        if same:
-            return str(data.get("id") or child.name)
-    return None
+    return find_party_stack_id(party_id)
 
 
 def open_sqlite_invite_store():

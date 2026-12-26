@@ -439,7 +439,8 @@ def test_target_change_clears_the_stack_for_host_and_guest(env):
 
     client, tokens, ids, hub = env
     host_h = {"Authorization": f"Bearer {tokens['Host']}"}
-    pid = client.post("/api/parties", json={"target": {"name": "M42", "ra": 83.82, "dec": -5.39}}, headers=host_h).json()["id"]
+    created = client.post("/api/parties", json={"target": {"name": "M42", "ra": 83.82, "dec": -5.39}}, headers=host_h).json()
+    pid = created["id"]
     guest = Peer(client, "Guest1", tokens["Guest1"], pid)
     client.post(f"/api/parties/{pid}/join", headers=guest.h)
     host = Peer(client, "Host", tokens["Host"], pid)
@@ -447,35 +448,41 @@ def test_target_change_clears_the_stack_for_host_and_guest(env):
     guest.connect()
 
     stacks = Path(os.environ["STACKS_DIR"])
-    old = StackSession.create(stacks / "aaaaaaaaaaaa", name="M42", session_id="aaaaaaaaaaaa", party_id=pid)
+    old_id = (created.get("stack") or {}).get("engine_stack_id")
+    assert old_id
+    old = StackSession(stacks / old_id)
     with old._locked():
         old.m["version"] = 4
     for p in (host, guest):
         st = client.get(f"/api/parties/{pid}", headers=p.h).json()["party"]["stack"]
-        assert st["engine_stack_id"] == "aaaaaaaaaaaa" and st["stack_version"] == 4
+        assert st["engine_stack_id"] == old_id and st["stack_version"] == 4
 
     mark(host, guest)
     r = client.patch(f"/api/parties/{pid}", json={"target": {"name": "M13", "ra": 250.42, "dec": 36.46}}, headers=host_h)
     assert r.status_code == 200, r.text
     new_target = r.json()["target_id"]
-    assert r.json()["change"]["retired_stacks"][0]["engine_stack_id"] == "aaaaaaaaaaaa"
+    assert r.json()["change"]["retired_stacks"][0]["engine_stack_id"] == old_id
+    new_id = None
     for p in (host, guest):
         evt = p.expect(lambda e: e.get("type") == "party" and e.get("event") == "target")
         assert evt["target_id"] == new_target
-        assert evt["retired_stacks"] == ["aaaaaaaaaaaa"]
+        assert evt["retired_stacks"] == [old_id]
         st = evt["stack"]
-        assert st is None or (st.get("engine_stack_id") is None and not st.get("preview_url") and st.get("target_id") == new_target)
+        assert st and st.get("engine_stack_id") and st.get("engine_stack_id") != old_id
+        assert not st.get("preview_url")
+        new_id = st["engine_stack_id"]
         rest = client.get(f"/api/parties/{pid}", headers=p.h).json()["party"]
         assert rest["target_id"] == new_target
-        assert rest["stack"] is None or (rest["stack"].get("engine_stack_id") is None and not rest["stack"].get("preview_url"))
-        assert "aaaaaaaaaaaa" in [s.get("engine_stack_id") for s in rest["previous_stacks"]]
+        assert rest["stack"]["engine_stack_id"] == new_id
+        assert not rest["stack"].get("preview_url")
+        assert old_id in [s.get("engine_stack_id") for s in rest["previous_stacks"]]
 
-    # the next upload starts a fresh engine stack at v1: a different identity, so clients take it (lower version)
-    new = StackSession.create(stacks / "bbbbbbbbbbbb", name="M13", session_id="bbbbbbbbbbbb", party_id=pid)
+    # Go Live on the new field already opened a fresh stack. A later version bump stays on that identity.
+    new = StackSession(stacks / new_id)
     with new._locked():
         new.m["version"] = 1
     for p in (host, guest):
         st = client.get(f"/api/parties/{pid}", headers=p.h).json()["party"]["stack"]
-        assert st["engine_stack_id"] == "bbbbbbbbbbbb" and st["stack_version"] == 1
+        assert st["engine_stack_id"] == new_id and st["stack_version"] == 1
     for p in (host, guest):
         p.drop()
