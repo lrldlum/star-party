@@ -106,7 +106,7 @@ Run the host and backend tests (the full suite is large and takes a while):
 PYTHONPATH=.:backend STACK_FAKE_CUPY=1 STARPARTY_PLATFORM=fake pytest host backend -q
 ```
 
-More: [Getting started](docs/GETTING_STARTED.md), [host app](host/README.md), [Windows packaging](packaging/windows/README.txt).
+More: [Getting started](docs/GETTING_STARTED.md), [host app](host/README.md), [Windows packaging](packaging/windows/README.txt), [web-installer](installer/README.md).
 
 ## Data and privacy
 

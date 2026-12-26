@@ -1,0 +1,38 @@
+{
+  "FixedFileInfo": {
+    "FileVersion": {
+      "Major": 1,
+      "Minor": 0,
+      "Patch": 3,
+      "Build": 4
+    },
+    "ProductVersion": {
+      "Major": 1,
+      "Minor": 0,
+      "Patch": 3,
+      "Build": 4
+    },
+    "FileFlagsMask": "3f",
+    "FileFlags": "00",
+    "FileOS": "040004",
+    "FileType": "01",
+    "FileSubType": "00"
+  },
+  "StringFileInfo": {
+    "Comments": "https://polaroytech.com  info@polaroytech.com",
+    "CompanyName": "Polaroy Technologies LLC",
+    "FileDescription": "Star Party Setup",
+    "FileVersion": "1.0.3.4",
+    "InternalName": "StarPartyWebSetup",
+    "LegalCopyright": "© 2026 Polaroy Technologies LLC",
+    "OriginalFilename": "StarPartyWebSetup.exe",
+    "ProductName": "Star Party Setup",
+    "ProductVersion": "1.0.3.4"
+  },
+  "VarFileInfo": {
+    "Translation": {
+      "LangID": "0409",
+      "CharsetID": "04B0"
+    }
+  }
+}
