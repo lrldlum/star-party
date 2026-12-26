@@ -5,6 +5,9 @@ import { api } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, plural, sessionDataLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
 import { lastRejectLine } from "./rejectReasons";
 import { RejectedFramesList } from "./RejectedFrames";
+import { filterDisplayName, formatExposureHours, uiLabel } from "./plainLanguage";
+import { SpectatorGuide } from "./SpectatorGuide";
+import type { TargetFacts } from "./targetBlurb";
 import { font } from "./theme";
 
 const T = {
@@ -44,6 +47,7 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
 
 export function DashboardPanel({
   payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
+  plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage, targetName, targetFacts, showSpectatorGuide = false,
 }: {
   payload: TelemetryPayload | null;
   role: DashboardRole;
@@ -56,6 +60,12 @@ export function DashboardPanel({
   members?: Array<{ id?: number | string; display_name?: string; is_host?: boolean }>;
   onOpenFrames?: () => void;
   onStartImaging?: () => void;
+  plainLanguage?: boolean;
+  showPlainToggle?: boolean;
+  onTogglePlainLanguage?: (on: boolean) => void;
+  targetName?: string | null;
+  targetFacts?: TargetFacts | null;
+  showSpectatorGuide?: boolean;
 }) {
   const view = dashboardState(payload, role, new Date(), { members });
   const [goalsOpen, setGoalsOpen] = useState(false);
@@ -78,31 +88,42 @@ export function DashboardPanel({
           <Text style={styles.sub}>{view.empty ? "Waiting for the first sub." : (subtitle || plural(view.activeCount, "active rig", "active rigs"))}</Text>
         </View>
       </View>
+      {showSpectatorGuide ? (
+        <SpectatorGuide
+          targetName={targetName || view.title}
+          facts={targetFacts}
+          plain={plainLanguage}
+          showToggle={showPlainToggle}
+          onToggle={(on) => onTogglePlainLanguage?.(on)}
+        />
+      ) : null}
       <View style={styles.statRow}>
-        <StatBox testID="kpi-array" k="Live Time" v={liveTimeLabel(liveTime, new Date(), !!live)} />
-        <StatBox testID="kpi-integration" k="Total Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} />
+        <StatBox testID="kpi-array" k={uiLabel("liveTime", plainLanguage)} v={liveTimeLabel(liveTime, new Date(), !!live)} />
+        <StatBox testID="kpi-integration" k={uiLabel("totalIntegration", plainLanguage)} v={view.empty ? "—" : formatExposureHours(view.integrationHours, plainLanguage)} />
       </View>
       <Pressable onPress={onOpenFrames} style={styles.imageCard} accessibilityRole="button" accessibilityLabel="Open the live stack">
         {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
       </Pressable>
       <View style={styles.card} testID="phone-session-stats">
-        <Text style={styles.label}>Session Stats</Text>
-        <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
-        <StatLine icon="▣" k="Accepted Frames" v={String(view.accepted)} />
-        <StatLine icon="✕" k="Rejected" v={`${view.rejected} (${rejectedPct}%)`} />
+        <Text style={styles.label}>{uiLabel("sessionStats", plainLanguage)}</Text>
+        <StatLine icon="▦" k={uiLabel("integration", plainLanguage)} v={view.empty ? "—" : formatExposureHours(view.integrationHours, plainLanguage)} testID="kpi-accept" />
+        <StatLine icon="▣" k={uiLabel("acceptedFrames", plainLanguage)} v={String(view.accepted)} />
+        <StatLine icon="✕" k={uiLabel("rejected", plainLanguage)} v={`${view.rejected} (${rejectedPct}%)`} />
         {(view.lastRejectReason || lastRejectLine(view.rejections)) ? <Text testID="last-reject-reason" style={styles.muted}>{view.lastRejectReason || lastRejectLine(view.rejections)}</Text> : null}
-        <StatLine icon="☺" k="Active Rigs" v={`${view.activeCount} / ${view.rigCount}`} />
-        <StatLine icon="▭" k="Session Data" v={sessionData} testID="joiner-storage" />
+        <StatLine icon="☺" k={uiLabel("activeRigs", plainLanguage)} v={`${view.activeCount} / ${view.rigCount}`} />
+        <StatLine icon="▭" k={uiLabel("sessionData", plainLanguage)} v={sessionData} testID="joiner-storage" />
       </View>
       <View style={styles.card}>
-        <Text style={styles.label}>Integration by Filter</Text>
+        <Text style={styles.label}>{uiLabel("integrationByFilter", plainLanguage)}</Text>
         {view.filters.length ? view.filters.map((row) => {
           const label = goalLabel(row.name);
-          const hours = row.goalHours ? `${row.hoursNumber.toFixed(1)} hr / ${row.goalHours.toFixed(1)} hr` : `${row.hoursNumber.toFixed(1)} hr`;
+          const hours = row.goalHours
+            ? `${formatExposureHours(row.hoursNumber, plainLanguage)} / ${formatExposureHours(row.goalHours, plainLanguage)}`
+            : formatExposureHours(row.hoursNumber, plainLanguage);
           const pct = row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : "";
           return (
             <View key={row.name} style={styles.filterRow}>
-              <Text style={[styles.filterName, { color: FILTER_COLOR[row.name] || T.ink }]} accessibilityLabel={label.title || label.text} {...(Platform.OS === "web" && label.title ? { title: label.title } : {})}>{label.text}</Text>
+              <Text style={[styles.filterName, { color: FILTER_COLOR[row.name] || T.ink }]} accessibilityLabel={label.title || label.text} {...(Platform.OS === "web" && label.title ? { title: label.title } : {})}>{plainLanguage ? filterDisplayName(row.name, true) : label.text}</Text>
               <Text style={styles.filterHours}>{hours}</Text>
               <Text style={styles.filterPct}>{pct}</Text>
               <View style={styles.track}><View style={[styles.fill, { width: `${Math.max(4, row.share * 100)}%`, backgroundColor: FILTER_COLOR[row.name] || T.teal }]} /></View>
@@ -112,10 +133,10 @@ export function DashboardPanel({
       </View>
       <View style={styles.card}>
         <View style={styles.rowBetween}>
-          <Text style={styles.label}>Contributors ({plural(view.activeCount, "Active Rig", "Active Rigs")})</Text>
+          <Text style={styles.label}>{uiLabel("contributors", plainLanguage)} ({plural(view.activeCount, plainLanguage ? "Active telescope" : "Active Rig", plainLanguage ? "Active telescopes" : "Active Rigs")})</Text>
           {partyId ? <Pressable onPress={() => setGoalsOpen(true)} style={styles.goalBtn} testID="open-filter-goals" accessibilityRole="button"><Text style={styles.goalBtnText}>Goals</Text></Pressable> : null}
         </View>
-        {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} />)}
+        {view.empty ? <Text testID="dashboard-empty" style={styles.muted}>Waiting for the first sub.</Text> : view.rigs.map((rig) => <RigRow key={rig.id || rig.name} rig={rig} plain={plainLanguage} />)}
       </View>
       {role === "host" && onStartImaging ? (
         <Pressable onPress={onStartImaging} style={styles.save} testID="start-imaging" accessibilityRole="button">
@@ -209,19 +230,21 @@ function StatLine({ icon, k, v, testID }: { icon: string; k: string; v: string; 
   );
 }
 
-function RigRow({ rig }: { rig: DashboardView["rigs"][number] }) {
+function RigRow({ rig, plain }: { rig: DashboardView["rigs"][number]; plain?: boolean }) {
+  const exposure = plain ? rig.exposureLine.replace(/^OSC(?: \/ no filter)?\b/, "Color camera") : rig.exposureLine;
+  const hours = plain ? formatExposureHours(Number(rig.hoursAcc) || 0, true) : rig.integrationText;
   return (
     <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status} ${rig.healthLabel}`} style={styles.rig}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
-        <Text style={styles.muted}>{rig.exposureLine}</Text>
+        <Text style={styles.muted}>{exposure}</Text>
         <Text style={styles.healthMeta} testID={`frames-${rig.name}`}>{rig.framesText} frames · HFR {rig.hfrText}</Text>
         <Text style={styles.healthMeta} testID={`last-frame-${rig.name}`}>{rig.lastFrameText}</Text>
       </View>
       <View style={{ alignItems: "flex-end", gap: 4 }}>
         <Text style={styles.status}>{rig.status}</Text>
         <Text style={[styles.healthBadge, healthTone(rig.health)]} testID={`health-${rig.health}`}>{rig.healthLabel}</Text>
-        <Text style={styles.muted}>{rig.integrationText}</Text>
+        <Text style={styles.muted}>{hours}</Text>
       </View>
     </View>
   );

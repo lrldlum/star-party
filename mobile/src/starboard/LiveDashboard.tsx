@@ -7,6 +7,8 @@ import { formatChatTime, goalLabel, sessionDataLabel } from "../dashboardModel";
 import { dashboardLayout } from "../dashboardLayout";
 import { scrollChatList, visibleChatBody } from "../chatDisplay";
 import { lastRejectLine } from "../rejectReasons";
+import { filterDisplayName, formatExposureHours, uiLabel } from "../plainLanguage";
+import { LIVE_STACK_EXPLAINER } from "../targetBlurb";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
 
@@ -14,9 +16,12 @@ const FILTER_TONE: Record<string, string> = {
   L: "l", R: "r", G: "g", B: "b", Ha: "ha", OIII: "oiii", SII: "sii", OSC: "osc",
 };
 
-function hoursText(hours: number): string {
-  if (!Number.isFinite(hours)) return "—";
-  return `${hours.toFixed(1)} hr`;
+function hoursText(hours: number, plain = false): string {
+  return formatExposureHours(hours, plain);
+}
+
+function plainExposure(line: string): string {
+  return line.replace(/^OSC(?: \/ no filter)?\b/, "Color camera");
 }
 
 function Icon({ d }: { d: string }) {
@@ -49,7 +54,8 @@ export function LiveDashboard({
   view, loading, error, imageUrl, live, closed, width, processed,
   chatOpen, setChatOpen, chat, draft, setDraft, send, onChatFocus,
   liveTime, participants, showStart, onStart, onLive, onTimeline, onReopen,
-  gear, more, stackHint,
+  gear, more, stackHint, plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
+  targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -76,6 +82,11 @@ export function LiveDashboard({
   gear: ReactNode;
   more: ReactNode;
   stackHint?: string;
+  plainLanguage?: boolean;
+  showPlainToggle?: boolean;
+  onTogglePlainLanguage?: (on: boolean) => void;
+  targetBlurb?: string | null;
+  liveExplainer?: string;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -94,11 +105,26 @@ export function LiveDashboard({
           ) : null}
           <div>
             <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
-            <p>{loading ? "Loading session stats." : `Collaborative Session · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
+            <p>{loading ? "Loading session stats." : `${plainLanguage ? uiLabel("collaborativeSession", true) : "Collaborative Session"} · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
+            {targetBlurb ? (
+              <div className="sb-spectator-guide" data-testid="spectator-guide">
+                {showPlainToggle ? (
+                  <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
+                    {plainLanguage ? "Plain language: on" : "Plain language: off"}
+                  </button>
+                ) : null}
+                <p data-testid="target-blurb">{targetBlurb}</p>
+                <p data-testid="live-stack-explainer">{liveExplainer}</p>
+              </div>
+            ) : showPlainToggle ? (
+              <button type="button" className="sb-button" data-testid="plain-language-toggle" aria-pressed={plainLanguage} onClick={() => onTogglePlainLanguage?.(!plainLanguage)}>
+                {plainLanguage ? "Plain language: on" : "Plain language: off"}
+              </button>
+            ) : null}
           </div>
         </div>
-        <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>Live Time</span></article>
-        <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours)}</strong><span>Total Integration</span></article>
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : liveTime}</strong><span>{uiLabel("liveTime", plainLanguage)}</span></article>
+        <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours, plainLanguage)}</strong><span>{uiLabel("totalIntegration", plainLanguage)}</span></article>
       </header>
 
       <section className="sb-concept-image" data-testid="dash-zone-image">
@@ -118,15 +144,15 @@ export function LiveDashboard({
             else if (node) void (node as HTMLElement).requestFullscreen();
           }}><Icon d={I.full} /></button>
         </div>
-        <span className="sb-concept-feed" title={stackHint || undefined}>Live Stack ({processed ? "Processed" : "Raw"})</span>
+        <span className="sb-concept-feed" title={stackHint || undefined}>{uiLabel("liveStack", plainLanguage)} ({processed ? "Processed" : "Raw"})</span>
       </section>
 
       <section className="sb-concept-filters" data-testid="dash-zone-filters">
-        <h3>Integration by Filter</h3>
+        <h3>{uiLabel("integrationByFilter", plainLanguage)}</h3>
         {loading ? <p>Loading session stats.</p> : view.filters.length ? view.filters.map((row) => (
           <div className={`sb-concept-filter sb-tone-${FILTER_TONE[row.name] || "other"}`} key={row.name}>
-            <b title={goalLabel(row.name).title}>{goalLabel(row.name).text}</b>
-            <span>{row.goalHours ? `${hoursText(row.hoursNumber)} / ${hoursText(row.goalHours)}` : hoursText(row.hoursNumber)}</span>
+            <b title={goalLabel(row.name).title}>{plainLanguage ? filterDisplayName(row.name, true) : goalLabel(row.name).text}</b>
+            <span>{row.goalHours ? `${hoursText(row.hoursNumber, plainLanguage)} / ${hoursText(row.goalHours, plainLanguage)}` : hoursText(row.hoursNumber, plainLanguage)}</span>
             <em>{row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : ""}</em>
             <i style={{ ["--share" as string]: `${Math.max(4, Math.round(row.share * 100))}%` }} />
           </div>
@@ -134,19 +160,19 @@ export function LiveDashboard({
       </section>
 
       <section className="sb-concept-session" data-testid="dash-zone-stats">
-        <h3>Session Stats</h3>
-        <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours)} label="Integration" />
-        <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label="Accepted Frames" />
-        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label="Rejected" detail={loading ? null : (view.lastRejectReason || lastRejectLine(view.rejections))} />
-        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={view.rigCount === 1 ? "Active Rig" : "Active Rigs"} />
-        <Stat icon={I.disk} value={loading ? "…" : sessionData} label="Session Data" />
+        <h3>{uiLabel("sessionStats", plainLanguage)}</h3>
+        <Stat icon={I.layers} value={loading ? "…" : hoursText(view.integrationHours, plainLanguage)} label={uiLabel("integration", plainLanguage)} />
+        <Stat icon={I.camera} value={loading ? "…" : String(view.accepted)} label={uiLabel("acceptedFrames", plainLanguage)} />
+        <Stat icon={I.reject} value={loading ? "…" : `${view.rejected} (${rejectedPct}%)`} label={uiLabel("rejected", plainLanguage)} detail={loading ? null : (view.lastRejectReason || lastRejectLine(view.rejections))} />
+        <Stat icon={I.users} value={loading ? "…" : `${view.activeCount} / ${view.rigCount}`} label={uiLabel(view.rigCount === 1 ? "activeRig" : "activeRigs", plainLanguage)} />
+        <Stat icon={I.disk} value={loading ? "…" : sessionData} label={uiLabel("sessionData", plainLanguage)} />
       </section>
 
       <section className="sb-concept-contrib" data-testid="dash-zone-rigs">
-        <h3>Contributors ({loading ? "…" : view.activeCount} Active)</h3>
+        <h3>{uiLabel("contributors", plainLanguage)} ({loading ? "…" : view.activeCount} Active)</h3>
         {loading ? <p>Loading contributors.</p> : view.empty ? <p>Waiting for the first sub.</p> : (
           <table>
-            <thead><tr><th>Rig / Location</th><th>Status</th><th>Current Exposure</th><th>Integration</th></tr></thead>
+            <thead><tr><th>{uiLabel("rigLocation", plainLanguage)}</th><th>Status</th><th>{uiLabel("currentExposure", plainLanguage)}</th><th>{uiLabel("integration", plainLanguage)}</th></tr></thead>
             <tbody>
               {view.rigs.map((rig) => (
                 <tr key={rig.id || rig.name} data-testid={`rig-${rig.name}`}>
@@ -166,8 +192,8 @@ export function LiveDashboard({
                     </span>
                   </td>
                   <td><span className={`sb-concept-status sb-status-${rig.status}`} data-testid={`status-${rig.status}`}>{rig.status === "uploading" ? <Icon d={I.cloud} /> : <i />}{labelFor(rig.status)}</span></td>
-                  <td>{rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
-                  <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{rig.integrationText}</span></span></td>
+                  <td>{plainLanguage ? plainExposure(rig.exposureLine) : rig.exposureLine}{rig.progress != null ? ` (${rig.progress}%)` : ""}</td>
+                  <td><span className="sb-concept-hours"><i style={{ ["--share" as string]: `${Math.max(6, Math.round((Number(rig.hoursAcc) || 0) / maxHours * 100))}%` }} /><span>{plainLanguage ? hoursText(Number(rig.hoursAcc) || 0, true) : rig.integrationText}</span></span></td>
                 </tr>
               ))}
             </tbody>

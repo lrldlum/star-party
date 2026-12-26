@@ -7,6 +7,7 @@ import type { PartySummary } from "./parties";
 import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
 import { webStorageKey } from "./storage/webProfile";
 import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeNightPref } from "./nightTheme";
+import { WELCOME_WORKS_WITH } from "./welcomeCopy";
 
 const nav = [
   { path: "/", label: "Home", icon: "home", match: /^\/$/ },
@@ -173,6 +174,7 @@ export function StarboardLogin({ email, password, setEmail, setPassword, busy, e
       <div className="sb-login-copy">
         <Brand />
         <p>Collaborative astrophotography</p>
+        <p className="sb-works-with" data-testid="welcome-works-with">{WELCOME_WORKS_WITH}</p>
         <h1>One sky. Many telescopes.</h1>
         <form onSubmit={onSubmit}>
           <label htmlFor="sb-email">Email</label>

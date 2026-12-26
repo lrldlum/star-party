@@ -6,6 +6,8 @@ import { partyNumber } from "./partyName";
 import { sortParties, partyTitle } from "./parties";
 import { distanceBands, message, PartyLink, partyPath, PartyResourceStatus, postParty, SaveObservingLocation, TargetIllustration, usePartyResource, visibilityLabels } from "./starboardParties";
 import type { JoinPartySummary } from "./starboardParties";
+import { framingLabel } from "./plainLanguage";
+import { currentPlainLanguage } from "./plainLanguageStore";
 
 function inviteNumber(value: string) {
   return partyNumber(value) ?? value.trim().match(/^P(\d{1,7})$/i)?.[1] ?? null;
@@ -193,7 +195,7 @@ export function StarboardJoin() {
                 {party.distance_band_miles !== null ? ` · ${party.distance_band_miles > 500 ? "Over 500 mi" : `Within ${party.distance_band_miles} mi`}` : ""}
               </p>
               <p className={party.compatible === true ? "sb-party-card-meta sb-good" : "sb-party-card-meta"}>
-                {party.compatible === true ? "Compatible framing" : party.compatible === false ? "Different framing" : "Compatibility unknown"}
+                {framingLabel(party.compatible, currentPlainLanguage(party.my_role))}
               </p>
               <div className="sb-party-progress">
                 <span>{exposure ? `${(exposure / 3600).toFixed(1)} hr` : "No integration yet"} · {accepted} accepted</span>

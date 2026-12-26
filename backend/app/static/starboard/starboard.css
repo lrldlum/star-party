@@ -169,6 +169,7 @@ html.night .sb-login-media video { display: none; }
 .sb-login-copy { width: min(100%, 520px); padding: 48px 32px; margin-inline-start: clamp(0px, 5vw, 72px); }
 .sb-login-copy .sb-brand { font-size: 28px; }
 .sb-login-copy > p { margin-bottom: 24px; }
+.sb-login-copy > .sb-works-with { margin: -12px 0 20px; color: var(--sb-muted, #a8b7ca); font-size: 13px; line-height: 1.4; }
 .sb-login h1::after { display: block; content: ""; width: 56px; height: 3px; margin: 16px 0 24px; background: var(--sb-primary); }
 .sb-login form { display: grid; gap: var(--sb-space); max-width: 344px; }
 .sb-login form label { color: var(--sb-text); font-size: 14px; font-weight: 600; }
@@ -973,6 +974,9 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-title { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .sb-concept-title h2 { margin: 0; font-size: 1.85em; line-height: 1.1; }
 .sb-concept-title p { margin: 0.15em 0 0; color: #a8b7ca; font-size: 0.72em; }
+.sb-spectator-guide { margin-top: 0.45em; display: grid; gap: 0.25em; max-width: 42em; }
+.sb-spectator-guide p { margin: 0; color: #d5deea; font-size: 0.72em; line-height: 1.35; }
+.sb-spectator-guide .sb-button { justify-self: start; min-height: 28px; padding: 2px 10px; font-size: 12px; }
 .sb-concept-live, .sb-concept-closed { display: inline-flex; align-items: center; gap: 0.4em; height: 2em; padding: 0 0.75em; border-radius: 0.4em; font-size: 0.85em; font-weight: 800; letter-spacing: .04em; }
 .sb-concept-live { background: #ef4444; color: white; }
 .sb-concept-closed { border: 1px solid #ffb66e; background: transparent; color: #ffb66e; cursor: pointer; }

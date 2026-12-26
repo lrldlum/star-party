@@ -9,6 +9,7 @@ import { StarboardHome } from "../src/Starboard";
 import { getToken } from "../src/api";
 import { ReconnectBanner } from "../src/ReconnectBanner";
 import { colors, font, type } from "../src/theme";
+import { WELCOME_KICKER, WELCOME_LEDE, WELCOME_WORKS_WITH } from "../src/welcomeCopy";
 import { bg } from "../src/v5/art";
 import { GhostButton, GlassCard, PrimaryButton, useScreenPadding } from "../src/v5/ui";
 
@@ -35,11 +36,10 @@ function OriginalWelcome() {
       <View style={[styles.content, pad]}>
         <ReconnectBanner />
         <View style={{ flex: 1 }} />
-        <Text style={styles.kicker}>STAR PARTY · LIVE COLLABORATIVE STACKING</Text>
+        <Text style={styles.kicker}>{WELCOME_KICKER}</Text>
         <Text style={[type.h1, styles.title]}>Everyone’s subs.{"\n"}One deeper master.</Text>
-        <Text style={styles.lede}>
-          Star Party reads calibrated lights from your ASIAIR, stacks them live with everyone on that patch of sky, and keeps a shared FITS master for PixInsight.
-        </Text>
+        <Text style={styles.lede}>{WELCOME_LEDE}</Text>
+        <Text style={styles.worksWith} testID="welcome-works-with">{WELCOME_WORKS_WITH}</Text>
         <GlassCard style={{ gap: 12, marginTop: 20 }}>
           <Link href="/login" asChild>
             <PrimaryButton title="Sign in" testID="welcome-signin" />
@@ -62,6 +62,7 @@ const styles = StyleSheet.create({
   kicker: { ...type.label, color: colors.pri },
   title: { color: colors.ink, marginTop: 10 },
   lede: { color: colors.ink2, fontSize: 15, lineHeight: 21, fontFamily: font.r, marginTop: 12 },
+  worksWith: { color: colors.ink2, fontSize: 13, lineHeight: 18, fontFamily: font.r, marginTop: 10 },
   browse: { alignItems: "center", paddingVertical: 6 },
   browseText: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
 });

@@ -51,6 +51,8 @@ import type { TimelinePayload } from "../../src/starboard/ContributorTimeline";
 import { PhoneTabBar } from "../../src/PhoneTabBar";
 import { CanvasTintToggle, NightModeToggle } from "../../src/NightMode";
 import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "../../src/dashboardModel";
+import { formatExposureHours } from "../../src/plainLanguage";
+import { usePlainLanguage } from "../../src/usePlainLanguage";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
@@ -141,6 +143,8 @@ function PhonePartyRoom() {
   const [myBoard, setMyBoard] = useState<{ rank: number; points: number } | null>(null);
   const [savedKinds, setSavedKinds] = useState<string[]>([]);
   const [uncalOpen, setUncalOpen] = useState(false);
+  const spectatorRole = data?.party?.my_role || (data?.party?.is_host ? "host" : null);
+  const plain = usePlainLanguage(spectatorRole);
 
   const zoomScale = useSharedValue(1);
   const chromeSV = useSharedValue(1);
@@ -615,7 +619,7 @@ function PhonePartyRoom() {
   const dashRole = party.is_host ? "host" as const : "joiner" as const;
   const dashView = dashboardState(telemetry, dashRole, new Date(), { members });
   const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
-  const integrationLine = dashView.empty ? "—" : `${dashView.integrationHours.toFixed(1)} hr`;
+  const integrationLine = dashView.empty ? "—" : formatExposureHours(dashView.integrationHours, plain.enabled);
   return (
     <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style="light" />
@@ -645,9 +649,14 @@ function PhonePartyRoom() {
               liveTime={party.created_at || party.session_starts_at}
               live={showLivePill(party)}
               members={members}
-              subtitle={dashView.empty ? undefined : `Collaborative Session · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
+              subtitle={dashView.empty ? undefined : `${plain.enabled ? "Live star party" : "Collaborative Session"} · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
               onOpenFrames={() => setLiveTab("frames")}
               onStartImaging={party.is_host ? openWizard : undefined}
+              plainLanguage={plain.enabled}
+              showPlainToggle={plain.showToggle}
+              onTogglePlainLanguage={plain.setEnabled}
+              targetName={party.target?.name || shortName}
+              showSpectatorGuide={party.my_role === "spectator" || plain.enabled}
             />
             <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
             </>
