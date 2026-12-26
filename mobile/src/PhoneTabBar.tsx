@@ -7,7 +7,7 @@ import { isDesktopHostShell } from "./hosting";
 import { font } from "./theme";
 import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
-import { NightModeToggle } from "./NightMode";
+import { NightModeToggle, useNightMode } from "./NightMode";
 
 const T = { canvas: "#07111B", teal: "#22D3D8", ink: "#F2F6FC", muted: "#A8B7CA", surface: "#102330" };
 
@@ -54,11 +54,16 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const path = usePathname() || "";
   const router = useRouter();
   const [more, setMore] = useState(false);
+  const { night } = useNightMode();
+  const browse = path === "/party" || path.startsWith("/party/join");
+  const frost = browse
+    ? { backgroundColor: night ? "rgba(16,0,0,.86)" : "rgba(24,26,31,.78)", borderTopColor: night ? "#780000" : "rgba(255,255,255,.08)" }
+    : null;
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
   if (!force && /^\/party\/\d+$/.test(path)) return null;
   return (
-    <View style={[styles.bar, { paddingBottom: Platform.OS === "web" ? 10 : 28 }]} testID="phone-tab-bar">
+    <View style={[styles.bar, frost, browse && Platform.OS === "web" ? ({ backdropFilter: "blur(40px) saturate(160%)" } as object) : null, { paddingBottom: Platform.OS === "web" ? 10 : 28 }]} testID="phone-tab-bar">
       {more ? (
         <View style={styles.more} testID="phone-more">
           {MORE.map((item) => (

@@ -4,12 +4,14 @@ import { StarboardJoin } from "../../src/StarboardJoin";
 // the party with its Join button.
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { listJoinable, partyTitle, rsvpParty, type PartySummary } from "../../src/parties";
 import { api } from "../../src/api";
 import { TermsCard } from "../../src/phase2/cards";
-import { PhonePartyCard, type PhoneParty } from "../../src/PhonePartyCard";
+import { PhoneBrowseHero, PhonePartyCard, type PhoneParty } from "../../src/PhonePartyCard";
+import { groupBrowseParties } from "../../src/browseParties";
 import { phone, phoneType, PHONE_TAB_PAD } from "../../src/phoneTokens";
+import { useNightMode } from "../../src/NightMode";
 import { font } from "../../src/theme";
 import { partyNumber } from "../../src/partyName";
 
@@ -59,6 +61,10 @@ function JoinParty() {
         router.replace({ pathname: "/party/[id]", params: { id: String(id) } });
         return;
       }
+      if (/sign in|401|unauthor/i.test(message)) {
+        router.push("/login");
+        return;
+      }
       setError(message);
     }
   }
@@ -74,10 +80,23 @@ function JoinParty() {
     }
   }
   const num = partyNumber(code);
+  const { night } = useNightMode();
+  const { width } = useWindowDimensions();
+  const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
+  const grouped = groupBrowseParties(list || []);
+  const canvas = night ? "#000000" : "#101216";
+  const ink = night ? "#FF0000" : "#FFFFFF";
+  const muted = night ? "rgba(255,0,0,.72)" : "rgba(255,255,255,.55)";
   return (
-    <ScrollView style={[st.screen, { flex: 1, minHeight: 0 }]} contentContainerStyle={{ padding: 16, paddingBottom: PHONE_TAB_PAD }} keyboardShouldPersistTaps="handled">
-      <Text style={st.title} accessibilityRole="header">Discover & Join</Text>
-      <Text style={st.body}>Find an imaging session or open a party by invitation.</Text>
+    <ScrollView style={[st.screen, { flex: 1, minHeight: 0, backgroundColor: canvas }]} contentContainerStyle={{ padding: 16, paddingBottom: PHONE_TAB_PAD }} keyboardShouldPersistTaps="handled">
+      <PhoneBrowseHero
+        parties={list || []}
+        fallbackTitle="Available Star Parties"
+        fallbackSubtitle="Find an imaging session or open a party by invitation."
+        onJoin={(party) => joinDirect(party.id)}
+        onView={(party) => open(party.id)}
+      />
+      {error ? <Text style={st.err}>{error}</Text> : null}
       {chosen ? (
         <View testID="join-flow" style={st.panel}>
           <Text style={st.cardTitle}>{partyTitle(chosen)}</Text>
@@ -95,12 +114,13 @@ function JoinParty() {
           autoCapitalize="none" autoCorrect={false} testID="join-code" />
         <Pressable style={[st.go, !num && { opacity: 0.5 }]} disabled={!num} onPress={() => num && open(num)} testID="join-code-go"><Text style={st.goText}>Open</Text></Pressable>
       </View>
-      <Text style={st.section}>Open parties</Text>
-      {list === null ? <Text style={st.body}>Loading…</Text> : null}
-      {list && !list.length ? <Text style={st.body}>No other party is open right now.</Text> : null}
-      {(list || []).map((p) => (
+      {list === null ? <Text style={[st.body, { color: muted }]}>Loading…</Text> : null}
+      {list && !list.length ? <Text style={[st.body, { color: muted }]}>No other party is open right now.</Text> : null}
+      {grouped.live.length ? <Text style={[st.section, { color: ink }]}>Live Now</Text> : null}
+      <View style={st.grid}>
+      {grouped.live.map((p) => (
+        <View key={p.id} style={[st.gridItem, { width: `${100 / cols}%` }]}>
         <PhonePartyCard
-          key={p.id}
           party={p as PartySummary}
           mine={!!p.is_member}
           onPrimary={() => joinDirect(p.id)}
@@ -114,22 +134,46 @@ function JoinParty() {
           }}
           testID={`joinable-${p.id}`}
         />
+        </View>
       ))}
-      {error ? <Text style={st.err}>{error}</Text> : null}
+      </View>
+      {grouped.scheduled.length ? <Text style={[st.section, { color: ink }]}>Starting Tonight</Text> : null}
+      <View style={st.grid}>
+      {grouped.scheduled.map((p) => (
+        <View key={p.id} style={[st.gridItem, { width: `${100 / cols}%` }]}>
+        <PhonePartyCard
+          party={p as PartySummary}
+          mine={!!p.is_member}
+          onPrimary={() => joinDirect(p.id)}
+          onView={() => open(p.id)}
+          onRsvp={() => {
+            void rsvpParty(p.id).then(() => {
+              api("/api/parties/discover?view=discover").then((body) => {
+                setList(((body.parties || []) as PhoneParty[]).filter((party) => !party.is_member));
+              }).catch(() => {});
+            }).catch((err) => setError(err instanceof Error ? err.message : "Could not RSVP."));
+          }}
+          testID={`joinable-${p.id}`}
+        />
+        </View>
+      ))}
+      </View>
     </ScrollView>
   );
 }
 
 const st = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: phone.canvas },
-  title: { color: phone.ink, ...phoneType.heading, fontFamily: font.b, marginBottom: 6 },
-  section: { color: phone.ink, ...phoneType.section, fontFamily: font.b, marginTop: 18, marginBottom: 10 },
+  screen: { flex: 1, backgroundColor: "#101216" },
+  title: { color: "#fff", ...phoneType.heading, fontFamily: font.b, marginBottom: 6, letterSpacing: -0.67 },
+  section: { color: "#fff", ...phoneType.section, fontFamily: font.b, marginTop: 18, marginBottom: 10, letterSpacing: -0.22 },
+  grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 },
+  gridItem: { width: "50%", paddingHorizontal: 6, marginBottom: 12, flexGrow: 0 },
   body: { color: phone.body, ...phoneType.body, fontFamily: font.r },
-  label: { color: phone.body, fontFamily: font.sb, fontSize: 15, marginBottom: 6, marginTop: 14 },
-  input: { fontFamily: font.r, backgroundColor: phone.surface, color: phone.ink, borderColor: phone.teal, borderWidth: 1.5, borderRadius: 12, padding: 14, fontSize: 16, minHeight: 48 },
-  go: { minWidth: 88, minHeight: 48, borderRadius: 12, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  goText: { color: phone.canvas, fontFamily: font.b, fontSize: 16 },
-  panel: { backgroundColor: phone.surface, borderRadius: 16, padding: 14, marginTop: 12, borderWidth: 1, borderColor: phone.line },
+  label: { color: "#8E95A2", fontFamily: font.sb, fontSize: 13, marginBottom: 6, marginTop: 14 },
+  input: { fontFamily: font.r, backgroundColor: "rgba(255,255,255,.08)", color: "#fff", borderWidth: 0, borderRadius: 8, paddingHorizontal: 10, fontSize: 13, minHeight: 28, height: 28 },
+  go: { minWidth: 64, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center", paddingHorizontal: 13 },
+  goText: { color: "#1a1208", fontFamily: font.b, fontSize: 12 },
+  panel: { backgroundColor: "transparent", borderRadius: 0, padding: 0, marginTop: 12, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.09)", paddingTop: 10 },
   cardTitle: { color: phone.ink, fontFamily: font.b, fontSize: 18 },
   choice: { minHeight: 44, justifyContent: "center" },
   err: { fontFamily: font.r, color: "#FF8A7A", marginTop: 8, fontSize: 15 },
