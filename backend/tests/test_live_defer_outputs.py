@@ -32,7 +32,7 @@ def test_each_sub_publishes_a_preview_and_defers_the_full_master(tmp_path):
     frames = [rng.normal(20, 1, (32, 36, 3)).astype(np.float32) for _ in range(3)]
     for i, frame in enumerate(frames):
         _record(stack, str(i), frame, weight=1.0 + i)
-        assert stack.integrate_after(str(i))["mode"] in {"exact", "running-fold", "party-accumulator"}
+        assert stack.integrate_after(str(i))["mode"] in {"exact", "running-fold", "running-rebuild", "party-accumulator"}
         assert (tmp_path / "outputs" / "preview.png").exists()
         assert not (tmp_path / "outputs" / "master.fits").exists()
         assert not (tmp_path / "outputs" / "master_stretched.tif").exists()

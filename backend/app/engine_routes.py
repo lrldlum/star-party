@@ -1551,7 +1551,13 @@ def _integrate_worker(stack_id: str) -> None:
                     else:
                         sub = s.m["subs"].get(sid)
                         if sub and sub["status"] == "accepted":
-                            s.integrate(channel=s._channel(sub))
+                            # Ordinary lights fold into the running accumulator. A full
+                            # restack is reserved for calibration rebuilds, rebases,
+                            # membership changes, and an explicit POST /integrate.
+                            if party_accumulator_enabled():
+                                s.integrate(channel=s._channel(sub))
+                            else:
+                                s.live_update(sid)
             if s is not None:
                 _notify_party(stack_id, "stack")
             with _integrate_state_lock:
