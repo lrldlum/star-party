@@ -1,8 +1,9 @@
 // What the host sees under each pending join request: rating, Bortle, calibration. Real values only; "No data yet" when unknown.
 // Same fields and wording on iPhone, web and Windows (docs: /api/parties/{id} -> party.access.join_requests[]).
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { joinDarksWarning } from "./partyCalibrationModel";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export const NO_DATA = "No data yet";
 
@@ -62,7 +63,7 @@ export function JoinRequestFacts({ person }: { person: JoinRequestInfo }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   wrap: { marginTop: 8, gap: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
   k: { color: colors.ink3, fontFamily: font.b, fontSize: 11, letterSpacing: 0.6, width: 82, textTransform: "uppercase" },
@@ -76,4 +77,4 @@ const styles = StyleSheet.create({
   onText: { color: colors.ink },
   offText: { color: colors.ink3 },
   warn: { color: colors.warn, fontFamily: font.r, fontSize: 12, lineHeight: 16 },
-});
+}));

@@ -2,7 +2,7 @@
 // All-time (members of your parties, in hours), with the "How it works" explainer sheet.
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../src/api";
 import { boardFoot, EXPLAINER, podium, stars, thousands, tierChips, tierSegments, TIER_COLORS, type BoardRow } from "../../src/partyFeatures";
@@ -11,6 +11,7 @@ import { colors, font } from "../../src/theme";
 import { NightModeToggle } from "../../src/NightMode";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
+import { themedSheet } from "../../src/themedStyles";
 
 function Bar({ r, width = "100%" as any }: { r: BoardRow; width?: any }) {
   const segs = tierSegments(r);
@@ -149,7 +150,7 @@ export default function Leaderboard() {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   seg: { flexDirection: "row", borderRadius: 22, borderWidth: 1, borderColor: colors.line2, padding: 3, backgroundColor: colors.glass },
   segBtn: { flex: 1, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
@@ -194,4 +195,4 @@ const st = StyleSheet.create({
   exVal: { flex: 1, color: colors.ink, fontFamily: font.b, fontSize: 14, textAlign: "right" },
   exFall: { flex: 1, color: colors.ink2, fontFamily: font.m, fontSize: 14, textAlign: "right" },
   note: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, lineHeight: 17, flex: 1 },
-});
+}));

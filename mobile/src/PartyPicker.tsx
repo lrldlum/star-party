@@ -1,8 +1,9 @@
 // Wizard: which party these subs go to. Lists open parties (yours first); the current pick is highlighted.
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { listOpenParties, partyTitle, type PartySummary } from "./parties";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export type PartyChoice = { id: string; label: string; name?: string };
 
@@ -34,10 +35,10 @@ export function PartyPicker({ selected, onSelect }: { selected?: string | null; 
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   label: { fontFamily: font.r, color: colors.muted, marginBottom: 6 },
   row: { borderWidth: 1, borderColor: colors.line, borderRadius: 10, padding: 10, marginBottom: 6 },
   on: { backgroundColor: colors.amber, borderColor: colors.amber },
   title: { color: colors.ink, fontFamily: font.b },
   muted: { fontFamily: font.r, color: colors.muted, fontSize: 12 },
-});
+}));

@@ -1,6 +1,7 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import type { HostReadiness } from "./hostReadiness";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export function HostReadinessBanner({ readiness }: { readiness: HostReadiness | null }) {
   if (!readiness?.show_warning) return null;
@@ -29,7 +30,7 @@ export function HostReadinessCallout({ readiness }: { readiness: HostReadiness |
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   banner: { borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12, gap: 6, marginBottom: 12 },
   warn: { borderColor: "rgba(246,203,98,0.55)", backgroundColor: colors.warnBg },
   bad: { borderColor: colors.errLine, backgroundColor: colors.errBg },
@@ -37,4 +38,4 @@ const styles = StyleSheet.create({
   warnTitle: { color: colors.warn },
   badTitle: { color: colors.err },
   body: { color: colors.ink, fontFamily: font.r, fontSize: 13.5, lineHeight: 19 },
-});
+}));

@@ -2,11 +2,12 @@ import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, getServer, setServer, uploadFits } from "../../src/api";
 import { useEcosystemLabels } from "../../src/useEcosystem";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
+import { themedSheet } from "../../src/themedStyles";
 
 type Item = { name: string; state: string; detail: string };
 
@@ -98,7 +99,7 @@ function Capture() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
   title: { color: colors.ink, fontSize: 32, fontFamily: font.sb },
   muted: { fontFamily: font.r, color: colors.muted, marginBottom: 8 },
@@ -111,6 +112,6 @@ const styles = StyleSheet.create({
   note: { fontFamily: font.r, color: colors.teal, marginTop: 12 },
   card: { backgroundColor: colors.glass2, borderRadius: 16, padding: 12, marginTop: 8, borderWidth: 1, borderColor: colors.line },
   cardTitle: { color: colors.ink, fontFamily: font.sb },
-});
+}));
 
 export default withV5(Capture, { art: "app" });

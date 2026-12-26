@@ -2,14 +2,15 @@
 // Icon paths match the Windows top navigation in Starboard.tsx.
 import { usePathname, useRouter } from "expo-router";
 import { useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { isDesktopHostShell } from "./hosting";
 import { font } from "./theme";
 import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
 import { NightModeToggle } from "./NightMode";
-
-const T = { canvas: "#07111B", teal: "#22D3D8", ink: "#F2F6FC", muted: "#A8B7CA", surface: "#102330" };
+import { AppearanceToggle, useAppearance } from "./Appearance";
+import { phone } from "./phoneTokens";
+import { themedSheet } from "./themedStyles";
 
 const ICONS = {
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
@@ -54,11 +55,20 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const path = usePathname() || "";
   const router = useRouter();
   const [more, setMore] = useState(false);
+  const { resolved } = useAppearance();
+  const T = {
+    canvas: resolved === "light" ? phone.frost : phone.canvas,
+    teal: phone.teal,
+    ink: resolved === "light" ? phone.tabInactive : phone.ink,
+    muted: phone.muted,
+    surface: phone.surface,
+    active: resolved === "light" ? phone.tabActive : phone.ink,
+  };
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
   if (!force && /^\/party\/\d+$/.test(path)) return null;
   return (
-    <View style={[styles.bar, { paddingBottom: Platform.OS === "web" ? 10 : 28 }]} testID="phone-tab-bar">
+    <View style={[styles.bar, { paddingBottom: Platform.OS === "web" ? 10 : 28, backgroundColor: T.canvas, borderTopColor: resolved === "light" ? phone.tabHair : T.teal }]} testID="phone-tab-bar">
       {more ? (
         <View style={styles.more} testID="phone-more">
           {MORE.map((item) => (
@@ -67,6 +77,9 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
               <Text style={styles.moreText}>{item.label}</Text>
             </Pressable>
           ))}
+          <View style={styles.moreItem} testID="phone-more-appearance">
+            <AppearanceToggle />
+          </View>
           <View style={styles.moreItem} testID="phone-more-night">
             <NightModeToggle />
           </View>
@@ -76,25 +89,25 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
         {MAIN.map((item) => (
           <Pressable key={item.href} testID={item.testID} style={styles.item} onPress={() => { setMore(false); router.push(item.href as never); }} accessibilityRole="button">
             <NavIcon name={item.icon} color={T.ink} />
-            <Text style={styles.label}>{item.label}</Text>
+            <Text style={[styles.label, { color: T.ink }]}>{item.label}</Text>
           </Pressable>
         ))}
         <Pressable testID="tab-more" style={styles.item} onPress={() => setMore((open) => !open)} accessibilityRole="button" accessibilityLabel="More">
           <NavIcon name="more" color={T.ink} />
-          <Text style={styles.label}>More</Text>
+          <Text style={[styles.label, { color: T.ink }]}>More</Text>
         </Pressable>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  bar: { backgroundColor: T.canvas, borderTopWidth: 1, borderTopColor: T.teal },
+const styles = themedSheet(() => ({
+  bar: { backgroundColor: phone.canvas, borderTopWidth: 1, borderTopColor: phone.teal },
   row: { flexDirection: "row" },
   item: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  label: { color: T.ink, fontFamily: font.sb, fontSize: 13 },
+  label: { color: phone.ink, fontFamily: font.sb, fontSize: 13 },
 
-  more: { backgroundColor: T.surface, borderTopWidth: 1, borderTopColor: T.teal },
+  more: { backgroundColor: phone.surface, borderTopWidth: 1, borderTopColor: phone.teal },
   moreItem: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 },
-  moreText: { color: T.muted, fontFamily: font.m, fontSize: 16 },
-});
+  moreText: { color: phone.muted, fontFamily: font.m, fontSize: 16 },
+}));

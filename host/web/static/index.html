@@ -7,6 +7,7 @@
   <title>Star Party Host</title>
   <link rel="icon" href="favicon.svg">
   <link rel="stylesheet" href="css/host.css">
+  <link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css">
   <script>
     try {
       var night = localStorage.getItem("sp-night");
@@ -18,6 +19,13 @@
       }
       var dim = localStorage.getItem("sp-dim");
       if (dim) document.documentElement.classList.add("dim-" + dim);
+      var appearance = localStorage.getItem("sp-appearance") || "system";
+      if (appearance !== "light" && appearance !== "dark" && appearance !== "system") appearance = "system";
+      var systemLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+      var resolved = night === "1" ? "night" : (appearance === "system" ? (systemLight ? "light" : "dark") : appearance);
+      document.documentElement.dataset.appearance = appearance;
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.classList.toggle("light-mode", resolved === "light");
     } catch (e) {}
   </script>
 </head>

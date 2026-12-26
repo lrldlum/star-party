@@ -1,13 +1,14 @@
 // Phone room: the host edits the live look, everyone else sees the read-only chip.
 // The room's own stage stays the live image. This panel does not paint a second picture.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { api } from "./api";
 import {
   LOOK_SLIDERS, chipText, cloneLook, createDebounce, sliderValue, withSlider,
   type DisplayLook, type SliderSpec,
 } from "./stackLook";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 type Props = {
   stackId: string | null;
@@ -116,7 +117,7 @@ function LookSlider({ spec, value, onChange }: { spec: SliderSpec; value: number
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   wrap: { gap: 8 },
   chip: { color: colors.ink, fontFamily: font.sb, fontSize: 12, lineHeight: 16 },
   toggle: { color: "#9BE7C4", fontFamily: font.b, fontSize: 13 },
@@ -128,4 +129,4 @@ const styles = StyleSheet.create({
   fill: { position: "absolute", left: 0, height: 4, borderRadius: 2, backgroundColor: colors.pri },
   knob: { position: "absolute", width: 16, height: 16, borderRadius: 8, backgroundColor: "#fff", marginLeft: -8 },
   reset: { alignSelf: "flex-start", minHeight: 32, justifyContent: "center" },
-});
+}));

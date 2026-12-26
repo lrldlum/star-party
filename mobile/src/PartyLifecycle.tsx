@@ -1,12 +1,13 @@
 // Close a party, pick which open party the ASIAIR feeds, and reopen one closed for inactivity.
 // Buttons only. No keyboard shortcut.
 import { useEffect, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, Text, View } from "react-native";
 import { api } from "./api";
 import { FinalMastersPanel } from "./FinalMastersPanel";
 import { PartyRecapCard } from "./PartyRecapCard";
 import { formatPartyTime } from "./partyTime";
 import { colors, font, isDesktopStarboard } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 type Choice = { id: number; name: string; selected?: boolean };
 
@@ -168,7 +169,7 @@ export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChang
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   box: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8, marginTop: 12 },
   label: { fontFamily: font.b, fontSize: 16 },
   muted: { fontFamily: font.r, fontSize: 13, lineHeight: 18 },
@@ -180,4 +181,4 @@ const styles = StyleSheet.create({
   scrim: { flex: 1, backgroundColor: "rgba(0,0,0,0.72)", alignItems: "center", justifyContent: "center", padding: 24 },
   dialog: { width: "100%", maxWidth: 420, borderWidth: 1, borderRadius: 12, padding: 16, gap: 8 },
   row: { flexDirection: "row", gap: 8 },
-});
+}));

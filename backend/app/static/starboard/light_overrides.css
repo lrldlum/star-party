@@ -1,0 +1,443 @@
+/* Justin Section 8 Light Mode. Additive layer: dark Starboard tokens stay in starboard.css.
+   Applied with data-theme="light", or System + prefers-color-scheme: light.
+   html.night always wins. Live / Gallery canvases stay #03060a. */
+
+:root {
+  --sp-live-canvas: #03060a;
+  --sp-artwork-badge: rgba(15, 18, 24, .68);
+}
+
+html[data-theme="light"]:not(.night),
+html.light-mode:not(.night) {
+  color-scheme: light;
+  --sb-bg: #FFFFFF;
+  --sb-panel: #FFFFFF;
+  --sb-raised: #FFFFFF;
+  --sb-border: rgba(0, 0, 0, .08);
+  --sb-field-border: rgba(60, 60, 67, .14);
+  --sb-primary: #C86A12;
+  --sb-secondary: #0F766E;
+  --sb-amber: #E8923F;
+  --sb-text: #1D1D1F;
+  --sb-muted: #6E6E73;
+  --sb-success: #1F9D4D;
+  --sb-danger: #E11D48;
+  --sb-live-badge: #E11D48;
+  --sb-on-primary: #1a1208;
+  --sb-on-amber: #1a1208;
+  --bg: #FFFFFF;
+  --bg2: #F2F2F7;
+  --surf: #FFFFFF;
+  --ink: #1D1D1F;
+  --ink2: #6E6E73;
+  --ink3: #86868B;
+  --pri: #C86A12;
+  --pri-ink: #1a1208;
+  --acc: #0F766E;
+  --live: #E11D48;
+  --glass: rgba(248, 248, 250, .84);
+  --glass2: rgba(248, 248, 250, .88);
+  --hair: rgba(0, 0, 0, .08);
+  --chrome: rgba(245, 245, 247, .88);
+}
+
+@media (prefers-color-scheme: light) {
+  html[data-appearance="system"]:not(.night):not([data-theme="dark"]) {
+    color-scheme: light;
+    --sb-bg: #FFFFFF;
+    --sb-panel: #FFFFFF;
+    --sb-raised: #FFFFFF;
+    --sb-border: rgba(0, 0, 0, .08);
+    --sb-field-border: rgba(60, 60, 67, .14);
+    --sb-primary: #C86A12;
+    --sb-secondary: #0F766E;
+    --sb-amber: #E8923F;
+    --sb-text: #1D1D1F;
+    --sb-muted: #6E6E73;
+    --sb-success: #1F9D4D;
+    --sb-danger: #E11D48;
+    --sb-live-badge: #E11D48;
+    --sb-on-primary: #1a1208;
+    --sb-on-amber: #1a1208;
+  }
+}
+
+html[data-theme="light"]:not(.night) body,
+html[data-theme="light"]:not(.night) #root,
+html.light-mode:not(.night) body,
+html.light-mode:not(.night) #root {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-page,
+html.light-mode:not(.night) .sb-page {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-page p,
+html.light-mode:not(.night) .sb-page p {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.night) .sb-nav,
+html.light-mode:not(.night) .sb-nav {
+  background: rgba(245, 245, 247, .88);
+  -webkit-backdrop-filter: blur(40px) saturate(160%);
+  backdrop-filter: blur(40px) saturate(160%);
+  border-right: 1px solid rgba(0, 0, 0, .08);
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-nav a,
+html.light-mode:not(.night) .sb-nav a {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.night) .sb-nav a:hover,
+html.light-mode:not(.night) .sb-nav a:hover {
+  background: rgba(0, 0, 0, .06);
+}
+
+html[data-theme="light"]:not(.night) .sb-nav a[aria-current="page"],
+html.light-mode:not(.night) .sb-nav a[aria-current="page"] {
+  color: #1D1D1F;
+  background: rgba(0, 0, 0, .06);
+  border-color: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .sb-nav a[aria-current="page"] svg,
+html.light-mode:not(.night) .sb-nav a[aria-current="page"] svg {
+  color: #C86A12;
+}
+
+html[data-theme="light"]:not(.night) .sb-topnav,
+html.light-mode:not(.night) .sb-topnav {
+  background: rgba(248, 248, 250, .84);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(32px) saturate(180%);
+  border-bottom: 1px solid rgba(0, 0, 0, .08);
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-button,
+html.light-mode:not(.night) .sb-button {
+  color: #1D1D1F;
+  background: #FFFFFF;
+  border-color: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .sb-primary,
+html.light-mode:not(.night) .sb-primary {
+  color: #1a1208;
+  background: #E8923F;
+  border-color: #E8923F;
+}
+
+html[data-theme="light"]:not(.night) .sb-card,
+html[data-theme="light"]:not(.night) .sb-settings-card,
+html[data-theme="light"]:not(.night) .sb-live,
+html.light-mode:not(.night) .sb-card,
+html.light-mode:not(.night) .sb-settings-card {
+  background: #FFFFFF;
+  border-color: rgba(60, 60, 67, .14);
+  box-shadow: none;
+  border-radius: 12px;
+}
+
+html[data-theme="light"]:not(.night) .sb-settings,
+html.light-mode:not(.night) .sb-settings {
+  background: #F2F2F7;
+}
+
+html[data-theme="light"]:not(.night) .sb-settings-card,
+html.light-mode:not(.night) .sb-settings-card {
+  background: #FFFFFF;
+}
+
+/* Live Star Party + Gallery / Masters canvases stay pure dark in Light Mode. */
+html[data-theme="light"]:not(.night) .sb-live,
+html[data-theme="light"]:not(.night) .sb-live-fill,
+html[data-theme="light"]:not(.night) [data-testid="starboard-live"],
+html[data-theme="light"]:not(.night) [data-testid="live-dashboard"],
+html[data-theme="light"]:not(.night) [data-testid="live-stage"],
+html[data-theme="light"]:not(.night) [data-testid="live-preview"],
+html[data-theme="light"]:not(.night) [data-testid="live-image"],
+html[data-theme="light"]:not(.night) [data-testid="fullscreen-live"],
+html[data-theme="light"]:not(.night) [data-testid="live-open-fullscreen"],
+html.light-mode:not(.night) .sb-live,
+html.light-mode:not(.night) [data-testid="starboard-live"],
+html.light-mode:not(.night) [data-testid="live-stage"],
+html.light-mode:not(.night) [data-testid="live-preview"],
+html.light-mode:not(.night) [data-testid="fullscreen-live"] {
+  background: #03060a !important;
+  color: #F5F5F7;
+}
+
+html[data-theme="light"]:not(.night) [data-testid="live-badge"],
+html[data-theme="light"]:not(.night) .sb-live-tag,
+html[data-theme="light"]:not(.night) .sb-concept-live,
+html.light-mode:not(.night) [data-testid="live-badge"] {
+  background: rgba(15, 18, 24, .68) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-theme="light"]:not(.night) .sb-live-chrome,
+html[data-theme="light"]:not(.night) .sb-concept-hud,
+html.light-mode:not(.night) .sb-live-chrome {
+  background: rgba(248, 248, 250, .84);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(32px) saturate(180%);
+}
+
+html[data-theme="light"]:not(.night) .sb-look-drawer,
+html[data-theme="light"]:not(.night) .sb-concept-chat,
+html[data-theme="light"]:not(.night) [data-testid="live-chat"],
+html.light-mode:not(.night) .sb-look-drawer {
+  background: rgba(248, 248, 250, .88);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  backdrop-filter: blur(36px) saturate(180%);
+  color: #1D1D1F;
+}
+
+/* Phone / mobile-web tab bar */
+html[data-theme="light"]:not(.night) [data-testid="phone-tab-bar"],
+html.light-mode:not(.night) [data-testid="phone-tab-bar"] {
+  background: rgba(249, 249, 251, .88) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(32px) saturate(180%);
+  border-top: 1px solid rgba(0, 0, 0, .08) !important;
+}
+
+/* Artwork corner badges stay dark-translucent with white type. */
+html[data-theme="light"]:not(.night) .sb-live-tag,
+html[data-theme="light"]:not(.night) [data-artwork-badge],
+html.light-mode:not(.night) [data-artwork-badge] {
+  background: rgba(15, 18, 24, .68) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-theme="light"]:not(.night) .sb-appearance-seg,
+html.light-mode:not(.night) .sb-appearance-seg {
+  display: inline-flex;
+  border: 1px solid rgba(0, 0, 0, .08);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #FFFFFF;
+}
+
+.sb-appearance-seg {
+  display: inline-flex;
+  border: 1px solid var(--sb-border, #304257);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.sb-appearance-seg button {
+  min-height: 44px;
+  min-width: 72px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 650 13px/1.3 var(--sb-font, system-ui, sans-serif);
+  cursor: pointer;
+}
+
+.sb-appearance-seg button[aria-pressed="true"] {
+  background: rgba(232, 146, 63, .22);
+  color: #C86A12;
+}
+
+html.night .sb-appearance-seg button[aria-pressed="true"] {
+  background: #2A0000;
+  color: #FF0000;
+}
+
+.sb-theme-toggle {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* Host dashboard chrome in Light Mode; the live stack canvas stays dark. */
+html[data-theme="light"]:not(.red) .win,
+html.light-mode:not(.red) .win {
+  background: #F2F2F7;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.red) .side,
+html.light-mode:not(.red) .side {
+  background: rgba(245, 245, 247, .88);
+  -webkit-backdrop-filter: blur(40px) saturate(160%);
+  backdrop-filter: blur(40px) saturate(160%);
+  border-right: 1px solid rgba(0, 0, 0, .08);
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.red) .tbar,
+html.light-mode:not(.red) .tbar {
+  background: rgba(248, 248, 250, .84);
+  color: #1D1D1F;
+  border-bottom-color: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.red) .ni,
+html[data-theme="light"]:not(.red) .brand b,
+html[data-theme="light"]:not(.red) .pty .a,
+html[data-theme="light"]:not(.red) .me .t,
+html.light-mode:not(.red) .ni {
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.red) .ni.off,
+html[data-theme="light"]:not(.red) .brand span,
+html[data-theme="light"]:not(.red) .pty .b,
+html.light-mode:not(.red) .ni.off {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.red) .nv,
+html.light-mode:not(.red) .nv {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.red) .main,
+html.light-mode:not(.red) .main {
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.red) .btn.s,
+html[data-theme="light"]:not(.night) .btn.s,
+html.light-mode:not(.red) .btn.s {
+  background: #FFFFFF;
+  border-color: rgba(0, 0, 0, .08);
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .hb,
+html[data-theme="light"]:not(.night) .chip,
+html.light-mode:not(.night) .hb {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .gchip,
+html.light-mode:not(.night) .gchip {
+  background: rgba(15, 18, 24, .68);
+  color: #FFFFFF;
+}
+
+/* Login hero stays a dark starfield; copy on the art stays light. */
+html[data-theme="light"]:not(.night) .sb-login-copy,
+html[data-theme="light"]:not(.night) .sb-login-copy h1,
+html[data-theme="light"]:not(.night) .sb-login-copy p,
+html[data-theme="light"]:not(.night) .sb-login-copy .sb-brand,
+html[data-theme="light"]:not(.night) .sb-home-hero,
+html[data-theme="light"]:not(.night) .sb-home-hero h1,
+html[data-theme="light"]:not(.night) .sb-home-hero p,
+html[data-theme="light"]:not(.night) .sb-home-hero strong,
+html[data-theme="light"]:not(.night) .sb-home-kicker,
+html[data-theme="light"]:not(.night) .sb-home-pitch,
+html[data-theme="light"]:not(.night) .sb-home-chips li,
+html.light-mode:not(.night) .sb-home-hero,
+html.light-mode:not(.night) .sb-login-copy {
+  color: #F5F5F7;
+}
+
+html[data-theme="light"]:not(.night) .sb-home-kicker,
+html[data-theme="light"]:not(.night) .sb-home-pitch,
+html.light-mode:not(.night) .sb-home-pitch {
+  color: #E8E8ED;
+}
+
+html[data-theme="light"]:not(.night) .sb-home-chips li,
+html.light-mode:not(.night) .sb-home-chips li {
+  color: #F5F5F7;
+  border-color: rgba(255, 255, 255, .28);
+  background: rgba(15, 18, 24, .45);
+}
+
+html[data-theme="light"]:not(.night) .sb-auth-card .sb-browse,
+html[data-theme="light"]:not(.night) .sb-auth-card a,
+html.light-mode:not(.night) .sb-auth-card .sb-browse {
+  color: #0F766E;
+}
+
+html[data-theme="light"]:not(.night) .sb-auth-card,
+html.light-mode:not(.night) .sb-auth-card {
+  background: rgba(248, 248, 250, .88);
+  border-color: rgba(0, 0, 0, .08);
+  color: #1D1D1F;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .14), 0 1px 3px rgba(0, 0, 0, .08);
+}
+
+html[data-theme="light"]:not(.night) .sb-auth-card label,
+html[data-theme="light"]:not(.night) .sb-auth-card input,
+html.light-mode:not(.night) .sb-auth-card label {
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night) .sb-auth-tabs,
+html.light-mode:not(.night) .sb-auth-tabs {
+  background: rgba(0, 0, 0, .06);
+}
+
+html[data-theme="light"]:not(.red) .win .bgimg,
+html[data-theme="light"]:not(.red) .win .bgscrim {
+  opacity: .42;
+  filter: blur(90px) saturate(150%) brightness(1.55);
+}
+
+html[data-theme="light"]:not(.red) [data-testid="dashboard-root"] .live-stage,
+html[data-theme="light"]:not(.red) .preview,
+html[data-theme="light"]:not(.red) .img.preview {
+  background: #03060a !important;
+}
+
+/* Host page */
+html[data-theme="light"]:not(.night) {
+  --host-light: 1;
+  --bg: #FFFFFF;
+  --card: #FFFFFF;
+  --sunken: #F2F2F7;
+  --line: rgba(60, 60, 67, .14);
+  --text: #1D1D1F;
+  --muted: #6E6E73;
+  --accent: #C86A12;
+  --accent-ink: #1a1208;
+}
+
+html[data-theme="light"]:not(.night) body {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night):not(.red) .win,
+html.light-mode:not(.night):not(.red) .win,
+html[data-theme="light"]:not(.night):not(.red) .main,
+html.light-mode:not(.night):not(.red) .main {
+  background: #F2F2F7 !important;
+  color: #1D1D1F;
+}
+
+html[data-theme="light"]:not(.night):not(.red) .bgscrim,
+html.light-mode:not(.night):not(.red) .bgscrim {
+  background: linear-gradient(180deg, rgba(255,255,255,.55), rgba(242,242,247,.88) 45%, #F2F2F7);
+}
+
+html[data-theme="light"]:not(.night) .nights,
+html[data-theme="light"]:not(.night) .sub,
+html.light-mode:not(.night) .sub {
+  color: #6E6E73;
+}
+
+html[data-theme="light"]:not(.night) #stack-hero,
+html[data-theme="light"]:not(.night) .viewer,
+html[data-theme="light"]:not(.red) .stage {
+  background: #03060a;
+}

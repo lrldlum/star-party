@@ -8,6 +8,7 @@ import { getServer } from "./api";
 import { badgeColors, badgeShowsInitial, initialOf, photoFor, type RigPhoto } from "./avatar";
 import { colors, font } from "./theme";
 import { icons } from "./v5/icons";
+import { themedSheet } from "./themedStyles";
 
 let serverCache = "";
 export function useServerUrl(): string {
@@ -46,7 +47,7 @@ export function RigAvatar({ name, photo, blurhash, size, ring, ringGap = 0, host
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   badge: { alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)" },
   hostDot: { position: "absolute", width: 12, height: 12, borderRadius: 6, backgroundColor: colors.pri, borderWidth: 2, borderColor: "#101827" },
-});
+}));

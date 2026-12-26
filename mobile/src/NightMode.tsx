@@ -5,7 +5,10 @@ import {
   applyNightClass, canvasIsRedTinted, NIGHT_CSS, readCanvasColorPref, readNightPref, rnThemeProps,
   webStore, writeCanvasColorPref, writeNightPref,
 } from "./nightTheme";
-import { colors, font } from "./theme";
+import { applyResolvedPalette, colors, font } from "./theme";
+import { applyPhoneAppearance } from "./phoneTokens";
+import { applyAppearanceDom, readAppearancePref, resolveAppearance, type ColorScheme } from "./appearancePref";
+import { themedSheet } from "./themedStyles";
 
 type NightState = {
   night: boolean;
@@ -55,7 +58,17 @@ function applyDom(night: boolean, inspectColor: boolean) {
       style.textContent = NIGHT_CSS;
       doc.head.appendChild(style);
     }
-    doc.body.style.backgroundColor = night ? "#000000" : colors.bg;
+    const pref = readAppearancePref(webStore());
+    let system: ColorScheme = "dark";
+    try {
+      const media = (globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia;
+      system = media?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    } catch { /* no media */ }
+    const resolved = resolveAppearance(pref, system, night);
+    applyAppearanceDom(doc.documentElement, pref, resolved);
+    applyResolvedPalette(resolved);
+    applyPhoneAppearance(resolved);
+    doc.body.style.backgroundColor = night ? "#000000" : resolved === "light" ? "#FFFFFF" : colors.bg;
   } catch { /* no DOM */ }
 }
 
@@ -172,7 +185,7 @@ export function CanvasTintToggle() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   overlay: {
     ...StyleSheet.absoluteFill,
     backgroundColor: "#FF0000",
@@ -207,4 +220,4 @@ const styles = StyleSheet.create({
   },
   canvasBtnOn: { borderColor: "#FF0000" },
   canvasText: { color: "#FF0000", fontFamily: font.sb, fontSize: 12 },
-});
+}));

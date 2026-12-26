@@ -650,7 +650,9 @@ def _windows(view: dict, red: bool, assets: str) -> str:
     preview = f"{assets}/{view['preview_image']}" if view.get("preview_image") and not str(view["preview_image"]).startswith("/") else (view.get("preview_image") or "")
     ver = f'LIVE · v{view["version"]}' if view["live"] else "IDLE"
     cls = "red" if red else ""
-    return f'''<!doctype html><html><head><meta charset="utf-8"><title>Star Party</title><style>{_css("phase1.css")}{_SHARED}
+    return f'''<!doctype html><html><head><meta charset="utf-8"><title>Star Party</title>
+<script>try{{var p=localStorage.getItem('sp-appearance')||'system';if(p!=='light'&&p!=='dark'&&p!=='system')p='system';var sys=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';var r=localStorage.getItem('sp-night')==='1'?'night':(p==='system'?sys:p);var el=document.documentElement;el.dataset.appearance=p;el.dataset.theme=r;el.classList.toggle('light-mode',r==='light');el.classList.toggle('dark-mode',r==='dark');el.style.colorScheme=r==='light'?'light':'dark';}}catch(e){{}}</script>
+<style>{_css("phase1.css")}{_SHARED}
 .win{{background:#03060B}}
 .main{{padding:14px 18px 16px;display:flex;flex-direction:column;gap:12px}}
 .phd{{height:48px;align-items:center;flex:none}}
@@ -689,7 +691,7 @@ html.native-caption .home-link{{display:inline-flex;align-items:center;height:32
 .gchip{{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:700;color:#EEF3F8;background:rgba(3,6,11,.62);border:1px solid rgba(255,255,255,.14);white-space:nowrap}}.gchip svg{{width:13px;height:13px}}
 .ni.navbtn{{width:100%}}
 #invite-line{{font-size:12px;color:var(--ink2);padding:0 4px}}
-</style></head><body class="{cls}" data-testid="dashboard-root" data-layout="windows" data-role="{_e(view["role"])}" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
+</style><link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css"></head><body class="{cls}" data-testid="dashboard-root" data-layout="windows" data-role="{_e(view["role"])}" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
 <div class="win"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg)"></div><div class="bgscrim"></div>
 <div class="tbar"><span class="mk">{_ic("star", 2)}</span>Star Party<a class="home-link" href="/">Home</a><span class="sp"></span>{_caption()}</div>
 <div class="side"><div class="brand"><div class="bm">{_ic("star", 2)}</div><div><b>Star Party</b><span>Host app</span></div></div>
@@ -788,7 +790,9 @@ def _phone(view: dict, red: bool, assets: str) -> str:
     live = f'LIVE · v{view["version"]}' if view["live"] else "IDLE"
     cls = "red" if red else ""
     sb = '<div class="sb"><span>9:41</span><span class="ic"><svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="currentColor"/><rect x="10" y="3" width="3" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/></svg></span></div>'
-    return f'''<!doctype html><html><head><meta charset="utf-8"><title>Star Party</title><style>{_css("v5_phone.css")}{_SHARED}
+    return f'''<!doctype html><html><head><meta charset="utf-8"><title>Star Party</title>
+<script>try{{var p=localStorage.getItem('sp-appearance')||'system';if(p!=='light'&&p!=='dark'&&p!=='system')p='system';var sys=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';var r=localStorage.getItem('sp-night')==='1'?'night':(p==='system'?sys:p);var el=document.documentElement;el.dataset.appearance=p;el.dataset.theme=r;el.classList.toggle('light-mode',r==='light');el.classList.toggle('dark-mode',r==='dark');el.style.colorScheme=r==='light'?'light':'dark';}}catch(e){{}}</script>
+<style>{_css("v5_phone.css")}{_SHARED}
 html,body{{width:390px;height:auto!important;overflow:visible!important}}
 .ph{{height:auto!important;min-height:844px;padding-bottom:0}}
 .dock{{position:absolute}}.hi{{position:absolute}}
@@ -798,7 +802,7 @@ html,body{{width:390px;height:auto!important;overflow:visible!important}}
 .tabs5 div,.tabs5 button{{height:40px;font-size:14px}}
 .tabs5 button{{font:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:12px;flex:1;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}}
 .tabs5 button.on{{background:rgba(242,166,94,.16);color:var(--pri);border-color:rgba(242,166,94,.35)}}
-</style></head><body class="{cls}" data-testid="dashboard-root" data-layout="phone" data-role="joiner" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
+</style><link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css"></head><body class="{cls}" data-testid="dashboard-root" data-layout="phone" data-role="joiner" data-empty="{str(view["empty"]).lower()}">{_SVGDEF}
 <div class="ph"><div class="bgimg" style="background-image:url({_e(assets)}/bg_app_starfield@3x.jpg);background-size:cover"></div><div class="bgscrim"></div>{sb}
 <div class="tb"><div class="bk">{_ic("back")}Parties</div><div class="tbr"><div class="ibtn" data-testid="party-tools-btn" aria-label="More">{_ic("dots")}</div></div></div>
 <div class="hd"><div class="kick">{_e(view["name"])} · Live party</div><div class="h1">{_e(view["target_title"])}</div><div class="sub" style="font-size:14px;line-height:19px;margin-top:4px">{_e(view["subtitle"])}</div></div>

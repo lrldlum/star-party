@@ -1,6 +1,6 @@
 // Phone live dashboard. Same session numbers as the Windows 1.0.3.3 screen, stacked for a phone.
 import { useEffect, useState } from "react";
-import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { api } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, plural, sessionDataLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
 import { canDemote, canPromote } from "./cohost";
@@ -10,6 +10,7 @@ import { filterDisplayName, formatExposureHours, uiLabel } from "./plainLanguage
 import { SpectatorGuide } from "./SpectatorGuide";
 import type { TargetFacts } from "./targetBlurb";
 import { font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 const T = {
   canvas: "#07111B",
@@ -300,7 +301,7 @@ function healthTone(health: DashboardView["rigs"][number]["health"]) {
   return { color: T.muted, borderColor: "rgba(168,183,202,0.45)" };
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   tabs: { flexDirection: "row", gap: 6, padding: 6, backgroundColor: T.surface, borderTopWidth: 1, borderTopColor: T.teal },
   tab: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: T.teal },
   tabOn: { backgroundColor: T.raised },
@@ -352,4 +353,4 @@ const styles = StyleSheet.create({
   goalInput: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: T.teal, borderRadius: 8, color: T.ink, fontSize: 16, paddingHorizontal: 10, backgroundColor: T.canvas },
   save: { minHeight: 48, borderRadius: 10, backgroundColor: T.amber, alignItems: "center", justifyContent: "center" },
   saveText: { color: T.canvas, fontFamily: font.b, fontSize: 16 },
-});
+}));

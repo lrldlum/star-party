@@ -10,6 +10,7 @@ import { currentPlainLanguage } from "./plainLanguageStore";
 import { cardArt, cardArtKey } from "./v5/art";
 import { phone, phoneType } from "./phoneTokens";
 import { formatStartsAt, sessionStartIso } from "./partySchedule";
+import { themedSheet } from "./themedStyles";
 
 export type PhoneParty = PartySummary & {
   distance_band_miles?: number | null;
@@ -104,7 +105,7 @@ export function PhonePartyCard({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   card: {
     width: "100%",
     backgroundColor: phone.surface,
@@ -164,4 +165,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   secondaryText: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
-});
+}));

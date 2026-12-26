@@ -4,7 +4,7 @@ import { StarboardJoin } from "../../src/StarboardJoin";
 // the party with its Join button.
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { listJoinable, partyTitle, rsvpParty, type PartySummary } from "../../src/parties";
 import { api } from "../../src/api";
 import { TermsCard } from "../../src/phase2/cards";
@@ -12,6 +12,7 @@ import { PhonePartyCard, type PhoneParty } from "../../src/PhonePartyCard";
 import { phone, phoneType, PHONE_TAB_PAD } from "../../src/phoneTokens";
 import { font } from "../../src/theme";
 import { partyNumber } from "../../src/partyName";
+import { themedSheet } from "../../src/themedStyles";
 
 function JoinParty() {
   const router = useRouter();
@@ -120,7 +121,7 @@ function JoinParty() {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: phone.canvas },
   title: { color: phone.ink, ...phoneType.heading, fontFamily: font.b, marginBottom: 6 },
   section: { color: phone.ink, ...phoneType.section, fontFamily: font.b, marginTop: 18, marginBottom: 10 },
@@ -133,7 +134,7 @@ const st = StyleSheet.create({
   cardTitle: { color: phone.ink, fontFamily: font.b, fontSize: 18 },
   choice: { minHeight: 44, justifyContent: "center" },
   err: { fontFamily: font.r, color: "#FF8A7A", marginTop: 8, fontSize: 15 },
-});
+}));
 
 export default function PartyScreen() {
   return isDesktopHostShell() ? <StarboardJoin /> : <JoinParty />;

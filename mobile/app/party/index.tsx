@@ -5,7 +5,7 @@
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { api, getToken } from "../../src/api";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
@@ -24,6 +24,7 @@ import { NightModeToggle } from "../../src/NightMode";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, Label, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
+import { themedSheet } from "../../src/themedStyles";
 
 export default function PartyList() {
   if (isDesktopHostShell()) return <StarboardParties />;
@@ -250,7 +251,7 @@ function PhonePartyList() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
   column: { width: "100%", maxWidth: 720, alignSelf: "center" },
   heading: { color: phone.ink, fontFamily: font.b, ...phoneType.heading, marginBottom: 4 },
@@ -273,4 +274,4 @@ const styles = StyleSheet.create({
   history: { borderWidth: 1, borderColor: phone.line, borderRadius: 16, padding: 14, marginBottom: 8, backgroundColor: phone.surface },
   historyTitle: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
   closedBadge: { color: phone.muted, fontFamily: font.b, fontSize: 13, letterSpacing: 0.6, marginTop: 4 },
-});
+}));

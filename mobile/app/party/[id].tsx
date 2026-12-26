@@ -69,6 +69,7 @@ import { ContributeBanner, CollectImagesHowto } from "../../src/ContributeBanner
 import { COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "../../src/partyContribute";
 import { UncalibratedBadge, UncalibratedHelp } from "../../src/UncalibratedHelp";
 import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
+import { themedSheet } from "../../src/themedStyles";
 
 const POLL_MS = 3000;
 
@@ -1013,7 +1014,7 @@ function PhonePartyRoom() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   calChips: { position: "absolute", right: 12, bottom: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   calChip: { flexDirection: "row", alignItems: "center", gap: 5, height: 28, borderRadius: 14, paddingHorizontal: 10, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair },
   calChipText: { color: colors.ink, fontFamily: font.b, fontSize: 12 },
@@ -1077,4 +1078,4 @@ const styles = StyleSheet.create({
   err: { color: colors.err, fontSize: 14, fontFamily: font.sb },
   textBtn: { paddingVertical: 8, alignItems: "center" },
   link: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
-});
+}));

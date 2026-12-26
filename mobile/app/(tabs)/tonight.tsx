@@ -1,6 +1,6 @@
 import { Link, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api, ApiError, getToken, setToken } from "../../src/api";
 import { needsOnboarding } from "../../src/onboarding";
@@ -11,6 +11,7 @@ import { colors, font } from "../../src/theme";
 import { TonightSkyCard } from "../../src/TonightSkyCard";
 import { FramingLockCard } from "../../src/phase2/cards";
 import { withV5 } from "../../src/v5/withV5";
+import { themedSheet } from "../../src/themedStyles";
 
 /** Lower-case a button label inside a sentence, but keep product names like N.I.N.A. as written. */
 function sentenceLabel(label: string): string {
@@ -121,7 +122,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 const T = { canvas: "#07111B", surface: "#102330", teal: "#22D3D8", amber: "#FFB66E", live: "#EF4444", ink: "#F2F6FC", muted: "#A8B7CA" };
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: T.canvas, padding: 16 },
   kicker: { color: T.teal, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
   title: { color: T.ink, fontSize: 32, fontFamily: font.sb, marginBottom: 8 },
@@ -136,6 +137,6 @@ const styles = StyleSheet.create({
   link: { fontFamily: font.r, color: T.teal, marginVertical: 20 },
   party: { backgroundColor: T.amber, borderRadius: 26, paddingVertical: 16, alignItems: "center", marginBottom: 16, minHeight: 52, justifyContent: "center" },
   partyText: { color: T.canvas, fontFamily: font.xb, fontSize: 18 },
-});
+}));
 
 export default withV5(Tonight, { art: "app" });

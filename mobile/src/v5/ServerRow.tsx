@@ -2,11 +2,12 @@
 // field behind a disclosure, and the 01b error banner with Retry / Use auto server. Hidden behind a fixed
 // "This site" chip when the backend serves the web app itself (same origin).
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
 import { defaultServer, getServer, isSameOriginWeb, setServer } from "../api";
 import { probeServer } from "../serverConfig";
 import { colors, font, radii } from "../theme";
 import { Banner, Chip, Icon } from "./ui";
+import { themedSheet } from "../themedStyles";
 
 export type Reach = "checking" | "ok" | "down";
 
@@ -60,11 +61,11 @@ export function ServerRow({ server, setValue, reach, check }: ReturnType<typeof 
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   row: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: 1, borderTopColor: colors.hair, paddingTop: 12, marginTop: 4 },
   label: { color: colors.ink2, fontSize: 13, fontFamily: font.sb },
   value: { flex: 1, color: colors.ink3, fontSize: 13, fontFamily: font.r, textAlign: "right" },
   field: { height: 56, borderRadius: radii.field, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.fieldLine, color: colors.ink, fontSize: 15, fontFamily: font.r, paddingHorizontal: 16 },
   save: { alignSelf: "flex-start", paddingVertical: 4 },
   saveText: { color: colors.acc, fontSize: 14, fontFamily: font.sb },
-});
+}));

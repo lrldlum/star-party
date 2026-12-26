@@ -32,6 +32,8 @@ import { hasValidSession } from "./session";
 import { webStorageKey } from "./storage/webProfile";
 import { ServerRow, useServerField } from "./v5/ServerRow";
 import { loginHeroUrl } from "./loginHero";
+import { colors } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 const HERO_DESKTOP = require("../assets/login/login_hero_desktop.webp");
 const HERO_MOBILE = require("../assets/login/login_hero_mobile.webp");
@@ -449,9 +451,9 @@ function WebEpic(props: {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#07111B" },
-  starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#04080E" },
+const styles = themedSheet(() => ({
+  screen: { flex: 1, backgroundColor: colors.bg },
+  starfield: { ...StyleSheet.absoluteFill, backgroundColor: colors.bg },
   nebula: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(7,17,27,0.22)" },
   heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(4,8,14,0.18)" },
   heroCopy: {
@@ -460,46 +462,46 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 12,
     borderRadius: 20,
-    backgroundColor: "rgba(4, 8, 14, 0.42)",
+    backgroundColor: colors.glass,
   },
   nativeScroll: { paddingHorizontal: 20, paddingTop: 28, paddingBottom: 32, gap: 12 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   icon: { width: 44, height: 44, borderRadius: 12 },
-  wordmark: { color: "#F2F6FC", fontSize: 20, fontWeight: "700" },
-  headline: { color: "#F2F6FC", fontSize: 28, lineHeight: 34, fontWeight: "800", marginTop: 8 },
-  pitch: { color: "#E2EEF8", fontSize: 15, lineHeight: 21 },
+  wordmark: { color: colors.ink, fontSize: 20, fontWeight: "700" },
+  headline: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "800", marginTop: 8 },
+  pitch: { color: colors.ink2, fontSize: 15, lineHeight: 21 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: {
-    color: "#E2EEF8",
-    borderColor: "rgba(98,214,190,0.6)",
+    color: colors.ink,
+    borderColor: colors.acc,
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 6,
     overflow: "hidden",
     fontSize: 12,
-    backgroundColor: "rgba(7, 13, 22, 0.76)",
+    backgroundColor: colors.glass2,
   },
-  card: { marginTop: 8, padding: 16, borderRadius: 18, backgroundColor: "rgba(13,24,35,0.78)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", gap: 8 },
-  tabs: { flexDirection: "row", backgroundColor: "rgba(7,17,27,0.7)", borderRadius: 12, padding: 4, marginBottom: 8 },
+  card: { marginTop: 8, padding: 16, borderRadius: 18, backgroundColor: colors.glass2, borderWidth: 1, borderColor: colors.hair, gap: 8 },
+  tabs: { flexDirection: "row", backgroundColor: colors.surf, borderRadius: 12, padding: 4, marginBottom: 8 },
   tab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10 },
-  tabOn: { backgroundColor: "#62D6BE" },
-  tabText: { color: "#C5D0DE", fontWeight: "700" },
-  tabTextOn: { color: "#07111B" },
-  label: { color: "#F2F6FC", fontWeight: "600", marginTop: 4 },
-  input: { minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#687F98", backgroundColor: "#102330", color: "#F2F6FC", paddingHorizontal: 12, marginBottom: 4 },
+  tabOn: { backgroundColor: colors.acc },
+  tabText: { color: colors.ink2, fontWeight: "700" },
+  tabTextOn: { color: colors.priInk },
+  label: { color: colors.ink, fontWeight: "600", marginTop: 4 },
+  input: { minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: colors.fieldLine, backgroundColor: colors.field, color: colors.ink, paddingHorizontal: 12, marginBottom: 4 },
   passwordRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   showBtn: { minHeight: 44, minWidth: 56, alignItems: "center", justifyContent: "center" },
-  showText: { color: "#62D6BE", fontWeight: "700" },
+  showText: { color: colors.acc, fontWeight: "700" },
   options: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 },
   remember: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
-  check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: "#687F98" },
-  checkOn: { backgroundColor: "#62D6BE", borderColor: "#62D6BE" },
-  optionText: { color: "#F2F6FC" },
-  link: { color: "#F2A65E", fontWeight: "700" },
-  help: { color: "#C5D0DE", fontSize: 13, lineHeight: 18, flex: 1 },
+  check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: colors.line2 },
+  checkOn: { backgroundColor: colors.acc, borderColor: colors.acc },
+  optionText: { color: colors.ink },
+  link: { color: colors.pri, fontWeight: "700" },
+  help: { color: colors.ink2, fontSize: 13, lineHeight: 18, flex: 1 },
   consentRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 6 },
-  error: { color: "#FF9DA7", marginTop: 4 },
-  primary: { minHeight: 52, borderRadius: 14, backgroundColor: "#62D6BE", alignItems: "center", justifyContent: "center", marginTop: 8 },
-  primaryText: { color: "#07111B", fontWeight: "800", fontSize: 17 },
-});
+  error: { color: colors.err, marginTop: 4 },
+  primary: { minHeight: 52, borderRadius: 14, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", marginTop: 8 },
+  primaryText: { color: colors.priInk, fontWeight: "800", fontSize: 17 },
+}));

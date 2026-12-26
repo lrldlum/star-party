@@ -2,7 +2,7 @@
 // make active) and the paired ASIAIR.
 import { router, Stack, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { api } from "../../src/api";
 import { signOut } from "../../src/session";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
@@ -19,6 +19,8 @@ import { NotificationPrefs } from "../../src/NotificationPrefs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 import { NightModeToggle } from "../../src/NightMode";
+import { AppearanceSegmented, AppearanceToggle } from "../../src/Appearance";
+import { themedSheet } from "../../src/themedStyles";
 
 function Profile() {
   const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
@@ -72,8 +74,9 @@ function Profile() {
   const active = rigs.find((r) => r.is_default) ?? null;
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
+      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><AppearanceToggle compact /><NightModeToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
       <Text style={s.title}>Profile</Text>
+      <AppearanceSegmented />
       <NightModeToggle />
       {me ? (
         <View style={[s.card, s.meCard]} testID="profile-avatar-card">
@@ -172,7 +175,7 @@ function Stat({ v, l }: { v: string; l: string }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
   title: { color: colors.ink, fontSize: 28, fontFamily: font.b, marginBottom: 8 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 },
@@ -204,6 +207,6 @@ const s = StyleSheet.create({
   actions: { flexDirection: "row", gap: 18, marginTop: 6 },
   link: { color: colors.teal, fontFamily: font.sb, paddingVertical: 8 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 10 },
-});
+}));
 
 export default withV5(Profile, { art: "app" });

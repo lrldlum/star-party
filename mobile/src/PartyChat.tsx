@@ -26,6 +26,7 @@ import { webProfileName } from "./storage/webProfile";
 import { colors, font, type } from "./theme";
 import { bg } from "./v5/art";
 import { Icon } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 const FEED_MASK = "linear-gradient(to bottom, transparent 0px, black 16px)";
 
@@ -447,7 +448,7 @@ function Row({ m, hostUserId, onLongPress }: { m: ChatMessage; hostUserId: numbe
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   pane: { flex: 1, backgroundColor: colors.bg, overflow: "hidden" },
   header: { height: 34, flexDirection: "row", alignItems: "center", gap: 6 },
   headerLabel: { ...type.label, fontSize: 12, lineHeight: 16, color: "#D5DEEA" },
@@ -487,4 +488,4 @@ const s = StyleSheet.create({
   sheetTitle: { color: colors.ink3, fontSize: 12.5, fontFamily: font.sb, textAlign: "center", paddingVertical: 10 },
   sheetBtn: { height: 50, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   sheetBtnText: { color: colors.ink, fontSize: 16, fontFamily: font.sb },
-});
+}));
