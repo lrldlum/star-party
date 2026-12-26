@@ -8,6 +8,7 @@ import { getServer, getToken } from "../src/api";
 import { getLibrary, type LibraryMaster, type LibraryStack, type TargetMasterRow } from "../src/parties";
 import { dedupeRigNames, duration } from "../src/libraryUtils";
 import { MASTER_KIND_LABEL, sortMasters } from "../src/calibrationStatus";
+import { FINAL_DOWNLOADS, isFinalMasterKind } from "../src/finalMasters";
 import { font } from "../src/theme";
 import { isDesktopHostShell } from "../src/hosting";
 import { StarboardLibrary } from "../src/StarboardLibrary";
@@ -71,7 +72,7 @@ function PhoneLibrary() {
       {empty ? (
         <View style={st.empty} testID="library-empty">
           <Text style={st.section}>{tab === "stacks" ? "No finished stacks yet" : "No masters yet"}</Text>
-          <Text style={st.body}>When a session finishes, its stack preview, integration time, and contributing rigs appear here.</Text>
+          <Text style={st.body}>{tab === "stacks" ? "When a session finishes, its stack preview, integration time, and contributing rigs appear here." : "Close a party, then use Build final masters to publish wide and detail masters here."}</Text>
         </View>
       ) : null}
       {lib && tab === "stacks" ? lib.stacks.map((r: LibraryStack) => (
@@ -102,6 +103,12 @@ function PhoneLibrary() {
               meta={m.frames ? `${m.frames} frames${m.exptime_s ? ` · ${m.exptime_s}s` : ""}` : m.exptime_s ? `${m.exptime_s}s` : "Master built"}
               rigs={`${m.rig} · ${m.party_name}`}
               onView={m.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(m.party_id) } }) : undefined}
+              downloads={isFinalMasterKind(m.kind) ? FINAL_DOWNLOADS.filter((fmt) => m.downloads?.[fmt]).map((fmt) => ({
+                key: `${m.stack_id}-${m.kind}-${fmt}`,
+                label: fmt.toUpperCase(),
+                onPress: () => shareFile(`${m.stack_id}-${m.kind}-${fmt}`, m.downloads![fmt]!, `${m.kind}_master.${fmt === "jpeg" ? "jpg" : fmt === "tiff" ? "tif" : fmt}`, fmt === "fits" ? "application/fits" : fmt === "tiff" ? "image/tiff" : fmt === "png" ? "image/png" : "image/jpeg"),
+              })) : undefined}
+              busy={busy?.startsWith(`${m.stack_id}-${m.kind}-`)}
             />
           ))}
           {lib.target_masters.map((t: TargetMasterRow) => (
@@ -126,7 +133,7 @@ function PhoneLibrary() {
 }
 
 function LibraryCard({
-  title, artName, thumb, date, meta, rigs, onView, onExport, busy, testID,
+  title, artName, thumb, date, meta, rigs, onView, onExport, downloads, busy, testID,
 }: {
   title: string;
   artName: string;
@@ -136,6 +143,7 @@ function LibraryCard({
   rigs: string;
   onView?: () => void;
   onExport?: () => void;
+  downloads?: { key: string; label: string; onPress: () => void }[];
   busy?: boolean;
   testID?: string;
 }) {
@@ -161,6 +169,11 @@ function LibraryCard({
               <Text style={st.primaryText}>{busy ? "…" : "Export"}</Text>
             </Pressable>
           ) : null}
+          {downloads?.map((item) => (
+            <Pressable key={item.key} style={st.primary} onPress={item.onPress} disabled={busy} accessibilityRole="button" testID={testID ? `${testID}-${item.label.toLowerCase()}` : undefined}>
+              <Text style={st.primaryText}>{busy ? "…" : item.label}</Text>
+            </Pressable>
+          ))}
         </View>
       </View>
     </View>

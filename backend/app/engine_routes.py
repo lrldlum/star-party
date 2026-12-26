@@ -27,6 +27,7 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/stacks/{id}/views/{global|coverage}   Live PNG or full-grid array (?format=npy)
     GET    /api/stacks/{id}/views/personal     caller's rig/filter catalog; add format, rig, filter and channel for an image
     GET    /api/stacks/{id}/masters            per-filter master tabs: color, L, R, G, B, Ha, OIII, SII
+    GET    /api/stacks/{id}/masters/dark-sky/{kind}  fits | preview | live of the optional dark-sky-weighted master
     GET    /api/stacks/{id}/masters/{ch}/{kind}  fits | preview (JPEG) of one filter's master
     POST   /api/stacks/{id}/blend              {"source": "Ha"|"OIII"|"SII", "target": "R"|"G"|"B"|"L", "strength": 0..1, "mode": ...}
     GET    /api/stacks/{id}/blend/{source}_{target}/{kind}  fits | preview of the latest blend (R / L = Ha, v1)
@@ -206,7 +207,8 @@ def _push_preview(s: StackSession) -> None:
         pid = s.m.get("party_id")
         if pid is not None:
             hub.publish(int(pid), {"type": "stack", "party_id": int(pid), "stack_id": s.root.name,
-                                   "version": s.m.get("version"), "preview": True, "seq": s.next_event_seq()})
+                                   "version": s.m.get("version"), "preview": True, "seq": s.next_event_seq(),
+                                   "stack_weights": s.stack_weight_rows()})
     except Exception:
         pass
 
@@ -283,12 +285,28 @@ def create_stack(body: CreateBody, who: dict = Depends(current_member)):
     stack_id = uuid.uuid4().hex[:12]
     try:
         live = dict(body.live or {})
+        host_mode = None
         if body.party_id is not None and "defer_full_outputs" not in live:
             # A party stack publishes the preview as each sub lands. The full master waits.
             live["defer_full_outputs"] = True
+        if body.party_id is not None:
+            try:
+                from .db import session as db_session
+                from .mobile_host import host_mode_of, live_params_for_party
+                from .models import Party
+
+                with db_session() as db:
+                    party = db.get(Party, int(body.party_id))
+                    extra = live_params_for_party(party)
+                    host_mode = host_mode_of(party) if party is not None else None
+                if extra:
+                    # Mobile Host constraints win: preview resolution, binned frames, no full-res live fold.
+                    live.update(extra)
+            except Exception:
+                pass
         s = StackSession.create(stacks_root() / stack_id, name=body.name, session_id=stack_id,
                                 integration=body.integration, stretch=body.stretch, live=live,
-                                party_id=body.party_id)
+                                party_id=body.party_id, host_mode=host_mode)
     except SessionError as exc:
         raise HTTPException(exc.code, str(exc))
     except ValueError as exc:
@@ -434,16 +452,39 @@ def _reject_not_fits(head: bytes, filename: str | None) -> None:
         raise HTTPException(415, f"{filename or 'file'} is not a FITS file (no FITS header); send the .fit/.fits from the ASIAIR")
 
 
+def _reject_not_light(head: bytes, filename: str | None) -> None:
+    """Lights may be FITS, XISF, or 16-bit TIFF. Calibration uploads stay FITS-only."""
+    from .engine.frameio import LIGHT_FORMAT_HELP, frame_kind
+
+    if frame_kind(head) is None:
+        raise HTTPException(
+            415,
+            f"{filename or 'file'} is not a light frame (no FITS, XISF, or TIFF header); {LIGHT_FORMAT_HELP}",
+        )
+
+
 def _reject_truncated(path: Path, filename: str | None):
     """Never parse (or stack) a partial copy: 422 with the real reason instead of a decoder error."""
+    from .engine.frameio import bayer_problem, frame_kind, validate_light_file
+
     with open(path, "rb") as fh:
         head = fh.read(2880 * 36)
-    _reject_not_fits(head, filename)
-    # QA e8cd59c P3: an invalid Bayer pattern was accepted silently (and stacked wrong). Refuse it before the 202.
-    m = re.search(rb"BAYERPAT= *'([^']*)'", head[:2880 * 36])
-    if m and m.group(1).strip().upper() not in (b"", b"RGGB", b"BGGR", b"GRBG", b"GBRG"):
-        raise HTTPException(422, f"{filename or 'file'}: unknown Bayer pattern {m.group(1).decode('latin-1').strip()!r} (RGGB, BGGR, GRBG or GBRG)")
-    why = truncation_problem(head, path.stat().st_size, filename or "sub")
+    _reject_not_light(head, filename)
+    kind = frame_kind(head)
+    if kind == "fits":
+        # QA e8cd59c P3: an invalid Bayer pattern was accepted silently (and stacked wrong). Refuse it before the 202.
+        m = re.search(rb"BAYERPAT= *'([^']*)'", head[:2880 * 36])
+        if m and m.group(1).strip().upper() not in (b"", b"RGGB", b"BGGR", b"GRBG", b"GBRG"):
+            raise HTTPException(422, f"{filename or 'file'}: unknown Bayer pattern {m.group(1).decode('latin-1').strip()!r} (RGGB, BGGR, GRBG or GBRG)")
+        why = truncation_problem(head, path.stat().st_size, filename or "sub")
+        if why:
+            raise HTTPException(422, why)
+        return
+    try:
+        _image, header, _info = validate_light_file(path, filename)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    why = bayer_problem(header, filename)
     if why:
         raise HTTPException(422, why)
 
@@ -1587,6 +1628,12 @@ def _notify_party(stack_id: str, kind: str = "stack", **extra) -> None:
         pid = s.m.get("party_id")
         if pid is None:
             return
+        extra = dict(extra)
+        extra.setdefault("stack_weights", s.stack_weight_rows())
+        extra.setdefault("contributions", [
+            {k: c.get(k) for k in ("member", "name", "stack_weight", "stack_weight_pct", "weight_pct", "weight_breakdown")}
+            for c in s.contributions()
+        ])
         hub.publish(int(pid), {"type": kind, "party_id": int(pid), "stack_id": stack_id,
                                "version": s.m.get("version"), **extra, "seq": s.next_event_seq()})
     except Exception:
@@ -2164,6 +2211,10 @@ def live_preview_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
 
 
+def dark_sky_live_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/dark-sky.png?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
 _FULL_LOCK = threading.Lock()
 
 
@@ -2260,6 +2311,24 @@ def _snapshot_file_response(path: Path, media_type: str, headers: dict[str, str]
     resp_headers = dict(headers)
     resp_headers["Content-Length"] = str(size)
     return StreamingResponse(_stream(), media_type=media_type, headers=resp_headers)
+
+
+@router.get("/{stack_id}/live/dark-sky.png")
+def live_dark_sky(stack_id: str, t: str = "", v: int = 0):
+    """Live preview of the optional dark-sky-weighted master. Same capability token as preview.jpg."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    s = _open(stack_id)
+    path = s.root / "outputs" / "dark_sky" / "preview.png"
+    if not path.exists():
+        try:
+            s._write_dark_sky_live_preview(s.accepted_ids(s.primary_channel()))
+        except Exception:
+            raise HTTPException(404, "no dark-sky preview yet")
+    if not path.exists():
+        raise HTTPException(404, "no dark-sky preview yet")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/{stack_id}/live/preview.jpg")
@@ -2466,7 +2535,33 @@ def list_masters(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
     _require_stack_read(s, who)
     return {"primary": s.primary_channel(), "masters": s.masters(), "blend_modes": BLEND_MODES,
-            "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine")}
+            "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine"),
+            "dark_sky": s.dark_sky_status(), "contributions": s.contributions()}
+
+
+DARK_SKY_FILES = {
+    "fits": ("master.fits", "application/fits"),
+    "preview": ("preview.jpg", "image/jpeg"),
+    "live": ("preview.png", "image/png"),
+}
+
+
+@router.get("/{stack_id}/masters/dark-sky/{kind}")
+def get_dark_sky_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
+    if kind not in DARK_SKY_FILES:
+        raise HTTPException(404, "unknown master")
+    s = _open(stack_id)
+    name, media = DARK_SKY_FILES[kind]
+    path = s.root / "outputs" / "dark_sky" / name
+    if not path.exists():
+        try:
+            s._write_dark_sky_master()
+        except SessionError as exc:
+            raise HTTPException(exc.code, str(exc))
+        path = s.root / "outputs" / "dark_sky" / name
+    if not path.exists():
+        raise HTTPException(404, "no dark-sky master yet")
+    return FileResponse(path, media_type=media, filename=f"{s.m['name'].replace(' ', '_')}_dark_sky_{name}")
 
 
 @router.get("/{stack_id}/masters/{channel}/{kind}")
@@ -3119,6 +3214,7 @@ def member_masters(stack_id: str, retry: bool = False, who: dict = Depends(curre
         c = contrib.get(mid) or {}
         rows.append({"member": mid, "name": mem.get("name"), "excluded": bool(c.get("excluded")),
                      "calibration": c.get("calibration") or {}, "subs": c.get("subs_in_stack", 0), "minutes": c.get("minutes", 0),
+                     "sky": c.get("sky"), "dark_sky_weight_pct": c.get("dark_sky_weight_pct"),
                      "channels": chans, "rig": mem.get("rig"), "state": state if chans else "ready",
                      **({"error": jobs["errors"][mid]} if mid in jobs["errors"] else {})})
     rows.sort(key=lambda r: -r["minutes"])

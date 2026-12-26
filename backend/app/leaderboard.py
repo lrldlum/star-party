@@ -64,9 +64,23 @@ def party_board(db: Session, party: Party) -> dict:
             "note": "Final" if final else "Updates with every sub"}
 
 
+def _refresh_stack_weights(stack_id: str, manifest: dict) -> dict:
+    try:
+        from .engine.session import StackSession
+        from .engine_routes import stacks_root
+
+        session = StackSession(stacks_root() / stack_id)
+        with session._locked():
+            session.refresh_stack_weights()
+        return session.m
+    except Exception:
+        return manifest
+
+
 def member_subs(db: Session, party: Party, member: int, sort: str = "newest") -> dict:
     out = []
     for stack_id, m in party_manifests(party.id):
+        m = _refresh_stack_weights(stack_id, m)
         for sid, r in (m.get("subs") or {}).items():
             if str(r.get("member")) != str(member) or r.get("status") != "accepted":
                 continue

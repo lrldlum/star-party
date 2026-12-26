@@ -20,6 +20,15 @@ from host.contracts.types import PulledFrame, SinkRejected, SinkRetryable, SinkS
 log = logging.getLogger("stacktogether.host")
 
 _RETRY = {429, 500, 502, 503, 507}
+_LIGHT_EXTS = (".fits", ".fit", ".fts", ".xisf", ".tiff", ".tif")
+
+
+def _light_magic(blob: bytes) -> bool:
+    return (
+        blob.startswith(b"SIMPLE")
+        or blob.startswith(b"XISF0100")
+        or blob[:4] in (b"II*\x00", b"MM\x00*")
+    )
 
 
 def _spooled_name(sha: str, remote_key: str, name: str) -> str:
@@ -27,7 +36,7 @@ def _spooled_name(sha: str, remote_key: str, name: str) -> str:
     raw = (remote_key or name or "frame.fits").replace("\\", "/")
     safe = raw.replace("/", "~").replace("__", "_")
     safe = "".join(ch if ch.isalnum() or ch in "._~-" else "_" for ch in safe)
-    if not safe.lower().endswith((".fit", ".fits", ".fts")):
+    if not safe.lower().endswith(_LIGHT_EXTS):
         safe += ".fits"
     if len(safe) > 160:
         safe = safe[-160:]
@@ -48,7 +57,7 @@ def _filename_sha(filename: str) -> str | None:
 def _origin_from_spool_name(filename: str) -> tuple[str | None, str]:
     ext = ""
     stem = filename
-    for candidate in (".fits", ".fit", ".fts"):
+    for candidate in _LIGHT_EXTS:
         if filename.lower().endswith(candidate):
             ext = filename[-len(candidate):]
             stem = filename[: -len(candidate)]
@@ -512,7 +521,7 @@ class HostIngest:
             blob = path.read_bytes()
         except OSError:
             return None
-        if len(blob) < 80 or not blob.startswith(b"SIMPLE"):
+        if len(blob) < 8 or not _light_magic(blob):
             return None
         named_sha, origin = _origin_from_spool_name(path.name)
         header = blob[:5760]
@@ -573,7 +582,7 @@ class HostIngest:
                 self._quarantine(sidecar, reason="sidecar was only half written")
                 continue
             bare = sidecar.name[:-5] if sidecar.name.endswith(".json") else sidecar.stem
-            if bare.lower().endswith((".fits", ".fit", ".fts")):
+            if bare.lower().endswith(_LIGHT_EXTS):
                 fits = folder / bare
             else:
                 fits = folder / f"{bare}.fits"
@@ -618,7 +627,7 @@ class HostIngest:
                 rig=str(meta.get("rig") or "default"),
             ))
         seen_names: set[str] = set()
-        for pattern in ("*.fits", "*.fit", "*.fts"):
+        for pattern in ("*.fits", "*.fit", "*.fts", "*.xisf", "*.tif", "*.tiff"):
             for fits in sorted(folder.glob(pattern)):
                 if fits.name in seen_names:
                     continue
@@ -668,7 +677,7 @@ class HostIngest:
         Leaving `<sha>.json` behind makes the next start quarantine it.
         """
         suffix = src.suffix.lower()
-        if suffix not in {".fits", ".fit", ".fts"}:
+        if suffix not in {".fits", ".fit", ".fts", ".xisf", ".tif", ".tiff"}:
             return
         stem = src.name[: -len(src.suffix)]
         if len(stem) != 64 or any(ch not in "0123456789abcdef" for ch in stem):

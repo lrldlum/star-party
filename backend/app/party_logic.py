@@ -358,7 +358,7 @@ def stamp_party_stacks(party_id: int) -> None:
 def create_party(db: Session, host: User, target: dict | None = None, voting: bool = False,
                  vote_hours: float = 3.0, name: str | None = None, tz_offset_min: int | None = None,
                  access: dict | None = None, discovery_radius_miles: int | None = None,
-                 reference_fov: tuple[float, float] | None = None) -> Party:
+                 reference_fov: tuple[float, float] | None = None, host_mode: str | None = None) -> Party:
     """A new party, alongside any others. With a target and no vote it goes live on that field at once;
     otherwise it opens a vote (the host's pick, if any, is on the ballot with the usual suggestions)."""
     from .models import PartyMember
@@ -383,6 +383,12 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     from .host_hardware import clamp_max_rigs
 
     party.max_rigs = clamp_max_rigs(getattr(party, "max_rigs", None))
+    from .mobile_host import HOST_MODE_MOBILE_2P, apply_mobile_2p, normalize_host_mode
+
+    mode = normalize_host_mode(host_mode)
+    party.host_mode = mode
+    if mode == HOST_MODE_MOBILE_2P:
+        apply_mobile_2p(party)
     if target and not voting:
         record = target_for_field(db, target["name"], target["ra"], target["dec"])
         party.status = "live"
@@ -870,6 +876,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         access_summary, ballot_key, capacity_of, effective_role, framing_state, imaging_count, member_fovs,
         needs_approval, rights_for, shared_sites, terms_payload, veto_payload, vetoed_ids,
     )
+    from .mobile_host import party_mode_fields
 
     blocked = vetoed_ids(db, party.id)
     array = {"sites": shared_sites(db, party), "fovs": member_fovs(db, party)}
@@ -947,6 +954,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "visibility": terms["visibility"],
         "max_rigs": capacity_of(party),
         "imaging_rigs": imaging_count(db, party),
+        **party_mode_fields(party),
         "join_approval": needs_approval(party),
         "discovery_radius_miles": party.discovery_radius_miles,
         "tie_break": terms["tie_break"],
@@ -1001,12 +1009,18 @@ def engine_member_activity(party_id: int) -> dict[str, dict]:
                 except Exception:
                     continue
                 per: dict[str, dict] = {}
+                accepted_by: dict[str, list] = {}
                 for sub in (m.get("subs") or {}).values():
                     mid = str(sub.get("member"))
                     t = _parse_ts(sub.get("received_at"))
                     e = per.setdefault(mid, {"last_sub_at": None, "calibration": {}})
                     if t and (e["last_sub_at"] is None or t > e["last_sub_at"]):
                         e["last_sub_at"] = t
+                    if sub.get("status") == "accepted":
+                        accepted_by.setdefault(mid, []).append(sub)
+                from .engine.sky_background import contributor_sky
+                for mid, rows in accepted_by.items():
+                    per.setdefault(mid, {"last_sub_at": None, "calibration": {}})["sky"] = contributor_sky(rows)
                 for mid, rigs in (m.get("calibration") or {}).items():
                     e = per.setdefault(str(mid), {"last_sub_at": None, "calibration": {}})
                     for rig, info in (rigs or {}).items():
@@ -1026,6 +1040,8 @@ def engine_member_activity(party_id: int) -> dict[str, dict]:
                 cur = out.setdefault(mid, {"last_sub_at": None, "calibration": {}})
                 if e["last_sub_at"] and (cur["last_sub_at"] is None or e["last_sub_at"] > cur["last_sub_at"]):
                     cur["last_sub_at"] = e["last_sub_at"]
+                if e.get("sky"):
+                    cur["sky"] = e["sky"]
                 for k, v in e["calibration"].items():
                     cur["calibration"][k] = bool(cur["calibration"].get(k) or v)
                 incoming = e.get("autocal")
@@ -1058,6 +1074,7 @@ def _decorate_members(db: Session, party: Party, members: list[dict], now: datet
         m["autocal"] = a.get("autocal") or {"active": False, "dither": "unknown", "warning": None}
         m["last_sub_at"] = last.isoformat() if last else None
         m["shooting"] = bool(last and now - last <= timedelta(minutes=SHOOTING_WINDOW_MIN))
+        m["sky"] = a.get("sky")
     host = [m for m in members if m.get("is_host")]
     rest = [m for m in members if not m.get("is_host")]
     order = {id(m): i for i, m in enumerate(rest)}
@@ -1304,6 +1321,12 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     ][:12],
                     "calibration_frames": calib,
                     "total_exposure": float(sum(c["exposure_s"] for c in st.get("contributions") or [])),
+                    "contributions": [
+                        {k: c.get(k) for k in ("member", "name", "subs_in_stack", "stack_weight",
+                                               "stack_weight_pct", "weight_pct", "weight_breakdown", "subs")}
+                        for c in (st.get("contributions") or [])
+                    ],
+                    "stack_weights": st.get("stack_weights") or [],
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
                     "preview_url": preview_url,
@@ -1424,6 +1447,10 @@ def join_party(db: Session, party: Party, user: User, *, accept_terms: bool = Fa
     already = is_active_member(member)
     already_imaging = bool(already and effective_role(party, member, user.id) in IMAGING_ROLES)
     hold = False
+    from .mobile_host import assert_member_slot
+
+    if not already:
+        assert_member_slot(db, party, already_active=False)
     if chosen == "spectator" and not (already and effective_role(party, member, user.id) == "spectator"):
         if role_count(db, party, "spectator") >= spectator_capacity(party):
             if already or not waitlist_on(party):

@@ -4,6 +4,7 @@ import { Link, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { api, isSameOriginWeb, setServer, setToken } from "../src/api";
+import { afterAuthPath } from "../src/onboarding";
 import { colors, font, type } from "../src/theme";
 import { bg } from "../src/v5/art";
 import { ServerRow, useServerField } from "../src/v5/ServerRow";
@@ -31,7 +32,7 @@ export default function Signup() {
       });
       // The server said yes: storage trouble must never turn that into an error on screen.
       try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
-      router.replace("/(tabs)/tonight");
+      router.replace(afterAuthPath(payload, "/onboarding") as never);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create the account.");
     } finally {

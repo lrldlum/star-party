@@ -1,6 +1,7 @@
 // My Equipment for the Windows desktop shell. Party uploads keep the wizard.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { useEcosystemLabels } from "../useEcosystem";
 import { CalibrationPicker } from "../CalibrationPicker";
 import { calibrationEndpoint, type Selection } from "../calibrationSelection";
 import {
@@ -68,6 +69,7 @@ function summary(row: Selection | undefined) {
 }
 
 export function WindowsEquipment() {
+  const gear = useEcosystemLabels();
   const [view, setView] = useState<ViewState>(empty);
   const [advanced, setAdvanced] = useState(false);
   const [rigs, setRigs] = useState<Rig[]>([]);
@@ -252,7 +254,7 @@ export function WindowsEquipment() {
   const camera = rig?.camera?.model || "Camera not set";
   const scope = rig?.telescope?.model || "Telescope not set";
   const ready = [
-    { ok: view.online, label: view.online ? "ASIAIR connected" : "ASIAIR disconnected" },
+    { ok: view.online, label: view.online ? gear.connected : gear.disconnected },
     { ok: !!rig, label: rig ? `Rig ${rig.name || "saved"}` : "No imaging rig saved" },
     { ok: rows.some((row) => row.kind === "flat"), label: rows.some((row) => row.kind === "flat") ? "Flats saved" : "Flats not saved" },
     { ok: rows.some((row) => row.kind === "darkflat" || row.kind === "bias" || row.kind === "dark"), label: "Dark, bias, or dark-flat set" },
@@ -275,7 +277,7 @@ export function WindowsEquipment() {
         <div>
           <h2>{rig?.name || "Imaging rig"}</h2>
           <p>{camera} · {scope}{rig?.mount?.model ? ` · ${rig.mount.model}` : ""}</p>
-          <p className="sb-party-card-meta">{view.online ? "Camera reachable through the connected ASIAIR." : "Connect the ASIAIR to read the camera and pull frames."}</p>
+          <p className="sb-party-card-meta">{view.online ? `Camera reachable through the connected ${gear.short}.` : `${gear.connect_short} to read the camera and pull frames.`}</p>
         </div>
         <ul className="sb-ready-list">
           {ready.map((item) => (
@@ -292,7 +294,7 @@ export function WindowsEquipment() {
           disabled={view.busy}
           data-testid="equipment-find"
         >
-          Find ASIAIR
+          {gear.find /* default Find ASIAIR */}
         </button>
       </section>
 

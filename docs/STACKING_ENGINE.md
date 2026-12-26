@@ -1,11 +1,11 @@
 # Core stacking engine (`backend/app/engine`)
 
 The engine is self-contained: no database, no plate solver, no network. It
-turns FITS lights from one or many rigs into one shared master and powers the
-Star Party live stack.
+turns FITS, XISF, and 16-bit TIFF lights from one or many rigs into one shared
+master and powers the Star Party live stack.
 
 ```
-read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pixels)
+read FITS / XISF / 16-bit TIFF header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pixels)
 -> debayer (RGGB/BGGR/GRBG/GBRG) -> star detection + quality gate (HFR, star-count drop, satellite trail)
 -> register to the reference (triangle asterisms, affine; phase correlation for star-poor subs)
 -> normalize (per-channel sky offset + star-flux scale) -> weight (inverse noise variance)
@@ -15,7 +15,7 @@ read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pi
 
 | Module | What it does |
 | --- | --- |
-| `fitsio.py` | ASIAIR/ZWO/NINA/MaxIm header cards: `IMAGETYP`, `EXPTIME`/`EXPOSURE`, `GAIN`, `OFFSET`, `CCD-TEMP`, `BAYERPAT` (+`XBAYROFF`/`YBAYROFF`), `FOCALLEN`, `XPIXSZ`, `XBINNING`, `RA`/`DEC` or `OBJCTRA`/`OBJCTDEC`. 16-bit BZERO files are decoded. |
+| `fitsio.py` / `frameio.py` | ASIAIR/ZWO/NINA/MaxIm header cards: `IMAGETYP`, `EXPTIME`/`EXPOSURE`, `GAIN`, `OFFSET`, `CCD-TEMP`, `BAYERPAT` (+`XBAYROFF`/`YBAYROFF`), `FOCALLEN`, `XPIXSZ`, `XBINNING`, `RA`/`DEC` or `OBJCTRA`/`OBJCTDEC`. 16-bit BZERO files are decoded. XISF FITS keywords and 16-bit TIFF ImageDescription cards are copied onto the same header. Pixel values stay linear float32 ADU. |
 | `calibration.py` | Sigma-clipped master bias/dark/flat, dark scaling by exposure when a bias exists, flat normalization per CFA cell (corrects vignetting/dust without changing white balance), hot-pixel map from the dark, and darkless cosmetic correction. |
 | `debayer.py` | Bilinear demosaic by normalized convolution (exact edges, NaN-safe). |
 | `stars.py` | `sep` detection, FWHM, eccentricity, background/noise; rejects trailed, star-starved or unresolved frames. |
@@ -24,7 +24,7 @@ read FITS header -> calibrate (bias / dark / flat, optional) -> cosmetic (hot pi
 | `integrate.py` | Normalization, winsorized / sigma clipping with a noise floor, weighted mean, chunked over rows to bound memory, per-frame rejected-pixel fraction; `RunningStack` for cheap incremental updates. |
 | `stretch.py` | Applied stretch (see below). |
 | `outputs.py` | Linear FITS with `NCOMBINE`, `EXPTIME`, per-contributor `CONTRnn` cards and HISTORY; 16-bit TIFF (tifffile), 16-bit RGB PNG (written directly; Pillow cannot), JPEG, preview PNG. |
-| `session.py` | `StackSession`: live multi-member stack, contributions, leave policy, stored stretch. |
+| `session.py` | `StackSession`: live multi-member stack, contributions, leave policy, stored stretch. Live quality weights compare FWHM in arcseconds when each frame's pixel scale is known. |
 | `synth.py` | Synthetic OSC star fields, rigs, darks, bias and flats for tests and demos. |
 
 ## Leave policy (decided Nov 14 2026)
@@ -76,6 +76,14 @@ try settings and get a JPEG back without saving anything.
 `POST /subs` (multipart `file`, `rig`), `POST /calibration` (multipart `kind`=bias|dark|flat|darkflat, `files[]`, `rig`),
 `POST /integrate` (host), `GET /contributions`, `GET|PUT /stretch`, `POST /stretch/preview`,
 `GET /outputs/{fits|tiff16|png16|jpeg|preview}`. Stacks live under `STACKS_DIR` (default `$DATA_DIR/stacks`).
+
+Each accepted light stores a sky-background measurement (`sky_median_adu`, `sky_mad_adu`,
+`sky_flux_per_s`) from the calibrated frame before sky-matching. `GET /contributions` and
+party member payloads include the contributor median so mixed-Bortle groups can see real
+sky brightness beside each Bortle class. `POST /integrate` also writes an optional
+dark-sky-weighted master under `outputs/dark_sky/` (`GET /masters/dark-sky/{fits|preview|live}`).
+The standard master weights and files are unchanged. Dark-sky weights are the standard
+weights times inverse sky flux per second and relative SNR.
 
 ## Per-filter masters and Ha blending (`channels.py`, Nov 14 2026)
 
@@ -147,3 +155,9 @@ completed layers are kept until the full set publishes. Repeating a completed
 run with the same inputs returns the existing set. A change to the inputs
 creates a new set. The command preserves the raw lights and live-stack
 products.
+
+After the party is closed, the host can also start the same rebuild from the
+app with **Build final masters**. The host-only job reports `queued`,
+`running`, `completed`, or `failed`. When mixed pixel scales produce `wide`
+and `detail` masters, those layers are registered in Library → Masters with
+FITS, TIFF, PNG, and JPEG downloads.

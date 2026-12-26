@@ -2,6 +2,7 @@ import { Link, useFocusEffect, usePathname, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
+import { needsOnboarding } from "./onboarding";
 import { listMyParties, listOpenParties } from "./parties";
 import type { PartySummary } from "./parties";
 import { assetRoot, catalogArt, targetArtwork } from "./starboardCatalog";
@@ -272,7 +273,12 @@ export function StarboardHome({ onSignedOut }: { onSignedOut?: () => void } = {}
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const { user } = await api("/api/me");
+        const me = await api("/api/me");
+        if (needsOnboarding(me)) {
+          router.replace("/onboarding");
+          return;
+        }
+        const { user } = me;
         const [mine, open] = await Promise.all([listMyParties(), listOpenParties()]);
         if (cancelled) return;
         const live = new Map([...mine, ...open].filter((party) => party.status === "live" && party.state !== "ended").map((party) => [party.id, party]));

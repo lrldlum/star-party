@@ -27,9 +27,17 @@ def load_asiair(
     if stubs or _force_stubs():
         return StubAsiairSource()
     try:
+        from host.ingest.select import current_ecosystem_id, select_adapter, select_source
+
+        asiair_cfg = (config or {}).get("asiair") or {}
+        eco_id = current_ecosystem_id()
+        if eco_id and select_adapter(eco_id) == "folder":
+            return select_source(asiair_cfg, platform, Path(data_dir), Path(root), ecosystem_id=eco_id)
         create_source = _import_asiair()
+        from host.ingest.select import apply_host_ecosystem
+
         source = create_source(
-            (config or {}).get("asiair") or {}, platform, Path(data_dir), Path(root)
+            apply_host_ecosystem(asiair_cfg, eco_id), platform, Path(data_dir), Path(root)
         )
         from host.asiair.locate_live import attach_locator
 
@@ -53,8 +61,47 @@ def autostart_desktop_asiair(state) -> bool:
     start = getattr(sink, "start", None)
     if callable(start):
         start()
+    ensure_ingest_source(state)
     state.asiair.start(sink, manual_host=block.get("manual_host") or remembered_asiair_host(state))
     return True
+
+
+def ensure_ingest_source(state) -> None:
+    """Swap the puller when onboarding picked a folder-watcher ecosystem."""
+    if getattr(state, "asiair", None) is None:
+        return
+    from host.core.stubs import StubAsiairSource
+
+    if isinstance(state.asiair, StubAsiairSource):
+        return
+    from host.ingest.folder import FolderWatchSource
+    from host.ingest.select import current_ecosystem_id, select_adapter, select_source
+
+    eco_id = current_ecosystem_id(state)
+    wants_folder = bool(eco_id) and select_adapter(eco_id) == "folder"
+    is_folder = isinstance(state.asiair, FolderWatchSource)
+    if wants_folder == is_folder:
+        if not wants_folder and eco_id:
+            # SMB ecosystem may have changed (ASIAIR -> StellaVita). Rebuild with the new hints.
+            current_eco = getattr(state.asiair, "_cfg", {}).get("ecosystem")
+            if (current_eco or "asiair") == eco_id or (eco_id == "asiair" and not current_eco):
+                return
+        else:
+            return
+    try:
+        state.asiair.stop()
+    except Exception:
+        pass
+    config = getattr(state, "config", None) or {}
+    platform = getattr(state, "platform", None)
+    data_dir = getattr(state, "data_dir", None)
+    root = getattr(state, "root", None)
+    if data_dir is None or root is None:
+        return
+    if wants_folder:
+        state.asiair = select_source((config.get("asiair") or {}), platform, Path(data_dir), Path(root), ecosystem_id=eco_id)
+        return
+    state.asiair = load_asiair(config, platform, Path(data_dir), Path(root), stubs=False)
 
 
 def remembered_asiair_host(state) -> str | None:

@@ -2,6 +2,8 @@
 // without rendering React Native. The phone is the joiner view: a free-space line,
 // never the host's byte counts.
 
+import { formatStackWeightBreakdown, formatStackWeightPct, stackWeightPct } from "./stackWeight";
+
 export type RigStatus = "imaging" | "uploading" | "idle" | "offline" | "clouds";
 export type DashboardRole = "host" | "joiner";
 
@@ -24,6 +26,12 @@ export type TelemetryRig = {
   camera?: string | null;
   scope?: string | null;
   hours_accepted?: number;
+  stack_weight?: number | null;
+  stack_weight_pct?: number | null;
+  weight_breakdown?: { noise?: number | null; sharpness?: number | null; overlap?: number | null; fwhm_unit?: string | null } | null;
+
+  sky?: { sky_median_adu?: number | null; sky_mad_adu?: number | null; sky_flux_per_s?: number | null } | null;
+  bortle?: { bortle?: number | null; source?: string | null } | null;
 };
 
 export type TelemetryPayload = {
@@ -50,6 +58,15 @@ export type TelemetryPayload = {
     by_filter?: Record<string, { integration_s?: number; frames_accepted?: number; goal_hours?: number }>;
   };
   filter_goals?: Array<{ rig_id?: string | number; member_id?: string; goals?: Record<string, number> }>;
+  subs?: Array<{
+    id?: string;
+    member?: string;
+    filename?: string | null;
+    rig?: string | null;
+    stack_weight?: number | null;
+    stack_weight_pct?: number | null;
+    weight_breakdown?: { noise?: number | null; sharpness?: number | null; overlap?: number | null } | null;
+  }>;
   storage?: {
     used_bytes?: number;
     free_bytes?: number;
@@ -81,6 +98,14 @@ export type DashRig = {
   integrationText: string;
   exposureLine: string;
   photo: string | null;
+  stackWeightPct: number | null;
+  stackWeightText: string;
+  stackWeightDetail: string;
+  subs: Array<{ id: string; label: string; stackWeightText: string; stackWeightDetail: string }>;
+
+  skyLabel: string | null;
+  bortle: number | null;
+  bortleSource: string | null;
 };
 
 export type DashStorage = {
@@ -351,6 +376,21 @@ export function dashboardState(payload: TelemetryPayload | null | undefined, rol
       hoursAcc: hours.toFixed(2),
       integrationText,
       photo: row.photo_url || null,
+      stackWeightPct: stackWeightPct(row),
+      stackWeightText: formatStackWeightPct(row),
+      stackWeightDetail: formatStackWeightBreakdown(row.weight_breakdown),
+      subs: (body.subs || [])
+        .filter((sub) => String(sub.member || "") === String(row.member_id || "") && (!row.rig_id || !sub.rig || String(sub.rig) === String(row.rig_id) || String(sub.rig) === String(row.rig_name || "")))
+        .map((sub) => ({
+          id: String(sub.id || sub.filename || ""),
+          label: sub.filename || String(sub.id || "Sub"),
+          stackWeightText: formatStackWeightPct(sub),
+          stackWeightDetail: formatStackWeightBreakdown(sub.weight_breakdown),
+        })),
+
+      skyLabel: row.sky?.sky_flux_per_s == null ? null : `${Number(row.sky.sky_flux_per_s) >= 10 ? Number(row.sky.sky_flux_per_s).toFixed(1) : Number(row.sky.sky_flux_per_s).toFixed(2)} ADU/s`,
+      bortle: row.bortle?.bortle ?? null,
+      bortleSource: row.bortle?.source ?? null,
     };
   });
   const empty = rigs.length === 0;

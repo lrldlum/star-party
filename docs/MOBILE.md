@@ -2,6 +2,10 @@
 
 The app in `mobile/` is the primary Star Party client. It is Expo SDK 58, so one project covers iOS and Android. Plate solving and stacking stay on the server.
 
+## Mobile Host (2-Person)
+
+A phone can start a lightweight **Mobile Host (2-Person)** party (`host_mode: mobile_2p`, `max_members: 2`) without a Windows PC. The Star Party backend coordinates create, invite/join, ASIAIR or camera-roll/file upload, and a preview-resolution live stack. A third join is refused. PC or GPU hosting remains the path for larger parties and full-resolution raw stacking. Keep the phone awake (`expo-keep-awake`), plugged in if you can, and pause if it gets hot.
+
 ## Run it tonight (no store account)
 
 ```bash
@@ -11,10 +15,10 @@ npx expo start
 ```
 
 - **Web:** press `w`. Useful on the same machine as the server. Set the server to `http://127.0.0.1:8741`.
-- **Android, Expo Go:** install Expo Go, scan the QR code. Expo Go can sign in, read the guides, browse fields, import FITS, buffer them, upload, and share a downloaded master.
+- **Android, Expo Go:** install Expo Go, scan the QR code. Expo Go can sign in, read the guides, browse fields, import light frames (`.fit`, `.fits`, `.fts`, `.xisf`, or 16-bit `.tif`/`.tiff`), buffer them, upload, and share a downloaded master.
 - **iOS, Expo Go:** the camera app opens the project in Expo Go. Same limit as Android.
 
-Expo Go **cannot open the ASIAIR SMB port**. Import FITS, or use the desktop bridge, until you make a development build. Everything in [Direct ASIAIR connection](#direct-asiair-connection-dev-build) needs the development build.
+Expo Go **cannot open the ASIAIR SMB port**. Import light frames, or use the desktop bridge, until you make a development build. Everything in [Direct ASIAIR connection](#direct-asiair-connection-dev-build) needs the development build.
 
 On a physical phone, the server URL must be the computer's LAN address, not `localhost`. Android emulators use `http://10.0.2.2:8741`.
 
@@ -116,7 +120,7 @@ Remote push (the phone is locked, the app is not running) sends the Expo push to
 
 - **Local network.** iOS shows a permission prompt the first time the app touches the ASIAIR. The reason string is set in `app.json` (`NSLocalNetworkUsageDescription`).
 - **Cleartext HTTP.** A home server on `http://` is allowed (`usesCleartextTraffic` on Android, arbitrary loads on iOS) so you are not forced onto TLS for a pier laptop. Use HTTPS once the server is on the public internet.
-- **SMB.** Guest read of port 445 needs a dev build. Expo Go and mobile Safari cannot do it. The fallback is Import FITS, which copies the file onto the phone and uploads with retry, including after you leave the ASIAIR hotspot.
+- **SMB.** Guest read of port 445 needs a dev build. Expo Go and mobile Safari cannot do it. The fallback is Import light frames (`.fit`, `.fits`, `.fts`, `.xisf`, or 16-bit `.tif`/`.tiff`), which copies the file onto the phone and uploads with retry, including after you leave the ASIAIR hotspot.
 - **No internet on the hotspot.** iOS may keep using cellular for internet while on a Wi-Fi with no internet; Android binds the SMB socket to Wi-Fi explicitly. Either way, copied subs are queued on the phone and uploaded when a route to the server exists.
 - **Live mode in the background.** iOS suspends the app soon after it leaves the screen, so live mode runs while Star Party is open. Keep the phone awake on the pier, or let it catch up when you reopen it (copies are incremental).
 - **Background.** iOS will suspend a foreground upload if you lock the phone for a long time. Leave the app open while a burst of subs is going out, or use the desktop bridge for an unattended pier.

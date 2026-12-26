@@ -28,18 +28,20 @@ export function calibrationBadge(c: CalFlags): { label: string; tone: "ok" | "wa
   }
 }
 
-/** Library badge order (CDS): Flats · Flat darks · Darks · Bias. */
-export const MASTER_KIND_ORDER = ["flat", "darkflat", "dark", "bias"] as const;
+/** Library badge order (CDS): Flats · Flat darks · Darks · Bias. Final wide/detail masters list first. */
+export const MASTER_KIND_ORDER = ["wide", "detail", "party", "flat", "darkflat", "dark", "bias"] as const;
 export const MASTER_KIND_LABEL: Record<(typeof MASTER_KIND_ORDER)[number], string> = {
+  wide: "Wide master", detail: "Detail master", party: "Party master",
   flat: "Master flat", darkflat: "Master flat dark", dark: "Master dark", bias: "Master bias",
 };
-export const MASTER_KIND_CHIP: Record<(typeof MASTER_KIND_ORDER)[number], string> = { flat: "F", darkflat: "FD", dark: "D", bias: "B" };
+export const MASTER_KIND_CHIP: Record<"flat" | "darkflat" | "dark" | "bias", string> = { flat: "F", darkflat: "FD", dark: "D", bias: "B" };
 
 /** Masters of one day in badge order, keeping each kind's own order (newest first) and parties together. */
 export function sortMasters<T extends { kind: string; stack_id?: string; rig?: string }>(rows: T[]): T[] {
   const rank = (k: string) => { const i = (MASTER_KIND_ORDER as readonly string[]).indexOf(k); return i < 0 ? 99 : i; };
+  const group = (k: string) => (k === "wide" || k === "detail" || k === "party" ? 0 : 1);
   return rows.map((r, i) => ({ r, i })).sort((a, b) =>
-    (a.r.stack_id ?? "").localeCompare(b.r.stack_id ?? "") || (a.r.rig ?? "").localeCompare(b.r.rig ?? "") || rank(a.r.kind) - rank(b.r.kind) || a.i - b.i,
+    (a.r.stack_id ?? "").localeCompare(b.r.stack_id ?? "") || group(a.r.kind) - group(b.r.kind) || (a.r.rig ?? "").localeCompare(b.r.rig ?? "") || rank(a.r.kind) - rank(b.r.kind) || a.i - b.i,
   ).map((x) => x.r);
 }
 

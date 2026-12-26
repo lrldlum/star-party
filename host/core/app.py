@@ -618,6 +618,10 @@ def _readiness_payload(state: HostState) -> dict:
         }
         payload["gpu_fallback"] = fallback
     return payload
+def _ecosystem_status(state: HostState) -> dict:
+    from host.ingest.select import current_ecosystem_id, ecosystem_status
+
+    return ecosystem_status(current_ecosystem_id(state))
 
 
 def _status(state: HostState) -> dict:
@@ -686,6 +690,7 @@ def _status(state: HostState) -> dict:
             },
         },
         "asiair": asiair,
+        "ecosystem": _ecosystem_status(state),
         "ingest": _ingest_status(asiair, sink, sink_obj),
         "stacks": stacks,
     }
@@ -1247,6 +1252,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
         if not isinstance(getattr(state, "frame_sink", None), HostIngest):
             state.frame_sink = HostIngest(state)  # type: ignore[attr-defined]
         state.frame_sink.start()
+        from host.core.factories import ensure_ingest_source
+
+        ensure_ingest_source(state)
         state.asiair.start(state.frame_sink, manual_host=manual)
         _push_import(state)
         return JSONResponse(_asiair_body(state), status_code=202)

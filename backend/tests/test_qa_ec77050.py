@@ -102,7 +102,7 @@ def test_non_fits_is_refused_with_415_for_lights_and_calibration(client, tmp_pat
     junk = tmp_path / "Light_001.fit"
     junk.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 10000)
     r = _post(client, sid, junk)
-    assert r.status_code == 415 and "not a FITS file" in r.json()["detail"]
+    assert r.status_code == 415 and "not a light frame" in r.json()["detail"]
     with open(junk, "rb") as fh:
         r = client.post(f"/api/stacks/{sid}/subs", data={"rig": "asiair", "frame_type": "flat"},
                         files={"file": (junk.name, fh, "application/fits")}, headers=H("justin"))

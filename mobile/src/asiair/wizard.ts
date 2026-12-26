@@ -1,9 +1,15 @@
 // The ASIAIR upload wizard's steps and summary, kept pure so the order and skip rules are testable.
+import { labelsFor } from "../ecosystems";
 import type { LightSource, RemoteSub, SubGroup } from "./listing";
 import { calibrationKindOf, flatDarkMismatch, sameExposure } from "./names";
 
 export type WizardStep = "connect" | "location" | "area" | "subs" | "flats" | "darks" | "confirm" | "join";
 export const WIZARD_STEPS: WizardStep[] = ["connect", "location", "area", "subs", "flats", "darks", "confirm", "join"];
+export function stepTitles(ecosystemId?: string | null): Record<WizardStep, string> {
+  const connect = ecosystemId ? labelsFor(ecosystemId).connect_short : STEP_TITLES.connect;
+  return { ...STEP_TITLES, connect };
+}
+
 export const STEP_TITLES: Record<WizardStep, string> = {
   connect: "Connect ASIAIR",
   location: "Location",

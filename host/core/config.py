@@ -47,7 +47,7 @@ def default_config() -> dict:
         },
         "limits": {
             "max_upload_mb": 400,
-            "allowed_ext": [".fit", ".fits", ".fts"],
+            "allowed_ext": [".fit", ".fits", ".fts", ".xisf", ".tif", ".tiff"],
             "invite_default_ttl_min": 240,
             "invite_max_ttl_min": 10080,
             "invite_default_max_uses": 10,

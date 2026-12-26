@@ -11,7 +11,8 @@ import { presentDrives } from "../../src/asiair/sessionPick";
 import { isAsiairSsid } from "../../src/asiair/discovery";
 import { styles } from "../../src/asiair/rn/styles";
 import { COLLECT_IMAGES_LABEL } from "../../src/partyContribute";
-import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, flatDarkLines, groupsInSources, pickedSubs, pickerSubs, STEP_TITLES, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
+import { calibrationPlan, CALIBRATION_PER_KIND, canAdvance, emptyChoices, flatDarkLines, groupsInSources, pickedSubs, pickerSubs, stepTitles, summaryLines, WIZARD_STEPS, WizardChoices } from "../../src/asiair/wizard";
+import { useEcosystemLabels } from "../../src/useEcosystem";
 import { BackButton } from "../../src/BackButton";
 import { PartyPicker, type PartyChoice } from "../../src/PartyPicker";
 import type { RemoteSub } from "../../src/asiair/listing";
@@ -27,6 +28,8 @@ function UploadWizard() {
   const router = useRouter();
   const { party, name, host, rig } = useLocalSearchParams<{ party?: string; name?: string; host?: string; rig?: string }>();
   const s = useAsiair();
+  const gear = useEcosystemLabels();
+  const titles = stepTitles(gear.ecosystemId);
   const [rigId, setRigId] = useState<number | undefined>(rig ? Number(rig) : undefined);
   const [manual, setManual] = useState<Selection[]>([]);
   useEffect(() => {
@@ -117,7 +120,7 @@ function UploadWizard() {
       <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 160 }} keyboardShouldPersistTaps="handled">
         <Dots index={stepIndex} />
         <Text style={styles.kicker}>STEP {stepIndex + 1} OF {WIZARD_STEPS.length}</Text>
-        <Text style={styles.title} testID="wizard-title">{STEP_TITLES[step]}</Text>
+        <Text style={styles.title} testID="wizard-title">{titles[step]}</Text>
 
         {step === "connect" ? <ConnectStep initialHost={host ? String(host) : ""} /> : null}
 

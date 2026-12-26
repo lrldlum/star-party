@@ -11,6 +11,18 @@ from typing import Iterator, Optional
 from host.core.disk import assert_upload_space
 
 FITS_MAGIC = b"SIMPLE  ="
+XISF_MAGIC = b"XISF0100"
+TIFF_MAGICS = (b"II*\x00", b"MM\x00*")
+LIGHT_EXTENSIONS = [".fit", ".fits", ".fts", ".xisf", ".tif", ".tiff"]
+LIGHT_EXT_HELP = "Use a .fit, .fits, .fts, .xisf, or 16-bit .tif/.tiff file."
+LIGHT_MAGIC_HELP = "That file is not a FITS, XISF, or 16-bit TIFF light frame."
+
+
+def light_magic_ok(head: bytes | None) -> bool:
+    blob = bytes(head or b"")
+    return blob.startswith(FITS_MAGIC) or blob.startswith(b"SIMPLE") or blob.startswith(XISF_MAGIC) or blob[:4] in TIFF_MAGICS
+
+
 _RATE_LOCK = threading.Lock()
 _MEMBER_LIMIT = 60
 _MEMBER_HITS: dict[str, list[float]] = {}
@@ -36,7 +48,7 @@ def _set_member_limit(per_minute: int) -> None:
 def configured_limits() -> tuple[int, list[str]]:
     """``limits.max_upload_mb``, ``allowed_ext`` and ``member_uploads_per_min`` from the host config."""
     mb = 400
-    ext = [".fit", ".fits", ".fts"]
+    ext = list(LIGHT_EXTENSIONS)
     from host.core.disk import current_monitor
     monitor = current_monitor()
     if monitor is None:
@@ -177,8 +189,8 @@ def enforce_fits_header(head: Optional[bytes]) -> None:
 
     if os.environ.get("HOST_MODE") != "1":
         return
-    if not bytes(head or b"").startswith(FITS_MAGIC):
-        raise HTTPException(status_code=415, detail="That file is not a FITS image.")
+    if not light_magic_ok(head):
+        raise HTTPException(status_code=415, detail=LIGHT_MAGIC_HELP)
 
 
 def enforce_host_upload(
@@ -211,10 +223,10 @@ def enforce_host_upload(
                 headers={"Retry-After": str(int(retry))},
             )
     safe = safe_filename(filename)
-    allowed = [ext.lower() for ext in (allowed_ext or [".fit", ".fits", ".fts"])]
+    allowed = [ext.lower() for ext in (allowed_ext or list(LIGHT_EXTENSIONS))]
     suffix = Path(safe).suffix.lower()
     if suffix not in allowed:
-        raise HTTPException(status_code=415, detail="Use a .fit, .fits or .fts file.")
+        raise HTTPException(status_code=415, detail=LIGHT_EXT_HELP)
     if size is not None:
         limit = int(max_upload_mb) * 1024 * 1024
         if size < 1 or size > limit:
@@ -222,8 +234,8 @@ def enforce_host_upload(
                 status_code=413,
                 detail=f"That file is too large. The limit is {max_upload_mb} MiB.",
             )
-    if head is not None and not head.startswith(FITS_MAGIC):
-        raise HTTPException(status_code=415, detail="That file is not a FITS image.")
+    if head is not None and not light_magic_ok(head):
+        raise HTTPException(status_code=415, detail=LIGHT_MAGIC_HELP)
     return safe
 
 

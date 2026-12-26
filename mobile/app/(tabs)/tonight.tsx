@@ -3,6 +3,8 @@ import { useCallback, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api, ApiError, getToken, setToken } from "../../src/api";
+import { needsOnboarding } from "../../src/onboarding";
+import { labelsFor } from "../../src/ecosystems";
 import { colors, font } from "../../src/theme";
 import { TonightSkyCard } from "../../src/TonightSkyCard";
 import { FramingLockCard } from "../../src/phase2/cards";
@@ -28,6 +30,10 @@ function Tonight() {
         api("/api/me/subs?limit=12"),
         api("/api/me/notifications"),
       ]);
+      if (needsOnboarding(profile)) {
+        router.replace("/onboarding");
+        return;
+      }
       setMe(profile);
       setSubs(mine.subs);
       setNotes(notifications.notifications.slice(0, 3));
@@ -88,14 +94,14 @@ function Tonight() {
         </Link>
       ))}
       <Text style={styles.h2}>Recent subs</Text>
-      {subs.length === 0 ? <Text style={styles.muted}>Nothing uploaded yet. Open Capture and connect the ASIAIR, or import a calibrated FITS.</Text> : subs.map((sub) => (
+      {subs.length === 0 ? <Text style={styles.muted}>Nothing uploaded yet. Open Capture and {labelsFor(me?.user?.ecosystem_id).connect.toLowerCase()}, or import a calibrated light (.fit, .fits, .xisf, or 16-bit .tif/.tiff).</Text> : subs.map((sub) => (
         <View key={sub.id} style={styles.card}>
           <Text style={styles.cardTitle}>{sub.filename}</Text>
           <Text style={styles.muted}>{sub.status}{sub.fwhm_arcsec ? ` · ${sub.fwhm_arcsec.toFixed(2)}″ FWHM` : ""}{sub.star_count != null ? ` · ${sub.star_count} stars` : ""}{sub.eccentricity ? ` · ecc ${sub.eccentricity.toFixed(2)}` : ""}</Text>
           {sub.reject_reason ? <Text style={styles.error}>{sub.reject_reason}</Text> : null}
         </View>
       ))}
-      <Pressable onPress={() => router.push("/profile")}><Text style={styles.link}>Profile · rigs and ASIAIR</Text></Pressable>
+      <Pressable onPress={() => router.push("/profile")}><Text style={styles.link}>Profile · rigs and {labelsFor(me?.user?.ecosystem_id).short}</Text></Pressable>
       <Pressable onPress={async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); await setToken(null); router.replace("/"); }}><Text style={styles.link}>Log out</Text></Pressable>
     </ScrollView>
   );

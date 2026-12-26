@@ -209,6 +209,7 @@ function renderAll(status) {
   renderReadiness(status.readiness || {});
   const stacked = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
   renderAsiair(status.asiair || {}, status.ingest || {}, stacked, Date.now());
+  paintEcosystem(status.ecosystem || {});
   renderNetwork(status.network || {});
   renderStacks(status.stacks || [], Date.now(), status.party || null);
   paintChecklist(status);
@@ -300,6 +301,16 @@ async function onLogout() {
   showLogin("");
 }
 
+function paintEcosystem(ecosystem) {
+  const labels = ecosystem.labels || {};
+  const connect = byId("connect");
+  if (connect && labels.connect) connect.textContent = labels.connect;
+  const heading = byId("asiair-heading");
+  if (heading && labels.heading) heading.textContent = labels.heading;
+  const drive = byId("asiair-drive-label");
+  if (drive && labels.short) drive.textContent = `Drive on this ${labels.short}`;
+}
+
 function paintChecklist(status) {
   const party = status.party;
   const air = (status.asiair || {}).state;
@@ -327,7 +338,9 @@ function paintPills(status) {
   const subs = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
   const diskFull = (status.storage && status.storage.full) || (status.asiair && status.asiair.paused_reason === "disk_full") || (status.ingest && status.ingest.paused_reason === "disk_full");
   const waiting = Number((status.ingest || {}).queue) || 0;
-  byId("pill-asiair").textContent = diskFull ? "ASIAIR ● disk full" : `ASIAIR ${air === "connected" ? "●" : "○"} ${air}`;
+  const gear = ((latest && latest.ecosystem) || {}).labels || {};
+  const gearName = gear.short || "ASIAIR";
+  byId("pill-asiair").textContent = diskFull ? `${gearName} ● disk full` : `${gearName} ${air === "connected" ? "●" : "○"} ${air}`;
   byId("pill-guests").textContent = `Guests ${guests}`;
   byId("pill-link").textContent = `Wi-Fi ${lan ? "● On" : "○ Off"} / Internet ${tunnel === "up" ? "● On" : "○ Off"}`;
   byId("pill-stack").textContent = waiting > 0 ? `Stack ${subs} subs · ${waiting} waiting` : `Stack ${subs} subs`;

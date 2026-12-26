@@ -56,6 +56,17 @@ def load_config(raw: dict | None) -> dict:
         except (TypeError, ValueError):
             log.warning("invalid asiair.settle_polls; using default")
     out["smb_port"] = resolve_smb_port(src)
+    # Optional multi-gear hints. Absent keys keep the ASIAIR defaults in discovery.
+    for key in ("ecosystem", "device_name"):
+        value = _optional_str(src, key)
+        if value:
+            out[key] = value
+    for key in ("share_names", "mdns_names", "light_roots", "ssid_prefixes"):
+        values = src.get(key)
+        if isinstance(values, (list, tuple)) and values:
+            cleaned = [str(item) for item in values if str(item).strip() or key == "light_roots"]
+            if cleaned:
+                out[key] = cleaned
     if "backoff_s" in src and src["backoff_s"] is not None:
         try:
             values = [float(item) for item in src["backoff_s"]]

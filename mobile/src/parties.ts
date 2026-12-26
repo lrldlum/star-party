@@ -7,7 +7,7 @@
 //   GET   /api/targets/search?q=          Messier / NGC / IC / common names / "RA Dec"
 //   GET   /api/targets/guess?object=&plan=&folder=   suggestion from the ASIAIR (FITS OBJECT header, plan, folder)
 import { api } from "./api";
-import { assertPhoneMayHost, isDesktopHostShell } from "./hosting";
+import { assertPhoneMayHost, defaultHostMode, isDesktopHostShell, type HostMode } from "./hosting";
 import { sortParties, targetHints, type HintGroup } from "./partyUtils";
 export { partyTitle, sortParties, targetHints } from "./partyUtils";
 
@@ -59,6 +59,9 @@ export type PartySummary = {
   history_label?: string;
   can_reopen?: boolean;
   rights?: { end?: boolean } | null;
+  host_mode?: HostMode | string | null;
+  max_members?: number | null;
+  stacking?: { mode?: string; preview_edge?: number; bin_factor?: number; full_res_raw?: boolean; note?: string } | null;
 };
 
 export type PartyVisibility = "public" | "unlisted" | "invite";
@@ -90,14 +93,15 @@ export async function leaveParty(id: number | string, removeSubs = false) {
 }
 
 export async function renameParty(id: number | string, name: string): Promise<PartySummary> {
-  assertPhoneMayHost(isDesktopHostShell());
+  assertPhoneMayHost(isDesktopHostShell(), defaultHostMode(isDesktopHostShell()));
   return api(`/api/parties/${encodeURIComponent(String(id))}`, { method: "PATCH", body: JSON.stringify({ name }) });
 }
 
 export type LibraryStack = { stack_id: string; party_id: number | null; party_name: string; party_state: string; target: string; date: string | null;
   subs: number; integration_s: number; rigs: number; rig_names?: string[]; thumb_url: string | null; share_url: string | null };
-export type LibraryMaster = { kind: "flat" | "dark" | "bias" | "darkflat"; rig: string; stack_id: string; party_id?: number | null; party_name: string; date: string | null;
-  frames: number | null; exptime_s: number | null; notes: string[]; integration_s?: number; thumb_url?: string | null };
+export type LibraryMaster = { kind: "flat" | "dark" | "bias" | "darkflat" | "wide" | "detail" | "party"; rig: string; stack_id: string; party_id?: number | null; party_name: string; date: string | null;
+  frames: number | null; exptime_s: number | null; notes: string[]; integration_s?: number; thumb_url?: string | null;
+  downloads?: { fits?: string; tiff?: string; png?: string; jpeg?: string } };
 export type TargetMasterRow = { target_id: number; target: string | null; channel: string; subs: number; integration_s: number; date: string | null; thumb_url: string | null; fits_url?: string };
 export async function getLibrary(): Promise<{ stacks: LibraryStack[]; masters: LibraryMaster[]; target_masters: TargetMasterRow[] }> {
   const r = await api("/api/library");
@@ -115,13 +119,15 @@ export async function searchTargets(q: string, limit = 12): Promise<TargetCard[]
   return r.results || [];
 }
 
-export async function createParty(target: TargetPick | null, voting = false, name?: string, access?: { visibility: PartyVisibility; join_approval: boolean; discovery_radius_miles?: number; reference_rig_id?: number; max_rigs?: number }): Promise<PartySummary> {
-  assertPhoneMayHost(isDesktopHostShell());
-  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, ...access, tz_offset_min: new Date().getTimezoneOffset(), ...(name !== undefined ? { name } : {}) }) });
+export async function createParty(target: TargetPick | null, voting = false, name?: string, access?: { visibility?: PartyVisibility; join_approval?: boolean; discovery_radius_miles?: number; reference_rig_id?: number; max_rigs?: number; host_mode?: HostMode }): Promise<PartySummary> {
+  const desktop = isDesktopHostShell();
+  const hostMode = access?.host_mode ?? defaultHostMode(desktop);
+  assertPhoneMayHost(desktop, hostMode);
+  return api("/api/parties", { method: "POST", body: JSON.stringify({ target, voting, ...access, host_mode: hostMode, tz_offset_min: new Date().getTimezoneOffset(), ...(name !== undefined ? { name } : {}) }) });
 }
 
 export async function changePartyTarget(id: number | string, target: TargetPick): Promise<PartySummary & { change?: { message: string } }> {
-  assertPhoneMayHost(isDesktopHostShell());
+  assertPhoneMayHost(isDesktopHostShell(), defaultHostMode(isDesktopHostShell()));
   return api(`/api/parties/${encodeURIComponent(String(id))}`, { method: "PATCH", body: JSON.stringify({ target }) });
 }
 

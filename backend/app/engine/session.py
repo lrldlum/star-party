@@ -48,7 +48,9 @@ from app.config import party_accumulator_enabled
 from . import heavy
 from .preempt import check as preempt_check
 from .party_stack import PartyStack
-from .quality_weights import FrameMetrics, quality_weight
+from .quality_weights import (
+    FrameMetrics, native_fwhm_px, pixel_scale_arcsec, quality_weight_breakdown,
+)
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
@@ -64,11 +66,27 @@ from .integrate import (IntegrationParams, RunningStack, compute_normalization, 
                         robust_stats_banded)
 from .outputs import (ensure_master_npy, load_master_npy, master_npy_readable, publish_tmp, sweep_stale_tmp, write_jpeg,
                        write_master_fits, write_npy_atomic, write_png16, write_preview_png, write_tiff16)
+from .sky_background import contributor_sky, dark_sky_weights, measure_sky_background
 from .stars import assess, detect_stars, luminance
 from .frame_gate import GATE_CODES, GateConfig, evaluate as evaluate_gate, measure_hfr, rig_baseline
 from .stretch import StretchParams, apply_stretch, channel_balance, live_autostretch
 
 log = logging.getLogger(__name__)
+
+
+def _aggregate_breakdown(subs: list[dict]) -> dict | None:
+    """Weight-averaged noise, sharpness and overlap for one contributor."""
+    rows = [s.get("weight_breakdown") for s in subs if isinstance(s.get("weight_breakdown"), dict)]
+    if not rows:
+        return None
+    weights = [float(s.get("stack_weight") or 0.0) for s in subs if isinstance(s.get("weight_breakdown"), dict)]
+    total = sum(weights) or float(len(rows))
+    out = {}
+    for key in ("noise", "sharpness", "overlap"):
+        out[key] = round(sum(float(row.get(key) or 0.0) * (w or 1.0) for row, w in zip(rows, weights)) / total, 4)
+    units = {row.get("fwhm_unit") for row in rows if row.get("fwhm_unit")}
+    out["fwhm_unit"] = units.pop() if len(units) == 1 else "mixed"
+    return out
 
 # Set when a live preview has been written and the manifest has live_preview. Tests wait on this
 # instead of sleeping until last_render moves (integrate() bumps that too).
@@ -292,6 +310,9 @@ class LiveParams:
     quality_gate_hfr_cap_px: float = 8.0
     quality_gate_star_rel: float = 0.50
     quality_gate_min_baseline: int = 3
+    # Mobile Host (2-Person): live view only, smaller preview, no full-resolution accumulator fold.
+    preview_only: bool = False
+    preview_edge: int = 1200
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "LiveParams":
@@ -475,7 +496,7 @@ class StackSession:
     @classmethod
     def create(cls, root, name: str = "Star Party stack", session_id: str | None = None,
                integration: dict | None = None, stretch: dict | None = None, live: dict | None = None,
-               party_id: int | None = None) -> "StackSession":
+               party_id: int | None = None, host_mode: str | None = None) -> "StackSession":
         if party_id is not None:
             from app.party_logic import party_blocks_new_stack
 
@@ -500,6 +521,7 @@ class StackSession:
             "integration": IntegrationParams.from_dict(integration).to_dict(),
             "stretch": StretchParams.from_dict(stretch).to_dict(),
             "live": asdict(LiveParams.from_dict(live)),
+            "host_mode": host_mode,
             "calibration": {},
             "last_integration": None,
             "events": [],
@@ -1230,6 +1252,7 @@ class StackSession:
             else:
                 rgb = data.astype(np.float32)
             rgb = _bin(rgb, int(self.m["live"].get("bin_factor", 1)))
+            rec["sky"] = measure_sky_background(rgb, info.exptime)
             lum = luminance(rgb)
             stars = detect_stars(lum)
             q = assess(stars)
@@ -1381,7 +1404,7 @@ class StackSession:
         if stored.get("duplicate"):
             for extra in (
                 self.root / "cache" / f"{sid}.npy",
-                self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy",
+                self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy",
             ):
                 extra.unlink(missing_ok=True)
             return stored
@@ -1398,9 +1421,11 @@ class StackSession:
         if integrate_now is None:
             integrate_now = self.m["live"].get("write_outputs", True)
         if (self._defer_full_products() and not integrate_now
-                and self.m["subs"][sid]["status"] == "accepted"):
+                and self.m["subs"][sid]["status"] == "accepted"
+                and not self._preview_only()):
             # The background live worker publishes the preview. Fold the full-resolution
             # accumulator here so the later full master is not a from-scratch restack.
+            # Mobile Host preview-only stacks skip the fold to keep RAM down.
             self._fold_accumulator(sid)
         if integrate_now:
             self.integrate_after(sid)
@@ -1896,6 +1921,11 @@ class StackSession:
                 except Exception:
                     log.exception("rating sub %s failed", rec.get("id"))
             self.m["subs"][rec["id"]] = rec
+            if rec.get("status") == "accepted":
+                try:
+                    self.refresh_stack_weights()
+                except Exception:
+                    log.exception("stack weight refresh failed for %s", rec.get("id"))
             self._event("sub", member=rec["member"], sub=rec["id"], status=rec["status"], reason=rec["reason"])
         return rec
 
@@ -1906,6 +1936,17 @@ class StackSession:
     def _defer_full_products(self) -> bool:
         """Live party: preview per sub, full master files only on request or at the end."""
         return bool((self.m.get("live") or {}).get("defer_full_outputs"))
+
+    def _preview_only(self) -> bool:
+        return bool((self.m.get("live") or {}).get("preview_only"))
+
+    def _preview_edge(self) -> int:
+        raw = (self.m.get("live") or {}).get("preview_edge", LIVE_PREVIEW_EDGE)
+        try:
+            edge = int(raw)
+        except (TypeError, ValueError):
+            edge = LIVE_PREVIEW_EDGE
+        return max(400, min(edge, 2400))
 
     def _fold_accumulator(self, sid: str) -> None:
         sub = self.m["subs"].get(sid) or {}
@@ -1927,34 +1968,125 @@ class StackSession:
     def _channel_dir(self, channel: str) -> Path:
         return self.root / "outputs" / "channels" / channel
 
-    @staticmethod
-    def _party_metrics(sub: dict, *, reference: bool = False) -> FrameMetrics:
+    def _bin_factor(self) -> int:
+        try:
+            return max(1, int((self.m.get("live") or {}).get("bin_factor", 1) or 1))
+        except (TypeError, ValueError):
+            return 1
+
+    def _party_metrics(self, sub: dict, *, reference: bool = False) -> FrameMetrics:
         quality = sub.get("quality") or {}
-        has_stars = bool(quality.get("star_count"))
+        fwhm = native_fwhm_px(sub, bin_factor=self._bin_factor())
+        has_stars = bool(quality.get("star_count") or fwhm)
+        ecc = quality.get("eccentricity")
+        if ecc is None:
+            ecc = (sub.get("psf") or {}).get("ecc")
         return FrameMetrics(
             sub.get("noise_ref_units", quality.get("noise", float("nan"))),
-            quality.get("fwhm_px") if has_stars else None,
-            quality.get("eccentricity") if has_stars else None,
+            fwhm if has_stars else None,
+            ecc if has_stars else None,
             (1.0 if reference else sub.get("star_ratio")) if has_stars else None,
         )
 
-    def _party_weights(self, channel: str, ids: list[str]) -> dict[str, float]:
+    def _reference_sub(self, channel: str) -> dict | None:
         subs = self.m["subs"]
-        if (self.m.get("integration") or {}).get("weighting", "noise") != "noise":
-            return {sid: subs[sid]["weight"] for sid in ids}
         ref = self.m.get("reference") or {}
         if channel != (ref.get("channel") or COLOR):
-            ref = (self.m.get("channel_refs") or {}).get(channel) or {}
-        ref_sub = subs.get(ref.get("sub"))
+            ref = (self.m.get("channel_refs") or {}).get(channel) or ref
+        return subs.get(ref.get("sub"))
+
+    def _party_weight_breakdowns(self, channel: str, ids: list[str]) -> dict[str, dict]:
+        subs = self.m["subs"]
+        weighting = (self.m.get("integration") or {}).get("weighting", "noise")
+        if weighting != "noise":
+            return {
+                sid: {
+                    "weight": float(subs[sid].get("weight") or 1.0),
+                    "noise": 1.0, "sharpness": 1.0,
+                    "overlap": float(subs[sid].get("overlap", 1.0) or 0.0),
+                    "roundness": 1.0, "transparency": 1.0,
+                    "fwhm_unit": "px", "fwhm": None, "pixel_scale": None,
+                }
+                for sid in ids
+            }
+        ref_sub = self._reference_sub(channel)
         if not ref_sub:
-            return {sid: subs[sid]["weight"] for sid in ids}
+            return {
+                sid: {
+                    "weight": float(subs[sid].get("weight") or 1.0),
+                    "noise": 1.0, "sharpness": 1.0,
+                    "overlap": float(subs[sid].get("overlap", 1.0) or 0.0),
+                    "roundness": 1.0, "transparency": 1.0,
+                    "fwhm_unit": "px", "fwhm": None, "pixel_scale": None,
+                }
+                for sid in ids
+            }
         # Keep using the normalization reference when its owner leaves. The
         # reference metadata remains available independently of its pixels.
         reference = self._party_metrics(ref_sub, reference=True)
-        return {
-            sid: quality_weight(self._party_metrics(subs[sid]), reference, coverage=subs[sid].get("overlap", 1.0))
-            for sid in ids
-        }
+        ref_scale, _ = pixel_scale_arcsec(ref_sub)
+        # pixel_scale_arcsec already backfills from the rig profile. Each pair
+        # then uses one unit: arcseconds when both scales exist, pixels when
+        # neither does, and neutral sharpness when only one side has a scale.
+        out = {}
+        for sid in ids:
+            sub = subs[sid]
+            scale, _ = pixel_scale_arcsec(sub)
+            breakdown = quality_weight_breakdown(
+                self._party_metrics(sub), reference,
+                coverage=sub.get("overlap", 1.0),
+                pixel_scale=scale, reference_scale=ref_scale,
+            )
+            out[sid] = breakdown.to_dict()
+        return out
+
+    def _party_weights(self, channel: str, ids: list[str]) -> dict[str, float]:
+        return {sid: float(row["weight"]) for sid, row in self._party_weight_breakdowns(channel, ids).items()}
+
+    def refresh_stack_weights(self) -> dict[str, dict]:
+        """Persist each accepted sub's stack weight, breakdown, and share of the stack."""
+        accepted = [sid for sid, sub in self.m["subs"].items() if sub.get("status") == "accepted"]
+        group_ids = set(self.accepted_ids())
+        by_channel: dict[str, list[str]] = {}
+        for sid in accepted:
+            by_channel.setdefault(self._channel(self.m["subs"][sid]), []).append(sid)
+        persisted: dict[str, dict] = {}
+        channel_rows: dict[str, dict] = {}
+        for channel, ids in by_channel.items():
+            # Score every accepted sub, but share is only over the group master.
+            group_channel = [sid for sid in ids if sid in group_ids]
+            scored_ids = group_channel or ids
+            rows = self._party_weight_breakdowns(channel, scored_ids)
+            if set(ids) - set(scored_ids):
+                rows.update(self._party_weight_breakdowns(channel, ids))
+            channel_rows.update(rows)
+        total = sum(float(channel_rows[sid]["weight"]) for sid in group_ids if sid in channel_rows) or 1.0
+        for sid in accepted:
+            row = channel_rows.get(sid)
+            if not row:
+                continue
+            share = 0.0 if sid not in group_ids else 100.0 * float(row["weight"]) / total
+            payload = {
+                "stack_weight": float(row["weight"]),
+                "stack_weight_pct": round(share, 4),
+                "weight_breakdown": {
+                    "noise": row["noise"],
+                    "sharpness": row["sharpness"],
+                    "overlap": row["overlap"],
+                    "roundness": row["roundness"],
+                    "transparency": row["transparency"],
+                    "fwhm_unit": row["fwhm_unit"],
+                    "fwhm": row["fwhm"],
+                    "pixel_scale": row["pixel_scale"],
+                },
+            }
+            self.m["subs"][sid].update(payload)
+            persisted[sid] = payload
+        for sid, sub in self.m["subs"].items():
+            if sub.get("status") != "accepted":
+                for key in ("stack_weight", "stack_weight_pct", "weight_breakdown"):
+                    sub.pop(key, None)
+        return persisted
 
     def _party_channel(self, channel: str, ids: list[str], *, preview: bool = False,
                        render: bool = True) -> tuple[np.ndarray, int] | None:
@@ -1976,7 +2108,7 @@ class StackSession:
                 return frame[..., 0]
             return frame
 
-        resolution = f"preview{LIVE_PREVIEW_EDGE}" if preview else "full"
+        resolution = f"preview{self._preview_edge()}" if preview else "full"
         party = PartyStack(cache, channel, resolution + group)
         return party, members, load, lambda sid: subs[sid].get("rig") or "default"
 
@@ -2022,7 +2154,7 @@ class StackSession:
         party_enabled = party_accumulator_enabled()
         if party_enabled:
             cache = self.root / "cache"
-            PartyStack(cache, channel, f"preview{LIVE_PREVIEW_EDGE}").prune(
+            PartyStack(cache, channel, f"preview{self._preview_edge()}").prune(
                 {self.m["subs"][sid]["member"] for sid in ids})
         if not ids:
             if party_enabled:
@@ -2064,7 +2196,7 @@ class StackSession:
         if not ids:
             if party_enabled:
                 for ch in CHANNELS + (OTHER,):
-                    for resolution in ("full", f"preview{LIVE_PREVIEW_EDGE}"):
+                    for resolution in ("full", f"preview{self._preview_edge()}"):
                         PartyStack(self.root / "cache", ch, resolution).prune(set())
                 self._clear_outputs(keep_thumbnails=True)
                 with self._locked():
@@ -2114,25 +2246,28 @@ class StackSession:
             write_npy_atomic(self.root / "outputs" / "master_linear.npy", images[primary])
             if self.m["live"].get("write_outputs", True):
                 outputs = self._write_outputs(images[primary])
-        return {**self.m["last_integration"], "outputs": outputs}
+        dark = self._write_dark_sky_master(params)
+        if dark:
+            outputs = {**outputs, "dark_sky": dark}
+        return {**self.m["last_integration"], "outputs": outputs, "dark_sky": self.dark_sky_status()}
 
     def _small_cache(self, sid: str) -> np.ndarray:
         """A sub's registered frame block-averaged to preview size (cached next to the full one, redone if that
         changed, e.g. after recalibration)."""
         big = self.root / "cache" / f"{sid}.npy"
-        small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"  # size in the name: never mix sizes
+        small = self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy"  # size in the name: never mix sizes
         try:
             if small.stat().st_mtime_ns >= big.stat().st_mtime_ns:
                 return np.load(small, mmap_mode="r")
         except FileNotFoundError:
             pass
-        a = preview_source(np.load(big, mmap_mode="r"), LIVE_PREVIEW_EDGE)
+        a = preview_source(np.load(big, mmap_mode="r"), self._preview_edge())
         write_npy_atomic(small, np.ascontiguousarray(a, dtype=np.float32))
         return np.load(small, mmap_mode="r")
 
     def _write_small(self, sid: str, frame: np.ndarray) -> None:
-        small = self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy"
-        write_npy_atomic(small, np.ascontiguousarray(preview_source(frame, LIVE_PREVIEW_EDGE), dtype=np.float32))
+        small = self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy"
+        write_npy_atomic(small, np.ascontiguousarray(preview_source(frame, self._preview_edge()), dtype=np.float32))
 
     def _live_state_path(self) -> Path:
         return self.root / "cache" / "live_running.npz"
@@ -2149,7 +2284,7 @@ class StackSession:
                 meta = json.loads(str(z["meta"]))
                 have = meta["ids"]
                 if meta.get("running_version") == LIVE_RUNNING_VERSION and meta["channel"] == primary and \
-                        meta["edge"] == LIVE_PREVIEW_EDGE and set(have) <= set(ids) and \
+                        meta["edge"] == self._preview_edge() and set(have) <= set(ids) and \
                         all(meta["sig"].get(i) == sig[i] for i in have):
                     st = RunningStack(tuple(z["sum_w"].shape))
                     st.sum_w = np.asarray(z["sum_w"]).copy()
@@ -2171,14 +2306,14 @@ class StackSession:
             with open(tmp, "wb") as fh:
                 np.savez(fh, sum_w=st.sum_w, sum_wx=st.sum_wx, sum_wxx=st.sum_wxx,
                          meta=json.dumps({"ids": have, "sig": {i: sig[i] for i in have}, "count": st.count,
-                                          "channel": primary, "edge": LIVE_PREVIEW_EDGE,
+                                          "channel": primary, "edge": self._preview_edge(),
                                           "running_version": LIVE_RUNNING_VERSION}))
             _replace(tmp, self._live_state_path())
         return st, have, mode
 
     def _small_sig(self, sid: str) -> int:
         self._small_cache(sid)  # (re)made if missing or older than the full frame
-        return (self.root / "cache" / f"{sid}.small{LIVE_PREVIEW_EDGE}.npy").stat().st_mtime_ns
+        return (self.root / "cache" / f"{sid}.small{self._preview_edge()}.npy").stat().st_mtime_ns
 
     def live_preview(self, *, publish: bool = True) -> dict | None:
         """Fast Live view after a light (one new version per call): the primary channel's subs at preview size,
@@ -2229,6 +2364,10 @@ class StackSession:
                 if i in self.m["subs"]:
                     self.m["subs"][i]["integrated"] = True
         self.write_preview(image)
+        try:
+            self._write_dark_sky_live_preview(ids)
+        except Exception:
+            log.exception("dark-sky live preview failed")
         with self._locked():
             if self.m.get("live_preview"):
                 self.m["live_preview"]["seconds_with_render"] = round(time.time() - t0, 3)
@@ -2567,8 +2706,9 @@ class StackSession:
         ids = self.accepted_ids(channel)
         contrib = []
         party_enabled = party_accumulator_enabled()
+        self.refresh_stack_weights()
         weights = (self._party_weights(channel, ids) if party_enabled
-                   else {sid: self.m["subs"][sid]["weight"] for sid in ids})
+                   else {sid: float(self.m["subs"][sid].get("stack_weight") or self.m["subs"][sid]["weight"]) for sid in ids})
         total_weight = sum(weights.values()) or 1.0
         for c in self.contributions():
             mine = [i for i in ids if self.m["subs"][i]["member"] == c["member"]]
@@ -2639,7 +2779,7 @@ class StackSession:
         arr = load_master_npy(src)
         if arr is None:
             return None
-        image = preview_source(arr, LIVE_PREVIEW_EDGE)
+        image = preview_source(arr, self._preview_edge())
         with self._locked():
             self.m["version"] += 1
             self.m["live_look_refreshed"] = {"at": _now(), "version": self.m["version"], "stretch_version": LIVE_STRETCH_VERSION}
@@ -2972,9 +3112,120 @@ class StackSession:
             raise SessionError("no master for this member and filter yet", 404)
         return arr
 
+    def stack_weight_rows(self) -> list[dict]:
+        """Accepted subs with persisted stack weight and the noise / sharpness / overlap breakdown."""
+        self.refresh_stack_weights()
+        rows = []
+        for sid, sub in self.m["subs"].items():
+            if sub.get("status") != "accepted":
+                continue
+            rows.append({
+                "id": sid,
+                "member": sub.get("member"),
+                "filename": sub.get("filename"),
+                "rig": sub.get("rig"),
+                "stack_weight": sub.get("stack_weight"),
+                "stack_weight_pct": sub.get("stack_weight_pct"),
+                "weight_breakdown": sub.get("weight_breakdown"),
+            })
+        rows.sort(key=lambda row: (-(row.get("stack_weight") or 0.0), str(row.get("id") or "")))
+        return rows
+
+    def _dark_sky_dir(self) -> Path:
+        return self.root / "outputs" / "dark_sky"
+
+    def _sub_dark_sky_weights(self, ids: list[str] | None = None) -> dict[str, float]:
+        ids = ids if ids is not None else self.accepted_ids()
+        # Base the dark-sky weights on the fair multi-rig stack weights (#123) when they exist.
+        self.refresh_stack_weights()
+        return dark_sky_weights(self.m["subs"], ids)
+
+    def _dark_sky_weight_pct(self, member_id: str, acc: list[dict]) -> float:
+        ids = self.accepted_ids()
+        if not ids or not acc:
+            return 0.0
+        weights = self._sub_dark_sky_weights(ids)
+        total = sum(weights.values()) or 1.0
+        mine = sum(weights.get(s["id"], 0.0) for s in acc)
+        return round(100.0 * mine / total, 2)
+
+    def dark_sky_status(self) -> dict:
+        folder = self._dark_sky_dir()
+        ids = self.accepted_ids(self.primary_channel())
+        weights = self._sub_dark_sky_weights(ids) if ids else {}
+        return {
+            "available": ensure_master_npy(folder / "master_linear.npy"),
+            "subs": len(ids),
+            "weights": {sid: round(float(w), 6) for sid, w in weights.items()},
+            "outputs": {k: f for k, f in (("fits", "master.fits"), ("preview", "preview.jpg"),
+                                          ("live", "preview.png")) if (folder / f).exists()},
+            "label": "Dark-sky weighted",
+        }
+
+    def dark_sky_master_image(self) -> np.ndarray:
+        arr = load_master_npy(self._dark_sky_dir() / "master_linear.npy", mmap_mode=None)
+        if arr is None:
+            self._write_dark_sky_master()
+            arr = load_master_npy(self._dark_sky_dir() / "master_linear.npy", mmap_mode=None)
+        if arr is None:
+            raise SessionError("no dark-sky master yet", 404)
+        return arr
+
+    def _write_dark_sky_master(self, params: IntegrationParams | None = None) -> dict | None:
+        """Optional master: same frames as the standard stack, inverse-sky / SNR weights.
+
+        Writes ``outputs/dark_sky/`` and never touches ``outputs/master_linear.npy``
+        or the per-filter standard masters.
+        """
+        primary = self.primary_channel()
+        ids = self.accepted_ids(primary) if primary else []
+        folder = self._dark_sky_dir()
+        if not ids:
+            shutil.rmtree(folder, ignore_errors=True)
+            return None
+        params = params or IntegrationParams.from_dict(self.m["integration"])
+        weights = [self._sub_dark_sky_weights(ids)[sid] for sid in ids]
+        if not any(w > 0 for w in weights):
+            weights = [float(self.m["subs"][sid].get("stack_weight") or self.m["subs"][sid]["weight"]) for sid in ids]
+        res = integrate(self._frames(ids), weights, params)
+        image = res.image
+        folder.mkdir(parents=True, exist_ok=True)
+        write_npy_atomic(folder / "master_linear.npy", image)
+        meta = self._meta(primary)
+        meta["history"] = list(meta.get("history") or []) + [
+            "Dark-sky weighted master: standard weights times inverse sky background and SNR.",
+        ]
+        paths = {"fits": str(write_master_fits(folder / "master.fits", image, meta=meta))}
+        display, _ = apply_stretch(preview_source(image), StretchParams.from_dict(self.m["stretch"]))
+        paths["preview"] = str(write_jpeg(folder / "preview.jpg", display, max_edge=1600))
+        live, _ = live_autostretch(preview_source(image))
+        paths["live"] = str(write_preview_png(folder / "preview.png", live))
+        with self._locked():
+            self.m["dark_sky"] = {
+                "at": _now(), "subs": len(ids), "version": self.m["version"],
+                "weights": {sid: float(w) for sid, w in zip(ids, weights)},
+            }
+        return paths
+
+    def _write_dark_sky_live_preview(self, ids: list[str]) -> None:
+        """Preview-size dark-sky stack for the live compare toggle. Standard preview.png is unchanged."""
+        if not ids:
+            return
+        weights = self._sub_dark_sky_weights(ids)
+        params = IntegrationParams.from_dict(self.m["integration"])
+        image = integrate([self._small_cache(i) for i in ids], [weights[i] for i in ids], params).image
+        live, _ = live_autostretch(preview_source(image))
+        folder = self._dark_sky_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        write_preview_png(folder / "preview.png", live)
+
     def contributions(self) -> list[dict]:
+        self.refresh_stack_weights()
         subs = self.m["subs"]
-        total_w = sum(s["weight"] for s in subs.values() if s["status"] == "accepted") or 1.0
+        accepted = [s for s in subs.values() if s["status"] == "accepted"]
+        excluded = set(self.m.get("exclude_members") or [])
+        group = [s for s in accepted if s.get("member") not in excluded]
+        total_w = sum(float(s.get("stack_weight") or s.get("weight") or 0.0) for s in group) or 1.0
         rows = []
         for mid, mem in self.m["members"].items():
             mine = [s for s in subs.values() if s["member"] == mid]
@@ -2983,15 +3234,33 @@ class StackSession:
             wd = [s for s in mine if s["status"] == WITHDRAWN]
             exp = sum((s["header"] or {}).get("exptime", 0) for s in acc)
             fracs = [s["rejected_pixel_fraction"] for s in acc if s.get("rejected_pixel_fraction") is not None]
+            weight_sum = sum(float(s.get("stack_weight") or s.get("weight") or 0.0) for s in acc)
+            breakdown = _aggregate_breakdown(acc)
+            in_group = mid not in excluded
+            share = round(100.0 * weight_sum / total_w, 2) if acc and in_group else 0.0
             rows.append({
-                "excluded": mid in (self.m.get("exclude_members") or []),
+                "excluded": mid in excluded,
                 "calibration": {**{k: True for s in acc for k in s.get("calibrated", [])},
                                 **{k: True for v in (self.m["calibration"].get(mid) or {}).values()
                                    for k in ("flat", "dark", "bias", "darkflat") if v.get(k)}},
                 "member": mid, "name": mem["name"], "status": mem["status"], "subs_on_leave": mem["subs_on_leave"],
                 "submitted": len(mine), "subs_in_stack": len(acc), "rejected": len(rej), "withdrawn": len(wd),
                 "exposure_s": float(exp), "minutes": round(exp / 60.0, 2),
-                "weight_pct": round(100.0 * sum(s["weight"] for s in acc) / total_w, 2) if acc else 0.0,
+                "weight_pct": share,
+                "stack_weight": round(weight_sum, 6) if acc else 0.0,
+                "stack_weight_pct": share,
+                "weight_breakdown": breakdown,
+                "subs": [
+                    {
+                        "id": s["id"], "filename": s.get("filename"),
+                        "stack_weight": s.get("stack_weight"),
+                        "stack_weight_pct": s.get("stack_weight_pct"),
+                        "weight_breakdown": s.get("weight_breakdown"),
+                    }
+                    for s in acc
+                ],
+                "sky": contributor_sky(acc),
+                "dark_sky_weight_pct": self._dark_sky_weight_pct(mid, acc),
                 "mean_pixel_rejection": round(float(np.mean(fracs)), 5) if fracs else None,
                 "rejections": [{"sub": s["id"], "file": s["filename"], "reason": s["reason"],
                                 "code": s.get("reject_code")} for s in rej],
@@ -3012,6 +3281,8 @@ class StackSession:
         return out
 
     def status(self) -> dict:
+        with self._locked():
+            self.refresh_stack_weights()
         subs = self.m["subs"].values()
         counts = {}
         for s in subs:
@@ -3029,7 +3300,9 @@ class StackSession:
             "integration": self.m["integration"], "stretch": self.m["stretch"], "live": self.m["live"],
             "last_integration": self.m["last_integration"], "last_render": self.m.get("last_render"),
             "members": list(self.m["members"].values()), "contributions": self.contributions(),
+            "stack_weights": self.stack_weight_rows(),
             "outputs": outputs, "primary_channel": self.primary_channel(), "masters": self.masters(),
+            "dark_sky": self.dark_sky_status(),
             "calib_progress": self._last_calib_progress(), "exclude_members": self.m.get("exclude_members") or [],
             "blends": self.m.get("blends") or {}, "combine": self.m.get("combine"),
             "auto": {k: v for k, v in (self.m.get("auto") or {}).items() if k != "candidates"} or None,

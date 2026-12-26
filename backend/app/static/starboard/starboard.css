@@ -1035,6 +1035,10 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-concept-contrib small { display: block; color: #22d3d8; font-size: 12px; }
 .sb-failover-banner { margin: 0.4em 0.9em; padding: 0.55em 0.8em; border-radius: 0.5em; border: 1px solid rgba(255, 182, 110, 0.7); background: rgba(255, 182, 110, 0.12); color: #ffb66e; font-weight: 600; }
 .sb-cohost-action { display: block; margin-top: 0.25em; padding: 0; border: 0; background: none; color: #22d3d8; font: inherit; font-size: 12px; cursor: pointer; }
+.sb-stack-weight { min-height: 1.6em; padding: 0.1em 0.55em; border-radius: 999px; border: 1px solid rgba(34, 211, 216, .55); background: #1a3440; color: #22d3d8; font: inherit; font-size: 0.82em; cursor: pointer; }
+.sb-stack-weight-detail td { white-space: normal; color: #c5d0de; font-size: 0.82em; padding: 0.2em 0 0.55em; }
+.sb-stack-weight-detail ul { list-style: none; margin: 0.35em 0 0; padding: 0; display: grid; gap: 0.3em; }
+.sb-stack-weight-detail li { display: flex; justify-content: space-between; gap: 0.6em; align-items: center; }
 .sb-concept-status { display: inline-flex; align-items: center; gap: 6px; }
 .sb-concept-status i, .sb-concept-chat header i { width: 0.55em; height: 0.55em; border-radius: 99px; background: #8ea0b5; display: inline-block; }
 .sb-status-imaging i { background: #3dd68c; } .sb-status-uploading { color: #22d3d8; }
@@ -1142,6 +1146,8 @@ html:has(.sb-live), html:has(.sb-live) body { height: 100%; }
 .sb-party-progress i::before { content: ""; display: block; height: 100%; width: var(--share, 0%); background: #22D3D8; }
 .sb-party-card-actions { justify-content: flex-start; }
 .sb-empty-card { margin-top: 16px; }
+.sb-final-masters { overflow: visible; display: grid; gap: 8px; margin: 0 0 16px; }
+.sb-final-masters .sb-button { justify-self: start; }
 .sb-library-card { display: grid; gap: 8px; }
 .sb-library-thumb { min-height: 160px; border-radius: 12px; }
 .sb-rig-health { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr) auto; gap: 16px; align-items: center; margin: 16px 0; }

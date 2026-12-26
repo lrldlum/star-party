@@ -42,7 +42,7 @@ export function LiveTabs({ tab, onChange }: { tab: "dashboard" | "frames" | "tim
 }
 
 export function DashboardPanel({
-  payload, role, viewerId, partyId, imageUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
+  payload, role, viewerId, partyId, imageUrl, darkSkyUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
   failoverBanner, isHost, onPromote, onDemote,
 }: {
   payload: TelemetryPayload | null;
@@ -50,6 +50,7 @@ export function DashboardPanel({
   viewerId?: string | null;
   partyId?: string;
   imageUrl?: string | null;
+  darkSkyUrl?: string | null;
   liveTime?: string | null;
   live?: boolean;
   subtitle?: string;
@@ -63,6 +64,8 @@ export function DashboardPanel({
 }) {
   const view = dashboardState(payload, role, new Date(), { members });
   const [goalsOpen, setGoalsOpen] = useState(false);
+  const [masterKind, setMasterKind] = useState<"standard" | "dark-sky">("standard");
+  const shownUrl = masterKind === "dark-sky" && darkSkyUrl ? darkSkyUrl : imageUrl;
   if (goalsOpen && partyId) {
     return (
       <View testID="live-dashboard-panel" style={{ flex: 1 }}>
@@ -88,8 +91,14 @@ export function DashboardPanel({
         <StatBox testID="kpi-integration" k="Total Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} />
       </View>
       <Pressable onPress={onOpenFrames} style={styles.imageCard} accessibilityRole="button" accessibilityLabel="Open the live stack">
-        {imageUrl ? <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
+        {shownUrl ? <Image source={{ uri: shownUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
       </Pressable>
+      {darkSkyUrl ? (
+        <View style={styles.rowBetween} testID="master-variant-toggle">
+          <Pressable onPress={() => setMasterKind("standard")} testID="master-standard" accessibilityRole="button"><Text style={masterKind === "standard" ? styles.tabTextOn : styles.muted}>Standard</Text></Pressable>
+          <Pressable onPress={() => setMasterKind("dark-sky")} testID="master-dark-sky" accessibilityRole="button"><Text style={masterKind === "dark-sky" ? styles.tabTextOn : styles.muted}>Dark-sky weighted</Text></Pressable>
+        </View>
+      ) : null}
       <View style={styles.card} testID="phone-session-stats">
         <Text style={styles.label}>Session Stats</Text>
         <StatLine icon="▦" k="Integration" v={view.empty ? "—" : `${view.integrationHours.toFixed(1)} hr`} testID="kpi-accept" />
@@ -214,24 +223,41 @@ function StatLine({ icon, k, v, testID }: { icon: string; k: string; v: string; 
 }
 
 function RigRow({ rig, isHost, onPromote, onDemote }: { rig: DashboardView["rigs"][number]; isHost?: boolean; onPromote?: (memberId: string) => void; onDemote?: (memberId: string) => void }) {
+  const [open, setOpen] = useState(false);
   const member = { id: rig.memberId, is_host: rig.host, role: rig.cohost ? "co-host" : "contributor" };
   return (
-    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={styles.rig}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
-        {rig.cohost ? <Text style={styles.cohostBadge} testID={`cohost-badge-${rig.memberId || rig.name}`}>CO-HOST</Text> : null}
-        <Text style={styles.muted}>{rig.exposureLine}</Text>
-        {canPromote({ is_host: isHost }, member) && rig.memberId ? (
-          <Text onPress={() => onPromote?.(rig.memberId)} style={styles.roleBtn} testID={`promote-${rig.memberId}`}>Make co-host</Text>
-        ) : null}
-        {canDemote({ is_host: isHost }, member) && rig.memberId ? (
-          <Text onPress={() => onDemote?.(rig.memberId)} style={styles.roleBtn} testID={`demote-${rig.memberId}`}>Remove co-host</Text>
-        ) : null}
+    <View testID={`rig-${rig.name}`} accessibilityLabel={`${rig.name} ${rig.status}`} style={{ gap: 6 }}>
+      <View style={styles.rig}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.rigName}>{rig.name}{rig.host ? "  Host" : ""}</Text>
+          {rig.cohost ? <Text style={styles.cohostBadge} testID={`cohost-badge-${rig.memberId || rig.name}`}>CO-HOST</Text> : null}
+          <Text style={styles.muted}>{rig.bortle != null ? `Bortle ${rig.bortle}` : "Bortle —"}{rig.skyLabel ? ` · ${rig.skyLabel}` : ""}</Text>
+          <Text style={styles.muted}>{rig.exposureLine}</Text>
+          {canPromote({ is_host: isHost }, member) && rig.memberId ? (
+            <Text onPress={() => onPromote?.(rig.memberId)} style={styles.roleBtn} testID={`promote-${rig.memberId}`}>Make co-host</Text>
+          ) : null}
+          {canDemote({ is_host: isHost }, member) && rig.memberId ? (
+            <Text onPress={() => onDemote?.(rig.memberId)} style={styles.roleBtn} testID={`demote-${rig.memberId}`}>Remove co-host</Text>
+          ) : null}
+        </View>
+        <View style={{ alignItems: "flex-end", gap: 4 }}>
+          <Text style={styles.status}>{rig.status}</Text>
+          <Text style={styles.muted}>{rig.integrationText}</Text>
+          <Pressable onPress={() => setOpen(!open)} testID={`stack-weight-${rig.name}`} accessibilityRole="button" accessibilityLabel={`Stack weight ${rig.stackWeightText}. ${rig.stackWeightDetail}`} style={styles.weightPill}>
+            <Text style={styles.weightPillText}>Stack weight {rig.stackWeightText}</Text>
+          </Pressable>
       </View>
-      <View style={{ alignItems: "flex-end", gap: 4 }}>
-        <Text style={styles.status}>{rig.status}</Text>
-        <Text style={styles.muted}>{rig.integrationText}</Text>
-      </View>
+      {open ? (
+        <View testID={`stack-weight-detail-${rig.name}`} style={styles.weightDetail}>
+          <Text style={styles.muted}>{rig.stackWeightDetail}</Text>
+          {rig.subs.map((sub) => (
+            <View key={sub.id} testID={`stack-weight-sub-${sub.id}`} style={styles.weightSub}>
+              <Text style={styles.muted} numberOfLines={1}>{sub.label}</Text>
+              <Text style={styles.weightPillText}>{sub.stackWeightText}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -272,6 +298,10 @@ const styles = StyleSheet.create({
   goalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   goalBtnText: { color: T.teal, fontFamily: font.sb, fontSize: 15 },
   rig: { flexDirection: "row", gap: 10, paddingVertical: 8 },
+  weightPill: { minHeight: 28, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: T.teal, justifyContent: "center" },
+  weightPillText: { color: T.teal, fontFamily: font.sb, fontSize: 12 },
+  weightDetail: { paddingLeft: 4, gap: 4 },
+  weightSub: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
   rigName: { color: T.ink, fontFamily: font.b, fontSize: 16 },
   status: { color: T.teal, fontFamily: font.b, fontSize: 13, textTransform: "capitalize" },
   statLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 },

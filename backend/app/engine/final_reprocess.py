@@ -240,8 +240,12 @@ def _angular_metrics(sub: PreparedSub) -> FrameMetrics:
     return replace(sub.metrics, fwhm_px=None if fwhm is None else fwhm * sub.scale * 3600)
 
 
-def final_reprocess(root: str | Path, *, solve_config: Path | None = None) -> Path:
+def final_reprocess(root: str | Path, *, solve_config: Path | None = None, progress=None) -> Path:
     """Publish and return the FITS directory for the current accepted raw inputs."""
+    def note(message: str) -> None:
+        if progress is not None:
+            progress(message)
+
     root = Path(root).resolve()
     if not (root / "manifest.json").is_file():
         raise SessionError(f"no stack session at {root}", 404)
@@ -252,6 +256,7 @@ def final_reprocess(root: str | Path, *, solve_config: Path | None = None) -> Pa
         ids = session.accepted_ids()
         if not ids:
             raise ValueError("No accepted party subs to reprocess")
+        note("Checking retained raw lights")
         signature = _snapshot(session, ids, solve_config)
         output = root / "final_reprocess"
         destination = output / signature
@@ -262,8 +267,10 @@ def final_reprocess(root: str | Path, *, solve_config: Path | None = None) -> Pa
             if folder.is_symlink():
                 raise ValueError(f"Reprocess directory cannot be a symbolic link: {folder}")
         if destination.is_dir():
+            note("Final masters already match the current inputs")
             return destination
         cache.mkdir(parents=True, exist_ok=True)
+        note(f"Preparing {len(ids)} accepted lights")
         prepared = [_prepare(session, sid, cache / f"{sid}.npz", solve_config) for sid in ids]
         reference_id = (session.m.get("reference") or {}).get("sub")
         reference = next((sub for sid, sub in zip(ids, prepared) if sid == reference_id), None)
@@ -283,6 +290,7 @@ def final_reprocess(root: str | Path, *, solve_config: Path | None = None) -> Pa
             # An interrupted layer can contain partial exports or abandoned temp files.
             if working.is_dir():
                 shutil.rmtree(working)
+            note(f"Building {layer} master")
             _write_layer(working, subs, session, layer, reference, signature)
             working.rename(finished)
             fsync_dir(products)
@@ -291,6 +299,7 @@ def final_reprocess(root: str | Path, *, solve_config: Path | None = None) -> Pa
         products.rename(destination)
         fsync_dir(output)
         shutil.rmtree(staging)
+        note("Final FITS masters published")
         return destination
 
 

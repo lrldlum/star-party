@@ -6,6 +6,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../src/api";
 import { scoreTierRows, sharpLine, stars, subPointsLine, tierSegments, TIER_COLORS } from "../../src/partyFeatures";
+import { formatStackWeightPct } from "../../src/stackWeight";
 import { RigAvatar } from "../../src/RigAvatar";
 import { SubDetails } from "../../src/SubDetails";
 import { colors, font } from "../../src/theme";
@@ -86,11 +87,12 @@ export default function Score() {
                   <Text style={st.subTitle}>Sub #{sort === "newest" ? n - i : i + 1} <Text style={st.subTime}>{time(s.time ?? s.received_at)}</Text></Text>
                   <Text style={st.subPts}>{subPointsLine(s).replace(/= (\d+) pts$/, "= ")}<Text style={{ color: colors.pri, fontFamily: font.b }}>{Math.round(s.points)} pts</Text></Text>
                 </View>
+                <Text style={st.weightPill} testID={`score-stack-weight-${i}`}>Stack weight {formatStackWeightPct(s)}</Text>
                 <Icon name={open === s.id ? "chevu" : "chev"} size={14} color={colors.ink3} />
               </Pressable>
               {open === s.id ? (
                 <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
-                  <SubDetails sub={{ exptime_s: s.exptime_s, filter: s.filter ?? null, gain: s.gain, temp_c: s.temp_c, fwhm_px: s.fwhm_px, fwhm_as: s.fwhm_as, star_count: s.star_count, calibrated: s.calibrated ?? [], offset: s.offset }} />
+                  <SubDetails sub={{ exptime_s: s.exptime_s, filter: s.filter ?? null, gain: s.gain, temp_c: s.temp_c, fwhm_px: s.fwhm_px, fwhm_as: s.fwhm_as, star_count: s.star_count, calibrated: s.calibrated ?? [], offset: s.offset, stack_weight_pct: s.stack_weight_pct, weight_breakdown: s.weight_breakdown }} />
                   {s.why ? <Text style={[st.meta, { marginTop: 6 }]}>{s.why}</Text> : null}
                 </View>
               ) : null}
@@ -135,5 +137,6 @@ const st = StyleSheet.create({
   subTitle: { color: colors.ink, fontFamily: font.b, fontSize: 14.5 },
   subTime: { color: colors.ink3, fontFamily: font.r, fontSize: 12.5 },
   subPts: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, marginTop: 1 },
+  weightPill: { color: colors.pri, fontFamily: font.sb, fontSize: 11, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, overflow: "hidden" },
   total: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 12, paddingVertical: 12 },
 });

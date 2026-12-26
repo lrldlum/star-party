@@ -94,6 +94,7 @@ export function progressSteps(o: { kind: CalKind; uploaded: number; total: numbe
 export type MemberRow = { state?: string;
   member: string; name: string; excluded?: boolean; subs: number; minutes: number; rig?: { camera?: string; telescope?: string; name?: string } | null;
   calibration?: Record<string, boolean>; channels?: Record<string, { subs: number; minutes: number; has_master: boolean; metrics?: Metrics }>;
+  sky?: { sky_median_adu?: number | null; sky_mad_adu?: number | null; sky_flux_per_s?: number | null } | null;
 };
 export type Metrics = { fwhm_as?: number | null; corner_falloff?: number | null; noise?: number | null };
 export type GroupInfo = Metrics & { subs: number; minutes: number; rigs: number };

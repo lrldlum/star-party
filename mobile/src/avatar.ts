@@ -10,6 +10,7 @@ export type AvatarMember = {
   id: number; display_name: string; is_host?: boolean; role?: string | null; rig?: PublicRig; shooting?: boolean; last_sub_at?: string | null;
   calibration?: { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean } | null;
   bortle?: { bortle?: number | null; source?: string | null } | null;
+  sky?: { sky_median_adu?: number | null; sky_mad_adu?: number | null; sky_flux_per_s?: number | null; subs?: number } | null;
 };
 
 /** FNV-1a 32-bit over the UTF-8 bytes (same as the design's gen.py). */

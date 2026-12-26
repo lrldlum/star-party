@@ -38,7 +38,7 @@ export function calibrationKindOf(path: string): CalibrationKind | null {
   }
   return null;
 }
-const FITS_EXT = /\.(fit|fits|fts)$/i;
+const FITS_EXT = /\.(fit|fits|fts|xisf|tif|tiff)$/i;
 const SKIP_SEGMENTS = new Set(["dark", "darks", "flat", "flats", "bias", "biases", "preview", "previews", "master", "masters", "stack", "stacked", "darkflat", "darkflats", "flatdark", "flatdarks", "dark flats", "flat darks"]);
 const SKIP_PREFIX = /^(dark|flat|bias|preview|stacked|stack_|master|darkflat|flatdark)/i;
 

@@ -307,6 +307,9 @@ def apply_access(party: Party, fields: dict, *, locked: bool) -> None:
     """Host edits. Terms freeze once someone else has joined. Remote control cannot be turned on."""
     if fields.get("remote_control"):
         raise ValueError("Remote device control stays off. The ASIAIR is read-only.")
+    from .mobile_host import refuse_mobile_2p_capacity_edit
+
+    refuse_mobile_2p_capacity_edit(party, fields)
     term_keys = {"visibility", "voting_policy", "acquisition_policy", "export_policy", "tie_break", "join_approval"}
     if locked and any(key in fields and fields[key] is not None for key in term_keys):
         raise ValueError("Voting, acquisition, and export terms are set before anyone joins.")
@@ -323,6 +326,10 @@ def apply_access(party: Party, fields: dict, *, locked: bool) -> None:
         from .host_hardware import clamp_max_rigs
 
         party.max_rigs = clamp_max_rigs(int(fields["max_rigs"]))
+        from .mobile_host import is_mobile_2p, MOBILE_2P_MAX_RIGS
+
+        if is_mobile_2p(party):
+            party.max_rigs = min(party.max_rigs, MOBILE_2P_MAX_RIGS)
     if "max_spectators" in fields and fields["max_spectators"] is not None:
         party.max_spectators = max(0, min(int(fields["max_spectators"]), 500))
     if "waitlist_enabled" in fields and fields["waitlist_enabled"] is not None:

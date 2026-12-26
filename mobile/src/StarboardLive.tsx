@@ -12,8 +12,10 @@ import { ingestPrompt, partyAfterLifecycle, showLivePill } from "./partyUtils";
 import { demoteBody, failoverBanner, promoteBody } from "./cohost";
 import { LiveDashboard } from "./starboard/LiveDashboard";
 import { chatAfterResize, chatDefaultOpen } from "./dashboardLayout";
+import { darkSkyLiveUrl } from "./skyBrightness";
 import { ContributorTimeline, type TimelinePayload } from "./starboard/ContributorTimeline";
 import { StarboardLook } from "./StarboardLook";
+import { StarboardFinalMasters } from "./StarboardFinalMasters";
 import { frameKey, type SkyData, type SkyFrame } from "./sky";
 import { useAsiair } from "./asiair/rn/controller";
 import { COLLECT_IMAGES_HOWTO, COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "./partyContribute";
@@ -499,6 +501,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               {party?.can_reopen ? <button type="button" className="sb-button" data-testid="reopen-party" disabled={lifecycleBusy} onClick={() => void reopenParty()}>Reopen party</button> : null}
             </p>
           ) : <p>{view.title}{revision != null ? ` · v${revision}` : ""}{stale ? " · preview is stale" : ""}</p>}
+          {closed ? <StarboardFinalMasters party={party} /> : null}
         </div>
         <div className="sb-live-bar">
           <div className="sb-live-tabs" role="tablist">
@@ -592,12 +595,14 @@ export function StarboardLive({ partyId }: { partyId: string }) {
           closeSignal={lookClose}
         />
       )}
+      {tab === "dashboard" && closed ? <StarboardFinalMasters party={party} /> : null}
       {tab === "dashboard" && (
         <LiveDashboard
           view={view}
           loading={telemetry == null && !error}
           error={error}
           imageUrl={imageUrl}
+          darkSkyUrl={darkSkyLiveUrl("", stackId, telemetry?.preview?.version, party?.stack?.preview_url)}
           live={live && !closed}
           closed={closed}
           width={box.w}

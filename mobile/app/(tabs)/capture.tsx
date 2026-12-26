@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, getServer, setServer, uploadFits } from "../../src/api";
+import { useEcosystemLabels } from "../../src/useEcosystem";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 
@@ -11,6 +12,7 @@ type Item = { name: string; state: string; detail: string };
 
 function Capture() {
   const router = useRouter();
+  const gear = useEcosystemLabels();
   const [server, setServerValue] = useState("");
   const [host, setHost] = useState("");
   const [items, setItems] = useState<Item[]>([]);
@@ -49,7 +51,11 @@ function Capture() {
   }
 
   async function importFits() {
-    const picked = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    const picked = await DocumentPicker.getDocumentAsync({
+      multiple: true,
+      copyToCacheDirectory: true,
+      type: ["image/fits", "image/tiff", "application/octet-stream", "*/*"],
+    });
     if (picked.canceled) return;
     for (const asset of picked.assets) {
       // Native: read the picked file from disk (Expo's fetch does not read file:// URIs). Web: a blob: URL.
@@ -60,7 +66,7 @@ function Capture() {
 
   async function connectShare() {
     if (Platform.OS === "web") {
-      setMessage("This browser cannot open SMB on the ASIAIR. Import FITS below, or use the iOS/Android dev build. Nothing writes to the ASIAIR.");
+      setMessage("This browser cannot open SMB on the ASIAIR. Import a light frame below, or use the iOS/Android dev build. Nothing writes to the ASIAIR.");
       return;
     }
     // Dev build: join the ASIAIR Wi-Fi, find it, list and copy subs over SMB (read-only).
@@ -70,15 +76,16 @@ function Capture() {
   return (
     <ScrollView style={styles.screen}>
       <Text style={styles.title}>Capture</Text>
-      <Text style={styles.muted}>Calibrated lights only. The ASIAIR is read-only: this phone copies, it never deletes.</Text>
+      <Text style={styles.muted}>Calibrated lights only. {gear.setup_prompt}</Text>
       <Text style={styles.label}>StackTogether server</Text>
       <TextInput style={styles.input} autoCapitalize="none" value={server} onChangeText={setServerValue} />
       <Pressable style={styles.ghost} onPress={rememberServer}><Text style={styles.ghostText}>Save server</Text></Pressable>
-      <Text style={styles.label}>ASIAIR address</Text>
-      <TextInput style={styles.input} autoCapitalize="none" placeholder="192.168.1.40" placeholderTextColor={colors.muted} value={host} onChangeText={setHost} />
-      <Text style={styles.muted}>Optional. Leave blank on the ASIAIR hotspot; the app finds it and its storage (EMMC, USB) by itself.</Text>
-      <Pressable style={styles.button} onPress={connectShare}><Text style={styles.buttonText}>Connect to ASIAIR</Text></Pressable>
-      <Pressable style={styles.ghost} onPress={importFits}><Text style={styles.ghostText}>Import FITS</Text></Pressable>
+      <Text style={styles.label}>{gear.short} address</Text>
+      <TextInput style={styles.input} autoCapitalize="none" placeholder="Device name or address" placeholderTextColor={colors.muted} value={host} onChangeText={setHost} />
+      <Text style={styles.muted}>{gear.adapter === "folder" ? `Optional. ${gear.setup_prompt}` : `Optional. Leave blank on the ${gear.short} hotspot; the app finds it and its storage by itself.`}</Text>
+      <Pressable style={styles.button} onPress={connectShare}><Text style={styles.buttonText}>{gear.connect}</Text></Pressable>
+      <Pressable style={styles.ghost} onPress={importFits}><Text style={styles.ghostText}>Import light frames</Text></Pressable>
+      <Text style={styles.muted}>Accepts .fit, .fits, .fts, .xisf, and 16-bit .tif/.tiff lights.</Text>
       {queue.length > 0 ? <Pressable style={styles.ghost} onPress={retry}><Text style={styles.ghostText}>Retry {queue.length} buffered</Text></Pressable> : null}
       {message ? <Text style={styles.note}>{message}</Text> : null}
       {items.map((item, index) => (

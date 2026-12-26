@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from host.asiair.fits import FitsHeader, parse_fits_header
@@ -44,6 +45,14 @@ def _light_vs_calibration(left: str, right: str) -> bool:
     return (left == "light") != (right == "light")
 
 
+def _xisf_imagetyp(header: bytes) -> str | None:
+    text = header.decode("latin-1", "replace")
+    match = re.search(r'name=["\']IMAGETYP["\'][^>]*value=["\']([^"\']+)["\']', text, re.I)
+    if not match:
+        match = re.search(r'value=["\']([^"\']+)["\'][^>]*name=["\']IMAGETYP["\']', text, re.I)
+    return match.group(1).strip().strip("'") if match else None
+
+
 def identify(path: str, header: bytes | None) -> Identified:
     """Decide the frame type of one share-relative path.
 
@@ -60,6 +69,8 @@ def identify(path: str, header: bytes | None) -> Identified:
             header_kind = _header_type(parsed.cards)
         except ValueError:
             header_kind = None
+        if header_kind is None and header.startswith(b"XISF0100"):
+            header_kind = _header_type({"IMAGETYP": _xisf_imagetyp(header)})
     if header_kind == "skip":
         return Identified(frame_type=None, conflict=False, header="skip", fallback=fallback)
     if header_kind is not None:

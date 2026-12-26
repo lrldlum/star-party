@@ -13,8 +13,10 @@ import { DownloadAllSheet, type DlMember } from "../../src/DownloadAllSheet";
 import {
   askForFlatsText, calBadges, membersBuilding, excludeLines, memberChannel, stars, subPointsLine, uncalibratedBanner, type GroupInfo, type MemberRow,
 } from "../../src/partyFeatures";
+import { formatStackWeightPct } from "../../src/stackWeight";
 import { RigAvatar } from "../../src/RigAvatar";
 import { SubDetails } from "../../src/SubDetails";
+import { skyBrightnessLabel } from "../../src/skyBrightness";
 import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
@@ -133,6 +135,7 @@ export default function PartyMasters() {
         <View style={{ flex: 1, minWidth: 0, opacity: out ? 0.55 : 1 }}>
           <Text style={st.mName} numberOfLines={1}>{m.name} <Text style={st.mMeta}>{m.subs} subs · {Math.round(m.minutes)} min</Text></Text>
           <Text style={st.mRig} numberOfLines={1}>{out ? "Excluded from group" : [rig?.camera, rig?.telescope].filter(Boolean).join(" · ")}</Text>
+          {skyBrightnessLabel(m.sky) ? <Text style={st.mRig} testID={`m-sky-${m.member}`}>{skyBrightnessLabel(m.sky)}</Text> : null}
           <View style={st.badges}>
             {calBadges(m.calibration).map((b) => <Text key={b.label} style={[st.badge, b.tone === "ok" ? st.ok : b.tone === "warn" ? st.warn : st.muted]}>{b.tone === "warn" ? "⚠ " : ""}{b.label}</Text>)}
           </View>
@@ -206,11 +209,12 @@ export default function PartyMasters() {
                       <Text style={st.subTitle}>Sub #{subs.length - i > 0 ? s.index ?? i + 1 : i + 1} <Text style={st.subTime}>{time(s.time ?? s.received_at)}</Text></Text>
                       <Text style={st.subPts}>{subPointsLine(s).replace(/= (\d+) pts$/, "= ")}<Text style={{ color: colors.pri, fontFamily: font.b }}>{Math.round(s.points)} pts</Text></Text>
                     </View>
+                    <Text style={st.weightPill} testID={`sub-stack-weight-${i}`}>Stack weight {formatStackWeightPct(s)}</Text>
                     <Icon name={open === s.id ? "chevu" : "chev"} size={14} color={colors.ink3} />
                   </Pressable>
                   {open === s.id ? (
                     <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
-                      <SubDetails sub={{ exptime_s: s.exptime_s ?? Math.round((s.minutes ?? 0) * 60), filter: s.filter ?? null, gain: s.gain, temp_c: s.temp_c, fwhm_px: s.fwhm_px, fwhm_as: s.fwhm_as, star_count: s.star_count, calibrated: s.calibrated ?? [], offset: s.offset }} />
+                      <SubDetails sub={{ exptime_s: s.exptime_s ?? Math.round((s.minutes ?? 0) * 60), filter: s.filter ?? null, gain: s.gain, temp_c: s.temp_c, fwhm_px: s.fwhm_px, fwhm_as: s.fwhm_as, star_count: s.star_count, calibrated: s.calibrated ?? [], offset: s.offset, stack_weight_pct: s.stack_weight_pct, weight_breakdown: s.weight_breakdown }} />
                     </View>
                   ) : null}
                 </View>
@@ -322,6 +326,7 @@ const st = StyleSheet.create({
   subTitle: { color: colors.ink, fontFamily: font.b, fontSize: 14.5 },
   subTime: { color: colors.ink3, fontFamily: font.r, fontSize: 12.5 },
   subPts: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, marginTop: 1 },
+  weightPill: { color: colors.pri, fontFamily: font.sb, fontSize: 11, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, overflow: "hidden" },
   warnCard: { marginTop: 12, borderRadius: 16, borderWidth: 1, borderColor: "rgba(246,203,98,0.5)", backgroundColor: colors.warnBg, padding: 12, gap: 4 },
   warnTitle: { color: colors.ink, fontFamily: font.b, fontSize: 14.5, flex: 1 },
   warnBody: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, lineHeight: 17 },

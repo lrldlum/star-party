@@ -33,6 +33,8 @@ class User(Base):
     sqm_device: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
     bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Imaging ecosystem chosen during onboarding (asiair, nina, ...). Null until setup.
+    ecosystem_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -256,6 +258,11 @@ class Party(Base):
     failover_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
     replica_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     replica_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # pc: Windows/GPU host, larger parties, full-resolution raw stacking.
+    # mobile_2p: phone-hosted 2-person session, preview-resolution stacking.
+    host_mode: Mapped[str] = mapped_column(String(16), default="pc", server_default="pc")
+    # Hard member cap. Null on PC parties (capacity is max_rigs). 2 on mobile_2p.
+    max_members: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Nomination(Base):

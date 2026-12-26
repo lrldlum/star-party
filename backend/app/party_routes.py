@@ -79,6 +79,7 @@ class CreatePartyBody(BaseModel):
     max_spectators: int | None = Field(default=None, ge=0, le=500)
     waitlist_enabled: bool | None = None
     cohost_can_approve: bool | None = None
+    host_mode: str | None = None  # pc | mobile_2p
 
 
 class PatchPartyBody(BaseModel):
@@ -272,15 +273,26 @@ async def target_from_header(file: UploadFile = File(...)):
     from .pipeline import targets
 
     raw = await file.read(2_000_000)
-    if not raw.startswith(b"SIMPLE"):
-        raise HTTPException(status_code=400, detail="That file is not a FITS header.")
-    if len(raw) % 2880:
-        raw += b" " * (2880 - len(raw) % 2880)
+    from .engine.frameio import frame_kind, load_frame
+    kind = frame_kind(raw[:16])
+    if kind is None:
+        raise HTTPException(status_code=400, detail="That file is not a FITS, XISF, or TIFF header.")
     try:
-        header = fits.Header.fromstring(raw)
-        info = describe(header)
+        if kind == "fits":
+            padded = raw if len(raw) % 2880 == 0 else raw + b" " * (2880 - len(raw) % 2880)
+            header = fits.Header.fromstring(padded)
+            info = describe(header)
+        else:
+            rest = await file.read(128 * 1024 * 1024)
+            raw = raw + rest
+            import tempfile
+            suffix = ".xisf" if kind == "xisf" else ".tif"
+            with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+                tmp.write(raw)
+                tmp.flush()
+                _image, header, info = load_frame(tmp.name)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="Could not read a RA and Dec from that FITS header.") from exc
+        raise HTTPException(status_code=400, detail="Could not read a RA and Dec from that light-frame header.") from exc
     ra, dec = info.ra, info.dec
     if ra is None or dec is None:
         try:
@@ -342,7 +354,8 @@ def create_new_party(body: CreatePartyBody, request: Request):
         try:
             party = create_party(db, viewer, spec, voting=body.voting, vote_hours=body.vote_hours, name=body.name,
                                  tz_offset_min=body.tz_offset_min, access=_access_fields(body) or None,
-                                 discovery_radius_miles=body.discovery_radius_miles, reference_fov=field)
+                                 discovery_radius_miles=body.discovery_radius_miles, reference_fov=field,
+                                 host_mode=body.host_mode)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {**party_payload(db, party, viewer), "is_member": True}
@@ -1118,6 +1131,12 @@ def review_join(party_id: int, user_id: int, body: ReviewBody, request: Request)
         # A pending contributor is not imaging yet, so capacity counts the people already in.
         if role in IMAGING_ROLES and imaging_count(db, party) >= capacity_of(party):
             raise HTTPException(status_code=409, detail=f"This party is at capacity ({capacity_of(party)} imaging rigs).")
+        from .mobile_host import assert_member_slot
+
+        try:
+            assert_member_slot(db, party, already_active=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         member.role = role
         member.join_status = "active"
         member.left_at = None

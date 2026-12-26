@@ -64,14 +64,23 @@ def wait_until_stable(stat_fn, peek_fn, *, polls: int, interval_s: float, max_wa
             return Deferred("still being written")
         if clock.sleep(interval_s):
             return Deferred("stopped")
-    if previous is None or previous.size <= 0 or previous.size % FITS_BLOCK != 0:
+    if previous is None or previous.size <= 0:
         return Deferred("still being written")
     try:
         header = peek_fn()
-        parsed = parse_fits_header(header)
-        promised = expected_fits_size(parsed)
     except Exception:
-        promised = None
+        header = b""
+    magic = bytes(header or b"")
+    xisf_or_tiff = magic.startswith(b"XISF0100") or magic[:4] in (b"II*\x00", b"MM\x00*")
+    if not xisf_or_tiff and previous.size % FITS_BLOCK != 0:
+        return Deferred("still being written")
+    promised = None
+    if not xisf_or_tiff:
+        try:
+            parsed = parse_fits_header(header)
+            promised = expected_fits_size(parsed)
+        except Exception:
+            promised = None
     # A short file is still being written even when the last polls agreed.
     # Size may be larger than the header (padding); it may not be smaller.
     if promised is not None and previous.size < promised:

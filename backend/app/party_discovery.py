@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from .models import Party, PartyMember, Rig, Target, User
 from .party_access import is_active_member, listed, terms_payload
+from .mobile_host import party_mode_fields
 from .party_logic import member_count, party_name, party_stack_summary, party_target_label
 from .party_score import fov_overlap
 from .rigs import computed
@@ -88,6 +89,7 @@ def join_summary(db, party: Party, viewer, membership: PartyMember | None) -> di
         "my_role": "host" if host else membership.role if status == "active" and membership else None,
         "viewer_signed_in": viewer is not None,
         "discovery_radius_miles": party.discovery_radius_miles,
+        **party_mode_fields(party),
     }
 
 
