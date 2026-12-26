@@ -62,7 +62,7 @@ export function LiveDashboard({
   failoverBanner, canManageCohost, onPromote, onDemote,
   plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage,
   targetBlurb, liveExplainer = LIVE_STACK_EXPLAINER, scores,
-  partyId, pinRole, canModeratePins,
+  partyId, pinRole, canModeratePins, onWalkupQr,
 }: {
   view: DashboardView;
   loading: boolean;
@@ -105,6 +105,7 @@ export function LiveDashboard({
   partyId?: string;
   pinRole?: string | null;
   canModeratePins?: boolean;
+  onWalkupQr?: () => void;
 }) {
   const layout = dashboardLayout(width, chatOpen);
   const dockChat = layout.chat === "dock";
@@ -128,6 +129,7 @@ export function LiveDashboard({
             <h2 data-testid="dash-target">{loading ? "Loading the live session." : view.title}</h2>
             <p>{loading ? "Loading session stats." : `${plainLanguage ? uiLabel("collaborativeSession", true) : "Collaborative Session"} · ${view.activeCount} Active ${view.activeCount === 1 ? "Rig" : "Rigs"} · ${participants} ${participants === 1 ? "Participant" : "Participants"}`}</p>
             {calibration ? <details className="sb-party-cal-fold" data-testid="party-calibration-fold"><summary>Party calibration</summary>{calibration}</details> : null}
+            {onWalkupQr ? <button type="button" className="sb-button" data-testid="walkup-qr-open" onClick={onWalkupQr}>Walk-up QR</button> : null}
             {targetBlurb ? (
               <div className="sb-spectator-guide" data-testid="spectator-guide">
                 {showPlainToggle ? (
@@ -239,7 +241,13 @@ export function LiveDashboard({
         </details>
         <details className="sb-concept-pop">
           <summary aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
-          <div data-testid="live-more-menu">
+          <div data-testid="live-more-menu" onClick={(event) => {
+            const el = event.target as HTMLElement | null;
+            if (el && el.closest("button, a, [role=button]")) {
+              const details = event.currentTarget.closest("details");
+              if (details) details.open = false;
+            }
+          }}>
             <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
             {more}
           </div>
