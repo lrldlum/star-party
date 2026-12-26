@@ -152,7 +152,7 @@ function PhoneSettings() {
                 testID="settings-night-mode"
                 value={night}
                 onValueChange={(next) => { applyNight(next); setNight(next); }}
-                trackColor={{ false: colors.line, true: colors.pri }}
+                trackColor={{ false: colors.line, true: "#F2A65E" }}
                 accessibilityRole="switch"
                 accessibilityLabel="Red night mode"
                 accessibilityState={{ checked: night }}
@@ -193,19 +193,19 @@ function PhoneSettings() {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "transparent" },
-  content: { padding: 16, paddingBottom: 48, width: "100%", maxWidth: "100%" },
-  title: { color: colors.ink, fontSize: 28, fontFamily: font.b, textAlign: "left" },
+  content: { padding: 20, paddingBottom: 48, width: "100%", maxWidth: "100%" },
+  title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", textAlign: "left" },
   lead: { color: colors.muted, fontFamily: font.r, marginTop: 6, marginBottom: 8, lineHeight: 20 },
-  card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 16, marginTop: 12, width: "100%" },
-  kicker: { color: colors.pri, fontFamily: font.b, fontSize: 11, letterSpacing: 1, marginBottom: 8 },
+  card: { backgroundColor: "rgba(255,255,255,0.045)", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.06)", padding: 16, marginTop: 12, width: "100%" },
+  kicker: { color: "rgba(255,255,255,0.42)", fontFamily: font.sb, fontSize: 11, fontWeight: "600", letterSpacing: 0.6, marginBottom: 8, textTransform: "uppercase" },
   name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
   muted: { color: colors.muted, fontFamily: font.r, marginTop: 6, lineHeight: 20 },
   label: { color: colors.ink3, fontFamily: font.b, fontSize: 12, marginTop: 12, marginBottom: 6, letterSpacing: 0.4 },
-  input: { backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, minHeight: 44, fontFamily: font.r, fontSize: 16 },
-  button: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.line2, alignItems: "center", justifyContent: "center", marginTop: 10, paddingHorizontal: 14 },
-  buttonText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
-  primary: { minHeight: 44, borderRadius: 12, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", marginTop: 12 },
-  primaryText: { color: colors.priInk, fontFamily: font.b, fontSize: 15 },
+  input: { backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 12, minHeight: 44, fontFamily: font.r, fontSize: 16 },
+  button: { minHeight: 44, alignItems: "flex-start", justifyContent: "center", marginTop: 4, paddingHorizontal: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hair },
+  buttonText: { color: colors.ink, fontFamily: font.sb, fontSize: 16 },
+  primary: { height: 32, borderRadius: 16, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", marginTop: 12, alignSelf: "flex-start", paddingHorizontal: 16 },
+  primaryText: { color: colors.priInk, fontFamily: font.b, fontSize: 14 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4 },
   switchHit: { minWidth: 44, minHeight: 28, alignItems: "center", justifyContent: "center" },
   advanced: { minHeight: 44, marginTop: 16, alignItems: "flex-start", justifyContent: "center" },

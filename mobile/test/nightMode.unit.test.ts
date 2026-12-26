@@ -55,13 +55,13 @@ test("canvas colour inspect preference persists independently of night mode", ()
   assert.equal(canvasIsRedTinted(false, true), false);
 });
 
-test("night tokens are a pure red/black palette and day tokens stay Wave 2 / STARLINKED", () => {
+test("night tokens are a pure red/black palette and day tokens stay Apple Music observatory", () => {
   assert.equal(nightTokensAreTrueRed(), true);
   assert.equal(tokensFor(false), DAY_TOKENS);
   assert.equal(tokensFor(true), NIGHT_TOKENS);
-  assert.equal(DAY_TOKENS.bg, "#080C16");
-  assert.equal(DAY_TOKENS.pri, "#644DC4");
-  assert.equal(DAY_TOKENS.ink, "#F4F6FB");
+  assert.equal(DAY_TOKENS.bg, "#101216");
+  assert.equal(DAY_TOKENS.pri, "#F2A65E");
+  assert.equal(DAY_TOKENS.ink, "#F5F5F7");
   assert.equal(STARBOARD_DAY.bg, "#07111B");
   assert.equal(STARBOARD_DAY.primary, "#22D3D8");
   assert.equal(NIGHT_TOKENS.bg, "#000000");
@@ -84,7 +84,7 @@ test("applyNightPalette switches live theme tokens and restores the day snapshot
   assert.equal(colors.bg, dayBg);
   assert.equal(colors.pri, dayPri);
   assert.equal(colors.ink, dayInk);
-  assert.equal(colors.bg, "#080C16");
+  assert.equal(colors.bg, "#101216");
 });
 
 test("CSS html.night class and RN theme class follow the preference", () => {

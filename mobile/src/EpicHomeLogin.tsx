@@ -82,6 +82,20 @@ function ensureStarboardCss() {
     link.rel = "stylesheet";
     link.href = "/static/starboard/starboard.css";
     doc.head.appendChild(link);
+    if (!isDesktopHostShell() && !doc.getElementById("starparty-phone-apple-css")) {
+      const style = doc.createElement("style");
+      style.id = "starparty-phone-apple-css";
+      style.textContent = [
+        "html,body{background:#101216!important;color:#F5F5F7!important}",
+        ".sb-primary,.sb-button.sb-primary{background:#F2A65E!important;color:#1a1208!important;border-radius:16px!important;min-height:32px!important;height:32px!important}",
+        ".sb-button{border-radius:16px!important}",
+        "[data-testid=auth-tab-signin].is-on,[data-testid=auth-tab-signup].is-on{background:#F2A65E!important;color:#1a1208!important;border-radius:14px!important}",
+        "[data-testid=login-forgot],.sb-browse{color:#F2A65E!important}",
+        "input,textarea{background:#181A1F!important;border-color:rgba(255,255,255,0.09)!important;color:#F5F5F7!important}",
+        "a{color:#F2A65E!important}",
+      ].join("");
+      doc.head.appendChild(style);
+    }
   } catch {
     /* native */
   }
@@ -316,14 +330,14 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
                 <Text style={styles.label}>Confirm password</Text>
                 <TextInput value={confirm} onChangeText={setConfirm} secureTextEntry={!visible} placeholder="Confirm password" placeholderTextColor="#7F8EA6" style={styles.input} testID="signup-confirm" onSubmitEditing={submit} />
                 <View style={styles.consentRow}>
-                  <Switch value={consent} onValueChange={setConsent} trackColor={{ true: "#22D3D8", false: "#1E2A3D" }} testID="signup-consent" />
+                  <Switch value={consent} onValueChange={setConsent} trackColor={{ true: "#F2A65E", false: "#1C1F26" }} testID="signup-consent" />
                   <Text style={styles.help}>I agree that masters built from my subs can be shared with the other contributors and shown publicly.</Text>
                 </View>
               </>
             )}
             {error ? <Text style={styles.error} testID={mode === "signup" ? "signup-error" : "login-error"}>{error}</Text> : null}
             <Pressable onPress={submit} disabled={busy} style={[styles.primary, busy && { opacity: 0.6 }]} testID={mode === "signup" ? "signup-submit" : "login-submit"}>
-              {busy ? <ActivityIndicator color="#07111B" /> : <Text style={styles.primaryText}>{mode === "signup" ? "Create account" : "Sign in"}</Text>}
+              {busy ? <ActivityIndicator color="#1a1208" /> : <Text style={styles.primaryText}>{mode === "signup" ? "Create account" : "Sign in"}</Text>}
             </Pressable>
             <ServerRow {...srv} />
           </View>
@@ -450,10 +464,10 @@ function WebEpic(props: {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#07111B" },
-  starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#04080E" },
-  nebula: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(7,17,27,0.22)" },
-  heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(4,8,14,0.18)" },
+  screen: { flex: 1, backgroundColor: "#101216" },
+  starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#03060a" },
+  nebula: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,18,22,0.22)" },
+  heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(3,6,10,0.18)" },
   heroCopy: {
     gap: 12,
     marginHorizontal: -10,
@@ -465,8 +479,8 @@ const styles = StyleSheet.create({
   nativeScroll: { paddingHorizontal: 20, paddingTop: 28, paddingBottom: 32, gap: 12 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   icon: { width: 44, height: 44, borderRadius: 12 },
-  wordmark: { color: "#F2F6FC", fontSize: 20, fontWeight: "700" },
-  headline: { color: "#F2F6FC", fontSize: 28, lineHeight: 34, fontWeight: "800", marginTop: 8 },
+  wordmark: { color: "#F5F5F7", fontSize: 20, fontWeight: "700" },
+  headline: { color: "#F5F5F7", fontSize: 28, lineHeight: 34, fontWeight: "800", marginTop: 8 },
   pitch: { color: "#E2EEF8", fontSize: 15, lineHeight: 21 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: {
@@ -480,14 +494,14 @@ const styles = StyleSheet.create({
     fontSize: 12,
     backgroundColor: "rgba(7, 13, 22, 0.76)",
   },
-  card: { marginTop: 8, padding: 16, borderRadius: 18, backgroundColor: "rgba(13,24,35,0.78)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", gap: 8 },
-  tabs: { flexDirection: "row", backgroundColor: "rgba(7,17,27,0.7)", borderRadius: 12, padding: 4, marginBottom: 8 },
-  tab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10 },
-  tabOn: { backgroundColor: "#62D6BE" },
-  tabText: { color: "#C5D0DE", fontWeight: "700" },
-  tabTextOn: { color: "#07111B" },
-  label: { color: "#F2F6FC", fontWeight: "600", marginTop: 4 },
-  input: { minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#687F98", backgroundColor: "#102330", color: "#F2F6FC", paddingHorizontal: 12, marginBottom: 4 },
+  card: { marginTop: 8, padding: 16, borderRadius: 14, backgroundColor: "rgba(24,26,31,0.86)", gap: 8 },
+  tabs: { flexDirection: "row", backgroundColor: "rgba(255,255,255,0.06)", borderRadius: 10, padding: 3, marginBottom: 8 },
+  tab: { flex: 1, minHeight: 32, alignItems: "center", justifyContent: "center", borderRadius: 8 },
+  tabOn: { backgroundColor: "rgba(255,255,255,0.12)" },
+  tabText: { color: "#A1A1A6", fontWeight: "700" },
+  tabTextOn: { color: "#F5F5F7" },
+  label: { color: "#F5F5F7", fontWeight: "600", marginTop: 4 },
+  input: { minHeight: 44, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.09)", backgroundColor: "#181A1F", color: "#F5F5F7", paddingHorizontal: 12, marginBottom: 4 },
   passwordRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   showBtn: { minHeight: 44, minWidth: 56, alignItems: "center", justifyContent: "center" },
   showText: { color: "#62D6BE", fontWeight: "700" },
@@ -495,11 +509,11 @@ const styles = StyleSheet.create({
   remember: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
   check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: "#687F98" },
   checkOn: { backgroundColor: "#62D6BE", borderColor: "#62D6BE" },
-  optionText: { color: "#F2F6FC" },
+  optionText: { color: "#F5F5F7" },
   link: { color: "#F2A65E", fontWeight: "700" },
   help: { color: "#C5D0DE", fontSize: 13, lineHeight: 18, flex: 1 },
   consentRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 6 },
   error: { color: "#FF9DA7", marginTop: 4 },
-  primary: { minHeight: 52, borderRadius: 14, backgroundColor: "#62D6BE", alignItems: "center", justifyContent: "center", marginTop: 8 },
-  primaryText: { color: "#07111B", fontWeight: "800", fontSize: 17 },
+  primary: { height: 32, borderRadius: 16, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center", marginTop: 8 },
+  primaryText: { color: "#1a1208", fontWeight: "800", fontSize: 15 },
 });

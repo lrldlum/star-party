@@ -75,7 +75,7 @@ function JoinParty() {
   }
   const num = partyNumber(code);
   return (
-    <ScrollView style={[st.screen, { flex: 1, minHeight: 0 }]} contentContainerStyle={{ padding: 16, paddingBottom: PHONE_TAB_PAD }} keyboardShouldPersistTaps="handled">
+    <ScrollView style={[st.screen, { flex: 1, minHeight: 0 }]} contentContainerStyle={{ padding: 20, paddingBottom: PHONE_TAB_PAD }} keyboardShouldPersistTaps="handled">
       <Text style={st.title} accessibilityRole="header">Discover & Join</Text>
       <Text style={st.body}>Find an imaging session or open a party by invitation.</Text>
       {chosen ? (
@@ -95,14 +95,28 @@ function JoinParty() {
           autoCapitalize="none" autoCorrect={false} testID="join-code" />
         <Pressable style={[st.go, !num && { opacity: 0.5 }]} disabled={!num} onPress={() => num && open(num)} testID="join-code-go"><Text style={st.goText}>Open</Text></Pressable>
       </View>
-      <Text style={st.section}>Open parties</Text>
+      {(list || [])[0] ? (
+        <View style={{ marginTop: 12, marginBottom: 8, padding: 8, borderRadius: 18, backgroundColor: "rgba(98,214,190,0.06)" }}>
+          <PhonePartyCard
+            party={(list || [])[0] as PartySummary}
+            mine={!!(list || [])[0].is_member}
+            variant="featured"
+            onPrimary={() => joinDirect((list || [])[0].id)}
+            onView={() => open((list || [])[0].id)}
+            testID={`joinable-${(list || [])[0].id}`}
+          />
+        </View>
+      ) : null}
+      <Text style={st.section}>Live Now</Text>
       {list === null ? <Text style={st.body}>Loading…</Text> : null}
       {list && !list.length ? <Text style={st.body}>No other party is open right now.</Text> : null}
-      {(list || []).map((p) => (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 20 }}>
+      {(list || []).slice(1).map((p) => (
         <PhonePartyCard
           key={p.id}
           party={p as PartySummary}
           mine={!!p.is_member}
+          variant="album"
           onPrimary={() => joinDirect(p.id)}
           onView={() => open(p.id)}
           onRsvp={() => {
@@ -115,6 +129,7 @@ function JoinParty() {
           testID={`joinable-${p.id}`}
         />
       ))}
+      </ScrollView>
       {error ? <Text style={st.err}>{error}</Text> : null}
     </ScrollView>
   );
@@ -126,10 +141,10 @@ const st = StyleSheet.create({
   section: { color: phone.ink, ...phoneType.section, fontFamily: font.b, marginTop: 18, marginBottom: 10 },
   body: { color: phone.body, ...phoneType.body, fontFamily: font.r },
   label: { color: phone.body, fontFamily: font.sb, fontSize: 15, marginBottom: 6, marginTop: 14 },
-  input: { fontFamily: font.r, backgroundColor: phone.surface, color: phone.ink, borderColor: phone.teal, borderWidth: 1.5, borderRadius: 12, padding: 14, fontSize: 16, minHeight: 48 },
-  go: { minWidth: 88, minHeight: 48, borderRadius: 12, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  goText: { color: phone.canvas, fontFamily: font.b, fontSize: 16 },
-  panel: { backgroundColor: phone.surface, borderRadius: 16, padding: 14, marginTop: 12, borderWidth: 1, borderColor: phone.line },
+  input: { fontFamily: font.r, backgroundColor: phone.raised, color: phone.ink, borderColor: phone.hair, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 14, fontSize: 16, minHeight: 44 },
+  go: { minWidth: 72, height: 32, borderRadius: 16, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
+  goText: { color: phone.amberInk, fontFamily: font.b, fontSize: 14 },
+  panel: { backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 14, marginTop: 12 },
   cardTitle: { color: phone.ink, fontFamily: font.b, fontSize: 18 },
   choice: { minHeight: 44, justifyContent: "center" },
   err: { fontFamily: font.r, color: "#FF8A7A", marginTop: 8, fontSize: 15 },
