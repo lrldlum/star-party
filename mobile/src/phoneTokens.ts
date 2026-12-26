@@ -1,26 +1,50 @@
-// Starboard tokens for the iPhone 1.0.3.4 wave-2 screens.
-// Desktop Starboard CSS keeps the same values; this file is phone-only.
+// CDS Sections 5–7 Apple Music observatory tokens for iPhone / Android.
+// Desktop Starboard CSS keeps its own Wave 2 teal palette; this file is phone-only.
 
 export const phone = {
-  canvas: "#07111B",
-  surface: "#102330",
-  raised: "#1A3440",
-  teal: "#22D3D8",
-  amber: "#FFB66E",
-  live: "#EF4444",
-  ink: "#F2F6FC",
-  muted: "#C5D0DE",
-  body: "#D5DEEA",
-  line: "rgba(34, 211, 216, 0.35)",
-  ready: "#3DD68C",
+  canvas: "#101216",
+  liveCanvas: "#03060a",
+  surface: "rgba(255,255,255,0.045)",
+  raised: "#1A1D24",
+  teal: "#62D6BE",
+  amber: "#F2A65E",
+  amberInk: "#1a1208",
+  live: "#FF6961",
+  liveAlt: "#FF453A",
+  ink: "#F5F5F7",
+  muted: "rgba(255,255,255,0.52)",
+  body: "#D2D2D7",
+  line: "rgba(255,255,255,0.06)",
+  hair: "rgba(255,255,255,0.06)",
+  divider: "rgba(255,255,255,0.07)",
+  frost: "rgba(20,22,28,0.82)",
+  tabHair: "rgba(255,255,255,0.12)",
+  badge: "rgba(10,12,16,0.62)",
+  hud: "rgba(16,18,24,0.52)",
+  sheet: "rgba(18,20,26,0.78)",
+  scrim: "rgba(3,6,10,0.42)",
+  section: "rgba(255,255,255,0.42)",
+  grabber: "rgba(255,255,255,0.30)",
+  ready: "#62D6BE",
+  glow: "rgba(98,214,190,0.08)",
 } as const;
 
-/** Extra scroll padding so the last control sits above PhoneTabBar. */
+export const PHONE_INSET = 20;
+export const LIVE_HUD_INSET = 16;
 export const PHONE_TAB_PAD = 96;
+export const HIT_IOS = 44;
+export const HIT_ANDROID = 48;
 
 export const phoneType = {
-  heading: { fontSize: 24, lineHeight: 30 },
-  section: { fontSize: 18, lineHeight: 24 },
-  body: { fontSize: 16, lineHeight: 22 },
+  heading: { fontSize: 28, lineHeight: 34, fontWeight: "700" as const, letterSpacing: -0.4 },
+  section: { fontSize: 11, lineHeight: 14, fontWeight: "600" as const, letterSpacing: 0.6 },
+  body: { fontSize: 15, lineHeight: 20 },
   support: { fontSize: 13, lineHeight: 18 },
 } as const;
+
+export const tabular = { fontVariant: ["tabular-nums"] as ("tabular-nums")[] };
+
+export function hitSlopFor(visual: number, platform: string): number {
+  const min = platform === "android" ? HIT_ANDROID : HIT_IOS;
+  return Math.max(0, Math.ceil((min - visual) / 2));
+}

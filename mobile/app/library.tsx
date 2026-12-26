@@ -56,7 +56,7 @@ function PhoneLibrary() {
   const empty = lib && (tab === "stacks" ? !lib.stacks.length : !lib.masters.length && !lib.target_masters.length);
   return (
     <View style={st.screen} testID="phone-library">
-    <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 16, paddingBottom: 28 }}>
+    <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 20, paddingBottom: 28 }}>
       <Text style={st.title} accessibilityRole="header">Library</Text>
       <Text style={st.body}>Finished stacks and master frames from your sessions.</Text>
       <View style={st.seg} accessibilityRole="tablist">
@@ -182,26 +182,26 @@ function LibraryCard({
 
 const st = StyleSheet.create({
   screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
-  title: { color: phone.ink, ...phoneType.heading, fontFamily: font.b, marginBottom: 6 },
+  title: { color: phone.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", marginBottom: 6 },
   section: { color: phone.ink, ...phoneType.section, fontFamily: font.b },
   body: { color: phone.body, ...phoneType.body, fontFamily: font.r },
-  seg: { flexDirection: "row", backgroundColor: phone.surface, borderRadius: 14, borderWidth: 1, borderColor: phone.line, padding: 4, marginTop: 12, marginBottom: 14 },
-  segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: phone.raised, borderWidth: 1, borderColor: phone.teal },
-  segText: { color: phone.muted, fontFamily: font.b, fontSize: 16 },
+  seg: { flexDirection: "row", backgroundColor: "rgba(255,255,255,0.06)", borderRadius: 10, padding: 3, marginTop: 12, marginBottom: 14 },
+  segBtn: { flex: 1, minHeight: 32, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  segOn: { backgroundColor: "rgba(255,255,255,0.12)" },
+  segText: { color: phone.muted, fontFamily: font.b, fontSize: 13 },
   segTextOn: { color: phone.ink },
-  empty: { backgroundColor: phone.surface, borderRadius: 16, borderWidth: 1, borderColor: phone.line, padding: 16, gap: 8, marginTop: 8 },
-  card: { backgroundColor: phone.surface, borderRadius: 16, borderWidth: 1, borderColor: phone.line, overflow: "hidden", marginBottom: 14 },
-  thumb: { height: 168, backgroundColor: phone.raised },
+  empty: { paddingVertical: 16, gap: 8, marginTop: 8 },
+  card: { flexDirection: "row", gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: phone.hair },
+  thumb: { width: 72, height: 72, borderRadius: 8, overflow: "hidden", backgroundColor: phone.liveCanvas },
   thumbImg: { width: "100%", height: "100%" },
-  cardBody: { padding: 16, gap: 6 },
-  cardTitle: { color: phone.ink, fontFamily: font.b, ...phoneType.section },
-  actions: { flexDirection: "row", gap: 10, marginTop: 8 },
-  primary: { minHeight: 48, minWidth: 96, paddingHorizontal: 16, borderRadius: 12, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
-  primaryText: { color: phone.canvas, fontFamily: font.b, fontSize: 16 },
-  secondary: { minHeight: 48, minWidth: 88, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: phone.teal, alignItems: "center", justifyContent: "center" },
-  secondaryText: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
-  err: { fontFamily: font.r, color: "#FF8A7A", marginTop: 8, fontSize: 15 },
+  cardBody: { flex: 1, gap: 3 },
+  cardTitle: { color: phone.ink, fontFamily: font.b, fontSize: 16 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 },
+  primary: { height: 28, minWidth: 64, paddingHorizontal: 12, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
+  primaryText: { color: phone.amberInk, fontFamily: font.b, fontSize: 13 },
+  secondary: { height: 26, minWidth: 52, paddingHorizontal: 10, borderRadius: 13, backgroundColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
+  secondaryText: { color: phone.ink, fontFamily: font.sb, fontSize: 12 },
+  err: { fontFamily: font.r, color: phone.live, marginTop: 8, fontSize: 15 },
 });
 
 export default function LibraryScreen() {

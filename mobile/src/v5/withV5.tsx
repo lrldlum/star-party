@@ -15,7 +15,7 @@ export function withV5<P extends object>(C: ComponentType<P>, opts: { art?: keyo
     const { night } = useNightMode();
     return (
       <View style={[st.root, { backgroundColor: night ? "#000000" : colors.bg }]}>
-        <ExpoImage source={bg[opts.art ?? "app"]} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />
+        <ExpoImage source={bg[opts.art ?? "app"]} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: night ? 0.08 : 0.22 }]} pointerEvents="none" />
         <View style={[st.body, { paddingLeft: ins.left, paddingRight: ins.right, paddingTop: opts.top ? ins.top : 0 }]} testID="v5-frame">
           <C {...props} />
         </View>

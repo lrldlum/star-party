@@ -692,12 +692,12 @@ function PhonePartyRoom() {
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
           {party.failover?.you_can_handback ? (
             <Pressable testID="handback-host" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/handback`, { method: "POST" }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: "#FFB66E", fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
+              <Text style={{ color: "#F2A65E", fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
             </Pressable>
           ) : null}
           {party.failover?.you_can_take_over ? (
             <Pressable testID="takeover-party" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: "#FFB66E", fontFamily: font.b }}>Take over as co-host</Text>
+              <Text style={{ color: "#F2A65E", fontFamily: font.b }}>Take over as co-host</Text>
             </Pressable>
           ) : null}
           {warning.show ? (
@@ -746,7 +746,7 @@ function PhonePartyRoom() {
             </>
           )}
         </ScrollView>
-        <View style={{ backgroundColor: "#07111B" }}>
+        <View style={{ backgroundColor: "#101216" }}>
           <LiveTabs tab={liveTab} onChange={setLiveTab} />
           <PhoneTabBar force />
         </View>
@@ -775,6 +775,12 @@ function PhonePartyRoom() {
           onTabChange={setLiveTab}
           chat={chat}
           rejected={stack?.frame_notices || telemetry?.rejections || []}
+          members={members}
+          subCount={stack?.accepted_count}
+          onOpenTools={openTools}
+          onOpenCalibration={() => setCalOpen(true)}
+          calibrationLine={calBarT1}
+          onShare={() => { void Share.share({ message: inviteText(party, server) }).catch(() => {}); }}
         />
       )}
       <UncalibratedHelp visible={uncalOpen} onClose={() => setUncalOpen(false)} onAdd={() => { setUncalOpen(false); setCalOpen(true); }} />
@@ -1021,7 +1027,7 @@ const styles = StyleSheet.create({
   calBarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.acc },
   calBarText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
   calBarSub: { color: "#C5D0DE", fontFamily: font.r, fontSize: 12, marginTop: 1 },
-  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, minWidth: 44, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", backgroundColor: "#102330" },
+  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32, minWidth: 44, borderRadius: 16, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hair, backgroundColor: colors.surf },
   calBtnText: { color: "#9BE7C4", fontFamily: font.b, fontSize: 13 },
   calIco: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" },
   calBadge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
@@ -1039,8 +1045,8 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
   metaText: { color: colors.ink2, fontSize: 12, lineHeight: 16, fontFamily: font.sb, flexShrink: 1 },
   moreBtn: { ...glassPill, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  chatToggle: { alignSelf: "flex-end", minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: "rgba(7,17,27,0.82)", borderWidth: 1, borderColor: "#22D3D8", alignItems: "center", justifyContent: "center" },
-  chatToggleText: { color: "#F2F6FC", fontFamily: font.sb, fontSize: 15 },
+  chatToggle: { alignSelf: "flex-end", minHeight: 32, minWidth: 44, paddingHorizontal: 14, borderRadius: 16, backgroundColor: "rgba(24,26,31,0.86)", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hair, alignItems: "center", justifyContent: "center" },
+  chatToggleText: { color: colors.ink, fontFamily: font.sb, fontSize: 13 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.line2, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8 },
   grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2, marginBottom: 10 },

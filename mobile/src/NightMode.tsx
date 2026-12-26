@@ -5,7 +5,7 @@ import {
   applyNightClass, canvasIsRedTinted, NIGHT_CSS, readCanvasColorPref, readNightPref, rnThemeProps,
   webStore, writeCanvasColorPref, writeNightPref,
 } from "./nightTheme";
-import { colors, font } from "./theme";
+import { applyNightPalette, colors, font } from "./theme";
 
 type NightState = {
   night: boolean;
@@ -92,6 +92,7 @@ export function NightModeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    applyNightPalette(night);
     applyDom(night, inspectColor);
   }, [night, inspectColor]);
 

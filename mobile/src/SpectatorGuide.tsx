@@ -34,10 +34,10 @@ export function SpectatorGuide({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: "#102330",
+    backgroundColor: "rgba(255,255,255,0.04)",
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(34,211,216,0.55)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.09)",
     padding: 12,
     gap: 8,
   },
@@ -47,10 +47,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#22D3D8",
+    borderColor: "rgba(255,255,255,0.09)",
     justifyContent: "center",
   },
-  toggleText: { color: "#22D3D8", fontFamily: font.sb, fontSize: 15 },
+  toggleText: { color: "#62D6BE", fontFamily: font.sb, fontSize: 15 },
   blurb: { color: "#F2F6FC", fontFamily: font.r, fontSize: 15, lineHeight: 21 },
   explainer: { color: "#A8B7CA", fontFamily: font.r, fontSize: 14, lineHeight: 20 },
 });

@@ -1,7 +1,10 @@
-import { Redirect, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
+import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../src/api";
 import { isDesktopHostShell } from "../src/hosting";
+import { phone, phoneType, tabular } from "../src/phoneTokens";
+import { font } from "../src/theme";
 
 type Field = {
   id: number;
@@ -14,7 +17,47 @@ type Field = {
 };
 
 export default function Fields() {
-  return isDesktopHostShell() ? <DesktopFields /> : <Redirect href="/" />;
+  return isDesktopHostShell() ? <DesktopFields /> : <PhoneFields />;
+}
+
+function PhoneFields() {
+  const [fields, setFields] = useState<Field[]>();
+  const [failed, setFailed] = useState(false);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    async function load() {
+      try {
+        const result = await api("/api/targets");
+        if (active) { setFields(result.targets); setFailed(false); }
+      } catch {
+        if (active) setFailed(true);
+      }
+    }
+    void load();
+    const timer = setInterval(load, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, []));
+
+  return (
+    <ScrollView style={st.screen} contentContainerStyle={st.content} testID="phone-fields">
+      <Text style={st.title} accessibilityRole="header">Fields</Text>
+      <Text style={st.body}>Public masters built from contributed calibrated exposures.</Text>
+      {failed ? <Text style={st.body}>Could not load public fields.</Text>
+        : !fields ? <Text style={st.body}>Looking for fields…</Text>
+        : !fields.length ? <Text style={st.body}>No fields yet. The first calibrated light opens one.</Text>
+        : fields.map((field, i) => (
+          <View key={field.id} style={[st.row, i < fields.length - 1 && st.sep]} testID={`field-${field.id}`}>
+            {field.preview_url ? <Image source={{ uri: field.preview_url }} style={st.thumb} /> : <View style={st.thumb} />}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={st.name} numberOfLines={1}>{field.name}</Text>
+              <Text style={[st.meta, tabular]}>{field.accepted_count} subs · {(field.total_exposure / 3600).toFixed(2)} h · {field.contributor_count} imagers</Text>
+              <Text style={st.meta}>{field.status}</Text>
+            </View>
+          </View>
+        ))}
+    </ScrollView>
+  );
 }
 
 function DesktopFields() {
@@ -57,3 +100,15 @@ function DesktopFields() {
     </section>
   </main>;
 }
+
+const st = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: phone.canvas },
+  content: { padding: 20, paddingBottom: 40 },
+  title: { color: phone.ink, fontFamily: font.b, fontSize: 28, lineHeight: 34, fontWeight: "700" },
+  body: { color: phone.body, fontFamily: font.r, ...phoneType.body, marginTop: 6, marginBottom: 12 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
+  sep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: phone.hair },
+  thumb: { width: 56, height: 56, borderRadius: 8, backgroundColor: phone.liveCanvas },
+  name: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
+  meta: { color: phone.muted, fontFamily: font.r, fontSize: 13, marginTop: 2 },
+});

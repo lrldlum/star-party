@@ -32,11 +32,11 @@ export function Icon({ name, size = 20, color = colors.ink2, style }: { name: Ic
 export type ScreenEdges = { top?: boolean; bottom?: boolean };
 
 /** Safe-area padding for a screen: left/right always; top only when the screen has no native header. */
-export function useScreenPadding(edges: ScreenEdges = {}, base = 16) {
+export function useScreenPadding(edges: ScreenEdges = {}, base = 20) {
   const ins = useSafeAreaInsets();
   return {
-    paddingLeft: Math.max(base, ins.left + base * 0.5),
-    paddingRight: Math.max(base, ins.right + base * 0.5),
+    paddingLeft: Math.max(base, ins.left + 8),
+    paddingRight: Math.max(base, ins.right + 8),
     paddingTop: edges.top ? ins.top + 8 : 0,
     paddingBottom: edges.bottom === false ? 0 : ins.bottom + 16,
   };
@@ -50,7 +50,7 @@ export function V5Screen({ children, art = "app", edges = {}, scroll = true, sty
   const pad = useScreenPadding(edges);
   return (
     <View style={[s.screen, style]} testID={testID}>
-      {art ? <ExpoImage source={bgArt[art]} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" /> : null}
+      {art ? <ExpoImage source={bgArt[art]} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: 0.22 }]} pointerEvents="none" /> : null}
       {scroll ? (
         <ScrollView style={s.flex} contentContainerStyle={[{ ...pad, paddingTop: pad.paddingTop + 8 }, contentStyle]} keyboardShouldPersistTaps="handled">
           {children}
@@ -63,7 +63,7 @@ export function V5Screen({ children, art = "app", edges = {}, scroll = true, sty
 }
 
 export function PrimaryButton({ title, onPress, disabled, busy, height = 56, testID, style, accessibilityLabel }: {
-  title: string; onPress?: () => void; disabled?: boolean; busy?: boolean; height?: 56 | 50 | 44; testID?: string;
+  title: string; onPress?: () => void; disabled?: boolean; busy?: boolean; height?: 56 | 50 | 44 | 32; testID?: string;
   style?: StyleProp<ViewStyle>; accessibilityLabel?: string;
 }) {
   const off = disabled || busy;
@@ -187,11 +187,11 @@ const s = StyleSheet.create({
   chip: { height: 26, borderRadius: 13, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
   chipText: { fontSize: 12, fontFamily: font.b },
   dot: { width: 6, height: 6, borderRadius: 3 },
-  live: { backgroundColor: "#B91C1C", minHeight: 22, borderRadius: 4, paddingHorizontal: 6, flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 },
+  live: { backgroundColor: "#B91C1C", minHeight: 22, borderRadius: 11, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#FFFFFF" },
   liveText: { color: "#FFFFFF", fontSize: 12, fontFamily: font.xb, letterSpacing: 0.6, lineHeight: 16 },
   listRow: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: 14 },
-  listSep: { borderBottomWidth: 1, borderBottomColor: colors.line },
+  listSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hair },
   tile: { width: 28, height: 28, borderRadius: 8, backgroundColor: colors.surf3, alignItems: "center", justifyContent: "center" },
   listLabel: { color: colors.ink, fontSize: 15, fontFamily: font.sb, flexShrink: 1 },
   listLabelFill: { flex: 1 },
