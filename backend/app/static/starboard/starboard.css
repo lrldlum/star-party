@@ -315,6 +315,16 @@ a.sb-card:hover { border-color: var(--sb-primary); }
   background: var(--sb-panel);
   min-width: 0;
 }
+.sb-host-alert {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--sb-danger);
+  border-radius: var(--sb-radius);
+  color: var(--sb-danger);
+  background: #2a1218;
+}
+.sb-host-ok { color: var(--sb-success); }
+.sb-host-ready { margin-bottom: 16px; }
 .sb-party-panel > p, .sb-party-panel > button, .sb-party-panel form > button { margin-top: 8px; }
 .sb-party-panel .sb-button + .sb-button { margin-inline-start: 8px; }
 .sb-steps {

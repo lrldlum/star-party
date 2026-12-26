@@ -12,6 +12,14 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 import pytest  # noqa: E402
 
+# Keep host party tests independent of the runner's RAM/GPU. Hardware-tier tests override this.
+os.environ.setdefault(
+    "STARPARTY_HARDWARE_JSON",
+    '{"gpu_model":"Test GPU 12GB","vram_bytes":12884901888,"ram_bytes":68719476736,'
+    '"cpu_cores":16,"free_disk_bytes":536870912000,"stack_backend_requested":"cuda",'
+    '"stack_backend_active":"cuda"}',
+)
+
 
 @pytest.fixture(autouse=True)
 def _restore_process_state():

@@ -6,7 +6,7 @@ import { bindInvites, clearInviteSecrets, refreshInvites, resetInviteList } from
 import { bindNetwork, renderNetwork, resetNetwork } from "./network.js";
 import { createGeneration, nextDelay } from "./poll.js";
 import { bindParty, loadParty, renderStacks } from "./stacks.js";
-import { renderHeader } from "./status.js";
+import { renderHeader, renderReadiness } from "./status.js";
 
 let pollTimer = 0;
 let polling = false;
@@ -206,6 +206,7 @@ function renderAll(status) {
   latest = status;
   show(byId("waiting"), false);
   renderHeader(status);
+  renderReadiness(status.readiness || {});
   const stacked = (status.stacks || []).reduce((sum, stack) => sum + (Number(stack.subs) || 0), 0);
   renderAsiair(status.asiair || {}, status.ingest || {}, stacked, Date.now());
   renderNetwork(status.network || {});

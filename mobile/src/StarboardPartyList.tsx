@@ -100,6 +100,7 @@ export function StarboardParties() {
           <p>Resume a session you are in, or join an open party.</p>
         </div>
         <div className="sb-wave2-actions">
+          <button className="sb-button sb-secondary" type="button" onClick={() => router.push("/party/host")}>I want to be a host</button>
           <button className="sb-button sb-amber" type="button" onClick={() => router.push("/party/create")}>Create a Party</button>
           <Link href="/party/join" asChild><a className="sb-button sb-secondary">Discover & Join</a></Link>
         </div>

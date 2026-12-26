@@ -5,7 +5,9 @@ import { Text } from "react-native";
 import { api } from "../../src/api";
 import { browserFileForm } from "../../src/asiair/uploadQueue";
 import { parseRaDec } from "../../src/coords";
+import { HostReadinessPanel } from "../../src/HostReadinessPanel";
 import { isDesktopHostShell } from "../../src/hosting";
+import { loadHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 import { cleanName, NAME_MAX } from "../../src/partyName";
 import { createParty, searchTargets } from "../../src/parties";
 import type { PartyVisibility, TargetCard, TargetPick } from "../../src/parties";
@@ -48,6 +50,15 @@ function CreateParty() {
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ready, setReady] = useState<HostReadiness | null>(null);
+  const [readyError, setReadyError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    loadHostReadiness()
+      .then((body) => { if (!cancelled) setReady(body); })
+      .catch((err) => { if (!cancelled) setReadyError(err instanceof Error ? err.message : "Could not check this computer."); });
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => {
     const presetRa = Number(preset.ra);
     const presetDec = Number(preset.dec);
@@ -122,6 +133,7 @@ function CreateParty() {
         join_approval: approval || visibility === "invite",
         discovery_radius_miles: selectedRadius || undefined,
         reference_rig_id: rigId ? Number(rigId) : undefined,
+        max_rigs: ready?.max_party_size,
       });
       router.replace(party.status === "voting"
         ? { pathname: "/party/vote", params: { id: String(party.id) } }
@@ -139,6 +151,8 @@ function CreateParty() {
       <li key={label} aria-current={step === index ? "step" : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
     <div className="sb-create-grid">
       <section className="sb-party-panel">
+        <h2>I want to be a host</h2>
+        <HostReadinessPanel ready={ready} error={readyError} />
         <h2 ref={heading} tabIndex={-1}>{steps[step]}</h2>
         {step === 0 && <>
           <p>Define your party and who can join.</p>
@@ -201,6 +215,7 @@ function CreateParty() {
           <dt>Voting</dt><dd>{voting ? "Open a ballot" : "Start imaging"}</dd>
           <dt>Discovery radius</dt><dd>{visibility === "public" ? radiusLabel : "Invite access"}</dd>
           <dt>Reference rig</dt><dd>{rigName || "Active rig when available"}</dd>
+          <dt>Host tier</dt><dd>{ready ? `${ready.tier_label} · up to ${ready.max_party_size} imaging members` : "Checking hardware…"}</dd>
         </dl>}
         {error && <p role="alert">{error}</p>}
       </section>
@@ -223,6 +238,7 @@ function CreateParty() {
             <dt>Participants</dt><dd>{visibilityOptions.find((item) => item.value === visibility)?.title}</dd>
             <dt>Target</dt><dd>{target.name || (target.ra !== undefined ? "Manual coordinates" : "To be selected")}</dd>
             <dt>Equipment</dt><dd>{rigName || "Active rig when available"}</dd>
+            <dt>Max party size</dt><dd>{ready ? `${ready.max_party_size} · ${ready.tier_label}` : "Checking hardware…"}</dd>
           </dl>
         </section>
       </aside>

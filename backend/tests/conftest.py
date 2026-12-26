@@ -19,6 +19,13 @@ os.environ.setdefault("RAW_DISK_MIN_FREE_GB", "0")
 os.environ.setdefault("PARTY_IDLE_SWEEP", "0")  # tests call sweep_idle_parties with their own clock
 # Shared TestClient addresses would otherwise share login/signup/pair buckets across unrelated tests.
 os.environ.setdefault("STARPARTY_AUTH_RATE_LIMIT", "0")
+# Keep party join tests independent of the runner's RAM/GPU. Hardware-tier tests override this.
+os.environ.setdefault(
+    "STARPARTY_HARDWARE_JSON",
+    '{"gpu_model":"Test GPU 12GB","vram_bytes":12884901888,"ram_bytes":68719476736,'
+    '"cpu_cores":16,"free_disk_bytes":536870912000,"stack_backend_requested":"cuda",'
+    '"stack_backend_active":"cuda"}',
+)
 
 # ---- automatic end-of-run cleanup (Justin, Nov 23 2026): no test run leaves data behind, pass or fail.
 # Everything a test writes goes under ONE session directory (DATA_DIR, STACKS_DIR unset -> DATA_DIR/stacks, TMPDIR,

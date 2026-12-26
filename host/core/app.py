@@ -546,6 +546,40 @@ def _ingest_status(asiair: dict, sink, sink_obj) -> dict:
     }
 
 
+def _readiness_payload(state: HostState) -> dict:
+    try:
+        from app.host_hardware import host_readiness
+
+        payload = host_readiness(disk_path=str(state.data_dir) if getattr(state, "data_dir", None) else None)
+    except Exception:
+        payload = {
+            "tier": "small",
+            "max_party_size": 4,
+            "gpu_fallback": {"show": False},
+            "hardware": {},
+            "requirements": {},
+        }
+    requested = state.config.get("stack_backend") or "auto"
+    active, _gpu_name = _active_backend()
+    fallback = payload.get("gpu_fallback") or {}
+    if (
+        not os.environ.get("STARPARTY_HARDWARE_JSON")
+        and requested in {"auto", "cuda", "metal"}
+        and active == "cpu"
+    ):
+        fallback = {
+            **fallback,
+            "show": True,
+            "requested": requested,
+            "active": active,
+            "title": fallback.get("title") or "GPU stacking is not active",
+            "body": fallback.get("body")
+            or "STACK_BACKEND=auto fell back to the CPU. This host is not using the GPU, so live stacking will be slower than a CUDA or Metal machine.",
+        }
+        payload["gpu_fallback"] = fallback
+    return payload
+
+
 def _status(state: HostState) -> dict:
     _reload(state)
     party = _party_view(state)
@@ -598,6 +632,7 @@ def _status(state: HostState) -> dict:
             "reason": reason,
             "max_concurrent_stacks": int(slots),
         },
+        "readiness": _readiness_payload(state),
         "storage": disk,
         "network": {
             "port": state.port,
@@ -1031,6 +1066,11 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
     def status(request: Request):
         _require_admin(state, request)
         return _status(state)
+
+    @app.get("/host/api/readiness")
+    def readiness(request: Request):
+        _require_admin(state, request)
+        return _readiness_payload(state)
 
     @app.get("/host/api/party")
     def get_party(request: Request):

@@ -310,6 +310,19 @@ def guess_target(object: str | None = None, plan: str | None = None, folder: str
     return {"suggestion": card}
 
 
+@router.get("/api/host/readiness")
+def host_readiness(request: Request):
+    """Hardware probe, GPU fallback alert, and the hardware-tiered party size cap."""
+    db = session()
+    try:
+        _viewer(db, request, required=True)
+    finally:
+        db.close()
+    from .host_hardware import host_readiness as probe
+
+    return probe()
+
+
 @router.post("/api/parties")
 def create_new_party(body: CreatePartyBody, request: Request):
     db = session()
