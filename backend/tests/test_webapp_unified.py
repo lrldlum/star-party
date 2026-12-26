@@ -165,10 +165,10 @@ def test_starboard_brand_uses_app_icon():
 
 
 def test_desktop_starboard_has_no_violet_secondary_accent():
-    """QA D1: the Join a Party card and icons use the Starboard cyan, not the STARLINKED violet."""
+    """QA D1: the Join a Party card and icons use the Starboard teal, not the STARLINKED violet."""
     from pathlib import Path
 
     css = (Path(__file__).resolve().parents[1] / "app/static/starboard/starboard.css").read_text()
     day = css.split("--sb-secondary:", 1)[1].split(";", 1)[0].strip()
-    assert day.lower().startswith("#22d3d8")
+    assert day.lower().startswith("#62d6be")
     assert "8b79f6" not in css.lower()

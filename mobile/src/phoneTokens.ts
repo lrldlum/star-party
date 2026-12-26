@@ -2,17 +2,17 @@
 // Desktop Starboard CSS keeps the same values; this file is phone-only.
 
 export const phone = {
-  canvas: "#07111B",
-  surface: "#102330",
-  raised: "#1A3440",
-  teal: "#22D3D8",
-  amber: "#FFB66E",
-  live: "#EF4444",
-  ink: "#F2F6FC",
-  muted: "#C5D0DE",
-  body: "#D5DEEA",
-  line: "rgba(34, 211, 216, 0.35)",
-  ready: "#3DD68C",
+  canvas: "#101216",
+  surface: "rgba(255,255,255,.06)",
+  raised: "rgba(255,255,255,.10)",
+  teal: "#62D6BE",
+  amber: "#F2A65E",
+  live: "#FF453A",
+  ink: "#F5F5F7",
+  muted: "#A1A1A6",
+  body: "#D1D1D6",
+  line: "rgba(255,255,255,.09)",
+  ready: "#62D6BE",
 } as const;
 
 /** Extra scroll padding so the last control sits above PhoneTabBar. */

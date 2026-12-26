@@ -48,11 +48,13 @@ function DesktopFields() {
         : failed ? <p role="status">Could not load public fields.</p>
         : !fields ? <p role="status">Looking for fields…</p>
         : !fields.length ? <p role="status">No fields yet. The first calibrated light opens one.</p>
-        : <div className="sb-cards">{fields.map((field) => <a className="sb-card" href={`/fields/${field.id}`} key={field.id}>
-          {field.preview_url && <img src={field.preview_url} alt="" />}
-          <div><strong>{field.name}</strong></div>
-          <p>{field.accepted_count} subs · {(field.total_exposure / 3600).toFixed(2)} h · {field.contributor_count} imagers</p>
-          <p>{field.status}</p>
+        : <div className="sb-field-rows">{fields.map((field) => <a className="sb-field-row" href={`/fields/${field.id}`} key={field.id}>
+          {field.preview_url ? <img src={field.preview_url} alt="" /> : <span className="sb-field-tile" aria-hidden="true" />}
+          <div>
+            <strong>{field.name}</strong>
+            <p>{field.accepted_count} subs · {(field.total_exposure / 3600).toFixed(2)} h · {field.contributor_count} imagers</p>
+          </div>
+          <span className="sb-field-badge">{field.status}</span>
         </a>)}</div>}
     </section>
   </main>;

@@ -62,8 +62,8 @@ test("night tokens are a pure red/black palette and day tokens stay Wave 2 / STA
   assert.equal(DAY_TOKENS.bg, "#080C16");
   assert.equal(DAY_TOKENS.pri, "#644DC4");
   assert.equal(DAY_TOKENS.ink, "#F4F6FB");
-  assert.equal(STARBOARD_DAY.bg, "#07111B");
-  assert.equal(STARBOARD_DAY.primary, "#22D3D8");
+  assert.equal(STARBOARD_DAY.bg, "#101216");
+  assert.equal(STARBOARD_DAY.primary, "#F2A65E");
   assert.equal(NIGHT_TOKENS.bg, "#000000");
   assert.equal(NIGHT_TOKENS.ink, "#FF0000");
   assert.equal(NIGHT_TOKENS.priInk, "#140000");
@@ -112,9 +112,9 @@ test("night CSS keeps a red multiply overlay and lets the live canvas lift out f
   assert.match(NIGHT_CSS, /mix-blend-mode:multiply/);
   assert.match(NIGHT_CSS, /html\.night\.canvas-color \[data-testid=live-preview\]/);
   const css = fs.readFileSync(path.join(ROOT, "backend/app/static/starboard/starboard.css"), "utf8");
-  assert.match(css, /:root \{\n  --sb-bg: #07111B;/);
+  assert.match(css, /:root \{\n  --sb-bg: #101216;/);
   assert.match(NIGHT_CSS, /html\.night\.canvas-color::after\{display:none\}/);
-  assert.match(css, /--sb-primary: #22D3D8;/);
+  assert.match(css, /--sb-primary: #F2A65E;/);
   assert.match(css, /html\.night \{/);
   assert.match(css, /html\.night\.canvas-color body \{ filter: none; \}/);
   const layout = fs.readFileSync(path.join(HERE, "../app/_layout.tsx"), "utf8");

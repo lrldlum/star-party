@@ -19,16 +19,28 @@ export const colors = {
   // legacy aliases (keep until every file is migrated)
   card: "#101827", muted: "#A3B2C8", amber: "#644DC4", amberInk: "#FFFFFF", teal: "#3D8273", rose: "#FF8A7A",
 };
-// QA L1: inside the Windows desktop Starboard shell (the page carries <meta name="starparty-desktop">), the
-// primary accent is the Starboard cyan from design/starboard/approved.png, not the STARLINKED violet.
-// The iPhone app and the plain web page keep the violet palette.
-export const STARBOARD_CYAN = "#21DCE8";
+// QA L1: web and the desktop Starboard shell use the Apple Music amber, not the STARLINKED violet.
+// Native iPhone/Android keep the existing palette for the parallel mobile restyle.
+export const STARBOARD_CYAN = "#F2A65E";
 export function isDesktopStarboard(doc: { querySelector?: (s: string) => unknown } | undefined =
   typeof document !== "undefined" ? (document as any) : undefined): boolean {
   try { return !!doc?.querySelector?.('meta[name="starparty-desktop"]'); } catch { return false; }
 }
-if (isDesktopStarboard()) {
-  Object.assign(colors, { pri: STARBOARD_CYAN, pri2: "#8BEFF5", priInk: "#080F1C", surf3: "#123A44", amber: STARBOARD_CYAN, amberInk: "#080F1C" });
+function isWebDocument(): boolean {
+  try { return typeof document !== "undefined"; } catch { return false; }
+}
+if (isDesktopStarboard() || isWebDocument()) {
+  Object.assign(colors, {
+    bg: "#101216", bg2: "#181A1F", surf: "rgba(255,255,255,0.06)", surf2: "rgba(255,255,255,0.08)",
+    line: "rgba(255,255,255,0.09)", line2: "rgba(255,255,255,0.12)",
+    ink: "#F5F5F7", ink2: "#A1A1A6", ink3: "#8E8E93",
+    pri: STARBOARD_CYAN, pri2: "#FFC184", priInk: "#1a1208",
+    acc: "#62D6BE", accBg: "rgba(98,214,190,0.12)",
+    amber: STARBOARD_CYAN, amberInk: "#1a1208", teal: "#62D6BE",
+    card: "rgba(255,255,255,0.06)", muted: "#A1A1A6",
+    glass: "rgba(24,26,31,0.78)", glass2: "rgba(20,22,28,0.72)",
+    live: "#FF453A",
+  });
 }
 const DAY_SNAPSHOT = { ...colors };
 export const radii = { chip: 13, field: 14, card: 16, cardLg: 18, partyCard: 22, sheet: 22, pill: 999, btn56: 28, btn50: 25, btn34: 17, hud: 14, thumb: 12 };

@@ -119,7 +119,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.muted}>{label}</Text></View>;
 }
 
-const T = { canvas: "#07111B", surface: "#102330", teal: "#22D3D8", amber: "#FFB66E", live: "#EF4444", ink: "#F2F6FC", muted: "#A8B7CA" };
+const T = { canvas: "#101216", surface: "rgba(255,255,255,.06)", teal: "#62D6BE", amber: "#F2A65E", live: "#FF453A", ink: "#F5F5F7", muted: "#A1A1A6" };
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: T.canvas, padding: 16 },
