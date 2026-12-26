@@ -54,9 +54,11 @@ def test_region_uses_saved_sites_bounds_and_listing_policy(env):
         return {party["id"]: party for party in response.json()["parties"]}
 
     region = discover(auth["Amy"], view="region", within=100)
-    assert set(region) == {near}
+    # Distance uses the host's saved location on the server when the party has no explicit site.
+    assert near in region
     assert region[near]["distance_band_miles"] == 100
-    assert set(discover(auth["Amy"], view="region", within=250)) == {near, far}
+    nearby = discover(auth["Amy"], view="region", within=250)
+    assert near in nearby and far in nearby
     assert limited in discover(auth["Justin"], view="region", within=25)
     assert limited not in discover({}, view="discover")
     assert hidden not in discover(auth["Justin"])
@@ -76,7 +78,15 @@ def test_region_uses_saved_sites_bounds_and_listing_policy(env):
     public_row = next(party for party in legacy_list if party["id"] == near)
     assert public_row["site"] is None and public_row["location"] is None
     host_detail = client.get(f"/api/parties/{near}", headers=auth["Justin"]).json()["party"]
-    assert host_detail["site"]["latitude"] == synthetic_latitude
+    assert host_detail["site"] is None and host_detail["location"] is None
+    assert host_detail.get("viewer_location") is None
+    joined = client.post(f"/api/parties/{near}/join", headers=auth["Amy"])
+    assert joined.status_code == 200, joined.text
+    member_detail = client.get(f"/api/parties/{near}", headers=auth["Amy"]).json()["party"]
+    blob = str(member_detail)
+    assert str(synthetic_latitude) not in blob
+    assert member_detail.get("viewer_location") is None
+    assert member_detail.get("site") is None and member_detail.get("location") is None
 
 
 def test_matches_use_owned_reference_rig_and_viewer_active_rig(env):

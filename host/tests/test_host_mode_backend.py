@@ -20,7 +20,7 @@ def test_postgres_alter_does_not_parse_on_sqlite(tmp_path):
 def test_sqlite_init_adds_missing_columns(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'host.sqlite'}")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     from app.config import get_settings
     get_settings.cache_clear()
     from app import db
@@ -90,7 +90,7 @@ def test_signup_is_404_and_cors_is_not_star(tmp_path):
 import os, sys
 root = sys.argv[1]
 os.environ["HOST_MODE"] = "1"
-os.environ["JWT_SECRET"] = "unit-test-secret"
+os.environ["JWT_SECRET"] = "unit-test-secret-0123456789abcdef"
 os.environ["DATABASE_URL"] = "sqlite:///" + root + "/h.sqlite"
 os.environ["DATA_DIR"] = root
 os.environ["STORAGE_BACKEND"] = "local"
@@ -129,7 +129,7 @@ with TestClient(app) as client:
 def test_expired_device_token_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'h.sqlite'}")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET", "unit-test-secret")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-secret-0123456789abcdef")
     from datetime import datetime, timedelta, timezone
     from app.config import get_settings
     get_settings.cache_clear()

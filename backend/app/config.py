@@ -60,6 +60,12 @@ def _jwt_secret() -> str:
         )
     if secret in PUBLIC_DEFAULT_SECRETS:
         raise ConfigError("JWT_SECRET is a published default and is refused. " + _HOW)
+    if (len(secret) < 32 and os.environ.get("STARPARTY_DEV") != "1"
+            and os.environ.get("HOST_MODE") != "1"):
+        raise ConfigError(
+            "JWT_SECRET must be at least 32 characters. " + _HOW
+            + " Local development may set STARPARTY_DEV=1."
+        )
     return secret
 
 

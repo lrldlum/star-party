@@ -6,17 +6,29 @@
 const id = {{ target_id|tojson }};
 let version = -1;
 function hours(seconds) { return (seconds / 3600).toFixed(2); }
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+function safeUrl(url) {
+  const s = String(url ?? "");
+  return (s.startsWith("/") && !s.startsWith("//") && !s.includes("\\")) ? s : "";
+}
+function pillClass(status) {
+  return status === "accepted" || status === "live" ? "ok" : (status === "rejected" || status === "failed" ? "bad" : "wait");
+}
 function row(sub) {
-  const pill = sub.status === "accepted" ? "ok" : (sub.status === "rejected" || sub.status === "failed" ? "bad" : "wait");
+  const pill = pillClass(sub.status);
   return `<tr>
-    <td>${sub.filename}<div class="muted">${sub.display_name}</div></td>
-    <td><span class="pill ${pill}">${sub.status}</span>${sub.reject_reason ? `<div class="muted">${sub.reject_reason}</div>` : ""}${sub.downweight_note ? `<div class="muted">${sub.downweight_note}</div>` : ""}</td>
-    <td>${sub.exptime ? sub.exptime.toFixed(0) + " s" : "—"}</td>
-    <td>${sub.star_count ?? "—"}</td>
-    <td>${sub.fwhm_arcsec ? sub.fwhm_arcsec.toFixed(2) + "″" : "—"}</td>
-    <td>${sub.eccentricity ? sub.eccentricity.toFixed(2) : "—"}</td>
-    <td>${sub.background ? sub.background.toFixed(0) : "—"}</td>
-    <td>${sub.pixscale ? sub.pixscale.toFixed(2) + "″" : "—"}</td>
+    <td>${esc(sub.filename)}<div class="muted">${esc(sub.display_name)}</div></td>
+    <td><span class="pill ${pill}">${esc(sub.status)}</span>${sub.reject_reason ? `<div class="muted">${esc(sub.reject_reason)}</div>` : ""}${sub.downweight_note ? `<div class="muted">${esc(sub.downweight_note)}</div>` : ""}</td>
+    <td>${sub.exptime ? esc(sub.exptime.toFixed(0)) + " s" : "—"}</td>
+    <td>${esc(sub.star_count ?? "—")}</td>
+    <td>${sub.fwhm_arcsec ? esc(sub.fwhm_arcsec.toFixed(2)) + "″" : "—"}</td>
+    <td>${sub.eccentricity ? esc(sub.eccentricity.toFixed(2)) : "—"}</td>
+    <td>${sub.background ? esc(sub.background.toFixed(0)) : "—"}</td>
+    <td>${sub.pixscale ? esc(sub.pixscale.toFixed(2)) + "″" : "—"}</td>
   </tr>`;
 }
 async function load() {
@@ -31,27 +43,29 @@ async function load() {
   if (!root.dataset.ready || version !== field.stack_version) {
     version = field.stack_version;
     root.dataset.ready = "1";
+    const preview = safeUrl(field.preview_url);
+    const master = safeUrl(field.master_url);
     root.innerHTML = `
-      <p class="kicker">${field.name_source} · ${field.center_ra.toFixed(3)}° ${field.center_dec.toFixed(3)}°</p>
-      <h1 style="font-size:46px">${field.name}</h1>
+      <p class="kicker">${esc(field.name_source)} · ${esc(field.center_ra.toFixed(3))}° ${esc(field.center_dec.toFixed(3))}°</p>
+      <h1 style="font-size:46px">${esc(field.name)}</h1>
       <div class="grid2">
         <div>
-          ${field.preview_url ? `<img class="preview" id="preview" alt="Stretched master of ${field.name}" src="${field.preview_url}">` : `<div class="card"><p>No usable stack yet. Subs still solving, or every frame was rejected.</p></div>`}
+          ${preview ? `<img class="preview" id="preview" alt="Stretched master of ${esc(field.name)}" src="${esc(preview)}">` : `<div class="card"><p>No usable stack yet. Subs still solving, or every frame was rejected.</p></div>`}
           <p style="margin-top:12px">
-            ${field.master_url ? `<a class="btn" href="${field.master_url}">Download 32-bit FITS</a>` : `<span class="btn ghost">Master not ready</span>`}
-            <span class="pill ${field.status === "live" ? "ok" : "wait"}" style="margin-left:8px">${field.status}</span>
+            ${master ? `<a class="btn" href="${esc(master)}">Download 32-bit FITS</a>` : `<span class="btn ghost">Master not ready</span>`}
+            <span class="pill ${pillClass(field.status)}" style="margin-left:8px">${esc(field.status)}</span>
           </p>
         </div>
         <aside class="card">
           <h3>This integration</h3>
           <div class="stats">
-            <div><strong>${hours(field.total_exposure)} h</strong> total</div>
-            <div><strong>${field.accepted_count}</strong> kept</div>
-            <div><strong>${field.rejected_count}</strong> held out</div>
+            <div><strong>${esc(hours(field.total_exposure))} h</strong> total</div>
+            <div><strong>${esc(field.accepted_count)}</strong> kept</div>
+            <div><strong>${esc(field.rejected_count)}</strong> held out</div>
           </div>
-          <p class="muted">Relative SNR of the stretch ${field.snr ? field.snr.toFixed(1) : "—"} · master v${field.stack_version}</p>
+          <p class="muted">Relative SNR of the stretch ${field.snr ? esc(field.snr.toFixed(1)) : "—"} · master v${esc(field.stack_version)}</p>
           <h3>Contributors</h3>
-          ${payload.contributors.length ? `<ul>${payload.contributors.map((person) => `<li>${person.display_name} · ${person.sub_count} subs · ${hours(person.exposure_s)} h</li>`).join("")}</ul>` : "<p class='muted'>Waiting on a solved light.</p>"}
+          ${payload.contributors.length ? `<ul>${payload.contributors.map((person) => `<li>${esc(person.display_name)} · ${esc(person.sub_count)} subs · ${esc(hours(person.exposure_s))} h</li>`).join("")}</ul>` : "<p class='muted'>Waiting on a solved light.</p>"}
         </aside>
       </div>
       <h2>Subs</h2>
@@ -63,7 +77,8 @@ async function load() {
   const body = document.getElementById("subs");
   if (body) body.innerHTML = payload.subs.map(row).join("");
   const preview = document.getElementById("preview");
-  if (preview && field.preview_url) preview.src = field.preview_url;
+  const previewUrl = safeUrl(field.preview_url);
+  if (preview && previewUrl) preview.src = previewUrl;
 }
 load();
 setInterval(load, 2500);

@@ -215,6 +215,22 @@ def _member_of(s: StackSession, who: dict) -> dict:
     return mem
 
 
+def _require_stack_read(s: StackSession, who: dict) -> None:
+    """Read a stack only as a stack member or an active member of its Star Party.
+
+    Legacy stacks (no party row) stay limited to people who joined the stack.
+    """
+    party_id = s.m.get("party_id") or s.m.get("retired_party_id")
+    joined = who.get("id") in (s.m.get("members") or {})
+    if party_id is not None:
+        found = _require_active_party(party_id, who.get("id"))
+        if found:
+            return
+    if joined:
+        return
+    raise HTTPException(403, "join this stack first")
+
+
 def _host(s: StackSession, who: dict) -> None:
     mem = _member_of(s, who)
     if not mem.get("host"):
@@ -334,6 +350,7 @@ def _party_end(party_id) -> tuple[bool, datetime | None]:
 @router.get("/{stack_id}")
 def get_stack(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
+    _require_stack_read(s, who)
     out = s.status()
     ended, closed_at = _party_end(s.m.get("party_id"))
     if ended:
@@ -1915,12 +1932,15 @@ def integrate_now(stack_id: str, who: dict = Depends(current_member)):
 
 @router.get("/{stack_id}/contributions")
 def contributions(stack_id: str, who: dict = Depends(current_member)):
-    return _open(stack_id).contributions()
+    s = _open(stack_id)
+    _require_stack_read(s, who)
+    return s.contributions()
 
 
 @router.get("/{stack_id}/stretch")
 def get_stretch(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
+    _require_stack_read(s, who)
     return {"stretch": s.m["stretch"], "last_render": s.m.get("last_render")}
 
 
@@ -2277,6 +2297,7 @@ def get_output(stack_id: str, kind: str, who: dict = Depends(current_member)):
     if kind not in OUTPUT_FILES:
         raise HTTPException(404, "unknown output")
     s = _open(stack_id)
+    _require_stack_read(s, who)
     name, media = OUTPUT_FILES[kind]
     path = s.root / "outputs" / name
     if not path.exists():
@@ -2376,6 +2397,7 @@ class CombineBody(BaseModel):
 @router.get("/{stack_id}/masters")
 def list_masters(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
+    _require_stack_read(s, who)
     return {"primary": s.primary_channel(), "masters": s.masters(), "blend_modes": BLEND_MODES,
             "combine_modes": COMBINE_MODES, "blends": s.m.get("blends") or {}, "combine": s.m.get("combine")}
 
@@ -2385,6 +2407,7 @@ def get_channel_output(stack_id: str, channel: str, kind: str, who: dict = Depen
     if channel not in CHANNELS + (OTHER,) or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown master")
     s = _open(stack_id)
+    _require_stack_read(s, who)
     name, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "channels" / channel / name
     if not path.exists():
@@ -2413,6 +2436,7 @@ def get_blend_output(stack_id: str, key: str, kind: str, who: dict = Depends(cur
     if not _BLEND_KEY.match(key) or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown blend")
     s = _open(stack_id)
+    _require_stack_read(s, who)
     name, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "blend" / key / name
     if not path.exists():
@@ -2438,6 +2462,7 @@ def get_combine_output(stack_id: str, which: str, kind: str, who: dict = Depends
     if which not in ("rgb", "color") or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown output")
     s = _open(stack_id)
+    _require_stack_read(s, who)
     name, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "combine" / which / name
     if not path.exists():
@@ -2475,6 +2500,7 @@ def get_auto_output(stack_id: str, kind: str, who: dict = Depends(current_member
     if kind not in AUTO_FILES:
         raise HTTPException(404, "unknown output")
     s = _open(stack_id)
+    _require_stack_read(s, who)
     name, media = AUTO_FILES[kind]
     path = s.root / "outputs" / "auto" / name
     if not path.exists():
@@ -2504,6 +2530,7 @@ def get_palette_output(stack_id: str, name: str, kind: str, who: dict = Depends(
     if name not in ("HOO", "Foraxx", "SHO") or kind not in CHANNEL_FILES:
         raise HTTPException(404, "unknown palette")
     s = _open(stack_id)
+    _require_stack_read(s, who)
     fname, media = CHANNEL_FILES[kind]
     path = s.root / "outputs" / "palette" / name / fname
     if not path.exists():
@@ -2626,7 +2653,7 @@ def _require_stack_officer(party_id, user_id) -> None:
 
 
 def _stack_listed_for(party_id, user_id) -> bool:
-    """Legacy stacks stay listed. A real party is listed for active members, and a public one for any signed-in caller."""
+    """Legacy stacks stay listed. A real party stack is listed only for active members."""
     try:
         party, uid = _party_db(party_id, user_id)
     except HTTPException:
@@ -2634,8 +2661,6 @@ def _stack_listed_for(party_id, user_id) -> bool:
     except Exception:
         return False
     if party is None:
-        return True
-    if (party.visibility or "public") == "public":
         return True
     return party_member(party.id, uid)
 

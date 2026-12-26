@@ -8,15 +8,27 @@
   <div class="cards" id="cards">Looking for fields…</div>
 </section>
 <script>
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+function safeUrl(url) {
+  const s = String(url ?? "");
+  return (s.startsWith("/") && !s.startsWith("//") && !s.includes("\\")) ? s : "";
+}
 function card(field) {
   const hours = (field.total_exposure / 3600).toFixed(2);
-  const img = field.preview_url
-    ? `<img src="${field.preview_url}" alt="Preview of ${field.name}">`
+  const preview = safeUrl(field.preview_url);
+  const img = preview
+    ? `<img src="${esc(preview)}" alt="Preview of ${esc(field.name)}">`
     : `<img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`;
-  return `<a class="card field-card" href="/fields/${field.id}">${img}<div>
-    <h3>${field.name}</h3>
-    <p class="muted">${field.accepted_count} subs · ${hours} h · ${field.contributor_count} ${field.contributor_count === 1 ? "imager" : "imagers"}</p>
-    <span class="pill ${field.status === "live" ? "ok" : "wait"}">${field.status}</span>
+  const href = "/fields/" + encodeURIComponent(String(field.id ?? ""));
+  const pill = field.status === "live" ? "ok" : "wait";
+  return `<a class="card field-card" href="${esc(href)}">${img}<div>
+    <h3>${esc(field.name)}</h3>
+    <p class="muted">${esc(field.accepted_count)} subs · ${esc(hours)} h · ${esc(field.contributor_count)} ${field.contributor_count === 1 ? "imager" : "imagers"}</p>
+    <span class="pill ${pill}">${esc(field.status)}</span>
   </div></a>`;
 }
 async function load() {

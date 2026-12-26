@@ -154,7 +154,7 @@ def test_member_and_rig_card_carry_bortle(api):
     with api.Session() as db:
         host = db.get(User, api.host_id)
         party = create_party(db, host, {"name": "M42", "ra": 83.82, "dec": -5.39})
-        assert party.latitude == pytest.approx(40.75) and party.longitude == pytest.approx(-73.98)
+        assert party.latitude is None and party.longitude is None
         basic = _party_members_basic(db, party)
         assert basic[0]["bortle"] == {"bortle": 2, "source": "manual"}
         assert "location" not in basic[0]["bortle"] and "sqm" not in basic[0]["bortle"]

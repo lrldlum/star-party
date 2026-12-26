@@ -55,8 +55,11 @@ def sky_forecast(
 
 
 def party_coordinates(db, party: Party) -> tuple[float, float, str]:
-    if party.latitude is not None and party.longitude is not None:
-        return float(party.latitude), float(party.longitude), "party"
+    from .party_logic import party_site_coords
+
+    site = party_site_coords(db, party)
+    if site is not None:
+        return site[0], site[1], "party"
     host = db.get(User, party.host_user_id)
     if host is not None and host.latitude is not None and host.longitude is not None:
         return float(host.latitude), float(host.longitude), "host"
@@ -90,13 +93,26 @@ def party_sky_forecast(
         out["party_id"] = party.id
         out["location"]["source"] = source
         from .bortle import party_site_bortle
-        out["site"] = {
-            "name": party.site_name,
-            "latitude": lat,
-            "longitude": lon,
-            "elevation_m": party.elevation_m,
-            "bortle": party_site_bortle(lat, lon),
-        }
+        # Home coordinates stay on /api/me. A host-home fallback still computes the forecast,
+        # but the payload does not echo the host's raw latitude or longitude.
+        if source == "host":
+            out["location"]["latitude"] = None
+            out["location"]["longitude"] = None
+            out["site"] = {
+                "name": party.site_name,
+                "latitude": None,
+                "longitude": None,
+                "elevation_m": party.elevation_m,
+                "bortle": party_site_bortle(lat, lon),
+            }
+        else:
+            out["site"] = {
+                "name": party.site_name,
+                "latitude": lat,
+                "longitude": lon,
+                "elevation_m": party.elevation_m,
+                "bortle": party_site_bortle(lat, lon),
+            }
         if target is not None and out.get("target"):
             out["target"]["name"] = target.name
         return out

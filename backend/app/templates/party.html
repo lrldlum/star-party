@@ -90,8 +90,10 @@ async function load() {
   const closes = new Date(party.vote_closes_at);
   document.getElementById("meta").textContent = party.night_label + " · voting closes " + closes.toLocaleString() + (party.is_host ? " · you are the host" : "");
   const loc = document.getElementById("location");
-  if (party.viewer_location) {
-    loc.innerHTML = `<strong>Your sky</strong><p class="muted">Altitude and time above 30° use ${party.viewer_location.latitude.toFixed(2)}°, ${party.viewer_location.longitude.toFixed(2)}°.</p>`;
+  const me = await fetch("/api/me").then((r) => r.ok ? r.json() : null).catch(() => null);
+  const home = me && me.user && me.user.latitude != null ? me.user : null;
+  if (home) {
+    loc.innerHTML = `<strong>Your sky</strong><p class="muted">Altitude and time above 30° use ${Number(home.latitude).toFixed(2)}°, ${Number(home.longitude).toFixed(2)}°.</p>`;
   } else {
     loc.innerHTML = `<strong>Where are you imaging?</strong><p class="muted">Allow location and each target shows whether it clears 30° tonight.</p><button class="btn ghost" id="geo" type="button">Use this device's location</button>`;
     const geo = document.getElementById("geo");

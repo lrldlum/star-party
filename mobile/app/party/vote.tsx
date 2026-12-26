@@ -32,9 +32,10 @@ function PartyVote() {
         return;
       }
       setParty(payload.party);
-      if (payload.party?.viewer_location) {
-        setLat(String(payload.party.viewer_location.latitude));
-        setLon(String(payload.party.viewer_location.longitude));
+      const me = await api("/api/me").catch(() => null);
+      if (me?.user?.latitude != null && me?.user?.longitude != null) {
+        setLat(String(me.user.latitude));
+        setLon(String(me.user.longitude));
       }
       setError("");
     } catch (err) {

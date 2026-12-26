@@ -76,6 +76,10 @@ def test_get_is_box_only(env):
     assert c.get("/api/diag/events", headers={"cf-connecting-ip": "1.2.3.4"}).status_code == 403
     assert c.get("/api/diag/events", headers={"cf-ray": "abc"}).status_code == 403
     assert c.get("/api/diag/events").status_code == 200
+    lan = TestClient(c.app, client=("10.0.0.8", 40000))
+    docker = TestClient(c.app, client=("172.18.0.2", 40000))
+    assert lan.get("/api/diag/events").status_code == 403
+    assert docker.get("/api/diag/events").status_code == 403
 
 
 def test_since_filter(env):

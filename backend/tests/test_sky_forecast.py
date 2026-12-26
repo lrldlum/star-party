@@ -318,6 +318,8 @@ def test_forecast_routes_use_the_party_location(tmp_path, monkeypatch):
     fell = client.get(f"/api/parties/{bare.id}/sky/forecast", params={"nights": 1}, headers=host_h)
     assert fell.status_code == 200, fell.text
     assert fell.json()["location"]["source"] == "host"
+    assert fell.json()["location"]["latitude"] is None and fell.json()["location"]["longitude"] is None
+    assert fell.json()["site"]["latitude"] is None and fell.json()["site"]["longitude"] is None
     host.latitude = host.longitude = None
     bare.latitude = bare.longitude = None
     db.commit()

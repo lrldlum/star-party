@@ -47,6 +47,17 @@ def A(u):
     return {"Authorization": f"Bearer {user_token(u.id)}"}
 
 
+def test_private_and_docker_addresses_are_not_admin(env, monkeypatch):
+    monkeypatch.setenv("ADMIN_LOCAL", "1")
+    c, _S, u = env
+    lan = TestClient(c.app, client=("192.168.10.20", 50000))
+    docker = TestClient(c.app, client=("172.17.0.1", 50000))
+    path = f"/api/admin/users/{u['qa'].id}?confirm_email=qa-1@example.com"
+    assert lan.delete(path).status_code == 403
+    assert docker.delete(path).status_code == 403
+    assert c.delete(path).status_code == 200
+
+
 def test_normal_users_and_tunnel_are_refused(env, monkeypatch):
     c, _S, u = env
     assert c.delete(f"/api/admin/users/{u['qa'].id}?confirm_email=qa-1@example.com", headers=A(u["other"])).status_code == 403

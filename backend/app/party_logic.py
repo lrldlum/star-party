@@ -113,8 +113,6 @@ def ensure_party(db: Session, host: User) -> Party:
         status="voting",
         night_label=_night_label(),
         vote_closes_at=utcnow() + timedelta(hours=3),
-        latitude=host.latitude,
-        longitude=host.longitude,
     )
     db.add(party)
     db.flush()
@@ -246,7 +244,6 @@ def create_party(db: Session, host: User, target: dict | None = None, voting: bo
     match_radius, _default_radius = radius_for_fov(fov_w, fov_h)
     party = Party(host_user_id=host.id, status="voting", night_label=_night_label(),
                   vote_closes_at=utcnow() + timedelta(hours=max(0.25, min(vote_hours, 24.0))),
-                  latitude=host.latitude, longitude=host.longitude,
                   discovery_radius_miles=discovery_radius_miles,
                   reference_fov_width=fov_w, reference_fov_height=fov_h,
                   target_match_radius_deg=match_radius)
@@ -645,23 +642,41 @@ def nomination_payload(db: Session, party: Party, nomination: Nomination, viewer
     }
 
 
+def _home_copied_onto_party(db: Session, party: Party) -> bool:
+    """True when stored party coordinates are exactly the host's home, not an explicit site."""
+    if party.latitude is None or party.longitude is None:
+        return False
+    if (party.site_name or "").strip():
+        return False
+    host = db.get(User, party.host_user_id)
+    if host is None or host.latitude is None or host.longitude is None:
+        return False
+    return float(party.latitude) == float(host.latitude) and float(party.longitude) == float(host.longitude)
+
+
+def party_site_coords(db: Session, party: Party) -> tuple[float, float] | None:
+    """Explicit party site only. Never a member's home coordinates."""
+    if party.latitude is None or party.longitude is None:
+        return None
+    if _home_copied_onto_party(db, party):
+        return None
+    return float(party.latitude), float(party.longitude)
+
+
 def _party_site(db: Session, party: Party) -> dict | None:
     """The party's own site. Home coordinates of members are not part of this."""
     from .bortle import party_site_bortle
 
-    lat, lon = party.latitude, party.longitude
-    if lat is None or lon is None:
-        host = db.get(User, party.host_user_id)
-        if host is not None and host.latitude is not None and host.longitude is not None:
-            lat, lon = host.latitude, host.longitude
-    if lat is None or lon is None:
+    coords = party_site_coords(db, party)
+    if coords is None:
         return None
+    lat, lon = coords
     return {
         "name": party.site_name,
-        "latitude": float(lat),
-        "longitude": float(lon),
+        "latitude": lat,
+        "longitude": lon,
         "elevation_m": party.elevation_m,
-        "bortle": party_site_bortle(float(lat), float(lon)),
+        "bortle": party_site_bortle(lat, lon),
     }
 
 
@@ -729,14 +744,10 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
             "nomination_id": leading if party.status == "voting" else (party.winning_nomination_id or leading),
         },
         "target_id": party.target_id,
-        "viewer_location": (
-            {"latitude": viewer.latitude, "longitude": viewer.longitude}
-            if viewer and viewer.latitude is not None
-            else None
-        ),
+        "viewer_location": None,
         "location": (
-            {"latitude": party.latitude, "longitude": party.longitude}
-            if show_site and party.latitude is not None and party.longitude is not None
+            {"latitude": coords[0], "longitude": coords[1]}
+            if show_site and (coords := party_site_coords(db, party)) is not None
             else None
         ),
         "site": _party_site(db, party) if show_site else None,

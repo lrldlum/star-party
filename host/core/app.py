@@ -1167,6 +1167,9 @@ def create_app(state: HostState, *, mount_backend: bool = False) -> FastAPI:
             return False
         if not desktop_host_ok(ws.headers.get("host"), getattr(state, "desktop_port", None)):
             return False
+        # Host header is not the boundary: require the TCP accept to be the desktop listener.
+        if not _on_desktop_listener(state, ws):
+            return False
         return _loopback_install_secret(state, ws)
 
     _register_smb_bridge(app, smb_bridge_gate)
