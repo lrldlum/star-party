@@ -181,6 +181,9 @@ app.include_router(version_router)
 from .onboarding_routes import router as onboarding_router  # noqa: E402
 
 app.include_router(onboarding_router)
+from .timelapse_routes import router as timelapse_router  # noqa: E402
+
+app.include_router(timelapse_router)
 
 
 @app.on_event("startup")

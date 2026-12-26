@@ -12,6 +12,7 @@ import { FINAL_DOWNLOADS, isFinalMasterKind } from "../src/finalMasters";
 import { font } from "../src/theme";
 import { isDesktopHostShell } from "../src/hosting";
 import { StarboardLibrary } from "../src/StarboardLibrary";
+import { NightEmergenceExport } from "../src/NightEmergenceExport";
 import { phone, phoneType } from "../src/phoneTokens";
 import { cardArt, cardArtKey } from "../src/v5/art";
 
@@ -88,6 +89,8 @@ function PhoneLibrary() {
           onView={r.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(r.party_id) } }) : undefined}
           onExport={r.share_url ? () => shareFile(r.stack_id, r.share_url!, `${(r.target || "stack").replace(/[^\w.-]+/g, "_")}_${r.stack_id}.jpg`, "image/jpeg") : undefined}
           busy={busy === r.stack_id}
+          stackId={r.stack_id}
+          partyId={r.party_id}
         />
       )) : null}
       {lib && tab === "masters" ? (
@@ -133,7 +136,7 @@ function PhoneLibrary() {
 }
 
 function LibraryCard({
-  title, artName, thumb, date, meta, rigs, onView, onExport, downloads, busy, testID,
+  title, artName, thumb, date, meta, rigs, onView, onExport, downloads, busy, testID, stackId, partyId,
 }: {
   title: string;
   artName: string;
@@ -146,6 +149,8 @@ function LibraryCard({
   downloads?: { key: string; label: string; onPress: () => void }[];
   busy?: boolean;
   testID?: string;
+  stackId?: string;
+  partyId?: number | null;
 }) {
   const art = cardArt[cardArtKey(artName, title)];
   return (
@@ -169,6 +174,7 @@ function LibraryCard({
               <Text style={st.primaryText}>{busy ? "…" : "Export"}</Text>
             </Pressable>
           ) : null}
+          {stackId ? <NightEmergenceExport stackId={stackId} partyId={partyId} targetName={title} compact /> : null}
           {downloads?.map((item) => (
             <Pressable key={item.key} style={st.primary} onPress={item.onPress} disabled={busy} accessibilityRole="button" testID={testID ? `${testID}-${item.label.toLowerCase()}` : undefined}>
               <Text style={st.primaryText}>{busy ? "…" : item.label}</Text>

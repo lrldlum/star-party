@@ -24,6 +24,7 @@ import type { SessionScore } from "./lifetime";
 import { usePlainLanguage } from "./usePlainLanguage";
 import { targetBlurb } from "./targetBlurb";
 import { StarboardRecap } from "./StarboardRecap";
+import { NightEmergenceExport } from "./NightEmergenceExport";
 import { fovFootprints, frameFootprints, frameKey, overlapIntersection, type SkyData, type SkyFrame } from "./sky";
 import { scrollChatList, visibleChatBody } from "./chatDisplay";
 import { lastRejectLine, rejectionLabel, rejectionsByMember, type RejectionNotice } from "./rejectReasons";
@@ -615,6 +616,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
               <button type="button" className="sb-button" aria-pressed={showFov} onClick={() => setShowFov(!showFov)} data-testid="live-toggle-fov">FOV</button>
               <button type="button" className="sb-button" aria-pressed={showFrames} onClick={() => setShowFrames(!showFrames)} data-testid="live-toggle-frames">Frames</button>
               <PartyCalibrationStarboard calibration={party?.party_calibration} />
+              {closed ? <NightEmergenceExport partyId={partyId} targetName={party?.target?.name || party?.name} compact /> : null}
           </LiveMorePanel>
         </div>
       </header>}
