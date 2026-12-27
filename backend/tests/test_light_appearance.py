@@ -22,6 +22,9 @@ def test_light_overrides_css_braces_are_balanced() -> None:
     assert ".sb-party-card" in text
     assert ".sb-concept-chat" in text
     assert '[data-testid="live-stage"]' in text
+    assert ".sb-browse-filters select" in text
+    assert ".sb-concept.og-live .insp" in text
+    assert "#root:has(.sb-browse) .sb-nav" in text
     # The live page chrome must not be forced to the canvas black.
     assert '[data-testid="starboard-live"]' not in text
     assert '[data-testid="live-dashboard"]' not in text

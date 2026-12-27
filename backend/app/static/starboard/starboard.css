@@ -2050,12 +2050,14 @@ main.sb-browse.sb-party-page {
 }
 .sb-browse-filters label { margin: 0; font-size: 12px; color: #8E95A2; }
 .sb-browse-filters select {
-  height: 28px;
-  min-height: 28px;
+  height: 32px;
+  min-height: 32px;
   margin-top: 4px;
+  padding: 0 10px;
   background: rgba(255, 255, 255, .08);
   border: 0;
   color: #fff;
+  line-height: 32px;
 }
 .sb-browse-hero {
   position: relative;
@@ -2172,6 +2174,7 @@ main.sb-browse.sb-party-page {
   gap: 8px;
   height: 44px;
   max-width: calc(100% - 24px);
+  overflow: hidden;
   padding: 0 10px;
   border-radius: 22px;
   background: rgba(16, 18, 24, 0.55);
@@ -2223,12 +2226,19 @@ main.sb-browse.sb-party-page {
   border-radius: 99px;
   background: #fff;
 }
-.sb-concept.og-live .og-look { position: relative; }
+.sb-concept.og-live .og-look,
+.sb-concept.og-live .sb-look {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
 .sb-concept.og-live .og-look .sb-look-drawer {
   position: absolute;
   bottom: 48px;
   right: 0;
-  width: min(320px, 80vw);
+  width: min(320px, calc(100vw - 360px));
   padding: 8px;
   border-radius: 12px;
   background: rgba(16, 18, 24, 0.82);
@@ -2352,10 +2362,9 @@ main.sb-browse.sb-party-page {
   width: 300px;
   display: flex;
   flex-direction: column;
-  overflow: visible;
+  overflow: auto;
   height: auto;
-  min-height: 100%;
-  bottom: auto;
+  min-height: 0;
   background: rgba(20, 22, 28, 0.72);
   backdrop-filter: blur(36px) saturate(160%);
   -webkit-backdrop-filter: blur(36px) saturate(160%);
@@ -2404,8 +2413,8 @@ main.sb-browse.sb-party-page {
 }
 .sb-concept.og-live .sb-concept-filters,
 .sb-concept.og-live .sb-concept-session { padding: 8px 12px; overflow: visible; flex: none; height: auto; }
-.sb-concept.og-live .sb-concept-contrib { flex: none; overflow: visible; padding: 8px 12px; }
-.sb-concept.og-live .sb-concept-contrib table { font-size: 12px; }
+.sb-concept.og-live .sb-concept-contrib { flex: none; overflow: auto; padding: 8px 12px; }
+.sb-concept.og-live .sb-concept-contrib table { font-size: 12px; display: block; overflow-x: auto; max-width: 100%; }
 .sb-concept.og-live .sb-concept-contrib td,
 .sb-concept.og-live .sb-concept-contrib th { white-space: normal; }
 .sb-concept.og-live .og-rig-row {
@@ -2427,9 +2436,19 @@ main.sb-browse.sb-party-page {
 .sb-concept.og-live .og-dot-uploading { background: #62D6BE; }
 .sb-concept.og-live .og-dot-idle, .sb-concept.og-live .og-dot-slow, .sb-concept.og-live .og-dot-clouds { background: #F2A65E; }
 .sb-concept.og-live .sb-concept-chat {
-  flex: 1 1 140px;
-  min-height: 140px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   padding: 8px 12px 10px;
+}
+.sb-concept.og-live .hud .sb-button,
+.sb-concept.og-live .hud [data-testid="walkup-qr-open"] {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1;
 }
 .sb-concept.og-live .sb-concept-bar {
   position: absolute;
@@ -2543,6 +2562,20 @@ html.night .sb-concept.og-live .micro input[type="range"]::-webkit-slider-thumb 
 .sb-concept.og-live[data-narrow="1"][data-seg="cal"] .insp-pane-cal,
 .sb-concept.og-live[data-narrow="1"][data-seg="rigs"] .insp-pane-rigs,
 .sb-concept.og-live[data-narrow="1"][data-seg="chat"] .insp-pane-chat { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; }
+
+@media (min-width: 800px) {
+  .sb-concept.og-live .micro {
+    left: 12px;
+    right: 312px;
+    transform: none;
+    max-width: none;
+    width: auto;
+  }
+  .sb-concept.og-live .insp[data-collapsed="1"] ~ .micro,
+  .sb-concept.og-live:has(.insp[data-collapsed="1"]) .micro {
+    right: 12px;
+  }
+}
 
 @media (max-width: 799px) {
   .og-live-page {

@@ -25,3 +25,6 @@ def test_template_c_browse_tokens_are_present():
     assert "Starting Tonight" in join
     assert "join acc" in tile
     assert "LIVE" in tile
+    light = (CSS.parent / "light_overrides.css").read_text(encoding="utf-8")
+    assert ".sb-browse-filters select" in light
+    assert "color: #1D1D1F" in light

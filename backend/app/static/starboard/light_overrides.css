@@ -664,3 +664,151 @@ html[data-theme="light"]:not(.night) [data-testid="contribute-warning-title"],
 html.light-mode:not(.night) [data-testid="contribute-warning-title"] {
   color: #C86A12 !important;
 }
+
+/* Template C browse: keep album-art hero, switch chrome and type to Light Mode. */
+html[data-theme="light"]:not(.night) #root:has(.sb-browse),
+html.light-mode:not(.night) #root:has(.sb-browse) {
+  background: #FFFFFF;
+}
+html[data-theme="light"]:not(.night) #root:has(.sb-browse) .sb-nav,
+html.light-mode:not(.night) #root:has(.sb-browse) .sb-nav {
+  background: rgba(245, 245, 247, .94);
+  border-right: 1px solid rgba(0, 0, 0, .08);
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-browse,
+html.light-mode:not(.night) .sb-browse {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-browse-toolbar,
+html.light-mode:not(.night) .sb-browse-toolbar {
+  border-bottom-color: rgba(0, 0, 0, .08);
+}
+html[data-theme="light"]:not(.night) .sb-browse-search input,
+html.light-mode:not(.night) .sb-browse-search input {
+  background: #F2F2F7;
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-browse-seg,
+html.light-mode:not(.night) .sb-browse-seg {
+  background: #F2F2F7;
+}
+html[data-theme="light"]:not(.night) .sb-browse-seg button,
+html.light-mode:not(.night) .sb-browse-seg button {
+  color: #6E6E73;
+}
+html[data-theme="light"]:not(.night) .sb-browse-seg button[aria-pressed="true"],
+html.light-mode:not(.night) .sb-browse-seg button[aria-pressed="true"] {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-browse-filters label,
+html.light-mode:not(.night) .sb-browse-filters label {
+  color: #6E6E73;
+}
+html[data-theme="light"]:not(.night) .sb-browse-filters select,
+html.light-mode:not(.night) .sb-browse-filters select {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border: 1px solid rgba(60, 60, 67, .18);
+  border-radius: 8px;
+  padding: 0 10px;
+  height: 32px;
+  min-height: 32px;
+  line-height: 30px;
+}
+html[data-theme="light"]:not(.night) .sb-album-title,
+html.light-mode:not(.night) .sb-album-title {
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-album-sub,
+html[data-theme="light"]:not(.night) .sb-album-meta,
+html.light-mode:not(.night) .sb-album-sub,
+html.light-mode:not(.night) .sb-album-meta {
+  color: #6E6E73;
+}
+html[data-theme="light"]:not(.night) .pill.glass,
+html.light-mode:not(.night) .pill.glass {
+  background: rgba(0, 0, 0, .06);
+  color: #1D1D1F;
+}
+
+/* Observatory Glass Light Mode: frosted chrome, true-black stack canvas. */
+html[data-theme="light"]:not(.night) .sb-concept.og-live,
+html.light-mode:not(.night) .sb-concept.og-live {
+  background: #03060a;
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .hud,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .micro,
+html.light-mode:not(.night) .sb-concept.og-live .hud,
+html.light-mode:not(.night) .sb-concept.og-live .micro {
+  background: rgba(248, 248, 250, .84);
+  color: #1D1D1F;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08), 0 8px 30px rgba(0, 0, 0, .12);
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .hud-meta,
+html.light-mode:not(.night) .sb-concept.og-live .hud-meta {
+  color: #6E6E73;
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .insp,
+html.light-mode:not(.night) .sb-concept.og-live .insp {
+  background: rgba(248, 248, 250, .92);
+  color: #1D1D1F;
+  border-left-color: rgba(0, 0, 0, .08);
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .insp h3,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-concept-contrib,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-concept-session,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-concept-chat,
+html.light-mode:not(.night) .sb-concept.og-live .insp h3,
+html.light-mode:not(.night) .sb-concept.og-live .sb-concept-contrib,
+html.light-mode:not(.night) .sb-concept.og-live .sb-concept-session,
+html.light-mode:not(.night) .sb-concept.og-live .sb-concept-chat {
+  color: #1D1D1F;
+  background: transparent;
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .micro button,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .pill,
+html.light-mode:not(.night) .sb-concept.og-live .micro button,
+html.light-mode:not(.night) .sb-concept.og-live .pill {
+  background: rgba(0, 0, 0, .06);
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .seg,
+html.light-mode:not(.night) .sb-concept.og-live .seg {
+  background: rgba(0, 0, 0, .06);
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .seg button,
+html.light-mode:not(.night) .sb-concept.og-live .seg button {
+  color: #6E6E73;
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .seg button[aria-selected="true"],
+html.light-mode:not(.night) .sb-concept.og-live .seg button[aria-selected="true"] {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-master-variant-toggle button,
+html[data-theme="light"]:not(.night) .sb-master-seg button,
+html.light-mode:not(.night) .sb-master-variant-toggle button,
+html.light-mode:not(.night) .sb-master-seg button {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(0, 0, 0, .12);
+}
+html[data-theme="light"]:not(.night) .sb-master-variant-toggle button[aria-pressed="true"],
+html[data-theme="light"]:not(.night) .sb-master-seg button[aria-pressed="true"],
+html.light-mode:not(.night) .sb-master-variant-toggle button[aria-pressed="true"],
+html.light-mode:not(.night) .sb-master-seg button[aria-pressed="true"] {
+  background: #E8F8F8;
+  color: #0F766E;
+}
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-concept-image,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-concept-viewport,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-concept-viewport img,
+html.light-mode:not(.night) .sb-concept.og-live .sb-concept-image,
+html.light-mode:not(.night) .sb-concept.og-live .sb-concept-viewport,
+html.light-mode:not(.night) .sb-concept.og-live .sb-concept-viewport img {
+  background: #03060a;
+}
