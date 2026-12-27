@@ -432,7 +432,7 @@ function AsiairIndex() {
   const desktopEquipment = isDesktopHostShell() && !party;
   const phoneEquipment = !isDesktopHostShell() && !party;
   useLayoutEffect(() => {
-    navigation.setOptions({ title: desktopEquipment || phoneEquipment ? "My Equipment" : COLLECT_IMAGES_LABEL });
+    navigation.setOptions({ title: desktopEquipment || phoneEquipment ? "My Equipment" : COLLECT_IMAGES_LABEL, headerShown: phoneEquipment ? false : !isDesktopHostShell() });
   }, [navigation, desktopEquipment, phoneEquipment]);
   // Party uploads keep the wizard. My Equipment is the wave-2 health and calibration screen.
   if (desktopEquipment) return <WindowsEquipment />;

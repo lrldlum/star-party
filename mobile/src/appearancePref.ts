@@ -101,7 +101,7 @@ export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
       tabBar: "#F5F7FA",
       tabActive: "#0F766E",
       tabInactive: "#1D1D1F",
-      tabActiveFill: "rgba(13,148,136,.14)",
+      tabActiveFill: "#ccf0f2",
       tabActiveInk: "#0F766E",
       statusBar: "#FFFFFF",
     };
@@ -114,7 +114,7 @@ export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
     tabBar: "#0E1520",
     tabActive: "#22D3EE",
     tabInactive: "#E5E7EB",
-    tabActiveFill: "rgba(34,211,238,.16)",
+    tabActiveFill: "#134e5e",
     tabActiveInk: "#FFFFFF",
     statusBar: "#090D14",
   };

@@ -207,8 +207,12 @@ test("app locks landscape and the five tabs use split landscape layouts", () => 
   assert.equal(appJson.expo.orientation, "landscape");
   const home = fs.readFileSync(path.join(MOBILE, "app/(tabs)/tonight.tsx"), "utf8");
   assert.match(home, /flexDirection: "row"/);
+  assert.match(home, /Your Bench/);
+  assert.match(home, /Rig Status/);
+  assert.match(home, /Recent Masters/);
   const gear = fs.readFileSync(path.join(MOBILE, "src/PhoneEquipment.tsx"), "utf8");
-  assert.match(gear, /styles\.split/);
+  assert.match(gear, /optical-train|OpticalTrain/);
+  assert.match(gear, /flexDirection: "row"/);
   const sky = fs.readFileSync(path.join(MOBILE, "app/sky.tsx"), "utf8");
   assert.match(sky, /flexDirection: "row"/);
   const live = fs.readFileSync(path.join(MOBILE, "app/party/[id].tsx"), "utf8");
@@ -267,8 +271,10 @@ test("Live inspector, Parties shelf, and Gear chrome stay unclipped in landscape
   const scrollEnd = parties.lastIndexOf("</ScrollView>");
   assert.ok(footerAt > 0 && footerAt < scrollEnd);
   const gear = fs.readFileSync(path.join(MOBILE, "src/PhoneEquipment.tsx"), "utf8");
-  assert.match(gear, /savePill/);
-  assert.match(gear, /alignSelf: "flex-end"/);
+  assert.match(gear, /Test Connection/);
+  assert.match(gear, /Save Rig/);
+  assert.match(gear, /No telescope/);
+  assert.match(gear, /Not set/);
   applyResolvedPalette("dark");
   assert.equal(colors.hudPill, "#131C2B");
   assert.equal(colors.surf3, "#1A2433");

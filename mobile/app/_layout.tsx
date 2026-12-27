@@ -132,7 +132,7 @@ function ThemedApp() {
           })}
         >
           <Stack.Screen name="index" options={{ headerShown: false, title: "Welcome" }} />
-          <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight" }} />
+          <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight", headerShown: false }} />
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
           <Stack.Screen name="signup" options={{ title: "Create account", headerShown: false }} />
           <Stack.Screen name="login" options={{ title: "Sign in", headerShown: false }} />
