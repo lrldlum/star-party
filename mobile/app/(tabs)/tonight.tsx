@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Image, Modal, Pressable, Text, View } from "react-native";
 import { themedSheet } from "../../src/themedStyles";
 import { phone } from "../../src/phoneTokens";
 import { useFocusEffect } from "expo-router";
@@ -14,6 +14,9 @@ import { getLibrary, listMyParties, partyTitle, type LibraryStack, type PartySum
 import { cardArt, cardArtKey } from "../../src/v5/art";
 import { useAsiair } from "../../src/asiair/rn/controller";
 import { useEcosystemLabels } from "../../src/useEcosystem";
+import { loadLiveForecast, type LiveForecast } from "../../src/skyForecast";
+import { ObservingLocationPanel } from "../../src/ObservingLocationPanel";
+import { displayLocationLabel, hydrateLocalLocation, savedObservingLocation } from "../../src/observingLocation";
 
 type Forecast = {
   cloud: string;
@@ -40,6 +43,7 @@ function Tonight() {
   const [stacks, setStacks] = useState<LibraryStack[]>([]);
   const [rig, setRig] = useState<any>(null);
   const [forecast, setForecast] = useState<Forecast>(EMPTY_FORECAST);
+  const [locationOpen, setLocationOpen] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(async function loadNight(retried = false): Promise<void> {
     const token = await getToken();
@@ -54,6 +58,7 @@ function Tonight() {
         return;
       }
       setMe(profile);
+      await hydrateLocalLocation();
       const [mine, library, rigs] = await Promise.all([
         listMyParties().catch(() => [] as PartySummary[]),
         getLibrary().catch(() => ({ stacks: [], masters: [], target_masters: [] })),
@@ -64,23 +69,14 @@ function Tonight() {
       setStacks((library.stacks || []).slice(0, 4));
       const list = (rigs?.rigs || []) as any[];
       setRig(list.find((row) => row.is_default) || list[0] || null);
-      if (first?.id) {
-        try {
-          const body = await api(`/api/parties/${first.id}/sky/forecast?nights=1`);
-          const hour = (body.hours || [])[0] || {};
-          setForecast({
-            cloud: dash(hour.cloud_cover, "%"),
-            transparency: dash(hour.transparency),
-            seeing: dash(hour.seeing),
-            moon: body.moon?.illumination != null ? `${Math.round(body.moon.illumination * 100)}%` : "—",
-            bortle: dash(body.location?.bortle),
-          });
-        } catch {
-          setForecast(EMPTY_FORECAST);
-        }
-      } else {
-        setForecast(EMPTY_FORECAST);
-      }
+      const live: LiveForecast = await loadLiveForecast({ user: profile.user });
+      setForecast({
+        cloud: live.cloud,
+        transparency: live.transparency,
+        seeing: live.seeing,
+        moon: live.moon,
+        bortle: live.bortle,
+      });
       setError("");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -133,6 +129,7 @@ function Tonight() {
         <View style={styles.metrics}>
           {metrics.map(([label, value]) => (
             <View key={label} style={styles.metric}>
+              <Text style={styles.metricIcon}>{FORECAST_ICON[label]}</Text>
               <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{value}</Text>
               <Text style={styles.metricLabel} numberOfLines={1}>{label}</Text>
             </View>
@@ -141,15 +138,20 @@ function Tonight() {
       </Pressable>
 
       <View style={styles.mid}>
-        <View style={[styles.card, { flex: 0.52 }]} testID="your-bench">
-          <Text style={styles.eyebrow}>Your Bench</Text>
+        <Pressable style={[styles.card, { flex: 0.52 }]} onPress={() => setLocationOpen(true)} testID="your-bench">
+          <View style={styles.cardHead}>
+            <Text style={styles.eyebrow}>Your Bench</Text>
+            <Pressable style={styles.locChip} onPress={() => setLocationOpen(true)} testID="bench-location">
+              <Text style={styles.locChipText} numberOfLines={1}>{displayLocationLabel(me?.user)}</Text>
+            </Pressable>
+          </View>
           <Text style={styles.handle} numberOfLines={1}>{me?.user?.display_name || "—"}</Text>
           <View style={styles.kpis}>
             <Kpi label="Subs" value={me ? String(me.stats?.sub_count ?? 0) : "—"} />
             <Kpi label="Integration" value={hours} />
             <Kpi label="Targets" value={me ? String(me.stats?.target_count ?? 0) : "—"} />
           </View>
-        </View>
+        </Pressable>
         <View style={[styles.card, { flex: 0.48 }]} testID="rig-status">
           <View style={styles.cardHead}>
             <Text style={styles.cardTitle}>Rig Status</Text>
@@ -209,9 +211,27 @@ function Tonight() {
           )}
         </View>
       </View>
+      <Modal visible={locationOpen} transparent animationType="fade" onRequestClose={() => setLocationOpen(false)}>
+        <Pressable style={styles.scrim} onPress={() => setLocationOpen(false)}>
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <ObservingLocationPanel
+              initial={savedObservingLocation(me?.user)}
+              onSaved={() => { setLocationOpen(false); void load(); }}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
+
+const FORECAST_ICON: Record<string, string> = {
+  "Cloud Cover": "☁",
+  Transparency: "◉",
+  Seeing: "〰",
+  Moon: "☾",
+  Bortle: "▮",
+};
 
 function shortTarget(name: string | null | undefined): string {
   const text = String(name || "Stack");
@@ -235,11 +255,14 @@ const styles = themedSheet(() => ({
   error: { color: colors.rose, fontFamily: font.r, fontSize: 12 },
   hero: { height: 110, borderRadius: 12, overflow: "hidden", backgroundColor: phone.surface, flexDirection: "row" },
   heroArt: { width: "45%", height: "100%" },
-  heroFade: { position: "absolute", left: "28%", top: 0, bottom: 0, width: "22%" },
-  heroFadeDark: { backgroundColor: "rgba(14,21,32,0.55)" },
-  heroFadeLight: { backgroundColor: "rgba(245,247,250,0.55)" },
+  heroFade: { position: "absolute", left: "22%", top: 0, bottom: 0, width: "34%" },
+  heroFadeDark: { backgroundColor: "rgba(14,21,32,0.28)" },
+  heroFadeLight: { backgroundColor: "rgba(255,255,255,0.42)" },
   metrics: { flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 8 },
-  metric: { flex: 1, minWidth: 0, alignItems: "center", gap: 2 },
+  metric: { flex: 1, minWidth: 0, alignItems: "center", gap: 1 },
+  metricIcon: { color: phone.teal, fontSize: 12, lineHeight: 14 },
+  scrim: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 },
+  sheet: { maxWidth: 520, width: "100%", alignSelf: "center" },
   metricValue: { color: phone.ink, fontFamily: font.b, fontSize: 14, fontVariant: ["tabular-nums"] },
   metricLabel: { color: phone.muted, fontFamily: font.m, fontSize: 10 },
   mid: { flexDirection: "row", gap: 8, height: 110 },
@@ -251,6 +274,8 @@ const styles = themedSheet(() => ({
   kpi: { flex: 1, minWidth: 0 },
   kpiValue: { color: phone.ink, fontFamily: font.b, fontSize: 16, fontVariant: ["tabular-nums"] },
   cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  locChip: { maxWidth: "62%", height: 18, paddingHorizontal: 6, borderRadius: 9, backgroundColor: phone.selected, justifyContent: "center" },
+  locChipText: { color: phone.teal, fontFamily: font.sb, fontSize: 10 },
   cardTitle: { color: phone.ink, fontFamily: font.b, fontSize: 13 },
   pill: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: phone.selected, borderRadius: 10, paddingHorizontal: 6, height: 20 },
   pillText: { color: phone.ink, fontFamily: font.m, fontSize: 10 },

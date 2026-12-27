@@ -56,6 +56,22 @@ def sky_forecast(
     return _run(lat, lon, ra, dec, nights)
 
 
+@router.get("/api/sky/bortle")
+def sky_bortle(
+    request: Request,
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+):
+    db = session()
+    try:
+        _viewer(db, request)
+    finally:
+        db.close()
+    from .bortle import party_site_bortle
+
+    return {"bortle": party_site_bortle(lat, lon), "latitude": round(float(lat), 3), "longitude": round(float(lon), 3)}
+
+
 def party_coordinates(db, party: Party) -> tuple[float, float, str]:
     from .party_logic import party_site_coords
 

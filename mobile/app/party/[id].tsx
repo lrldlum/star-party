@@ -80,6 +80,7 @@ import { AppearanceToggle, useAppearance } from "../../src/Appearance";
 import { LIVE_CANVAS, statusBarStyle } from "../../src/appearancePref";
 import { phoneHudPad } from "../../src/phoneRail";
 import { usePhoneInsets } from "../../src/PhoneTabBar";
+import { loadLiveForecast } from "../../src/skyForecast";
 
 const POLL_MS = 3000;
 
@@ -141,6 +142,14 @@ function PhonePartyRoom() {
   const [lookSat, setLookSat] = useState(1.15);
   const [lookFit, setLookFit] = useState<"fit" | "1:1">("fit");
   const [lookAuto, setLookAuto] = useState(true);
+  const [liveBortle, setLiveBortle] = useState<string>("—");
+  useEffect(() => {
+    let stop = false;
+    void api("/api/me").then((me) => loadLiveForecast({ user: me?.user })).then((live) => { if (!stop && live.bortle !== "—") setLiveBortle(live.bortle); }).catch(() => {
+      void loadLiveForecast().then((live) => { if (!stop && live.bortle !== "—") setLiveBortle(live.bortle); }).catch(() => {});
+    });
+    return () => { stop = true; };
+  }, [id]);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
   const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
@@ -784,7 +793,7 @@ function PhonePartyRoom() {
             <Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>{party.target?.name || shortName}</Text>
             <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{stack?.accepted_count ?? 0} subs</Text>
             <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{integrationLine}</Text>
-            <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>Bortle {party.viewer_location?.bortle ?? party.bortle ?? "—"}</Text>
+            <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>Bortle {liveBortle !== "—" ? liveBortle : (party.viewer_location?.bortle ?? party.bortle ?? "—")}</Text>
             <View style={{ flex: 1 }} />
             <AppearanceToggle compact />
             <Pressable onPress={() => router.push("/settings")} accessibilityRole="button" accessibilityLabel="Settings" style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>

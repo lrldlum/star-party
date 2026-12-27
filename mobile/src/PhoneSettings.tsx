@@ -7,6 +7,8 @@ import { parseCoord } from "./settingsCoords";
 import { colors, font } from "./theme";
 import { withV5 } from "./v5/withV5";
 import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
+import { saveObservingLocation } from "./observingLocation";
+import { clearForecastCache } from "./skyForecast";
 import { AppearanceSegmented } from "./Appearance";
 import { useNightMode } from "./NightMode";
 import { themedSheet } from "./themedStyles";
@@ -79,7 +81,8 @@ function PhoneSettings() {
     if ("error" in latitude) { setLocationNote(latitude.error); return; }
     if ("error" in longitude) { setLocationNote(longitude.error); return; }
     try {
-      await api("/api/me/location", { method: "PUT", body: JSON.stringify({ latitude: latitude.value, longitude: longitude.value }) });
+      await saveObservingLocation({ label: "Saved site", latitude: latitude.value, longitude: longitude.value, source: "profile" });
+      clearForecastCache();
       setLocationNote("Saved");
       await load();
     } catch (failure) {

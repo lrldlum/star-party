@@ -20,6 +20,8 @@ import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
 import { AppearanceToggle } from "../../src/Appearance";
 import { themedSheet } from "../../src/themedStyles";
+import { ObservingLocationPanel } from "../../src/ObservingLocationPanel";
+import { hydrateLocalLocation, savedObservingLocation } from "../../src/observingLocation";
 
 function Profile() {
   const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
@@ -31,6 +33,7 @@ function Profile() {
   const load = useCallback(async () => {
     try {
       setRigs((await api("/api/me/rigs")).rigs || []);
+      void hydrateLocalLocation();
       api("/api/me").then((m) => {
         setMe(m?.user ? { ...m.user, name: m.user.display_name || "You" } : null);
         if (m?.lifetime) setLifetime(asLifetime(m.lifetime));
@@ -99,6 +102,7 @@ function Profile() {
         </View>
       ) : null}
       {me ? <LifetimeCard stats={lifetime} /> : null}
+      {me ? <ObservingLocationPanel initial={savedObservingLocation(me)} onSaved={() => { void load(); }} /> : null}
       {me ? <BortleEditor user={me} onChange={(u) => setMe({ ...u, name: u.display_name || me.name })} /> : null}
       {me ? <NotificationPrefs /> : null}
       <View style={s.head}>

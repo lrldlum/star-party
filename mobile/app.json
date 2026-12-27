@@ -28,7 +28,7 @@
         "NSBonjourServices": [
           "_smb._tcp"
         ],
-        "NSLocationWhenInUseUsageDescription": "iOS only shows the Wi-Fi name (to spot your ASIAIR_ hotspot) to apps with location access. Star Party does not track where you are.",
+        "NSLocationWhenInUseUsageDescription": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site.",
         "NSHumanReadableCopyright": "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.",
         "ITSAppUsesNonExemptEncryption": false
       },
@@ -46,7 +46,8 @@
         "CHANGE_WIFI_STATE",
         "CHANGE_NETWORK_STATE",
         "CHANGE_WIFI_MULTICAST_STATE",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ],
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -90,6 +91,12 @@
       "expo-secure-store",
       "expo-sharing",
       "expo-image",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site."
+        }
+      ],
       [
         "react-native-wifi-reborn",
         {
