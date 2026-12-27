@@ -12,6 +12,7 @@ import { PhoneBrowseHero, PhonePartyCard, type PhoneParty } from "../../src/Phon
 import { groupBrowseParties } from "../../src/browseParties";
 import { phone, phoneType, PHONE_TAB_PAD } from "../../src/phoneTokens";
 import { useNightMode } from "../../src/NightMode";
+import { useAppearance } from "../../src/Appearance";
 import { font } from "../../src/theme";
 import { partyNumber } from "../../src/partyName";
 
@@ -81,12 +82,14 @@ function JoinParty() {
   }
   const num = partyNumber(code);
   const { night } = useNightMode();
+  const { resolved } = useAppearance();
   const { width } = useWindowDimensions();
   const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
   const grouped = groupBrowseParties(list || []);
-  const canvas = night ? "#000000" : "#101216";
-  const ink = night ? "#FF0000" : "#FFFFFF";
-  const muted = night ? "rgba(255,0,0,.72)" : "rgba(255,255,255,.55)";
+  const light = !night && resolved === "light";
+  const canvas = night ? "#000000" : light ? phone.canvas : "#101216";
+  const ink = night ? "#FF0000" : light ? phone.ink : "#FFFFFF";
+  const muted = night ? "rgba(255,0,0,.72)" : light ? phone.muted : "rgba(255,255,255,.55)";
   return (
     <ScrollView style={[st.screen, { flex: 1, minHeight: 0, backgroundColor: canvas }]} contentContainerStyle={{ padding: 16, paddingBottom: PHONE_TAB_PAD }} keyboardShouldPersistTaps="handled">
       <PhoneBrowseHero
@@ -108,9 +111,9 @@ function JoinParty() {
           <Pressable style={[st.go, { marginTop: 10 }]} onPress={requestJoin} testID="request-join"><Text style={st.goText}>{chosen.join_approval ? "Request to join" : "Join"}</Text></Pressable>
         </View>
       ) : null}
-      <Text style={st.label}>Party number or invite</Text>
+      <Text style={[st.label, { color: muted }]}>Party number or invite</Text>
       <View style={{ flexDirection: "row", gap: 8 }}>
-        <TextInput style={[st.input, { flex: 1 }]} value={code} onChangeText={setCode} placeholder="e.g. 42 or paste the invite" placeholderTextColor={phone.muted}
+        <TextInput style={[st.input, { flex: 1, color: ink, backgroundColor: light ? phone.grouped : "rgba(255,255,255,.08)" }]} value={code} onChangeText={setCode} placeholder="e.g. 42 or paste the invite" placeholderTextColor={phone.muted}
           autoCapitalize="none" autoCorrect={false} testID="join-code" />
         <Pressable style={[st.go, !num && { opacity: 0.5 }]} disabled={!num} onPress={() => num && open(num)} testID="join-code-go"><Text style={st.goText}>Open</Text></Pressable>
       </View>

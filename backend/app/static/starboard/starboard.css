@@ -1982,6 +1982,17 @@ html.night.canvas-color [data-testid="theater-live"] img {
   font-variant-numeric: tabular-nums;
   padding: 0 28px 40px;
 }
+/* The page reuses the older Browse button class. Keep the album layout stacked. */
+main.sb-browse.sb-party-page {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  width: auto;
+  min-height: 100%;
+  cursor: default;
+}
 .sb-browse.sb-party-page > * { max-width: 1280px; }
 .sb-browse h1 { letter-spacing: -.024em; color: #fff; font-weight: 700; font-size: 34px; line-height: 1.1; }
 .sb-browse h2 { letter-spacing: -.012em; color: #fff; }

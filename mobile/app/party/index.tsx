@@ -17,6 +17,7 @@ import { createParty, listJoinable, listMyParties, listOpenParties, rsvpParty, s
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { PhoneBrowseHero, PhonePartyCard } from "../../src/PhonePartyCard";
+import { useAppearance } from "../../src/Appearance";
 import { groupBrowseParties } from "../../src/browseParties";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { useNightMode } from "../../src/NightMode";
@@ -123,7 +124,8 @@ function PhonePartyList() {
   const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
   const groupedOpen = groupBrowseParties(openParties);
   const groupedMine = groupBrowseParties(parties || []);
-  const canvas = night ? "#000000" : "#101216";
+  const { resolved } = useAppearance();
+  const canvas = night ? "#000000" : resolved === "light" ? phone.canvas : "#101216";
   return (
     <View style={[styles.screen, { minHeight: 0, backgroundColor: canvas }]} testID="parties">
       {signedIn ? <Stack.Screen options={{ headerRight: () => (

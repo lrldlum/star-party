@@ -71,7 +71,9 @@ html.light-mode:not(.night) #root {
 }
 
 html[data-theme="light"]:not(.night) .sb-page,
-html.light-mode:not(.night) .sb-page {
+html.light-mode:not(.night) .sb-page,
+html[data-theme="light"]:not(.night) main.sb-browse,
+html.light-mode:not(.night) main.sb-browse {
   background: #FFFFFF;
   color: #1D1D1F;
 }
