@@ -12,6 +12,7 @@ import { theaterToken } from "./theaterMode";
 import { clampPan, doubleTap, fitSize, pinch, wheelZoom, zoomLabel, type View2D } from "./zoom";
 import { LiveCompareLayer } from "./LiveCompareLayer";
 import type { CompareStack } from "./liveCompare";
+import { StatusBar } from "expo-status-bar";
 
 function webClass(name: string): object {
   return Platform.OS === "web" ? ({ className: name } as object) : {};
@@ -155,6 +156,7 @@ export function TheaterLiveView({
         testID="theater-live"
         accessibilityLabel="Theater live view"
       >
+        <StatusBar style="light" />
         <View
           pointerEvents="none"
           style={{

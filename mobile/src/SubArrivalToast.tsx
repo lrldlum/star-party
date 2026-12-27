@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { measureLiveSafeZone } from "./liveSafeZone";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { font } from "./theme";
+import { colors, font } from "./theme";
 import {
   ARRIVAL_TOAST_Z,
   ensureArrivalTokens,
@@ -10,6 +10,7 @@ import {
   type ArrivalToast as ToastModel,
 } from "./subArrival";
 import { useNightMode } from "./NightMode";
+import { themedSheet } from "./themedStyles";
 
 function toastLead(toast: ToastModel): string {
   return formatArrivalLead(toast.latest, toast.count);
@@ -109,7 +110,7 @@ export function SubArrivalHost({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   toast: {
     position: "absolute",
     top: 72,
@@ -122,13 +123,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "rgba(16,18,24,0.62)",
+    backgroundColor: colors.hud,
     shadowColor: "#000",
     shadowOpacity: 0.32,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 8 },
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.10)",
+    borderColor: colors.hair,
   },
   toastNight: {
     backgroundColor: "rgba(18,0,0,0.72)",
@@ -142,13 +143,13 @@ const styles = StyleSheet.create({
   },
   dotNight: { backgroundColor: "#FF0000" },
   text: {
-    color: "#F5F5F7",
+    color: colors.ink,
     fontFamily: font.sb,
     fontSize: 12,
     fontVariant: ["tabular-nums"],
   },
   delta: {
-    color: "#F2A65E",
+    color: colors.pri,
     fontFamily: font.sb,
     fontSize: 12,
     fontVariant: ["tabular-nums"],
@@ -163,13 +164,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     borderRadius: 16,
     justifyContent: "center",
-    backgroundColor: "rgba(16,18,24,0.62)",
+    backgroundColor: colors.hud,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.10)",
+    borderColor: colors.hair,
   },
   muteText: {
-    color: "rgba(245,245,247,0.62)",
+    color: colors.ink2,
     fontFamily: font.sb,
     fontSize: 11,
   },
-});
+}));

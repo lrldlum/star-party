@@ -15,6 +15,7 @@ import { useNightMode } from "../../src/NightMode";
 import { useAppearance } from "../../src/Appearance";
 import { font } from "../../src/theme";
 import { partyNumber } from "../../src/partyName";
+import { themedSheet } from "../../src/themedStyles";
 
 function JoinParty() {
   const router = useRouter();
@@ -165,22 +166,22 @@ function JoinParty() {
   );
 }
 
-const st = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#101216" },
-  title: { color: "#fff", ...phoneType.heading, fontFamily: font.b, marginBottom: 6, letterSpacing: -0.67 },
-  section: { color: "#fff", ...phoneType.section, fontFamily: font.b, marginTop: 18, marginBottom: 10, letterSpacing: -0.22 },
+const st = themedSheet(() => ({
+  screen: { flex: 1, backgroundColor: phone.canvas },
+  title: { color: phone.ink, ...phoneType.heading, fontFamily: font.b, marginBottom: 6, letterSpacing: -0.67 },
+  section: { color: phone.ink, ...phoneType.section, fontFamily: font.b, marginTop: 18, marginBottom: 10, letterSpacing: -0.22 },
   grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 },
   gridItem: { width: "50%", paddingHorizontal: 6, marginBottom: 12, flexGrow: 0 },
   body: { color: phone.body, ...phoneType.body, fontFamily: font.r },
-  label: { color: "#8E95A2", fontFamily: font.sb, fontSize: 13, marginBottom: 6, marginTop: 14 },
-  input: { fontFamily: font.r, backgroundColor: "rgba(255,255,255,.08)", color: "#fff", borderWidth: 0, borderRadius: 8, paddingHorizontal: 10, fontSize: 13, minHeight: 28, height: 28 },
-  go: { minWidth: 64, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center", paddingHorizontal: 13 },
-  goText: { color: "#1a1208", fontFamily: font.b, fontSize: 12 },
-  panel: { backgroundColor: "transparent", borderRadius: 0, padding: 0, marginTop: 12, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.09)", paddingTop: 10 },
+  label: { color: phone.muted, fontFamily: font.sb, fontSize: 13, marginBottom: 6, marginTop: 14 },
+  input: { fontFamily: font.r, backgroundColor: phone.surface, color: phone.ink, borderWidth: 0, borderRadius: 8, paddingHorizontal: 10, fontSize: 13, minHeight: 28, height: 28 },
+  go: { minWidth: 64, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center", paddingHorizontal: 13 },
+  goText: { color: phone.amberInk, fontFamily: font.b, fontSize: 12 },
+  panel: { backgroundColor: "transparent", borderRadius: 0, padding: 0, marginTop: 12, borderTopWidth: 1, borderTopColor: phone.hair, paddingTop: 10 },
   cardTitle: { color: phone.ink, fontFamily: font.b, fontSize: 18 },
   choice: { minHeight: 44, justifyContent: "center" },
-  err: { fontFamily: font.r, color: "#FF8A7A", marginTop: 8, fontSize: 15 },
-});
+  err: { fontFamily: font.r, color: phone.live, marginTop: 8, fontSize: 15 },
+}));
 
 export default function PartyScreen() {
   return isDesktopHostShell() ? <StarboardJoin /> : <JoinParty />;

@@ -185,7 +185,7 @@ const s = themedSheet(() => ({
   banner: { borderRadius: 16, padding: 14, borderWidth: 1, gap: 4, marginTop: 12 },
   bannerTitle: { fontSize: 15, fontFamily: font.b },
   bannerBody: { color: colors.ink2, fontSize: 13, lineHeight: 18, fontFamily: font.r },
-  chip: { height: 26, borderRadius: 13, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
+  chip: { height: 26, borderRadius: 13, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: colors.line },
   chipText: { fontSize: 12, fontFamily: font.b },
   dot: { width: 6, height: 6, borderRadius: 3 },
   live: { backgroundColor: "#B91C1C", minHeight: 22, borderRadius: 11, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 },

@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, font } from "./theme";
 import { CanvasTintToggle, useNightMode } from "./NightMode";
 import { Icon } from "./v5/ui";
+import { StatusBar } from "expo-status-bar";
 import { clampPan, doubleTap, fitSize, pinch, shouldClose, shouldLoadFull, wantsFullRes, zoomLabel, viewportRect, type View2D } from "./zoom";
 import { ProgressiveTileLayer } from "./ProgressiveTileLayer";
 import { shouldLoadTiles, type TileMeta } from "./progressiveTiles";
@@ -92,7 +93,8 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
   });
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
-      <View style={{ flex: 1, backgroundColor: night ? "#000" : "#000", zIndex: night && inspectColor ? 2147483646 : undefined }} {...responder.panHandlers} testID="fullscreen-live">
+      <View style={{ flex: 1, backgroundColor: "#000000", zIndex: night && inspectColor ? 2147483646 : undefined }} {...responder.panHandlers} testID="fullscreen-live">
+        <StatusBar style="light" />
         <View style={{ position: "absolute", top: ins.top + 8, right: 12, zIndex: 4, flexDirection: "row", gap: 8, alignItems: "center" }}>
           <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={night} compact />
           <CanvasTintToggle />

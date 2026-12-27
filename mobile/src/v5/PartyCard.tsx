@@ -55,7 +55,7 @@ const s = themedSheet(() => ({
   card: { borderRadius: 22, overflow: "hidden", backgroundColor: colors.surf, marginBottom: 12, borderWidth: 1, borderColor: colors.hair },
   chips: { position: "absolute", top: 12, left: 12, right: 12, flexDirection: "row", gap: 6, flexWrap: "wrap" },
   chip: { height: 26, borderRadius: 13, backgroundColor: "rgba(3,6,11,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)", paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 5 },
-  chipText: { color: colors.ink, fontSize: 12, fontFamily: font.b },
+  chipText: { color: "#F5F5F7", fontSize: 12, fontFamily: font.b },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live },
   bottom: { position: "absolute", left: 16, right: 14, bottom: 14, flexDirection: "row", alignItems: "flex-end", gap: 10 },
   name: { color: "#fff", fontSize: 20, fontFamily: font.b },

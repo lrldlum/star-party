@@ -10,6 +10,8 @@ import { formatStartsAt, sessionStartIso } from "./partySchedule";
 import { browseBucket, browseMetaLine, featuredBrowseParty, onlineRigCount, shelfTimeLabel, targetHostLine, tileActionLabel } from "./browseParties";
 import { useNightMode } from "./NightMode";
 import { useAppearance } from "./Appearance";
+import { phone } from "./phoneTokens";
+import { themedSheet } from "./themedStyles";
 
 export type PhoneParty = PartySummary & {
   distance_band_miles?: number | null;
@@ -128,14 +130,14 @@ export function PhonePartyCard({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   tile: { width: "100%", marginBottom: 16 },
   art: {
     width: "100%",
     aspectRatio: 1,
     borderRadius: 10,
     overflow: "hidden",
-    backgroundColor: "#181a1f",
+    backgroundColor: "#000000",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,.10)",
   },
@@ -162,12 +164,12 @@ const styles = StyleSheet.create({
   foot: { marginTop: 6, minHeight: 22, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   join: { height: 22, borderRadius: 11, paddingHorizontal: 9, alignItems: "center", justifyContent: "center" },
   joinAcc: { backgroundColor: "rgba(242,166,94,.14)", borderWidth: 1, borderColor: "rgba(242,166,94,.28)" },
-  joinNeutral: { backgroundColor: "rgba(255,255,255,.11)" },
+  joinNeutral: { backgroundColor: phone.selected },
   joinNight: { backgroundColor: "rgba(255,0,0,.16)", borderColor: "rgba(255,0,0,.35)" },
   joinText: { fontFamily: font.b, fontSize: 11, fontWeight: "600" },
-});
+}));
 
-const hero = StyleSheet.create({
+const hero = themedSheet(() => ({
   wrap: { marginHorizontal: -16, marginBottom: 12, paddingHorizontal: 16, paddingVertical: 14, overflow: "hidden", minHeight: 124 },
   fade: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,18,22,.28)" },
   fadeNight: { backgroundColor: "rgba(16,0,0,.40)" },
@@ -185,4 +187,4 @@ const hero = StyleSheet.create({
   view: { height: 28, borderRadius: 14, paddingHorizontal: 13, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,.12)" },
   viewNight: { backgroundColor: "rgba(255,0,0,.12)" },
   viewText: { fontFamily: font.sb, fontSize: 12 },
-});
+}));

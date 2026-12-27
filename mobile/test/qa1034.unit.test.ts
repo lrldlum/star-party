@@ -71,14 +71,14 @@ test("FI-6 and FI-7 phone type and contrast tokens", () => {
   const badge = fs.readFileSync(path.join(HERE, "../src/v5/ui.tsx"), "utf8");
   const styles = fs.readFileSync(path.join(HERE, "../src/asiair/rn/styles.ts"), "utf8");
   assert.match(room, /dashKicker: \{ color: colors\.ink2.*fontSize: 12/);
-  assert.match(room, /calBtnText: \{ color: "#9BE7C4"/);
-  assert.match(room, /done: \{ color: "#9BE7C4"/);
+  assert.match(room, /calBtnText: \{ color: colors\.acc/);
+  assert.match(room, /done: \{ color: colors\.acc/);
   assert.match(chat, /LIVE CHAT/);
   assert.match(chat, /fontSize: 12/);
-  assert.match(look, /color: "#9BE7C4"/);
+  assert.match(look, /color: colors\.acc/);
   assert.match(badge, /fontSize: 12/);
   assert.match(badge, /#B91C1C/);
-  assert.match(styles, /#9BE7C4/);
+  assert.match(styles, /colors\.acc/);
 });
 
 test("FI-8 and FI-14 pluralize rigs and participants", () => {

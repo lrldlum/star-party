@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Image, PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { compareToken, ensureCompareCss, webClass } from "./liveCompare";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 type Props = {
   left: string | null;
@@ -144,11 +145,11 @@ export function LiveCompareToggle({ on, onPress, disabled }: { on: boolean; onPr
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   line: { position: "absolute", top: 0, width: 1 },
   handle: { position: "absolute", alignItems: "center", justifyContent: "center" },
   tag: { position: "absolute", top: 12 },
   tagText: { fontSize: 12, fontVariant: ["tabular-nums"], letterSpacing: -0.1 },
   toggle: { height: 26, borderRadius: 13, borderWidth: 1, paddingHorizontal: 11, justifyContent: "center" },
   toggleText: { fontSize: 12, fontVariant: ["tabular-nums"] },
-});
+}));

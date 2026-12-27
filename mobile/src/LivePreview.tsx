@@ -58,7 +58,7 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
             setShown(next); setShownAt(Date.now());
           }}
         />
-        {!uri && !shown ? <Text style={{ fontFamily: font.r, color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
+        {!uri && !shown ? <Text style={{ fontFamily: font.r, color: "#F5F5F7", textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
         {shown ? <LiveAnnotationsOverlay stackId={annotationStackId} enabled={showLabels} night={night} width={width} height={Math.round(width * 0.66)} /> : null}
       </View>
       </Pressable>

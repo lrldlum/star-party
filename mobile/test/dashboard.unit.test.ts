@@ -132,7 +132,7 @@ test("the desktop shell keeps the a54ac1c Frames layout and the phone uses Phone
   const windows = fs.readFileSync(path.join(__dirname, "../src/StarboardLive.tsx"), "utf8");
   assert.match(room, /Platform\.OS === "web"/);
   assert.match(room, /<StarboardLive partyId=/);
-  const desktop = room.slice(room.indexOf("desktopShell ? ("), room.indexOf("<PhoneImmersive"));
+  const desktop = room.slice(room.indexOf("desktopShell || layout.isLandscape ? ("), room.indexOf("<PhoneImmersive"));
   assert.ok(desktop.length > 0, "desktop Frames branch is missing");
   assert.match(desktop, /\{stage\}/);
   assert.match(desktop, /\{chat\}/);

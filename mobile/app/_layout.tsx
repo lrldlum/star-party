@@ -24,10 +24,11 @@ import { NightModeProvider, NightModeToggle, useNightMode } from "../src/NightMo
 import { NIGHT_CSS, applyNightClass, readNightPref, webStore } from "../src/nightTheme";
 import { AppearanceProvider, AppearanceToggle, useAppearance } from "../src/Appearance";
 import { AppearanceStatusBar } from "../src/AppearanceStatusBar";
-import { applyAppearanceDom, readAppearancePref, resolveAppearance } from "../src/appearancePref";
+import { applyAppearanceDom, chromeColors, readAppearancePref, resolveAppearance } from "../src/appearancePref";
 import { applyPhoneAppearance } from "../src/phoneTokens";
 import { applyResolvedPalette } from "../src/theme";
 import { registerPushNotifications } from "../src/pushNotifications";
+import { lockLandscape } from "../src/landscapeLock";
 
 const INTER_FONTS = {
   "Inter-Regular": require("../assets/fonts/Inter-Regular.ttf"),
@@ -49,6 +50,7 @@ export default function RootLayout() {
     // Served by the backend itself (unified web): nothing to hop to.
     if (!isSameOriginWeb()) void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
     void getToken().then((token) => { if (token) void registerPushNotifications(); }).catch(() => {});
+    void lockLandscape();
     if (Platform.OS === "web") {
       try {
         const doc = (globalThis as any).document;
@@ -97,20 +99,23 @@ export default function RootLayout() {
 function ThemedApp() {
   const { night } = useNightMode();
   const { resolved } = useAppearance();
-  const canvas = night ? "#000000" : resolved === "light" ? "#FFFFFF" : colors.bg;
+  const chrome = chromeColors(resolved);
+  const canvas = chrome.background;
   return (
     <>
       <AppearanceStatusBar />
       {isDesktopHostShell() && <StarboardNav />}
-      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas }}>
+      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas, flexDirection: "row" }}>
+        <PhoneTabBar />
+        <View style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({
-            headerStyle: { backgroundColor: resolved === "light" && !night ? "#FFFFFF" : colors.bg },
-            headerTintColor: colors.ink,
-            headerTitleStyle: { fontFamily: font.b, fontSize: 17, color: colors.ink },
+            headerStyle: { backgroundColor: chrome.background },
+            headerTintColor: chrome.ink,
+            headerTitleStyle: { fontFamily: font.b, fontSize: 17, color: chrome.ink },
             headerShadowVisible: false,
-            contentStyle: { backgroundColor: resolved === "light" && !night ? "#FFFFFF" : colors.bg },
+            contentStyle: { backgroundColor: chrome.background },
             // Every non-root screen: a Back that works even without history, plus iOS swipe-back.
             gestureEnabled: !ROOT_ROUTES.has(route.name),
             headerBackVisible: false,
@@ -159,7 +164,7 @@ function ThemedApp() {
         <UploadBanner />
         <UploadPauseBanner />
         <UploadKeepAwake />
-        <PhoneTabBar />
+        </View>
       </View>
     </>
   );

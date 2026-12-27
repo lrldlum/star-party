@@ -108,9 +108,14 @@ test("formatLiveMeta produces the compact v5 title-pill status (members live in 
   assert.equal(membersLabel(4), "4 members");
 });
 
-test("app.json unlocks portrait + landscape rotation and party/[id] renders zoomable stream + chat simultaneously", () => {
+test("app.json locks landscape-only and party/[id] renders zoomable stream + chat simultaneously", () => {
   const appJson = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8"));
-  assert.equal(appJson.expo.orientation, "default", "app.json must not lock orientation to portrait");
+  assert.equal(appJson.expo.orientation, "landscape", "app.json must lock orientation to landscape");
+  assert.deepEqual(appJson.expo.ios.infoPlist.UISupportedInterfaceOrientations, [
+    "UIInterfaceOrientationLandscapeLeft",
+    "UIInterfaceOrientationLandscapeRight",
+  ]);
+  assert.equal(appJson.expo.android.screenOrientation, "landscape");
 
   const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
   assert.match(room, /<ZoomableLiveImage\b/);

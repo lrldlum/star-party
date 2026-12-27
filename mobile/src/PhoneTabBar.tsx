@@ -10,9 +10,10 @@ import { Frost } from "./appleMusic";
 import { phone } from "./phoneTokens";
 import { listMyParties } from "./parties";
 import { font } from "./theme";
+import { chromeColors } from "./appearancePref";
 import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
-import { NightModeToggle, useNightMode } from "./NightMode";
+import { NightModeToggle } from "./NightMode";
 import { AppearanceToggle, useAppearance } from "./Appearance";
 import { themedSheet } from "./themedStyles";
 
@@ -32,11 +33,12 @@ const NATIVE: Record<keyof typeof ICONS, IconName> = {
   home: "star", users: "users", live: "eye", sky: "sky", scope: "telescope", library: "layers", fields: "tabs", profile: "users", settings: "more",
 };
 
-function NavIcon({ name, color }: { name: keyof typeof ICONS; color: string }) {
-  if (Platform.OS !== "web") return <Icon name={NATIVE[name]} size={24} color={color} />;
+function NavIcon({ name, color, active }: { name: keyof typeof ICONS; color: string; active?: boolean }) {
+  const size = active ? 26 : 24;
+  if (Platform.OS !== "web") return <Icon name={NATIVE[name]} size={size} color={color} />;
   const { unstable_createElement } = require("react-native-web") as { unstable_createElement: (...args: unknown[]) => ReturnType<typeof View> };
   return unstable_createElement("svg", {
-    width: 24, height: 24, viewBox: "0 0 24 24", fill: "none", stroke: color, strokeWidth: 1.65, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
+    width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: color, strokeWidth: active ? 2.1 : 1.9, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
     children: unstable_createElement("path", { d: ICONS[name] }),
   });
 }
@@ -58,7 +60,7 @@ const MORE = [
 
 function activeFor(path: string, item: (typeof MAIN)[number]) {
   if ("live" in item && item.live) return /^\/party\/\d+/.test(path);
-  if (item.href === "/party") return path === "/party" || path.startsWith("/party/");
+  if (item.href === "/party") return path === "/party" || path.startsWith("/party/join");
   if (item.href === "/(tabs)/tonight") return path === "/tonight" || path === "/(tabs)/tonight" || path === "/";
   return path === item.href || path.startsWith(`${item.href}/`);
 }
@@ -68,15 +70,16 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const router = useRouter();
   const ins = useSafeAreaInsets();
   const [more, setMore] = useState(false);
-  const { night } = useNightMode();
   const { resolved } = useAppearance();
+  const chrome = chromeColors(resolved);
   const browse = path === "/party" || path.startsWith("/party/join");
-  const frost = browse
-    ? { backgroundColor: night ? "rgba(16,0,0,.86)" : resolved === "light" ? phone.frost : "rgba(24,26,31,.78)", borderTopColor: night ? "#780000" : resolved === "light" ? phone.tabHair : "rgba(255,255,255,.08)" }
-    : resolved === "light" ? { backgroundColor: phone.frost, borderTopColor: phone.tabHair } : null;
+  const frost = {
+    backgroundColor: chrome.tabBar,
+    borderTopColor: chrome.line,
+  };
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
-  if (!force && /^\/party\/\d+$/.test(path)) return null;
+  void force;
 
   async function currentPartyId(): Promise<string> {
     try {
@@ -109,12 +112,21 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   }
 
   return (
-    <Frost tone="tab" style={[styles.bar, frost, browse && Platform.OS === "web" ? ({ backdropFilter: "blur(40px) saturate(160%)" } as object) : null, { paddingBottom: ins.bottom }]} testID="phone-tab-bar">
+    <Frost
+      tone="tab"
+      style={[
+        styles.rail,
+        frost,
+        browse && Platform.OS === "web" ? ({ backdropFilter: "blur(40px) saturate(160%)" } as object) : null,
+        { paddingTop: Math.max(8, ins.top), paddingBottom: Math.max(8, ins.bottom), paddingLeft: Math.max(6, ins.left), backgroundColor: chrome.tabBar, borderRightColor: chrome.line },
+      ]}
+      testID="phone-tab-bar"
+    >
       {more ? (
         <View style={styles.more} testID="phone-more">
           {MORE.map((item) => (
             <Pressable key={item.href} style={styles.moreItem} onPress={() => { setMore(false); router.push(item.href as never); }} accessibilityRole="button">
-              <NavIcon name={item.icon} color={phone.muted} />
+              <NavIcon name={item.icon} color={chrome.tabInactive} />
               <Text style={styles.moreText}>{item.label}</Text>
             </Pressable>
           ))}
@@ -126,15 +138,15 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
           </View>
         </View>
       ) : null}
-      <View style={styles.row}>
+      <View style={styles.railCol}>
         {MAIN.map((item) => {
           const on = activeFor(path, item);
-          const color = on ? (resolved === "light" ? phone.tabActive : phone.amber) : (resolved === "light" ? phone.tabInactive : phone.muted);
+          const color = on ? chrome.tabActiveInk : chrome.tabInactive;
           return (
             <Pressable
               key={item.testID}
               testID={item.testID}
-              style={styles.item}
+              style={[styles.railItem, on && { backgroundColor: chrome.tabActiveFill }]}
               onPress={() => {
                 setMore(false);
                 if ("live" in item && item.live) void openLive();
@@ -144,9 +156,10 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
               onLongPress={item.label === "Gear" ? () => setMore((open) => !open) : undefined}
               accessibilityRole="button"
               accessibilityLabel={item.label}
+              accessibilityState={{ selected: on }}
             >
-              <NavIcon name={item.icon} color={color} />
-              <Text style={[styles.label, { color }]}>{item.label}</Text>
+              <NavIcon name={item.icon} color={color} active={on} />
+              <Text style={[styles.label, on && styles.labelOn, { color }]}>{item.label}</Text>
             </Pressable>
           );
         })}
@@ -156,11 +169,15 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
 }
 
 const styles = themedSheet(() => ({
-  bar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair },
+  bar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair, backgroundColor: phone.frost },
+  rail: { width: 88, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: phone.tabHair, backgroundColor: phone.frost, justifyContent: "center" },
+  railCol: { flex: 1, justifyContent: "space-evenly", paddingHorizontal: 8, gap: 6 },
+  railItem: { minHeight: 56, minWidth: 64, borderRadius: 16, alignItems: "center", justifyContent: "center", paddingVertical: 8, paddingHorizontal: 6 },
   row: { flexDirection: "row", height: 49 },
   item: { flex: 1, minHeight: 49, alignItems: "center", justifyContent: "center" },
-  label: { fontFamily: font.m, fontSize: 10, fontWeight: "500", marginTop: 2 },
+  label: { fontFamily: font.m, fontSize: 12, fontWeight: "600", marginTop: 4 },
+  labelOn: { fontFamily: font.b, fontWeight: "700" },
   more: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair, backgroundColor: phone.surface },
   moreItem: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 },
-  moreText: { color: phone.muted, fontFamily: font.m, fontSize: 16 },
+  moreText: { color: phone.ink, fontFamily: font.m, fontSize: 16 },
 }));

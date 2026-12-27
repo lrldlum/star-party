@@ -26,6 +26,7 @@ import { NightModeToggle } from "../../src/NightMode";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
+import { themedSheet } from "../../src/themedStyles";
 
 export default function PartyList() {
   if (isDesktopHostShell()) return <StarboardParties />;
@@ -123,7 +124,7 @@ function PhonePartyList() {
   const { resolved } = useAppearance();
   const light = !night && resolved === "light";
   const { width } = useWindowDimensions();
-  const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
+  const cols = width >= 1100 ? 5 : width >= 860 ? 4 : width >= 640 ? 3 : 2;
   const groupedOpen = groupBrowseParties(openParties);
   const groupedMine = groupBrowseParties(parties || []);
   const featured = featuredBrowseParty([...(parties || []), ...openParties]);
@@ -299,31 +300,31 @@ function PhonePartyList() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: "#101216" },
+const styles = themedSheet(() => ({
+  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
   column: { width: "100%", maxWidth: 1280, alignSelf: "center" },
   hero: { marginBottom: 8 },
-  heading: { color: "#fff", fontFamily: font.b, ...phoneType.heading, marginBottom: 4, letterSpacing: -0.67 },
-  section: { color: "#fff", fontFamily: font.b, ...phoneType.section, marginTop: 8, marginBottom: 10, letterSpacing: -0.22 },
+  heading: { color: phone.ink, fontFamily: font.b, ...phoneType.heading, marginBottom: 4, letterSpacing: -0.67 },
+  section: { color: phone.ink, fontFamily: font.b, ...phoneType.section, marginTop: 8, marginBottom: 10, letterSpacing: -0.22 },
   grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 },
   gridItem: { width: "50%", paddingHorizontal: 6, marginBottom: 12, flexGrow: 0 },
-  hairline: { borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.08)", marginTop: 8, paddingTop: 8 },
+  hairline: { borderTopWidth: 1, borderTopColor: phone.hair, marginTop: 8, paddingTop: 8 },
   h2: { ...type.h2, color: phone.ink },
   sub: { color: phone.body, ...phoneType.body, fontFamily: font.r },
   link: { color: phone.teal, fontSize: 15, fontFamily: font.sb },
   headActions: { flexDirection: "row", marginTop: 10, marginBottom: 8 },
-  discover: { height: 28, paddingHorizontal: 13, borderRadius: 14, backgroundColor: "rgba(255,255,255,.12)", alignItems: "center", justifyContent: "center" },
-  discoverText: { color: "#F5F5F7", fontFamily: font.sb, fontSize: 12 },
+  discover: { height: 28, paddingHorizontal: 13, borderRadius: 14, backgroundColor: phone.selected, alignItems: "center", justifyContent: "center" },
+  discoverText: { color: phone.ink, fontFamily: font.sb, fontSize: 12 },
   picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(61,130,115,0.4)", paddingHorizontal: 14, marginVertical: 10 },
   pickedText: { color: colors.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
   empty: { alignItems: "center", gap: 8, paddingVertical: 48 },
-  dock: { backgroundColor: "rgba(24,26,31,.78)", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.08)", paddingTop: 10, gap: 10 },
+  dock: { backgroundColor: phone.frost, borderTopWidth: 1, borderTopColor: phone.hair, paddingTop: 10, gap: 10 },
   dockRow: { flexDirection: "row", gap: 10 },
-  libRow: { minHeight: 36, borderRadius: 0, backgroundColor: "transparent", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.09)", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, width: "100%", maxWidth: 720, alignSelf: "center" },
-  libText: { color: "#F5F5F7", fontSize: 13, fontFamily: font.sb, flex: 1 },
-  joinBtn: { flex: 1, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center" },
-  joinText: { color: "#1a1208", fontFamily: font.b, fontSize: 12 },
+  libRow: { minHeight: 36, borderRadius: 0, backgroundColor: "transparent", borderTopWidth: 1, borderTopColor: phone.hair, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, width: "100%", maxWidth: 720, alignSelf: "center" },
+  libText: { color: phone.ink, fontSize: 13, fontFamily: font.sb, flex: 1 },
+  joinBtn: { flex: 1, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
+  joinText: { color: phone.amberInk, fontFamily: font.b, fontSize: 12 },
   history: { borderWidth: 1, borderColor: phone.line, borderRadius: 16, padding: 14, marginBottom: 8, backgroundColor: phone.surface },
   historyTitle: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
   closedBadge: { color: phone.muted, fontFamily: font.b, fontSize: 13, letterSpacing: 0.6, marginTop: 4 },
-});
+}));

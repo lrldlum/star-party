@@ -12,7 +12,7 @@ import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-rout
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput,
+  AppState, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput,
   useWindowDimensions, View,
 } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -78,6 +78,7 @@ import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
 import { TheaterSession } from "../../src/TheaterSession";
 import { themedSheet } from "../../src/themedStyles";
 import { useAppearance } from "../../src/Appearance";
+import { LIVE_CANVAS, statusBarStyle } from "../../src/appearancePref";
 
 const POLL_MS = 3000;
 
@@ -115,7 +116,7 @@ function PhonePartyRoom() {
   const asiairState = useAsiair();
   const reconnecting = useReconnecting();
   const { resolved } = useAppearance();
-  const statusBar = resolved === "light" ? "dark" : "light";
+  const statusBar = statusBarStyle(resolved, false);
 
   const roomRef = useRef<RoomState>(initialRoom());
   const [room, setRoom] = useState<RoomState>(roomRef.current);
@@ -682,7 +683,9 @@ function PhonePartyRoom() {
   const chat = (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={layout.isLandscape
+      style={liveTab !== "frames"
+        ? { flex: 1, width: "100%", display: "flex", borderTopWidth: 0 }
+        : layout.isLandscape
         ? { width: layout.chatWidth, borderLeftWidth: layout.chatWidth ? 1 : 0, borderLeftColor: colors.line2, display: layout.chatWidth ? "flex" : "none" }
         : { flex: 1, borderTopWidth: 1, borderTopColor: colors.line }}
       testID="live-chat-pane"
@@ -758,11 +761,25 @@ function PhonePartyRoom() {
   const liveClock = liveTimeLabel(party.created_at || party.session_starts_at, new Date(), showLivePill(party));
   const integrationLine = dashView.empty ? "—" : formatExposureHours(dashView.integrationHours, plain.enabled);
   return (
-    <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
-      <StatusBar style={dash && resolved === "light" ? "dark" : "light"} />
+    <View style={[styles.screen, { flexDirection: dash ? "row" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
+      <StatusBar style={statusBarStyle(resolved, !dash)} />
       {dash ? (
         <>
-        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36 }} testID="live-dashboard-scroll">
+        <Pressable
+          onPress={() => setLiveTab("frames")}
+          style={{ flex: 0.62, backgroundColor: LIVE_CANVAS, alignItems: "center", justifyContent: "center", paddingLeft: ins.left }}
+          testID="live-dashboard-canvas"
+          accessibilityRole="button"
+          accessibilityLabel="Open the live stack"
+        >
+          {stack?.preview_url ? (
+            <Image source={{ uri: server + stack.preview_url }} style={{ width: "100%", height: "100%" }} resizeMode="contain" testID="phone-live-image" />
+          ) : (
+            <Text style={{ color: "#F5F5F7", fontFamily: font.r, fontSize: 15 }}>Waiting for the first preview.</Text>
+          )}
+        </Pressable>
+        <View style={{ flex: 0.38, minWidth: 280, minHeight: 0, backgroundColor: colors.bg }}>
+        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36, paddingRight: Math.max(16, ins.right) }} testID="live-dashboard-scroll">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <BackButton fallback="/party" variant="pill" />
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -784,17 +801,17 @@ function PhonePartyRoom() {
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
           {party.is_host ? (
             <Pressable testID="walkup-qr-open" onPress={() => void openWalkupQr()} style={{ marginBottom: 8, minHeight: 44, justifyContent: "center" }}>
-              <Text style={{ color: "#22D3D8", fontFamily: font.b }}>{WALKUP_QR_LABEL}</Text>
+              <Text style={{ color: colors.acc, fontFamily: font.b }}>{WALKUP_QR_LABEL}</Text>
             </Pressable>
           ) : null}
           {party.failover?.you_can_handback ? (
             <Pressable testID="handback-host" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/handback`, { method: "POST" }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: "#F2A65E", fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
+              <Text style={{ color: colors.pri, fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
             </Pressable>
           ) : null}
           {party.failover?.you_can_take_over ? (
             <Pressable testID="takeover-party" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: "#F2A65E", fontFamily: font.b }}>Take over as co-host</Text>
+              <Text style={{ color: colors.pri, fontFamily: font.b }}>Take over as co-host</Text>
             </Pressable>
           ) : null}
           {warning.show ? (
@@ -826,6 +843,7 @@ function PhonePartyRoom() {
               live={showLivePill(party)}
               members={members}
               subtitle={dashView.empty ? undefined : `${plain.enabled ? "Live star party" : "Collaborative Session"} · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
+              showPreview={false}
               onOpenFrames={() => setLiveTab("frames")}
               onStartImaging={party.is_host || party.is_acting_host ? openWizard : undefined}
               failoverBanner={hostBanner}
@@ -839,16 +857,18 @@ function PhonePartyRoom() {
               showSpectatorGuide={party.my_role === "spectator" || plain.enabled}
             />
             <PartyCalibrationCard calibration={party.party_calibration} />
-            <View style={{ height: 320, marginTop: 12 }} testID="dashboard-chat">{chat}</View>
             </>
           )}
         </ScrollView>
+        {liveTab !== "timeline" ? (
+          <View style={{ height: 210, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.bg }} testID="dashboard-chat">{chat}</View>
+        ) : null}
         <View style={{ backgroundColor: colors.bg }}>
           <LiveTabs tab={liveTab} onChange={setLiveTab} />
-          <PhoneTabBar force />
+        </View>
         </View>
         </>
-      ) : desktopShell ? (
+      ) : desktopShell || layout.isLandscape ? (
         <>
           {stage}
           {chat}
@@ -988,7 +1008,7 @@ function PhonePartyRoom() {
                           })}
                         </ScrollView>
                       ) : (
-                        <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }} style={[styles.textBtn, { minHeight: 44, justifyContent: "center" }]}><Text style={[styles.link, { color: "#9BE7C4" }]}>Add your rig (camera + scope) ›</Text></Pressable>
+                        <Pressable onPress={() => { setToolsOpen(false); router.push("/profile/rig"); }} style={[styles.textBtn, { minHeight: 44, justifyContent: "center" }]}><Text style={[styles.link, { color: colors.acc }]}>Add your rig (camera + scope) ›</Text></Pressable>
                       )}
                     </View>
                   ) : null}
@@ -1151,9 +1171,9 @@ const styles = themedSheet(() => ({
   calBar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surf },
   calBarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.acc },
   calBarText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
-  calBarSub: { color: "#C5D0DE", fontFamily: font.r, fontSize: 12, marginTop: 1 },
+  calBarSub: { color: colors.ink2, fontFamily: font.r, fontSize: 12, marginTop: 1 },
   calBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32, minWidth: 44, borderRadius: 16, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hair, backgroundColor: colors.surf },
-  calBtnText: { color: "#9BE7C4", fontFamily: font.b, fontSize: 13 },
+  calBtnText: { color: colors.acc, fontFamily: font.b, fontSize: 13 },
   calIco: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" },
   calBadge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
   calOk: { color: colors.acc, backgroundColor: colors.accBg },
@@ -1170,7 +1190,7 @@ const styles = themedSheet(() => ({
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
   metaText: { color: colors.ink2, fontSize: 12, lineHeight: 16, fontFamily: font.sb, flexShrink: 1 },
   moreBtn: { ...glassPill, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  chatToggle: { alignSelf: "flex-end", minHeight: 32, minWidth: 44, paddingHorizontal: 14, borderRadius: 16, backgroundColor: "rgba(24,26,31,0.86)", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hair, alignItems: "center", justifyContent: "center" },
+  chatToggle: { alignSelf: "flex-end", minHeight: 32, minWidth: 44, paddingHorizontal: 14, borderRadius: 16, backgroundColor: colors.surf, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hair, alignItems: "center", justifyContent: "center" },
   chatToggleText: { color: colors.ink, fontFamily: font.sb, fontSize: 13 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.line2, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8 },
@@ -1178,7 +1198,7 @@ const styles = themedSheet(() => ({
   sheetHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   sheetTitle: { color: colors.ink, fontSize: 17, fontFamily: font.xb },
   sheetMeta: { color: colors.ink3, fontSize: 12.5, fontFamily: font.m, flexShrink: 1 },
-  done: { color: "#9BE7C4", fontSize: 16, fontFamily: font.sb },
+  done: { color: colors.acc, fontSize: 16, fontFamily: font.sb },
   label: { ...type.label, color: colors.ink3, marginBottom: 8 },
   card: { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
   cardRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -1197,7 +1217,7 @@ const styles = themedSheet(() => ({
   lockedText: { color: colors.ink3, fontSize: 13, fontFamily: font.r, flex: 1 },
   tile: { flex: 1, height: 50, borderRadius: 14, backgroundColor: colors.surf2, borderWidth: 1, borderColor: colors.line, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12 },
   tileTitle: { color: colors.ink, fontSize: 14, fontFamily: font.sb },
-  tileSub: { color: "#C5D0DE", fontSize: 12, fontFamily: font.r },
+  tileSub: { color: colors.ink2, fontSize: 12, fontFamily: font.r },
   memberChips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   memberChip: { borderRadius: 999, borderWidth: 1, borderColor: colors.line2, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.surf },
   memberChipHost: { borderColor: colors.pri },

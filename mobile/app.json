@@ -4,7 +4,7 @@
     "slug": "stacktogether",
     "scheme": "stacktogether",
     "version": "1.0.3.4",
-    "orientation": "default",
+    "orientation": "landscape",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -12,6 +12,15 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.polaroytech.starparty",
       "infoPlist": {
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "UIRequiresFullScreen": true,
         "NSLocalNetworkUsageDescription": "Star Party reads subs from your ASIAIR over its Wi-Fi (SMB, read-only). It never changes or deletes anything on the ASIAIR.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
@@ -27,6 +36,7 @@
     },
     "android": {
       "package": "com.polaroytech.starparty",
+      "screenOrientation": "landscape",
       "usesCleartextTraffic": true,
       "permissions": [
         "INTERNET",

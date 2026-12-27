@@ -7,6 +7,8 @@ import { bestText, bestWindow, combinedCloud, msToMph, nightVerdict, rateHour, t
 import { colors, font, type } from "../src/theme";
 import { Icon } from "../src/v5/ui";
 import { withV5 } from "../src/v5/withV5";
+import { useAppearance } from "../src/Appearance";
+import { chromeColors } from "../src/appearancePref";
 
 type Hour = RatedHour & { cloud: number | null; seeing: number | null; dew: string | null; date: string };
 type Night = { date: string; label: string; hours: Hour[] };
@@ -31,12 +33,14 @@ function SkyChecker() {
   const win = bestWindow(hours, true);
   const verdict = hours.length ? nightVerdict(hours) : null;
   const down = body && (body.source_status?.open_meteo !== "ok" || body.source_status?.["7timer"] !== "ok");
-  const ink = red ? "#FF0000" : colors.ink;
+  const { resolved } = useAppearance();
+  const chrome = chromeColors(resolved);
+  const ink = red ? "#FF0000" : chrome.ink;
   const muted = red ? "#C00000" : colors.ink3;
   const dewHours = hours.filter((h) => h.dew === "m" || h.dew === "n");
   return (
     <ScrollView style={{ flex: 1, backgroundColor: red ? "#000" : "transparent" }} contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
-      <Stack.Screen options={{ title: "Sky Checker", headerStyle: { backgroundColor: red ? "#000" : colors.bg }, headerTintColor: ink }} />
+      <Stack.Screen options={{ title: "Sky Checker", headerStyle: { backgroundColor: red ? "#000" : chrome.background }, headerTintColor: ink, headerTitleStyle: { color: ink } }} />
       <Pressable onPress={() => router.back()} testID="sky-back" style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Icon name="back" size={16} color={red ? "#FF0000" : colors.acc} />
         <Text style={{ color: red ? "#FF0000" : colors.acc, fontFamily: font.b }}>Tonight</Text>

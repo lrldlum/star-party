@@ -7,7 +7,7 @@ import { useLocalSearchParams } from "expo-router";
 import { isDesktopHostShell } from "../src/hosting";
 import { StarboardSky } from "../src/StarboardSky";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Dimensions, Image, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, type GestureResponderEvent, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { api } from "../src/api";
 import {
   coverageText, edges, fitView, fovFootprints, fovLabel, frameAt, frameFootprints, frameKey, frameTag, frameTitle,
@@ -17,9 +17,7 @@ import {
 import { fetchSurveyDataUrl } from "../src/skySurvey";
 import { colors, font } from "../src/theme";
 import { withV5 } from "../src/v5/withV5";
-
-const W = Dimensions.get("window").width - 32;
-const H = Math.round(W * 0.92);
+import { themedSheet } from "../src/themedStyles";
 
 function usablePartyId(value: unknown): string {
   const text = String(value ?? "").trim();
@@ -71,6 +69,9 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
   const [mode, setMode] = useState<OverlayMode>({ fov: true, frames: true });
   const [surveyUri, setSurveyUri] = useState<string | null>(null);
   const partyId = usablePartyId(party);
+  const win = useWindowDimensions();
+  const W = Math.max(240, Math.round((win.width - 108) * 0.58));
+  const H = Math.max(180, Math.round(win.height - 132));
 
   const load = useCallback(async () => {
     if (!partyId) {
@@ -150,7 +151,8 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
   const overlapPts = view && overlap?.corners?.length ? overlap.corners.map((c) => toScreen(view, c[0], c[1])) : [];
 
   return (
-    <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
+    <View style={[s.screen, { flexDirection: "row", gap: 12 }]}>
+    <View style={{ flex: 1.4, minWidth: 0 }}>
       <Text style={s.title}>Sky view{data ? ` · ${data.target}` : ""}</Text>
       <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : (pending || partyId ? "Loading…" : "No live Star Party is open.")}</Text>
       <View style={s.toggles}>
@@ -161,7 +163,7 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
           <Text style={[s.toggleText, mode.frames && s.toggleTextOn]}>Frames</Text>
         </Pressable>
       </View>
-      <Pressable onPress={tap} style={s.map} accessibilityLabel="Sky map with each member's field of view. Tap a frame for rig details.">
+      <Pressable onPress={tap} style={[s.map, { width: W, height: H }]} accessibilityLabel="Sky map with each member's field of view. Tap a frame for rig details.">
         {surveyUri ? <Image source={{ uri: surveyUri }} style={s.survey} resizeMode="cover" accessibilityIgnoresInvertColors /> : null}
         {view && data?.stars?.map((st, i) => {
           const [x, y] = toScreen(view, st.ra, st.dec);
@@ -189,6 +191,8 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
         {!data?.center ? <Text style={[s.muted, { margin: 16 }]}>Waiting for the first sub with pointing (RA/Dec) or a plate solve.</Text> : null}
       </Pressable>
       {overlap ? <Text style={s.muted} testID="sky-overlap">{overlapLabel(overlap, new Set(shown.map(frameKey)).size)}</Text> : null}
+    </View>
+    <ScrollView style={{ flex: 1, minWidth: 0 }} contentContainerStyle={{ paddingBottom: 24 }}>
       {chosen ? (
         <View style={[s.card, { borderColor: color[frameKey(chosen)] }]}>
           <Text style={s.name}>{frameTitle(chosen)}</Text>
@@ -219,27 +223,28 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
       {data?.survey?.credit ? <Text style={s.credit}>{data.survey.credit}</Text> : surveyUri ? <Text style={s.credit}>Deep-sky background: DSS2 color via CDS HiPS2FITS.</Text> : <Text style={s.credit}>Survey image unavailable. Showing the starfield.</Text>}
       {error ? <Text style={s.err}>{error}</Text> : null}
     </ScrollView>
+    </View>
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent", padding: 20 },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700" },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
   toggles: { flexDirection: "row", gap: 8, marginTop: 12 },
-  toggle: { height: 28, paddingHorizontal: 12, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.06)", justifyContent: "center" },
+  toggle: { height: 28, paddingHorizontal: 12, borderRadius: 14, backgroundColor: colors.surf3, justifyContent: "center" },
   toggleOn: { backgroundColor: "rgba(98,214,190,0.18)" },
   toggleText: { color: colors.muted, fontFamily: font.b, fontSize: 13 },
   toggleTextOn: { color: colors.ink },
-  map: { width: W, height: H, backgroundColor: "#03060a", borderRadius: 12, overflow: "hidden", marginTop: 12 },
-  survey: { position: "absolute", left: 0, top: 0, width: W, height: H },
+  map: { backgroundColor: "#000000", borderRadius: 12, overflow: "hidden", marginTop: 12 },
+  survey: { position: "absolute", left: 0, top: 0, width: "100%", height: "100%" },
   tag: { position: "absolute", fontSize: 12, fontFamily: font.b, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" },
   starName: { fontFamily: font.r, position: "absolute", left: 8, top: -4, width: 60, color: "#8aa0b8", fontSize: 10 },
   crossH: { position: "absolute", width: 16, height: 1, backgroundColor: "rgba(255,255,255,.35)" },
   crossV: { position: "absolute", width: 1, height: 16, backgroundColor: "rgba(255,255,255,.35)" },
   compass: { fontFamily: font.r, position: "absolute", color: colors.muted, fontSize: 11 },
   overlapTag: { position: "absolute", left: 8, bottom: 8, color: "#f4f7fb", fontFamily: font.b, fontSize: 11, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: "hidden" },
-  card: { backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 14, marginTop: 12 },
+  card: { backgroundColor: colors.surf, borderRadius: 12, padding: 14, marginTop: 12 },
   name: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
   body: { fontFamily: font.r, color: colors.ink, marginTop: 4 },
   small: { fontFamily: font.r, color: colors.muted, fontSize: 12, marginTop: 2 },
@@ -248,6 +253,6 @@ const s = StyleSheet.create({
   swatch: { width: 14, height: 14, borderRadius: 3 },
   credit: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 18 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 10 },
-});
+}));
 
 export default withV5(SkyScreen, { art: "app" });

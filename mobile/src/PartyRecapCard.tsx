@@ -106,7 +106,7 @@ const styles = themedSheet(() => ({
   box: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8, marginTop: 12 },
   kicker: { fontFamily: font.b, fontSize: 13, letterSpacing: 0.6 },
   muted: { fontFamily: font.r, fontSize: 13, lineHeight: 18 },
-  image: { width: "100%", aspectRatio: 1080 / 1350, borderRadius: 8, backgroundColor: "#080f1c" },
+  image: { width: "100%", aspectRatio: 1080 / 1350, borderRadius: 8, backgroundColor: "#000000" },
   btn: { minHeight: 44, borderRadius: 8, borderWidth: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   btnText: { fontFamily: font.b, fontSize: 14 },
 }));

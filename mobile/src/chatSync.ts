@@ -78,14 +78,19 @@ export const lastId = (list: ChatMessage[]) => (list.length ? list[list.length -
 // ---- livestream look
 export const NAME_COLORS = ["#62D6BE", "#9DB8FF", "#F7A8C8", "#C9E36B", "#FFD57A", "#B79CFF", "#8FD3FF"];
 export const HOST_COLOR = "#644DC4";
+export const NAME_COLORS_LIGHT = ["#0F766E", "#1D4ED8", "#BE185D", "#3F6212", "#A8540C", "#6D28D9", "#0369A1"];
+export const HOST_COLOR_LIGHT = "#5B21B6";
+export const NAME_COLORS_NIGHT = ["#FF0000", "#FF0000", "#FF0000", "#FF0000", "#FF0000", "#FF0000", "#FF0000"];
 
-/** Deterministic guest name colour (the host is always pri). */
-export function nameColor(userId: number | null | undefined, isHost: boolean): string {
-  if (isHost) return HOST_COLOR;
+/** Deterministic guest name colour (the host is always pri). Light Mode uses darker inks for WCAG on white. */
+export function nameColor(userId: number | null | undefined, isHost: boolean, appearance: "light" | "dark" | "night" = "dark"): string {
+  if (appearance === "night") return "#FF0000";
+  if (isHost) return appearance === "light" ? HOST_COLOR_LIGHT : HOST_COLOR;
   const n = Math.abs(Math.trunc(Number(userId) || 0));
   // small integer hash so neighbouring ids do not get neighbouring colours
   const h = (n * 2654435761) >>> 0;
-  return NAME_COLORS[h % NAME_COLORS.length];
+  const palette = appearance === "light" ? NAME_COLORS_LIGHT : NAME_COLORS;
+  return palette[h % palette.length];
 }
 
 export type SystemRow = { icon: "layers" | "star" | "users"; lead: string | null; rest: string };

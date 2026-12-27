@@ -371,7 +371,7 @@ function SubPicker({ subs, chosen, onChange }: { subs: RemoteSub[]; chosen: Remo
           <Pressable key={k} accessibilityRole="checkbox" accessibilityState={{ checked: sel }} testID={`pick-${x.name}`}
             onPress={() => onChange(sel ? [...on].filter((y) => y !== k) : [...on, k])}
             style={[styles.card, { flexDirection: "row", alignItems: "center", gap: 12 }, sel && { borderColor: colors.amber }]}>
-            <View style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: "#13202c", alignItems: "center", justifyContent: "center" }}>
+            <View style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: colors.surf3, alignItems: "center", justifyContent: "center" }}>
               <Text style={{ fontFamily: font.r, color: colors.muted, fontSize: 20 }}>✦</Text>
             </View>
             <View style={{ flex: 1 }}>

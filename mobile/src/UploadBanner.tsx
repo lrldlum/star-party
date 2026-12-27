@@ -16,7 +16,9 @@ export function uploadBannerDockPaddingBottom(insetBottom: number): number {
   return Math.max(10, Math.round(insetBottom) + 6);
 }
 
-const TONE = { pri: colors.pri, warn: colors.warn, err: colors.err, acc: colors.acc } as const;
+function toneColor(tone: "pri" | "warn" | "err" | "acc"): string {
+  return { pri: colors.pri, warn: colors.warn, err: colors.err, acc: colors.acc }[tone];
+}
 
 export function UploadStrip({ partyId, padLeft = 14, padRight = 12, onChevron, onTitle, testID = "upload-strip" }: {
   partyId?: string; padLeft?: number; padRight?: number; onChevron?: () => void; onTitle?: () => void; testID?: string;
@@ -28,14 +30,14 @@ export function UploadStrip({ partyId, padLeft = 14, padRight = 12, onChevron, o
   const watch = s.watch && job && s.watch.partyId === job.partyId ? s.watch : null;
   const m = uploadStripModel(job, s.progress as any, watch as any, win.width);
   if (!job || !m) return null;
-  const tone = TONE[m.tone];
+  const tone = toneColor(m.tone);
   const pct = Math.max(0, Math.min(100, s.progress?.percent ?? 0));
   return (
     <View style={[st.strip, { height: m.height }]} testID={testID} accessibilityRole="summary" accessibilityLabel={`${m.lead}${m.percent}. ${m.sub}`}>
       <View style={[st.row, { paddingLeft: padLeft, paddingRight: padRight }]}>
       <Pressable style={st.body} onPress={() => (onTitle ? onTitle() : router.push("/asiair/transfer"))} testID="upload-strip-body">
         {m.height === 50 ? (
-          <View style={[st.lead, { backgroundColor: m.tone === "pri" ? "rgba(100,77,196,0.14)" : "rgba(255,255,255,0.06)" }]}>
+          <View style={[st.lead, { backgroundColor: m.tone === "pri" ? colors.accBg : colors.surf3 }]}>
             <Icon name={m.state === "failed" ? "alertc" : m.state === "paused" ? "pause" : "upload"} size={16} color={tone} />
           </View>
         ) : null}

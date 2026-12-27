@@ -32,6 +32,8 @@ import { hasValidSession } from "./session";
 import { webStorageKey } from "./storage/webProfile";
 import { ServerRow, useServerField } from "./v5/ServerRow";
 import { loginHeroUrl } from "./loginHero";
+import { themedSheet } from "./themedStyles";
+import { colors } from "./theme";
 
 const HERO_DESKTOP = require("../assets/login/login_hero_desktop.webp");
 const HERO_MOBILE = require("../assets/login/login_hero_mobile.webp");
@@ -76,25 +78,64 @@ function ensureStarboardCss() {
   if (Platform.OS !== "web") return;
   try {
     const doc = document;
-    if (doc.getElementById("starparty-desktop") || doc.getElementById("starparty-home-login-css")) return;
-    const link = doc.createElement("link");
-    link.id = "starparty-home-login-css";
-    link.rel = "stylesheet";
-    link.href = "/static/starboard/starboard.css";
-    doc.head.appendChild(link);
-    if (!isDesktopHostShell() && !doc.getElementById("starparty-phone-apple-css")) {
-      const style = doc.createElement("style");
+    if (doc.getElementById("starparty-desktop")) return;
+    if (!doc.getElementById("starparty-home-login-css")) {
+      const link = doc.createElement("link");
+      link.id = "starparty-home-login-css";
+      link.rel = "stylesheet";
+      link.href = "/static/starboard/starboard.css";
+      doc.head.appendChild(link);
+    }
+    if (!isDesktopHostShell()) {
+      const style = (doc.getElementById("starparty-phone-apple-css") as HTMLStyleElement | null) || doc.createElement("style");
       style.id = "starparty-phone-apple-css";
-      style.textContent = [
+      const light = (() => {
+        try {
+          const night = localStorage.getItem("sp-night") === "1";
+          const pref = localStorage.getItem("sp-appearance") || "system";
+          const sysLight = window.matchMedia?.("(prefers-color-scheme: light)").matches;
+          return !night && (pref === "light" || (pref === "system" && sysLight));
+        } catch { return false; }
+      })();
+      const layout = [
+        "html,body,#root{height:100%;margin:0}",
+        ".sb-home-login{min-height:100%;display:grid;grid-template-columns:1.1fr .9fr;align-items:stretch;position:relative;overflow:auto}",
+        ".sb-sky{position:absolute;inset:0;z-index:0;overflow:hidden}",
+        ".sb-sky-hero,.sb-sky-hero img{width:100%;height:100%;object-fit:cover;display:block}",
+        ".sb-home-hero,.sb-auth-card{position:relative;z-index:1;padding:20px 24px}",
+        ".sb-home-hero h1{font-size:28px;line-height:34px;margin:8px 0}",
+        ".sb-home-chips{display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:12px 0 0;list-style:none}",
+        ".sb-auth-card{align-self:center;margin:16px;padding:16px 18px;border-radius:18px;max-width:420px}",
+        ".sb-auth-tabs{display:flex;gap:8px;margin-bottom:12px}",
+        ".sb-auth-card label{display:block;font-size:13px;margin:8px 0 4px}",
+        ".sb-auth-card input:not([type=checkbox]){width:100%;min-height:36px;border-radius:10px;border:1px solid;padding:6px 10px;box-sizing:border-box}",
+        ".sb-auth-card input[type=checkbox]{width:16px;height:16px;min-height:16px;margin-right:6px}",
+        ".sb-password{display:flex;gap:8px;align-items:center}",
+        ".sb-login-options{display:flex;justify-content:space-between;align-items:center;margin:8px 0}",
+        "@media (orientation:portrait){.sb-home-login{grid-template-columns:1fr}}",
+      ];
+      style.textContent = (light ? [
+        "html,body,.sb-page,.sb-login,.sb-home-login{background:#FFFFFF!important;color:#1D1D1F!important}",
+        ".sb-home-hero,.sb-home-hero h1,.sb-home-pitch,.sb-home-kicker,.sb-brand,.sb-home-chips li,.sb-auth-card,label,.sb-hint,.sb-login-options{color:#1D1D1F!important}",
+        ".sb-sky{opacity:.18}",
+        ".sb-auth-card{background:#FFFFFF!important;border:1px solid rgba(0,0,0,.12)!important}",
+        ".sb-primary,.sb-button.sb-primary{background:#A8540C!important;color:#FFFFFF!important;border-radius:16px!important;min-height:32px!important;height:32px!important}",
+        ".sb-button{border-radius:16px!important;color:#1D1D1F!important}",
+        "[data-testid=auth-tab-signin].is-on,[data-testid=auth-tab-signup].is-on{background:#A8540C!important;color:#FFFFFF!important;border-radius:14px!important}",
+        "[data-testid=login-forgot],.sb-browse,a{color:#A8540C!important}",
+        "input,textarea{background:#FFFFFF!important;border-color:rgba(60,60,67,.28)!important;color:#1D1D1F!important}",
+      ] : [
         "html,body{background:#101216!important;color:#F5F5F7!important}",
+        ".sb-home-hero,.sb-auth-card,label{color:#F5F5F7!important}",
+        ".sb-auth-card{background:rgba(24,26,31,.88)!important}",
         ".sb-primary,.sb-button.sb-primary{background:#F2A65E!important;color:#1a1208!important;border-radius:16px!important;min-height:32px!important;height:32px!important}",
         ".sb-button{border-radius:16px!important}",
         "[data-testid=auth-tab-signin].is-on,[data-testid=auth-tab-signup].is-on{background:#F2A65E!important;color:#1a1208!important;border-radius:14px!important}",
         "[data-testid=login-forgot],.sb-browse{color:#F2A65E!important}",
         "input,textarea{background:#181A1F!important;border-color:rgba(255,255,255,0.09)!important;color:#F5F5F7!important}",
         "a{color:#F2A65E!important}",
-      ].join("");
-      doc.head.appendChild(style);
+      ]).concat(layout).join("");
+      if (!style.parentNode) doc.head.appendChild(style);
     }
   } catch {
     /* native */
@@ -330,7 +371,7 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
                 <Text style={styles.label}>Confirm password</Text>
                 <TextInput value={confirm} onChangeText={setConfirm} secureTextEntry={!visible} placeholder="Confirm password" placeholderTextColor="#7F8EA6" style={styles.input} testID="signup-confirm" onSubmitEditing={submit} />
                 <View style={styles.consentRow}>
-                  <Switch value={consent} onValueChange={setConsent} trackColor={{ true: "#F2A65E", false: "#1C1F26" }} testID="signup-consent" />
+                  <Switch value={consent} onValueChange={setConsent} trackColor={{ true: colors.pri, false: colors.surf3 }} testID="signup-consent" />
                   <Text style={styles.help}>I agree that masters built from my subs can be shared with the other contributors and shown publicly.</Text>
                 </View>
               </>
@@ -463,9 +504,9 @@ function WebEpic(props: {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#101216" },
-  starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#03060a" },
+const styles = themedSheet(() => ({
+  screen: { flex: 1, backgroundColor: colors.bg },
+  starfield: { ...StyleSheet.absoluteFill, backgroundColor: "#000000" },
   nebula: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,18,22,0.22)" },
   heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(3,6,10,0.18)" },
   heroCopy: {
@@ -494,26 +535,26 @@ const styles = StyleSheet.create({
     fontSize: 12,
     backgroundColor: "rgba(7, 13, 22, 0.76)",
   },
-  card: { marginTop: 8, padding: 16, borderRadius: 14, backgroundColor: "rgba(24,26,31,0.86)", gap: 8 },
-  tabs: { flexDirection: "row", backgroundColor: "rgba(255,255,255,0.06)", borderRadius: 10, padding: 3, marginBottom: 8 },
+  card: { marginTop: 8, padding: 16, borderRadius: 14, backgroundColor: colors.surf, gap: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  tabs: { flexDirection: "row", backgroundColor: colors.surf3, borderRadius: 10, padding: 3, marginBottom: 8 },
   tab: { flex: 1, minHeight: 32, alignItems: "center", justifyContent: "center", borderRadius: 8 },
-  tabOn: { backgroundColor: "rgba(255,255,255,0.12)" },
-  tabText: { color: "#A1A1A6", fontWeight: "700" },
-  tabTextOn: { color: "#F5F5F7" },
-  label: { color: "#F5F5F7", fontWeight: "600", marginTop: 4 },
-  input: { minHeight: 44, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.09)", backgroundColor: "#181A1F", color: "#F5F5F7", paddingHorizontal: 12, marginBottom: 4 },
+  tabOn: { backgroundColor: colors.surf },
+  tabText: { color: colors.ink2, fontWeight: "700" },
+  tabTextOn: { color: colors.ink },
+  label: { color: colors.ink, fontWeight: "600", marginTop: 4 },
+  input: { minHeight: 44, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.fieldLine, backgroundColor: colors.field, color: colors.ink, paddingHorizontal: 12, marginBottom: 4 },
   passwordRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   showBtn: { minHeight: 44, minWidth: 56, alignItems: "center", justifyContent: "center" },
-  showText: { color: "#62D6BE", fontWeight: "700" },
+  showText: { color: colors.acc, fontWeight: "700" },
   options: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 },
   remember: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
   check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: "#687F98" },
   checkOn: { backgroundColor: "#62D6BE", borderColor: "#62D6BE" },
-  optionText: { color: "#F5F5F7" },
-  link: { color: "#F2A65E", fontWeight: "700" },
-  help: { color: "#C5D0DE", fontSize: 13, lineHeight: 18, flex: 1 },
+  optionText: { color: colors.ink },
+  link: { color: colors.pri, fontWeight: "700" },
+  help: { color: colors.ink2, fontSize: 13, lineHeight: 18, flex: 1 },
   consentRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 6 },
-  error: { color: "#FF9DA7", marginTop: 4 },
-  primary: { height: 32, borderRadius: 16, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center", marginTop: 8 },
-  primaryText: { color: "#1a1208", fontWeight: "800", fontSize: 15 },
-});
+  error: { color: colors.err, marginTop: 4 },
+  primary: { height: 32, borderRadius: 16, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", marginTop: 8 },
+  primaryText: { color: colors.priInk, fontWeight: "800", fontSize: 15 },
+}));

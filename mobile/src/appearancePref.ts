@@ -1,10 +1,10 @@
 // Light / Dark / System appearance. Default is System (tracks OS). Red Night Mode
-// always wins. Live astrophotography canvases stay #03060a even in Light Mode.
+// always wins. Live astrophotography canvases stay true-black even in Light Mode.
 
 import { memoryStore, type PrefStore, webStore } from "./nightTheme";
 
 export const APPEARANCE_KEY = "sp-appearance";
-export const LIVE_CANVAS = "#03060a";
+export const LIVE_CANVAS = "#000000";
 export const ARTWORK_BADGE = "rgba(15,18,24,.68)";
 
 export type AppearancePref = "system" | "light" | "dark";
@@ -55,13 +55,75 @@ export function statusBarStyle(resolved: ResolvedAppearance, liveCanvas: boolean
   return resolved === "light" ? "dark" : "light";
 }
 
+/** True-black fullscreen viewers only. Live Party chrome follows Light / Dark. */
 export function isLiveCanvasPath(path: string | null | undefined): boolean {
   const p = path || "";
-  if (/^\/party\/(?!create|host|join|vote|settings|leaderboard|score)[^/]+$/.test(p)) return true;
-  if (p === "/master" || p.startsWith("/master?")) return true;
-  if (p === "/party/masters" || p.startsWith("/party/masters")) return true;
-  if (p === "/party/compare" || p.startsWith("/party/compare")) return true;
+  if (p === "/master" || p.startsWith("/master?")) return false;
+  if (p === "/party/compare" || p.startsWith("/party/compare")) return false;
+  if (p.includes("theater") || p.includes("fullscreen")) return true;
   return false;
+}
+
+export type ChromeColors = {
+  background: string;
+  ink: string;
+  muted: string;
+  line: string;
+  tabBar: string;
+  tabActive: string;
+  tabInactive: string;
+  tabActiveFill: string;
+  tabActiveInk: string;
+  statusBar: string;
+};
+
+/** Header, tab bar, and StatusBar colors derived from the resolved appearance. */
+export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
+  if (resolved === "night") {
+    return {
+      background: "#000000",
+      ink: "#FF0000",
+      muted: "#C40000",
+      line: "#5A0000",
+      tabBar: "#000000",
+      tabActive: "#FF0000",
+      tabInactive: "#FF4D4D",
+      tabActiveFill: "#FF0000",
+      tabActiveInk: "#140000",
+      statusBar: "#000000",
+    };
+  }
+  if (resolved === "light") {
+    return {
+      background: "#FFFFFF",
+      ink: "#1D1D1F",
+      muted: "#3A3A3C",
+      line: "rgba(0,0,0,.12)",
+      tabBar: "#F2F2F7",
+      tabActive: "#A8540C",
+      tabInactive: "#1D1D1F",
+      tabActiveFill: "#A8540C",
+      tabActiveInk: "#FFFFFF",
+      statusBar: "#FFFFFF",
+    };
+  }
+  return {
+    background: "#101216",
+    ink: "#F5F5F7",
+    muted: "#A1A1A6",
+    line: "rgba(255,255,255,0.12)",
+    tabBar: "#181A1F",
+    tabActive: "#F2A65E",
+    tabInactive: "#D2D2D7",
+    tabActiveFill: "#F2A65E",
+    tabActiveInk: "#1a1208",
+    statusBar: "#101216",
+  };
+}
+
+export function statusBarBackground(resolved: ResolvedAppearance, liveCanvas: boolean): string {
+  if (liveCanvas || resolved === "night") return "#000000";
+  return chromeColors(resolved).statusBar;
 }
 
 export type AppearanceRoot = {

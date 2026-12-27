@@ -82,11 +82,11 @@ test("Available Star Parties browse screens use Template C album tiles, Join pil
   assert.match(phoneList, /PhoneBrowseHero/);
   assert.match(phoneList, /Create|create-party|Mobile Host/);
   assert.match(phoneCard, /LIVE/);
-  assert.match(phoneCard, /#F2A65E/);
+  assert.match(phoneCard, /#F2A65E|phone\.amber|amber/);
   assert.match(phoneCard, /useNightMode/);
   assert.match(phoneCard, /PhoneBrowseHero/);
   const tabs = fs.readFileSync(path.join(HERE, "../src/PhoneTabBar.tsx"), "utf8");
-  assert.match(tabs, /rgba\(24,26,31,\.78\)/);
+  assert.match(tabs, /chrome\.tabBar|chromeColors/);
   assert.match(tabs, /blur\(40px\) saturate\(160%\)/);
 
   assert.match(css, /#101216/);

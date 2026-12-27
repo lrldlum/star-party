@@ -403,7 +403,7 @@ export function ZoomableLiveImage({
 }
 
 const styles = themedSheet(() => ({
-  stage: { backgroundColor: "#03060a", overflow: "hidden", alignItems: "center", justifyContent: "center" },
+  stage: { backgroundColor: "#000000", overflow: "hidden", alignItems: "center", justifyContent: "center" },
   emptyWrap: { alignItems: "center", gap: 16, paddingHorizontal: 24, paddingTop: 40 },
   empty: { color: colors.ink2, textAlign: "center", fontSize: 14, lineHeight: 19, fontFamily: font.r },
   emptyBtn: { height: 50, borderRadius: 25, backgroundColor: colors.pri, paddingHorizontal: 24, alignItems: "center", justifyContent: "center",

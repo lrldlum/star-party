@@ -23,7 +23,8 @@ import { membersLabel } from "./liveLayout";
 import { shouldPoll } from "./livePoll";
 import { isRoomOpen, subscribeParty } from "./partySocket";
 import { webProfileName } from "./storage/webProfile";
-import { colors, font, type } from "./theme";
+import { colors, currentAppearance, font, type } from "./theme";
+import { useAppearance } from "./Appearance";
 import { bg } from "./v5/art";
 import { Icon } from "./v5/ui";
 import { themedSheet } from "./themedStyles";
@@ -70,6 +71,7 @@ export function PartyChat({
   partyId, isHost, isMember, onJoin, onRead, variant = "stream", myUserId = null, hostUserId = null, memberCount = 0,
   signedIn = true, onSignIn, blockedMessage = null, hideSignIn = false, isLandscape = false, padLeft = 16, padRight = 16, bottomPad = 0, onMore, topSlot, onComposerFocus, onRoomEvent,
 }: Props) {
+  const { resolved } = useAppearance();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [max, setMax] = useState(500);
@@ -286,7 +288,7 @@ export function PartyChat({
   if (variant === "stream" && !isMember) {
     return (
       <View style={s.pane} testID="party-chat">
-        <ExpoImage source={bg.app} contentFit="cover" contentPosition="bottom" style={StyleSheet.absoluteFill} pointerEvents="none" />
+        {resolved === "light" ? null : <ExpoImage source={bg.app} contentFit="cover" contentPosition="bottom" style={StyleSheet.absoluteFill} pointerEvents="none" />}
         {topSlot}
         {header}
         <View style={s.empty}>
@@ -311,7 +313,7 @@ export function PartyChat({
 
   return (
     <View style={s.pane} testID="party-chat">
-      <ExpoImage source={bg.app} contentFit="cover" contentPosition="bottom" style={StyleSheet.absoluteFill} pointerEvents="none" />
+      {resolved === "light" ? null : <ExpoImage source={bg.app} contentFit="cover" contentPosition="bottom" style={StyleSheet.absoluteFill} pointerEvents="none" />}
       {topSlot}
       {header}
       {/* CDS 75b2656 must-fix 9: the feed is clipped to its own box 8 pt below the header, and a row scrolled past
@@ -416,7 +418,15 @@ function SheetBtn({ label, onPress, danger }: { label: string; onPress: () => vo
   );
 }
 
+function chatStamp(iso?: string): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  return new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 function Row({ m, hostUserId, onLongPress }: { m: ChatMessage; hostUserId: number | null; onLongPress: () => void }) {
+  const appearance = currentAppearance();
   if (m.kind === "system") {
     const r = systemRow(m.body);
     return (
@@ -430,6 +440,7 @@ function Row({ m, hostUserId, onLongPress }: { m: ChatMessage; hostUserId: numbe
     );
   }
   const host = m.user_id != null && m.user_id === hostUserId;
+  const stamp = chatStamp(m.created_at);
   return (
     <Pressable
       onLongPress={onLongPress}
@@ -439,10 +450,13 @@ function Row({ m, hostUserId, onLongPress }: { m: ChatMessage; hostUserId: numbe
     >
       <View style={s.msgRow}>
         {host ? <View style={s.hostBadge} testID="chat-host-badge"><Text style={s.hostBadgeText}>HOST</Text></View> : null}
-        <Text style={s.line}>
-          <Text style={[s.name, { color: nameColor(m.user_id, host) }]}>{m.display_name} </Text>
-          <Text style={m.deleted ? s.deleted : undefined}>{m.deleted ? "Removed by the host." : visibleChatBody(m.body)}</Text>
-        </Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.line}>
+            <Text style={[s.name, { color: nameColor(m.user_id, host, appearance) }]}>{m.display_name} </Text>
+            <Text style={m.deleted ? s.deleted : undefined}>{m.deleted ? "Removed by the host." : visibleChatBody(m.body)}</Text>
+          </Text>
+          {stamp ? <Text style={s.stamp} testID={`chat-time-${m.id}`}>{stamp}</Text> : null}
+        </View>
       </View>
     </Pressable>
   );
@@ -451,7 +465,7 @@ function Row({ m, hostUserId, onLongPress }: { m: ChatMessage; hostUserId: numbe
 const s = themedSheet(() => ({
   pane: { flex: 1, backgroundColor: colors.bg, overflow: "hidden" },
   header: { height: 34, flexDirection: "row", alignItems: "center", gap: 6 },
-  headerLabel: { ...type.label, fontSize: 12, lineHeight: 16, color: "#D5DEEA" },
+  headerLabel: { ...type.label, fontSize: 12, lineHeight: 16, color: colors.ink },
   headerMembers: { color: colors.ink2, fontSize: 12.5, fontFamily: font.sb },
   moreCircle: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center", marginLeft: 6 },
   list: { flex: 1 },
@@ -465,15 +479,16 @@ const s = themedSheet(() => ({
   msgRow: { flexDirection: "row", alignItems: "flex-start" },
   line: { flex: 1, fontSize: 15, lineHeight: 20, fontFamily: font.r, color: colors.ink },
   name: { fontFamily: font.b },
-  hostBadge: { borderWidth: 1, borderColor: "rgba(100,77,196,0.5)", borderRadius: 4, paddingHorizontal: 4, height: 15, justifyContent: "center", marginRight: 5, marginTop: 2.5 },
-  hostBadgeText: { color: "#F2F6FC", fontSize: 12, lineHeight: 16, fontFamily: font.xb, letterSpacing: 0.4 },
+  hostBadge: { borderWidth: 1, borderColor: colors.pri, borderRadius: 4, paddingHorizontal: 4, height: 15, justifyContent: "center", marginRight: 5, marginTop: 2.5, backgroundColor: colors.surf3 },
+  hostBadgeText: { color: colors.ink, fontSize: 12, lineHeight: 16, fontFamily: font.xb, letterSpacing: 0.4 },
+  stamp: { color: colors.ink3, fontSize: 11, lineHeight: 14, fontFamily: font.m, marginTop: 2 },
   deleted: { fontStyle: "italic", color: colors.ink3 },
   sysRow: { flexDirection: "row", gap: 6, alignItems: "flex-start" },
   sysText: { flex: 1, flexShrink: 1, fontSize: 12.5, lineHeight: 17, fontFamily: font.m, color: colors.ink3 },
   sysLead: { color: colors.acc, fontFamily: font.sb },
   newChip: { position: "absolute", bottom: 8, alignSelf: "center", height: 28, borderRadius: 14, backgroundColor: colors.acc, paddingHorizontal: 14, justifyContent: "center",
     shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
-  newChipText: { color: "#04201A", fontSize: 12.5, fontFamily: font.b },
+  newChipText: { color: colors.priInk, fontSize: 12.5, fontFamily: font.b },
   error: { color: colors.err, fontSize: 12, fontFamily: font.sb, paddingBottom: 4 },
   notice: { color: colors.acc, fontSize: 12, fontFamily: font.sb, paddingBottom: 4 },
   closed: { color: colors.ink3, fontSize: 12, fontFamily: font.r, paddingTop: 10, textAlign: "center", backgroundColor: colors.composer },

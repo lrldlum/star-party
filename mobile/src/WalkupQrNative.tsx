@@ -2,6 +2,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { qrModules } from "./qrSvg";
 import { WALKUP_QR_COPY, WALKUP_QR_FULLSCREEN, WALKUP_QR_HINT, WALKUP_QR_LABEL, WALKUP_QR_ROTATE } from "./walkupQr";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export function WalkupQrNative({
   open, url, targetName, night, revoked, fullscreen, onClose, onCopy, onRotate, onToggleFullscreen,
@@ -58,18 +59,18 @@ export function WalkupQrNative({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   layer: { flex: 1, backgroundColor: "rgba(0,0,0,0.72)", justifyContent: "center", padding: 16, zIndex: 40 },
   full: { backgroundColor: "#000" },
-  card: { backgroundColor: "#07111B", borderRadius: 16, borderWidth: 1, borderColor: "#304257", padding: 16, maxHeight: "92%" },
+  card: { backgroundColor: colors.surf, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 16, maxHeight: "92%" },
   fullCard: { backgroundColor: "#000", borderColor: "#5a0000" },
   night: { backgroundColor: "#120000", borderColor: "#5a0000" },
-  kicker: { color: "#22D3D8", letterSpacing: 1.4, fontSize: 12, fontFamily: font.b },
+  kicker: { color: colors.acc, letterSpacing: 1.4, fontSize: 12, fontFamily: font.b },
   title: { color: colors.ink, fontSize: 22, fontFamily: font.b, textAlign: "center" },
   hint: { color: colors.ink2, fontFamily: font.r, textAlign: "center" },
   url: { color: colors.ink3, fontSize: 12, fontFamily: font.r, textAlign: "center" },
   nightText: { color: "#FF0000" },
   nightMuted: { color: "#C40000" },
-  btn: { minHeight: 44, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: "#22D3D8", justifyContent: "center" },
-  btnText: { color: "#22D3D8", fontFamily: font.sb },
-});
+  btn: { minHeight: 44, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: colors.acc, justifyContent: "center" },
+  btnText: { color: colors.acc, fontFamily: font.sb },
+}));

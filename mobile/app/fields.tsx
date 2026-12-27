@@ -5,6 +5,7 @@ import { api } from "../src/api";
 import { isDesktopHostShell } from "../src/hosting";
 import { phone, phoneType, tabular } from "../src/phoneTokens";
 import { font } from "../src/theme";
+import { themedSheet } from "../src/themedStyles";
 
 type Field = {
   id: number;
@@ -105,7 +106,7 @@ function DesktopFields() {
   </main>;
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: phone.canvas },
   content: { padding: 20, paddingBottom: 40 },
   title: { color: phone.ink, fontFamily: font.b, fontSize: 28, lineHeight: 34, fontWeight: "700" },
@@ -115,4 +116,4 @@ const st = StyleSheet.create({
   thumb: { width: 56, height: 56, borderRadius: 8, backgroundColor: phone.liveCanvas },
   name: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
   meta: { color: phone.muted, fontFamily: font.r, fontSize: 13, marginTop: 2 },
-});
+}));

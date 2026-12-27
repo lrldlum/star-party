@@ -90,6 +90,8 @@ export function PhoneEquipment() {
           </View>
         </View>
 
+        <View style={styles.split}>
+        <View style={styles.col}>
         <View style={styles.card} testID="rig-health-card">
           <Text style={styles.section}>{rig?.name || "Imaging rig"}</Text>
           <Text style={styles.body}>{camera} · {scope}{rig?.mount?.model ? ` · ${rig.mount.model}` : ""}</Text>
@@ -117,7 +119,8 @@ export function PhoneEquipment() {
           ) : null}
           {asiairState.error ? <Text style={styles.body}>{asiairState.error}</Text> : null}
         </View>
-
+        </View>
+        <View style={styles.col}>
         <View style={styles.calGrid} accessibilityLabel="Calibration cards">
           {KINDS.map((item) => {
             const saved = rows.find((row) => row.kind === item.kind);
@@ -145,6 +148,8 @@ export function PhoneEquipment() {
         </View>
 
         {rigId ? <CalibrationPicker rigId={rigId} onChange={setRows} /> : <Text style={styles.body}>Save an imaging rig to set calibration sources.</Text>}
+        </View>
+        </View>
       </ScrollView>
       <View style={styles.saveBar}>
         <Pressable
@@ -162,18 +167,20 @@ export function PhoneEquipment() {
 
 const styles = themedSheet(() => ({
   screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
-  content: { padding: 20, paddingBottom: 24, gap: 14 },
+  content: { padding: 16, paddingBottom: 24, gap: 14 },
+  split: { flexDirection: "row", alignItems: "flex-start", gap: 16 },
+  col: { flex: 1, minWidth: 0, gap: 12 },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   heading: { color: phone.ink, fontFamily: font.b, fontSize: 28, lineHeight: 34, fontWeight: "700" },
   section: { color: phone.ink, fontFamily: font.b, ...phoneType.section },
   body: { color: phone.body, fontFamily: font.r, ...phoneType.body },
   support: { color: phone.body, fontFamily: font.m, ...phoneType.support },
-  status: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(255,255,255,0.06)", borderRadius: 13, paddingHorizontal: 10, height: 26 },
-  card: { backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 16, gap: 8 },
+  status: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: phone.selected, borderRadius: 13, paddingHorizontal: 10, height: 26 },
+  card: { backgroundColor: phone.surface, borderRadius: 12, padding: 16, gap: 8 },
   ready: { gap: 8, marginTop: 4 },
   readyRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  calGrid: { gap: 0, backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, overflow: "hidden" },
+  calGrid: { gap: 0, backgroundColor: phone.surface, borderRadius: 12, overflow: "hidden" },
   calCard: { padding: 16, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: phone.hair },
   metaRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, minHeight: 24 },
   metaLabel: { color: phone.muted, fontFamily: font.m, fontSize: 14 },

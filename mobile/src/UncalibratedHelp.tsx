@@ -39,7 +39,7 @@ export function UncalibratedHelp({
             onPress={onAdd}
             style={{ minHeight: 44, borderRadius: 12, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" }}
           >
-            <Text style={{ color: "#9BE7C4", fontFamily: font.b, fontSize: 15 }}>{ADD_CALIBRATION_FRAMES}</Text>
+            <Text style={{ color: colors.acc, fontFamily: font.b, fontSize: 15 }}>{ADD_CALIBRATION_FRAMES}</Text>
           </Pressable>
           <Pressable onPress={onClose} style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}>
             <Text style={{ color: colors.ink2, fontFamily: font.sb, fontSize: 14 }}>Close</Text>

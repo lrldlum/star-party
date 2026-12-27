@@ -68,13 +68,13 @@ test("Red Night Mode overrides both Light and Dark", () => {
   assert.equal(colors.bg, "#101216");
 });
 
-test("Live canvas stays #03060a in Light Mode", () => {
-  assert.equal(LIVE_CANVAS, "#03060a");
-  assert.equal(liveCanvasColor("light"), "#03060a");
-  assert.equal(liveCanvasColor("dark"), "#03060a");
-  assert.equal(isLiveCanvasPath("/party/12"), true);
-  assert.equal(isLiveCanvasPath("/party/masters"), true);
-  assert.equal(isLiveCanvasPath("/master"), true);
+test("Live canvas stays true-black in Light Mode", () => {
+  assert.equal(LIVE_CANVAS, "#000000");
+  assert.equal(liveCanvasColor("light"), "#000000");
+  assert.equal(liveCanvasColor("dark"), "#000000");
+  assert.equal(isLiveCanvasPath("/party/12"), false);
+  assert.equal(isLiveCanvasPath("/party/masters"), false);
+  assert.equal(isLiveCanvasPath("/master"), false);
   assert.equal(isLiveCanvasPath("/settings"), false);
   assert.equal(statusBarStyle("light", false), "dark");
   assert.equal(statusBarStyle("light", true), "light");
@@ -91,9 +91,9 @@ test("Live canvas stays #03060a in Light Mode", () => {
   assert.match(dash, /LIVE_CANVAS/);
   assert.doesNotMatch(dash, /#07111B/);
   const preview = fs.readFileSync(path.join(HERE, "../src/LivePreview.tsx"), "utf8");
-  assert.match(preview, /LIVE_CANVAS|#03060a/);
+  assert.match(preview, /LIVE_CANVAS|#000000/);
   const zoom = fs.readFileSync(path.join(HERE, "../src/ZoomableLiveImage.tsx"), "utf8");
-  assert.match(zoom, /#03060a/);
+  assert.match(zoom, /#000000/);
 });
 
 test("light tokens match Justin Section 8 and paint the live palette", () => {
@@ -101,10 +101,10 @@ test("light tokens match Justin Section 8 and paint the live palette", () => {
   assert.equal(LIGHT_TOKENS.bg2, "#F2F2F7");
   assert.equal(LIGHT_TOKENS.ink, "#1D1D1F");
   assert.equal(LIGHT_TOKENS.ink2, "#6E6E73");
-  assert.equal(LIGHT_TOKENS.pri, "#C86A12");
-  assert.equal(LIGHT_TOKENS.pri2, "#E8923F");
+  assert.equal(LIGHT_TOKENS.pri, "#A8540C");
+  assert.equal(LIGHT_TOKENS.pri2, "#C86A12");
   assert.equal(LIGHT_TOKENS.acc, "#0F766E");
-  assert.equal(LIGHT_PHONE.tabActive, "#C86A12");
+  assert.equal(LIGHT_PHONE.tabActive, "#A8540C");
   assert.equal(LIGHT_PHONE.frost, "rgba(249,249,251,.88)");
   applyResolvedPalette("light");
   applyPhoneAppearance("light");

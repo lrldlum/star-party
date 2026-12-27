@@ -6,7 +6,7 @@ import { LIGHT_PHONE } from "./lightTokens";
 
 export const phone = {
   canvas: "#101216",
-  liveCanvas: "#03060a",
+  liveCanvas: "#000000",
   surface: "rgba(255,255,255,0.045)",
   raised: "#1A1D24",
   teal: "#62D6BE",
@@ -33,8 +33,8 @@ export const phone = {
   grouped: "#101216",
   amberFill: "#F2A65E",
   liveDot: "#FF453A",
-  tabInactive: "#A1A1A6",
-  tabActive: "#F5F5F7",
+  tabInactive: "#D2D2D7",
+  tabActive: "#F2A65E",
   selected: "rgba(255,255,255,0.08)",
 };
 
@@ -51,7 +51,7 @@ export function applyPhoneAppearance(resolved: "light" | "dark" | "night"): void
       canvas: "#000000", surface: "#120000", raised: "#140000", teal: "#FF0000", amber: "#FF0000",
       live: "#FF0000", ink: "#FF0000", muted: "#F00000", body: "#FF0000", line: "#5A0000", ready: "#FF0000",
       grouped: "#000000", liveCanvas: "#000000", amberFill: "#FF0000", amberInk: "#140000", liveDot: "#FF0000",
-      hair: "rgba(255,0,0,0.22)", frost: "#000000", tabHair: "#5A0000", tabInactive: "#C40000", tabActive: "#FF0000",
+      hair: "rgba(255,0,0,0.22)", frost: "#000000", tabHair: "#5A0000", tabInactive: "#FF4D4D", tabActive: "#FF0000",
       badge: "rgba(20,0,0,.90)", hud: "rgba(0,0,0,0.72)", sheet: "#120000", selected: "rgba(255,0,0,0.12)",
     });
   }

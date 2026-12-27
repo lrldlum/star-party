@@ -1,6 +1,8 @@
 // Phone live dashboard. Same session numbers as the Windows 1.0.3.3 screen, stacked for a phone.
 import { useEffect, useState } from "react";
 import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { themedSheet } from "./themedStyles";
+import { colors } from "./theme";
 import { api } from "./api";
 import { dashboardState, goalFields, goalLabel, liveTimeLabel, plural, sessionDataLabel, type DashboardRole, type DashboardView, type TelemetryPayload } from "./dashboardModel";
 import { canDemote, canPromote } from "./cohost";
@@ -12,21 +14,13 @@ import type { TargetFacts } from "./targetBlurb";
 import { LIVE_CANVAS } from "./appearancePref";
 import { font } from "./theme";
 
-const T = {
-  canvas: "#101216",
-  surface: "rgba(255,255,255,0.04)",
-  raised: "#1C1F26",
-  teal: "#62D6BE",
-  amber: "#F2A65E",
-  live: "#FF6961",
-  ink: "#F5F5F7",
-  muted: "#A1A1A6",
-};
-
-const FILTER_COLOR: Record<string, string> = {
-  L: "#F5F5F7", R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#F7A8C8", OIII: "#62D6BE", OSC: "#C9B6FF",
-  SII: "#F2A65E", "UV/IR-cut": "#9DB8FF", "L-eXtreme": "#F7A8C8", Other: "#A1A1A6",
-};
+function filterColor(name: string): string {
+  const map: Record<string, string> = {
+    L: colors.ink, R: "#FF7A7A", G: "#7FD88F", B: "#7FA8FF", Ha: "#F7A8C8", OIII: colors.acc, OSC: "#C9B6FF",
+    SII: colors.pri, "UV/IR-cut": "#9DB8FF", "L-eXtreme": "#F7A8C8", Other: colors.muted,
+  };
+  return map[name] || colors.ink;
+}
 
 type RigRecord = { id: number; name?: string; camera?: { color?: string }; filter?: { model?: string } | null };
 
@@ -51,6 +45,7 @@ export function DashboardPanel({
   payload, role, viewerId, partyId, imageUrl, darkSkyUrl, liveTime, live, subtitle, members, onOpenFrames, onStartImaging,
   failoverBanner, isHost, onPromote, onDemote,
   plainLanguage = false, showPlainToggle = false, onTogglePlainLanguage, targetName, targetFacts, showSpectatorGuide = false,
+  showPreview = true,
 }: {
   payload: TelemetryPayload | null;
   role: DashboardRole;
@@ -74,6 +69,7 @@ export function DashboardPanel({
   targetName?: string | null;
   targetFacts?: TargetFacts | null;
   showSpectatorGuide?: boolean;
+  showPreview?: boolean;
 }) {
   const view = dashboardState(payload, role, new Date(), { members });
   const [goalsOpen, setGoalsOpen] = useState(false);
@@ -112,9 +108,11 @@ export function DashboardPanel({
         <StatBox testID="kpi-array" k={uiLabel("liveTime", plainLanguage)} v={liveTimeLabel(liveTime, new Date(), !!live)} />
         <StatBox testID="kpi-integration" k={uiLabel("totalIntegration", plainLanguage)} v={view.empty ? "—" : formatExposureHours(view.integrationHours, plainLanguage)} />
       </View>
+      {showPreview ? (
       <Pressable onPress={onOpenFrames} style={styles.imageCard} accessibilityRole="button" accessibilityLabel="Open the live stack">
-        {shownUrl ? <Image source={{ uri: shownUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.sub}>Waiting for the first preview.</Text>}
+        {shownUrl ? <Image source={{ uri: shownUrl }} style={styles.image} resizeMode="contain" testID="phone-live-image" /> : <Text style={styles.canvasWait}>Waiting for the first preview.</Text>}
       </Pressable>
+      ) : null}
       {darkSkyUrl ? (
         <View style={styles.rowBetween} testID="master-variant-toggle">
           <Pressable onPress={() => setMasterKind("standard")} testID="master-standard" accessibilityRole="button"><Text style={masterKind === "standard" ? styles.tabTextOn : styles.muted}>Standard</Text></Pressable>
@@ -140,10 +138,10 @@ export function DashboardPanel({
           const pct = row.goalHours && row.percent != null ? `${Math.round(row.percent * 100)}%` : "";
           return (
             <View key={row.name} style={styles.filterRow}>
-              <Text style={[styles.filterName, { color: FILTER_COLOR[row.name] || T.ink }]} accessibilityLabel={label.title || label.text} {...(Platform.OS === "web" && label.title ? { title: label.title } : {})}>{plainLanguage ? filterDisplayName(row.name, true) : label.text}</Text>
+              <Text style={[styles.filterName, { color: filterColor(row.name) }]} accessibilityLabel={label.title || label.text} {...(Platform.OS === "web" && label.title ? { title: label.title } : {})}>{plainLanguage ? filterDisplayName(row.name, true) : label.text}</Text>
               <Text style={styles.filterHours}>{hours}</Text>
               <Text style={styles.filterPct}>{pct}</Text>
-              <View style={styles.track}><View style={[styles.fill, { width: `${Math.max(4, row.share * 100)}%`, backgroundColor: FILTER_COLOR[row.name] || T.teal }]} /></View>
+              <View style={styles.track}><View style={[styles.fill, { width: `${Math.max(4, row.share * 100)}%`, backgroundColor: filterColor(row.name) }]} /></View>
             </View>
           );
         }) : <Text style={styles.muted}>No accepted frames yet.</Text>}
@@ -295,61 +293,62 @@ function RigRow({ rig, plain, isHost, onPromote, onDemote }: { rig: DashboardVie
 }
 
 function healthTone(health: DashboardView["rigs"][number]["health"]) {
-  if (health === "active") return { color: "#3DD68C", borderColor: "rgba(61,214,140,0.7)" };
-  if (health === "slow") return { color: T.amber, borderColor: "rgba(242,166,94,0.7)" };
-  if (health === "stale") return { color: "#F7A8C8", borderColor: "rgba(247,168,200,0.7)" };
-  return { color: T.muted, borderColor: "rgba(168,183,202,0.45)" };
+  if (health === "active") return { color: colors.acc, borderColor: colors.acc };
+  if (health === "slow") return { color: colors.pri, borderColor: colors.pri };
+  if (health === "stale") return { color: colors.err, borderColor: colors.errLine };
+  return { color: colors.muted, borderColor: colors.line };
 }
 
-const styles = StyleSheet.create({
-  tabs: { flexDirection: "row", gap: 6, padding: 6, backgroundColor: T.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.09)" },
+const styles = themedSheet(() => ({
+  tabs: { flexDirection: "row", gap: 6, padding: 6, backgroundColor: colors.surf, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
   tab: { flex: 1, minHeight: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
-  tabOn: { backgroundColor: T.raised },
-  tabText: { color: T.muted, fontFamily: font.sb, fontSize: 13 },
-  tabTextOn: { color: T.ink },
+  tabOn: { backgroundColor: colors.surf3 },
+  tabText: { color: colors.muted, fontFamily: font.sb, fontSize: 13 },
+  tabTextOn: { color: colors.ink },
   head: { flexDirection: "row", gap: 10, alignItems: "center" },
-  live: { backgroundColor: T.live, color: "#FFFFFF", fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 11, overflow: "hidden", flexShrink: 0 },
-  failover: { color: T.amber, fontFamily: font.b, fontSize: 15, paddingVertical: 8 },
-  cohostBadge: { color: T.amber, fontFamily: font.b, fontSize: 12, letterSpacing: 0.6 },
-  roleBtn: { color: T.teal, fontFamily: font.sb, fontSize: 13, marginTop: 4 },
-  closed: { color: T.amber, fontFamily: font.b, fontSize: 15 },
-  title: { color: T.ink, fontFamily: font.b, fontSize: 24, lineHeight: 28 },
-  sub: { color: T.muted, fontFamily: font.r, fontSize: 15, lineHeight: 20 },
+  live: { backgroundColor: colors.live, color: "#FFFFFF", fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 11, overflow: "hidden", flexShrink: 0 },
+  failover: { color: colors.pri, fontFamily: font.b, fontSize: 15, paddingVertical: 8 },
+  cohostBadge: { color: colors.pri, fontFamily: font.b, fontSize: 12, letterSpacing: 0.6 },
+  roleBtn: { color: colors.acc, fontFamily: font.sb, fontSize: 13, marginTop: 4 },
+  closed: { color: colors.pri, fontFamily: font.b, fontSize: 15 },
+  title: { color: colors.ink, fontFamily: font.b, fontSize: 24, lineHeight: 28 },
+  sub: { color: colors.muted, fontFamily: font.r, fontSize: 15, lineHeight: 20 },
   statRow: { flexDirection: "row", gap: 8 },
-  statBox: { flex: 1, backgroundColor: T.surface, borderRadius: 12, padding: 12, alignItems: "center" },
-  statValue: { color: T.ink, fontFamily: font.b, fontSize: 22, fontVariant: ["tabular-nums"] },
-  statLabel: { color: T.muted, fontFamily: font.m, fontSize: 13, marginTop: 2 },
+  statBox: { flex: 1, backgroundColor: colors.surf, borderRadius: 12, padding: 12, alignItems: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  statValue: { color: colors.ink, fontFamily: font.b, fontSize: 22, fontVariant: ["tabular-nums"] },
+  statLabel: { color: colors.muted, fontFamily: font.m, fontSize: 13, marginTop: 2 },
   imageCard: { width: "100%", aspectRatio: 6248 / 4176, maxHeight: 200, borderRadius: 12, overflow: "hidden", backgroundColor: LIVE_CANVAS, alignItems: "center", justifyContent: "center" },
+  canvasWait: { color: "#F5F5F7", fontFamily: font.r, fontSize: 15, lineHeight: 20 },
   image: { width: "100%", height: "100%", objectFit: "contain" } as never,
-  label: { color: T.ink, fontFamily: font.b, fontSize: 17 },
+  label: { color: colors.ink, fontFamily: font.b, fontSize: 17 },
   card: {
-    backgroundColor: T.surface, borderRadius: 12, padding: 12, gap: 8,
+    backgroundColor: colors.surf, borderRadius: 12, padding: 12, gap: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line,
   },
   filterRow: { gap: 4 },
-  filterName: { color: T.ink, fontFamily: font.b, fontSize: 16, minWidth: 36 },
-  filterHours: { color: T.ink, fontFamily: font.sb, fontSize: 15 },
-  filterPct: { color: T.muted, fontFamily: font.m, fontSize: 13 },
-  track: { height: 6, borderRadius: 4, backgroundColor: T.raised, overflow: "hidden" },
+  filterName: { color: colors.ink, fontFamily: font.b, fontSize: 16, minWidth: 36 },
+  filterHours: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
+  filterPct: { color: colors.muted, fontFamily: font.m, fontSize: 13 },
+  track: { height: 6, borderRadius: 4, backgroundColor: colors.track, overflow: "hidden" },
   fill: { height: 6, borderRadius: 4 },
-  muted: { color: T.muted, fontFamily: font.r, fontSize: 15 },
+  muted: { color: colors.muted, fontFamily: font.r, fontSize: 15 },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   goalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
-  goalBtnText: { color: T.teal, fontFamily: font.sb, fontSize: 15 },
+  goalBtnText: { color: colors.acc, fontFamily: font.sb, fontSize: 15 },
   rig: { flexDirection: "row", gap: 10, paddingVertical: 8 },
-  weightPill: { minHeight: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.08)", justifyContent: "center" },
-  weightPillText: { color: T.teal, fontFamily: font.sb, fontSize: 12 },
+  weightPill: { minHeight: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: colors.surf3, justifyContent: "center" },
+  weightPillText: { color: colors.acc, fontFamily: font.sb, fontSize: 12 },
   weightDetail: { paddingLeft: 4, gap: 4 },
   weightSub: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
-  rigName: { color: T.ink, fontFamily: font.b, fontSize: 16 },
-  status: { color: T.teal, fontFamily: font.b, fontSize: 13, textTransform: "capitalize" },
-  healthMeta: { color: T.muted, fontFamily: font.r, fontSize: 13, lineHeight: 18 },
+  rigName: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
+  status: { color: colors.acc, fontFamily: font.b, fontSize: 13, textTransform: "capitalize" },
+  healthMeta: { color: colors.muted, fontFamily: font.r, fontSize: 13, lineHeight: 18 },
   healthBadge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, borderWidth: 1, overflow: "hidden" },
   statLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 },
-  statIcon: { color: T.teal, fontFamily: font.b, fontSize: 16, width: 22 },
-  sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
-  sheet: { backgroundColor: T.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 12, maxHeight: "80%" },
+  statIcon: { color: colors.acc, fontFamily: font.b, fontSize: 16, width: 22 },
+  sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
+  sheet: { backgroundColor: colors.sheet, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 12, maxHeight: "80%" },
   goalRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  goalInput: { flex: 1, minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.09)", borderRadius: 8, color: T.ink, fontSize: 16, paddingHorizontal: 10, backgroundColor: T.canvas },
-  save: { height: 32, borderRadius: 16, backgroundColor: T.amber, alignItems: "center", justifyContent: "center" },
-  saveText: { color: "#1a1208", fontFamily: font.b, fontSize: 14 },
-});
+  goalInput: { flex: 1, minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, borderRadius: 8, color: colors.ink, fontSize: 16, paddingHorizontal: 10, backgroundColor: colors.field },
+  save: { height: 32, borderRadius: 16, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center" },
+  saveText: { color: colors.priInk, fontFamily: font.b, fontSize: 14 },
+}));
