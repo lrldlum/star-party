@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -394,6 +395,21 @@ def test_https_and_filename_guards() -> None:
     with pytest.raises(websetup.SetupError, match="safe file name"):
         websetup.safe_payload_filename("nested/StarPartySetup.exe")
     assert websetup.safe_payload_filename("StarPartySetup.exe") == "StarPartySetup.exe"
+
+
+def test_redirect_handler_rejects_https_to_http_downgrade() -> None:
+    handler = websetup._SafeRedirectHandler()
+    with pytest.raises(websetup.SetupError, match="HTTPS"):
+        handler.redirect_request(None, None, 302, "Found", {}, "http://evil.example/payload.zip")
+    redirected = handler.redirect_request(
+        urllib.request.Request("https://app.polaroystarparty.com/latest.json"),
+        None,
+        302,
+        "Found",
+        {},
+        "https://app.polaroystarparty.com/payload.zip",
+    )
+    assert redirected.full_url.startswith("https://")
 
 
 def test_sources_do_not_embed_secrets_or_lan_addresses() -> None:

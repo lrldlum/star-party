@@ -868,3 +868,15 @@ html.light-mode:not(.night) [data-testid="onboarding"] {
   background: #FFFFFF;
   color: #1D1D1F;
 }
+html[data-theme="light"]:not(.night) .sb-close-dialog,
+html.light-mode:not(.night) .sb-close-dialog {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(0, 0, 0, .08);
+}
+html[data-theme="light"]:not(.night) .sb-close-dialog h2,
+html[data-theme="light"]:not(.night) #close-title,
+html.light-mode:not(.night) .sb-close-dialog h2,
+html.light-mode:not(.night) #close-title {
+  color: #1D1D1F;
+}

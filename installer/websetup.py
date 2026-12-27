@@ -139,10 +139,21 @@ def _ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        require_download_url(newurl, "redirect URL")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _url_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_SafeRedirectHandler(), urllib.request.HTTPSHandler(context=_ssl_context()))
+
+
 def http_get(url: str, timeout: float, dest: Path | None = None, progress: ProgressFn | None = None, version: str = "") -> bytes:
+    require_download_url(url, "download URL")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+        with _url_opener().open(req, timeout=timeout) as resp:
             total = int(resp.headers.get("Content-Length") or 0)
             chunks: list[bytes] = []
             done = 0

@@ -27,6 +27,18 @@ func TestRequireDownloadURLRejectsPlainHTTP(t *testing.T) {
 	}
 }
 
+func TestRequireDownloadURLRejectsRedirectDowngrade(t *testing.T) {
+	if _, err := requireDownloadURL("http://evil.example/payload.zip", "redirect URL"); err == nil {
+		t.Fatal("expected HTTPS to HTTP redirect to be rejected")
+	}
+	if _, err := requireDownloadURL("https://app.polaroystarparty.com/payload.zip", "redirect URL"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requireDownloadURL("http://127.0.0.1:9/payload.zip", "redirect URL"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestContainedCachePathStaysInsideCache(t *testing.T) {
 	dir := t.TempDir()
 	got, err := containedCachePath(dir, "StarPartySetup.exe")

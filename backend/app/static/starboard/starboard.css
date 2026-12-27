@@ -1899,8 +1899,7 @@ html.night.canvas-color [data-testid="theater-live"] img {
   background: #03060a;
 }
 #root:has(.og-live-page) { padding: 0 !important; padding-inline-start: 0 !important; }
-.sp-pins-toolbar { top: 58px !important; right: 12px !important; z-index: 22 !important; }
-.sb-concept.og-live .sp-pins-toolbar { right: 312px !important; }
+.sp-pins-toolbar { z-index: 22 !important; }
 .sp-compare-dock { display: inline-flex; align-items: center; margin-left: 6px; position: relative; z-index: 26; pointer-events: auto; }
 .micro .sp-compare-dock, .sb-live-tools .sp-compare-dock {
   position: relative !important;
@@ -1910,13 +1909,7 @@ html.night.canvas-color [data-testid="theater-live"] img {
   right: auto !important;
 }
 .sb-concept.og-live .micro { overflow: visible; z-index: 28; }
-html:has(.og-live-page) .sp-arrival-mute { top: 96px !important; right: 324px !important; }
-@media (max-width: 799px) {
-  html:has(.og-live-page) .sp-arrival-mute { top: 96px !important; right: 12px !important; }
-}
-@media (max-width: 799px) {
-  .sb-concept.og-live .sp-pins-toolbar { right: 12px !important; top: 58px !important; }
-}
+html:has(.og-live-page) .sp-arrival-mute { z-index: 23; }
 .sb-concept.og-live {
   --canvas: #03060a;
   position: relative;
@@ -1945,6 +1938,11 @@ html:has(.og-live-page) .sp-arrival-mute { top: 96px !important; right: 324px !i
 .sb-concept.og-live .sb-concept-viewport,
 .sb-concept.og-live .sb-concept-viewport img {
   background: #03060a;
+}
+.sb-concept.og-live .sb-concept-viewport img,
+.sb-concept.og-live [data-testid="live-image"] {
+  object-fit: cover;
+  object-position: center;
 }
 .sb-concept.og-live .hud {
   position: absolute;

@@ -13,6 +13,7 @@ export function TheaterSession({
   calibration = null,
   rigs,
   chat,
+  stack,
 }: {
   imageUrl: string | null;
   title: string;
@@ -24,6 +25,7 @@ export function TheaterSession({
   calibration?: string | null;
   rigs?: { name: string; status?: string; health?: string }[];
   chat?: { id: number | string; name: string; body: string }[];
+  stack?: import("./liveCompare").CompareStack | null;
 }) {
   const theater = useTheaterMode(true);
   return (
@@ -44,6 +46,7 @@ export function TheaterSession({
         calibration={calibration}
         rigs={rigs}
         chat={chat}
+        stack={stack}
       />
     </>
   );

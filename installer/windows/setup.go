@@ -393,6 +393,15 @@ func httpGetBytes(rawURL string, timeoutSec float64, dest *string, version strin
 	timeout := time.Duration(timeoutSec * float64(time.Second))
 	client := &http.Client{
 		Timeout: 0,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if _, err := requireDownloadURL(req.URL.String(), "redirect URL"); err != nil {
+				return err
+			}
+			if len(via) >= 10 {
+				return setupError{msg: "The download redirected too many times."}
+			}
+			return nil
+		},
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{

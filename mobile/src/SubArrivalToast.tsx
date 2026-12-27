@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { measureLiveSafeZone } from "./liveSafeZone";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { font } from "./theme";
 import {
@@ -44,7 +45,26 @@ export function SubArrivalToast({ toast }: { toast: ToastModel | null }) {
 
 export function SubArrivalMuteToggle({ muted, onMuted }: { muted: boolean; onMuted: (muted: boolean) => void }) {
   const { night } = useNightMode();
+  const [safe, setSafe] = useState({ top: 96, right: 12 });
   useEffect(() => { ensureArrivalTokens(); }, []);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const place = () => {
+      const zone = measureLiveSafeZone(document.querySelector("[data-testid=live-pins-overlay]") || document.querySelector("[data-testid=live-stage]"));
+      const pins = document.querySelector("[data-testid=live-pins-toolbar]")?.getBoundingClientRect();
+      setSafe({
+        top: pins ? Math.round(pins.bottom + 8) : zone.top + 36,
+        right: zone.right,
+      });
+    };
+    place();
+    const timer = window.setInterval(place, 300);
+    window.addEventListener("resize", place);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", place);
+    };
+  }, []);
   const label = muted ? "Sub toasts off" : "Sub toasts on";
   if (Platform.OS === "web") {
     return (
@@ -54,6 +74,7 @@ export function SubArrivalMuteToggle({ muted, onMuted }: { muted: boolean; onMut
         data-testid="sub-arrival-mute"
         aria-pressed={muted}
         onClick={() => onMuted(!muted)}
+        style={{ top: safe.top, right: safe.right }}
       >
         {label}
       </button>

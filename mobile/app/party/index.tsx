@@ -18,7 +18,7 @@ import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { PhoneBrowseHero, PhonePartyCard } from "../../src/PhonePartyCard";
 import { useAppearance } from "../../src/Appearance";
-import { groupBrowseParties } from "../../src/browseParties";
+import { featuredBrowseParty, groupBrowseParties } from "../../src/browseParties";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { useNightMode } from "../../src/NightMode";
 import { colors, font, type } from "../../src/theme";
@@ -126,6 +126,9 @@ function PhonePartyList() {
   const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
   const groupedOpen = groupBrowseParties(openParties);
   const groupedMine = groupBrowseParties(parties || []);
+  const featured = featuredBrowseParty([...(parties || []), ...openParties]);
+  const mineLive = groupedMine.live.filter((party) => party.id !== featured?.id);
+  const openLive = groupedOpen.live.filter((party) => party.id !== featured?.id);
   const canvas = night ? "#000000" : resolved === "light" ? phone.canvas : "#101216";
   return (
     <View style={[styles.screen, { minHeight: 0, backgroundColor: canvas }]} testID="parties">
@@ -181,9 +184,9 @@ function PhonePartyList() {
         {error ? <ErrorRow text={error} /> : null}
         {parties === null && !error ? <Text style={styles.sub}>Loading parties…</Text> : null}
 
-        {groupedMine.live.length ? <Text style={styles.section}>Your parties</Text> : null}
+        {mineLive.length ? <Text style={styles.section}>Your parties</Text> : null}
         <View style={styles.grid}>
-        {groupedMine.live.map((p) => (
+        {mineLive.map((p) => (
           <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
             <PhonePartyCard
               party={p}
@@ -200,11 +203,11 @@ function PhonePartyList() {
         ))}
         </View>
 
-        {groupedOpen.live.length ? (
+        {openLive.length ? (
           <View testID="open-parties-section">
             <Text style={styles.section}>Live Now</Text>
             <View style={styles.grid}>
-            {groupedOpen.live.map((p) => (
+            {openLive.map((p) => (
               <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
               <PhonePartyCard
                 party={p}

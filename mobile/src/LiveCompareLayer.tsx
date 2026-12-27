@@ -8,17 +8,28 @@ import { ensureCompareCss, webClass } from "./liveCompare";
 import { useLiveCompare } from "./useLiveCompare";
 import type { CompareStack } from "./liveCompare";
 
+function theaterOpen(): boolean {
+  if (typeof document === "undefined") return false;
+  const theater = document.querySelector("[data-testid=theater-live]");
+  if (!theater) return false;
+  const rect = theater.getBoundingClientRect();
+  return rect.width > 40 && rect.height > 40;
+}
+
 function compareToggleHost(): Element | null {
   if (typeof document === "undefined") return null;
+  if (theaterOpen()) {
+    return document.querySelector("[data-testid=theater-hud-bottom]")
+      || document.querySelector("[data-testid=theater-live] .micro")
+      || document.querySelector("[data-testid=theater-telemetry]");
+  }
   return document.querySelector(".sb-concept.og-live .micro")
     || document.querySelector(".sb-live-tools")
-    || document.querySelector("[data-testid=theater-hud-bottom]")
-    || document.querySelector("[data-testid=theater-live] .micro")
     || document.querySelector(".sb-live-zoom");
 }
 
 export function LiveCompareLayer({
-  stack, server, width, height, dockBottom = 108, dockLeft = 12,
+  stack, server, width, height, dockBottom = 108, dockLeft = 12, owner = "stage",
 }: {
   stack: CompareStack | null | undefined;
   server: string;
@@ -28,24 +39,30 @@ export function LiveCompareLayer({
   dockLeft?: number;
   toggleTop?: number;
   toggleRight?: number;
+  owner?: "stage" | "theater";
 }) {
   const compare = useLiveCompare(stack, server);
   const [host, setHost] = useState<Element | null>(null);
+  const [inTheater, setInTheater] = useState(false);
   useEffect(() => { ensureCompareCss(); }, []);
   useLayoutEffect(() => {
     if (Platform.OS !== "web") return;
     let tries = 0;
     const place = () => {
+      setInTheater(theaterOpen());
       const next = compareToggleHost();
       if (next) setHost(next);
-      else if (tries < 20) {
+      else if (tries < 40) {
         tries += 1;
         window.setTimeout(place, 50);
       }
     };
     place();
+    const timer = window.setInterval(place, 250);
+    return () => window.clearInterval(timer);
   }, [compare.available]);
   if (!compare.available || !compare.sources) return null;
+  if (owner === "stage" && inTheater) return null;
   const toggle = <LiveCompareToggle on={compare.enabled} onPress={compare.toggle} />;
   const portaled = Platform.OS === "web" && host
     ? createPortal(<span className="sp-compare-dock" data-testid="live-compare-dock" style={{ position: "relative", zIndex: 26, pointerEvents: "auto" }}>{toggle}</span>, host)
@@ -84,6 +101,6 @@ export function LiveCompareLayer({
 }
 
 const styles = StyleSheet.create({
-  layer: { zIndex: 20 },
+  layer: { zIndex: 18 },
   dock: { position: "absolute", zIndex: 26, flexDirection: "row", alignItems: "center" },
 });

@@ -16,6 +16,7 @@ import { subscribeParty } from "./partySocket";
 import { webProfileName } from "./storage/webProfile";
 import { colors, font } from "./theme";
 import { useNightMode } from "./NightMode";
+import { measureLiveSafeZone } from "./liveSafeZone";
 
 type Props = {
   partyId: string;
@@ -51,6 +52,18 @@ export function LiveImagePinsOverlay({
   const wrapRef = useRef<any>(null);
   const dropModeRef = useRef(dropMode);
   dropModeRef.current = dropMode;
+  const [safe, setSafe] = useState({ top: 58, right: 12 });
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const place = () => setSafe(measureLiveSafeZone(wrapRef.current));
+    place();
+    const timer = window.setInterval(place, 300);
+    window.addEventListener("resize", place);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", place);
+    };
+  }, []);
 
   const box = imageBox ?? containedImageBox(stage.width, stage.height, aspect);
 
@@ -222,11 +235,9 @@ export function LiveImagePinsOverlay({
   const ink = night ? "#ff2414" : "#F5F5F7";
   const muted = night ? "#ff6a5a" : colors.ink2;
   const panel = night ? "rgba(16,0,0,0.92)" : "rgba(8,12,22,0.92)";
-  const desktopSafe = Platform.OS === "web" && typeof window !== "undefined" && window.innerWidth >= 800;
-
   return (
     <View ref={wrapRef} pointerEvents="box-none" style={styles.wrap} onLayout={onLayout} testID="live-pins-overlay">
-      <View pointerEvents="box-none" style={[styles.toolbar, desktopSafe ? { right: 312 } : null]} testID="live-pins-toolbar" {...(Platform.OS === "web" ? { className: "sp-pins-toolbar" } as object : {})}>
+      <View pointerEvents="box-none" style={[styles.toolbar, { top: safe.top, right: safe.right }]} testID="live-pins-toolbar" {...(Platform.OS === "web" ? { className: "sp-pins-toolbar" } as object : {})}>
         {dropAllowed ? (
           <Pressable
             onPress={() => { setDropMode((on) => !on); setDraftAt(null); }}

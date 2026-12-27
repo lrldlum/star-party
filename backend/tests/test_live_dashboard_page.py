@@ -130,7 +130,7 @@ def test_dashboard_zones_keep_the_image_largest_and_chat_follows_the_width(tmp_p
         assert image > _zone_area(host, "dash-zone-filters")
         assert image > _zone_area(host, "dash-zone-stats")
         fit = host.locator("[data-testid=live-image]").evaluate("node => getComputedStyle(node).objectFit")
-        assert fit == "contain"
+        assert fit == "cover"
         assert host.locator("[data-testid=desktop-topnav]").count() == 1
         assert host.locator("[data-testid=desktop-sidebar]").count() == 0
         assert host.locator("[data-testid=start-imaging]").count() == 1

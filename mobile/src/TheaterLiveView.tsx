@@ -10,6 +10,8 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { useNightMode } from "./NightMode";
 import { theaterToken } from "./theaterMode";
 import { clampPan, doubleTap, fitSize, pinch, wheelZoom, zoomLabel, type View2D } from "./zoom";
+import { LiveCompareLayer } from "./LiveCompareLayer";
+import type { CompareStack } from "./liveCompare";
 
 function webClass(name: string): object {
   return Platform.OS === "web" ? ({ className: name } as object) : {};
@@ -33,12 +35,13 @@ export type TheaterLiveViewProps = {
   calibration?: string | null;
   rigs?: TheaterRig[];
   chat?: TheaterChatLine[];
+  stack?: CompareStack | null;
 };
 
 export function TheaterLiveView({
   visible, onClose, uri, title, live = false, subs = 0, integration = "—",
   hudVisible, hudPinned, onActivity, onTogglePin,
-  calibration = null, rigs = [], chat = [],
+  calibration = null, rigs = [], chat = [], stack = null,
 }: TheaterLiveViewProps) {
   const win = useWindowDimensions();
   const ins = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
@@ -180,7 +183,7 @@ export function TheaterLiveView({
 
         <Animated.View
           pointerEvents={hudVisible ? "box-none" : "none"}
-          style={[{ position: "absolute", top: ins.top + 12, left: 12, right: 12, alignItems: "center" }, hudFade]}
+          style={[{ position: "absolute", top: ins.top + 12, left: 12, right: 12, alignItems: "center", zIndex: 40 }, hudFade]}
           testID="theater-hud-top"
         >
           <View
@@ -217,7 +220,7 @@ export function TheaterLiveView({
 
         <Animated.View
           pointerEvents={hudVisible ? "box-none" : "none"}
-          style={[{ position: "absolute", left: 0, right: inspOpen && !narrow ? 300 : 0, bottom: inspOpen && narrow ? "46%" : ins.bottom + 16, alignItems: "center" }, hudFade]}
+          style={[{ position: "absolute", left: 0, right: inspOpen && !narrow ? 300 : 0, bottom: inspOpen && narrow ? "46%" : ins.bottom + 16, alignItems: "center", zIndex: 40 }, hudFade]}
           testID="theater-hud-bottom"
         >
           <View
@@ -238,6 +241,8 @@ export function TheaterLiveView({
             </Pressable>
           </View>
         </Animated.View>
+
+        {visible ? <LiveCompareLayer owner="theater" stack={stack} server="" width={win.width} height={win.height} /> : null}
 
         {inspOpen ? (
           <View

@@ -47,6 +47,18 @@ def test_direct_upload_rejects_seestar_stacked_lights():
     _reject_not_light(head, "Light_M 42_10.0s_IRCUT_20260304-213512.fit")
 
 
+def test_legacy_upload_file_rejects_seestar_stacked_lights():
+    from fastapi import HTTPException
+    from app.main import _register_bytes
+
+    try:
+        _register_bytes(None, None, "Stacked_60_M 42_10.0s_IRCUT_20260304-213512.fit", b"SIMPLE  =")
+        raise AssertionError("legacy upload accepted a stacked Seestar file")
+    except HTTPException as exc:
+        assert exc.status_code == 422
+        assert "Stacked_" in str(exc.detail)
+
+
 def test_model_aliases_and_filename_meta():
     assert model_from_text("ZWO Seestar S50") == "Seestar S50"
     assert model_from_text("Seestar S30") == "Seestar S30"

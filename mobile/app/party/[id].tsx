@@ -774,6 +774,7 @@ function PhonePartyRoom() {
                 integration={integrationLine}
                 compactTrigger
                 showTrigger={!toolsOpen}
+                stack={stack}
               />
               <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
                 <Icon name="more" size={19} color={colors.ink} />
@@ -1135,6 +1136,7 @@ function PhonePartyRoom() {
             integration={integrationLine}
             compactTrigger
             showTrigger={!toolsOpen}
+            stack={stack}
           />
         </View>
       )}

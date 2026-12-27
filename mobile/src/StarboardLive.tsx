@@ -989,6 +989,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
         calibration={party?.party_calibration ? "Party calibration is on." : null}
         rigs={view.rigs.map((rig) => ({ name: rig.name, status: rig.status, health: rig.health }))}
         chat={chat.map((message) => ({ id: message.id, name: message.display_name || "Member", body: message.deleted ? "Removed" : message.body }))}
+        stack={party?.stack}
       />
     </main>
   );

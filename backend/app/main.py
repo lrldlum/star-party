@@ -477,6 +477,12 @@ def pair_device(body: PairBody, request: Request):
 
 
 def _register_bytes(db, user: User, filename: str, data: bytes) -> dict:
+    from .engine.seestar import is_stacked_name
+    if filename and is_stacked_name(filename):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{Path(filename).name} is a Seestar on-device stack (Stacked_*.fit), not a light frame. Upload the individual Light_*.fit subs.",
+        )
     _require_consent(user)
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(select(Sub).where(Sub.sha256 == digest))
