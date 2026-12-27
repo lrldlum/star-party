@@ -29,7 +29,7 @@ function compareToggleHost(): Element | null {
 }
 
 export function LiveCompareLayer({
-  stack, server, width, height, dockBottom = 108, dockLeft = 12, owner = "stage",
+  stack, server, width, height, dockBottom = 108, dockLeft = 12, owner = "stage", onEnabledChange,
 }: {
   stack: CompareStack | null | undefined;
   server: string;
@@ -40,10 +40,12 @@ export function LiveCompareLayer({
   toggleTop?: number;
   toggleRight?: number;
   owner?: "stage" | "theater";
+  onEnabledChange?: (enabled: boolean) => void;
 }) {
   const compare = useLiveCompare(stack, server);
   const [host, setHost] = useState<Element | null>(null);
   const [inTheater, setInTheater] = useState(false);
+  useEffect(() => { onEnabledChange?.(compare.enabled); }, [compare.enabled, onEnabledChange]);
   useEffect(() => { ensureCompareCss(); }, []);
   useLayoutEffect(() => {
     if (Platform.OS !== "web") return;
@@ -68,7 +70,7 @@ export function LiveCompareLayer({
     ? createPortal(<span className="sp-compare-dock" data-testid="live-compare-dock" style={{ position: "relative", zIndex: 26, pointerEvents: "auto" }}>{toggle}</span>, host)
     : null;
   return (
-    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.layer]} testID="live-stack-compare">
+    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.layer, owner === "theater" ? styles.theaterLayer : null]} testID="live-stack-compare">
       {compare.enabled ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
           <LiveCompareSlider
@@ -102,5 +104,6 @@ export function LiveCompareLayer({
 
 const styles = StyleSheet.create({
   layer: { zIndex: 18 },
+  theaterLayer: { zIndex: 36 },
   dock: { position: "absolute", zIndex: 26, flexDirection: "row", alignItems: "center" },
 });

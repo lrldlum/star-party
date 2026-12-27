@@ -46,6 +46,8 @@ export function TheaterLiveView({
   const win = useWindowDimensions();
   const ins = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const { night, inspectColor, canvasTinted } = useNightMode();
+  const [compareOn, setCompareOn] = useState(false);
+  useEffect(() => { if (!visible) setCompareOn(false); }, [visible]);
   const [aspect, setAspect] = useState(1.5);
   const [view, setView] = useState<View2D>({ scale: 1, x: 0, y: 0 });
   const [inspOpen, setInspOpen] = useState(false);
@@ -149,7 +151,7 @@ export function TheaterLiveView({
       <View
         ref={stageRef as never}
         style={{ flex: 1, backgroundColor: bg, zIndex: night && inspectColor ? 2147483646 : undefined }}
-        {...responder.panHandlers}
+        {...(compareOn ? {} : responder.panHandlers)}
         testID="theater-live"
         accessibilityLabel="Theater live view"
       >
@@ -242,7 +244,7 @@ export function TheaterLiveView({
           </View>
         </Animated.View>
 
-        {visible ? <LiveCompareLayer owner="theater" stack={stack} server="" width={win.width} height={win.height} /> : null}
+        {visible ? <LiveCompareLayer owner="theater" stack={stack} server="" width={win.width} height={win.height} onEnabledChange={setCompareOn} /> : null}
 
         {inspOpen ? (
           <View

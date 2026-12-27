@@ -82,4 +82,8 @@ test("compare tokens and Live View wiring stay isolated", () => {
   assert.match(slider, /live-stack-compare-toggle/);
   const more = fs.readFileSync(path.join(ROOT, "src/LiveMorePanel.tsx"), "utf8");
   assert.match(more, /zIndex: 30/);
+  const layer = fs.readFileSync(path.join(ROOT, "src/LiveCompareLayer.tsx"), "utf8");
+  assert.match(layer, /theaterLayer: \{ zIndex: 36 \}/);
+  const theater = fs.readFileSync(path.join(ROOT, "src/TheaterLiveView.tsx"), "utf8");
+  assert.match(theater, /compareOn \? \{\} : responder\.panHandlers/);
 });
