@@ -16,7 +16,6 @@ import {
   useWindowDimensions, View,
 } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, getServer, getToken, isSameOriginWeb } from "../../src/api";
 import { asiair, useAsiair } from "../../src/asiair/rn/controller";
 import { BackButton } from "../../src/BackButton";
@@ -79,6 +78,8 @@ import { TheaterSession } from "../../src/TheaterSession";
 import { themedSheet } from "../../src/themedStyles";
 import { AppearanceToggle, useAppearance } from "../../src/Appearance";
 import { LIVE_CANVAS, statusBarStyle } from "../../src/appearancePref";
+import { phoneHudPad } from "../../src/phoneRail";
+import { usePhoneInsets } from "../../src/PhoneTabBar";
 
 const POLL_MS = 3000;
 
@@ -111,7 +112,7 @@ function PhonePartyRoom() {
   const router = useRouter();
   const navigation = useNavigation();
   const win = useWindowDimensions();
-  const ins = useSafeAreaInsets();
+  const ins = usePhoneInsets();
   const bpad = useBottomPad();
   const asiairState = useAsiair();
   const reconnecting = useReconnecting();
@@ -512,8 +513,8 @@ function PhonePartyRoom() {
 
   if (!data) {
     return (
-      <View style={[styles.screen, { paddingTop: ins.top + 4, paddingLeft: Math.max(12, ins.left), paddingRight: Math.max(12, ins.right) }]}>
-        <StatusBar style={statusBar} />
+        <View style={[styles.screen, { paddingTop: 8, paddingLeft: phoneHudPad(ins.left), paddingRight: phoneHudPad(ins.right) }]}>
+        <StatusBar hidden style={statusBar} />
         <View style={styles.loadingBar}>
           <BackButton fallback="/party" variant="pill" />
           <Text style={styles.loadingText} numberOfLines={2}>{reconnecting ? RECONNECTING_TEXT : error || "Opening the room…"}</Text>
@@ -771,10 +772,10 @@ function PhonePartyRoom() {
   const integrationLine = dashView.empty ? "—" : formatExposureHours(dashView.integrationHours, plain.enabled);
   return (
     <View style={[styles.screen, { flexDirection: dash ? "row" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
-      <StatusBar style={statusBarStyle(resolved, !dash)} />
+      <StatusBar hidden style={statusBarStyle(resolved, !dash)} />
       {dash ? (
-        <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.bg, paddingRight: 4 }} testID="live-hud">
-          <View style={{ height: 38, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line, backgroundColor: colors.bg }} testID="live-hud-top">
+        <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.bg }} testID="live-hud">
+          <View style={{ height: 38, flexDirection: "row", alignItems: "center", paddingLeft: phoneHudPad(ins.left), paddingRight: phoneHudPad(ins.right), gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line, backgroundColor: colors.bg }} testID="live-hud-top">
             <Pressable onPress={() => router.push("/party")} accessibilityRole="button" accessibilityLabel="Back to Parties" testID="live-hud-back">
               <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 12 }}>☰ Parties</Text>
             </Pressable>
@@ -830,7 +831,7 @@ function PhonePartyRoom() {
                 </Pressable>
               </View>
             </View>
-            <View style={{ flex: 0.26, minWidth: 196, minHeight: 0, backgroundColor: colors.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.line }} testID="live-inspector">
+            <View style={{ flex: 0.26, minWidth: 196, minHeight: 0, backgroundColor: colors.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.line, paddingRight: 10 }} testID="live-inspector">
               <View style={{ flexDirection: "row", height: 28, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
                 {(["rigs", "calibration", "chat"] as const).map((tab) => (
                   <Pressable key={tab} onPress={() => setInspectTab(tab)} style={{ flex: 1, alignItems: "center", justifyContent: "center", borderBottomWidth: inspectTab === tab ? 2 : 0, borderBottomColor: colors.acc }} testID={`inspect-${tab}`}>
@@ -901,7 +902,7 @@ function PhonePartyRoom() {
               )}
             </View>
           </View>
-          <View style={{ height: 38, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.bg }} testID="live-hud-bottom">
+          <View style={{ height: 38, flexDirection: "row", alignItems: "center", paddingLeft: phoneHudPad(ins.left), paddingRight: phoneHudPad(ins.right), gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.bg }} testID="live-hud-bottom">
             <Pressable onPress={() => setLiveTab("dashboard")} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: liveTab === "dashboard" ? colors.accBg : colors.hudPill, borderWidth: 1, borderColor: liveTab === "dashboard" ? colors.acc : colors.hudPillLine, justifyContent: "center" }}><Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12 }}>Live Stack</Text></Pressable>
             <Pressable onPress={() => setLiveTab("timeline")} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: liveTab === "timeline" ? colors.accBg : colors.hudPill, borderWidth: 1, borderColor: liveTab === "timeline" ? colors.acc : colors.hudPillLine, justifyContent: "center" }}><Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12 }}>Timeline</Text></Pressable>
             <Pressable onPress={() => router.push({ pathname: "/party/vote", params: { id: String(id) } })} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.hudPill, borderWidth: 1, borderColor: colors.hudPillLine, justifyContent: "center" }}><Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12 }}>Target Vote</Text></Pressable>

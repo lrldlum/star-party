@@ -15,7 +15,7 @@ import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
 import { useAppearance } from "./Appearance";
 import { themedSheet } from "./themedStyles";
-import { PHONE_SIDEBAR_CONTENT, PHONE_SIDEBAR_ROW, mergePhoneInsets, phoneSidebarWidth, readScreenshotInsets } from "./phoneRail";
+import { PHONE_SIDEBAR_CONTENT, PHONE_SIDEBAR_ROW, mergePhoneInsets, phoneSidebarPadLeft, phoneSidebarWidth, readScreenshotInsets } from "./phoneRail";
 
 const ICONS = {
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
@@ -78,7 +78,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const { resolved } = useAppearance();
   const chrome = chromeColors(resolved);
   const browse = path === "/party" || path.startsWith("/party/join");
-  const width = phoneSidebarWidth(ins.left);
+  const width = phoneSidebarWidth();
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup") || /^\/party\/\d+/.test(path)) return null;
   void force;
@@ -121,9 +121,9 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
         browse && Platform.OS === "web" ? ({ backdropFilter: "blur(40px) saturate(160%)" } as object) : null,
         {
           width,
-          paddingTop: Math.max(10, ins.top),
-          paddingBottom: Math.max(8, ins.bottom),
-          paddingLeft: ins.left,
+          paddingTop: 10,
+          paddingBottom: 8,
+          paddingLeft: phoneSidebarPadLeft(),
           backgroundColor: chrome.tabBar,
           borderRightColor: chrome.line,
         },

@@ -21,9 +21,9 @@ export function AppearanceStatusBar({ liveCanvas = false }: { liveCanvas?: boole
         setTranslucent?: (translucent: boolean) => void;
       };
       androidBar.setBackgroundColor?.(backgroundColor, true);
-      androidBar.setTranslucent?.(false);
+      androidBar.setTranslucent?.(true);
     } catch { /* native module optional in tests */ }
   }, [style, backgroundColor]);
 
-  return <StatusBar style={style} />;
+  return <StatusBar hidden style={style} />;
 }

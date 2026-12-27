@@ -167,8 +167,8 @@ export function PhoneEquipment() {
 
 const styles = themedSheet(() => ({
   screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
-  content: { padding: 16, paddingBottom: 24, gap: 14 },
-  split: { flexDirection: "row", alignItems: "flex-start", gap: 16 },
+  content: { padding: 12, paddingBottom: 16, gap: 10, flexGrow: 1 },
+  split: { flexDirection: "row", alignItems: "stretch", gap: 12, flex: 1 },
   col: { flex: 1, minWidth: 0, gap: 12 },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   heading: { color: phone.ink, fontFamily: font.b, fontSize: 28, lineHeight: 34, fontWeight: "700" },

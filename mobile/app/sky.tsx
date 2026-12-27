@@ -70,8 +70,9 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
   const [surveyUri, setSurveyUri] = useState<string | null>(null);
   const partyId = usablePartyId(party);
   const win = useWindowDimensions();
-  const W = Math.max(240, Math.round((win.width - 108) * 0.58));
-  const H = Math.max(180, Math.round(win.height - 132));
+  const [mapSize, setMapSize] = useState({ w: 0, h: 0 });
+  const W = Math.max(240, mapSize.w || Math.round((win.width - 164) * 0.62));
+  const H = Math.max(180, mapSize.h || Math.round(win.height - 118));
 
   const load = useCallback(async () => {
     if (!partyId) {
@@ -152,7 +153,7 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
 
   return (
     <View style={[s.screen, { flexDirection: "row", gap: 12 }]}>
-    <View style={{ flex: 1.4, minWidth: 0 }}>
+    <View style={{ flex: 1.6, minWidth: 0, minHeight: 0 }}>
       <Text style={s.title}>Sky view{data ? ` · ${data.target}` : ""}</Text>
       <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : (pending || partyId ? "Loading…" : "No live Star Party is open.")}</Text>
       <View style={s.toggles}>
@@ -163,7 +164,7 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
           <Text style={[s.toggleText, mode.frames && s.toggleTextOn]}>Frames</Text>
         </Pressable>
       </View>
-      <Pressable onPress={tap} style={[s.map, { width: W, height: H }]} accessibilityLabel="Sky map with each member's field of view. Tap a frame for rig details.">
+      <Pressable onPress={tap} onLayout={(event) => { const { width, height } = event.nativeEvent.layout; if (width && height && (width !== mapSize.w || height !== mapSize.h)) setMapSize({ w: Math.round(width), h: Math.round(height) }); }} style={[s.map, { flex: 1, minHeight: 180 }]} accessibilityLabel="Sky map with each member's field of view. Tap a frame for rig details.">
         {surveyUri ? <Image source={{ uri: surveyUri }} style={s.survey} resizeMode="cover" accessibilityIgnoresInvertColors /> : null}
         {view && data?.stars?.map((st, i) => {
           const [x, y] = toScreen(view, st.ra, st.dec);
@@ -228,7 +229,7 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
 }
 
 const s = themedSheet(() => ({
-  screen: { flex: 1, backgroundColor: "transparent", padding: 20 },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 12 },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700" },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
   toggles: { flexDirection: "row", gap: 8, marginTop: 12 },
@@ -236,7 +237,7 @@ const s = themedSheet(() => ({
   toggleOn: { backgroundColor: "rgba(98,214,190,0.18)" },
   toggleText: { color: colors.muted, fontFamily: font.b, fontSize: 13 },
   toggleTextOn: { color: colors.ink },
-  map: { backgroundColor: "#000000", borderRadius: 12, overflow: "hidden", marginTop: 12 },
+  map: { backgroundColor: "#000000", borderRadius: 12, overflow: "hidden", marginTop: 8, flex: 1 },
   survey: { position: "absolute", left: 0, top: 0, width: "100%", height: "100%" },
   tag: { position: "absolute", fontSize: 12, fontFamily: font.b, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" },
   starName: { fontFamily: font.r, position: "absolute", left: 8, top: -4, width: 60, color: "#8aa0b8", fontSize: 10 },

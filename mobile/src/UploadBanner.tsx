@@ -5,7 +5,6 @@
 // Safe areas (QA P2-M3): left/right insets are padded so nothing sits under the notch in landscape.
 import { usePathname, useRouter } from "expo-router";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { colors, font } from "./theme";
 import { rootStripHidden, uploadStripModel } from "./uploadStrip";
@@ -79,11 +78,10 @@ export function UploadBanner() {
   const s = useAsiair();
   const router = useRouter();
   const path = usePathname();
-  const insets = useSafeAreaInsets();
   const job = s.job;
   if (!job || !s.progress || rootStripHidden(path, job.partyId)) return null;
   return (
-    <View style={[st.dock, { paddingBottom: uploadBannerDockPaddingBottom(insets.bottom), paddingLeft: insets.left, paddingRight: insets.right }]} testID="upload-banner-dock">
+    <View style={[st.dock, { paddingBottom: 8, paddingLeft: 12, paddingRight: 12 }]} testID="upload-banner-dock">
       <View testID="upload-banner">
         <UploadStrip
           padLeft={14}

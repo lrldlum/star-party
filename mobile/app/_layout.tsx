@@ -3,7 +3,7 @@
 // v5: Inter (static, OFL 1.1) loaded with expo-font; GestureHandlerRootView for the UI-thread Live View gestures.
 // Native waits for the fonts (max 2.5 s, never on an error) so there is no flash; web never blocks on them.
 import { useFonts } from "expo-font";
-import { Stack, usePathname } from "expo-router";
+import { Stack } from "expo-router";
 import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -14,7 +14,7 @@ import { diag } from "../src/diag";
 import { ReconnectChip } from "../src/ReconnectBanner";
 import { launchServerCheck } from "../src/serverConfig";
 import { isDesktopHostShell } from "../src/hosting";
-import { PhoneTabBar, usePhoneInsets } from "../src/PhoneTabBar";
+import { PhoneTabBar } from "../src/PhoneTabBar";
 import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
@@ -101,16 +101,13 @@ function ThemedApp() {
   const { resolved } = useAppearance();
   const chrome = chromeColors(resolved);
   const canvas = chrome.background;
-  const ins = usePhoneInsets();
-  const path = usePathname() || "";
-  const railHidden = isDesktopHostShell() || path === "/" || path.startsWith("/login") || path.startsWith("/signup") || /^\/party\/\d+/.test(path);
   return (
     <>
       <AppearanceStatusBar />
       {isDesktopHostShell() && <StarboardNav />}
       <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas, flexDirection: "row" }} testID="phone-landscape-shell">
         <PhoneTabBar />
-        <View style={{ flex: 1, minHeight: 0, minWidth: 0, paddingLeft: railHidden ? ins.left : 0, paddingRight: ins.right, paddingBottom: ins.bottom }} testID="phone-main-content">
+        <View style={{ flex: 1, minHeight: 0, minWidth: 0 }} testID="phone-main-content">
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({

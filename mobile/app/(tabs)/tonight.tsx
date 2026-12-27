@@ -128,7 +128,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: phone.canvas },
-  landscape: { flexDirection: "row", alignItems: "flex-start", gap: 20, padding: 16, paddingBottom: 28 },
+  landscape: { flexDirection: "row", alignItems: "stretch", gap: 12, padding: 12, paddingBottom: 16, flexGrow: 1 },
   col: { flex: 1, minWidth: 0 },
   kicker: { color: phone.muted, letterSpacing: 0.6, fontSize: 11, fontFamily: font.sb, fontWeight: "600", textTransform: "uppercase" },
   title: { color: phone.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", marginBottom: 8, letterSpacing: -0.4 },

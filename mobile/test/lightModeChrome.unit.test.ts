@@ -146,8 +146,9 @@ test("bottom tab bar keeps high-contrast active and inactive colors", () => {
   assert.match(tab, /chrome\.tabInactive/);
   assert.match(tab, /chrome\.tabBar/);
   assert.match(tab, /PHONE_SIDEBAR_ROW/);
-  assert.match(tab, /phoneSidebarWidth\(ins\.left\)/);
-  assert.match(tab, /paddingLeft: ins\.left/);
+  assert.match(tab, /phoneSidebarWidth\(\)/);
+  assert.match(tab, /phoneSidebarPadLeft\(\)/);
+  assert.doesNotMatch(tab, /paddingLeft: ins\.left/);
   assert.match(tab, /labelOn/);
   assert.match(tab, /flexDirection: "row"/);
 });
@@ -259,6 +260,8 @@ test("Live inspector, Parties shelf, and Gear chrome stay unclipped in landscape
   assert.match(live, /lookFit === "1:1" \? colors\.acc : colors\.hudPill/);
   const parties = fs.readFileSync(path.join(MOBILE, "app/party/index.tsx"), "utf8");
   assert.match(parties, /testID="parties-footer"/);
+  assert.match(parties, /testID="tonights-parties-shelf"/);
+  assert.match(parties, /flex: 1, minWidth: 180/);
   assert.match(parties, /Tonight's Parties/);
   const footerAt = parties.indexOf('testID="parties-footer"');
   const scrollEnd = parties.lastIndexOf("</ScrollView>");

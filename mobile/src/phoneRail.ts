@@ -1,18 +1,29 @@
-// Landscape phone sidebar: Apple Music content width plus the left safe-area inset.
-// The inset widens the rail; it must never be subtracted from the button column.
+// Landscape phone sidebar: compact Apple Music rail that bleeds to the physical left edge.
+// Safe-area insets must never become an outer blank gutter.
 
-export const PHONE_SIDEBAR_CONTENT = 130;
+export const PHONE_SIDEBAR_CONTENT = 140;
 export const PHONE_SIDEBAR_ROW = 28;
+export const PHONE_SIDEBAR_PAD = 18;
+export const PHONE_CONTENT_PAD = 12;
 export const SCREENSHOT_INSETS_KEY = "sp-screenshot-insets";
 
 export type PhoneInsets = { top: number; right: number; bottom: number; left: number };
 
-export function phoneSidebarWidth(leftInset: number): number {
-  return PHONE_SIDEBAR_CONTENT + Math.max(0, leftInset || 0);
+export function phoneSidebarWidth(_leftInset = 0): number {
+  return PHONE_SIDEBAR_CONTENT;
 }
 
-export function phoneSidebarContentWidth(sidebarWidth: number, leftInset: number): number {
-  return sidebarWidth - Math.max(0, leftInset || 0);
+export function phoneSidebarPadLeft(_leftInset = 0): number {
+  return PHONE_SIDEBAR_PAD;
+}
+
+export function phoneSidebarContentWidth(sidebarWidth: number, _leftInset = 0): number {
+  return sidebarWidth;
+}
+
+/** Modest inner pad for HUD controls. Never the full Dynamic Island inset. */
+export function phoneHudPad(inset: number): number {
+  return Math.max(12, Math.min(Math.max(0, inset || 0) * 0.45, 24));
 }
 
 /** Web screenshot harness only. Real iOS/Android insets come from SafeAreaProvider. */

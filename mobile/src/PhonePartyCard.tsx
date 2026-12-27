@@ -170,7 +170,7 @@ const styles = themedSheet(() => ({
 }));
 
 const hero = themedSheet(() => ({
-  wrap: { marginHorizontal: -16, marginBottom: 8, paddingHorizontal: 16, paddingVertical: 10, overflow: "hidden", minHeight: 112 },
+  wrap: { marginHorizontal: -12, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 10, overflow: "hidden", minHeight: 112 },
   fade: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,18,22,.28)" },
   fadeNight: { backgroundColor: "rgba(16,0,0,.40)" },
   tint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(242,166,94,.10)" },

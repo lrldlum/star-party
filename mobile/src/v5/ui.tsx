@@ -33,13 +33,12 @@ export function Icon({ name, size = 20, color = colors.ink2, style }: { name: Ic
 export type ScreenEdges = { top?: boolean; bottom?: boolean };
 
 /** Safe-area padding for a screen: left/right always; top only when the screen has no native header. */
-export function useScreenPadding(edges: ScreenEdges = {}, base = 20) {
-  const ins = useSafeAreaInsets();
+export function useScreenPadding(edges: ScreenEdges = {}, _base = 20) {
   return {
-    paddingLeft: Math.max(base, ins.left + 8),
-    paddingRight: Math.max(base, ins.right + 8),
-    paddingTop: edges.top ? ins.top + 8 : 0,
-    paddingBottom: edges.bottom === false ? 0 : ins.bottom + 16,
+    paddingLeft: 12,
+    paddingRight: 12,
+    paddingTop: edges.top ? 8 : 0,
+    paddingBottom: edges.bottom === false ? 0 : 12,
   };
 }
 

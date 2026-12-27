@@ -208,9 +208,9 @@ function PhonePartyList() {
           <Text style={styles.section}>Tonight's Parties</Text>
           <Text style={styles.link}>See All &gt;</Text>
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
+        <View style={{ flexDirection: "row", gap: 8, paddingBottom: 8 }} testID="tonights-parties-shelf">
           {shelf.map((party) => (
-            <Pressable key={party.id} onPress={() => open(party)} style={{ width: 196, height: 64, borderRadius: 10, backgroundColor: phone.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: phone.line, padding: 8, flexDirection: "row", gap: 8 }} testID={`shelf-${party.id}`}>
+            <Pressable key={party.id} onPress={() => open(party)} style={{ flex: 1, minWidth: 180, height: 64, borderRadius: 10, backgroundColor: phone.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: phone.line, padding: 8, flexDirection: "row", gap: 8 }} testID={`shelf-${party.id}`}>
               <View style={{ width: 48, height: 48, borderRadius: 8, backgroundColor: phone.liveCanvas }} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: phone.ink, fontFamily: font.b, fontSize: 12 }} numberOfLines={1}>{partyTitle(party)}</Text>
@@ -222,7 +222,7 @@ function PhonePartyList() {
               </View>
             </Pressable>
           ))}
-        </ScrollView>
+        </View>
         <View style={styles.headActions}>
           <Pressable style={[styles.discover, light && { backgroundColor: "rgba(0,0,0,.06)" }]} onPress={() => router.push("/party/join")} testID="discover-join" accessibilityRole="button">
             <Text style={[styles.discoverText, light && { color: "#1D1D1F" }]}>Discover & Join</Text>

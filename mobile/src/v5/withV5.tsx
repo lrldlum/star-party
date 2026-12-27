@@ -4,7 +4,6 @@
 import { Image as ExpoImage } from "expo-image";
 import type { ComponentType } from "react";
 import { StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors } from "../theme";
 import { bg } from "./art";
 import { useNightMode } from "../NightMode";
@@ -13,14 +12,13 @@ import { themedSheet } from "../themedStyles";
 
 export function withV5<P extends object>(C: ComponentType<P>, opts: { art?: keyof typeof bg; top?: boolean } = {}) {
   function V5Frame(props: P) {
-    const ins = useSafeAreaInsets();
     const { night } = useNightMode();
     const { resolved } = useAppearance();
     const canvas = night ? "#000000" : resolved === "light" ? "#FFFFFF" : colors.bg;
     return (
       <View style={[st.root, { backgroundColor: canvas }]}>
         {resolved === "light" && !night ? null : <ExpoImage source={bg[opts.art ?? "app"]} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: night ? 0.08 : 0.22 }]} pointerEvents="none" />}
-        <View style={[st.body, { paddingLeft: ins.left, paddingRight: ins.right, paddingTop: opts.top ? ins.top : 0 }]} testID="v5-frame">
+        <View style={[st.body, { paddingLeft: 12, paddingRight: 12, paddingTop: opts.top ? 8 : 0 }]} testID="v5-frame">
           <C {...props} />
         </View>
       </View>
