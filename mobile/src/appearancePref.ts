@@ -1,5 +1,5 @@
-// Light / Dark / System appearance. Default is System (tracks OS). Red Night Mode
-// always wins. Live astrophotography canvases stay true-black even in Light Mode.
+// Light / Dark / System appearance. Default is System (tracks OS).
+// Mobile uses Light and Dark only. Live astrophotography canvases stay true-black even in Light Mode.
 
 import { memoryStore, type PrefStore, webStore } from "./nightTheme";
 
@@ -30,13 +30,12 @@ export function systemSchemeFromMedia(matchesLight: boolean | null | undefined):
   return matchesLight ? "light" : "dark";
 }
 
-/** Night Mode overrides Light and Dark. System follows the OS scheme. Unknown OS scheme stays dark. */
+/** System follows the OS scheme. Unknown OS scheme stays dark. Mobile ignores Red Night Mode. */
 export function resolveAppearance(
   pref: AppearancePref,
   systemScheme: ColorScheme | null | undefined,
-  night: boolean,
+  _night = false,
 ): ResolvedAppearance {
-  if (night) return "night";
   if (pref === "light") return "light";
   if (pref === "dark") return "dark";
   return systemScheme === "light" ? "light" : "dark";
@@ -51,8 +50,8 @@ export function liveCanvasColor(_resolved?: ResolvedAppearance): string {
 }
 
 export function statusBarStyle(resolved: ResolvedAppearance, liveCanvas: boolean): "light" | "dark" {
-  if (resolved === "night" || liveCanvas) return "light";
-  return resolved === "light" ? "dark" : "light";
+  if (liveCanvas || resolved !== "light") return "light";
+  return "dark";
 }
 
 /** True-black fullscreen viewers only. Live Party chrome follows Light / Dark. */
@@ -99,30 +98,30 @@ export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
       ink: "#1D1D1F",
       muted: "#3A3A3C",
       line: "rgba(0,0,0,.12)",
-      tabBar: "#F2F2F7",
-      tabActive: "#A8540C",
+      tabBar: "#F5F7FA",
+      tabActive: "#0F766E",
       tabInactive: "#1D1D1F",
-      tabActiveFill: "rgba(168,84,12,.14)",
-      tabActiveInk: "#1D1D1F",
+      tabActiveFill: "rgba(13,148,136,.14)",
+      tabActiveInk: "#0F766E",
       statusBar: "#FFFFFF",
     };
   }
   return {
-    background: "#101216",
-    ink: "#F5F5F7",
-    muted: "#A1A1A6",
+    background: "#090D14",
+    ink: "#FFFFFF",
+    muted: "#C5CDD8",
     line: "rgba(255,255,255,0.12)",
-    tabBar: "#181A1F",
-    tabActive: "#F2A65E",
-    tabInactive: "#D2D2D7",
-    tabActiveFill: "rgba(242,166,94,.16)",
-    tabActiveInk: "#F5F5F7",
-    statusBar: "#101216",
+    tabBar: "#0E1520",
+    tabActive: "#22D3EE",
+    tabInactive: "#E5E7EB",
+    tabActiveFill: "rgba(34,211,238,.16)",
+    tabActiveInk: "#FFFFFF",
+    statusBar: "#090D14",
   };
 }
 
 export function statusBarBackground(resolved: ResolvedAppearance, liveCanvas: boolean): string {
-  if (liveCanvas || resolved === "night") return "#000000";
+  if (liveCanvas) return "#000000";
   return chromeColors(resolved).statusBar;
 }
 

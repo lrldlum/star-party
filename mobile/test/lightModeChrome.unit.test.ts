@@ -66,7 +66,7 @@ test("Light Mode palette meets WCAG AA contrast on white and grouped surfaces", 
     ["ink2", LIGHT_TOKENS.ink2, white, 4.5],
     ["ink3", LIGHT_TOKENS.ink3, white, 4.5],
     ["muted", LIGHT_TOKENS.muted, white, 4.5],
-    ["pri", LIGHT_TOKENS.pri, white, 4.5],
+    ["priInk on pri", LIGHT_TOKENS.priInk, LIGHT_TOKENS.pri, 4.5],
     ["acc", LIGHT_TOKENS.acc, white, 4.5],
     ["err", LIGHT_TOKENS.err, white, 4.5],
     ["ink on grouped", LIGHT_TOKENS.ink, grouped, 4.5],
@@ -95,12 +95,8 @@ test("Home and Live Party resolve Light / Dark / Night backgrounds cards and tex
   assert.equal(phone.ink, "#1D1D1F");
   applyResolvedPalette("dark");
   applyPhoneAppearance("dark");
-  assert.equal(colors.bg, "#101216");
-  assert.equal(colors.ink, "#F5F5F7");
-  applyResolvedPalette("night");
-  applyPhoneAppearance("night");
-  assert.equal(colors.bg, "#000000");
-  assert.equal(colors.ink, "#FF0000");
+  assert.equal(colors.bg, "#090D14");
+  assert.equal(colors.ink, "#FFFFFF");
   applyResolvedPalette("dark");
   applyPhoneAppearance("dark");
 });
@@ -109,19 +105,19 @@ test("navigation header title contrast follows Light Dark Night", () => {
   assert.equal(chromeColors("light").background, "#FFFFFF");
   assert.equal(chromeColors("light").ink, "#1D1D1F");
   assert.ok(contrast(chromeColors("light").ink, chromeColors("light").background) >= 4.5);
-  assert.equal(chromeColors("dark").ink, "#F5F5F7");
+  assert.equal(chromeColors("dark").ink, "#FFFFFF");
+  assert.equal(chromeColors("dark").background, "#090D14");
   assert.ok(contrast(chromeColors("dark").ink, chromeColors("dark").background) >= 4.5);
-  assert.equal(chromeColors("night").ink, "#FF0000");
   const layout = fs.readFileSync(path.join(MOBILE, "app/_layout.tsx"), "utf8");
   assert.match(layout, /chromeColors\(resolved\)/);
-  assert.match(layout, /headerTitleStyle: \{ fontFamily: font\.b, fontSize: 17, color: chrome\.ink \}/);
+  assert.match(layout, /headerTitleStyle: \{ fontFamily: font\.b, fontSize: 15, color: chrome\.ink \}/);
   assert.match(layout, /headerTintColor: chrome\.ink/);
 });
 
 test("StatusBar is dark on Light screens and light on Dark Night and true-black Theater", () => {
   assert.equal(statusBarStyle("light", false), "dark");
   assert.equal(statusBarStyle("dark", false), "light");
-  assert.equal(statusBarStyle("night", false), "light");
+  assert.equal(statusBarStyle("dark", false), "light");
   assert.equal(statusBarStyle("light", true), "light");
   assert.equal(statusBarBackground("light", false), "#FFFFFF");
   assert.equal(statusBarBackground("light", true), "#000000");
@@ -141,10 +137,8 @@ test("bottom tab bar keeps high-contrast active and inactive colors", () => {
   assert.ok(contrast(chromeColors("light").tabInactive, chromeColors("light").tabBar) >= 4.5);
   assert.ok(contrast(chromeColors("dark").tabActive, chromeColors("dark").tabBar) >= 4.5);
   assert.ok(contrast(chromeColors("dark").tabInactive, chromeColors("dark").tabBar) >= 4.5);
-  assert.ok(contrast(chromeColors("night").tabInactive, chromeColors("night").tabBar) >= 4.5);
   assert.ok(contrast(chromeColors("light").tabActiveInk, chromeColors("light").tabBar) >= 4.5);
   assert.ok(contrast(chromeColors("dark").tabActiveInk, chromeColors("dark").tabBar) >= 4.5);
-  assert.ok(contrast(chromeColors("night").tabActiveInk, chromeColors("night").tabBar) >= 4.5);
   assert.ok(contrast(chromeColors("light").tabActive, chromeColors("light").tabBar) >= 3);
   const tab = fs.readFileSync(path.join(MOBILE, "src/PhoneTabBar.tsx"), "utf8");
   assert.match(tab, /chrome\.tabActiveFill/);

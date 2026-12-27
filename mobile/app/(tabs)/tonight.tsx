@@ -123,7 +123,7 @@ function Tonight() {
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
-  return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.muted}>{label}</Text></View>;
+  return <View style={styles.stat}><Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{value}</Text><Text style={styles.muted} numberOfLines={1}>{label}</Text></View>;
 }
 
 const styles = themedSheet(() => ({

@@ -5,7 +5,7 @@
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { api, getToken } from "../../src/api";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
@@ -17,8 +17,9 @@ import { createParty, listJoinable, listMyParties, listOpenParties, rsvpParty, s
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { PhoneBrowseHero, PhonePartyCard } from "../../src/PhonePartyCard";
-import { useAppearance } from "../../src/Appearance";
+import { AppearanceToggle, useAppearance } from "../../src/Appearance";
 import { featuredBrowseParty, groupBrowseParties } from "../../src/browseParties";
+import { partyTitle } from "../../src/parties";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { useNightMode } from "../../src/NightMode";
 import { colors, font, type } from "../../src/theme";
@@ -130,12 +131,40 @@ function PhonePartyList() {
   const featured = featuredBrowseParty([...(parties || []), ...openParties]);
   const mineLive = groupedMine.live.filter((party) => party.id !== featured?.id);
   const openLive = groupedOpen.live.filter((party) => party.id !== featured?.id);
-  const canvas = night ? "#000000" : resolved === "light" ? phone.canvas : "#101216";
+  const canvas = resolved === "light" ? phone.canvas : phone.canvas;
+  const [browseFilter, setBrowseFilter] = useState<"all" | "live" | "tonight" | "rigs">("all");
+  const [browseQuery, setBrowseQuery] = useState("");
+  const shelf = [...(parties || []), ...openParties].filter((party, index, all) => all.findIndex((row) => row.id === party.id) === index).filter((party) => {
+    const hay = `${partyTitle(party)} ${party.target?.name || ""}`.toLowerCase();
+    if (browseQuery && !hay.includes(browseQuery.toLowerCase())) return false;
+    if (browseFilter === "live") return party.status === "live";
+    if (browseFilter === "tonight") return true;
+    if (browseFilter === "rigs") return (party.member_count || 0) < 8;
+    return true;
+  });
   return (
     <View style={[styles.screen, { minHeight: 0, backgroundColor: canvas }]} testID="parties">
-      {signedIn ? <Stack.Screen options={{ headerRight: () => (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
-      ) }} /> : null}
+      <View style={{ height: 40, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: phone.line }} testID="parties-topbar">
+        {([["all", "All"], ["live", "Live Now"], ["tonight", "Tonight"], ["rigs", "Open Rigs"]] as const).map(([id, label]) => (
+          <Pressable key={id} onPress={() => setBrowseFilter(id)} style={{ height: 26, paddingHorizontal: 8, borderRadius: 13, backgroundColor: browseFilter === id ? phone.teal : phone.selected, justifyContent: "center" }}>
+            <Text style={{ color: browseFilter === id ? "#FFFFFF" : phone.ink, fontFamily: font.sb, fontSize: 11 }}>{label}</Text>
+          </Pressable>
+        ))}
+        <TextInput
+          value={browseQuery}
+          onChangeText={setBrowseQuery}
+          placeholder="Search parties..."
+          placeholderTextColor={phone.muted}
+          style={{ flex: 1, minWidth: 80, height: 28, borderRadius: 14, paddingHorizontal: 10, backgroundColor: phone.surface, color: phone.ink, fontFamily: font.r, fontSize: 12 }}
+          testID="parties-search"
+        />
+        {actions.includes("create") ? (
+          <Pressable onPress={() => setCreating(true)} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: phone.amber, justifyContent: "center" }} testID="create-party">
+            <Text style={{ color: phone.amberInk, fontFamily: font.b, fontSize: 12 }}>Host Party</Text>
+          </Pressable>
+        ) : null}
+        <AppearanceToggle compact />
+      </View>
       <ScrollView
         style={{ flex: 1, minHeight: 0 }}
         contentContainerStyle={[pad, { paddingTop: 12, paddingBottom: 24 }, styles.column]}
@@ -176,6 +205,25 @@ function PhonePartyList() {
           onJoin={(party) => open(party)}
           onView={(party) => open(party)}
         />
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 8 }} testID="tonights-parties">
+          <Text style={styles.section}>Tonight's Parties</Text>
+          <Text style={styles.link}>See All &gt;</Text>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
+          {shelf.map((party) => (
+            <Pressable key={party.id} onPress={() => open(party)} style={{ width: 196, height: 64, borderRadius: 10, backgroundColor: phone.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: phone.line, padding: 8, flexDirection: "row", gap: 8 }} testID={`shelf-${party.id}`}>
+              <View style={{ width: 48, height: 48, borderRadius: 8, backgroundColor: phone.liveCanvas }} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: phone.ink, fontFamily: font.b, fontSize: 12 }} numberOfLines={1}>{partyTitle(party)}</Text>
+                <Text style={{ color: phone.muted, fontFamily: font.r, fontSize: 11 }} numberOfLines={1}>{party.target?.name || "Target pending"}</Text>
+                <View style={{ flexDirection: "row", gap: 4, marginTop: 2 }}>
+                  <Text style={{ color: phone.amberInk, backgroundColor: phone.amber, overflow: "hidden", borderRadius: 8, paddingHorizontal: 6, fontFamily: font.b, fontSize: 10 }}>Join</Text>
+                  <Text style={{ color: phone.ink, backgroundColor: phone.selected, overflow: "hidden", borderRadius: 8, paddingHorizontal: 6, fontFamily: font.sb, fontSize: 10 }}>Reserve</Text>
+                </View>
+              </View>
+            </Pressable>
+          ))}
+        </ScrollView>
         <View style={styles.headActions}>
           <Pressable style={[styles.discover, light && { backgroundColor: "rgba(0,0,0,.06)" }]} onPress={() => router.push("/party/join")} testID="discover-join" accessibilityRole="button">
             <Text style={[styles.discoverText, light && { color: "#1D1D1F" }]}>Discover & Join</Text>
@@ -288,7 +336,9 @@ function PhonePartyList() {
         {!creating ? (
           <View style={[styles.dockRow, styles.column]}>
             {actions.includes("create") ? (
-              <PrimaryButton title="Mobile Host (2-Person)" height={34} onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
+              <Pressable onPress={openCreate} style={{ height: 28, paddingHorizontal: 12, borderRadius: 14, backgroundColor: phone.amber, justifyContent: "center" }} testID="create-party">
+                <Text style={{ color: phone.amberInk, fontFamily: font.b, fontSize: 12 }}>Mobile Host</Text>
+              </Pressable>
             ) : null}
             <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
               <Text style={styles.joinText}>Join</Text>
@@ -322,7 +372,7 @@ const styles = themedSheet(() => ({
   dockRow: { flexDirection: "row", gap: 10 },
   libRow: { minHeight: 36, borderRadius: 0, backgroundColor: "transparent", borderTopWidth: 1, borderTopColor: phone.hair, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, width: "100%", maxWidth: 720, alignSelf: "center" },
   libText: { color: phone.ink, fontSize: 13, fontFamily: font.sb, flex: 1 },
-  joinBtn: { flex: 1, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
+  joinBtn: { minHeight: 28, height: 28, paddingHorizontal: 14, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
   joinText: { color: phone.amberInk, fontFamily: font.b, fontSize: 12 },
   history: { borderWidth: 1, borderColor: phone.line, borderRadius: 16, padding: 14, marginBottom: 8, backgroundColor: phone.surface },
   historyTitle: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },

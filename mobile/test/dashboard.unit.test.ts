@@ -121,8 +121,9 @@ test("Dashboard is the first Live View tab and Histogram sits in the more menu",
   assert.match(room, /useState<"dashboard" \| "frames" \| "timeline">\("dashboard"\)/);
   assert.match(room, /label="Histogram"/);
   assert.match(room, /testID="open-histogram"/);
-  assert.match(room, /<DashboardPanel/);
-  assert.match(room, /<LiveTabs/);
+  assert.match(room, /testID="live-hud"/);
+  assert.match(room, /inspect-\$\{tab\}/);
+  assert.match(room, /Live Stack/);
   assert.doesNotMatch(room, /testID="tab-chat"/);
   assert.doesNotMatch(room, /live-tab-histogram/);
 });

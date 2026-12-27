@@ -58,10 +58,10 @@ export function PhoneBrowseHero({
           {featured ? (
             <View style={hero.actions}>
               <Pressable style={[hero.join, { backgroundColor: amber }]} onPress={() => onJoin?.(featured)} accessibilityRole="button">
-                <Text style={[hero.joinText, { color: amberInk }]}>{tileActionLabel(featured, !!featured.is_member || !!featured.is_host)}</Text>
+                <Text style={[hero.joinText, { color: amberInk }]}>{featured.is_member || featured.is_host ? "Resume" : "Join as Rig"}</Text>
               </Pressable>
               <Pressable style={[hero.view, night && hero.viewNight]} onPress={() => onView?.(featured)} accessibilityRole="button">
-                <Text style={[hero.viewText, { color: ink }]}>View</Text>
+                <Text style={[hero.viewText, { color: ink }]}>Watch Live</Text>
               </Pressable>
             </View>
           ) : null}

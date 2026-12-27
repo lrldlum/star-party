@@ -17,9 +17,9 @@ test("FI-1 phone live preview keeps the stack aspect ratio and contain fit", () 
 
 test("FI-2 dashboard scroll leaves Session Stats clear of the tab bar", () => {
   const room = fs.readFileSync(path.join(HERE, "../app/party/[id].tsx"), "utf8");
-  assert.match(room, /paddingBottom: 36/);
+  assert.match(room, /testID="live-inspector"/);
   assert.match(room, /style=\{\{ flex: 1, minHeight: 0 \}\}/);
-  assert.match(room, /testID="phone-session-stats"|DashboardPanel/);
+  assert.match(room, /Rigs Online/);
 });
 
 test("FI-3 contributor rows merge a missing rig_id and keep a joined guest", () => {

@@ -76,7 +76,7 @@ import { UncalibratedBadge, UncalibratedHelp } from "../../src/UncalibratedHelp"
 import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
 import { TheaterSession } from "../../src/TheaterSession";
 import { themedSheet } from "../../src/themedStyles";
-import { useAppearance } from "../../src/Appearance";
+import { AppearanceToggle, useAppearance } from "../../src/Appearance";
 import { LIVE_CANVAS, statusBarStyle } from "../../src/appearancePref";
 
 const POLL_MS = 3000;
@@ -133,6 +133,12 @@ function PhonePartyRoom() {
   const nightMode = useNightMode();
   const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
   const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
+  const [inspectTab, setInspectTab] = useState<"rigs" | "calibration" | "chat">("rigs");
+  const [lookStretch, setLookStretch] = useState(1);
+  const [lookBlack, setLookBlack] = useState(0);
+  const [lookSat, setLookSat] = useState(1.15);
+  const [lookFit, setLookFit] = useState<"fit" | "1:1">("fit");
+  const [lookAuto, setLookAuto] = useState(true);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
   const [timeline, setTimeline] = useState<TimelinePayload | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
@@ -764,110 +770,141 @@ function PhonePartyRoom() {
     <View style={[styles.screen, { flexDirection: dash ? "row" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
       <StatusBar style={statusBarStyle(resolved, !dash)} />
       {dash ? (
-        <>
-        <Pressable
-          onPress={() => setLiveTab("frames")}
-          style={{ flex: 0.62, backgroundColor: LIVE_CANVAS, alignItems: "center", justifyContent: "center", paddingLeft: ins.left }}
-          testID="live-dashboard-canvas"
-          accessibilityRole="button"
-          accessibilityLabel="Open the live stack"
-        >
-          {stack?.preview_url ? (
-            <Image source={{ uri: server + stack.preview_url }} style={{ width: "100%", height: "100%" }} resizeMode="contain" testID="phone-live-image" />
-          ) : (
-            <Text style={{ color: "#F5F5F7", fontFamily: font.r, fontSize: 15 }}>Waiting for the first preview.</Text>
-          )}
-        </Pressable>
-        <View style={{ flex: 0.38, minWidth: 280, minHeight: 0, backgroundColor: colors.bg }}>
-        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36, paddingRight: Math.max(16, ins.right) }} testID="live-dashboard-scroll">
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-            <BackButton fallback="/party" variant="pill" />
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <TheaterSession
-                imageUrl={stack?.preview_url ? server + stack.preview_url : null}
-                title={party.target?.name || shortName}
-                live={showLivePill(party)}
-                subs={stack?.accepted_count ?? 0}
-                integration={integrationLine}
-                compactTrigger
-                showTrigger={!toolsOpen}
-                stack={stack}
-              />
-              <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
-                <Icon name="more" size={19} color={colors.ink} />
-              </Pressable>
+        <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.bg, paddingRight: 4 }} testID="live-hud">
+          <View style={{ height: 38, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line, backgroundColor: colors.bg }} testID="live-hud-top">
+            <Pressable onPress={() => router.push("/party")} accessibilityRole="button" accessibilityLabel="Back to Parties" testID="live-hud-back">
+              <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 12 }}>☰ Parties</Text>
+            </Pressable>
+            <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 12 }} numberOfLines={1}>Star Party</Text>
+            {showLivePill(party) ? <Text style={{ color: "#FF453A", fontFamily: font.b, fontSize: 11 }}>● LIVE</Text> : null}
+            <Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>{party.target?.name || shortName}</Text>
+            <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{stack?.accepted_count ?? 0} subs</Text>
+            <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{integrationLine}</Text>
+            <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>Bortle {party.viewer_location?.bortle ?? party.bortle ?? "—"}</Text>
+            <View style={{ flex: 1 }} />
+            <AppearanceToggle compact />
+            <Pressable onPress={() => router.push("/settings")} accessibilityRole="button" accessibilityLabel="Settings" style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="more" size={16} color={colors.ink} />
+            </Pressable>
+            <Pressable onPress={() => setLiveTab("frames")} accessibilityRole="button" accessibilityLabel="Fullscreen" testID="live-hud-fullscreen" style={{ paddingHorizontal: 6, height: 28, justifyContent: "center" }}>
+              <Text style={{ color: colors.acc, fontFamily: font.b, fontSize: 11 }}>Full</Text>
+            </Pressable>
+            <Pressable onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="more" size={16} color={colors.ink} />
+            </Pressable>
+          </View>
+          <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+            <View style={{ flex: 0.74, minWidth: 0, backgroundColor: LIVE_CANVAS }} testID="live-dashboard-canvas">
+              {stack?.preview_url ? (
+                <Image source={{ uri: server + stack.preview_url }} style={{ width: "100%", height: "100%" }} resizeMode={lookFit === "1:1" ? "cover" : "contain"} testID="phone-live-image" />
+              ) : (
+                <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+                  <Text style={{ color: "#F5F5F7", fontFamily: font.r, fontSize: 14 }}>Waiting for the first preview.</Text>
+                </View>
+              )}
+              <View style={{ position: "absolute", left: 10, right: 10, bottom: 8, minHeight: 36, borderRadius: 18, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: resolved === "light" ? "rgba(255,255,255,.92)" : "rgba(14,21,32,.82)" }} testID="live-look-bar">
+                {([["Stretch", lookStretch, setLookStretch, 0, 2], ["Black Point", lookBlack, setLookBlack, 0, 0.2], ["Saturation", lookSat, setLookSat, 0, 2]] as const).map(([label, value, setValue, min, max]) => (
+                  <View key={label} style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 9 }} numberOfLines={1}>{label}</Text>
+                    <Pressable
+                      onPress={() => setValue(Math.min(max, Math.max(min, Number((value + (max - min) * 0.1).toFixed(2)))))}
+                      style={{ height: 6, borderRadius: 3, backgroundColor: colors.track, overflow: "hidden" }}
+                      accessibilityRole="adjustable"
+                      accessibilityLabel={label}
+                    >
+                      <View style={{ width: `${Math.round(((value - min) / (max - min)) * 100)}%`, height: 6, backgroundColor: colors.acc }} />
+                    </Pressable>
+                  </View>
+                ))}
+                <Pressable onPress={() => setLookAuto((on) => !on)} style={{ height: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: lookAuto ? colors.acc : colors.surf3, justifyContent: "center" }}>
+                  <Text style={{ color: lookAuto ? "#FFFFFF" : colors.ink, fontFamily: font.b, fontSize: 11 }}>Auto</Text>
+                </Pressable>
+                <Pressable onPress={() => setLookFit("1:1")} style={{ height: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: lookFit === "1:1" ? colors.acc : colors.surf3, justifyContent: "center" }}>
+                  <Text style={{ color: lookFit === "1:1" ? "#FFFFFF" : colors.ink, fontFamily: font.b, fontSize: 11 }}>1:1</Text>
+                </Pressable>
+                <Pressable onPress={() => setLookFit("fit")} style={{ height: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: lookFit === "fit" ? colors.acc : colors.surf3, justifyContent: "center" }}>
+                  <Text style={{ color: lookFit === "fit" ? "#FFFFFF" : colors.ink, fontFamily: font.b, fontSize: 11 }}>Fit</Text>
+                </Pressable>
+              </View>
+            </View>
+            <View style={{ flex: 0.26, minWidth: 196, minHeight: 0, backgroundColor: colors.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.line }} testID="live-inspector">
+              <View style={{ flexDirection: "row", height: 32, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
+                {(["rigs", "calibration", "chat"] as const).map((tab) => (
+                  <Pressable key={tab} onPress={() => setInspectTab(tab)} style={{ flex: 1, alignItems: "center", justifyContent: "center", borderBottomWidth: inspectTab === tab ? 2 : 0, borderBottomColor: colors.acc }} testID={`inspect-${tab}`}>
+                    <Text style={{ color: inspectTab === tab ? colors.acc : colors.ink, fontFamily: inspectTab === tab ? font.b : font.m, fontSize: 12 }}>{tab === "rigs" ? "Rigs" : tab === "calibration" ? "Calibration" : "Chat"}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              {inspectTab === "chat" ? (
+                <View style={{ flex: 1, minHeight: 0 }} testID="dashboard-chat">{chatFor(null)}</View>
+              ) : (
+                <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 8, gap: 8 }}>
+                  {inspectTab === "rigs" ? (
+                    <>
+                      <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 13 }} numberOfLines={1}>{party.name || shortName}</Text>
+                      <Text style={{ color: colors.muted, fontFamily: font.r, fontSize: 11 }} numberOfLines={1}>{party.target?.name || shortName}</Text>
+                      <Text style={{ color: colors.acc, fontFamily: font.m, fontSize: 11 }} numberOfLines={1}>Calibration Master · {party.party_calibration?.insufficient ? "Missing" : "Active"}</Text>
+                      <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 11 }} numberOfLines={1}>Stacking · {stack?.status || "waiting"}</Text>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                        {[
+                          ["Rigs Online", String(dashView.activeCount)],
+                          ["Subs", String(stack?.accepted_count ?? 0)],
+                          ["Integration", integrationLine],
+                          ["Data", dashView.storage?.usedGb != null ? `${dashView.storage.usedGb} GB` : "—"],
+                        ].map(([label, value]) => (
+                          <View key={label} style={{ width: "47%", backgroundColor: colors.surf, borderRadius: 8, padding: 6 }}>
+                            <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 14, fontVariant: ["tabular-nums"] }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{value}</Text>
+                            <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 10 }} numberOfLines={1}>{label}</Text>
+                          </View>
+                        ))}
+                      </View>
+                      <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 12 }}>Active Rigs</Text>
+                      {dashView.rigs.map((rig) => (
+                        <View key={rig.id} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22 }}>
+                          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: rig.status === "offline" ? colors.ink3 : "#22C55E" }} />
+                          <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 12, flex: 1 }} numberOfLines={1}>{rig.name}</Text>
+                          <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{rig.accepted}</Text>
+                        </View>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      {(["dark", "flat", "bias"] as const).map((kind) => {
+                        const cam = party.party_calibration?.cameras?.[0];
+                        const row = cam?.kinds?.find((item: { kind?: string }) => item.kind === kind);
+                        const active = row?.mark === "check";
+                        return (
+                          <View key={kind} style={{ flexDirection: "row", justifyContent: "space-between", minHeight: 28, alignItems: "center" }}>
+                            <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 12 }}>Master {kind[0].toUpperCase() + kind.slice(1)}</Text>
+                            <Text style={{ color: active ? "#16A34A" : colors.err, fontFamily: font.b, fontSize: 12 }}>{active ? "Active" : "Missing"}</Text>
+                          </View>
+                        );
+                      })}
+                      <PartyCalibrationCard calibration={party.party_calibration} />
+                    </>
+                  )}
+                  <Pressable onPress={() => setInspectTab("chat")} style={{ height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.line, justifyContent: "center", paddingHorizontal: 10 }} testID="live-quick-chat">
+                    <Text style={{ color: colors.muted, fontFamily: font.r, fontSize: 12 }}>Type a message...</Text>
+                  </Pressable>
+                </ScrollView>
+              )}
             </View>
           </View>
-          <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
-          {party.is_host ? (
-            <Pressable testID="walkup-qr-open" onPress={() => void openWalkupQr()} style={{ marginBottom: 8, minHeight: 44, justifyContent: "center" }}>
-              <Text style={{ color: colors.acc, fontFamily: font.b }}>{WALKUP_QR_LABEL}</Text>
+          <View style={{ height: 38, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.bg }} testID="live-hud-bottom">
+            <Pressable onPress={() => setLiveTab("dashboard")} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: liveTab === "dashboard" ? colors.accBg : colors.surf3, justifyContent: "center" }}><Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12 }}>Live Stack</Text></Pressable>
+            <Pressable onPress={() => setLiveTab("timeline")} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: liveTab === "timeline" ? colors.accBg : colors.surf3, justifyContent: "center" }}><Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12 }}>Timeline</Text></Pressable>
+            <Pressable onPress={() => router.push({ pathname: "/party/vote", params: { id: String(id) } })} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.surf3, justifyContent: "center" }}><Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12 }}>Target Vote</Text></Pressable>
+            <View style={{ flex: 1 }} />
+            <Pressable onPress={openWizard} style={{ height: 30, paddingHorizontal: 12, borderRadius: 15, backgroundColor: colors.pri, justifyContent: "center", marginRight: 4 }} testID="collect-images">
+              <Text style={{ color: colors.priInk, fontFamily: font.b, fontSize: 12 }}>Start Imaging</Text>
             </Pressable>
-          ) : null}
-          {party.failover?.you_can_handback ? (
-            <Pressable testID="handback-host" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/handback`, { method: "POST" }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: colors.pri, fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
-            </Pressable>
-          ) : null}
-          {party.failover?.you_can_take_over ? (
-            <Pressable testID="takeover-party" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: colors.pri, fontFamily: font.b }}>Take over as co-host</Text>
-            </Pressable>
-          ) : null}
-          {warning.show ? (
-            <View style={{ marginTop: 12 }}>
-              <ContributeBanner warning={warning} onCollect={openWizard} showCollect={isMember && party.my_role !== "spectator" && !closed} />
-            </View>
-          ) : isMember && party.my_role !== "spectator" && !closed ? (
-            <View style={{ marginTop: 12, gap: 6 }}>
-              <PrimaryButton title={COLLECT_IMAGES_LABEL} height={34} onPress={openWizard} testID="collect-images" />
-              <CollectImagesHowto />
-            </View>
-          ) : null}
-          {mobileHostSession ? <View style={{ marginBottom: 10 }}><MobileHostGuide compact /></View> : null}
+          </View>
           {liveTab === "timeline" ? (
-            <View testID="live-timeline" style={{ gap: 8 }}>
-              <Text style={styles.sub}>Exposure bars use the frames this party has already received.</Text>
+            <View style={{ position: "absolute", left: 8, right: "28%", top: 46, bottom: 46, backgroundColor: colors.bg, padding: 8 }} testID="live-timeline">
               <PhoneTimeline data={timeline} loading={timelineLoading} />
             </View>
-          ) : (
-            <>
-            <DashboardPanel
-              payload={telemetry}
-              role={dashRole}
-              viewerId={meId == null ? null : String(meId)}
-              partyId={String(id)}
-              imageUrl={stack?.preview_url ? server + stack.preview_url : null}
-              darkSkyUrl={darkSkyLiveUrl(server, engineId, stackVersion, stack?.preview_url)}
-              liveTime={party.created_at || party.session_starts_at}
-              live={showLivePill(party)}
-              members={members}
-              subtitle={dashView.empty ? undefined : `${plain.enabled ? "Live star party" : "Collaborative Session"} · ${plural(dashView.activeCount, "Active Rig", "Active Rigs")}`}
-              showPreview={false}
-              onOpenFrames={() => setLiveTab("frames")}
-              onStartImaging={party.is_host || party.is_acting_host ? openWizard : undefined}
-              failoverBanner={hostBanner}
-              isHost={!!party.is_host}
-              onPromote={(memberId) => void setMemberRole(memberId, "co-host")}
-              onDemote={(memberId) => void setMemberRole(memberId, "contributor")}
-              plainLanguage={plain.enabled}
-              showPlainToggle={plain.showToggle}
-              onTogglePlainLanguage={plain.setEnabled}
-              targetName={party.target?.name || shortName}
-              showSpectatorGuide={party.my_role === "spectator" || plain.enabled}
-            />
-            <PartyCalibrationCard calibration={party.party_calibration} />
-            </>
-          )}
-        </ScrollView>
-        {liveTab !== "timeline" ? (
-          <View style={{ height: 168, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.bg }} testID="dashboard-chat">{chatFor(null)}</View>
-        ) : null}
-        <View style={{ backgroundColor: colors.bg }}>
-          <LiveTabs tab={liveTab} onChange={setLiveTab} />
+          ) : null}
         </View>
-        </View>
-        </>
       ) : desktopShell || layout.isLandscape ? (
         <>
           {stage}

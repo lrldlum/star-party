@@ -1,8 +1,8 @@
 // Landscape phone sidebar: Apple Music content width plus the left safe-area inset.
 // The inset widens the rail; it must never be subtracted from the button column.
 
-export const PHONE_SIDEBAR_CONTENT = 156;
-export const PHONE_SIDEBAR_ROW = 36;
+export const PHONE_SIDEBAR_CONTENT = 130;
+export const PHONE_SIDEBAR_ROW = 28;
 export const SCREENSHOT_INSETS_KEY = "sp-screenshot-insets";
 
 export type PhoneInsets = { top: number; right: number; bottom: number; left: number };

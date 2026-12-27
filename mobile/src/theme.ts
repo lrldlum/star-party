@@ -4,11 +4,11 @@
 import { LIGHT_TOKENS } from "./lightTokens";
 
 export const APPLE_MUSIC_DAY = {
-  bg: "#101216", bg2: "#181A1F", surf: "#181A1F", surf2: "#1C1F26", surf3: "#242830",
+  bg: "#090D14", bg2: "#0E1520", surf: "#0E1520", surf2: "#121A28", surf3: "#1A2433",
   line: "rgba(255,255,255,0.09)", line2: "rgba(255,255,255,0.14)",
-  ink: "#F5F5F7", ink2: "#D2D2D7", ink3: "#A1A1A6",
-  pri: "#F2A65E", pri2: "#FFC184", priInk: "#1a1208",
-  acc: "#62D6BE", accBg: "rgba(98,214,190,0.12)",
+  ink: "#FFFFFF", ink2: "#E5E7EB", ink3: "#C5CDD8",
+  pri: "#F59E0B", pri2: "#FBBF24", priInk: "#1a1208",
+  acc: "#22D3EE", accBg: "rgba(34,211,238,0.12)",
   err: "#FF6961", errBg: "rgba(255,105,97,0.10)", errLine: "rgba(255,105,97,0.55)",
   warn: "#F2A65E", warnBg: "rgba(242,166,94,0.10)",
   live: "#FF6961", track: "#242830",
@@ -19,7 +19,7 @@ export const APPLE_MUSIC_DAY = {
   composer: "rgba(16,18,22,0.86)",
   sheet: "#181A1F", backdrop: "rgba(0,0,0,0.55)",
   field: "rgba(24,26,31,0.72)", fieldLine: "rgba(255,255,255,0.11)",
-  card: "#181A1F", muted: "#A1A1A6", amber: "#F2A65E", amberInk: "#1a1208", teal: "#62D6BE", rose: "#FF6961",
+  card: "#0E1520", muted: "#C5CDD8", amber: "#F59E0B", amberInk: "#1a1208", teal: "#22D3EE", rose: "#FF6961",
 } as const;
 
 export const colors = {

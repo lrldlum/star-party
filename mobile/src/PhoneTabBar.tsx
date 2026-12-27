@@ -13,8 +13,7 @@ import { font } from "./theme";
 import { chromeColors } from "./appearancePref";
 import { Icon } from "./v5/ui";
 import type { IconName } from "./v5/icons";
-import { NightModeToggle } from "./NightMode";
-import { AppearanceToggle, useAppearance } from "./Appearance";
+import { useAppearance } from "./Appearance";
 import { themedSheet } from "./themedStyles";
 import { PHONE_SIDEBAR_CONTENT, PHONE_SIDEBAR_ROW, mergePhoneInsets, phoneSidebarWidth, readScreenshotInsets } from "./phoneRail";
 
@@ -35,7 +34,7 @@ const NATIVE: Record<keyof typeof ICONS, IconName> = {
 };
 
 function NavIcon({ name, color }: { name: keyof typeof ICONS; color: string }) {
-  const size = 18;
+  const size = 15;
   if (Platform.OS !== "web") return <Icon name={NATIVE[name]} size={size} color={color} />;
   const { unstable_createElement } = require("react-native-web") as { unstable_createElement: (...args: unknown[]) => ReturnType<typeof View> };
   return unstable_createElement("svg", {
@@ -81,7 +80,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const browse = path === "/party" || path.startsWith("/party/join");
   const width = phoneSidebarWidth(ins.left);
   if (isDesktopHostShell()) return null;
-  if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
+  if (path === "/" || path.startsWith("/login") || path.startsWith("/signup") || /^\/party\/\d+/.test(path)) return null;
   void force;
 
   async function currentPartyId(): Promise<string> {
@@ -143,10 +142,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
             </Pressable>
           ))}
           <View style={styles.moreItem} testID="phone-more-appearance">
-            <AppearanceToggle />
-          </View>
-          <View style={styles.moreItem} testID="phone-more-night">
-            <NightModeToggle />
+            <Text style={[styles.moreText, { color: chrome.ink }]}>Library, Fields, Profile, and Settings</Text>
           </View>
         </View>
       ) : (
@@ -194,21 +190,21 @@ const styles = themedSheet(() => ({
     backgroundColor: phone.frost,
     justifyContent: "flex-start",
   },
-  brand: { paddingHorizontal: 12, paddingBottom: 10, minHeight: 28, justifyContent: "center" },
-  brandText: { fontFamily: font.b, fontSize: 13, fontWeight: "700" },
-  railCol: { paddingHorizontal: 8, gap: 4 },
+  brand: { paddingHorizontal: 10, paddingBottom: 8, minHeight: 24, justifyContent: "center" },
+  brandText: { fontFamily: font.b, fontSize: 12, fontWeight: "700" },
+  railCol: { paddingHorizontal: 6, gap: 2 },
   railItem: {
     height: PHONE_SIDEBAR_ROW,
     minHeight: PHONE_SIDEBAR_ROW,
-    borderRadius: 8,
+    borderRadius: 7,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 10,
+    gap: 6,
+    paddingHorizontal: 8,
   },
   row: { flexDirection: "row", height: 49 },
   item: { flex: 1, minHeight: 49, alignItems: "center", justifyContent: "center" },
-  label: { fontFamily: font.m, fontSize: 13, fontWeight: "600", flexShrink: 1 },
+  label: { fontFamily: font.m, fontSize: 12, fontWeight: "600", flexShrink: 1 },
   labelOn: { fontFamily: font.b, fontWeight: "700" },
   more: { paddingHorizontal: 8, gap: 2 },
   moreItem: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 8 },

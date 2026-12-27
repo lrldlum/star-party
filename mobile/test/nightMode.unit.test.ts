@@ -84,7 +84,7 @@ test("applyNightPalette switches live theme tokens and restores the day snapshot
   assert.equal(colors.bg, dayBg);
   assert.equal(colors.pri, dayPri);
   assert.equal(colors.ink, dayInk);
-  assert.equal(colors.bg, "#101216");
+  assert.equal(colors.bg, "#090D14");
 });
 
 test("CSS html.night class and RN theme class follow the preference", () => {
@@ -118,10 +118,12 @@ test("night CSS keeps a red multiply overlay and lets the live canvas lift out f
   assert.match(css, /html\.night \{/);
   assert.match(css, /html\.night\.canvas-color body \{ filter: none; \}/);
   const layout = fs.readFileSync(path.join(HERE, "../app/_layout.tsx"), "utf8");
-  assert.match(layout, /NightModeProvider/);
-  assert.match(layout, /NightModeToggle/);
+  assert.match(layout, /AppearanceToggle/);
+  assert.doesNotMatch(layout, /NightModeToggle/);
   const tabs = fs.readFileSync(path.join(HERE, "../src/PhoneTabBar.tsx"), "utf8");
-  assert.match(tabs, /NightModeToggle/);
+  assert.doesNotMatch(tabs, /NightModeToggle/);
+  assert.match(tabs, /party/);
+  assert.match(tabs, /\\d\+/);
   const nav = fs.readFileSync(path.join(HERE, "../src/Starboard.tsx"), "utf8");
   assert.match(nav, /night-mode-toggle/);
   assert.match(nav, /Red-light/);

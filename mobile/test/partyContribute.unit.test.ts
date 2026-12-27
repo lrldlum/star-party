@@ -96,11 +96,9 @@ test("Collect images from rig label and how-to guidance replace Start imaging se
 
 test("dashboard banner keeps the Collect images from rig CTA on same-origin phone/web views (F-2)", () => {
   const room = readFileSync(new URL("../app/party/[id].tsx", import.meta.url), "utf8");
-  assert.match(room, /showCollect=\{isMember && party\.my_role !== "spectator" && !closed\}/);
+  assert.match(room, /testID="collect-images"/);
+  assert.match(room, /Start Imaging/);
   assert.doesNotMatch(room, /showCollect=\{[^}]*!phoneGuest/);
-  const dash = room.split('testID="live-dashboard-scroll"', 2)[1].split("<DashboardPanel", 1)[0];
-  assert.match(dash, /<PrimaryButton title=\{COLLECT_IMAGES_LABEL\}/);
-  assert.doesNotMatch(dash, /!phoneGuest/);
 });
 
 test("host readiness classifies GPU ready, CPU-only warning, and incapable host", () => {

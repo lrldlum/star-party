@@ -84,10 +84,10 @@ function applyResolved(pref: AppearancePref, resolved: ResolvedAppearance) {
 }
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
-  const { night } = useNightMode();
+  useNightMode();
   const [pref, setPrefState] = useState<AppearancePref>(() => readAppearancePref(webStore()));
   const [systemScheme, setSystemScheme] = useState<ColorScheme>(() => readSystemScheme());
-  const resolved = resolveAppearance(pref, systemScheme, night);
+  const resolved = resolveAppearance(pref, systemScheme, false);
   const [revision, setRevision] = useState(0);
   // Paint tokens during render so the first Light Mode frame is not stuck on Dark colors.
   if (currentAppearance() !== resolved) {

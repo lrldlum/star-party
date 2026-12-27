@@ -20,7 +20,7 @@ import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
 import { UploadKeepAwake, UploadPauseBanner } from "../src/UploadPauseBanner";
 import { HEADER_RIGHT_INSET } from "../src/safeArea";
-import { NightModeProvider, NightModeToggle, useNightMode } from "../src/NightMode";
+import { NightModeProvider, useNightMode } from "../src/NightMode";
 import { NIGHT_CSS, applyNightClass, readNightPref, webStore } from "../src/nightTheme";
 import { AppearanceProvider, AppearanceToggle, useAppearance } from "../src/Appearance";
 import { AppearanceStatusBar } from "../src/AppearanceStatusBar";
@@ -103,7 +103,7 @@ function ThemedApp() {
   const canvas = chrome.background;
   const ins = usePhoneInsets();
   const path = usePathname() || "";
-  const railHidden = isDesktopHostShell() || path === "/" || path.startsWith("/login") || path.startsWith("/signup");
+  const railHidden = isDesktopHostShell() || path === "/" || path.startsWith("/login") || path.startsWith("/signup") || /^\/party\/\d+/.test(path);
   return (
     <>
       <AppearanceStatusBar />
@@ -116,7 +116,7 @@ function ThemedApp() {
           screenOptions={({ route }) => ({
             headerStyle: { backgroundColor: chrome.background },
             headerTintColor: chrome.ink,
-            headerTitleStyle: { fontFamily: font.b, fontSize: 17, color: chrome.ink },
+            headerTitleStyle: { fontFamily: font.b, fontSize: 15, color: chrome.ink },
             headerShadowVisible: false,
             contentStyle: { backgroundColor: chrome.background },
             // Every non-root screen: a Back that works even without history, plus iOS swipe-back.
@@ -127,7 +127,6 @@ function ThemedApp() {
             headerRight: () => (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <AppearanceToggle compact />
-                <NightModeToggle compact />
                 <ReconnectChip />
               </View>
             ),
@@ -143,7 +142,7 @@ function ThemedApp() {
           <Stack.Screen name="onboarding" options={{ title: "Set up your rig", headerShown: false }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="fields" options={{ title: "Fields", headerShown: !isDesktopHostShell() }} />
-          <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: false }} />
           <Stack.Screen name="party/create" options={{ title: "Create a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/host" options={{ title: "I want to be a host", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote", headerShown: !isDesktopHostShell() }} />

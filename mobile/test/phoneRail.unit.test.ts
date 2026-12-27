@@ -14,12 +14,12 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 const MOBILE = path.join(HERE, "..");
 
 test("sidebar width grows by the left safe-area inset and keeps the full content column", () => {
-  assert.equal(PHONE_SIDEBAR_CONTENT, 156);
-  assert.equal(PHONE_SIDEBAR_ROW, 36);
-  assert.equal(phoneSidebarWidth(0), 156);
-  assert.equal(phoneSidebarWidth(59), 215);
-  assert.equal(phoneSidebarContentWidth(phoneSidebarWidth(59), 59), 156);
-  assert.ok(phoneSidebarContentWidth(phoneSidebarWidth(59), 59) >= 148);
+  assert.equal(PHONE_SIDEBAR_CONTENT, 130);
+  assert.equal(PHONE_SIDEBAR_ROW, 28);
+  assert.equal(phoneSidebarWidth(0), 130);
+  assert.equal(phoneSidebarWidth(59), 189);
+  assert.equal(phoneSidebarContentWidth(phoneSidebarWidth(59), 59), 130);
+  assert.ok(phoneSidebarContentWidth(phoneSidebarWidth(59), 59) >= 124);
 });
 
 test("landscape shell keeps the sidebar as a non-overlapping flex sibling of the main content", () => {

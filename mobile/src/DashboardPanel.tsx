@@ -229,7 +229,7 @@ function GoalSheet({ visible, partyId, payload, onClose }: { visible: boolean; p
 function StatBox({ k, v, testID }: { k: string; v: string; testID: string }) {
   return (
     <View style={styles.statBox} testID={testID}>
-      <Text style={styles.statValue}>{v}</Text>
+      <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{v}</Text>
       <Text style={styles.statLabel}>{k}</Text>
     </View>
   );

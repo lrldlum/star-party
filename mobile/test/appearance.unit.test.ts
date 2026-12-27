@@ -55,17 +55,15 @@ test("system follows the OS scheme and explicit light/dark ignore it", () => {
   assert.equal(resolveAppearance("dark", "light", false), "dark");
 });
 
-test("Red Night Mode overrides both Light and Dark", () => {
-  assert.equal(resolveAppearance("light", "light", true), "night");
-  assert.equal(resolveAppearance("dark", "dark", true), "night");
-  assert.equal(resolveAppearance("system", "light", true), "night");
+test("mobile appearance stays Light or Dark and ignores Red Night Mode", () => {
+  assert.equal(resolveAppearance("light", "light", true), "light");
+  assert.equal(resolveAppearance("dark", "dark", true), "dark");
+  assert.equal(resolveAppearance("system", "light", true), "light");
   applyResolvedPalette("light");
   assert.equal(colors.bg, "#FFFFFF");
-  applyResolvedPalette("night");
-  assert.equal(colors.bg, "#000000");
-  assert.equal(colors.ink, "#FF0000");
-  applyNightPalette(false);
-  assert.equal(colors.bg, "#101216");
+  applyResolvedPalette("dark");
+  assert.equal(colors.bg, "#090D14");
+  assert.equal(colors.ink, "#FFFFFF");
 });
 
 test("Live canvas stays true-black in Light Mode", () => {
@@ -98,13 +96,13 @@ test("Live canvas stays true-black in Light Mode", () => {
 
 test("light tokens match Justin Section 8 and paint the live palette", () => {
   assert.equal(LIGHT_TOKENS.bg, "#FFFFFF");
-  assert.equal(LIGHT_TOKENS.bg2, "#F2F2F7");
+  assert.equal(LIGHT_TOKENS.bg2, "#F5F7FA");
   assert.equal(LIGHT_TOKENS.ink, "#1D1D1F");
   assert.equal(LIGHT_TOKENS.ink2, "#6E6E73");
-  assert.equal(LIGHT_TOKENS.pri, "#A8540C");
-  assert.equal(LIGHT_TOKENS.pri2, "#C86A12");
+  assert.equal(LIGHT_TOKENS.pri, "#F59E0B");
+  assert.equal(LIGHT_TOKENS.pri2, "#FBBF24");
   assert.equal(LIGHT_TOKENS.acc, "#0F766E");
-  assert.equal(LIGHT_PHONE.tabActive, "#A8540C");
+  assert.equal(LIGHT_PHONE.tabActive, "#0F766E");
   assert.equal(LIGHT_PHONE.frost, "rgba(249,249,251,.88)");
   applyResolvedPalette("light");
   applyPhoneAppearance("light");
@@ -113,7 +111,7 @@ test("light tokens match Justin Section 8 and paint the live palette", () => {
   assert.equal(phone.canvas, "#FFFFFF");
   applyResolvedPalette("dark");
   applyPhoneAppearance("dark");
-  assert.equal(colors.bg, "#101216");
+  assert.equal(colors.bg, "#090D14");
 });
 
 test("DOM appearance attributes follow preference and night wins", () => {
