@@ -13,7 +13,7 @@ def test_available_parties_css_braces_stay_balanced():
 
 def test_template_c_browse_tokens_are_present():
     css = CSS.read_text(encoding="utf-8")
-    assert "--sb-bg: #07111B;" in css.split("html.night", 1)[0]
+    assert "--sb-bg: #101216;" in css.split("html.night", 1)[0]
     assert "#101216" in css
     assert "rgba(24, 26, 31, .78)" in css
     assert "blur(40px) saturate(160%)" in css

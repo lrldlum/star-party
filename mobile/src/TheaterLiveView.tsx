@@ -11,6 +11,10 @@ import { useNightMode } from "./NightMode";
 import { theaterToken } from "./theaterMode";
 import { clampPan, doubleTap, fitSize, pinch, wheelZoom, zoomLabel, type View2D } from "./zoom";
 
+function webClass(name: string): object {
+  return Platform.OS === "web" ? ({ className: name } as object) : {};
+}
+
 export type TheaterRig = { name: string; status?: string; health?: string };
 export type TheaterChatLine = { id: number | string; name: string; body: string };
 
@@ -180,7 +184,7 @@ export function TheaterLiveView({
           testID="theater-hud-top"
         >
           <View
-            className="hud"
+            {...webClass("hud")}
             style={{
               height: 40, borderRadius: 12, paddingHorizontal: 10, flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 8,
               backgroundColor: hudBg, maxWidth: "100%", overflow: "hidden",
@@ -217,7 +221,7 @@ export function TheaterLiveView({
           testID="theater-hud-bottom"
         >
           <View
-            className="micro"
+            {...webClass("micro")}
             style={{
               height: 44, borderRadius: 22, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 10,
               backgroundColor: hudBg,
@@ -238,7 +242,7 @@ export function TheaterLiveView({
         {inspOpen ? (
           <View
             testID="theater-inspector"
-            className="insp"
+            {...webClass("insp")}
             style={narrow
               ? { position: "absolute", left: 0, right: 0, bottom: 0, height: "42%", maxHeight: "42%", borderTopLeftRadius: 16, borderTopRightRadius: 16, backgroundColor: night ? "rgba(20,0,0,0.82)" : "rgba(20,22,28,0.72)", borderTopWidth: 1, borderTopColor: line, padding: 10, ...(Platform.OS === "web" ? { backdropFilter: "blur(36px) saturate(160%)" } as object : null) }
               : { position: "absolute", top: 0, right: 0, bottom: 0, width: 300, backgroundColor: night ? "rgba(20,0,0,0.82)" : "rgba(20,22,28,0.72)", borderLeftWidth: 1, borderLeftColor: line, padding: 10 }}

@@ -1,6 +1,6 @@
 import { Link, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, ApiError, getServer, isSameOriginWeb, setServer, setToken } from "./api";
 import { COPYRIGHT_SHORT, PUBLISHER, SUPPORT_EMAIL, WEBSITE_HOST } from "./branding";
 import { parseCoord } from "./settingsCoords";
@@ -46,7 +46,6 @@ function PhoneSettings() {
   const [server, setServerValue] = useState("");
   const [serverNote, setServerNote] = useState("");
   const [night, setNight] = useState(false);
-  const nightMode = useNightMode();
   const [arrivalMuted, setArrivalMuted] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const sameOrigin = isSameOriginWeb();

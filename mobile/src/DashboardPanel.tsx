@@ -9,6 +9,7 @@ import { RejectedFramesList } from "./RejectedFrames";
 import { filterDisplayName, formatExposureHours, uiLabel } from "./plainLanguage";
 import { SpectatorGuide } from "./SpectatorGuide";
 import type { TargetFacts } from "./targetBlurb";
+import { LIVE_CANVAS } from "./appearancePref";
 import { font } from "./theme";
 
 const T = {
@@ -318,7 +319,7 @@ const styles = StyleSheet.create({
   statBox: { flex: 1, backgroundColor: T.surface, borderRadius: 12, padding: 12, alignItems: "center" },
   statValue: { color: T.ink, fontFamily: font.b, fontSize: 22, fontVariant: ["tabular-nums"] },
   statLabel: { color: T.muted, fontFamily: font.m, fontSize: 13, marginTop: 2 },
-  imageCard: { width: "100%", aspectRatio: 6248 / 4176, maxHeight: 200, borderRadius: 12, overflow: "hidden", backgroundColor: "#03060a", alignItems: "center", justifyContent: "center" },
+  imageCard: { width: "100%", aspectRatio: 6248 / 4176, maxHeight: 200, borderRadius: 12, overflow: "hidden", backgroundColor: LIVE_CANVAS, alignItems: "center", justifyContent: "center" },
   image: { width: "100%", height: "100%", objectFit: "contain" } as never,
   label: { color: T.ink, fontFamily: font.b, fontSize: 17 },
   card: {

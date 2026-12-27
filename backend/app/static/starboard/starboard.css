@@ -1956,6 +1956,13 @@ html.night.canvas-color [data-testid="theater-live"] img {
   font-variant-numeric: tabular-nums;
 }
 .sb-concept.og-live .hud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #FF453A;
+  box-shadow: 0 0 8px #FF453A;
+  flex: none;
+}
 
 /* Template C: Available Star Parties browse/join — Apple Music album art + ambient nebula blur. */
 #root:has(.sb-browse) { background: #101216; --sb-sidebar: 216px; }
@@ -2653,9 +2660,6 @@ html.night .sb-concept.og-live .micro input[type="range"]::-webkit-slider-thumb 
   .sb-concept.og-live[data-narrow="1"] .insp-pane-cal { overflow: auto; }
   .sb-concept.og-live[data-narrow="1"] .sb-concept-filters,
   .sb-concept.og-live[data-narrow="1"] .sb-concept-session { display: none; }
-}
-
-  box-shadow: 0 0 7px rgba(255, 69, 58, .9);
 }
 .sb-featured-sub { margin-top: 8px; font-size: 17px; color: #F5F5F7; }
 .sb-featured-meta { margin-top: 8px; font-size: 13px; color: #8E95A2; font-variant-numeric: tabular-nums; }

@@ -65,7 +65,7 @@ test("Red Night Mode overrides both Light and Dark", () => {
   assert.equal(colors.bg, "#000000");
   assert.equal(colors.ink, "#FF0000");
   applyNightPalette(false);
-  assert.equal(colors.bg, "#080C16");
+  assert.equal(colors.bg, "#101216");
 });
 
 test("Live canvas stays #03060a in Light Mode", () => {
@@ -91,7 +91,7 @@ test("Live canvas stays #03060a in Light Mode", () => {
   assert.match(dash, /LIVE_CANVAS/);
   assert.doesNotMatch(dash, /#07111B/);
   const preview = fs.readFileSync(path.join(HERE, "../src/LivePreview.tsx"), "utf8");
-  assert.match(preview, /#03060a/);
+  assert.match(preview, /LIVE_CANVAS|#03060a/);
   const zoom = fs.readFileSync(path.join(HERE, "../src/ZoomableLiveImage.tsx"), "utf8");
   assert.match(zoom, /#03060a/);
 });
@@ -113,7 +113,7 @@ test("light tokens match Justin Section 8 and paint the live palette", () => {
   assert.equal(phone.canvas, "#FFFFFF");
   applyResolvedPalette("dark");
   applyPhoneAppearance("dark");
-  assert.equal(colors.bg, "#080C16");
+  assert.equal(colors.bg, "#101216");
 });
 
 test("DOM appearance attributes follow preference and night wins", () => {

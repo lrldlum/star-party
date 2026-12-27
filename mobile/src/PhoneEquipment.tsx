@@ -1,7 +1,7 @@
 // My Equipment for iPhone: rig health, four calibration cards, source picker, Save Rig.
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "./api";
 import { useEcosystemLabels } from "./useEcosystem";
 import { asiair, useAsiair } from "./asiair/rn/controller";

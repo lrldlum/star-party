@@ -227,10 +227,10 @@ def test_six_pulled_frames_stack_well_under_a_minute(tmp_path, monkeypatch):
 
 
 def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, monkeypatch):
-    """GUI-3e: a host pull is in progress for the whole sync ingest, so the full restack gives the lock back.
+    """GUI-3e: a host pull is in progress for the whole sync ingest, so the live update gives the lock back.
 
-    Without that, the restack starts in the gap after light 5 and the 6th light sits on the stack lock for the
-    whole restack (more than a minute on a real frame).
+    Without that, the background update starts in the gap after light 5 and the 6th light sits on the stack lock
+    for the whole update.
     """
     import app.engine_routes as routes
     from app.engine.preempt import check as preempt_check
@@ -251,13 +251,15 @@ def test_the_last_pulled_light_is_not_stuck_behind_the_full_restack(tmp_path, mo
     entered = threading.Event()
     release = threading.Event()
 
-    def blocking_integrate(self, *args, **kwargs):
+    def blocking_live_update(self, *args, **kwargs):
         entered.set()
         while not release.wait(0.02):
             preempt_check()
         return None
 
-    monkeypatch.setattr(StackSession, "integrate", blocking_integrate)
+    # Ordinary lights fold through live_update. A full integrate() is reserved for
+    # calibration rebuilds and an explicit master request.
+    monkeypatch.setattr(StackSession, "live_update", blocking_live_update)
     first = _frame(tmp_path / "light-0.fits", _fits(), "light-0.fits")
     _engine_upload(party["stack_id"], member, first)
 
