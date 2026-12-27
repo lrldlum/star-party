@@ -11,7 +11,7 @@ import { font } from "./theme";
 import { RejectedFramesList } from "./RejectedFrames";
 import type { RejectionNotice } from "./rejectReasons";
 import type { PartyMemberInfo } from "./parties";
-import { NightModeToggle } from "./NightMode";
+import { AppearanceToggle } from "./Appearance";
 import { Icon } from "./v5/ui";
 import { themedSheet } from "./themedStyles";
 
@@ -103,7 +103,7 @@ export function PhoneImmersive({
           <Text style={styles.liveText}>LIVE</Text>
         </View>
         <View style={{ flex: 1 }} />
-        <View style={styles.circle}><NightModeToggle compact /></View>
+        <View style={styles.circle}><AppearanceToggle compact /></View>
         <Pressable
           onPress={() => { if (onShare) onShare(); else void Share.share({ message: target }).catch(() => {}); }}
           style={styles.circle}

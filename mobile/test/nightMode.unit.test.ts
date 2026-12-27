@@ -120,6 +120,9 @@ test("night CSS keeps a red multiply overlay and lets the live canvas lift out f
   const layout = fs.readFileSync(path.join(HERE, "../app/_layout.tsx"), "utf8");
   assert.match(layout, /AppearanceToggle/);
   assert.doesNotMatch(layout, /NightModeToggle/);
+  const gear = fs.readFileSync(path.join(HERE, "../app/asiair/_layout.tsx"), "utf8");
+  assert.match(gear, /AppearanceToggle/);
+  assert.doesNotMatch(gear, /NightModeToggle/);
   const tabs = fs.readFileSync(path.join(HERE, "../src/PhoneTabBar.tsx"), "utf8");
   assert.doesNotMatch(tabs, /NightModeToggle/);
   assert.match(tabs, /party/);

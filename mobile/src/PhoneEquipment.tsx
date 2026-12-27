@@ -153,7 +153,7 @@ export function PhoneEquipment() {
       </ScrollView>
       <View style={styles.saveBar}>
         <Pressable
-          style={styles.primary}
+          style={[styles.primary, styles.savePill]}
           onPress={() => router.push((rigId ? `/profile/rig?id=${rigId}` : "/profile/rig") as never)}
           accessibilityRole="button"
           testID="save-rig"
@@ -192,16 +192,20 @@ const styles = themedSheet(() => ({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 18,
-    alignSelf: "stretch",
+    alignSelf: "flex-start",
+  },
+  savePill: {
+    alignSelf: "flex-end",
   },
   primaryText: { color: phone.amberInk, fontFamily: font.b, fontSize: 14 },
   saveBar: {
     flexShrink: 0,
     paddingHorizontal: 16,
     paddingTop: 8,
-    paddingBottom: 12,
+    paddingBottom: 10,
     backgroundColor: phone.frost,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: phone.hair,
+    alignItems: "flex-end",
   },
 }));

@@ -38,6 +38,8 @@ export const LIGHT_TOKENS = {
   amberInk: "#1a1208",
   teal: "#0D9488",
   rose: "#E11D48",
+  hudPill: "#E5E5EA",
+  hudPillLine: "rgba(60,60,67,.14)",
 } as const;
 
 export const LIGHT_PHONE = {

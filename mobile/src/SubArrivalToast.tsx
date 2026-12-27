@@ -44,12 +44,12 @@ export function SubArrivalToast({ toast }: { toast: ToastModel | null }) {
   );
 }
 
-export function SubArrivalMuteToggle({ muted, onMuted }: { muted: boolean; onMuted: (muted: boolean) => void }) {
+export function SubArrivalMuteToggle({ muted, onMuted, inline = false }: { muted: boolean; onMuted: (muted: boolean) => void; inline?: boolean }) {
   const { night } = useNightMode();
   const [safe, setSafe] = useState({ top: 96, right: 12 });
   useEffect(() => { ensureArrivalTokens(); }, []);
   useEffect(() => {
-    if (Platform.OS !== "web") return;
+    if (inline || Platform.OS !== "web") return;
     const place = () => {
       const zone = measureLiveSafeZone(document.querySelector("[data-testid=live-pins-overlay]") || document.querySelector("[data-testid=live-stage]"));
       const pins = document.querySelector("[data-testid=live-pins-toolbar]")?.getBoundingClientRect();
@@ -65,8 +65,22 @@ export function SubArrivalMuteToggle({ muted, onMuted }: { muted: boolean; onMut
       window.clearInterval(timer);
       window.removeEventListener("resize", place);
     };
-  }, []);
+  }, [inline]);
   const label = muted ? "Sub toasts off" : "Sub toasts on";
+  if (inline) {
+    return (
+      <Pressable
+        onPress={() => onMuted(!muted)}
+        style={styles.muteInline}
+        testID="sub-arrival-mute"
+        accessibilityRole="switch"
+        accessibilityState={{ checked: !muted }}
+        accessibilityLabel={label}
+      >
+        <Text style={styles.muteText} numberOfLines={1}>{label}</Text>
+      </Pressable>
+    );
+  }
   if (Platform.OS === "web") {
     return (
       <button
@@ -96,16 +110,17 @@ export function SubArrivalMuteToggle({ muted, onMuted }: { muted: boolean; onMut
 }
 
 export function SubArrivalHost({
-  toast, muted, onMuted,
+  toast, muted, onMuted, showMute = true,
 }: {
   toast: ToastModel | null;
   muted: boolean;
   onMuted: (muted: boolean) => void;
+  showMute?: boolean;
 }) {
   return (
     <>
       <SubArrivalToast toast={toast} />
-      <SubArrivalMuteToggle muted={muted} onMuted={onMuted} />
+      {showMute ? <SubArrivalMuteToggle muted={muted} onMuted={onMuted} /> : null}
     </>
   );
 }
@@ -172,5 +187,15 @@ const styles = themedSheet(() => ({
     color: colors.ink2,
     fontFamily: font.sb,
     fontSize: 11,
+  },
+  muteInline: {
+    minHeight: 22,
+    alignSelf: "flex-start",
+    paddingHorizontal: 8,
+    borderRadius: 11,
+    justifyContent: "center",
+    backgroundColor: colors.surf,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
   },
 }));

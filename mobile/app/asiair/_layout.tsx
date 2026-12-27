@@ -3,10 +3,9 @@ import { Stack } from "expo-router";
 import { View } from "react-native";
 import { BackButton, backFallback } from "../../src/BackButton";
 import { ReconnectChip } from "../../src/ReconnectBanner";
-import { NightModeToggle } from "../../src/NightMode";
 import { font } from "../../src/theme";
 import { isDesktopHostShell } from "../../src/hosting";
-import { useAppearance } from "../../src/Appearance";
+import { AppearanceToggle, useAppearance } from "../../src/Appearance";
 import { chromeColors } from "../../src/appearancePref";
 
 // Nested ASIAIR stack. Its header Back uses the shared helper: it pops when there is history (also out of
@@ -22,7 +21,7 @@ export default function AsiairLayout() {
         headerTitleStyle: { fontFamily: font.b, fontSize: 17, color: chrome.ink },
         headerRight: () => (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <NightModeToggle compact />
+            <AppearanceToggle compact />
             <ReconnectChip />
           </View>
         ),

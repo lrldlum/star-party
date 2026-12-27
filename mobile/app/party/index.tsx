@@ -23,7 +23,6 @@ import { partyTitle } from "../../src/parties";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { useNightMode } from "../../src/NightMode";
 import { colors, font, type } from "../../src/theme";
-import { NightModeToggle } from "../../src/NightMode";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
@@ -325,27 +324,27 @@ function PhonePartyList() {
             <PrimaryButton title="Sign in" height={34} onPress={() => router.push("/login")} testID="parties-signin" />
           </GlassCard>
         ) : null}
-      </ScrollView>
 
-      <View style={[styles.dock, { flexShrink: 0, paddingBottom: 12, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
-        <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
-          <Icon name="layers" size={18} color={phone.teal} />
-          <Text style={styles.libText}>Masters & Library</Text>
-          <Icon name="chev" size={16} color={phone.muted} />
-        </Pressable>
-        {!creating ? (
-          <View style={[styles.dockRow, styles.column]}>
-            {actions.includes("create") ? (
-              <Pressable onPress={openCreate} style={{ height: 28, paddingHorizontal: 12, borderRadius: 14, backgroundColor: phone.amber, justifyContent: "center" }} testID="create-party">
-                <Text style={{ color: phone.amberInk, fontFamily: font.b, fontSize: 12 }}>Mobile Host</Text>
+        <View style={[styles.dock, { paddingLeft: 0, paddingRight: 0 }]} testID="parties-footer">
+          <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
+            <Icon name="layers" size={16} color={phone.teal} />
+            <Text style={styles.libText}>Masters & Library</Text>
+            <Icon name="chev" size={14} color={phone.muted} />
+          </Pressable>
+          {!creating ? (
+            <View style={styles.dockRow}>
+              {actions.includes("create") ? (
+                <Pressable onPress={openCreate} style={{ height: 28, paddingHorizontal: 12, borderRadius: 14, backgroundColor: phone.amber, justifyContent: "center" }} testID="create-party">
+                  <Text style={{ color: phone.amberInk, fontFamily: font.b, fontSize: 12 }}>Mobile Host</Text>
+                </Pressable>
+              ) : null}
+              <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
+                <Text style={styles.joinText}>Join</Text>
               </Pressable>
-            ) : null}
-            <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
-              <Text style={styles.joinText}>Join</Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
+            </View>
+          ) : null}
+        </View>
+      </ScrollView>
     </View>
   );
 }
@@ -368,9 +367,9 @@ const styles = themedSheet(() => ({
   picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(61,130,115,0.4)", paddingHorizontal: 14, marginVertical: 10 },
   pickedText: { color: colors.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
   empty: { alignItems: "center", gap: 8, paddingVertical: 48 },
-  dock: { backgroundColor: phone.frost, borderTopWidth: 1, borderTopColor: phone.hair, paddingTop: 10, gap: 10 },
-  dockRow: { flexDirection: "row", gap: 10 },
-  libRow: { minHeight: 36, borderRadius: 0, backgroundColor: "transparent", borderTopWidth: 1, borderTopColor: phone.hair, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, width: "100%", maxWidth: 720, alignSelf: "center" },
+  dock: { backgroundColor: "transparent", paddingTop: 8, gap: 8 },
+  dockRow: { flexDirection: "row", gap: 8 },
+  libRow: { minHeight: 28, height: 28, borderRadius: 0, backgroundColor: "transparent", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, width: "100%" },
   libText: { color: phone.ink, fontSize: 13, fontFamily: font.sb, flex: 1 },
   joinBtn: { minHeight: 28, height: 28, paddingHorizontal: 14, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
   joinText: { color: phone.amberInk, fontFamily: font.b, fontSize: 12 },

@@ -20,6 +20,7 @@ export const APPLE_MUSIC_DAY = {
   sheet: "#181A1F", backdrop: "rgba(0,0,0,0.55)",
   field: "rgba(24,26,31,0.72)", fieldLine: "rgba(255,255,255,0.11)",
   card: "#0E1520", muted: "#C5CDD8", amber: "#F59E0B", amberInk: "#1a1208", teal: "#22D3EE", rose: "#FF6961",
+  hudPill: "#131C2B", hudPillLine: "#23324A",
 } as const;
 
 export const colors = {
@@ -39,6 +40,7 @@ export const colors = {
   sheet: "#121A2A", backdrop: "rgba(0,0,0,0.55)",
   field: "rgba(8,16,26,0.62)", fieldLine: "rgba(255,255,255,0.11)",
   card: "#101827", muted: "#A3B2C8", amber: "#644DC4", amberInk: "#FFFFFF", teal: "#3D8273", rose: "#FF8A7A",
+  hudPill: "#131C2B", hudPillLine: "#23324A",
 };
 // QA L1: web and the desktop Starboard shell use the Apple Music amber, not the STARLINKED violet.
 export const STARBOARD_CYAN = "#F2A65E";
@@ -60,6 +62,9 @@ if (isDesktopStarboard() || isWebDocument()) {
     card: "rgba(255,255,255,0.06)", muted: "#A1A1A6",
     glass: "rgba(24,26,31,0.78)", glass2: "rgba(20,22,28,0.72)",
     live: "#FF453A",
+    surf3: "#131C2B",
+    hudPill: "#131C2B",
+    hudPillLine: "#23324A",
   });
 } else {
   Object.assign(colors, APPLE_MUSIC_DAY);
@@ -117,6 +122,7 @@ const NIGHT_LIVE = {
   sheet: "#120000", backdrop: "rgba(0,0,0,0.72)",
   field: "rgba(10,0,0,0.78)", fieldLine: "rgba(255,0,0,0.28)",
   card: "#120000", muted: "#F00000", amber: "#FF0000", amberInk: "#140000", teal: "#E00000", rose: "#FF0000",
+  hudPill: "#2A0000", hudPillLine: "#5A0000",
 };
 
 /** Swap the live palette. Off restores the Apple Music (phone) or Starboard (desktop) day tokens. */
@@ -136,7 +142,7 @@ export function applyResolvedPalette(resolved: "light" | "dark" | "night"): void
   currentResolved = resolved;
   if (resolved === "night") Object.assign(colors, NIGHT_LIVE);
   else if (resolved === "light") Object.assign(colors, LIGHT_TOKENS);
-  else Object.assign(colors, DAY_SNAPSHOT);
+  else Object.assign(colors, isDesktopStarboard() ? DAY_SNAPSHOT : APPLE_MUSIC_DAY);
   paintChrome();
 }
 

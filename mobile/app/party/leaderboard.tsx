@@ -8,7 +8,7 @@ import { api } from "../../src/api";
 import { boardFoot, EXPLAINER, podium, stars, thousands, tierChips, tierSegments, TIER_COLORS, type BoardRow } from "../../src/partyFeatures";
 import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font } from "../../src/theme";
-import { NightModeToggle } from "../../src/NightMode";
+import { AppearanceToggle } from "../../src/Appearance";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
 import { themedSheet } from "../../src/themedStyles";
@@ -38,7 +38,7 @@ export default function Leaderboard() {
       title: "Leaderboard",
       headerRight: () => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <NightModeToggle compact />
+          <AppearanceToggle compact />
           <Pressable onPress={() => setHow(true)} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 44, flexShrink: 0 }} testID="lb-how" accessibilityRole="button">
             <Icon name="alertc" size={15} color={colors.acc} /><Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 15 }}>How it works</Text>
           </Pressable>

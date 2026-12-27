@@ -249,3 +249,24 @@ test("static audit: no leftover dark card backgrounds or light-only text outside
   }
   assert.deepEqual(offenders, []);
 });
+
+test("Live inspector, Parties shelf, and Gear chrome stay unclipped in landscape", () => {
+  const live = fs.readFileSync(path.join(MOBILE, "app/party/[id].tsx"), "utf8");
+  assert.match(live, /showMute=\{!dash\}/);
+  assert.match(live, /SubArrivalMuteToggle inline/);
+  assert.match(live, /testID="live-quick-chat"/);
+  assert.match(live, /backgroundColor: liveTab === "timeline" \? colors\.accBg : colors\.hudPill/);
+  assert.match(live, /lookFit === "1:1" \? colors\.acc : colors\.hudPill/);
+  const parties = fs.readFileSync(path.join(MOBILE, "app/party/index.tsx"), "utf8");
+  assert.match(parties, /testID="parties-footer"/);
+  assert.match(parties, /Tonight's Parties/);
+  const footerAt = parties.indexOf('testID="parties-footer"');
+  const scrollEnd = parties.lastIndexOf("</ScrollView>");
+  assert.ok(footerAt > 0 && footerAt < scrollEnd);
+  const gear = fs.readFileSync(path.join(MOBILE, "src/PhoneEquipment.tsx"), "utf8");
+  assert.match(gear, /savePill/);
+  assert.match(gear, /alignSelf: "flex-end"/);
+  applyResolvedPalette("dark");
+  assert.equal(colors.hudPill, "#131C2B");
+  assert.equal(colors.surf3, "#1A2433");
+});

@@ -52,8 +52,8 @@ export function PhoneBrowseHero({
         <ExpoImage source={art} contentFit="cover" style={[hero.art, night && hero.artNight]} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={[hero.eyebrow, { color: night ? "#FF0000" : "#FF6961" }]}>{live ? "LIVE NOW" : featured ? "STARTING TONIGHT" : "AVAILABLE STAR PARTIES"}</Text>
-          <Text style={[hero.title, { color: ink }]} numberOfLines={2}>{featured ? partyTitle(featured) : fallbackTitle}</Text>
-          <Text style={[hero.sub, { color: muted }]} numberOfLines={2}>{featured ? targetHostLine(featured) : fallbackSubtitle}</Text>
+          <Text style={[hero.title, { color: ink }]} numberOfLines={1}>{featured ? partyTitle(featured) : fallbackTitle}</Text>
+          <Text style={[hero.sub, { color: muted }]} numberOfLines={1}>{featured ? targetHostLine(featured) : fallbackSubtitle}</Text>
           {featured ? <Text style={[hero.meta, { color: muted }]} numberOfLines={1}>{browseMetaLine(featured)}</Text> : null}
           {featured ? (
             <View style={hero.actions}>
@@ -170,18 +170,18 @@ const styles = themedSheet(() => ({
 }));
 
 const hero = themedSheet(() => ({
-  wrap: { marginHorizontal: -16, marginBottom: 12, paddingHorizontal: 16, paddingVertical: 14, overflow: "hidden", minHeight: 124 },
+  wrap: { marginHorizontal: -16, marginBottom: 8, paddingHorizontal: 16, paddingVertical: 10, overflow: "hidden", minHeight: 112 },
   fade: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,18,22,.28)" },
   fadeNight: { backgroundColor: "rgba(16,0,0,.40)" },
   tint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(242,166,94,.10)" },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
-  art: { width: 96, height: 96, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,.12)" },
+  art: { width: 80, height: 80, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,.12)" },
   artNight: { borderColor: "rgba(255,0,0,.28)" },
   eyebrow: { fontFamily: font.b, fontSize: 11, letterSpacing: 0.6, marginBottom: 4 },
-  title: { fontFamily: font.b, fontSize: 22, fontWeight: "700", letterSpacing: -0.5 },
-  sub: { marginTop: 4, fontFamily: font.r, fontSize: 13 },
-  meta: { marginTop: 4, fontFamily: font.r, fontSize: 12, fontVariant: ["tabular-nums"] },
-  actions: { flexDirection: "row", gap: 8, marginTop: 8 },
+  title: { fontFamily: font.b, fontSize: 18, fontWeight: "700", letterSpacing: -0.4 },
+  sub: { marginTop: 2, fontFamily: font.r, fontSize: 12 },
+  meta: { marginTop: 2, fontFamily: font.r, fontSize: 11, fontVariant: ["tabular-nums"] },
+  actions: { flexDirection: "row", gap: 8, marginTop: 6 },
   join: { height: 28, borderRadius: 14, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" },
   joinText: { fontFamily: font.b, fontSize: 12, fontWeight: "600" },
   view: { height: 28, borderRadius: 14, paddingHorizontal: 13, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,.12)" },

@@ -61,6 +61,8 @@ type Props = {
   onComposerFocus?: (focused: boolean) => void;
   /** Called whenever the socket (re)opens or a membership/stack event arrives: the room re-fetches the party. */
   onRoomEvent?: (data: any) => void;
+  compact?: boolean;
+  placeholder?: string;
 };
 
 async function fetchMessages(partyId: string, q: string) {
@@ -70,6 +72,7 @@ async function fetchMessages(partyId: string, q: string) {
 export function PartyChat({
   partyId, isHost, isMember, onJoin, onRead, variant = "stream", myUserId = null, hostUserId = null, memberCount = 0,
   signedIn = true, onSignIn, blockedMessage = null, hideSignIn = false, isLandscape = false, padLeft = 16, padRight = 16, bottomPad = 0, onMore, topSlot, onComposerFocus, onRoomEvent,
+  compact = false, placeholder = "Message the party…",
 }: Props) {
   const { resolved } = useAppearance();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -362,12 +365,12 @@ export function PartyChat({
       {hideSignIn || !error ? null : <Text style={[s.error, { paddingHorizontal: padLeft }]} numberOfLines={2}>{error}</Text>}
       {notice ? <Text style={[s.notice, { paddingHorizontal: padLeft }]}>{notice}</Text> : null}
       {canPost ? (
-        <View style={[s.composer, { paddingLeft: isLandscape ? 14 : 12, paddingRight: isLandscape ? Math.max(12, padRight) : 12, paddingBottom: 8 + bottomPad }]} testID="chat-composer">
+        <View style={[s.composer, compact && s.composerCompact, { paddingLeft: compact ? 8 : isLandscape ? 14 : 12, paddingRight: compact ? 8 : isLandscape ? Math.max(12, padRight) : 12, paddingBottom: (compact ? 6 : 8) + bottomPad }]} testID="chat-composer">
           <TextInput
-            style={[s.input, over && { borderColor: colors.err }]}
+            style={[s.input, compact && s.inputCompact, over && { borderColor: colors.err }]}
             value={text}
             onChangeText={setText}
-            placeholder="Message the party…"
+            placeholder={placeholder}
             placeholderTextColor={colors.ink3}
             returnKeyType="send"
             onSubmitEditing={send}
@@ -379,7 +382,7 @@ export function PartyChat({
           />
           {showCounter(text.length, max) ? <Text style={[s.counter, over && { color: colors.err }]}>{max - text.length}</Text> : null}
           <Pressable
-            style={[s.send, disabled && s.sendOff]}
+            style={[s.send, compact && s.sendCompact, disabled && s.sendOff]}
             disabled={disabled}
             accessibilityRole="button"
             accessibilityLabel="Send"
@@ -493,10 +496,13 @@ const s = themedSheet(() => ({
   notice: { color: colors.acc, fontSize: 12, fontFamily: font.sb, paddingBottom: 4 },
   closed: { color: colors.ink3, fontSize: 12, fontFamily: font.r, paddingTop: 10, textAlign: "center", backgroundColor: colors.composer },
   composer: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 8, backgroundColor: colors.composer, borderTopWidth: 1, borderTopColor: colors.line },
+  composerCompact: { gap: 6, paddingTop: 6 },
   input: { flex: 1, minWidth: 0, height: 40, borderRadius: 20, backgroundColor: colors.surf, borderWidth: 1, borderColor: colors.line2, color: colors.ink,
     fontSize: 15, fontFamily: font.r, paddingHorizontal: 14 },
+  inputCompact: { height: 32, borderRadius: 16, fontSize: 12, paddingHorizontal: 10 },
   counter: { color: colors.ink3, fontSize: 12, fontFamily: font.sb, flexShrink: 0 },
   send: { width: 44, height: 44, minWidth: 44, minHeight: 44, borderRadius: 22, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  sendCompact: { width: 32, height: 32, minWidth: 32, minHeight: 32, borderRadius: 16 },
   sendOff: { backgroundColor: colors.surf3 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end", alignItems: "center", padding: 12 },
   sheet: { width: "100%", maxWidth: 420, backgroundColor: colors.sheet, borderRadius: 18, borderWidth: 1, borderColor: colors.line2, padding: 8, marginBottom: 12 },

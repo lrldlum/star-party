@@ -18,7 +18,7 @@ import { asLifetime, type LifetimeStats } from "../../src/lifetime";
 import { NotificationPrefs } from "../../src/NotificationPrefs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
-import { NightModeToggle } from "../../src/NightMode";
+import { AppearanceToggle } from "../../src/Appearance";
 import { themedSheet } from "../../src/themedStyles";
 
 function Profile() {
@@ -73,9 +73,9 @@ function Profile() {
   const active = rigs.find((r) => r.is_default) ?? null;
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
+      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><AppearanceToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
       <Text style={s.title}>Profile</Text>
-      <NightModeToggle />
+      <AppearanceToggle />
       {me ? (
         <View style={[s.card, s.meCard]} testID="profile-avatar-card">
           <View>
