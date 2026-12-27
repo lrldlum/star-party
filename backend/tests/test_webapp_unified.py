@@ -83,7 +83,10 @@ def test_real_app_serves_the_export_when_present():
         assert r is not None, path
         assert getattr(r, "endpoint", None) is None or getattr(r.endpoint, "__name__", "") != "spa", path
     assert getattr(owner("http", "/party/45").endpoint, "__name__", "") == "spa"
-    assert owner("http", "/fields").endpoint.__name__ == "fields_page"
+    fields = c.get("/fields")
+    assert fields.status_code == 200
+    assert "starparty-api" in fields.text
+    assert "StackTogether" not in fields.text
 
 
 def test_sweep_stale_tmp_previews(tmp_path):

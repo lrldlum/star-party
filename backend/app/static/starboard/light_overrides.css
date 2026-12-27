@@ -812,3 +812,59 @@ html.light-mode:not(.night) .sb-concept.og-live .sb-concept-viewport,
 html.light-mode:not(.night) .sb-concept.og-live .sb-concept-viewport img {
   background: #03060a;
 }
+
+html[data-theme="light"]:not(.night) .sb-settings-card h2,
+html[data-theme="light"]:not(.night) .sb-settings-header h1,
+html.light-mode:not(.night) .sb-settings-card h2,
+html.light-mode:not(.night) .sb-settings-header h1 {
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) [data-testid="settings-display"] [class*="kicker"],
+html.light-mode:not(.night) [data-testid="settings-display"] {
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sb-party-cal,
+html.light-mode:not(.night) .sb-party-cal {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(60, 60, 67, .18);
+}
+html[data-theme="light"]:not(.night) .sb-party-cal-banner,
+html[data-theme="light"]:not(.night) .sb-party-cal-bad,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-party-cal-banner,
+html[data-theme="light"]:not(.night) .sb-concept.og-live .sb-party-cal-bad,
+html.light-mode:not(.night) .sb-party-cal-banner,
+html.light-mode:not(.night) .sb-party-cal-bad,
+html.light-mode:not(.night) .sb-concept.og-live .sb-party-cal-banner,
+html.light-mode:not(.night) .sb-concept.og-live .sb-party-cal-bad {
+  color: #9A3412 !important;
+  background: #FFEDD5 !important;
+  border-color: #FDBA74 !important;
+}
+html[data-theme="light"]:not(.night) .sb-party-cal-ok,
+html.light-mode:not(.night) .sb-party-cal-ok {
+  color: #0F766E;
+  background: #E8F8F8;
+}
+html[data-theme="light"]:not(.night) .sb-walkup-card,
+html.light-mode:not(.night) .sb-walkup-card {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  border-color: rgba(0, 0, 0, .08);
+}
+html[data-theme="light"]:not(.night) .sb-walkup-card h2,
+html[data-theme="light"]:not(.night) .sb-walkup-url,
+html.light-mode:not(.night) .sb-walkup-card h2,
+html.light-mode:not(.night) .sb-walkup-url {
+  color: #1D1D1F;
+}
+html[data-theme="light"]:not(.night) .sp-pins-toolbar [role="button"],
+html.light-mode:not(.night) .sp-pins-toolbar [role="button"] {
+  background: rgba(8, 12, 22, .88);
+  color: #F5F5F7;
+}
+html[data-theme="light"]:not(.night) [data-testid="onboarding"],
+html.light-mode:not(.night) [data-testid="onboarding"] {
+  background: #FFFFFF;
+  color: #1D1D1F;
+}

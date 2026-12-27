@@ -33,6 +33,20 @@ def _header(**cards) -> fits.Header:
     return header
 
 
+def test_direct_upload_rejects_seestar_stacked_lights():
+    from fastapi import HTTPException
+    from app.engine_routes import _reject_not_light
+
+    head = b"SIMPLE  =" + b" " * 80
+    try:
+        _reject_not_light(head, "Stacked_60_M 42_10.0s_IRCUT_20260304-213512.fit")
+        raise AssertionError("stacked Seestar file was accepted")
+    except HTTPException as exc:
+        assert exc.status_code == 422
+        assert "Stacked_" in str(exc.detail)
+    _reject_not_light(head, "Light_M 42_10.0s_IRCUT_20260304-213512.fit")
+
+
 def test_model_aliases_and_filename_meta():
     assert model_from_text("ZWO Seestar S50") == "Seestar S50"
     assert model_from_text("Seestar S30") == "Seestar S30"

@@ -17,6 +17,8 @@ const {
   ManifestError,
 } = require("./manifest");
 const { verifyPackage, sha256File } = require("./verify");
+const { fetchFollow } = require("./download");
+const http = require("node:http");
 const { stackingSessionActive, shouldDeferInstall } = require("./session");
 const { loadSettings, saveSettings, shouldCheckNow, CHECK_INTERVAL_MS } = require("./settings");
 const { windowsSilentArgs, windowsApplyPlan, macApplyScript } = require("./apply");
@@ -29,8 +31,17 @@ function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "sp-update-"));
 }
 
+const TEST_KEYS = crypto.generateKeyPairSync("ed25519");
+process.env.STARPARTY_UPDATE_PUBKEY = TEST_KEYS.publicKey.export({ type: "spki", format: "pem" });
+
+function signManifest(manifest) {
+  const signed = { ...manifest, signature_alg: "ed25519" };
+  signed.signature = crypto.sign(null, canonicalBytes(signed), TEST_KEYS.privateKey).toString("base64");
+  return signed;
+}
+
 function sampleManifest(overrides) {
-  return attachIntegrity({
+  return signManifest(attachIntegrity({
     schema: 1,
     version: "1.0.4",
     release_notes: "Faster live stack.",
@@ -52,7 +63,7 @@ function sampleManifest(overrides) {
       },
     },
     ...overrides,
-  });
+  }));
 }
 
 test("semver comparison covers desktop four-part versions", () => {
@@ -241,6 +252,43 @@ test("About and update UI name Polaroy Technologies LLC", () => {
   assert.match(script, /© 2026 Polaroy Technologies LLC/);
   assert.match(script, /https:\/\/polaroytech\.com/);
   assert.match(script, /info@polaroytech\.com/);
+});
+
+test("unsigned manifests and HTTP update URLs are rejected", async () => {
+  const unsigned = attachIntegrity({
+    schema: 1,
+    version: "1.0.4",
+    release_notes: "Faster live stack.",
+    published_at: "2026-12-26T00:00:00Z",
+    platforms: {
+      "windows-x64": {
+        url: "https://app.polaroystarparty.com/releases/StarPartySetup.exe",
+        sha256: "a".repeat(64),
+        size_bytes: 1200,
+      },
+    },
+  });
+  assert.throws(() => verifyManifestSignature(unsigned, {}), /not signed/);
+  const { defaultManifestUrls } = require("./manifest");
+  assert.throws(() => defaultManifestUrls({ STARPARTY_UPDATE_URL: "http://evil.example/latest.json" }), /https/);
+  assert.deepEqual(
+    defaultManifestUrls({ STARPARTY_UPDATE_URL: "http://127.0.0.1:9/latest.json" })[0],
+    "http://127.0.0.1:9/latest.json",
+  );
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/from") {
+      res.writeHead(302, { Location: "http://example.com/plain" });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end("{}");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  await assert.rejects(() => fetchFollow(`http://127.0.0.1:${port}/from`), /HTTPS/);
+  server.close();
 });
 
 test("Windows silent apply uses NSIS /S and Inno flags when asked", () => {

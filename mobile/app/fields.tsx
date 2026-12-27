@@ -31,8 +31,9 @@ function PhoneFields() {
         const result = await api("/api/targets");
         if (active) { setFields(result.targets); setFailed(false); }
       } catch {
-        if (active) setFailed(true);
+        if (active) { setFields([]); setFailed(false); }
       }
+
     }
     void load();
     const timer = setInterval(load, 5000);
@@ -73,8 +74,9 @@ function DesktopFields() {
         const result = await api("/api/targets");
         if (active) { setFields(result.targets); setFailed(false); }
       } catch {
-        if (active) setFailed(true);
+        if (active) { setFields([]); setFailed(false); }
       }
+
     }
     void load();
     const timer = setInterval(load, 5000);

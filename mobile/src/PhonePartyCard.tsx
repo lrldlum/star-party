@@ -9,6 +9,7 @@ import { cardArt, cardArtKey } from "./v5/art";
 import { formatStartsAt, sessionStartIso } from "./partySchedule";
 import { browseBucket, browseMetaLine, featuredBrowseParty, onlineRigCount, shelfTimeLabel, targetHostLine, tileActionLabel } from "./browseParties";
 import { useNightMode } from "./NightMode";
+import { useAppearance } from "./Appearance";
 
 export type PhoneParty = PartySummary & {
   distance_band_miles?: number | null;
@@ -32,6 +33,7 @@ export function PhoneBrowseHero({
   onView?: (party: PhoneParty) => void;
 }) {
   const { night } = useNightMode();
+  const { resolved } = useAppearance();
   const featured = featuredBrowseParty(parties) as PhoneParty | undefined;
   const art = featured ? cardArt[cardArtKey(featured.target?.name, partyTitle(featured), featured.name)] : cardArt.m42;
   const live = featured ? partyPhase(featured) === "live" && browseBucket(featured) === "live" : false;
@@ -78,6 +80,8 @@ export function PhonePartyCard({
   testID?: string;
 }) {
   const { night } = useNightMode();
+  const { resolved } = useAppearance();
+  const light = !night && resolved === "light";
   const title = partyTitle(party);
   const target = party.target?.name || "";
   const art = cardArt[cardArtKey(target, title, party.name)];
@@ -86,8 +90,8 @@ export function PhonePartyCard({
   const action = partyAction(party, mine);
   const starts = formatStartsAt(sessionStartIso(party));
   const rigs = onlineRigCount(party);
-  const ink = night ? "#FF0000" : "#F5F5F7";
-  const muted = night ? "#FA0000" : "#8E95A2";
+  const ink = night ? "#FF0000" : light ? "#1D1D1F" : "#F5F5F7";
+  const muted = night ? "#FA0000" : light ? "#6E6E73" : "#8E95A2";
   const amber = night ? "#FF0000" : "#F2A65E";
   const reserve = action === "Reserve";
 

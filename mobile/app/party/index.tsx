@@ -120,11 +120,12 @@ function PhonePartyList() {
   }, [createRequested, desktopHost]);
   const empty = parties !== null && !parties.length && !openParties.length && !history.length;
   const { night } = useNightMode();
+  const { resolved } = useAppearance();
+  const light = !night && resolved === "light";
   const { width } = useWindowDimensions();
   const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
   const groupedOpen = groupBrowseParties(openParties);
   const groupedMine = groupBrowseParties(parties || []);
-  const { resolved } = useAppearance();
   const canvas = night ? "#000000" : resolved === "light" ? phone.canvas : "#101216";
   return (
     <View style={[styles.screen, { minHeight: 0, backgroundColor: canvas }]} testID="parties">
@@ -172,8 +173,8 @@ function PhonePartyList() {
           onView={(party) => open(party)}
         />
         <View style={styles.headActions}>
-          <Pressable style={styles.discover} onPress={() => router.push("/party/join")} testID="discover-join" accessibilityRole="button">
-            <Text style={styles.discoverText}>Discover & Join</Text>
+          <Pressable style={[styles.discover, light && { backgroundColor: "rgba(0,0,0,.06)" }]} onPress={() => router.push("/party/join")} testID="discover-join" accessibilityRole="button">
+            <Text style={[styles.discoverText, light && { color: "#1D1D1F" }]}>Discover & Join</Text>
           </Pressable>
         </View>
 

@@ -230,7 +230,7 @@ def parse_manifest(data: bytes, platform_id: str, channel: str) -> Payload:
         raise SetupError(f"The {platform_id} payload entry is invalid.")
     url = str(entry.get("url") or "").strip()
     sha256 = str(entry.get("sha256") or "").strip().lower()
-    filename = str(entry.get("filename") or Path(urlparse(url).path).name or "payload.bin")
+    filename = safe_payload_filename(str(entry.get("filename") or Path(urlparse(url).path).name or "payload.bin"))
     kind = str(entry.get("kind") or _kind_from_name(filename)).strip().lower()
     size = int(entry.get("size") or 0)
     if not url:
@@ -263,11 +263,42 @@ def _kind_from_name(filename: str) -> str:
     return "file"
 
 
+def _loopback_host(hostname: str | None) -> bool:
+    host = (hostname or "").lower()
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def require_download_url(url: str, field: str = "download URL") -> str:
+    parsed = urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+        return url
+    if parsed.scheme == "http" and _loopback_host(parsed.hostname):
+        return url
+    raise SetupError(f"The {field} must use HTTPS.")
+
+
+def safe_payload_filename(filename: str) -> str:
+    raw = str(filename or "").strip()
+    name = Path(raw).name
+    if not name or name in {".", ".."} or "/" in raw or "\\" in raw or ".." in Path(raw).parts:
+        raise SetupError("The download manifest filename is not a safe file name.")
+    return name
+
+
+def contained_cache_path(cache: Path, filename: str) -> Path:
+    dest = (cache / safe_payload_filename(filename)).resolve()
+    root = cache.resolve()
+    if dest != root and root not in dest.parents:
+        raise SetupError("The download path escaped the cache folder.")
+    return dest
+
+
 def resolve_payload_url(manifest_url: str, payload_url: str) -> str:
     parsed = urlparse(payload_url)
     if parsed.scheme in {"http", "https"}:
-        return payload_url
-    return urljoin(manifest_url, payload_url)
+        return require_download_url(payload_url, "payload URL")
+    joined = urljoin(manifest_url, payload_url)
+    return require_download_url(joined, "payload URL")
 
 
 def fetch_manifest(options: Options, progress: ProgressFn | None = None) -> tuple[Payload, str]:
@@ -608,7 +639,7 @@ def run_setup(options: Options, progress: ProgressFn | None = None) -> Path:
     payload_path: Path | None = None
     try:
         payload, _manifest_url = fetch_manifest(options, progress=progress)
-        payload_path = cache / payload.filename
+        payload_path = contained_cache_path(cache, payload.filename)
         download_payload(payload, payload_path, options, progress=progress)
         install_dir = install_payload(payload, payload_path, options, progress=progress)
         if options.launch and not options.silent:

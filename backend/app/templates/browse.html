@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Fields · StackTogether{% endblock %}
+{% block title %}Fields · Star Party{% endblock %}
 {% block body %}
 <section class="section">
   <p class="kicker">Public masters</p>
@@ -21,8 +21,8 @@ function card(field) {
   const hours = (field.total_exposure / 3600).toFixed(2);
   const preview = safeUrl(field.preview_url);
   const img = preview
-    ? `<img src="${esc(preview)}" alt="Preview of ${esc(field.name)}">`
-    : `<img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`;
+    ? `<img src="${esc(preview)}" alt="Preview of ${esc(field.name)}" onerror="this.onerror=null;this.src='/static/starboard/preview-fallback.svg';">`
+    : `<img alt="" src="/static/starboard/preview-fallback.svg">`;
   const href = "/fields/" + encodeURIComponent(String(field.id ?? ""));
   const pill = field.status === "live" ? "ok" : "wait";
   return `<a class="card field-card" href="${esc(href)}">${img}<div>

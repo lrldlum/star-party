@@ -78,22 +78,34 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
   if (!force && /^\/party\/\d+$/.test(path)) return null;
 
-  async function openLive() {
+  async function currentPartyId(): Promise<string> {
     try {
       const cur = await api("/api/parties/current");
-      if (cur?.party?.id) {
-        router.push({ pathname: "/party/[id]", params: { id: String(cur.party.id) } });
-        return;
-      }
+      if (cur?.party?.id) return String(cur.party.id);
     } catch { /* fall through */ }
     try {
       const mine = await listMyParties();
-      if (mine[0]?.id) {
-        router.push({ pathname: "/party/[id]", params: { id: String(mine[0].id) } });
-        return;
-      }
+      if (mine[0]?.id) return String(mine[0].id);
     } catch { /* fall through */ }
+    return "";
+  }
+
+  async function openLive() {
+    const id = await currentPartyId();
+    if (id) {
+      router.push({ pathname: "/party/[id]", params: { id } });
+      return;
+    }
     router.push("/party");
+  }
+
+  async function openSky() {
+    const id = await currentPartyId();
+    if (id) {
+      router.push({ pathname: "/sky", params: { party: id } });
+      return;
+    }
+    router.push("/sky");
   }
 
   return (
@@ -126,6 +138,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
               onPress={() => {
                 setMore(false);
                 if ("live" in item && item.live) void openLive();
+                else if (item.href === "/sky") void openSky();
                 else router.push(item.href as never);
               }}
               onLongPress={item.label === "Gear" ? () => setMore((open) => !open) : undefined}

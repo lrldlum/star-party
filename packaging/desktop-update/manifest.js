@@ -8,6 +8,7 @@ const PLATFORMS = ["windows-x64", "macos-arm64"];
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const LIVE_SERVER = "https://app.polaroystarparty.com";
 const GITHUB_LATEST = "https://github.com/lrldlum/star-party/releases/latest/download/latest.json";
+const BAKED_UPDATE_PUBKEY = require("./update_pubkey");
 
 class ManifestError extends Error {
   constructor(message) {
@@ -17,24 +18,30 @@ class ManifestError extends Error {
   }
 }
 
+function isLoopbackHost(hostname) {
+  const host = String(hostname || "").toLowerCase();
+  return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+}
+
+function requireHttpsUrl(url, field, { allowLoopbackHttp = false } = {}) {
+  let parsed;
+  try { parsed = new URL(String(url || "").trim()); }
+  catch { throw new ManifestError(field + " must be an https URL without credentials"); }
+  const loopbackHttp = allowLoopbackHttp && parsed.protocol === "http:" && isLoopbackHost(parsed.hostname);
+  if ((!loopbackHttp && parsed.protocol !== "https:") || !parsed.hostname || parsed.username || parsed.password) {
+    throw new ManifestError(field + " must be an https URL without credentials");
+  }
+  return parsed.toString();
+}
+
 function defaultManifestUrls(env) {
   const source = env || process.env;
   const urls = [];
   const configured = String(source.STARPARTY_UPDATE_URL || "").trim();
-  if (configured) urls.push(configured);
+  if (configured) urls.push(requireHttpsUrl(configured, "STARPARTY_UPDATE_URL", { allowLoopbackHttp: true }));
   urls.push(LIVE_SERVER + "/api/updates/latest.json");
   urls.push(GITHUB_LATEST);
   return [...new Set(urls)];
-}
-
-function requireHttpsUrl(url, field) {
-  let parsed;
-  try { parsed = new URL(String(url || "").trim()); }
-  catch { throw new ManifestError(field + " must be an https URL without credentials"); }
-  if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password) {
-    throw new ManifestError(field + " must be an https URL without credentials");
-  }
-  return parsed.toString();
 }
 
 function platformAsset(raw, name) {
@@ -194,26 +201,18 @@ function verifyEd25519(manifest, publicKey) {
 
 function verifyManifestSignature(manifest, env) {
   const source = env || process.env;
-  const requireSig = String(source.STARPARTY_UPDATE_REQUIRE_SIGNATURE || "") === "1";
-  const pub = String(source.STARPARTY_UPDATE_PUBKEY || "").trim();
+  const pub = String(source.STARPARTY_UPDATE_PUBKEY || BAKED_UPDATE_PUBKEY || "").trim();
   const hmacKey = String(source.STARPARTY_UPDATE_HMAC_KEY || "").trim();
   if (!manifest.signature) {
-    if (requireSig) throw new ManifestError("update manifest is not signed");
-    return { ok: true, signed: false };
+    throw new ManifestError("update manifest is not signed");
   }
   const alg = String(manifest.signature_alg || "ed25519");
   if (alg === "hmac-sha256") {
-    if (!hmacKey) {
-      if (requireSig) throw new ManifestError("HMAC key is not configured");
-      return { ok: true, signed: false, skipped: true };
-    }
+    if (!hmacKey) throw new ManifestError("HMAC key is not configured");
     if (!verifyHmac(manifest, hmacKey)) throw new ManifestError("update manifest HMAC is invalid");
     return { ok: true, signed: true, alg };
   }
-  if (!pub) {
-    if (requireSig) throw new ManifestError("update public key is not configured");
-    return { ok: true, signed: false, skipped: true };
-  }
+  if (!pub) throw new ManifestError("update public key is not configured");
   if (!verifyEd25519(manifest, pub)) throw new ManifestError("update manifest signature is invalid");
   return { ok: true, signed: true, alg: "ed25519" };
 }
@@ -232,6 +231,9 @@ module.exports = {
   GITHUB_LATEST,
   ManifestError,
   defaultManifestUrls,
+  requireHttpsUrl,
+  isLoopbackHost,
+  BAKED_UPDATE_PUBKEY,
   parseManifest,
   attachIntegrity,
   canonicalBody,

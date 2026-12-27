@@ -326,7 +326,20 @@ function strokeRing(ctx: CanvasRenderingContext2D, ring: [number, number][], wor
   ctx.stroke();
 }
 
-export function StarboardSky({ partyId }: { partyId?: string }) {
+export function StarboardSky({ partyId: partyIdProp }: { partyId?: string }) {
+  const [partyId, setPartyId] = useState(partyIdProp && /^\d+$/.test(partyIdProp) ? partyIdProp : "");
+  useEffect(() => {
+    if (partyIdProp && /^\d+$/.test(partyIdProp)) {
+      setPartyId(partyIdProp);
+      return;
+    }
+    let stop = false;
+    api("/api/parties/current").then((cur) => {
+      const id = String(cur?.party?.id ?? cur?.id ?? "");
+      if (!stop && /^\d+$/.test(id)) setPartyId(id);
+    }).catch(() => {});
+    return () => { stop = true; };
+  }, [partyIdProp]);
   const router = useRouter();
   const canvas = useRef<HTMLCanvasElement>(null);
   const world = useRef<World>({ ...EMPTY, hidden: new Set() });

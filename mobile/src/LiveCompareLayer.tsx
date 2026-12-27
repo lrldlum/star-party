@@ -1,13 +1,24 @@
-// Isolated Live View overlay: Compare toggle in the bottom micro-dock + Observatory Glass wipe.
-import { useEffect } from "react";
+// Isolated Live View overlay: Compare toggle in the zoom/HUD bar + Observatory Glass wipe.
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
+// @ts-expect-error react-dom ships no type declarations in this project
+import { createPortal } from "react-dom";
 import { LiveCompareSlider, LiveCompareToggle } from "./LiveCompareSlider";
 import { ensureCompareCss, webClass } from "./liveCompare";
 import { useLiveCompare } from "./useLiveCompare";
 import type { CompareStack } from "./liveCompare";
 
+function compareToggleHost(): Element | null {
+  if (typeof document === "undefined") return null;
+  return document.querySelector(".sb-concept.og-live .micro")
+    || document.querySelector(".sb-live-tools")
+    || document.querySelector("[data-testid=theater-hud-bottom]")
+    || document.querySelector("[data-testid=theater-live] .micro")
+    || document.querySelector(".sb-live-zoom");
+}
+
 export function LiveCompareLayer({
-  stack, server, width, height, dockBottom = 48, dockLeft = 12,
+  stack, server, width, height, dockBottom = 108, dockLeft = 12,
 }: {
   stack: CompareStack | null | undefined;
   server: string;
@@ -19,12 +30,30 @@ export function LiveCompareLayer({
   toggleRight?: number;
 }) {
   const compare = useLiveCompare(stack, server);
+  const [host, setHost] = useState<Element | null>(null);
   useEffect(() => { ensureCompareCss(); }, []);
+  useLayoutEffect(() => {
+    if (Platform.OS !== "web") return;
+    let tries = 0;
+    const place = () => {
+      const next = compareToggleHost();
+      if (next) setHost(next);
+      else if (tries < 20) {
+        tries += 1;
+        window.setTimeout(place, 50);
+      }
+    };
+    place();
+  }, [compare.available]);
   if (!compare.available || !compare.sources) return null;
+  const toggle = <LiveCompareToggle on={compare.enabled} onPress={compare.toggle} />;
+  const portaled = Platform.OS === "web" && host
+    ? createPortal(<span className="sp-compare-dock" data-testid="live-compare-dock" style={{ position: "relative", zIndex: 26, pointerEvents: "auto" }}>{toggle}</span>, host)
+    : null;
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill} testID="live-stack-compare">
+    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.layer]} testID="live-stack-compare">
       {compare.enabled ? (
-        <View style={StyleSheet.absoluteFill}>
+        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
           <LiveCompareSlider
             left={compare.sources.leftUrl}
             right={compare.sources.rightUrl}
@@ -40,17 +69,21 @@ export function LiveCompareLayer({
           />
         </View>
       ) : null}
-      <View
-        pointerEvents="box-none"
-        style={[styles.dock, { bottom: dockBottom, left: dockLeft }]}
-        {...(Platform.OS === "web" ? webClass("sp-compare-dock") : {})}
-      >
-        <LiveCompareToggle on={compare.enabled} onPress={compare.toggle} />
-      </View>
+      {portaled}
+      {!portaled ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.dock, { bottom: dockBottom, left: dockLeft }]}
+          {...(Platform.OS === "web" ? webClass("sp-compare-dock") : {})}
+        >
+          {toggle}
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  dock: { position: "absolute", zIndex: 12, flexDirection: "row", alignItems: "center" },
+  layer: { zIndex: 20 },
+  dock: { position: "absolute", zIndex: 26, flexDirection: "row", alignItems: "center" },
 });

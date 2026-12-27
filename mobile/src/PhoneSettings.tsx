@@ -235,7 +235,7 @@ const s = themedSheet(() => ({
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", textAlign: "left" },
   lead: { color: colors.muted, fontFamily: font.r, marginTop: 6, marginBottom: 8, lineHeight: 20 },
   card: { backgroundColor: "rgba(255,255,255,0.045)", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.06)", padding: 16, marginTop: 12, width: "100%" },
-  kicker: { color: "rgba(255,255,255,0.42)", fontFamily: font.sb, fontSize: 11, fontWeight: "600", letterSpacing: 0.6, marginBottom: 8, textTransform: "uppercase" },
+  kicker: { color: colors.muted, fontFamily: font.sb, fontSize: 11, fontWeight: "600", letterSpacing: 0.6, marginBottom: 8, textTransform: "uppercase" },
   name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
   muted: { color: colors.muted, fontFamily: font.r, marginTop: 6, lineHeight: 20 },
   label: { color: colors.ink3, fontFamily: font.b, fontSize: 12, marginTop: 12, marginBottom: 6, letterSpacing: 0.4 },

@@ -95,7 +95,7 @@ DESKTOP_STYLE = (
 SPA_ROUTES = [
     "/", "/login", "/signup", "/party", "/party/create", "/party/host", "/party/join", "/party/vote", "/party/{party_id}", "/sky", "/sky-checker", "/master",
     "/library", "/asiair", "/asiair/{rest:path}", "/profile", "/profile/{rest:path}", "/tonight", "/capture", "/settings",
-    "/onboarding",
+    "/onboarding", "/fields", "/fields/{target_id}", "/party/settings",
 ]
 
 # Never answered with the app: the API, sockets, static files and the engine keep their JSON / plain 404s.

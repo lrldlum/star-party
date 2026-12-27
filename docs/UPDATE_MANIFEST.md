@@ -67,8 +67,11 @@ python scripts/write_update_manifest.py --version 1.0.4 \
   --out latest.json
 ```
 
-Private signing keys stay off the repo. Clients verify `STARPARTY_UPDATE_PUBKEY`
-(Ed25519) or `STARPARTY_UPDATE_HMAC_KEY` when a signature is present.
+Private signing keys stay off the repo. Clients require a valid Ed25519
+signature by default, using the baked `packaging/desktop-update/update_pubkey.pem`
+or `STARPARTY_UPDATE_PUBKEY`. Unsigned manifests are rejected.
+`STARPARTY_UPDATE_URL` must be HTTPS, except loopback HTTP in local tests.
+Redirects may not downgrade from HTTPS to plain HTTP.
 
 ## Desktop behaviour
 

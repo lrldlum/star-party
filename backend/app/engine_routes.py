@@ -461,7 +461,13 @@ def _reject_not_fits(head: bytes, filename: str | None) -> None:
 def _reject_not_light(head: bytes, filename: str | None) -> None:
     """Lights may be FITS, XISF, or 16-bit TIFF. Calibration uploads stay FITS-only."""
     from .engine.frameio import LIGHT_FORMAT_HELP, frame_kind
+    from .engine.seestar import is_stacked_name
 
+    if filename and is_stacked_name(filename):
+        raise HTTPException(
+            422,
+            f"{filename} is a Seestar on-device stack (Stacked_*.fit), not a light frame. Upload the individual Light_*.fit subs.",
+        )
     if frame_kind(head) is None:
         raise HTTPException(
             415,
@@ -485,6 +491,12 @@ def _reject_truncated(path: Path, filename: str | None):
         why = truncation_problem(head, path.stat().st_size, filename or "sub")
         if why:
             raise HTTPException(422, why)
+        stackcnt = re.search(rb"STACKCNT= *([0-9]+)", head[:2880 * 36])
+        if stackcnt and int(stackcnt.group(1)) > 1:
+            raise HTTPException(
+                422,
+                f"{filename or 'file'} is a stacked frame (STACKCNT {stackcnt.group(1).decode()}), not a light sub.",
+            )
         return
     try:
         _image, header, _info = validate_light_file(path, filename)

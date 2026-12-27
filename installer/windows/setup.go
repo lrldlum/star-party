@@ -100,7 +100,10 @@ func runSetup(opts options, report progressFn) error {
 	if err != nil {
 		return err
 	}
-	payloadPath := filepath.Join(cache, pl.Filename)
+	payloadPath, err := containedCachePath(cache, pl.Filename)
+	if err != nil {
+		return err
+	}
 	defer os.Remove(payloadPath)
 	defer os.Remove(payloadPath + ".partial")
 	if err := downloadPayload(pl, payloadPath, opts, report); err != nil {
@@ -173,7 +176,12 @@ func fetchManifest(opts options, report progressFn) (payload, error) {
 				last = err
 				break
 			}
-			pl.URL = resolveURL(manifestURL, pl.URL)
+			resolved, resolveErr := resolveURL(manifestURL, pl.URL)
+			if resolveErr != nil {
+				last = resolveErr
+				break
+			}
+			pl.URL = resolved
 			return pl, nil
 		}
 	}
@@ -210,8 +218,9 @@ func parseManifest(data []byte, platformID, channel string) (payload, error) {
 	if filename == "" {
 		filename = path.Base(entry.URL)
 	}
-	if filename == "" || filename == "." || filename == "/" {
-		filename = "payload.bin"
+	filename, err := safePayloadFilename(filename)
+	if err != nil {
+		return payload{}, err
 	}
 	kind := strings.ToLower(strings.TrimSpace(entry.Kind))
 	if kind == "" {
@@ -249,20 +258,69 @@ func kindFromName(filename string) string {
 	}
 }
 
-func resolveURL(manifestURL, payloadURL string) string {
+func loopbackHost(host string) bool {
+	h := strings.ToLower(host)
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+func requireDownloadURL(raw, field string) (string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return "", setupError{msg: "The " + field + " must use HTTPS."}
+	}
+	if parsed.Scheme == "https" {
+		return raw, nil
+	}
+	if parsed.Scheme == "http" && loopbackHost(parsed.Hostname()) {
+		return raw, nil
+	}
+	return "", setupError{msg: "The " + field + " must use HTTPS."}
+}
+
+func safePayloadFilename(filename string) (string, error) {
+	raw := strings.TrimSpace(filename)
+	name := filepath.Base(raw)
+	if name == "" || name == "." || name == ".." || strings.Contains(raw, "/") || strings.Contains(raw, "\\") || strings.Contains(raw, "..") {
+		return "", setupError{msg: "The download manifest filename is not a safe file name."}
+	}
+	return name, nil
+}
+
+func containedCachePath(cache, filename string) (string, error) {
+	safe, err := safePayloadFilename(filename)
+	if err != nil {
+		return "", err
+	}
+	dest := filepath.Join(cache, safe)
+	root, err := filepath.Abs(cache)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(dest)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", setupError{msg: "The download path escaped the cache folder."}
+	}
+	return abs, nil
+}
+
+func resolveURL(manifestURL, payloadURL string) (string, error) {
 	parsed, err := url.Parse(payloadURL)
 	if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
-		return payloadURL
+		return requireDownloadURL(payloadURL, "payload URL")
 	}
 	base, err := url.Parse(manifestURL)
 	if err != nil {
-		return payloadURL
+		return "", setupError{msg: "The payload URL must use HTTPS."}
 	}
 	ref, err := url.Parse(payloadURL)
 	if err != nil {
-		return payloadURL
+		return "", setupError{msg: "The payload URL must use HTTPS."}
 	}
-	return base.ResolveReference(ref).String()
+	return requireDownloadURL(base.ResolveReference(ref).String(), "payload URL")
 }
 
 func downloadPayload(pl payload, dest string, opts options, report progressFn) error {

@@ -8,7 +8,19 @@ import { useFocusEffect, usePathname } from "expo-router";
  * ancestor stacking context (position:relative; z-index:0) or overflow:hidden can cover or clip it,
  * and it is anchored under the More button, clamped inside the viewport at every width.
  */
-export function LiveMorePanel({ children }: { children: ReactNode }) {
+export function LiveMorePanel({
+  children,
+  summaryClassName = "sb-button",
+  summaryLabel = "More",
+  summaryContent,
+  detailsClassName = "sb-live-more",
+}: {
+  children: ReactNode;
+  summaryClassName?: string;
+  summaryLabel?: string;
+  summaryContent?: ReactNode;
+  detailsClassName?: string;
+}) {
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -95,15 +107,15 @@ export function LiveMorePanel({ children }: { children: ReactNode }) {
           event.preventDefault(); // keep focus movable to the panel so Escape works after clicking plain text
           panelRef.current?.focus({ preventScroll: true });
         }
-      }} onClick={onPanelClick} className="sb-live-more-panel" data-portaled={canPortal ? "1" : undefined}
+      }} onClick={onPanelClick} className="sb-live-more-panel" data-testid="live-more-menu" data-portaled={canPortal ? "1" : undefined}
       style={canPortal ? (style ?? { position: "fixed", zIndex: 30, visibility: "hidden" }) : undefined}>
       {children}
     </div>
   );
 
   return (
-    <details ref={detailsRef} className="sb-live-more" onKeyDown={onPanelKey}>
-      <summary className="sb-button" data-testid="live-more">More</summary>
+    <details ref={detailsRef} className={detailsClassName} onKeyDown={onPanelKey}>
+      <summary className={summaryClassName} aria-label={summaryLabel} data-testid="live-more">{summaryContent ?? summaryLabel}</summary>
       {canPortal ? createPortal(open ? panel : null, document.body) : (open ? panel : null)}
       {open ? null : <div hidden data-testid="live-more-closed">{children}</div>}
     </details>

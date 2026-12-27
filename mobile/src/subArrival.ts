@@ -276,7 +276,7 @@ html.night {
 }
 .sp-arrival-mute {
   position: fixed;
-  top: calc(var(--sp-arrival-toast-top) + 40px);
+  top: calc(var(--sp-arrival-toast-top) + 52px);
   right: 12px;
   z-index: 21;
   pointer-events: auto;

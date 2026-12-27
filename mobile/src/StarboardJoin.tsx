@@ -231,7 +231,7 @@ export function StarboardJoin() {
         </div>}
       {!data.error && shown?.length === 0 && <p role="status">{tab !== "discover" || distance || visibility || matching || query || status
         ? "No parties match these filters." : "No open parties to discover."}</p>}
-      {grouped.live.length ? <BrowseSection title="Live Now" count={grouped.live.length} testID="browse-live">{renderTiles(grouped.live)}</BrowseSection> : null}
+      {grouped.live.filter((party) => party.id !== featured?.id).length ? <BrowseSection title="Live Now" count={grouped.live.filter((party) => party.id !== featured?.id).length} testID="browse-live">{renderTiles(grouped.live.filter((party) => party.id !== featured?.id))}</BrowseSection> : null}
       {grouped.scheduled.length ? <BrowseSection title="Starting Tonight" count={grouped.scheduled.length} testID="browse-scheduled">{renderTiles(grouped.scheduled)}</BrowseSection> : null}
       {grouped.past.length ? <BrowseSection title="Past Parties" count={grouped.past.length} testID="browse-past">{renderTiles(grouped.past)}</BrowseSection> : null}
     </section>

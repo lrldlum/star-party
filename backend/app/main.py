@@ -875,11 +875,17 @@ def dashboard(request: Request):
 
 @app.get("/fields", response_class=HTMLResponse)
 def fields_page(request: Request):
+    from .webapp import SPA_SERVED, spa_response
+    if SPA_SERVED:
+        return spa_response()
     return templates.TemplateResponse(request, "browse.html", {"user": _page_user(request)})
 
 
 @app.get("/fields/{target_id}", response_class=HTMLResponse)
 def field_page(target_id: int, request: Request):
+    from .webapp import SPA_SERVED, spa_response
+    if SPA_SERVED:
+        return spa_response()
     return templates.TemplateResponse(request, "target.html", {"user": _page_user(request), "target_id": target_id})
 
 

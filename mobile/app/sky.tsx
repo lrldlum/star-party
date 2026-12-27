@@ -21,32 +21,75 @@ import { withV5 } from "../src/v5/withV5";
 const W = Dimensions.get("window").width - 32;
 const H = Math.round(W * 0.92);
 
-function SkyScreen() {
-  const { party } = useLocalSearchParams<{ party: string }>();
-  if (isDesktopHostShell()) return <StarboardSky partyId={party ? String(party) : ""} />;
-  return <PhoneSky party={party} />;
+function usablePartyId(value: unknown): string {
+  const text = String(value ?? "").trim();
+  return /^\d+$/.test(text) ? text : "";
 }
 
-function PhoneSky({ party }: { party?: string }) {
+async function resolveSkyPartyId(explicit?: string): Promise<string> {
+  const fromUrl = usablePartyId(explicit);
+  if (fromUrl) return fromUrl;
+  try {
+    const cur = await api("/api/parties/current");
+    const id = usablePartyId(cur?.party?.id ?? cur?.id);
+    if (id) return id;
+  } catch { /* fall through */ }
+  try {
+    const listed = await api("/api/parties");
+    const parties = Array.isArray(listed?.parties) ? listed.parties : [];
+    const live = parties.find((row: { id?: number; status?: string }) => row?.status === "live") || parties[0];
+    return usablePartyId(live?.id);
+  } catch {
+    return "";
+  }
+}
+
+function SkyScreen() {
+  const { party } = useLocalSearchParams<{ party?: string }>();
+  const [partyId, setPartyId] = useState(() => usablePartyId(party));
+  const [resolving, setResolving] = useState(!usablePartyId(party));
+  useEffect(() => {
+    let stop = false;
+    setResolving(true);
+    void resolveSkyPartyId(party).then((id) => {
+      if (!stop) {
+        setPartyId(id);
+        setResolving(false);
+      }
+    });
+    return () => { stop = true; };
+  }, [party]);
+  if (isDesktopHostShell()) return <StarboardSky partyId={partyId} />;
+  if (resolving) return <PhoneSky party="" pending />;
+  return <PhoneSky party={partyId} />;
+}
+
+function PhoneSky({ party, pending = false }: { party?: string; pending?: boolean }) {
   const [data, setData] = useState<SkyData | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<OverlayMode>({ fov: true, frames: true });
   const [surveyUri, setSurveyUri] = useState<string | null>(null);
+  const partyId = usablePartyId(party);
 
   const load = useCallback(async () => {
+    if (!partyId) {
+      setError(pending ? "" : "Open a live Star Party to see the sky view.");
+      return;
+    }
     try {
-      setData(await api(`/api/parties/${encodeURIComponent(String(party))}/sky`));
+      setData(await api(`/api/parties/${encodeURIComponent(partyId)}/sky`));
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the sky view.");
     }
-  }, [party]);
+  }, [partyId, pending]);
   useEffect(() => {
     load();
+    if (!partyId) return undefined;
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, partyId]);
 
   const view = useMemo(() => (data ? fitView(data, W, H) : null), [data]);
   const fovFrames = data ? fovFootprints(data) : [];
@@ -109,7 +152,7 @@ function PhoneSky({ party }: { party?: string }) {
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
       <Text style={s.title}>Sky view{data ? ` · ${data.target}` : ""}</Text>
-      <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : "Loading…"}</Text>
+      <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : (pending || partyId ? "Loading…" : "No live Star Party is open.")}</Text>
       <View style={s.toggles}>
         <Pressable onPress={() => setMode((m) => ({ ...m, fov: !m.fov }))} style={[s.toggle, mode.fov && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: mode.fov }} aria-pressed={mode.fov} testID="sky-toggle-fov">
           <Text style={[s.toggleText, mode.fov && s.toggleTextOn]}>FOV</Text>

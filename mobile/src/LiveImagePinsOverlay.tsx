@@ -10,7 +10,7 @@ import { api, getServer, getToken, isSameOriginWeb } from "./api";
 import {
   canDropPins, containedImageBox, dropPinRequested, mergePinEvent, pinColor, pinPercent,
   PIN_NOTE_MAX, PIN_POPOVER_Z, pinsAreReadOnly, placePopover, sanitizePinNote,
-  stagePointToNorm, type ImageBox, type LivePin, type ViewXform,
+  stagePointToNorm, stageTapFromEvent, type ImageBox, type LivePin, type ViewXform,
 } from "./livePins";
 import { subscribeParty } from "./partySocket";
 import { webProfileName } from "./storage/webProfile";
@@ -161,11 +161,11 @@ export function LiveImagePinsOverlay({
 
   const onStagePress = (event: GestureResponderEvent) => {
     const native = event.nativeEvent as any;
-    const tapX = native.locationX ?? 0;
-    const tapY = native.locationY ?? 0;
+    const stageEl = wrapRef.current as { getBoundingClientRect?: () => { left: number; top: number } } | null;
+    const tap = stageTapFromEvent(native, stageEl);
     const shiftKey = !!(native.shiftKey || native.modifierShift);
     if (!dropPinRequested({ dropMode, shiftKey })) return;
-    openDraft(tapX, tapY);
+    openDraft(tap.x, tap.y);
   };
 
   const submit = async () => {
@@ -219,13 +219,14 @@ export function LiveImagePinsOverlay({
       })()
       : null;
 
-  const ink = night ? "#ff2414" : colors.ink;
+  const ink = night ? "#ff2414" : "#F5F5F7";
   const muted = night ? "#ff6a5a" : colors.ink2;
   const panel = night ? "rgba(16,0,0,0.92)" : "rgba(8,12,22,0.92)";
+  const desktopSafe = Platform.OS === "web" && typeof window !== "undefined" && window.innerWidth >= 800;
 
   return (
     <View ref={wrapRef} pointerEvents="box-none" style={styles.wrap} onLayout={onLayout} testID="live-pins-overlay">
-      <View pointerEvents="box-none" style={styles.toolbar} testID="live-pins-toolbar">
+      <View pointerEvents="box-none" style={[styles.toolbar, desktopSafe ? { right: 312 } : null]} testID="live-pins-toolbar" {...(Platform.OS === "web" ? { className: "sp-pins-toolbar" } as object : {})}>
         {dropAllowed ? (
           <Pressable
             onPress={() => { setDropMode((on) => !on); setDraftAt(null); }}
@@ -258,7 +259,9 @@ export function LiveImagePinsOverlay({
           onPress={onStagePress}
           onLongPress={(event) => {
             const native = event.nativeEvent as any;
-            openDraft(native.locationX ?? 0, native.locationY ?? 0);
+            const stageEl = wrapRef.current as { getBoundingClientRect?: () => { left: number; top: number } } | null;
+            const tap = stageTapFromEvent(native, stageEl);
+            openDraft(tap.x, tap.y);
           }}
           delayLongPress={380}
           testID="live-pins-drop-layer"
@@ -333,11 +336,11 @@ export function LiveImagePinsOverlay({
 
 const styles = StyleSheet.create({
   wrap: { ...StyleSheet.absoluteFill, zIndex: 12 },
-  toolbar: { position: "absolute", top: 10, right: 10, flexDirection: "row", gap: 8, zIndex: 13 },
-  chip: { height: 28, borderRadius: 14, paddingHorizontal: 10, justifyContent: "center", backgroundColor: "rgba(8,12,22,0.72)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)" },
+  toolbar: { position: "absolute", top: 58, right: 12, flexDirection: "row", gap: 8, zIndex: 22 },
+  chip: { height: 28, borderRadius: 14, paddingHorizontal: 10, justifyContent: "center", backgroundColor: "rgba(8,12,22,0.88)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)" },
   chipOn: { borderColor: colors.pri },
   chipNight: { backgroundColor: "rgba(16,0,0,0.82)", borderColor: "#780000" },
-  chipText: { fontFamily: font.sb, fontSize: 12 },
+  chipText: { fontFamily: font.sb, fontSize: 12, color: "#F5F5F7" },
   marker: { position: "absolute", width: 18, height: 18, borderRadius: 9, borderWidth: 2, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)", zIndex: 14 },
   markerDot: { width: 8, height: 8, borderRadius: 4 },
   callout: { position: "absolute", left: 20, top: -8, minWidth: 120, maxWidth: 180, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 10, backgroundColor: "rgba(8,12,22,0.92)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },

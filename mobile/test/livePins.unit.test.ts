@@ -5,7 +5,7 @@ import path from "node:path";
 import {
   canDropPins, containedImageBox, dropPinRequested, mergePinEvent, normToStagePoint,
   pinPercent, PIN_CONFIRM_Z, PIN_MORE_Z, PIN_POPOVER_Z, pinsAreReadOnly, placePopover,
-  sanitizePinNote, stagePointToNorm,
+  sanitizePinNote, stagePointToNorm, stageTapFromEvent,
 } from "../src/livePins";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
@@ -26,6 +26,15 @@ test("pin markers stay on normalized image coordinates across pan, zoom, and vie
     assert.deepEqual(pinPercent({ x: 0.25, y: 0.75 }), { left: "25%", top: "75%" });
   }
   assert.equal(stagePointToNorm(-20, 10, containedImageBox(393, 520, 1.5)), null);
+});
+
+test("web drop-pin taps use the stage box instead of a nested locationX", () => {
+  const stage = { getBoundingClientRect: () => ({ left: 40, top: 80 }) };
+  assert.deepEqual(stageTapFromEvent({ clientX: 140, clientY: 200, locationX: 2, locationY: 3 }, stage), { x: 100, y: 120 });
+  assert.deepEqual(stageTapFromEvent({ offsetX: 18, offsetY: 22 }), { x: 18, y: 22 });
+  const overlay = fs.readFileSync(path.join(HERE, "../src/LiveImagePinsOverlay.tsx"), "utf8");
+  assert.match(overlay, /stageTapFromEvent/);
+  assert.match(overlay, /live-pin-compose/);
 });
 
 test("drop-pin mode, long-press, and shift-click open a compose popover inside the viewport", () => {

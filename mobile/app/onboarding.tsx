@@ -13,6 +13,8 @@ import { bg } from "../src/v5/art";
 import { ErrorRow, Field, GlassCard, PrimaryButton, useScreenPadding } from "../src/v5/ui";
 import { safeNext } from "./login";
 import { themedSheet } from "../src/themedStyles";
+import { useAppearance } from "../src/Appearance";
+import { useNightMode } from "../src/NightMode";
 
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: "Network pull (SMB)", ids: ["asiair", "seestar", "stellavita", "stellarmate"] },
@@ -23,6 +25,9 @@ export default function Onboarding() {
   const router = useRouter();
   const { next } = useLocalSearchParams<{ next?: string }>();
   const pad = useScreenPadding();
+  const { resolved } = useAppearance();
+  const { night } = useNightMode();
+  const light = !night && resolved === "light";
   const [ecosystems, setEcosystems] = useState<Ecosystem[]>(ECOSYSTEMS);
   const [picked, setPicked] = useState<string>("");
   const [spec, setSpec] = useState<RigSpec>(blankRig());
@@ -89,8 +94,8 @@ export default function Onboarding() {
   const num = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(",", ".")));
 
   return (
-    <View style={styles.screen} testID="onboarding">
-      <ExpoImage source={bg.signin} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />
+    <View style={[styles.screen, light && { backgroundColor: "#FFFFFF" }]} testID="onboarding">
+      {light ? null : <ExpoImage source={bg.signin} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={[pad, { paddingTop: 20, paddingBottom: 40 }]} keyboardShouldPersistTaps="handled">
         <Text style={[type.h1, { color: colors.ink }]}>Set up your rig</Text>
         <Text style={styles.lede}>Star Party needs your imaging ecosystem and rig specs before the first night.</Text>

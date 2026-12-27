@@ -44,6 +44,29 @@ export function containedImageBox(stageW: number, stageH: number, aspect: number
   return { left: 0, top: (height - imageH) / 2, width: imageW, height: imageH };
 }
 
+/** Stage tap in CSS pixels. Web uses client coords against the stage box so RN locationX cannot miss. */
+export function stageTapFromEvent(
+  native: {
+    clientX?: number;
+    clientY?: number;
+    offsetX?: number;
+    offsetY?: number;
+    locationX?: number;
+    locationY?: number;
+  } | null | undefined,
+  stage?: { getBoundingClientRect?: () => { left: number; top: number } } | null,
+): { x: number; y: number } {
+  const event = native || {};
+  if (stage && typeof stage.getBoundingClientRect === "function" && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+    const rect = stage.getBoundingClientRect();
+    return { x: Number(event.clientX) - rect.left, y: Number(event.clientY) - rect.top };
+  }
+  if (Number.isFinite(event.offsetX) && Number.isFinite(event.offsetY)) {
+    return { x: Number(event.offsetX), y: Number(event.offsetY) };
+  }
+  return { x: Number(event.locationX) || 0, y: Number(event.locationY) || 0 };
+}
+
 /** Map a tap on the stage into normalized image coordinates, undoing pan/zoom about the image centre. */
 export function stagePointToNorm(
   tapX: number,

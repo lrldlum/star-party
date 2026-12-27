@@ -104,11 +104,11 @@ export function StarboardParties() {
       <HostReadinessCallout readiness={readiness} />
       {data.error ? <p role="alert">{data.error}</p> : null}
       {!data.data && !data.error ? <p role="status">Loading parties…</p> : null}
-      {shelf !== "tonight" && yoursLive.length ? <BrowseSection title="Your parties" count={yoursLive.length} testID="browse-yours">
-        <div className="sb-album-grid sb-party-grid">{yoursLive.map((party) => <PartyCard key={party.id} party={party} mine onOpen={() => openParty(party)} onSettings={() => router.push({ pathname: "/party/settings", params: { id: String(party.id) } })} onRsvp={() => { void rsvpParty(party.id).then(() => data.refresh()).catch(() => {}); }} />)}</div>
+      {shelf !== "tonight" && yoursLive.filter((party) => party.id !== featured?.id).length ? <BrowseSection title="Your parties" count={yoursLive.filter((party) => party.id !== featured?.id).length} testID="browse-yours">
+        <div className="sb-album-grid sb-party-grid">{yoursLive.filter((party) => party.id !== featured?.id).map((party) => <PartyCard key={party.id} party={party} mine onOpen={() => openParty(party)} onSettings={() => router.push({ pathname: "/party/settings", params: { id: String(party.id) } })} onRsvp={() => { void rsvpParty(party.id).then(() => data.refresh()).catch(() => {}); }} />)}</div>
       </BrowseSection> : null}
-      {shelf !== "tonight" && groupedOpen.live.length ? <BrowseSection title="Live Now" count={groupedOpen.live.length} testID="browse-live">
-        <div className="sb-album-grid sb-party-grid">{groupedOpen.live.map((party) => <PartyCard key={party.id} party={party} mine={false} onOpen={() => router.push("/party/join")} onSettings={() => router.push({ pathname: "/party/settings", params: { id: String(party.id) } })} onRsvp={() => { void rsvpParty(party.id).then(() => data.refresh()).catch(() => {}); }} />)}</div>
+      {shelf !== "tonight" && groupedOpen.live.filter((party) => party.id !== featured?.id).length ? <BrowseSection title="Live Now" count={groupedOpen.live.filter((party) => party.id !== featured?.id).length} testID="browse-live">
+        <div className="sb-album-grid sb-party-grid">{groupedOpen.live.filter((party) => party.id !== featured?.id).map((party) => <PartyCard key={party.id} party={party} mine={false} onOpen={() => router.push("/party/join")} onSettings={() => router.push({ pathname: "/party/settings", params: { id: String(party.id) } })} onRsvp={() => { void rsvpParty(party.id).then(() => data.refresh()).catch(() => {}); }} />)}</div>
       </BrowseSection> : null}
       {shelf !== "live" && scheduled.length ? <BrowseSection title="Starting Tonight" count={scheduled.length} testID="browse-scheduled">
         <div className="sb-album-grid sb-party-grid">

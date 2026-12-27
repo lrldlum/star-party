@@ -98,6 +98,14 @@ html.night {
 @media (min-width: 1280px) {
   .sp-compare-dock { left: 16px; bottom: 52px; }
 }
+.micro .sp-compare-dock, .sb-live-tools .sp-compare-dock, [data-testid="theater-live"] .sp-compare-dock {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: auto !important;
+  z-index: 26;
+}
 `.trim();
 
 export type CompareMode = "first-sub" | "raw-processed";

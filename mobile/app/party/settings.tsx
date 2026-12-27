@@ -27,6 +27,7 @@ function PartySettings() {
   const router = useRouter();
   const [party, setParty] = useState<any>(null);
   const [error, setError] = useState("");
+  const [resolvedId, setResolvedId] = useState(() => (id && /^\d+$/.test(String(id)) ? String(id) : ""));
   const [menu, setMenu] = useState<number | null>(null);
   const [voting, setVoting] = useState("");
   const [acquisition, setAcquisition] = useState("");
@@ -34,9 +35,20 @@ function PartySettings() {
   const [startLocal, setStartLocal] = useState("");
   const [endLocal, setEndLocal] = useState("");
   const load = useCallback(async () => {
-    if (!id) return;
+    let partyId = id && /^\d+$/.test(String(id)) ? String(id) : resolvedId;
+    if (!partyId) {
+      try {
+        const cur = await api("/api/parties/current");
+        partyId = String(cur?.party?.id ?? cur?.id ?? "");
+      } catch { partyId = ""; }
+      if (!/^\d+$/.test(partyId)) {
+        setError("Open a Star Party to change its settings.");
+        return;
+      }
+      setResolvedId(partyId);
+    }
     try {
-      const body = await api(`/api/parties/${encodeURIComponent(String(id))}`);
+      const body = await api(`/api/parties/${encodeURIComponent(partyId)}`);
       const next = body.party || body;
       setParty(next);
       setVoting(next.terms?.voting_policy || "");
@@ -47,7 +59,7 @@ function PartySettings() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load settings.");
     }
-  }, [id]);
+  }, [id, resolvedId]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   async function save(patch: Record<string, unknown>) {

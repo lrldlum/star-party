@@ -384,6 +384,18 @@ def test_build_script_produces_windows_exe_and_mac_app() -> None:
     assert digest in sums
 
 
+def test_https_and_filename_guards() -> None:
+    with pytest.raises(websetup.SetupError, match="HTTPS"):
+        websetup.require_download_url("http://evil.example/StarPartySetup.exe")
+    assert websetup.require_download_url("https://app.polaroystarparty.com/StarPartySetup.exe").startswith("https://")
+    assert websetup.require_download_url("http://127.0.0.1:9/payload.zip").startswith("http://127.0.0.1")
+    with pytest.raises(websetup.SetupError, match="safe file name"):
+        websetup.safe_payload_filename("../../escape.exe")
+    with pytest.raises(websetup.SetupError, match="safe file name"):
+        websetup.safe_payload_filename("nested/StarPartySetup.exe")
+    assert websetup.safe_payload_filename("StarPartySetup.exe") == "StarPartySetup.exe"
+
+
 def test_sources_do_not_embed_secrets_or_lan_addresses() -> None:
     banned = ("BEGIN PRIVATE", "host_key=", "192.168.", "password=", "polaroy-host01")
     for path in [

@@ -21,13 +21,25 @@ function requestOnce(url, { timeoutMs, headers } = {}) {
   });
 }
 
+function assertSafeUpdateUrl(url) {
+  let parsed;
+  try { parsed = new URL(String(url || "")); }
+  catch { throw new ManifestError("update URL is invalid"); }
+  const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1" || parsed.hostname === "[::1]";
+  if (parsed.protocol === "https:") return parsed;
+  if (parsed.protocol === "http:" && loopback) return parsed;
+  throw new ManifestError("update URL must stay on HTTPS");
+}
+
 async function fetchFollow(url, opts, hops = 0) {
   if (hops > 5) throw new ManifestError("too many redirects");
+  assertSafeUpdateUrl(url);
   const { res } = await requestOnce(url, opts);
   const status = res.statusCode || 0;
   if (status >= 300 && status < 400 && res.headers.location) {
     res.resume();
     const next = new URL(res.headers.location, url).toString();
+    assertSafeUpdateUrl(next);
     return fetchFollow(next, opts, hops + 1);
   }
   return res;
@@ -93,4 +105,4 @@ function isOfflineError(err) {
   return /network|offline|getaddrinfo|timed out|timeout/i.test(text);
 }
 
-module.exports = { fetchJson, downloadToFile, isOfflineError, fetchFollow };
+module.exports = { fetchJson, downloadToFile, isOfflineError, fetchFollow, assertSafeUpdateUrl };

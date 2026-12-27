@@ -12,6 +12,7 @@ import { LIVE_STACK_EXPLAINER } from "../targetBlurb";
 import { scoreForMember, sessionScoreLine, type SessionScore } from "../lifetime";
 import { LiveImagePinsOverlay } from "../LiveImagePinsOverlay";
 import { LiveCompareLayer } from "../LiveCompareLayer";
+import { LiveMorePanel } from "../LiveMorePanel";
 import { CrossfadeStackPicture } from "../CrossfadeStackImage";
 
 type ChatMessage = { id: number; body: string; display_name?: string; created_at?: string; deleted?: boolean };
@@ -183,13 +184,10 @@ export function LiveDashboard({
         <article className="sb-concept-statbox"><strong>{loading ? "…" : hoursText(view.integrationHours, plainLanguage)}</strong><span>{uiLabel("totalIntegration", plainLanguage)}</span></article>
         <button type="button" className="ib" aria-label={inspOpen ? "Hide inspector" : "Show inspector"} aria-pressed={inspOpen} onClick={() => setInspOpen(!inspOpen)} data-testid="insp-toggle">☰</button>
         <button type="button" className="ib" aria-label="Chat" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>💬</button>
-        <details className="sb-concept-pop">
-          <summary className="ib" aria-label="More" data-testid="live-more"><Icon d={I.more} /></summary>
-          <div data-testid="live-more-menu">
-            <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
-            {more}
-          </div>
-        </details>
+        <LiveMorePanel detailsClassName="sb-concept-pop" summaryClassName="ib" summaryLabel="More" summaryContent={<Icon d={I.more} />}>
+          <p className="sb-session-score" data-testid="session-score">{myScore ? `You · ${sessionScoreLine(myScore)}` : "Tonight · no rated frames yet"}</p>
+          {more}
+        </LiveMorePanel>
       </header>
 
       <div className="micro">

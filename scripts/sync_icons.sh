@@ -67,6 +67,8 @@ if app_png:
     image.resize((512, 512), Image.Resampling.LANCZOS).save(dest / "starparty-512.png")
     image.resize((256, 256), Image.Resampling.LANCZOS).save(root / "packaging/windows/desktop/starparty.png")
     image.resize((256, 256), Image.Resampling.LANCZOS).save(root / "packaging/mac/desktop/starparty.png")
+    image.resize((48, 48), Image.Resampling.LANCZOS).save(root / "mobile/assets/favicon.png")
+    image.resize((1024, 1024), Image.Resampling.LANCZOS).convert("RGB").save(root / "mobile/assets/icon.png")
     if not (dest / "starparty_app_icon.png").is_file() and app_png.name != "starparty_app_icon.png":
         image.save(dest / "starparty_app_icon.png")
 if inst_png:
