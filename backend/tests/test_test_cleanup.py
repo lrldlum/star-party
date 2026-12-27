@@ -1,9 +1,22 @@
 """The backend suite cleans up after itself and refuses live targets (conftest.py)."""
 import os
+import sys
 import tempfile
 from pathlib import Path
 
-import conftest
+_CONFTEST = Path(__file__).with_name("conftest.py").resolve()
+
+
+def _backend_conftest():
+    """The suite also loads host and packaging conftest modules named conftest."""
+    for module in sys.modules.values():
+        path = getattr(module, "__file__", None)
+        if path and Path(path).resolve() == _CONFTEST:
+            return module
+    raise AssertionError("backend test conftest is not loaded")
+
+
+conftest = _backend_conftest()
 
 
 def test_everything_written_goes_to_the_session_dir(tmp_path):
