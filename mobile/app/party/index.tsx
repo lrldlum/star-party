@@ -274,7 +274,7 @@ function PhonePartyList() {
         {!signedIn ? (
           <GlassCard style={{ marginTop: 8, gap: 10 }}>
             <Text style={styles.sub}>Sign in to join a party, chat and upload from your ASIAIR.</Text>
-            <PrimaryButton title="Sign in" height={50} onPress={() => router.push("/login")} testID="parties-signin" />
+            <PrimaryButton title="Sign in" height={34} onPress={() => router.push("/login")} testID="parties-signin" />
           </GlassCard>
         ) : null}
       </ScrollView>
@@ -288,7 +288,7 @@ function PhonePartyList() {
         {!creating ? (
           <View style={[styles.dockRow, styles.column]}>
             {actions.includes("create") ? (
-              <PrimaryButton title="Mobile Host (2-Person)" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
+              <PrimaryButton title="Mobile Host (2-Person)" height={34} onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
             ) : null}
             <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
               <Text style={styles.joinText}>Join</Text>

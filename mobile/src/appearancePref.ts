@@ -88,8 +88,8 @@ export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
       tabBar: "#000000",
       tabActive: "#FF0000",
       tabInactive: "#FF4D4D",
-      tabActiveFill: "#FF0000",
-      tabActiveInk: "#140000",
+      tabActiveFill: "rgba(255,0,0,.18)",
+      tabActiveInk: "#FF0000",
       statusBar: "#000000",
     };
   }
@@ -102,8 +102,8 @@ export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
       tabBar: "#F2F2F7",
       tabActive: "#A8540C",
       tabInactive: "#1D1D1F",
-      tabActiveFill: "#A8540C",
-      tabActiveInk: "#FFFFFF",
+      tabActiveFill: "rgba(168,84,12,.14)",
+      tabActiveInk: "#1D1D1F",
       statusBar: "#FFFFFF",
     };
   }
@@ -115,8 +115,8 @@ export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
     tabBar: "#181A1F",
     tabActive: "#F2A65E",
     tabInactive: "#D2D2D7",
-    tabActiveFill: "#F2A65E",
-    tabActiveInk: "#1a1208",
+    tabActiveFill: "rgba(242,166,94,.16)",
+    tabActiveInk: "#F5F5F7",
     statusBar: "#101216",
   };
 }

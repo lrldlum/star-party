@@ -16,6 +16,7 @@ import type { IconName } from "./v5/icons";
 import { NightModeToggle } from "./NightMode";
 import { AppearanceToggle, useAppearance } from "./Appearance";
 import { themedSheet } from "./themedStyles";
+import { PHONE_SIDEBAR_CONTENT, PHONE_SIDEBAR_ROW, mergePhoneInsets, phoneSidebarWidth, readScreenshotInsets } from "./phoneRail";
 
 const ICONS = {
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
@@ -33,12 +34,12 @@ const NATIVE: Record<keyof typeof ICONS, IconName> = {
   home: "star", users: "users", live: "eye", sky: "sky", scope: "telescope", library: "layers", fields: "tabs", profile: "users", settings: "more",
 };
 
-function NavIcon({ name, color, active }: { name: keyof typeof ICONS; color: string; active?: boolean }) {
-  const size = active ? 26 : 24;
+function NavIcon({ name, color }: { name: keyof typeof ICONS; color: string }) {
+  const size = 18;
   if (Platform.OS !== "web") return <Icon name={NATIVE[name]} size={size} color={color} />;
   const { unstable_createElement } = require("react-native-web") as { unstable_createElement: (...args: unknown[]) => ReturnType<typeof View> };
   return unstable_createElement("svg", {
-    width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: color, strokeWidth: active ? 2.1 : 1.9, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
+    width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: color, strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
     children: unstable_createElement("path", { d: ICONS[name] }),
   });
 }
@@ -65,18 +66,20 @@ function activeFor(path: string, item: (typeof MAIN)[number]) {
   return path === item.href || path.startsWith(`${item.href}/`);
 }
 
+export function usePhoneInsets() {
+  const live = useSafeAreaInsets();
+  return mergePhoneInsets(live, Platform.OS === "web" ? readScreenshotInsets() : null);
+}
+
 export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const path = usePathname() || "";
   const router = useRouter();
-  const ins = useSafeAreaInsets();
+  const ins = usePhoneInsets();
   const [more, setMore] = useState(false);
   const { resolved } = useAppearance();
   const chrome = chromeColors(resolved);
   const browse = path === "/party" || path.startsWith("/party/join");
-  const frost = {
-    backgroundColor: chrome.tabBar,
-    borderTopColor: chrome.line,
-  };
+  const width = phoneSidebarWidth(ins.left);
   if (isDesktopHostShell()) return null;
   if (path === "/" || path.startsWith("/login") || path.startsWith("/signup")) return null;
   void force;
@@ -116,18 +119,27 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
       tone="tab"
       style={[
         styles.rail,
-        frost,
         browse && Platform.OS === "web" ? ({ backdropFilter: "blur(40px) saturate(160%)" } as object) : null,
-        { paddingTop: Math.max(8, ins.top), paddingBottom: Math.max(8, ins.bottom), paddingLeft: Math.max(6, ins.left), backgroundColor: chrome.tabBar, borderRightColor: chrome.line },
+        {
+          width,
+          paddingTop: Math.max(10, ins.top),
+          paddingBottom: Math.max(8, ins.bottom),
+          paddingLeft: ins.left,
+          backgroundColor: chrome.tabBar,
+          borderRightColor: chrome.line,
+        },
       ]}
       testID="phone-tab-bar"
     >
+      <View style={styles.brand} testID="phone-sidebar-brand">
+        <Text style={[styles.brandText, { color: chrome.ink }]}>Star Party</Text>
+      </View>
       {more ? (
         <View style={styles.more} testID="phone-more">
           {MORE.map((item) => (
             <Pressable key={item.href} style={styles.moreItem} onPress={() => { setMore(false); router.push(item.href as never); }} accessibilityRole="button">
               <NavIcon name={item.icon} color={chrome.tabInactive} />
-              <Text style={styles.moreText}>{item.label}</Text>
+              <Text style={[styles.moreText, { color: chrome.ink }]}>{item.label}</Text>
             </Pressable>
           ))}
           <View style={styles.moreItem} testID="phone-more-appearance">
@@ -137,47 +149,68 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
             <NightModeToggle />
           </View>
         </View>
-      ) : null}
-      <View style={styles.railCol}>
-        {MAIN.map((item) => {
-          const on = activeFor(path, item);
-          const color = on ? chrome.tabActiveInk : chrome.tabInactive;
-          return (
-            <Pressable
-              key={item.testID}
-              testID={item.testID}
-              style={[styles.railItem, on && { backgroundColor: chrome.tabActiveFill }]}
-              onPress={() => {
-                setMore(false);
-                if ("live" in item && item.live) void openLive();
-                else if (item.href === "/sky") void openSky();
-                else router.push(item.href as never);
-              }}
-              onLongPress={item.label === "Gear" ? () => setMore((open) => !open) : undefined}
-              accessibilityRole="button"
-              accessibilityLabel={item.label}
-              accessibilityState={{ selected: on }}
-            >
-              <NavIcon name={item.icon} color={color} active={on} />
-              <Text style={[styles.label, on && styles.labelOn, { color }]}>{item.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      ) : (
+        <View style={styles.railCol}>
+          {MAIN.map((item) => {
+            const on = activeFor(path, item);
+            const iconColor = on ? chrome.tabActive : chrome.tabInactive;
+            const labelColor = on ? chrome.tabActiveInk : chrome.tabInactive;
+            return (
+              <Pressable
+                key={item.testID}
+                testID={item.testID}
+                style={[styles.railItem, on && { backgroundColor: chrome.tabActiveFill }]}
+                onPress={() => {
+                  setMore(false);
+                  if ("live" in item && item.live) void openLive();
+                  else if (item.href === "/sky") void openSky();
+                  else router.push(item.href as never);
+                }}
+                onLongPress={item.label === "Gear" ? () => setMore((open) => !open) : undefined}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+                accessibilityState={{ selected: on }}
+              >
+                <NavIcon name={item.icon} color={iconColor} />
+                <Text style={[styles.label, on && styles.labelOn, { color: labelColor }]} numberOfLines={1}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
     </Frost>
   );
 }
 
 const styles = themedSheet(() => ({
   bar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair, backgroundColor: phone.frost },
-  rail: { width: 88, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: phone.tabHair, backgroundColor: phone.frost, justifyContent: "center" },
-  railCol: { flex: 1, justifyContent: "space-evenly", paddingHorizontal: 8, gap: 6 },
-  railItem: { minHeight: 56, minWidth: 64, borderRadius: 16, alignItems: "center", justifyContent: "center", paddingVertical: 8, paddingHorizontal: 6 },
+  rail: {
+    width: PHONE_SIDEBAR_CONTENT,
+    flexShrink: 0,
+    flexGrow: 0,
+    zIndex: 20,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderRightColor: phone.tabHair,
+    backgroundColor: phone.frost,
+    justifyContent: "flex-start",
+  },
+  brand: { paddingHorizontal: 12, paddingBottom: 10, minHeight: 28, justifyContent: "center" },
+  brandText: { fontFamily: font.b, fontSize: 13, fontWeight: "700" },
+  railCol: { paddingHorizontal: 8, gap: 4 },
+  railItem: {
+    height: PHONE_SIDEBAR_ROW,
+    minHeight: PHONE_SIDEBAR_ROW,
+    borderRadius: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 10,
+  },
   row: { flexDirection: "row", height: 49 },
   item: { flex: 1, minHeight: 49, alignItems: "center", justifyContent: "center" },
-  label: { fontFamily: font.m, fontSize: 12, fontWeight: "600", marginTop: 4 },
+  label: { fontFamily: font.m, fontSize: 13, fontWeight: "600", flexShrink: 1 },
   labelOn: { fontFamily: font.b, fontWeight: "700" },
-  more: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: phone.tabHair, backgroundColor: phone.surface },
-  moreItem: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 },
-  moreText: { color: phone.ink, fontFamily: font.m, fontSize: 16 },
+  more: { paddingHorizontal: 8, gap: 2 },
+  moreItem: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 8 },
+  moreText: { color: phone.ink, fontFamily: font.m, fontSize: 13 },
 }));

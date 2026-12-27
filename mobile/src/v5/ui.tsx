@@ -63,8 +63,8 @@ export function V5Screen({ children, art = "app", edges = {}, scroll = true, sty
   );
 }
 
-export function PrimaryButton({ title, onPress, disabled, busy, height = 56, testID, style, accessibilityLabel }: {
-  title: string; onPress?: () => void; disabled?: boolean; busy?: boolean; height?: 56 | 50 | 44 | 32; testID?: string;
+export function PrimaryButton({ title, onPress, disabled, busy, height = 34, testID, style, accessibilityLabel }: {
+  title: string; onPress?: () => void; disabled?: boolean; busy?: boolean; height?: 56 | 50 | 44 | 36 | 34 | 32; testID?: string;
   style?: StyleProp<ViewStyle>; accessibilityLabel?: string;
 }) {
   const off = disabled || busy;
@@ -78,7 +78,7 @@ export function PrimaryButton({ title, onPress, disabled, busy, height = 56, tes
       accessibilityState={{ disabled: !!off }}
       style={({ pressed }) => [primaryButton, { height, borderRadius: height / 2 }, off && { opacity: 0.5 }, pressed && { transform: [{ scale: 0.97 }] }, style]}
     >
-      {busy ? <ActivityIndicator color={colors.priInk} /> : <Text style={[primaryText, height < 56 && { fontSize: 16 }]}>{title}</Text>}
+      {busy ? <ActivityIndicator color={colors.priInk} /> : <Text style={[primaryText, height <= 36 && { fontSize: 14 }, height > 36 && height < 56 && { fontSize: 16 }]}>{title}</Text>}
     </Pressable>
   );
 }

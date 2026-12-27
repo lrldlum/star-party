@@ -142,16 +142,20 @@ test("bottom tab bar keeps high-contrast active and inactive colors", () => {
   assert.ok(contrast(chromeColors("dark").tabActive, chromeColors("dark").tabBar) >= 4.5);
   assert.ok(contrast(chromeColors("dark").tabInactive, chromeColors("dark").tabBar) >= 4.5);
   assert.ok(contrast(chromeColors("night").tabInactive, chromeColors("night").tabBar) >= 4.5);
-  assert.ok(contrast(chromeColors("light").tabActiveInk, chromeColors("light").tabActiveFill) >= 4.5);
-  assert.ok(contrast(chromeColors("dark").tabActiveInk, chromeColors("dark").tabActiveFill) >= 4.5);
-  assert.ok(contrast(chromeColors("night").tabActiveInk, chromeColors("night").tabActiveFill) >= 4.5);
+  assert.ok(contrast(chromeColors("light").tabActiveInk, chromeColors("light").tabBar) >= 4.5);
+  assert.ok(contrast(chromeColors("dark").tabActiveInk, chromeColors("dark").tabBar) >= 4.5);
+  assert.ok(contrast(chromeColors("night").tabActiveInk, chromeColors("night").tabBar) >= 4.5);
+  assert.ok(contrast(chromeColors("light").tabActive, chromeColors("light").tabBar) >= 3);
   const tab = fs.readFileSync(path.join(MOBILE, "src/PhoneTabBar.tsx"), "utf8");
   assert.match(tab, /chrome\.tabActiveFill/);
   assert.match(tab, /chrome\.tabActiveInk/);
   assert.match(tab, /chrome\.tabInactive/);
   assert.match(tab, /chrome\.tabBar/);
-  assert.match(tab, /minHeight: 56/);
+  assert.match(tab, /PHONE_SIDEBAR_ROW/);
+  assert.match(tab, /phoneSidebarWidth\(ins\.left\)/);
+  assert.match(tab, /paddingLeft: ins\.left/);
   assert.match(tab, /labelOn/);
+  assert.match(tab, /flexDirection: "row"/);
 });
 
 test("true-black Live View canvas is preserved in Light Mode", () => {

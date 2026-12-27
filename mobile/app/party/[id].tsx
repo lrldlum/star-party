@@ -10,7 +10,7 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AppState, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput,
   useWindowDimensions, View,
@@ -54,7 +54,6 @@ import { DashboardPanel, LiveTabs } from "../../src/DashboardPanel";
 import { PhoneImmersive } from "../../src/PhoneImmersive";
 import { PhoneTimeline } from "../../src/PhoneTimeline";
 import type { TimelinePayload } from "../../src/starboard/ContributorTimeline";
-import { PhoneTabBar } from "../../src/PhoneTabBar";
 import { CanvasTintToggle, NightModeToggle } from "../../src/NightMode";
 import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "../../src/dashboardModel";
 import { formatExposureHours } from "../../src/plainLanguage";
@@ -680,7 +679,7 @@ function PhonePartyRoom() {
     </Animated.View>
   );
 
-  const chat = (
+  const chatFor = (topSlot: ReactNode) => (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={liveTab !== "frames"
@@ -706,7 +705,7 @@ function PhonePartyRoom() {
         bottomPad={keyboardOpen ? 0 : layout.bottomPad}
         onMore={openTools}
         onComposerFocus={setComposerFocused}
-        topSlot={(
+        topSlot={topSlot === undefined ? (
           <View>
             {calRun && !calDone ? (
               <CalibrationProgress kind={calRun.kind} uploaded={calUploaded} total={calRun.frames} applyTo={calRun.applyTo}
@@ -736,13 +735,14 @@ function PhonePartyRoom() {
               </>
             )}
           </View>
-        )}
+        ) : topSlot}
         hideSignIn={inviteOff}
         onJoin={handleJoin}
         onRead={() => setRoom((r) => (r.data && r.data.chat_unread ? { ...r, data: { ...r.data, chat_unread: 0 } } : r))}
       />
     </KeyboardAvoidingView>
   );
+  const chat = chatFor(undefined);
 
   const sheetMaxH = win.height - ins.top - 12;
   const dash = liveTab !== "frames";
@@ -820,7 +820,7 @@ function PhonePartyRoom() {
             </View>
           ) : isMember && party.my_role !== "spectator" && !closed ? (
             <View style={{ marginTop: 12, gap: 6 }}>
-              <PrimaryButton title={COLLECT_IMAGES_LABEL} height={50} onPress={openWizard} testID="collect-images" />
+              <PrimaryButton title={COLLECT_IMAGES_LABEL} height={34} onPress={openWizard} testID="collect-images" />
               <CollectImagesHowto />
             </View>
           ) : null}
@@ -861,7 +861,7 @@ function PhonePartyRoom() {
           )}
         </ScrollView>
         {liveTab !== "timeline" ? (
-          <View style={{ height: 210, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.bg }} testID="dashboard-chat">{chat}</View>
+          <View style={{ height: 168, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, backgroundColor: colors.bg }} testID="dashboard-chat">{chatFor(null)}</View>
         ) : null}
         <View style={{ backgroundColor: colors.bg }}>
           <LiveTabs tab={liveTab} onChange={setLiveTab} />
